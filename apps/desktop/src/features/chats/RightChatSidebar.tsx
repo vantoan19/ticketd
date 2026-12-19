@@ -101,6 +101,7 @@ import { mainObjectKey } from "@/features/tabs/tabs-storage";
 import {
   ActiveChatTabContext,
   chatFileKey,
+  fileTabTitle,
   focusChatFilePreview,
   modeOfTab,
   type ChatFileTabStore,
@@ -806,7 +807,7 @@ export function RightChatSidebar({
                     const diffTarget: ChatFileTarget = {
                       kind: "diff",
                       path: file.open_path,
-                      title: file.path,
+                      title: fileTabTitle(file.path),
                       ...(reportId && { toolId: reportId }),
                     };
                     const isActiveRow =

@@ -269,7 +269,12 @@
 }
 
 .tph-actions
-  button:not(:disabled):is(:hover, [aria-pressed="true"], [data-state="open"]) {
+  button:not(:disabled):is(
+    :hover,
+    [aria-pressed="true"],
+    [aria-expanded="true"],
+    [data-state="open"]
+  ) {
   background: var(--accent);
   color: var(--foreground);
 }
@@ -679,6 +684,10 @@
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
   color: var(--foreground);
+}
+
+.main-tab-file-dir {
+  color: var(--muted-foreground);
 }
 
 .main-tab-file-actions {

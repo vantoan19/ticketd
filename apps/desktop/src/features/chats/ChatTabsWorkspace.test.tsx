@@ -491,7 +491,7 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
       expect(screen.queryByRole("dialog", { name: "Details" })).toBeNull(),
     );
     const tabsPanel = screen.getByRole("complementary", { name: "Tabs" });
-    const appTab = within(tabsPanel).getByRole("tab", { name: "src/app.ts" });
+    const appTab = within(tabsPanel).getByRole("tab", { name: "app.ts" });
     expect(appTab.getAttribute("aria-selected")).toBe("true");
     expect(appTab.closest(".tabs-tab")?.classList.contains("preview")).toBe(
       true,
@@ -582,16 +582,16 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
     );
     const panel = await screen.findByRole("complementary", { name: "Tabs" });
     expect(
-      within(panel).getByRole("tab", { name: "src/app.ts", selected: true }),
+      within(panel).getByRole("tab", { name: "app.ts", selected: true }),
     ).toBeTruthy();
 
     // Clicking src/router.ts replaces the single italic preview tab in place
     await user.click(
       within(details).getByRole("button", { name: /src\/router\.ts/ }),
     );
-    expect(within(panel).queryByRole("tab", { name: "src/app.ts" })).toBeNull();
+    expect(within(panel).queryByRole("tab", { name: "app.ts" })).toBeNull();
     const routerTab = within(panel).getByRole("tab", {
-      name: "src/router.ts",
+      name: "router.ts",
       selected: true,
     });
     expect(routerTab.closest(".tabs-tab")?.classList.contains("preview")).toBe(
@@ -610,9 +610,7 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
         ) as HTMLElement,
       ).getByRole("button", { name: /spec\.txt/ }),
     );
-    expect(
-      within(panel).getByRole("tab", { name: "src/router.ts" }),
-    ).toBeTruthy();
+    expect(within(panel).getByRole("tab", { name: "router.ts" })).toBeTruthy();
     expect(
       within(panel).getByRole("tab", { name: "spec.txt", selected: true }),
     ).toBeTruthy();
@@ -627,7 +625,7 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
     ).toBeTruthy();
 
     // Switch back to diff tab: read-only with Open externally + Expand/Restore via Escape
-    await user.click(within(panel).getByRole("tab", { name: "src/router.ts" }));
+    await user.click(within(panel).getByRole("tab", { name: "router.ts" }));
     const openExt = await within(panel).findByRole("button", {
       name: "Open externally",
     });
@@ -661,7 +659,7 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
       name: "Tabs",
     });
     expect(
-      within(restoredPanel).getByRole("tab", { name: "src/router.ts" }),
+      within(restoredPanel).getByRole("tab", { name: "router.ts" }),
     ).toBeTruthy();
     expect(
       within(restoredPanel).getByRole("tab", { name: "spec.txt" }),
@@ -677,7 +675,7 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
       name: "Tabs",
     });
     expect(
-      within(reloadedPanel).getByRole("tab", { name: "src/router.ts" }),
+      within(reloadedPanel).getByRole("tab", { name: "router.ts" }),
     ).toBeTruthy();
     expect(
       within(reloadedPanel).getByRole("tab", { name: "spec.txt" }),

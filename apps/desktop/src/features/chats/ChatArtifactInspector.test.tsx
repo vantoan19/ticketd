@@ -533,7 +533,7 @@ test("Tabs panel keeps center stream and inline Chat details live at >=480px rem
   expect(screen.getByRole("textbox")).toBeTruthy();
 
   const storageTab = within(panel).getByRole("tab", {
-    name: "src/storage.rs",
+    name: "storage.rs",
     selected: true,
   });
   await user.dblClick(storageTab);
@@ -1217,7 +1217,7 @@ test("desktop Escape steps cleanly through maximize and exempts editable inputs 
 
   // Press Escape from inside Tabs: restores expand while keeping Tabs open and inline Chat details mounted.
   const storageTab = within(inspector).getByRole("tab", {
-    name: "src/storage.rs",
+    name: "storage.rs",
   });
   storageTab.focus();
   fireEvent.keyDown(storageTab, { key: "Escape" });
@@ -1288,9 +1288,7 @@ test.each(["notes.txt", "T-KQ29"])(
       within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
     );
     const panel = await screen.findByRole("complementary", { name: "Tabs" });
-    await user.dblClick(
-      within(panel).getByRole("tab", { name: "src/storage.rs" }),
-    );
+    await user.dblClick(within(panel).getByRole("tab", { name: "storage.rs" }));
 
     resize(workspace, 784);
     if (layout) resize(layout, 736);
@@ -1327,9 +1325,7 @@ test.each(["notes.txt", "T-KQ29"])(
       });
     }
 
-    await user.click(
-      within(panel).getByRole("tab", { name: "src/storage.rs" }),
-    );
+    await user.click(within(panel).getByRole("tab", { name: "storage.rs" }));
     const input = await within(panel).findByRole<HTMLTextAreaElement>(
       "textbox",
       { name },
@@ -1360,7 +1356,7 @@ test("batched diff review comments persist across file/tab switches and Send rev
     name: "Tabs",
   });
   await user.dblClick(
-    within(inspector).getByRole("tab", { name: "src/storage.rs" }),
+    within(inspector).getByRole("tab", { name: "storage.rs" }),
   );
   expect(inspector.querySelector(".inspect-footer")).toBeNull();
 
@@ -1395,7 +1391,7 @@ test("batched diff review comments persist across file/tab switches and Send rev
     within(rail).getByRole("button", { name: /Open src\/workspace\.rs/i }),
   );
   await user.dblClick(
-    within(inspector).getByRole("tab", { name: "src/workspace.rs" }),
+    within(inspector).getByRole("tab", { name: "workspace.rs" }),
   );
   const workspaceGutter = await within(inspector).findByRole("button", {
     name: "Add review comment on line 1",
@@ -1418,9 +1414,7 @@ test("batched diff review comments persist across file/tab switches and Send rev
     ).getByRole("button", { name: "notes.txt" }),
   );
   expect(within(batchBar).getByText("2 review comments")).toBeTruthy();
-  await user.click(
-    within(inspector).getByRole("tab", { name: "src/storage.rs" }),
-  );
+  await user.click(within(inspector).getByRole("tab", { name: "storage.rs" }));
   expect(
     await within(inspector).findByText("Check WAL pragma error handling."),
   ).toBeTruthy();
@@ -1855,7 +1849,7 @@ test("Escape anywhere inside inspector dismisses diff draft first, then commit d
   expect(narrowPanel.querySelector(".git-commit-drawer")).toBeTruthy();
 
   const closeTabBtn = within(narrowPanel).getByRole("button", {
-    name: "Close src/storage.rs",
+    name: "Close storage.rs",
   });
   closeTabBtn.focus();
 

@@ -114,6 +114,21 @@ describe("main-object-tabs registry & device-local persistence", () => {
     expect(reloadedPlan.active).toBe(reloadedPlan.open[1]?.key);
   });
 
+  test("a new preview tab opens right after the active tab", () => {
+    const store = createMainObjectTabsRegistry().forObject("chat", "chat-1");
+    const a = store.open({ kind: "file", title: "a.ts", path: "/r/a.ts" });
+    store.keep(a);
+    const b = store.open({ kind: "file", title: "b.ts", path: "/r/b.ts" });
+    store.keep(b);
+    store.open({ kind: "file", title: "a.ts", path: "/r/a.ts" });
+    store.open({ kind: "file", title: "d.ts", path: "/r/d.ts" });
+    expect(store.snapshot().open.map((tab) => tab.title)).toEqual([
+      "a.ts",
+      "d.ts",
+      "b.ts",
+    ]);
+  });
+
   test("records sharing the same folder keep completely independent tabs", () => {
     const registry = createMainObjectTabsRegistry();
     const ticketA = registry.forObject("ticket", "T-101");

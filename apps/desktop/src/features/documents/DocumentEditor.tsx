@@ -1229,6 +1229,8 @@ function RecoveredDocumentEditor({
     );
     setRoomAtEdit(edit ? showsOutline(outline) : null);
     setWriting(edit);
+    // Starting to edit in a Tab keeps it, as typing would: no longer italic.
+    if (edit && compact) onDirtyEdit?.();
   };
   const actionsTrigger = useRef<HTMLButtonElement>(null);
   const copyLink = useCopyDocumentLink();
@@ -2311,45 +2313,49 @@ function RecoveredDocumentEditor({
           ))}
         {reader && (
           // Reading metadata stays in place; editing tools float outside the body.
+          // A Document in a Tab starts at its text, as Design v4 draws it: the
+          // line shows only when there is something to read or change on it.
           <>
-            <DocumentMeta
-              row={row}
-              role={roleMetadata}
-              updatedAt={updatedAt}
-              minutes={readingMinutes(readSource)}
-              storage={!compact && (isSaved || reviewRequired) && statusLine}
-              tags={tagDisplay.tagsFor(row?.tags ?? [])}
-              tagsLocked={locked}
-              onRemoveTag={(tag) => void removeTag(tag)}
-              tagEditor={
-                !instructionLocked && (
-                  <SavedItemTagPicker
-                    collection="documents"
-                    names={row?.tags ?? []}
-                    open={tagPickerOpen && !locked}
-                    onOpenChange={setTagPickerOpen}
-                    onToggle={changeTag}
-                    onGroupChange={changeTagGroup}
-                  >
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="compact-caption"
-                      className="h-6"
-                      disabled={locked}
+            {(!compact || roleMetadata || (row?.tags?.length ?? 0) > 0) && (
+              <DocumentMeta
+                row={row}
+                role={roleMetadata}
+                updatedAt={updatedAt}
+                minutes={readingMinutes(readSource)}
+                storage={!compact && (isSaved || reviewRequired) && statusLine}
+                tags={tagDisplay.tagsFor(row?.tags ?? [])}
+                tagsLocked={locked}
+                onRemoveTag={(tag) => void removeTag(tag)}
+                tagEditor={
+                  !instructionLocked && (
+                    <SavedItemTagPicker
+                      collection="documents"
+                      names={row?.tags ?? []}
+                      open={tagPickerOpen && !locked}
+                      onOpenChange={setTagPickerOpen}
+                      onToggle={changeTag}
+                      onGroupChange={changeTagGroup}
                     >
-                      <Tag aria-hidden="true" data-icon="inline-start" />
-                      {row?.tags?.length ? "Edit tags" : "Add tags"}
-                    </Button>
-                  </SavedItemTagPicker>
-                )
-              }
-              onOpenPlan={(id) => navigate(() => onOpenPlan?.(id))}
-              onOpenTicket={(reference) =>
-                navigate(() => onOpenTicket?.(reference))
-              }
-            />
-            {writing ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="compact-caption"
+                        className="h-6"
+                        disabled={locked}
+                      >
+                        <Tag aria-hidden="true" data-icon="inline-start" />
+                        {row?.tags?.length ? "Edit tags" : "Add tags"}
+                      </Button>
+                    </SavedItemTagPicker>
+                  )
+                }
+                onOpenPlan={(id) => navigate(() => onOpenPlan?.(id))}
+                onOpenTicket={(reference) =>
+                  navigate(() => onOpenTicket?.(reference))
+                }
+              />
+            )}
+            {writing && !(compact && !summary) ? (
               // The author's one-line summary edits in the place it is read.
               // `data-value` mirrors the text so the field is as tall as the whole summary.
               <div className="document-summary" data-value={summary}>
@@ -2522,6 +2528,7 @@ function RecoveredDocumentEditor({
               }
               chrome={capture ? "compact" : "floating"}
               chromeHost={sessionHost}
+              tabTools={compact}
               showAttachmentButton={!modalCapture}
               {...(!capture && {
                 onEscape: () =>
