@@ -1453,7 +1453,6 @@ button.chat-steps:hover .chat-step-command {
 }
 
 [data-chat-rail] .rail-section-toggle:hover {
-  background: var(--well);
   color: var(--foreground);
 }
 
@@ -1492,14 +1491,6 @@ button.chat-steps:hover .chat-step-command {
 [data-chat-rail] .rail-tab-quiet:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
-}
-
-[data-chat-rail] .rail-sublist:not([data-flat]) {
-  border-inline-start: 1px solid var(--group-hairline);
-}
-
-[data-chat-rail] .rail-sublist[data-live]:not([data-flat]) {
-  border-inline-start-color: var(--border);
 }
 
 [data-chat-rail] .rail-row {
@@ -1561,6 +1552,24 @@ button.chat-steps:hover .chat-step-command {
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
   font-variant-numeric: tabular-nums;
+}
+
+/* Design v4: the branch row's ahead count is a plain muted note. */
+[data-chat-rail] .chat-git-ahead {
+  color: var(--muted-foreground);
+}
+
+[data-chat-rail] .rail-diff-add {
+  color: var(--icon-positive);
+}
+
+[data-chat-rail] .rail-diff-del {
+  color: var(--destructive);
+}
+
+:root[data-theme="dark"] [data-chat-rail] .rail-diff-del,
+[data-theme-preview="dark"] [data-chat-rail] .rail-diff-del {
+  color: var(--error-foreground);
 }
 
 [data-chat-rail] .rail-row-meta[data-mono],

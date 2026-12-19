@@ -14,6 +14,7 @@ import {
 } from "react";
 import {
   ChevronDown,
+  Circle,
   File,
   FileDiff,
   FileText,
@@ -22,6 +23,7 @@ import {
   GitBranch,
   Image,
   Layers,
+  LoaderCircle,
   X,
 } from "lucide-react";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
@@ -71,7 +73,6 @@ import {
   SubAgentTree,
   type AgentTreeState,
 } from "@/features/chats/SubAgentTree";
-import { PlanSteps } from "@/features/chats/TurnReports";
 import { useNow } from "@/features/chats/use-now";
 import type { AgentBranch } from "@/features/chats/sub-agents";
 import type { Document } from "@/features/documents/api";
@@ -110,6 +111,13 @@ import {
   type OpenChatFile,
 } from "./chat-file-tabs";
 import { conversationFiles, filterLinkedFiles } from "./files";
+
+/** Design v4 names the folder by its last two path parts: "ticketd-wt/cache-fix". */
+function folderTail(folder: ChatSnapshot["chat"]["folder"]): string {
+  if (folder.managed) return folderLabel(folder);
+  const parts = folder.path.split(/[/\\]/).filter(Boolean);
+  return parts.length > 1 ? parts.slice(-2).join("/") : folderLabel(folder);
+}
 
 function selectedBranch(
   branches: readonly AgentBranch[],
@@ -192,14 +200,11 @@ function RailRecordRow({
     ) : (
       <FileText size={14} aria-hidden />
     );
+  // Design v4 names a linked record by itself: the ticket by its ID, the rest
+  // by title. Only a Document's source ticket stays as a note.
   const rightMeta =
-    record.kind === "ticket"
-      ? record.reference
-      : record.kind === "project"
-        ? "Project"
-        : record.kind === "plan"
-          ? "Plan"
-          : record.origin_ticket?.trim() || "Document";
+    record.kind === "document" ? record.origin_ticket?.trim() : undefined;
+  const rowLabel = record.kind === "ticket" ? record.reference : record.title;
   const name =
     record.kind === "ticket"
       ? `${record.reference} ${record.title}`
@@ -217,8 +222,8 @@ function RailRecordRow({
         <span className="rail-row-icon" aria-hidden="true">
           {icon}
         </span>
-        <span className="rail-row-label truncate">{record.title}</span>
-        <span className="rail-row-meta">{rightMeta}</span>
+        <span className="rail-row-label truncate">{rowLabel}</span>
+        {rightMeta && <span className="rail-row-meta">{rightMeta}</span>}
       </div>
     );
   }
@@ -329,19 +334,12 @@ function RailRecordRow({
         <span className="rail-row-icon" aria-hidden="true">
           {icon}
         </span>
-        <span className="rail-row-label truncate">{record.title}</span>
-        <span
-          className="rail-row-meta"
-          data-mono={
-            record.kind === "ticket" ||
-            (record.kind === "document" &&
-              Boolean(record.origin_ticket?.trim()))
-              ? ""
-              : undefined
-          }
-        >
-          {rightMeta}
-        </span>
+        <span className="rail-row-label truncate">{rowLabel}</span>
+        {rightMeta && (
+          <span className="rail-row-meta" data-mono="">
+            {rightMeta}
+          </span>
+        )}
       </button>
     </ContextMenuTarget>
   );
@@ -567,7 +565,15 @@ export function RightChatSidebar({
   const hasActivity = !!(branches.length || chat.background_tasks.length);
   const plan = runningPlan(items);
   const hasPlan = !!plan?.steps.length;
+  const currentStep =
+    plan?.steps.find((step) => step.status === "in_progress") ??
+    plan?.steps.find((step) => step.status !== "completed");
   const worker = selected ? selectedBranch(branches, selected) : undefined;
+  // The Plan section above covers a Plan the Chat is running.
+  const contextRecords =
+    plan && hasPlan
+      ? chat.links.filter((record) => record.kind !== "plan")
+      : chat.links;
   const hasContext = !!(
     worker ||
     chat.folder.path ||
@@ -582,7 +588,8 @@ export function RightChatSidebar({
   const [planOpen, setPlanOpenState] = useState<boolean | null>(
     () => readDetailsSectionOpen(chatOwnerKey, "Plan") ?? null,
   );
-  const isPlanOpen = planOpen ?? fileCount === 0;
+  // Design v4 shows every section open, the Plan's step in hand included.
+  const isPlanOpen = planOpen ?? true;
   const [contextOpen, setContextOpenState] = useState(
     () => readDetailsSectionOpen(chatOwnerKey, "Context") ?? true,
   );
@@ -860,7 +867,20 @@ export function RightChatSidebar({
                               ) : (
                                 counts && (
                                   <span className="rail-row-meta" data-mono="">
-                                    {counts}
+                                    {file.added_lines != null &&
+                                    file.removed_lines != null ? (
+                                      <>
+                                        <span className="rail-diff-add">{`+${file.added_lines}`}</span>
+                                        {file.removed_lines > 0 && (
+                                          <>
+                                            {" "}
+                                            <span className="rail-diff-del">{`\u2212${file.removed_lines}`}</span>
+                                          </>
+                                        )}
+                                      </>
+                                    ) : (
+                                      counts
+                                    )}
                                   </span>
                                 )
                               )}
@@ -983,8 +1003,22 @@ export function RightChatSidebar({
                 className="rail-plan-bar"
               />
               {isPlanOpen && (
-                <div id={planStepsId} className="rail-plan-steps">
-                  <PlanSteps steps={plan.steps} />
+                <div id={planStepsId} className="rail-list">
+                  {/* Design v4: the bar, then only the step in hand. */}
+                  {currentStep && (
+                    <div className="rail-row" data-static="">
+                      <span className="rail-row-icon" aria-hidden="true">
+                        {currentStep.status === "in_progress" ? (
+                          <LoaderCircle className="chat-spin" aria-hidden />
+                        ) : (
+                          <Circle aria-hidden />
+                        )}
+                      </span>
+                      <span className="rail-row-label truncate">
+                        {currentStep.text}
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
             </section>
@@ -1051,24 +1085,25 @@ export function RightChatSidebar({
                             <span className="rail-row-icon" aria-hidden="true">
                               {chat.folder.missing ? (
                                 <FolderX aria-hidden />
-                              ) : chat.folder.project ? (
-                                <ProjectIcon project={chat.folder.project} />
                               ) : (
                                 <Folder aria-hidden />
                               )}
                             </span>
                             <span className="rail-row-label truncate">
-                              {folderLabel(chat.folder)}
+                              {folderTail(chat.folder)}
                             </span>
-                            <span className="rail-row-meta">
-                              {copied
-                                ? "Copied"
-                                : chat.folder.managed
-                                  ? "Managed"
-                                  : chat.folder.missing
-                                    ? "Missing"
-                                    : "Local"}
-                            </span>
+                            {/* Design v4: a plain local folder has no note. */}
+                            {(copied ||
+                              chat.folder.managed ||
+                              chat.folder.missing) && (
+                              <span className="rail-row-meta">
+                                {copied
+                                  ? "Copied"
+                                  : chat.folder.managed
+                                    ? "Managed"
+                                    : "Missing"}
+                              </span>
+                            )}
                           </button>
                         </Tooltip>
                       </div>
@@ -1090,9 +1125,7 @@ export function RightChatSidebar({
                         <span className="rail-row-meta">Detached</span>
                       )}
                       {gitStatus?.is_git_repo &&
-                        (gitStatus.ahead > 0 ||
-                          gitStatus.behind > 0 ||
-                          gitStatus.dirty_count > 0) && (
+                        (gitStatus.ahead > 0 || gitStatus.behind > 0) && (
                           <span className="rail-row-meta chat-git-branch-stats">
                             {gitStatus.ahead > 0 && (
                               <span className="chat-git-ahead">{`↑${gitStatus.ahead}`}</span>
@@ -1100,23 +1133,18 @@ export function RightChatSidebar({
                             {gitStatus.behind > 0 && (
                               <span className="git-inspect-meta">{`↓${gitStatus.behind}`}</span>
                             )}
-                            {gitStatus.dirty_count > 0 && (
-                              <span className="chat-git-dirty">
-                                {`${gitStatus.dirty_count} changed`}
-                              </span>
-                            )}
                           </span>
                         )}
                     </div>
                   )}
-                  {!!chat.links.length && (
+                  {!!contextRecords.length && (
                     <div
                       ref={contextLinks}
                       role="group"
                       aria-label="Linked records"
                       className="rail-list"
                     >
-                      {chat.links.map((record) => (
+                      {contextRecords.map((record) => (
                         <RailRecordRow
                           key={`${record.kind}:${record.id}`}
                           record={record}
