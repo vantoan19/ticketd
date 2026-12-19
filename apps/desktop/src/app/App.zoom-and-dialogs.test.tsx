@@ -35,7 +35,11 @@ import {
 import { expect, test } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/app/App";
-import { attachmentBrowseFixture, bridgeDefault } from "@/test/bridge-defaults";
+import {
+  attachmentBrowseFixture,
+  bridgeDefault,
+  mockFileViewReads,
+} from "@/test/bridge-defaults";
 import {
   bridge,
   bulkTicket,
@@ -508,7 +512,7 @@ test("conditional History, Cleanup and Restore dialogs keep their owner through 
     plans: 0,
   };
   try {
-    bridge.invoke.mockImplementation((command: string, args) => {
+    mockFileViewReads((command: string, args) => {
       if (command === "find_tickets") return [bulkTicket(1)];
       if (command === "recent_documents")
         return [{ id: doc.id, heading: doc.title }];

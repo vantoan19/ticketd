@@ -1063,6 +1063,10 @@ fn completed_bytes_and_identity_survive_a_failed_database_commit() {
     let source = dir.path().join(".ticketd-upload.json");
     std::fs::write(&source, b"original valid bytes").unwrap();
     let mut workspace = Workspace::open(&path).unwrap();
+    let previous = workspace
+        .read_after_attachment_discovery(|w| w.attachment_browse_counts(false))
+        .unwrap();
+    assert_eq!(previous.all, 0);
     let faults = rusqlite::Connection::open(&path).unwrap();
     faults.execute_batch("PRAGMA foreign_keys=ON;
         CREATE TABLE commit_failure (id TEXT REFERENCES tickets(id) DEFERRABLE INITIALLY DEFERRED);
@@ -1078,15 +1082,37 @@ fn completed_bytes_and_identity_survive_a_failed_database_commit() {
         .unwrap();
     drop(workspace);
     let mut workspace = Workspace::open(&path).unwrap();
-    let recovered = workspace.attachments(50, 0).unwrap();
+    let read_page = |workspace: &Workspace, quarantined| {
+        workspace.read_after_attachment_discovery(|w| {
+            Ok((
+                w.browse_attachments(
+                    ticketd_core::AttachmentBrowseType::All,
+                    ticketd_core::AttachmentBrowseSort::Added,
+                    quarantined,
+                    50,
+                    0,
+                )?,
+                w.attachment_browse_counts(quarantined)?,
+            ))
+        })
+    };
+    let (recovered, totals) = read_page(&workspace, false).unwrap();
     assert_eq!(recovered.len(), 1);
+    assert_eq!(totals.all, 1);
     let retried = workspace
         .import_attachment("recover-upload", &source, None)
         .unwrap();
-    assert_eq!(retried, recovered[0]);
+    assert_eq!(retried, recovered[0].attachment);
     let export = dir.path().join("recovered.json");
     workspace.export_attachment(&retried.id, &export).unwrap();
     assert_eq!(std::fs::read(export).unwrap(), b"original valid bytes");
+
+    workspace.quarantine_attachment(&retried.id).unwrap();
+    let (quarantined, totals) = read_page(&workspace, true).unwrap();
+    assert_eq!(totals.quarantined, 1);
+    assert_eq!(totals.all, 1);
+    assert_eq!(quarantined.len(), 1);
+    assert_eq!(quarantined[0].attachment.id, retried.id);
 }
 
 #[test]
@@ -2021,6 +2047,9 @@ fn a_damaged_upload_error_names_the_upload_and_keeps_its_bytes() {
         for error in [
             workspace.attachment_history(&broken).unwrap_err(),
             workspace.attachments(50, 0).unwrap_err(),
+            workspace
+                .read_after_attachment_discovery(|w| w.attachment_browse_counts(false))
+                .unwrap_err(),
         ] {
             assert!(
                 matches!(&error, ticketd_core::Error::DamagedUpload { id, .. } if *id == broken),

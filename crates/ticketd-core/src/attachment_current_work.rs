@@ -314,7 +314,7 @@ impl Workspace {
         filter: &LibraryTagFilter,
         read_row: fn(&Self, &Row<'_>) -> rusqlite::Result<AttachmentBrowseRow>,
     ) -> Result<AttachmentCurrentWork, Error> {
-        self.recover_uploads()?;
+        self.prepare_discovery()?;
         let mut values = vec![file_type.key().to_owned().into()];
         let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
         let classified = classified(&tags);

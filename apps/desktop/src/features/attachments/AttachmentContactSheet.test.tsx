@@ -20,7 +20,7 @@ import type {
 import { Visibility } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
-import { bridgeDefault } from "@/test/bridge-defaults";
+import { bridgeDefault, mockFileViewReads } from "@/test/bridge-defaults";
 import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import {
   AttachmentLibrary,
@@ -100,7 +100,7 @@ function compactCurrentGroup(
 
 function serveFiles(home: AttachmentHome = ticket, compact = false) {
   const homeRows = rows.map((row) => ({ ...row, home }));
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     switch (command) {
       case "current_work_attachments":
         return {
@@ -533,7 +533,7 @@ test("Back to Files keeps the original Recent row after visiting tiles beyond th
     }),
   ];
   const serve = vi.mocked(invoke).getMockImplementation()!;
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     if (command === "browse_attachments" && args && "offset" in args)
       return args.offset === 0 ? firstPage : rows.slice(1);
     return serve(command, args);

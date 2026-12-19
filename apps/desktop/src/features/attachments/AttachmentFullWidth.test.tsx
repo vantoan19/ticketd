@@ -1,3 +1,4 @@
+import { mockFileViewReads } from "@/test/bridge-defaults";
 // @vitest-environment jsdom
 import {
   act,
@@ -58,7 +59,7 @@ const row = (attachment: Attachment, owner: AttachmentHome | null) => ({
 });
 
 function serveFiles(hasHome = true) {
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     switch (command) {
       case "current_work_attachments":
         return {

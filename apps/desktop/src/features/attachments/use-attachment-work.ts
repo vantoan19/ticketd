@@ -132,6 +132,7 @@ export function useAttachmentWork(
   ];
   return {
     work,
+    isCurrent: currentCounts,
     failure: read.failure,
     retry: read.retry,
     groups,

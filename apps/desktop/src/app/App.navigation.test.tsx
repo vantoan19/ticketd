@@ -38,7 +38,11 @@ import {
 import { expect, test } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/app/App";
-import { attachmentBrowseFixture, bridgeDefault } from "@/test/bridge-defaults";
+import {
+  attachmentBrowseFixture,
+  bridgeDefault,
+  mockFileViewReads,
+} from "@/test/bridge-defaults";
 import { planFlowFixture } from "@/test/plan-work-fixture";
 import {
   altBack,
@@ -754,7 +758,7 @@ test("Settings' way back names the view it returns to", async () => {
     locator: "fixture/login",
     added_at: "2026-11-14T10:46:00Z",
   };
-  bridge.invoke.mockImplementation((command: string, args?: object) => {
+  mockFileViewReads((command: string, args?: object) => {
     if (command === "browse_attachments")
       return [attachmentBrowseFixture(file, "text")];
     if (command === "attachment_preview")

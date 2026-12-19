@@ -33,7 +33,7 @@ impl Workspace {
         offset: u32,
         filter: &LibraryTagFilter,
     ) -> Result<AttachmentStackPage, Error> {
-        self.recover_uploads()?;
+        self.prepare_discovery()?;
         let limit = limit.min(100);
         let mut values = vec![
             file_type.key().to_owned().into(),

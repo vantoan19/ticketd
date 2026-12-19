@@ -228,6 +228,20 @@ const attachmentBrowseCountsSchema = lazySchema(() =>
 export type AttachmentBrowseCounts = z.infer<
   typeof attachmentBrowseCountsSchema
 >;
+const attachmentCountsReadSchema = lazySchema(() =>
+  z.union([
+    z.object({ Ok: attachmentBrowseCountsSchema }),
+    z.object({ Err: z.unknown() }),
+  ]),
+);
+const attachmentBrowsePageSchema = lazySchema(() =>
+  z.object({
+    rows: z.array(attachmentBrowseRowSchema),
+    next_offset: z.number().int().nonnegative().nullable(),
+    counts: attachmentCountsReadSchema.optional(),
+  }),
+);
+
 const attachmentFilesSearchSchema = lazySchema(() =>
   z.object({
     names: z.array(attachmentBrowseRowSchema),
@@ -280,6 +294,7 @@ const attachmentCurrentWorkSchema = lazySchema(() =>
     finished: z.number().int().nonnegative(),
     unused: z.number().int().nonnegative(),
     unused_size_bytes: z.number().int().nonnegative(),
+    counts: attachmentCountsReadSchema.optional(),
   }),
 );
 export type AttachmentCurrentWork = z.infer<typeof attachmentCurrentWorkSchema>;
@@ -856,7 +871,7 @@ export const attachments = {
     offset: number,
     tagFilter?: LibraryTagFilter,
   ) {
-    return z.array(attachmentBrowseRowSchema).parse(
+    return attachmentBrowsePageSchema.parse(
       await invoke("browse_attachments", {
         fileType,
         sort,
@@ -873,20 +888,15 @@ export const attachments = {
     offset: number,
     tagFilter?: LibraryTagFilter,
   ) {
-    return z
-      .object({
-        rows: z.array(attachmentBrowseRowSchema),
-        next_offset: z.number().int().nonnegative().nullable(),
-      })
-      .parse(
-        await invoke("attachment_stack_page", {
-          scope,
-          fileType,
-          offset,
-          limit: 50,
-          ...(tagFilter && { tagFilter }),
-        }),
-      );
+    return attachmentBrowsePageSchema.parse(
+      await invoke("attachment_stack_page", {
+        scope,
+        fileType,
+        offset,
+        limit: 50,
+        ...(tagFilter && { tagFilter }),
+      }),
+    );
   },
   async browseCounts(quarantined: boolean, tagFilter?: LibraryTagFilter) {
     return attachmentBrowseCountsSchema.parse(

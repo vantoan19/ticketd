@@ -12,7 +12,7 @@ import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
 import type { AttachmentBrowseRow } from "@/lib/api/attachments";
-import { bridgeDefault } from "@/test/bridge-defaults";
+import { bridgeDefault, mockFileViewReads } from "@/test/bridge-defaults";
 import { Visibility } from "@/lib/workspace-reads";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
@@ -76,7 +76,7 @@ test("Recent puts same-day files from one home in a stack under local day headin
     file("Older release evidence.pdf", weekday, true),
     file("Manual.pdf", older),
   ];
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  mockFileViewReads(async (command) => {
     if (command === "browse_attachments") return rows;
     if (command === "attachment_contact_sheet")
       return rows.filter(({ home }) => home);
@@ -174,7 +174,7 @@ test("Recent shows a known page count even for a PDF too large for a still", asy
   large.attachment.id = "large-pdf";
   large.attachment.size_bytes = 16 * 1024 * 1024;
   large.pdf_pages = 25;
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  mockFileViewReads(async (command) => {
     if (command === "browse_attachments") return [large];
     return bridgeDefault(command);
   });
@@ -190,7 +190,7 @@ test("Recent shows a known page count even for a PDF too large for a still", asy
 
 test("the Files menu requests each Recent sort", async () => {
   const recent = file("Follow-up plan.pdf", addedOn(0));
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  mockFileViewReads(async (command) => {
     if (command === "current_work_attachments")
       return {
         current: 0,
@@ -225,7 +225,7 @@ test("the Files menu requests each Recent sort", async () => {
 test("the Files menu counts types and clears its one Type chip", async () => {
   const pdf = file("Report.pdf", addedOn(0));
   const archive = { ...file("Archive.zip", addedOn(0)), family: "archive" };
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     if (command === "attachment_browse_counts")
       return {
         all: 2,
@@ -283,7 +283,7 @@ test("the Files menu counts types and clears its one Type chip", async () => {
 test("Quarantine is reachable from the menu even when it holds the only file", async () => {
   const archived = file("Quarantined.pdf", addedOn(0));
   archived.attachment.quarantined = true;
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     if (command === "attachment_browse_counts")
       return {
         all: 0,
@@ -320,7 +320,7 @@ test("Quarantine is reachable from the menu even when it holds the only file", a
 
 test("blank Quarantine search shows its empty state and can clear a specific type", async () => {
   const recent = file("Report.pdf", addedOn(0));
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     if (command === "browse_attachments" && args && "quarantined" in args)
       return args.quarantined ? [] : [recent];
     return bridgeDefault(command);
@@ -363,7 +363,7 @@ test("Quarantine's Recently opened order updates after the navigator releases it
       ? [{ ...second, opened: true, last_opened_at: openedAt }, first]
       : [first, second],
   );
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     if (command === "attachment_browse_counts")
       return { ...browseCounts(2), quarantined: 2 };
     if (command === "browse_attachments")
@@ -442,7 +442,7 @@ test.each([
         ? [{ ...second, opened: true, last_opened_at: openedAt }, first]
         : [first, second],
     );
-    vi.mocked(invoke).mockImplementation(async (command, args) => {
+    mockFileViewReads(async (command, args) => {
       if (command === "attachment_browse_counts") return browseCounts(2);
       if (command === "browse_attachments")
         return args && "sort" in args && args.sort === "opened"
@@ -518,7 +518,7 @@ test("a visit refreshes Recently opened after Show more fails", async () => {
   let visited = false;
   let canReadMore = false;
   const offsets: unknown[] = [];
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     if (command === "attachment_browse_counts") return browseCounts(51);
     if (command === "browse_attachments" && args && "offset" in args) {
       if (!("sort" in args) || args.sort !== "opened") return [first];
@@ -584,7 +584,7 @@ test("a visit refreshes Recently opened after Show more fails", async () => {
 test("the cleanup menu omits the inactive Current work count after a change", async () => {
   const signal = fakeChangeSignal();
   let unused = 1;
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  mockFileViewReads(async (command) => {
     if (command === "current_work_attachments")
       return {
         current: 0,
@@ -628,7 +628,7 @@ test("Recent continues paging when a failed type count is older than the page", 
   );
   let changed = false;
   const readFirst = vi.fn(() => firstPage);
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     if (command === "attachment_browse_counts") {
       if (changed) throw new Error("The Workspace is busy");
       return browseCounts(50);
@@ -667,7 +667,7 @@ test.each(["Recent", "Quarantine"] as const)(
     }
     const offsets: number[] = [];
     let canRead = false;
-    vi.mocked(invoke).mockImplementation(async (command, args) => {
+    mockFileViewReads(async (command, args) => {
       if (command === "attachment_browse_counts")
         return { ...browseCounts(51), quarantined: quarantined ? 51 : 0 };
       if (command === "browse_attachments" && args && "offset" in args) {
@@ -717,7 +717,7 @@ test("Files waits while the navigator is hovered, then keeps old type counts on 
     if (!canRead) throw new Error("The Workspace is busy");
     return browseCounts(count);
   });
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  mockFileViewReads(async (command) => {
     if (command === "attachment_browse_counts") return readCounts();
     if (command === "browse_attachments")
       return [file("Evidence.pdf", addedOn(0))];
@@ -731,13 +731,13 @@ test("Files waits while the navigator is hovered, then keeps old type counts on 
   );
   fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: "Evidence.pdf" });
-  await waitFor(() => expect(readCounts).toHaveBeenCalledTimes(1));
+  readCounts.mockClear();
 
   const navigator = screen.getByRole("region", { name: "Files" });
   fireEvent.pointerEnter(navigator);
   canRead = false;
   await act(async () => signal.change());
-  expect(readCounts).toHaveBeenCalledTimes(1);
+  expect(readCounts).not.toHaveBeenCalled();
   fireEvent.pointerLeave(navigator);
 
   const failure = await within(navigator).findByRole("alert");
@@ -781,7 +781,7 @@ test("Files comes back with the sort it was left on", async () => {
     forget: (destination: string, key: string) =>
       void stored.delete(`${destination}/${key}`),
   } as NonNullable<Parameters<typeof AttachmentLibrary>[0]["places"]>;
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  mockFileViewReads(async (command) => {
     if (command === "browse_attachments")
       return [file("Follow-up plan.pdf", addedOn(0))];
     return bridgeDefault(command);
@@ -827,7 +827,7 @@ test("renaming the open file updates the name its place keeps for Settings' way 
   } as NonNullable<Parameters<typeof AttachmentLibrary>[0]["places"]>;
   const row = file("Old name.pdf", addedOn(0));
   let current = row.attachment;
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  mockFileViewReads(async (command) => {
     if (command === "browse_attachments") return [row];
     if (command === "rename_attachment") {
       current = { ...current, display_name: "New name.pdf" };
@@ -883,7 +883,7 @@ test("Files comes back with the type filter its scroll offset was measured over"
   const { stored, places } = memoryPlaces();
   const pdf = file("Report.pdf", addedOn(0));
   const archive = file("Archive.zip", addedOn(0));
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     if (command === "attachment_browse_counts") return browseCounts(1);
     const rows =
       (args as { fileType?: string } | undefined)?.fileType === "pdfs"
@@ -945,7 +945,7 @@ test("Files restores Previous and Next preview navigation for a file opened from
     ...file("Extra.zip", addedOn(0), true),
     family: "archive",
   };
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     if (command === "attachment_browse_counts")
       return { ...browseCounts(4), all: 5, archives: 1 };
     if (command === "browse_attachments") {
@@ -1032,7 +1032,7 @@ test("Files reloads remembered Recent browse pages on a fresh cache before apply
   const page2Gate = new Promise<void>((resolve) => {
     releasePage2 = resolve;
   });
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     if (command === "attachment_browse_counts")
       return browseCounts(page1.length + page2.length);
     if (command === "browse_attachments") {
@@ -1094,7 +1094,7 @@ test("leaving Files while a remembered Recent browse page is still loading keeps
   let delayPage2 = true;
   let page2Started = false;
   const pendingPage2: Array<() => void> = [];
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     if (command === "attachment_browse_counts")
       return browseCounts(page1.length + page2.length);
     if (command === "browse_attachments") {
@@ -1137,7 +1137,7 @@ test("Files restores focus to the tag group occurrence that opened the file afte
     ...file("dual-tag.pdf", addedOn(0)),
     tags: ["alpha", "beta"],
   };
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  mockFileViewReads(async (command) => {
     if (command === "attachment_browse_counts") return browseCounts(1);
     if (command === "browse_attachments") return [tagged];
     if (command === "attachment_preview")
@@ -1192,4 +1192,57 @@ test("Files restores focus to the tag group occurrence that opened the file afte
     expect(restoredRows).toHaveLength(2);
     expect(document.activeElement).toBe(restoredRows[1]);
   });
+});
+
+test("Current work and Recent refresh their rows and totals without a standalone count read", async () => {
+  const signal = fakeChangeSignal();
+  const names = ["Before upload.pdf"];
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    const rows = names.map((name) => file(name, addedOn(0)));
+    const counts = browseCounts(rows.length);
+    if (command === "current_work_attachments") {
+      return {
+        groups: [{ plan: null, files: rows }],
+        current: rows.length,
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+        counts: { Ok: counts },
+      };
+    }
+    if (command === "browse_attachments")
+      return { rows, next_offset: null, counts: { Ok: counts } };
+    if (command === "attachment_browse_counts") return counts;
+    return bridgeDefault(command);
+  });
+  render(
+    <TestReads signal={signal}>
+      <AttachmentLibrary />
+    </TestReads>,
+  );
+
+  await screen.findByRole("button", { name: "Before upload.pdf" });
+  expect(invoke).not.toHaveBeenCalledWith(
+    "attachment_browse_counts",
+    expect.anything(),
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  await screen.findByRole("list", { name: "Today" });
+  expect(invoke).not.toHaveBeenCalledWith(
+    "attachment_browse_counts",
+    expect.anything(),
+  );
+
+  names.push("After upload.pdf");
+  await act(async () => signal.change());
+  await screen.findByRole("button", { name: "After upload.pdf" });
+  expect(
+    within(await filesMenu()).getByRole("menuitemradio", {
+      name: /^PDFs\s*2$/,
+    }),
+  ).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalledWith(
+    "attachment_browse_counts",
+    expect.anything(),
+  );
 });

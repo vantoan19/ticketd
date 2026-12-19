@@ -15,7 +15,7 @@ import type {
   AttachmentFamily,
   AttachmentHome,
 } from "@/lib/api/attachments";
-import { bridgeDefault } from "@/test/bridge-defaults";
+import { bridgeDefault, mockFileViewReads } from "@/test/bridge-defaults";
 import { setPreference } from "@/lib/preferences";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { useReplaced } from "@/lib/workspace-reads";
@@ -152,7 +152,7 @@ test("the Files pane clears the opened file's dot and leaves other rows unread",
 
 test("Files opens on Current work, remembers group folds, and switches to Recent", async () => {
   const planned = row("Release trace");
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  mockFileViewReads(async (command) => {
     if (command === "current_work_attachments") {
       return {
         current: 2,
@@ -1063,7 +1063,7 @@ test.each(["current", "recent"] as const)(
     );
     const group = { ...compactGroup(files), files: files.slice(1) };
     const reads: string[][] = [];
-    vi.mocked(invoke).mockImplementation(async (command, args) => {
+    mockFileViewReads(async (command, args) => {
       if (command === "current_work_attachments")
         return {
           groups: [group],
