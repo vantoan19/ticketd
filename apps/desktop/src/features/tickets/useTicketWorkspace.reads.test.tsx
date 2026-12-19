@@ -1567,14 +1567,20 @@ test("a move from the second Board page keeps the confirmed order after another 
     expect(order("Todo")).toEqual([]);
     expect(order("Done")).toEqual(confirmed);
     expect(
-      bridge.invoke.mock.calls.filter(([command]) =>
-        command === "find_ticket_rows" ||
-        command === "find_tickets_with_updates" ||
-        command === "show_ticket",
+      bridge.invoke.mock.calls.filter(
+        ([command]) =>
+          command === "find_ticket_rows" ||
+          command === "find_tickets_with_updates" ||
+          command === "show_ticket",
       ),
-    ).toEqual([["find_ticket_rows", {
-      filter: expect.objectContaining({ status: "Done", offset: 0 }),
-    }]]);
+    ).toEqual([
+      [
+        "find_ticket_rows",
+        {
+          filter: expect.objectContaining({ status: "Done", offset: 0 }),
+        },
+      ],
+    ]);
   } finally {
     setPreference("ticketLayout", "list");
   }
