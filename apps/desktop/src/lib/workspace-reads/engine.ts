@@ -196,8 +196,14 @@ export function createReads(signal: ChangeSignal, moved: () => void): Reads {
   const applyFills = (fills: readonly Fill[]) => {
     for (const fill of fills) {
       const apply = (cached: unknown) => fill.apply(cached);
+      // A fill is not a read: an entry older than the last change stays
+      // marked so, and is read again when it is next shown.
+      const stale = cache
+        .findAll({ queryKey: fill.key, exact: !fill.prefix })
+        .filter((query) => query.state.isInvalidated);
       if (fill.prefix) client.setQueriesData({ queryKey: fill.key }, apply);
       else client.setQueryData(fill.key, apply);
+      for (const query of stale) query.invalidate();
     }
   };
 
