@@ -13,7 +13,7 @@ use crate::sync::remote::{FakeRemote, RemoteCapabilities};
 
 const PROVIDERS: [SyncProvider; 2] = [SyncProvider::GoogleDrive, SyncProvider::S3];
 
-fn connected(provider: SyncProvider) -> (tempfile::TempDir, Workspace, FakeRemote) {
+fn connected(provider: SyncProvider) -> (tempfile::TempDir, Workspace) {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
     let remote = FakeRemote::new();
@@ -46,7 +46,7 @@ fn connected(provider: SyncProvider) -> (tempfile::TempDir, Workspace, FakeRemot
         .sync_upload_workspace(&remote, "Status fixture")
         .unwrap();
     assert_eq!(workspace.sync_now(&remote).unwrap().recovery, None);
-    (dir, workspace, remote)
+    (dir, workspace)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -73,8 +73,7 @@ fn count_work(event: TraceEvent<'_>) {
     });
 }
 
-fn measured_status(workspace: &Workspace, remote: &FakeRemote) -> (SyncStatus, StatusWork) {
-    let before = remote.calls().len();
+fn measured_status(workspace: &Workspace) -> (SyncStatus, StatusWork) {
     WORK.with(|work| work.set(StatusWork::default()));
     workspace.connection.trace_v2(
         TraceEventCodes::SQLITE_TRACE_ROW | TraceEventCodes::SQLITE_TRACE_PROFILE,
@@ -84,14 +83,13 @@ fn measured_status(workspace: &Workspace, remote: &FakeRemote) -> (SyncStatus, S
     workspace
         .connection
         .trace_v2(TraceEventCodes::empty(), None);
-    assert_eq!(remote.calls().len(), before);
     (status.unwrap(), WORK.with(Cell::get))
 }
 
 #[test]
 fn clean_status_reads_stay_small_with_many_upload_receipts() {
-    let (_dir, workspace, remote) = connected(SyncProvider::GoogleDrive);
-    let (empty, empty_work) = measured_status(&workspace, &remote);
+    let (_dir, workspace) = connected(SyncProvider::GoogleDrive);
+    let (empty, empty_work) = measured_status(&workspace);
 
     // Seed the local catalog and receipts after uploads have cleared their dirty marks.
     workspace
@@ -113,7 +111,7 @@ fn clean_status_reads_stay_small_with_many_upload_receipts() {
         )
         .unwrap();
 
-    let (populated, populated_work) = measured_status(&workspace, &remote);
+    let (populated, populated_work) = measured_status(&workspace);
     assert_eq!(populated, empty);
     assert!(
         populated_work.vm_steps <= empty_work.vm_steps + 20_000,
@@ -126,7 +124,7 @@ fn clean_status_reads_stay_small_with_many_upload_receipts() {
 #[test]
 fn connected_status_counts_all_files_and_reads_only_the_names_that_fit() {
     for provider in PROVIDERS {
-        let (_dir, mut workspace, remote) = connected(provider);
+        let (_dir, mut workspace) = connected(provider);
         // Tickets display ahead of Attachments even when captured later.
         let mut next = 0;
         for file_count in [49, 50, 51] {
@@ -142,7 +140,7 @@ fn connected_status_counts_all_files_and_reads_only_the_names_that_fit() {
             }
             next = file_count;
 
-            let (status, work) = measured_status(&workspace, &remote);
+            let (status, work) = measured_status(&workspace);
             assert_eq!(status.connection, SyncConnection::Connected);
             assert_eq!(status.provider, provider);
             // Every File adds a pending Attachment and an unnamed record origin.
@@ -160,7 +158,7 @@ fn connected_status_counts_all_files_and_reads_only_the_names_that_fit() {
         }
 
         let ticket = workspace.create_ticket("Ticket before files").unwrap();
-        let (status, work) = measured_status(&workspace, &remote);
+        let (status, work) = measured_status(&workspace);
         assert_eq!(status.pending_total, 103);
         assert_eq!(status.pending_uploads.len(), 50);
         assert_eq!(status.pending_uploads[0].id, ticket.id);
@@ -176,7 +174,7 @@ fn connected_status_counts_all_files_and_reads_only_the_names_that_fit() {
 #[test]
 fn connected_status_keeps_exact_record_totals_at_the_page_boundary() {
     for provider in PROVIDERS {
-        let (_dir, mut workspace, remote) = connected(provider);
+        let (_dir, mut workspace) = connected(provider);
         let mut expected = Vec::new();
         for count in [49, 50, 51] {
             while expected.len() < count {
@@ -185,7 +183,7 @@ fn connected_status_keeps_exact_record_totals_at_the_page_boundary() {
                     .unwrap();
                 expected.push(ticket.id);
             }
-            let (status, _) = measured_status(&workspace, &remote);
+            let (status, _) = measured_status(&workspace);
             assert_eq!(status.pending_total, count as u64);
             assert_eq!(
                 status
@@ -200,7 +198,7 @@ fn connected_status_keeps_exact_record_totals_at_the_page_boundary() {
         workspace
             .import_attachment_bytes("file-after-records", "file.txt", b"bytes", |_, _| true)
             .unwrap();
-        let (status, _) = measured_status(&workspace, &remote);
+        let (status, _) = measured_status(&workspace);
         assert_eq!(
             (status.pending_total, status.pending_uploads.len()),
             (53, 50)
