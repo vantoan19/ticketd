@@ -329,6 +329,7 @@ function TicketRecordStage({
                   noteTarget={null}
                   mention={null}
                   onMention={handleMention}
+                  tabPlan={handlePlanSelect}
                 />
               </OpenTicket>
             </PlanNavigation.Provider>

@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { RecordTabStage } from "@/features/tabs/RecordTabStage";
@@ -164,6 +170,39 @@ describe("RecordTabStage reader bars and narrow layout", () => {
     expect(openBtn.getAttribute("data-size")).toBe("compact");
 
     await screen.findByText("Clear the ticket list when accounts change");
+  });
+
+  test("the ticket's Plan is a link that opens the Plan as a tab", async () => {
+    const onOpenRecordTab = vi.fn();
+    render(
+      <TooltipProvider>
+        <TickingChanges>
+          <TestReads>
+            <RecordTabStage
+              recordKind="ticket"
+              id={ticket.reference}
+              reference={ticket.reference}
+              title={ticket.title}
+              active
+              projects={[project]}
+              plans={[plan]}
+              onKeepPreview={vi.fn()}
+              onPromoteRecord={vi.fn()}
+              onOpenRecordTab={onOpenRecordTab}
+            />
+          </TestReads>
+        </TickingChanges>
+      </TooltipProvider>,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Open Plan Account switching",
+      }),
+    );
+    expect(onOpenRecordTab).toHaveBeenCalledWith(
+      expect.objectContaining({ recordKind: "plan", id: plan.id }),
+      undefined,
+    );
   });
 
   test("plan reader bar shows static Plan label, 15px Layers icon, icon-compact actions, and narrow done summary", async () => {

@@ -94,6 +94,63 @@
   padding: 24px 28px;
 }
 
+/* Design v4 `.read.doc-tab`: the 15/24 working size, not the 16/26 reading size. */
+.document-workspace[data-compact] .document-body {
+  --text-editor: var(--text-doc);
+  --text-editor-line: var(--text-doc-line);
+}
+.document-workspace[data-compact]
+  .document-body
+  :is(.markdown-document, .rich-document) {
+  font-size: var(--text-doc);
+  line-height: var(--text-doc-line);
+}
+
+/* Checklists as in Design v4: a 14px box that fills when done; no strike. */
+.document-workspace[data-compact]
+  .document-body
+  :is(.markdown-check, .rich-document li > input[type="checkbox"]) {
+  width: 14px;
+  height: 14px;
+  inset-block-start: calc((1lh - 14px) / 2);
+}
+.document-workspace[data-compact]
+  .document-body
+  :is(
+    .markdown-check[data-checked],
+    .rich-document li > input[type="checkbox"]:checked
+  ) {
+  background: var(--primary);
+  box-shadow: none;
+}
+.document-workspace[data-compact] .document-body .markdown-check[data-checked] {
+  color: var(--primary-foreground);
+}
+.document-workspace[data-compact]
+  .document-body
+  .rich-document
+  li
+  > input[type="checkbox"]::after {
+  background: var(--primary-foreground);
+}
+.document-workspace[data-compact]
+  .document-body
+  :is(.markdown-check svg, .rich-document li > input[type="checkbox"]::after) {
+  width: 10px;
+  height: 10px;
+}
+.document-workspace[data-compact]
+  .document-body
+  :is(
+    li:has(> .markdown-check[data-checked]) > .markdown-task-text,
+    .rich-document
+      li:has(> input[type="checkbox"]:checked)
+      > div[data-slate-node]
+  ) {
+  background-size: 0 1px;
+  color: var(--foreground);
+}
+
 .document-workspace[data-compact] .document-title {
   font-size: var(--text-ticket-title);
   line-height: var(--text-ticket-title-line);
@@ -164,4 +221,11 @@
 
 .document-tab-error {
   padding: 20px 22px;
+}
+
+/* The caret shows where you are; no frame round the whole text. */
+.document-workspace[data-compact]
+  .document-body
+  .markdown-editor[data-chrome="floating"]:focus-within {
+  outline: none;
 }
