@@ -34,12 +34,12 @@ describe("paging", () => {
     const signal = fakeChangeSignal();
     const stale = deferred<Page>();
     const call = vi
-      .fn<(args: string, offset: number) => Promise<Page>>()
+      .fn<(args: null, offset: number) => Promise<Page>>()
       .mockReturnValueOnce(stale.promise)
       .mockResolvedValue({ items: ["recovered"], next: null });
     const spec = list(call);
     const { result } = renderHook(
-      () => usePagedRead(spec, "T-1", { defer: true }),
+      () => usePagedRead(spec, null, { defer: true }),
       { wrapper: wrap(signal) },
     );
     await waitFor(() => expect(call).toHaveBeenCalledOnce());
