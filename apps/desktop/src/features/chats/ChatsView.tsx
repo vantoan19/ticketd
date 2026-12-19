@@ -1061,11 +1061,7 @@ export function ChatsView({
             >
               <PanelLeftOpen aria-hidden />
             </IconButton>
-            <IconButton
-              size="icon-compact"
-              label="New Chat"
-              onClick={startNew}
-            >
+            <IconButton size="icon-compact" label="New Chat" onClick={startNew}>
               <SquarePen aria-hidden />
             </IconButton>
           </div>

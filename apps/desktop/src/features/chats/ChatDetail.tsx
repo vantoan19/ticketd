@@ -3192,13 +3192,7 @@ export function ChatDetail({
                   mainTabs?.extensions.hasRunningTerminal?.({
                     kind: "chat",
                     id,
-                  })) && (
-                  <StatusDot
-                    tone="monitoring"
-                    size={6}
-                    className="tabs-alive-dot"
-                  />
-                )}
+                  })) && <StatusDot tone="monitoring" size={6} />}
               </IconButton>
             </>
           )}

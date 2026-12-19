@@ -507,19 +507,19 @@
 }
 
 .main-details-legend-dot[data-tone="in_review"] {
-  background: var(--violet);
+  background: var(--seg-review);
 }
 
 .main-details-legend-dot[data-tone="in_progress"] {
-  background: var(--teal);
+  background: var(--seg-progress);
 }
 
-.main-details-legend-dot[data-tone="ready"] {
-  background: var(--status-ready);
+.main-details-legend-dot[data-tone="done"] {
+  background: var(--seg-done);
 }
 
-.main-details-legend-dot[data-tone="blocked"] {
-  background: var(--status-blocked);
+.main-details-legend-dot[data-tone="todo"] {
+  background: var(--track);
 }
 
 @media (forced-colors: active) {

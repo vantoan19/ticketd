@@ -974,6 +974,7 @@ export function TicketWorkspaceView({
       }
       {...(planMainObjectActive && {
         detailsOpen: planDetailsOpen,
+        detailsDocked: planDetailsDocked,
         detailsId: planDetailsId,
         detailsToggleRef: planDetailsToggleRef,
         onToggleDetails: togglePlanDetails,
@@ -1414,6 +1415,7 @@ export function TicketWorkspaceView({
             data-details-column=""
             aria-label="Plan details"
           >
+            <div className="main-details-header">Details</div>
             <PlanDetailsSidebar plan={scopedPlan} view={planState.view} />
           </aside>
         )}

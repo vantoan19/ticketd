@@ -114,6 +114,7 @@ export function TicketHeader({
   compact = narrow,
   headingId = "detail-heading",
   detailsOpen = false,
+  detailsDocked = false,
   detailsId,
   detailsToggleRef,
   detailsAttention = false,
@@ -157,6 +158,7 @@ export function TicketHeader({
   /** Opens the ticket's graph; without it the menu leaves the entry out. */
   onOpenGraph?: () => void;
   detailsOpen?: boolean | undefined;
+  detailsDocked?: boolean | undefined;
   detailsId?: string | undefined;
   detailsToggleRef?: RefObject<HTMLButtonElement | null> | undefined;
   detailsAttention?: boolean | undefined;
@@ -363,22 +365,6 @@ export function TicketHeader({
                   />
                 </span>
               )}
-              {ticket && !ticket.trashed && (
-                <IconButton
-                  label={follow.following ? "Unfollow" : "Follow"}
-                  aria-pressed={follow.following}
-                  shortcut={shortcutLabel("ticket-follow")}
-                  aria-keyshortcuts={ariaKeyShortcuts("ticket-follow")}
-                  disabled={follow.blocked}
-                  onClick={() => void follow.toggle()}
-                >
-                  {follow.following ? (
-                    <EyeOff aria-hidden="true" />
-                  ) : (
-                    <Eye aria-hidden="true" />
-                  )}
-                </IconButton>
-              )}
             </div>
             {scrolled && ticket && !compact && (
               <Tooltip content={ticket.title} overflowOnly>
@@ -486,9 +472,27 @@ export function TicketHeader({
                 {ticket && showPosition && !compact && (
                   <span className="ticket-header-divider" aria-hidden="true" />
                 )}
+                {ticket && !ticket.trashed && (
+                  <IconButton
+                    size="icon-compact"
+                    label={follow.following ? "Unfollow" : "Follow"}
+                    aria-pressed={follow.following}
+                    shortcut={shortcutLabel("ticket-follow")}
+                    aria-keyshortcuts={ariaKeyShortcuts("ticket-follow")}
+                    disabled={follow.blocked}
+                    onClick={() => void follow.toggle()}
+                  >
+                    {follow.following ? (
+                      <EyeOff aria-hidden="true" />
+                    ) : (
+                      <Eye aria-hidden="true" />
+                    )}
+                  </IconButton>
+                )}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <IconButton
+                      size="icon-compact"
                       ref={actionsTrigger}
                       label="Ticket actions"
                       disabled={Boolean(ticket) && trash.pending}
@@ -726,21 +730,20 @@ export function TicketHeader({
                   </DropdownMenuContent>
                 </DropdownMenu>
                 {ticket && exporter.ui}
-              </div>
-            )}
-            {selected && !embedded && onToggleDetails && onToggleTabs && (
-              <div className="detail-actions">
-                <MainObjectHeaderControls
-                  detailsLabel="Ticket details"
-                  detailsOpen={detailsOpen}
-                  detailsId={detailsId}
-                  detailsToggleRef={detailsToggleRef}
-                  detailsAttention={detailsAttention}
-                  onToggleDetails={onToggleDetails}
-                  tabsOpen={tabsOpen}
-                  tabsRunningTerminal={tabsRunningTerminal}
-                  onToggleTabs={onToggleTabs}
-                />
+                {selected && !embedded && onToggleDetails && onToggleTabs && (
+                  <MainObjectHeaderControls
+                    detailsLabel="Ticket details"
+                    detailsOpen={detailsOpen}
+                    detailsDocked={detailsDocked}
+                    detailsId={detailsId}
+                    detailsToggleRef={detailsToggleRef}
+                    detailsAttention={detailsAttention}
+                    onToggleDetails={onToggleDetails}
+                    tabsOpen={tabsOpen}
+                    tabsRunningTerminal={tabsRunningTerminal}
+                    onToggleTabs={onToggleTabs}
+                  />
+                )}
               </div>
             )}
           </>

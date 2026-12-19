@@ -6,8 +6,14 @@
     gap: 10px;
     padding-inline: 20px 12px;
   }
-  /* Adjacent headers use the shared 48px lane; a standalone Ticket uses v11. */
-  .detail-header.ui-pane-header:has(> [data-ticket-standalone]),
+  /* The leading Back button's own padding supplies the rest of the gutter. */
+  .detail-header.ui-pane-header[data-slot="pane-header"]:has(
+      > [data-ticket-standalone]
+    ) {
+    padding-inline: 12px;
+  }
+  /* A standalone Ticket keeps the shared 48px lane, so its hairline lines up
+     with the Details and Tabs headers beside it. */
   :where(
       .ticket-workspace[data-narrow].narrow-detail,
       .chat-beside[data-beside="stacked"]

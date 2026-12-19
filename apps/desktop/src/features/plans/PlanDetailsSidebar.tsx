@@ -85,39 +85,37 @@ export function PlanDetailsSidebar({
       <MainObjectDetailsSection title="Progress">
         {counts ? (
           <>
-            <div className="main-details-row" data-static="">
-              <span className="main-details-row-label">
-                {counts.done} of {countable} done
-              </span>
+            <div className="main-details-note">
+              {counts.done} of {countable} done
             </div>
-            <div className="px-1.5">
+            <div className="main-details-plan-bar">
               <PlanSplitBar
                 name={plan.name}
                 counts={counts}
                 variant="summary"
               />
             </div>
-            <ul className="main-details-list" aria-label="Plan progress counts">
-              <li className="main-details-row" data-static="">
-                <span className="main-details-row-label">In review</span>
-                <span className="main-details-row-meta">
-                  {counts.in_review}
-                </span>
-              </li>
-              <li className="main-details-row" data-static="">
-                <span className="main-details-row-label">In progress</span>
-                <span className="main-details-row-meta">
-                  {counts.in_progress}
-                </span>
-              </li>
-              <li className="main-details-row" data-static="">
-                <span className="main-details-row-label">Todo</span>
-                <span className="main-details-row-meta">{counts.todo}</span>
-              </li>
-              <li className="main-details-row" data-static="">
-                <span className="main-details-row-label">Done</span>
-                <span className="main-details-row-meta">{counts.done}</span>
-              </li>
+            <ul
+              className="main-details-legend"
+              aria-label="Plan progress counts"
+            >
+              {(
+                [
+                  ["in_review", "in review", counts.in_review],
+                  ["in_progress", "in progress", counts.in_progress],
+                  ["todo", "to do", counts.todo],
+                  ["done", "done", counts.done],
+                ] as const
+              ).map(([tone, label, count]) => (
+                <li key={tone} className="main-details-legend-item">
+                  <span
+                    className="main-details-legend-dot"
+                    data-tone={tone}
+                    aria-hidden="true"
+                  />
+                  {count} {label}
+                </li>
+              ))}
             </ul>
           </>
         ) : (

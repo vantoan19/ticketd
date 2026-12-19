@@ -1,4 +1,4 @@
-import { Bell, Folder, Layers, MessageSquare, Plus, Tag } from "lucide-react";
+import { Bell, Folder, Layers, MessageSquare, Plus } from "lucide-react";
 import { useContext } from "react";
 import { Button } from "@/components/ui/button";
 import { HarnessMark } from "@/features/chats/HarnessMark";
@@ -20,9 +20,18 @@ import { reminderSummary } from "./reminder-summary";
 import { StatusIcon } from "./StatusIcon";
 import { useLinkedWork } from "./useLinkedWork";
 
+const TAG_TONES = ["red", "blue", "teal", "purple", "green", "orange"] as const;
+
+/** A stable dot colour per tag name, so a tag looks the same everywhere. */
+function tagTone(tag: string): (typeof TAG_TONES)[number] {
+  let hash = 0;
+  for (const char of tag) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return TAG_TONES[hash % TAG_TONES.length] ?? "red";
+}
+
 /**
  * Ticket's own Details panel (`260px` inline column or docked popover when
- * remaining main width < 480px). Holds Properties, Relationships, and Chats
+ * remaining main width < 480px). Holds Properties, Attention, Linked, and Chats
  * in collapsible sections.
  */
 export function TicketDetailsSidebar({
@@ -60,28 +69,33 @@ export function TicketDetailsSidebar({
       {!ticket.trashed && <LinkedWorkDialogs work={work} />}
 
       <MainObjectDetailsSection title="Properties">
-        <ul className="main-details-list" aria-label="Ticket properties">
-          <li className="main-details-row" data-static="">
-            <span className="main-details-row-icon" aria-hidden="true">
-              <StatusIcon status={ticket.status} size={14} decorative />
+        <div role="list" aria-label="Ticket properties">
+          <div className="main-details-fact" role="listitem">
+            <span className="main-details-fact-key">Status</span>
+            <span className="main-details-fact-value">
+              <span className="main-details-fact-icon" aria-hidden="true">
+                <StatusIcon status={ticket.status} size={14} decorative />
+              </span>
+              <span className="main-details-fact-text">{ticket.status}</span>
             </span>
-            <span className="main-details-row-label">{ticket.status}</span>
-            <span className="main-details-row-meta">Status</span>
-          </li>
-          <li className="main-details-row" data-static="">
-            <span className="main-details-row-icon" aria-hidden="true">
-              <Folder size={14} />
+          </div>
+          <div className="main-details-fact" role="listitem">
+            <span className="main-details-fact-key">Project</span>
+            <span className="main-details-fact-value">
+              <span className="main-details-fact-icon" aria-hidden="true">
+                <Folder size={14} />
+              </span>
+              <span className="main-details-fact-text">
+                {project ? project.name : "No project"}
+              </span>
             </span>
-            <span className="main-details-row-label">
-              {project ? project.name : "No project"}
-            </span>
-            <span className="main-details-row-meta">Project</span>
-          </li>
-          {plan && openPlan ? (
-            <li>
+          </div>
+          <div className="main-details-fact" role="listitem">
+            <span className="main-details-fact-key">Plan</span>
+            {plan && openPlan ? (
               <button
                 type="button"
-                className="main-details-row"
+                className="main-details-fact-value main-details-fact-value-btn"
                 aria-label={`Open Plan ${plan.name}`}
                 onClick={(event) => {
                   onNavigate?.();
@@ -92,49 +106,57 @@ export function TicketDetailsSidebar({
                   }
                 }}
               >
-                <span className="main-details-row-icon" aria-hidden="true">
+                <span className="main-details-fact-icon" aria-hidden="true">
                   <Layers size={14} />
                 </span>
-                <span className="main-details-row-label">{plan.name}</span>
-                <span className="main-details-row-meta">Plan</span>
+                <span className="main-details-fact-text">{plan.name}</span>
               </button>
-            </li>
-          ) : (
-            <li className="main-details-row" data-static="">
-              <span className="main-details-row-icon" aria-hidden="true">
-                <Layers size={14} />
+            ) : (
+              <span className="main-details-fact-value">
+                <span className="main-details-fact-icon" aria-hidden="true">
+                  <Layers size={14} />
+                </span>
+                <span className="main-details-fact-text">
+                  {plan ? plan.name : "No plan"}
+                </span>
               </span>
-              <span className="main-details-row-label">
-                {plan ? plan.name : "No plan"}
-              </span>
-              <span className="main-details-row-meta">Plan</span>
-            </li>
-          )}
+            )}
+          </div>
           {ticket.tags.length > 0 && (
-            <li className="main-details-row" data-static="">
-              <span className="main-details-row-icon" aria-hidden="true">
-                <Tag size={14} />
+            <div className="main-details-fact" role="listitem">
+              <span className="main-details-fact-key">Tags</span>
+              <span className="main-details-tagset">
+                {ticket.tags.map((tag) => (
+                  <span key={tag} className="main-details-tag">
+                    <span
+                      className="main-details-tag-dot"
+                      data-tag-tone={tagTone(tag)}
+                      aria-hidden="true"
+                    />
+                    {tag}
+                  </span>
+                ))}
               </span>
-              <span className="main-details-row-label">
-                {ticket.tags.join(", ")}
-              </span>
-              <span className="main-details-row-meta">Tags</span>
-            </li>
+            </div>
           )}
-          {reminderText && (
+        </div>
+      </MainObjectDetailsSection>
+
+      {reminderText && (
+        <MainObjectDetailsSection title="Attention">
+          <ul className="main-details-list" aria-label="Ticket attention">
             <li className="main-details-row" data-static="">
               <span className="main-details-row-icon" aria-hidden="true">
                 <Bell size={14} />
               </span>
               <span className="main-details-row-label">{reminderText}</span>
-              <span className="main-details-row-meta">Reminder</span>
             </li>
-          )}
-        </ul>
-      </MainObjectDetailsSection>
+          </ul>
+        </MainObjectDetailsSection>
+      )}
 
       <MainObjectDetailsSection
-        title="Relationships"
+        title="Linked"
         count={relationships.length}
         actions={
           !ticket.trashed ? (
@@ -151,9 +173,9 @@ export function TicketDetailsSidebar({
         }
       >
         {relationships.length === 0 ? (
-          <p className="main-details-empty">No relationships</p>
+          <p className="main-details-empty">Nothing linked</p>
         ) : (
-          <ul className="main-details-list" aria-label="Ticket relationships">
+          <ul className="main-details-list" aria-label="Linked tickets">
             {relationships.map((row) => (
               <li key={`${row.kind}:${row.reference}`}>
                 <button
