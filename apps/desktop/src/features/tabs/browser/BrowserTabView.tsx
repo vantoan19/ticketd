@@ -764,7 +764,12 @@ export function BrowserTabView({
       data-loading={loading ? "" : undefined}
       data-signin-open={signInWindowLabels.length > 0 ? "" : undefined}
     >
-      <div className="bt" role="toolbar" aria-label="Browser navigation">
+      <div
+        className="bt"
+        role="toolbar"
+        aria-label="Browser navigation"
+        data-density="nav"
+      >
         <IconButton
           type="button"
           label="Back"

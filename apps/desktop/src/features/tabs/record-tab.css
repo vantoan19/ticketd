@@ -108,22 +108,6 @@
   height: 24px;
   min-height: 24px;
   padding-inline: 0;
-  background: transparent;
-  box-shadow: none;
-  color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
-  font-weight: 400;
-}
-.record-tab-ticket-body
-  .ticket-context-line
-  .rail-row:not(:has(.ticket-context-tags)):is(:hover, [data-state="open"]),
-.record-tab-ticket-body
-  .ticket-context-add
-  [data-slot="dropdown-menu-trigger"]:is(:hover, [data-state="open"]) {
-  background: transparent;
-  box-shadow: none;
-  color: var(--foreground);
 }
 .record-tab-ticket-body .ticket-context-add {
   inline-size: 16px;
@@ -449,8 +433,6 @@
   .activity-composer-idle {
   height: 40px;
   padding: 8px 12px;
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
 }
 :is(.record-tab-ticket-body, .record-tab-plan-body)
   .activity

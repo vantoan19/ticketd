@@ -145,3 +145,39 @@
   width: 16px;
   height: 16px;
 }
+
+/* The ticket tab's property row reads as plain muted text, brightening on hover or while open. */
+[data-density~="ticket"]
+  .ticket-context-line
+  .rail-row:not(:has(.ticket-context-tags)),
+[data-density~="ticket"]
+  .ticket-context-add
+  [data-slot="dropdown-menu-trigger"] {
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-weight: 400;
+}
+[data-density~="ticket"]
+  .ticket-context-line
+  .rail-row:not(:has(.ticket-context-tags)):is(:hover, [data-state="open"]),
+[data-density~="ticket"]
+  .ticket-context-add
+  [data-slot="dropdown-menu-trigger"]:is(:hover, [data-state="open"]) {
+  background: transparent;
+  box-shadow: none;
+  color: var(--foreground);
+}
+
+/* The idle Activity composer in a tab is a quiet one-line prompt. */
+[data-density~="tab"] .activity .activity-composer-idle {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+
+/* Navigation toolbars dim a control that cannot act (Design v4 `.ib.off`). */
+[data-density~="nav"] .ui-button:disabled {
+  opacity: 0.55;
+}

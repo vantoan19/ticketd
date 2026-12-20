@@ -20,11 +20,6 @@
   box-shadow: inset 0 -1px 0 var(--group-hairline);
 }
 
-/* A control that cannot act is dimmed, as Design v4's .ib.off. */
-.bt .ui-button:disabled {
-  opacity: 0.55;
-}
-
 /* Mono address bar (.url) */
 .browser-url {
   flex: 1 1 0;
