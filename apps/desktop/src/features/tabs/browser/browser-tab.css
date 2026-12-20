@@ -221,6 +221,12 @@
   text-overflow: ellipsis;
 }
 
+/* A question the page is waiting on: never cut the site or what it asks for. */
+.bn-request .bn-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .bn-muted {
   color: var(--muted-foreground);
 }

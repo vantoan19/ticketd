@@ -65,7 +65,7 @@ export function BrowserRequestBar({
     const what = describePermissionRequest(request.permissions);
     return (
       <div
-        className="bn"
+        className="bn bn-request"
         data-slot="browser-notice"
         data-notice-kind="permission-request"
         role="group"
@@ -101,7 +101,7 @@ export function BrowserRequestBar({
   const label = `${host} wants to open a ${request.scheme}: link in another app`;
   return (
     <div
-      className="bn"
+      className="bn bn-request"
       data-slot="browser-notice"
       data-notice-kind="external-app-request"
       role="group"
