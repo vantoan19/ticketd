@@ -2164,8 +2164,10 @@ test("a column pages after its grouped count fails and keeps all cards on Retry"
   expect(cards()).toHaveLength(51);
   expect(todo.queryByRole("button", { name: /^Show .*more Todo$/ })).toBeNull();
 
+  expect(screen.getByText("Couldn’t load Board totals.")).toBeTruthy();
+  expect(screen.queryByText(/Couldn't load Todo tickets/)).toBeNull();
   countOverride = null;
-  fireEvent.click(todo.getByRole("button", { name: "Retry" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await settle();
   expect(cards()).toHaveLength(51);
   expect(todo.getByLabelText("51 matching tickets")).toBeTruthy();
@@ -3147,4 +3149,21 @@ test("manual scrolling on the Board scroll container cancels an in-flight multi-
   await settle();
 
   expect(requestedOffsets).toEqual([0, 50]);
+});
+
+test("a failed count refresh keeps saved totals without promising a stale page size", async () => {
+  saved = Array.from({ length: 51 }, (_, i) => ticket(i + 1));
+  render(<App />);
+  await settle();
+  await showBoard();
+  const todo = within(screen.getByRole("region", { name: "Todo column" }));
+  expect(todo.getByRole("button", { name: "Show 1 more Todo" })).toBeTruthy();
+  countOverride = () => Promise.reject(new Error("total unavailable"));
+  saved = Array.from({ length: 100 }, (_, i) => ticket(i + 1));
+  change++;
+  await settle(2000);
+  expect(todo.getByLabelText("51 matching tickets")).toBeTruthy();
+  fireEvent.click(todo.getByRole("button", { name: "Show more Todo" }));
+  await settle();
+  expect(todo.getAllByRole("button", { name: /^T-KQ\d+/ })).toHaveLength(100);
 });

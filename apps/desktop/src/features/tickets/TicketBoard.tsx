@@ -505,6 +505,18 @@ export function TicketBoard({
         onCancel={statusAction.cancelReview}
         onConfirm={statusAction.confirmLeave}
       />
+      {workspace.board.countsFailed && (
+        <div className="board-read-error" role="status">
+          <span>Couldn’t load Board totals.</span>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void workspace.board.retryCounts()}
+          >
+            Retry
+          </Button>
+        </div>
+      )}
       {empty && <div className="ticket-scroll">{empty}</div>}
       <div
         ref={boardRef}
@@ -817,7 +829,9 @@ export function TicketBoard({
                           )}
                         {column.hasNextPage && (
                           <Pager
-                            {...(total !== null &&
+                            {...(workspace.board.countsCurrent &&
+                              column.current &&
+                              total !== null &&
                               total > items.length && {
                                 more: Math.min(
                                   BOARD_PAGE,

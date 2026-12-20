@@ -853,8 +853,8 @@ export function useTicketWorkspace(
   });
   const statusCountsState = useRead(
     statusCountsRead,
-    trash ? skip : filterArgs,
-    { active: layout !== "board", keepPreviousData: true },
+    trash || layout === "board" ? skip : filterArgs,
+    { keepPreviousData: true },
   );
   const sourceCountsState = useRead(
     sourceCountsRead,

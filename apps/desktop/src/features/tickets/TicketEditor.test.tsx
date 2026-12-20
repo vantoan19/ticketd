@@ -107,42 +107,53 @@ test("a title-only save should not overwrite an externally updated body", async 
   });
 });
 
-test("a title save keeps eligible progress when a work start is newer", async () => {
-  vi.useFakeTimers();
-  const activity = {
-    reported_at: "2026-12-19T00:00:00Z",
-    editing_agent: "codex",
-  };
-  const latest_update = { ...activity, activity_id: "work-start" };
-  const progress_summary = {
-    ...activity,
-    activity_id: "result",
-    brief: { text: "Saved a result", truncated: false },
-    updated_at: activity.reported_at,
-    supporting_document_id: null,
-  };
-  const response = { ...initial, title: "Renamed", latest_update };
-  bridge.invoke.mockResolvedValue(response);
-  const onSaved = vi.fn();
-  render(
-    <TicketEditor
-      ticket={{
-        ...initial,
-        latest_update: {
-          ...activity,
-          activity_id: progress_summary.activity_id,
-        },
-        progress_summary,
-      }}
-      onSaved={onSaved}
-    />,
-  );
-  fireEvent.change(screen.getByLabelText("Title"), {
-    target: { value: response.title },
-  });
-  await autosave();
-  expect(onSaved).toHaveBeenCalledWith({ ...response, progress_summary });
-});
+test.each(["work start", "replacement", "removal"])(
+  "a title save respects concurrent progress %s",
+  async (change) => {
+    vi.useFakeTimers();
+    const activity = {
+      reported_at: "2026-12-19T00:00:00Z",
+      editing_agent: "codex",
+    };
+    const latest_update = { ...activity, activity_id: "work-start" };
+    const progress_summary = {
+      ...activity,
+      activity_id: "result",
+      brief: { text: "Saved a result", truncated: false },
+      updated_at: activity.reported_at,
+      supporting_document_id: null,
+    };
+    const response = {
+      ...initial,
+      title: "Renamed",
+      latest_update: change === "removal" ? null : latest_update,
+      ...(change === "work start" && { progress_summary }),
+      ...(change === "replacement" && {
+        progress_summary: { ...progress_summary, activity_id: "replacement" },
+      }),
+    };
+    bridge.invoke.mockResolvedValue(response);
+    const onSaved = vi.fn();
+    render(
+      <TicketEditor
+        ticket={{
+          ...initial,
+          latest_update: {
+            ...activity,
+            activity_id: progress_summary.activity_id,
+          },
+          progress_summary,
+        }}
+        onSaved={onSaved}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Title"), {
+      target: { value: response.title },
+    });
+    await autosave();
+    expect(onSaved).toHaveBeenCalledWith(response);
+  },
+);
 
 test("reading, selection, focus and editor mode changes preserve source without saving", async () => {
   vi.useFakeTimers();

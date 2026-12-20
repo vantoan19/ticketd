@@ -72,7 +72,6 @@ type ColumnHookResult = {
   signature: string;
   loadMore: () => Promise<void>;
   retryCards: () => Promise<void>;
-  cardsFailed: boolean;
 };
 
 type PendingPlacement = {
@@ -82,18 +81,47 @@ type PendingPlacement = {
   atSignature: string;
 };
 
-type MoveCounts = {
-  key: string;
-  counts: StatusCounts | undefined;
-  pending: number;
-};
-
 type CountMove = {
-  snapshot: MoveCounts;
-  from: TicketStatus | undefined;
+  key: string;
+  token: string;
+  // Null is an Undo from outside the filter. Undefined means the origin is unknown.
+  from: TicketStatus | null | undefined;
   finish: () => void;
   finished: boolean;
 };
+
+function boardStatus(ticket: BrowseTicket, filter: FindFilter) {
+  if (
+    ticket.trashed ||
+    (filter.status && filter.status !== ticket.status) ||
+    (filter.availability && filter.availability !== ticket.availability)
+  )
+    return null;
+  return ticket.status as TicketStatus;
+}
+
+// Keep the shared count key. Only an overlapping refresh needs to observe
+// pending cards. A second move of the same card has a different token.
+function createBoardCounts() {
+  const pending = new Map<string, string>();
+  const read = {
+    ...statusCountsRead,
+    async call(filter: FindFilter) {
+      if (!pending.size) return statusCountsRead.call(filter);
+      const moves = [...pending];
+      const counts = await client.countTickets(
+        filter,
+        moves.map(([, id]) => id),
+      );
+      if (!counts.counted) return counts;
+      const observed: Record<string, TicketStatus | null> = {};
+      for (const [token, id] of moves)
+        observed[token] = counts.counted[id] ?? null;
+      return { ...counts, counted: observed };
+    },
+  };
+  return { pending, read };
+}
 
 const EMPTY_PATCHES: ReadonlyMap<string, PendingPlacement> = new Map();
 
@@ -304,11 +332,10 @@ function useBoardColumnRead(
       signature: "skipped",
       loadMore: noopAsync,
       retryCards: noopAsync,
-      cardsFailed: false,
     };
   }
 
-  const failure = cardsState.failure ?? countsState.failure;
+  const failure = cardsState.failure;
   const incompleteLimit =
     desiredLimit > 0 &&
     loadedTickets.length < desiredLimit &&
@@ -318,7 +345,6 @@ function useBoardColumnRead(
     !failure &&
     (cardsState.loadingMore ||
       cardsState.status === "loading" ||
-      countsState.status === "loading" ||
       hydratingLimit);
   const total =
     incompleteLimit || cardsState.value === undefined ? null : countTotal;
@@ -342,21 +368,15 @@ function useBoardColumnRead(
     loading,
     initialSettled:
       (cardsState.status === "ready" &&
-        countsState.status === "ready" &&
         !hydratingLimit &&
         !cardsState.loadingMore) ||
       failure !== null,
     error: failure ? failure.sentence : "",
     failed: failure !== null,
-    current:
-      cardsState.value !== undefined &&
-      countsState.value !== undefined &&
-      cardsState.current &&
-      countsState.current,
+    current: cardsState.value !== undefined && cardsState.current,
     signature,
     loadMore,
     retryCards: cardsState.retry,
-    cardsFailed: cardsState.failure !== null,
   };
 }
 
@@ -440,7 +460,8 @@ export function useTicketBoard(
     [key],
   );
 
-  const countsState = useRead(statusCountsRead, requestFilter, {
+  const [boardCounts] = useState(createBoardCounts);
+  const countsState = useRead(boardCounts.read, requestFilter, {
     active,
     keepPreviousData: true,
   });
@@ -524,13 +545,11 @@ export function useTicketBoard(
     [rawColumns, patches, baseSignature],
   );
 
-  const counts = countsState.status === "ready" ? countsState.value : undefined;
   const latestRef = useRef({
     rawColumns,
     displayed,
     baseSignature,
     patches,
-    counts,
   });
   useLayoutEffect(() => {
     latestRef.current = {
@@ -538,40 +557,35 @@ export function useTicketBoard(
       displayed,
       baseSignature,
       patches,
-      counts,
     };
-  }, [rawColumns, displayed, baseSignature, patches, counts]);
+  }, [rawColumns, displayed, baseSignature, patches]);
 
-  const moves = useRef(new Map<string, MoveCounts>());
   const beginMove = useCallback(
     (ticket: BrowseTicket): CountMove => {
-      let snapshot = moves.current.get(key);
-      if (!snapshot) {
-        snapshot = { key, counts: latestRef.current.counts, pending: 0 };
-        moves.current.set(key, snapshot);
-      }
-      snapshot.pending += 1;
-      const current = snapshot;
-      const from = latestRef.current.rawColumns.find(
-        (column) =>
-          !column.skipped &&
-          column.status === ticket.status &&
-          column.tickets.some((item) => item.id === ticket.id),
-      )?.status;
+      const token = crypto.randomUUID();
+      boardCounts.pending.set(token, ticket.id);
+      const from =
+        boardStatus(ticket, requestFilter) === null
+          ? null
+          : latestRef.current.rawColumns.find(
+              (column) =>
+                !column.skipped &&
+                column.status === ticket.status &&
+                column.tickets.some((item) => item.id === ticket.id),
+            )?.status;
       const move = {
-        snapshot: current,
+        key,
+        token,
         from,
         finished: false,
         finish() {
-          if (move.finished) return;
           move.finished = true;
-          current.pending -= 1;
-          if (current.pending === 0) moves.current.delete(key);
+          boardCounts.pending.delete(token);
         },
       };
       return move;
     },
-    [key],
+    [boardCounts, key, requestFilter],
   );
 
   const refresh = useCallback(async () => {
@@ -594,7 +608,7 @@ export function useTicketBoard(
   const retryFailed = useCallback(async () => {
     if (!active) return;
     const failedColumns = latestRef.current.rawColumns.filter(
-      (column) => column.cardsFailed,
+      (column) => column.failed,
     );
     if (failedColumns.length === 0 && !countsState.failure) {
       await refresh();
@@ -616,13 +630,7 @@ export function useTicketBoard(
 
   const matches = useCallback(
     async (ticket: Ticket): Promise<boolean> => {
-      if (
-        ticket.trashed ||
-        (requestFilter.status && requestFilter.status !== ticket.status) ||
-        (requestFilter.availability &&
-          requestFilter.availability !== ticket.availability)
-      )
-        return false;
+      if (!boardStatus(ticket, requestFilter)) return false;
       // Ask the core with the same filters. A newly moved card can be beyond the loaded prefix.
       for (let offset = 0; ; offset += PAGE_SIZE) {
         const page = await client.findTicketRows({
@@ -647,16 +655,11 @@ export function useTicketBoard(
         ids.add(ticket.id);
         return { ...current, ids, fresh: NO_FRESH };
       });
-      const targetStatus =
-        ticket.trashed ||
-        (requestFilter.availability &&
-          requestFilter.availability !== ticket.availability)
-          ? null
-          : (ticket.status as TicketStatus);
+      const targetStatus = boardStatus(ticket, requestFilter);
       const existingAt = latestRef.current.patches.get(ticket.id)?.at;
       const columns = latestRef.current.rawColumns;
       const wasOnBoard =
-        (move?.snapshot.key === key && move.from !== undefined) ||
+        (move?.key === key && move.from !== undefined) ||
         columns.some(
           (column) =>
             !column.skipped &&
@@ -715,47 +718,36 @@ export function useTicketBoard(
           );
         }
       }
-      // A count started while the move was saving may already include it.
-      // Reconcile against the pre-write counts, even if a follow-up read fails.
-      const snapshot = move?.finished ? undefined : move?.snapshot;
-      const departed = move?.from;
-      move?.finish();
       if (
-        snapshot?.key === key &&
-        snapshot.counts &&
-        departed &&
-        departed !== targetStatus &&
-        !requestFilter.availability
+        move &&
+        !move.finished &&
+        move.key === key &&
+        move.from !== undefined
       ) {
-        const from = statusCountKey[departed];
-        const to =
-          targetStatus &&
-          (!requestFilter.status || requestFilter.status === targetStatus)
-            ? statusCountKey[targetStatus]
-            : undefined;
-        const previous = snapshot.counts;
-        if (previous[from] > 0) {
-          const next = { ...previous, [from]: previous[from] - 1 };
-          if (to) next[to] += 1;
-          else next.total -= 1;
-          snapshot.counts = next;
-          fills.push(
-            updateRead(statusCountsRead, requestFilter, (counts) => {
-              // A newer count on either side may already contain this move.
-              // Other columns can always retain their latest confirmed values.
-              if (
-                counts[from] !== previous[from] ||
-                (to && counts[to] !== previous[to])
-              )
-                return counts;
-              const updated = { ...counts, [from]: next[from] };
-              if (to) updated[to] = next[to];
-              else updated.total -= 1;
-              return updated;
-            }),
-          );
-        }
+        const origin = move.from;
+        fills.push(
+          updateRead(statusCountsRead, requestFilter, (counts) => {
+            // A read begun before this move still counts the origin. A later
+            // snapshot tells us exactly where (or whether) it counted the card.
+            const observed = counts.counted?.[move.token];
+            const source = observed === undefined ? origin : observed;
+            if (source === targetStatus) return counts;
+            const next = { ...counts };
+            if (source) {
+              const from = statusCountKey[source];
+              if (!next[from]) return counts;
+              next[from]--;
+              next.total--;
+            }
+            if (targetStatus) {
+              next[statusCountKey[targetStatus]]++;
+              next.total++;
+            }
+            return next;
+          }),
+        );
       }
+      move?.finish();
       if (fills.length > 0) prime({ fills });
       setPatchState((current) => {
         if (current.key !== key || !current.byId.has(ticket.id)) return current;
@@ -791,12 +783,7 @@ export function useTicketBoard(
             : new Map<string, PendingPlacement>();
         base.set(ticket.id, {
           ticket,
-          status:
-            requestFilter.availability &&
-            (ticket.status !== "Todo" ||
-              requestFilter.availability !== ticket.availability)
-              ? null
-              : (ticket.status as TicketStatus),
+          status: boardStatus(ticket, requestFilter),
           ...(at !== undefined && { at }),
           atSignature,
         });
@@ -804,11 +791,14 @@ export function useTicketBoard(
       });
       return from;
     },
-    [key, requestFilter.availability],
+    [key, requestFilter],
   );
 
   return {
     columns: displayed,
+    countsFailed: countsState.failure !== null,
+    countsCurrent: countsState.current,
+    retryCounts,
     /** Ids of tickets the last refresh added to a board already showing. */
     fresh: advancedTracker.key === key ? advancedTracker.fresh : NO_FRESH,
     refresh,

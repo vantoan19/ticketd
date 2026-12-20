@@ -81,7 +81,11 @@ export function useBoardStatus(workspace: {
       )
       ?.getBoundingClientRect().height;
     const from = {
-      ...latest.current.board.placeTicket({ ...ticket, status: target }),
+      ...latest.current.board.placeTicket({
+        ...ticket,
+        status: target,
+        availability: null,
+      }),
       ...(height && { height }),
     };
     if (from.index < 0) return null;

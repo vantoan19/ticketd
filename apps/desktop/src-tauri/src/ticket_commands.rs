@@ -83,10 +83,46 @@ fn find_ticket_rows(
         .map_err(BridgeFailure::from)
 }
 
+#[derive(serde::Serialize)]
+struct CountedTickets {
+    #[serde(flatten)]
+    counts: StatusCounts,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    counted: std::collections::BTreeMap<String, Option<Status>>,
+}
+
+// A refresh may see some pending writes and miss others. Read just those
+// identities in the same snapshot as the total, even outside the visible page.
+fn count_snapshot(
+    workspace: &ticketd_core::Workspace,
+    mut filter: TicketFilter,
+    moving: &[String],
+) -> Result<CountedTickets, ticketd_core::Error> {
+    workspace.read(|w| {
+        let counts = w.count_tickets(&filter)?;
+        let mut counted: std::collections::BTreeMap<_, _> =
+            moving.iter().map(|id| (id.clone(), None)).collect();
+        filter.limit = 100;
+        filter.offset = 0;
+        for ids in moving.chunks(100) {
+            for ticket in w
+                .find_ticket_metadata(&filter, Some(MetadataSelection::Ids(ids)), false)?
+                .items
+            {
+                counted.insert(ticket.id, Some(ticket.status));
+            }
+        }
+        Ok(CountedTickets { counts, counted })
+    })
+}
+
 #[tauri::command]
-fn count_tickets(filter: TicketFilter) -> Result<StatusCounts, BridgeFailure> {
+fn count_tickets(
+    filter: TicketFilter,
+    moving: Option<Vec<String>>,
+) -> Result<CountedTickets, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.count_tickets(&filter))
+        .and_then(|w| count_snapshot(&w, filter, moving.as_deref().unwrap_or_default()))
         .map_err(BridgeFailure::from)
 }
 
@@ -212,19 +248,35 @@ pub(super) fn change_ticket(
     reference: String,
     patch: TicketPatch,
     request_id: Option<String>,
-) -> Result<Ticket, BridgeFailure> {
-    match open_workspace()
-        .and_then(|mut workspace| {
-            workspace.write(
-                request_id.as_deref(),
-                WriteRequest::ChangeTicket { reference, patch },
-            )
-        })
-        .map_err(BridgeFailure::from)?
-    {
-        WriteResult::Ticket(ticket) => Ok(ticket),
-        _ => Err("Unexpected ticket result".into()),
-    }
+) -> Result<ChangedTicket, BridgeFailure> {
+    let mut workspace = open_workspace()?;
+    let text_edit = patch.title.is_some() || patch.body.is_some();
+    let result = workspace.write(
+        request_id.as_deref(),
+        WriteRequest::ChangeTicket { reference, patch },
+    )?;
+    let WriteResult::Ticket(ticket) = result else {
+        return Err("Unexpected ticket result".into());
+    };
+    // A committed save still succeeds if the supplemental read fails. Omission
+    // means unknown, while an explicit null clears removed progress.
+    let progress_summary = if text_edit {
+        workspace.latest_update(&ticket.reference).ok()
+    } else {
+        None
+    };
+    Ok(ChangedTicket {
+        ticket,
+        progress_summary,
+    })
+}
+
+#[derive(serde::Serialize)]
+pub(super) struct ChangedTicket {
+    #[serde(flatten)]
+    ticket: Ticket,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    progress_summary: Option<Option<ticketd_core::LatestUpdate>>,
 }
 
 #[tauri::command]
@@ -466,3 +518,41 @@ command_family![
     set_parent: blocking,
     detach_child: blocking,
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grouped_totals_report_which_pending_cards_the_snapshot_counted()
+    -> Result<(), ticketd_core::Error> {
+        let dir = tempfile::tempdir()?;
+        let mut workspace = ticketd_core::Workspace::open(dir.path().join("tickets.sqlite3"))?;
+        let todo = workspace.create_ticket("Pending")?;
+        let other = workspace.create_ticket("Moved")?;
+        workspace.change_ticket(
+            &other.reference,
+            TicketPatch {
+                status: Some(Status::Done),
+                ..Default::default()
+            },
+        )?;
+        let snapshot = count_snapshot(
+            &workspace,
+            TicketFilter {
+                status: Some(Status::Todo),
+                limit: 1,
+                offset: 99,
+                ..Default::default()
+            },
+            &[todo.id.clone(), other.id.clone()],
+        )?;
+        assert_eq!(snapshot.counts.todo, 1);
+        assert_eq!(snapshot.counted[&todo.id], Some(Status::Todo));
+        assert_eq!(snapshot.counted[&other.id], None);
+        let ordinary = count_snapshot(&workspace, TicketFilter::default(), &[])?;
+        assert_eq!(ordinary.counts.total(), 2);
+        assert!(serde_json::to_value(ordinary)?.get("counted").is_none());
+        Ok(())
+    }
+}

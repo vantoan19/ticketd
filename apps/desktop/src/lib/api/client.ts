@@ -552,6 +552,7 @@ export type FindFilter = {
 };
 const statusCountsSchema = lazySchema(() =>
   z.object({
+    counted: z.record(z.string(), statusSchema.nullable()).optional(),
     todo: z.number().int().nonnegative(),
     in_progress: z.number().int().nonnegative(),
     in_review: z.number().int().nonnegative(),
@@ -1163,8 +1164,13 @@ export const client = {
     return page.items;
   },
   /** Counts the whole filtered result by status, ignoring its paging. */
-  async countTickets(filter: FindFilter) {
-    return statusCountsSchema.parse(await invoke("count_tickets", { filter }));
+  async countTickets(filter: FindFilter, moving?: string[]) {
+    return statusCountsSchema.parse(
+      await invoke("count_tickets", {
+        filter,
+        ...(moving?.length && { moving }),
+      }),
+    );
   },
   /** The source's comments and events retrieved for a ticket, oldest first. */
   async sourceConversation(reference: string) {
