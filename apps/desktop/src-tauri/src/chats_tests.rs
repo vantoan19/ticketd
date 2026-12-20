@@ -1409,6 +1409,26 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
     })
     .await;
 
+    f.start_sub_agent("earlier-agent", json!({"description": "Check history"}))
+        .await;
+    f.core()
+        .record_chat_observations(
+            &id,
+            vec![ChatObservation::Tool {
+                tool_id: "earlier-agent-step".to_owned(),
+                turn_id: None,
+                owner: ChatOwner::SubAgent {
+                    native_id: "earlier-agent".to_owned(),
+                },
+                name: "commandExecution".to_owned(),
+                input: json!({"command": "ls"}).to_string(),
+                state: ChatToolState::Completed,
+                output: Some("fixture output".to_owned()),
+            }],
+        )
+        .unwrap();
+    f.end_sub_agent("earlier-agent").await;
+
     emit_page(&f, &seen).await;
     f.emit(command_tool("launch", "spawn", ToolStatus::Running))
         .await;
@@ -1468,9 +1488,57 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
     }
     let (latest, _) = f.open(&id).await;
     assert!(latest.snapshot.history_start.unwrap() > recent.snapshot.history_start.unwrap());
+    let before = recent.snapshot.history_start.unwrap();
+    assert!(
+        f.chats
+            .earlier("another-chat", recent.subscription, before)
+            .await
+            .is_err()
+    );
+    f.chats
+        .earlier(&id, recent.subscription, before)
+        .await
+        .unwrap();
+    let updates = recent_feed.lock().unwrap().clone();
+    let page = updates
+        .iter()
+        .find(|update| update["kind"] == "history")
+        .unwrap();
+    let mut combined = page["items"].as_array().unwrap().clone();
+    assert!(combined.iter().any(|item| {
+        item["id"] == "earlier-agent-step"
+            && item["owner"] == "earlier-agent"
+            && item["turn_id"] == "earlier-agent:run-1"
+    }));
+    assert!(combined.len() < 200);
+    assert_eq!(page["earlier"], false);
+    combined.extend(
+        recent
+            .snapshot
+            .items
+            .iter()
+            .map(|item| serde_json::to_value(item).unwrap()),
+    );
+    for update in &updates {
+        if update["kind"] != "item" {
+            continue;
+        }
+        let item = &update["item"];
+        let known = combined.iter_mut().find(|known| known["id"] == item["id"]);
+        if let Some(known) = known {
+            *known = item.clone();
+        } else {
+            combined.push(item.clone());
+        }
+    }
+
     let (opened, seen) = f
-        .open_with_history(&id, recent.snapshot.history_start, true)
+        .open_with_history(&id, page["history_start"].as_i64(), false)
         .await;
+    assert_eq!(
+        serde_json::to_value(&opened.snapshot.items).unwrap(),
+        json!(combined)
+    );
     assert!(!opened.snapshot.earlier);
     let messages: Vec<_> = opened
         .snapshot
@@ -1509,6 +1577,101 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
         .filter_map(|change| change["item"]["text"].as_str())
         .collect();
     assert_eq!(replies, ["The latest reply"]);
+}
+
+#[tokio::test]
+async fn an_earlier_tool_keeps_its_saved_metadata_during_a_live_update() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    let (_, full_feed) = f.open(&id).await;
+    let agent = "history-agent";
+    let native_item = "old-step";
+    f.start_sub_agent(agent, json!({"description": "Read reports"}))
+        .await;
+    let detail = || {
+        Some(ProviderDetail::new(
+            "commandExecution",
+            r#"{"type":"commandExecution","command":"ls"}"#,
+        ))
+    };
+    f.emit(EventKind::SubAgentToolUpdated {
+        sub_agent: NativeSubAgentId::new(agent),
+        item: NativeItemId::new(native_item),
+        title: "commandExecution".into(),
+        status: ToolStatus::Running,
+        output: None,
+        detail: detail(),
+    })
+    .await;
+    wait_until("the sub-agent's Step was saved", || {
+        saw_saved_step(&full_feed.lock().unwrap(), ":old-step", "running")
+    })
+    .await;
+    f.end_sub_agent(agent).await;
+    f.append_completed_steps(&id, ticketd_chat_host::SNAPSHOT_ITEMS);
+    let (recent, feed) = f.open(&id).await;
+    let before = recent.snapshot.history_start.unwrap();
+    assert!(recent.snapshot.earlier);
+
+    // Hold the Workspace writer while an accepted harness update is already
+    // visible. The earlier-page read can still see the saved row in WAL mode.
+    let writer = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    f.emit(EventKind::ToolUpdated {
+        turn: turn(),
+        item: NativeItemId::new(native_item),
+        title: "commandExecution".into(),
+        status: ToolStatus::Succeeded,
+        output: Some("latest tool output".into()),
+        detail: detail(),
+    })
+    .await;
+    let matches_step = |item: &Value| {
+        item["id"]
+            .as_str()
+            .is_some_and(|id| id.ends_with(":old-step"))
+    };
+    wait_until("the accepted Step is projected before it can save", || {
+        feed.lock().unwrap().iter().any(|update| {
+            let item = &update["item"];
+            matches_step(item) && item["steps"][0]["state"] == "done"
+        })
+    })
+    .await;
+    f.chats
+        .earlier(&id, recent.subscription, before)
+        .await
+        .unwrap();
+    let page = feed
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|change| change["kind"] == "history")
+        .unwrap()
+        .clone();
+    let revealed = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| matches_step(item))
+        .unwrap();
+    let (full, _) = f
+        .open_with_history(&id, page["history_start"].as_i64(), false)
+        .await;
+    let expected = full
+        .snapshot
+        .items
+        .iter()
+        .map(|item| serde_json::to_value(item).unwrap())
+        .find(matches_step)
+        .unwrap();
+    assert_eq!(expected["owner"], agent);
+    assert_eq!(expected["turn_id"], "history-agent:run-1");
+    assert!(expected["steps"][0]["started_at"].is_string());
+    assert_eq!(expected["steps"][0]["state"], "done");
+    assert_eq!(*revealed, expected);
+    writer.execute_batch("ROLLBACK").unwrap();
 }
 
 #[tokio::test(start_paused = true)]
@@ -4070,6 +4233,198 @@ async fn the_list_is_not_read_again_for_checkpointed_text_and_shared_folders_are
     assert_eq!(opened.snapshot.chat.folder.shared_with[0].id, id);
     let (opened, _) = f.open(&id).await;
     assert_eq!(titles(&opened), ["second"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn folder_peers_open_and_refresh_without_reading_an_unrelated_chat() {
+    let f = Fixture::new().await;
+    let other_folder = f.dir.path().join("unrelated");
+    std::fs::create_dir(&other_folder).unwrap();
+    let mut workspace = f.core();
+    let target = saved_folder_chat(&mut workspace, Some("Target"), f.dir.path());
+    let peer = saved_folder_chat(&mut workspace, Some("Peer"), f.dir.path());
+    let unrelated = saved_folder_chat(&mut workspace, Some("Unrelated"), &other_folder);
+    drop(workspace);
+    let (_, seen) = f.open(&target).await;
+
+    // A malformed account in the other folder makes a full Chat read fail.
+    let db = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+    db.execute(
+        "UPDATE chats SET codex_account = 'malformed' WHERE id = ?1",
+        [&unrelated],
+    )
+    .unwrap();
+    drop(db);
+    assert!(f.core().chat(&unrelated).is_err());
+
+    let (opened, _) = f.open(&target).await;
+    let shared = &opened.snapshot.chat.folder.shared_with;
+    assert_eq!(shared.len(), 1);
+    assert_eq!(shared[0].id, peer);
+    assert_eq!(shared[0].title, "Peer");
+
+    f.core()
+        .set_chat_title(&peer, Some("Renamed peer"))
+        .unwrap();
+    crate::wake::CHANGED.notify();
+    wait_until("the existing view refreshes the peer's title", || {
+        seen.lock().unwrap().iter().any(|event| {
+            event["chat"]["folder"]["shared_with"]
+                == json!([{ "id": peer, "title": "Renamed peer", "retention": "active" }])
+        })
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn folder_peers_follow_retention_moves_and_workspace_replacement() {
+    let f = Fixture::new().await;
+    let original = f.dir.path().join("original");
+    let moved = f.dir.path().join("moved");
+    std::fs::create_dir(&original).unwrap();
+    let original = original.canonicalize().unwrap();
+    let mut workspace = f.core();
+    let target = saved_folder_chat(&mut workspace, Some("Current Chat"), &original);
+    let pinned = saved_folder_chat(&mut workspace, Some("Pinned peer"), &original);
+    workspace.set_chat_pinned(&pinned, true).unwrap();
+    let untitled = saved_folder_chat(&mut workspace, None, &original);
+    let archived = saved_folder_chat(&mut workspace, Some("Archived peer"), &original);
+    workspace.set_chat_pinned(&archived, true).unwrap();
+    workspace.set_chat_archived(&archived, true).unwrap();
+    let newer_archive = saved_folder_chat(&mut workspace, Some("Newer archive"), &original);
+    workspace.set_chat_archived(&newer_archive, true).unwrap();
+    let ticket = workspace.create_ticket("Observed work").unwrap();
+    let backup = f.dir.path().join("before-move.ticketd-backup");
+    assert!(workspace.backup(&backup).unwrap());
+    let complete = expected_folder_peers(&workspace, &target);
+    assert_eq!(
+        complete
+            .iter()
+            .map(|chat| chat.id.as_str())
+            .collect::<Vec<_>>(),
+        [
+            &pinned[..],
+            &untitled[..],
+            &newer_archive[..],
+            &archived[..]
+        ]
+    );
+    drop(workspace);
+
+    let (opened, seen) = f.open(&target).await;
+    assert_eq!(opened.snapshot.chat.folder.shared_with, complete);
+    assert!(opened.snapshot.chat.links.is_empty());
+
+    async fn refresh(seen: &Arc<Mutex<Vec<Value>>>, peers: &[chat_view::SharedChat]) {
+        let expected = json!(peers);
+        crate::wake::CHANGED.notify();
+        wait_until("the open Chat publishes its new folder peers", || {
+            seen.lock()
+                .unwrap()
+                .iter()
+                .rev()
+                .any(|event| event["chat"]["folder"]["shared_with"] == expected)
+        })
+        .await;
+    }
+
+    f.chats
+        .set_retention(&archived, Retention::Trash)
+        .await
+        .unwrap();
+    refresh(&seen, &complete[..3]).await;
+    f.chats
+        .set_retention(&archived, Retention::Restore)
+        .await
+        .unwrap();
+    let restored_peers = expected_folder_peers(&f.core(), &target);
+    refresh(&seen, &restored_peers).await;
+
+    // Simulate an accepted link observation that the Workspace has yet to settle.
+    let db = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+    db.execute(
+        "INSERT INTO chat_link_observations (chat_id, action, kind, target_id, source)
+         VALUES (?1, 'explicit_link', 'ticket', ?2, 'cli')",
+        [&target, &ticket.id],
+    )
+    .unwrap();
+    drop(db);
+    crate::wake::CHANGED.notify();
+    wait_until("the unresolved link appears in the open Chat", || {
+        seen.lock().unwrap().iter().any(|event| {
+            event["chat"]["links"][0]["id"] == ticket.id
+                && event["chat"]["folder"]["shared_with"] == json!(restored_peers)
+        })
+    })
+    .await;
+
+    std::fs::rename(&original, &moved).unwrap();
+    f.chats.recheck_folders().await.unwrap();
+    let missing_peers = expected_folder_peers(&f.core(), &target);
+    wait_until("the open Chat sees its missing folder", || {
+        seen.lock().unwrap().iter().any(|event| {
+            event["chat"]["folder"]["missing"] == true
+                && event["chat"]["folder"]["shared_with"] == json!(missing_peers)
+        })
+    })
+    .await;
+    f.chats
+        .set_folder(&target, moved.to_str().unwrap())
+        .await
+        .unwrap();
+    refresh(&seen, &[]).await;
+    let (moved_view, _) = f.open(&target).await;
+    assert!(!moved_view.snapshot.chat.folder.missing);
+    assert!(moved_view.snapshot.chat.folder.shared_with.is_empty());
+
+    std::fs::rename(&moved, &original).unwrap();
+    let live = f.dir.path().join("workspace.sqlite3");
+    f.chats
+        .restore(backup, move |backup| {
+            crate::chat_commands::replace_workspace(&live, &backup, || {
+                ticketd_core::WorkspaceSession::for_file(&live)
+            })
+        })
+        .await
+        .unwrap();
+    let (replacement, _) = f.open(&target).await;
+    assert_eq!(replacement.snapshot.chat.folder.shared_with, complete);
+    assert!(!replacement.snapshot.chat.folder.missing);
+    assert!(replacement.snapshot.chat.links.is_empty());
+}
+
+fn expected_folder_peers(workspace: &Workspace, target: &str) -> Vec<chat_view::SharedChat> {
+    let folder = workspace.chat(target).unwrap().execution_folder;
+    let mut chats = workspace.list_chats(ChatListFilter::Active).unwrap();
+    chats.extend(workspace.list_chats(ChatListFilter::Archived).unwrap());
+    chats
+        .into_iter()
+        .filter(|chat| chat.id != target && chat.execution_folder == folder)
+        .map(|chat| {
+            let retention = chat_view::retention(&chat);
+            chat_view::SharedChat {
+                id: chat.id,
+                title: chat.title.unwrap_or_else(|| "Untitled Chat".to_owned()),
+                retention,
+            }
+        })
+        .collect()
+}
+
+fn saved_folder_chat(workspace: &mut Workspace, title: Option<&str>, folder: &Path) -> String {
+    workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: title.map(str::to_owned),
+                harness: "codex".to_owned(),
+                execution_folder: folder.to_string_lossy().into_owned(),
+                folder_managed: false,
+                links: vec![],
+            },
+        )
+        .unwrap()
+        .id
 }
 
 #[tokio::test(start_paused = true)]

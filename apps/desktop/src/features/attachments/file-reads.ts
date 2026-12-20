@@ -26,6 +26,13 @@ type CurrentWorkFilter = {
   includeStackMembers: boolean;
 };
 
+export const attachmentVersionPreviewRead = read({
+  key: "file-version-preview",
+  call: ({ workspace, target }: { workspace: string; target: string }) =>
+    attachments.preview(workspace, target),
+  failure: "read this version",
+});
+
 const currentWork = read({
   key: "files-current-work",
   call: async ({

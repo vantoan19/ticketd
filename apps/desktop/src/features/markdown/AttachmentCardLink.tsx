@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState, type MouseEventHandler } from "react";
+import { useContext, useState, type MouseEventHandler } from "react";
 import { AttachmentCard } from "@/features/attachments/AttachmentCard";
 import { AttachmentLink } from "@/features/attachments/AttachmentLink";
 import { FileIcon } from "@/features/attachments/AttachmentThumbnail";
@@ -7,8 +7,8 @@ import type { ReferenceReplacement } from "@/features/attachments/AttachmentPrev
 import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
 import { PlacePreview } from "@/features/attachments/AttachmentPlace";
 import { FileCard } from "@/features/attachments/FileCard";
-import { attachments } from "@/lib/api/attachments";
-import { useWorkspaceChange, useWorkspaceScope } from "@/lib/workspace-change";
+import { attachmentLinkRead, useRead } from "@/lib/workspace-reads";
+import { FailureCaption } from "@/components/ui/failure-alert";
 import { useAvailability } from "@/features/sync-review/availability";
 
 /**
@@ -25,15 +25,8 @@ export function AttachmentCardLink({
   label: string | undefined;
   onReplace?: ReferenceReplacement | undefined;
 }) {
-  const change = useWorkspaceChange();
-  const scope = useWorkspaceScope();
-  const [found, setFound] = useState<
-    | {
-        scope: symbol;
-        file: Awaited<ReturnType<typeof attachments.resolve>> | null;
-      }
-    | undefined
-  >();
+  const resolved = useRead(attachmentLinkRead, uri, { keepPreviousData: true });
+  const file = resolved.value;
   // The reference and replacement the viewer opened on: a later edit of the text
   // must not retarget an open viewer or its Replace picker.
   const [opened, setOpened] = useState<{
@@ -46,29 +39,30 @@ export function AttachmentCardLink({
       openInPane(uri, label ?? file?.display_name, event.currentTarget);
     else setOpened({ uri, replace: onReplace });
   };
-  useEffect(() => {
-    let current = true;
-    attachments.resolve(uri).then(
-      (file) => current && setFound({ scope, file }),
-      () => current && setFound({ scope, file: null }),
-    );
-    return () => {
-      current = false;
-    };
-  }, [uri, change, scope]);
-  // A Replace rewrites the address in place: until the new one answers the card keeps
-  // showing the file it had, so it stays one element and focus can come back to it.
-  const file = found?.scope === scope ? found.file : undefined;
   const kept = file?.kept_version;
   const availability = useAvailability(
     file && !kept && file.kind === "local_snapshot" ? [file.id] : [],
   );
-  if (file === null && !openInPane)
+  if ((file === null || (!file && resolved.failure)) && !openInPane)
     return (
-      <AttachmentLink uri={uri} onReplace={onReplace}>
-        {label ?? "Attachment"}
-      </AttachmentLink>
+      <>
+        <AttachmentLink uri={uri} onReplace={onReplace}>
+          {label ?? "Attachment"}
+        </AttachmentLink>
+        {resolved.failure && (
+          <FailureCaption
+            failure={resolved.failure}
+            onRetry={resolved.retry}
+            showSentence
+          />
+        )}
+      </>
     );
+  const failure = resolved.failure
+    ? { failure: resolved.failure, onRetry: resolved.retry }
+    : file && !kept
+      ? availability.failedRead([file.id])
+      : undefined;
   const fallback = label ?? "Attachment";
   const fallbackType = fileType(fallback);
   const card = file ? (
@@ -77,7 +71,13 @@ export function AttachmentCardLink({
       label={label}
       keptVersionLabel={kept?.label ?? undefined}
       storage={kept ? undefined : availability.of(file.id)}
-      storageKnown={Boolean(kept) || availability.knownFor(file.id)}
+      storageKnown={
+        Boolean(kept) ||
+        (availability.knownFor(file.id) && !availability.omittedFor(file.id))
+      }
+      storageCurrent={
+        resolved.current && (Boolean(kept) || availability.currentFor(file.id))
+      }
       showTextExcerpt={Boolean(openInPane)}
       onOpen={open}
     />
@@ -93,6 +93,7 @@ export function AttachmentCardLink({
   return (
     <>
       {openInPane ? <div data-chat-file-opener="">{card}</div> : card}
+      {failure && <FailureCaption showSentence {...failure} />}
       {opened && (
         <PlacePreview
           uri={opened.uri}

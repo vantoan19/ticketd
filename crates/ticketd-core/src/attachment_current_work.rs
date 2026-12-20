@@ -37,6 +37,7 @@ use crate::{
     embedded_attachments::destinations_in_order,
 };
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentBrowseRow {
     pub attachment: Attachment,
@@ -69,6 +70,7 @@ pub struct AttachmentCurrentWork {
 
 /// Current work for the navigator. A folded stack carries its three stills
 /// in `files` and enough metadata to keep its count, order and unread state.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct AttachmentCurrentWorkNavigator {
     pub groups: Vec<AttachmentNavigatorGroup>,
@@ -78,16 +80,22 @@ pub struct AttachmentCurrentWorkNavigator {
     pub unused_size_bytes: u64,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct AttachmentNavigatorGroup {
     pub plan: Option<AttachmentHomePlan>,
     pub files: Vec<AttachmentBrowseRow>,
+    #[cfg_attr(
+        feature = "desktop-bindings",
+        ts(as = "Option<Vec<AttachmentCurrentStack>>", optional)
+    )]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub stacks: Vec<AttachmentCurrentStack>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folded_count: Option<u32>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct AttachmentCurrentStack {
     pub source: AttachmentHome,
@@ -96,6 +104,7 @@ pub struct AttachmentCurrentStack {
     pub has_tags: bool,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct AttachmentStackMember {
     pub id: String,

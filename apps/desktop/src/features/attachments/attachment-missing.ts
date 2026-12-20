@@ -1,31 +1,40 @@
 import { useEffect, useState } from "react";
+import { useVisible } from "@/lib/workspace-reads";
+import { useWorkspaceScope } from "@/lib/workspace-change";
 import type { Attachment } from "@/lib/api/attachments";
 import { purged } from "./file-words";
 import { cardWorkspace, readCardPreview } from "./card-preview";
 
 /**
  * Whether a kept local file's stored copy is gone from this computer, for the
- * card's "Missing" caption. Asked only once `wanted` (the card is near the
- * viewport, and the file is not simply waiting in the sync storage). A failed
- * read says nothing, so the card stays as it was.
+ * card's "Missing" caption. A probe waits for fresh storage facts, and the
+ * last answer can still be shown for the same local payload during a refresh.
  */
-export function useMissing(file: Attachment, wanted: boolean): boolean {
+export function useMissing(
+  file: Attachment,
+  available: boolean,
+  shouldRead: boolean,
+): boolean {
+  const scope = useWorkspaceScope();
+  const visible = useVisible();
   const asks =
     file.kind === "local_snapshot" && !file.quarantined && !purged(file);
   const { id, locator } = file;
   const [found, setFound] = useState<{
+    scope: symbol;
     id: string;
     locator: string;
     missing: boolean;
   } | null>(null);
   useEffect(() => {
-    if (!wanted || !asks) return;
+    if (!visible || !available || !shouldRead || !asks) return;
     let current = true;
     void (async () => {
       const workspace = await cardWorkspace();
       const info = await readCardPreview(workspace, id, locator);
       if (current)
         setFound({
+          scope,
           id,
           locator,
           missing: info.status === "missing" || info.status === "incomplete",
@@ -34,11 +43,12 @@ export function useMissing(file: Attachment, wanted: boolean): boolean {
     return () => {
       current = false;
     };
-  }, [wanted, asks, id, locator]);
+  }, [scope, visible, available, shouldRead, asks, id, locator]);
   return (
-    wanted &&
+    available &&
     asks &&
-    found?.id === id &&
+    found?.scope === scope &&
+    found.id === id &&
     found.locator === locator &&
     found.missing
   );

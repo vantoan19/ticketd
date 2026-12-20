@@ -8,6 +8,8 @@ export function storedBlocked(preview: Preview): string | null {
   if (preview.stored?.state === "downloading") return "Downloading…";
   if (preview.signedOut) return "Sign in to download it.";
   if (preview.awaited) return "Download it first.";
+  if (preview.availabilityOmitted)
+    return "This Workspace did not list the file.";
   if (!preview.availabilityKnown)
     return (
       preview.availabilityFailure?.title ?? "Checking where the file is stored…"

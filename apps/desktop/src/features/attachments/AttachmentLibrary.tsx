@@ -750,14 +750,8 @@ function Library({
     availabilityIds = localAttachmentIds(visibleFiles);
   }
   const availability = useAvailability(availabilityIds, listShown);
-  const isThumbnailAvailable = (id: string) => {
-    const state = availability.of(id)?.state;
-    return (
-      availability.knownFor(id) &&
-      state !== "not_downloaded" &&
-      state !== "downloading"
-    );
-  };
+  const thumbnailStorage = availability.thumbnailFor;
+  const storageFailure = availability.failedRead();
   const visibleIds = tagSections
     ? tagSections.groups.flatMap(({ key, items }) => [
         `group:${key}`,
@@ -1054,7 +1048,10 @@ function Library({
         {...(occurrenceId && { occurrenceId })}
         homeInSet={homeInSet}
         availability={availability.of(file.id)}
-        availabilityKnown={availability.knownFor(file.id)}
+        availabilityKnown={
+          availability.knownFor(file.id) && !availability.omittedFor(file.id)
+        }
+        thumbnailStorage={thumbnailStorage(file.id)}
         open={selected?.id === file.id}
         roving={roving.item(occurrenceId ?? file.id)}
         onOpen={() => selectFile(file, false, from)}
@@ -1131,7 +1128,7 @@ function Library({
               label={label}
               item={roving.item}
               renderRow={renderRow}
-              isThumbnailAvailable={isThumbnailAvailable}
+              thumbnailStorage={thumbnailStorage}
               onSelectStack={selectStack}
               selectedStackId={sheet?.stackId}
               openedHere={openedHere}
@@ -1163,7 +1160,7 @@ function Library({
                 label={label}
                 item={roving.item}
                 renderRow={renderRow}
-                isThumbnailAvailable={isThumbnailAvailable}
+                thumbnailStorage={thumbnailStorage}
                 onSelectStack={selectStack}
                 selectedStackId={sheet?.stackId}
               />
@@ -1228,7 +1225,7 @@ function Library({
                   label="Name matches"
                   item={roving.item}
                   renderRow={renderRow}
-                  isThumbnailAvailable={isThumbnailAvailable}
+                  thumbnailStorage={thumbnailStorage}
                 />
               </section>
             )}
@@ -1252,7 +1249,7 @@ function Library({
                       stack ?? flattenedSearchStacks.get(row.attachment.id),
                     )
                   }
-                  isThumbnailAvailable={isThumbnailAvailable}
+                  thumbnailStorage={thumbnailStorage}
                   onSelectStack={selectStack}
                   selectedStackId={sheet?.stackId}
                   query={query}
@@ -1531,6 +1528,9 @@ function Library({
               onRetry={retryStale}
               size="compact"
             />
+          )}
+          {storageFailure && (
+            <FailureAlert size="compact" {...storageFailure} />
           )}
           {body}
         </div>

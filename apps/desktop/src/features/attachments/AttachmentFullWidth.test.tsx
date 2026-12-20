@@ -1,5 +1,6 @@
 import { mockFileViewReads } from "@/test/bridge-defaults";
 // @vitest-environment jsdom
+import { registeredFileAvailability } from "@/test/bridge-defaults";
 import {
   act,
   cleanup,
@@ -88,7 +89,7 @@ function serveFiles(hasHome = true) {
       case "attachment_home_set":
         return hasHome ? [row(before, home), row(after, home)] : [];
       case "attachment_availability":
-        return [];
+        return registeredFileAvailability(args, [before.id, after.id]);
       case "attachment_workspace_id":
         return "workspace";
       case "attachment_preview":

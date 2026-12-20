@@ -328,7 +328,7 @@ pub async fn attachment_preview(
                 if static_only.unwrap_or(false) {
                     w.attachment_card_preview(&workspace, &id)
                 } else {
-                    w.attachment_preview(&workspace, &id)
+                    w.attachment_viewer_preview(&workspace, &id)
                 }
             })
             .map_err(BridgeFailure::from)
@@ -814,11 +814,13 @@ pub fn unused_attachments(
         .map_err(BridgeFailure::from)
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize)]
 pub struct AttachmentSearchRow {
     #[serde(flatten)]
-    result: ticketd_core::AttachmentSearchResult,
+    result: ticketd_core::AttachmentSearchResult<ticketd_core::AttachmentProtectionSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     owner_label: Option<String>,
 }
 
@@ -832,7 +834,7 @@ pub async fn search_attachments(
     blocking(move || {
         open_workspace()
             .and_then(|w| {
-                let rows = w.search_attachments_filtered(
+                let rows = w.search_attachments_with_protections(
                     &query,
                     file_type.unwrap_or_default(),
                     &tag_filter.unwrap_or_default(),

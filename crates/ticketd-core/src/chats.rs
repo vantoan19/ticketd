@@ -1176,6 +1176,18 @@ pub enum ChatItem {
 }
 
 impl ChatItem {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Session(item) => &item.id,
+            Self::Message(item) => &item.id,
+            Self::Turn(item) => &item.id,
+            Self::Tool(item) => &item.id,
+            Self::Interaction(item) => &item.id,
+            Self::Notice(item) => &item.id,
+            Self::SubAgentRun(item) => &item.id,
+        }
+    }
+
     pub fn position(&self) -> i64 {
         match self {
             Self::Session(item) => item.position,
@@ -1690,6 +1702,18 @@ fn list_scope(filter: ChatListFilter) -> &'static str {
 /// Most recently changed first.
 const LIST_ORDER: &str =
     "(SELECT MAX(sequence) FROM chat_changes WHERE chat_id = chats.id) DESC, id";
+
+const FOLDER_PEER_COLUMNS: &str = "id, title, archived, trashed";
+const FOLDER_PEER_SCOPE: &str = "trashed = 0 AND automation_run_id IS NULL";
+
+fn folder_peer_from_row(row: &Row<'_>) -> rusqlite::Result<FolderChat> {
+    Ok(FolderChat {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        archived: row.get(2)?,
+        trashed: row.get(3)?,
+    })
+}
 
 fn chat_list_order(filter: ChatListFilter) -> String {
     match filter {
@@ -3893,6 +3917,21 @@ impl Workspace {
             .collect()
     }
 
+    /// The other Chats in this saved execution folder, in Active then Archived list order.
+    pub fn chat_folder_peers(&self, chat: &Chat) -> Result<Vec<FolderChat>, Error> {
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT {FOLDER_PEER_COLUMNS} FROM chats
+             WHERE execution_folder = ?1 AND id <> ?2
+               AND {FOLDER_PEER_SCOPE}
+             ORDER BY archived, CASE WHEN archived = 0 THEN pinned END DESC, {LIST_ORDER}"
+        ))?;
+        let peers = statement.query_map(
+            params![chat.execution_folder, chat.id],
+            folder_peer_from_row,
+        )?;
+        Ok(peers.collect::<Result<_, _>>()?)
+    }
+
     /// The Chats a list shows, as [`Workspace::list_chats`] reads them, each with the
     /// other Chats outside the trash that work in its folder. A fixed number of queries
     /// however many Chats there are.
@@ -3935,25 +3974,17 @@ impl Workspace {
                     Ok((row.get::<_, String>(12)?, turn_from_row(row)?))
                 })?
                 .collect::<Result<_, _>>()?;
-            // The Chats outside the trash, in the order the Active and then the Archived
-            // list show them, that share a folder with a Chat of this list.
+            // The summary's folder peers are Active before Archived, newest first
+            // within each section, independent of pinning.
             let mut statement = connection.prepare_cached(&format!(
-                "SELECT id, title, archived, trashed, execution_folder FROM chats
-                  WHERE trashed = 0 AND automation_run_id IS NULL
+                "SELECT {FOLDER_PEER_COLUMNS}, execution_folder FROM chats
+                  WHERE {FOLDER_PEER_SCOPE}
                     AND execution_folder IN (SELECT execution_folder FROM chats WHERE id IN (SELECT value FROM json_each(?1)))
                   ORDER BY archived, {LIST_ORDER}"
             ))?;
             let mut by_folder: HashMap<String, Vec<FolderChat>> = HashMap::new();
             for found in statement.query_map([&ids], |row| {
-                Ok((
-                    row.get::<_, String>(4)?,
-                    FolderChat {
-                        id: row.get(0)?,
-                        title: row.get(1)?,
-                        archived: row.get(2)?,
-                        trashed: row.get(3)?,
-                    },
-                ))
+                Ok((row.get::<_, String>(4)?, folder_peer_from_row(row)?))
             })? {
                 let (folder, chat) = found?;
                 by_folder.entry(folder).or_default().push(chat);

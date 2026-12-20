@@ -7,7 +7,7 @@ use super::{
     MAX_CONNECTIONS_PER_ORIGIN, PreviewHost, PreviewSession, authorize_attachment,
     connection_permit,
 };
-use ticketd_core::Workspace;
+use ticketd_core::{AttachmentHtmlBundle, AttachmentHtmlPreview, PreviewStatus, Workspace};
 
 const FIRST: &[u8] = b"\xEF\xBB\xBF<!-- header -->\n<!DOCTYPE html><main>First report</main>";
 const SECOND: &[u8] = b"<!doctype html><main>Second report</main>";
@@ -35,17 +35,20 @@ async fn external_links_require_a_live_preview() {
     let session = host
         .open(
             || {
-                Ok((
-                    "index.html".into(),
-                    Vec::new(),
+                Ok(AttachmentHtmlPreview::Session((
+                    AttachmentHtmlBundle {
+                        default_entry: "index.html".into(),
+                        pages: Vec::new(),
+                    },
                     std::sync::Arc::new(|_| {
                         unreachable!("link authorization does not read attachments")
                     }),
-                ))
+                )))
             },
             "tauri://localhost".into(),
         )
         .await
+        .map(expect_session)
         .unwrap();
     tokio::time::pause();
 
@@ -450,6 +453,24 @@ async fn open_attachment(
     identity: &str,
     id: String,
 ) -> Result<PreviewSession, crate::BridgeFailure> {
+    open_attachment_result(host, db, identity, id)
+        .await
+        .map(expect_session)
+}
+
+fn expect_session(preview: AttachmentHtmlPreview<PreviewSession>) -> PreviewSession {
+    let AttachmentHtmlPreview::Session(session) = preview else {
+        panic!("expected a live HTML preview");
+    };
+    session
+}
+
+async fn open_attachment_result(
+    host: &PreviewHost,
+    db: &std::path::Path,
+    identity: &str,
+    id: String,
+) -> Result<AttachmentHtmlPreview<PreviewSession>, crate::BridgeFailure> {
     let db = db.to_owned();
     let identity = identity.to_owned();
     host.open(
@@ -457,6 +478,65 @@ async fn open_attachment(
         "tauri://localhost".to_owned(),
     )
     .await
+}
+
+#[tokio::test]
+async fn ordinary_and_rejected_zips_return_file_fallbacks_without_opening_a_session() {
+    use std::io::{Cursor, Write};
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&db).unwrap();
+    let identity = workspace.attachment_workspace_id().unwrap();
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("readme.txt", SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(b"Ordinary archive").unwrap();
+    let ordinary = zip.finish().unwrap().into_inner();
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    for entry in 0..2001 {
+        zip.start_file(format!("{entry}.html"), SimpleFileOptions::default())
+            .unwrap();
+    }
+    let too_large = zip.finish().unwrap().into_inner();
+    let host = PreviewHost::default();
+    for (name, bytes, expected_status, expected_message) in [
+        (
+            "ordinary",
+            ordinary.as_slice(),
+            PreviewStatus::Unsupported,
+            None,
+        ),
+        (
+            "invalid",
+            b"Not a ZIP archive",
+            PreviewStatus::InvalidArchive,
+            Some("This ZIP archive is damaged or uses an unsupported format."),
+        ),
+        (
+            "too large",
+            too_large.as_slice(),
+            PreviewStatus::TooLarge,
+            Some("This ZIP archive exceeds the preview limit of 2,000 entries."),
+        ),
+    ] {
+        let file = workspace
+            .import_attachment_bytes(name, "bundle.zip", bytes, |_, _| true)
+            .unwrap();
+        let AttachmentHtmlPreview::Archive {
+            archive_status,
+            message,
+        } = open_attachment_result(&host, &db, &identity, file.id)
+            .await
+            .unwrap()
+        else {
+            panic!("{name} ZIP should give a file fallback");
+        };
+        assert_eq!(archive_status, expected_status, "{name}");
+        assert_eq!(message.as_deref(), expected_message, "{name}");
+        assert!(host.registry.lock().unwrap().listeners.is_empty());
+    }
 }
 
 #[tokio::test]
@@ -595,6 +675,7 @@ async fn a_live_zip_rejects_same_size_edits_and_workspace_switches() {
             "tauri://localhost".into(),
         )
         .await
+        .map(expect_session)
         .unwrap();
     assert_eq!(
         fetch(&active, "GET", &asset(&active), "").await.1,
@@ -627,6 +708,10 @@ async fn a_preview_held_before_delivery_obeys_workspace_file_and_session_revocat
         (true, "quarantine"),
         (true, "quarantine and restore"),
         (true, "Workspace switch"),
+        (true, "merge and undo"),
+        (true, "revision expiry"),
+        (false, "merge and undo"),
+        (false, "revision expiry"),
         (false, "quarantine"),
         (false, "quarantine and restore"),
         (false, "Workspace switch"),
@@ -651,7 +736,7 @@ async fn a_preview_held_before_delivery_obeys_workspace_file_and_session_revocat
                 |_, _| true,
             )
             .unwrap();
-        let file_id = if change == "quarantine and restore" {
+        let file_id = if matches!(change, "quarantine and restore" | "revision expiry") {
             // Quarantine moves the current payload. The kept payload does not
             // move, so even a change-time stamp cannot detect the lifecycle.
             let revision = &workspace.attachment_history(&file.id).unwrap()[0].id;
@@ -683,11 +768,14 @@ async fn a_preview_held_before_delivery_obeys_workspace_file_and_session_revocat
         let session = host
             .open(
                 move || {
-                    let (entry, pages, read) = authorize_attachment(
+                    let AttachmentHtmlPreview::Session((manifest, read)) = authorize_attachment(
                         move || Workspace::open(open_db.lock().unwrap().as_path()).map(Box::new),
                         &identity,
                         &file_id,
-                    )?;
+                    )?
+                    else {
+                        panic!("the report should open a live session");
+                    };
                     let held = std::sync::Arc::new(move |path: &str| {
                         let payload = read(path)?;
                         if let Some(ready) = read_finished.lock().unwrap().take() {
@@ -702,11 +790,12 @@ async fn a_preview_held_before_delivery_obeys_workspace_file_and_session_revocat
                         }
                         Ok(payload)
                     });
-                    Ok((entry, pages, held))
+                    Ok(AttachmentHtmlPreview::Session((manifest, held)))
                 },
                 "tauri://localhost".into(),
             )
             .await
+            .map(expect_session)
             .unwrap();
         let token = session.token.clone();
         let fetch_asset = tokio::spawn(async move {
@@ -737,6 +826,18 @@ async fn a_preview_held_before_delivery_obeys_workspace_file_and_session_revocat
             tokio::time::pause();
             tokio::time::advance(super::SESSION_IDLE_TIMEOUT).await;
             tokio::task::yield_now().await;
+        } else if change == "revision expiry" {
+            workspace
+                .expire_attachment_revisions(Some(&file.id), Some("2099-01-01T00:00:00Z"))
+                .unwrap();
+        } else if change == "merge and undo" {
+            let target = workspace
+                .import_attachment_bytes("target", "target.txt", b"target", |_, _| true)
+                .unwrap();
+            let merge = workspace
+                .merge_attachment(&file.id, &target.id, None)
+                .unwrap();
+            workspace.undo_attachment_merge(&merge).unwrap();
         } else {
             workspace.quarantine_attachment(&file.id).unwrap();
             if change == "quarantine and restore" {
@@ -757,7 +858,7 @@ async fn a_preview_held_before_delivery_obeys_workspace_file_and_session_revocat
 }
 
 #[tokio::test]
-async fn a_damaged_zip_marker_store_leaves_unrelated_cleanup_usable() {
+async fn a_damaged_zip_marker_store_leaves_file_recovery_usable() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("workspace.sqlite3");
     let mut workspace = Workspace::open(&db).unwrap();
@@ -803,11 +904,18 @@ async fn a_damaged_zip_marker_store_leaves_unrelated_cleanup_usable() {
             .quarantined
     );
     assert!(!workspace.restore_attachment(&note.id).unwrap().quarantined);
-    let (headers, payload) = fetch(&old, "GET", &asset(&old), "").await;
-    assert!(headers.starts_with("HTTP/1.1 404 Not Found\r\n"));
-    assert!(payload.is_empty());
-    assert!(workspace.quarantine_attachment(&bundle.id).is_err());
-    assert!(!workspace.attachment(&bundle.id).unwrap().quarantined);
+    assert!(
+        workspace
+            .quarantine_attachment(&bundle.id)
+            .unwrap()
+            .quarantined
+    );
+    assert!(
+        !workspace
+            .restore_attachment(&bundle.id)
+            .unwrap()
+            .quarantined
+    );
 
     std::fs::remove_file(&store).unwrap();
     std::fs::rename(saved_store, &store).unwrap();

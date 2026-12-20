@@ -134,6 +134,7 @@ pub struct TicketFile {
 }
 
 /// A browsing category inferred from the original filename, without reading bytes.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AttachmentFamily {

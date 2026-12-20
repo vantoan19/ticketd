@@ -9,10 +9,10 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { pdfDocument } from "@/test/pdf-document";
 import { AttachmentCard } from "./AttachmentCard";
 import { fitName } from "./file-name";
-import { openPdf } from "./pdf-document";
-import { fakePdf } from "@/test/fake-pdf";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import type { Attachment } from "@/lib/api/attachments";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -22,7 +22,13 @@ vi.mock("@tauri-apps/api/core", () => ({
     `http://attachment-media.localhost/${value}`,
 }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
-vi.mock("./pdf-document", () => ({ openPdf: vi.fn() }));
+const { getDocument } = vi.hoisted(() => ({ getDocument: vi.fn() }));
+vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
+  GlobalWorkerOptions: {},
+  VerbosityLevel: { ERRORS: 0 },
+  getDocument,
+}));
+
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
@@ -300,8 +306,7 @@ test("a PDF's still is its first page as paper, and the caption gains the page c
       ? "workspace"
       : new Uint8Array([37, 80, 68, 70]),
   );
-  const pdf = fakePdf(12);
-  vi.mocked(openPdf).mockResolvedValue(pdf.document);
+  const pdf = pdfDocument(getDocument, 12);
   vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(
     "data:image/png;base64,AAAA",
   );
@@ -315,9 +320,9 @@ test("a PDF's still is its first page as paper, and the caption gains the page c
   expect(paper.hasAttribute("data-paper")).toBe(true);
   expect(screen.getByText("PDF · 12 pages · 1.1 MB")).toBeTruthy();
   // Only the first page is drawn, small, and the parsed file is let go.
-  expect(pdf.renders).toHaveLength(1);
-  expect(pdf.renders[0]![0]).toBe(0);
-  expect(pdf.renders[0]![1]).toBeCloseTo(240 / 612);
+  expect(pdf.getPage).toHaveBeenCalledExactlyOnceWith(1);
+  expect(pdf.draw).toHaveBeenCalledTimes(1);
+  expect(pdf.viewport).toHaveBeenLastCalledWith({ scale: 240 / 612 });
   expect(pdf.destroy).toHaveBeenCalled();
 });
 
@@ -330,7 +335,7 @@ test("a PDF that could not be read is tried again, and nothing is asked before a
     if (!here) throw new Error("not downloaded yet");
     return new Uint8Array([37, 80, 68, 70]);
   });
-  vi.mocked(openPdf).mockResolvedValue(fakePdf(2).document);
+  pdfDocument(getDocument, 2);
   vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(
     "data:image/png;base64,AAAA",
   );
@@ -364,7 +369,11 @@ test("a PDF that can't render, is large or isn't here keeps the tile", async () 
       ? "workspace"
       : new Uint8Array([37, 80, 68, 70]),
   );
-  vi.mocked(openPdf).mockRejectedValue(new Error("password"));
+  const destroy = vi.fn().mockResolvedValue(undefined);
+  getDocument.mockImplementation(() => ({
+    promise: Promise.reject(new Error("corrupt PDF")),
+    destroy,
+  }));
   const { container } = render(
     <>
       <AttachmentCard file={stored("bad", "locked.pdf")} onOpen={() => {}} />
@@ -380,7 +389,7 @@ test("a PDF that can't render, is large or isn't here keeps the tile", async () 
     </>,
   );
   arrive();
-  await waitFor(() => expect(openPdf).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(destroy).toHaveBeenCalledTimes(1));
   await act(async () => {});
   expect(container.querySelector("img")).toBeNull();
   for (const id of ["big", "away"])
@@ -390,6 +399,80 @@ test("a PDF that can't render, is large or isn't here keeps the tile", async () 
     );
   expect(screen.getByText("PDF · 4 KB")).toBeTruthy();
   expect(screen.getAllByRole("button")).toHaveLength(3);
+});
+
+test("leaving a PDF card cancels its pending render and the next visit tries again", async () => {
+  const arrive = viewport();
+  const file = stored("pending-pdf", "pending.pdf");
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "attachment_workspace_id"
+      ? "workspace"
+      : new Uint8Array([37, 80, 68, 70]),
+  );
+  const pending = deferred<void>();
+  const first = pdfDocument(getDocument, 12, pending.promise);
+  const png = vi
+    .spyOn(HTMLCanvasElement.prototype, "toDataURL")
+    .mockReturnValue("data:image/png;base64,AAAA");
+  const card = <AttachmentCard file={file} onOpen={() => {}} />;
+  const { unmount } = render(card);
+  arrive();
+  await waitFor(() => expect(first.draw).toHaveBeenCalledTimes(1));
+  unmount();
+  try {
+    await waitFor(() => expect(first.cancel).toHaveBeenCalledTimes(1));
+    expect(first.destroy).toHaveBeenCalledTimes(1);
+    await act(async () => pending.resolve());
+    expect(png).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalledWith(
+      "record_attachment_pdf_pages",
+      expect.anything(),
+    );
+
+    const revisit = pdfDocument(getDocument, 12);
+    render(card);
+    arrive();
+    expect(await screen.findByText("PDF · 12 pages · 4 KB")).toBeTruthy();
+    expect(revisit.draw).toHaveBeenCalledTimes(1);
+  } finally {
+    pending.resolve();
+    png.mockRestore();
+  }
+});
+
+test("revisiting a PDF reuses its thumbnail until the payload is replaced", async () => {
+  const arrive = viewport();
+  const file = stored("pdf-cache", "report.pdf");
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "attachment_workspace_id"
+      ? "workspace"
+      : new Uint8Array([37, 80, 68, 70]),
+  );
+  const original = pdfDocument(getDocument, 25);
+  vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(
+    "data:image/png;base64,AAAA",
+  );
+  const card = <AttachmentCard file={file} onOpen={() => {}} />;
+  const first = render(card);
+  arrive();
+  expect(await screen.findByText("PDF · 25 pages · 4 KB")).toBeTruthy();
+  first.unmount();
+
+  const replacement = pdfDocument(getDocument, 1);
+  const revisit = render(card);
+  arrive();
+  expect(await screen.findByText("PDF · 25 pages · 4 KB")).toBeTruthy();
+  expect(original.getPage).toHaveBeenCalledExactlyOnceWith(1);
+  expect(replacement.getPage).not.toHaveBeenCalled();
+
+  revisit.rerender(
+    <AttachmentCard
+      file={{ ...file, locator: "pdf-cache/replacement/report.pdf" }}
+      onOpen={() => {}}
+    />,
+  );
+  expect(await screen.findByText("PDF · 1 page · 4 KB")).toBeTruthy();
+  expect(replacement.getPage).toHaveBeenCalledExactlyOnceWith(1);
 });
 
 test("cards that left before their turn do not hold up the one still waiting behind them", async () => {
@@ -452,6 +535,35 @@ test("a picture card asks for its file's facts once, not once for the still and 
     vi.mocked(invoke).mock.calls.filter(([command]) => command === name);
   expect(asked("attachment_preview")).toHaveLength(1);
   expect(asked("attachment_workspace_id")).toHaveLength(1);
+});
+
+test("a confirmed Missing caption survives a stale storage read until availability changes", async () => {
+  const arrive = viewport();
+  const file = stored("missing", "missing.txt");
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    return { ...info(file, null), status: "missing" };
+  });
+  const card = (current: boolean, state: "downloaded" | "not_downloaded") => (
+    <AttachmentCard
+      file={file}
+      storage={{ id: file.id, state, progress: null }}
+      storageCurrent={current}
+      onOpen={() => {}}
+    />
+  );
+  const view = render(card(true, "downloaded"));
+  arrive();
+  await screen.findByText("Missing · 4 KB");
+  vi.mocked(invoke).mockClear();
+
+  view.rerender(card(false, "downloaded"));
+  expect(screen.getByText("Missing · 4 KB")).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalled();
+
+  view.rerender(card(true, "not_downloaded"));
+  expect(screen.getByText("Not downloaded · 4 KB")).toBeTruthy();
+  expect(screen.queryByText("Missing · 4 KB")).toBeNull();
 });
 
 test("a loaded still goes away while the file is not in this computer's storage, and returns with it", async () => {

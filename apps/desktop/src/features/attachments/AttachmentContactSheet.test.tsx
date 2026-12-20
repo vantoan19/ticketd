@@ -20,7 +20,11 @@ import type {
 import { Visibility } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
-import { bridgeDefault, mockFileViewReads } from "@/test/bridge-defaults";
+import {
+  bridgeDefault,
+  mockFileViewReads,
+  registeredFileAvailability,
+} from "@/test/bridge-defaults";
 import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import {
   AttachmentLibrary,
@@ -161,7 +165,10 @@ function serveFiles(home: AttachmentHome = ticket, compact = false) {
           quarantined: 0,
         };
       case "attachment_availability":
-        return [];
+        return registeredFileAvailability(
+          args,
+          homeRows.map(({ attachment }) => attachment.id),
+        );
       case "record_attachment_open":
         return "2026-11-28T00:00:00.000Z";
       case "attachment_workspace_id":
@@ -572,6 +579,15 @@ test("a filtered Plan stack opens and walks the same files, then returns focus t
   });
   const openPlan = vi.fn();
   render(<AttachmentLibrary onOpenPlan={openPlan} />, { wrapper: TestReads });
+  const availabilityRequests = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.flatMap(([command, args]) =>
+        command === "attachment_availability" ? [args] : [],
+      );
+  await waitFor(() => {
+    expect(availabilityRequests()).toEqual([{ ids: ["3", "2", "1"] }]);
+  });
   fireEvent.pointerDown(
     await screen.findByRole("button", { name: "More library actions" }),
     { button: 0, ctrlKey: false },
@@ -586,14 +602,11 @@ test("a filtered Plan stack opens and walks the same files, then returns focus t
   const stack = await screen.findByRole("button", {
     name: "Release checklist, 4 files",
   });
-  const availabilityRequests = () =>
-    vi
-      .mocked(invoke)
-      .mock.calls.flatMap(([command, args]) =>
-        command === "attachment_availability" ? [args] : [],
-      );
   await waitFor(() => {
-    expect(availabilityRequests().at(-1)).toEqual({ ids: ["0", "1", "2"] });
+    expect(availabilityRequests()).toEqual([
+      { ids: ["3", "2", "1"] },
+      { ids: ["0"] },
+    ]);
   });
   fireEvent.click(stack);
   const sheet = screen.getByRole("region", { name: "Contact sheet" });
@@ -601,11 +614,11 @@ test("a filtered Plan stack opens and walks the same files, then returns focus t
     name: "Contact sheet files",
   });
   expect(within(tiles).getAllByRole("button")).toHaveLength(4);
-  await waitFor(() => {
-    expect(availabilityRequests().at(-1)).toEqual({
-      ids: ["0", "1", "2", "3"],
-    });
-  });
+  await act(async () => {});
+  expect(availabilityRequests()).toEqual([
+    { ids: ["3", "2", "1"] },
+    { ids: ["0"] },
+  ]);
   expect(invoke).toHaveBeenCalledWith(
     "search_files",
     expect.objectContaining({ fileType: "pictures" }),

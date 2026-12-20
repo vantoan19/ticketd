@@ -1,12 +1,14 @@
+import { attachmentLinkRead, useReadMany } from "@/lib/workspace-reads";
 import {
   createContext,
   useCallback,
   useContext,
   useEffect,
-  useRef,
   useState,
   type ReactNode,
 } from "react";
+import { FailureCaption } from "@/components/ui/failure-alert";
+import type { FailureDescription } from "@/lib/api/describe-failure";
 import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
 import { useNearStill } from "@/features/attachments/attachment-still";
 import { useNearViewport } from "@/features/attachments/use-near-viewport";
@@ -20,9 +22,11 @@ import {
   type MarkdownProofItem,
 } from "@/features/markdown/MarkdownDocument";
 import { TicketNavigation } from "@/features/tickets/navigation";
-import { useAvailability } from "@/features/sync-review/availability";
+import {
+  useAvailability,
+  type ThumbnailAvailability,
+} from "@/features/sync-review/availability";
 import { attachments, type Attachment } from "@/lib/api/attachments";
-import { useWorkspaceChange, useWorkspaceScope } from "@/lib/workspace-change";
 import { chatImageSource, useChatClient, type LinkedRecord } from "./client";
 import {
   ChatFilesContext,
@@ -218,28 +222,26 @@ function AttachedProofCard({
   label,
   image = false,
   onOpen,
+  storage,
+  linkFailure,
+  onRetryLink,
 }: {
   uri: string;
   attachment: ResolvedAttachment | null | undefined;
   label: string | undefined;
   image?: boolean;
   onOpen: OpenChatFile;
+  storage: ThumbnailAvailability;
+  linkFailure: FailureDescription | undefined;
+  onRetryLink: () => void;
 }) {
   const kept = attachment?.kept_version;
-  const currentLocal =
-    attachment && !kept && attachment.kind === "local_snapshot";
-  const availability = useAvailability(currentLocal ? [attachment.id] : []);
-  const storage = currentLocal ? availability.of(attachment.id) : undefined;
-  const here =
-    !currentLocal ||
-    (availability.knownFor(attachment.id) &&
-      (storage === undefined || storage.state === "downloaded"));
   const { ref, still } = useNearStill(
     attachment && kept
       ? { ...attachment, id: `${attachment.id}~${kept.id}` }
       : (attachment ?? undefined),
-    here,
     "picture-or-pdf",
+    storage,
   );
   const title =
     label ||
@@ -311,6 +313,13 @@ function AttachedProofCard({
           </div>
         </button>
       </span>
+      {linkFailure && (
+        <FailureCaption
+          failure={linkFailure}
+          onRetry={onRetryLink}
+          showSentence
+        />
+      )}
     </li>
   );
 }
@@ -341,59 +350,15 @@ function ChatMarkdownProofGroup({
   onOpen: OpenChatFile;
   onOpenWorkspaceFile?: ((path: string) => Promise<void>) | undefined;
 }) {
-  const change = useWorkspaceChange();
-  const scope = useWorkspaceScope();
-  const [resolvedFiles, setResolvedFiles] = useState<{
-    scope: symbol;
-    files: Record<string, ResolvedAttachment | null>;
-  }>();
-  const resolved =
-    resolvedFiles?.scope === scope ? resolvedFiles.files : undefined;
-  const fetchedUrisRef = useRef({ scope, uris: new Map<string, number>() });
-  const uriKey = [
-    ...new Set(
-      proofs.flatMap((item) => {
-        if (item.kind === "attachment") return [item.uri];
-        if (
-          item.kind === "image" &&
-          item.src.startsWith("ticketd://attachment/")
-        ) {
-          return [item.src];
-        }
-        return [];
-      }),
-    ),
-  ].join("\0");
-
-  useEffect(() => {
-    if (!uriKey) return;
-    if (fetchedUrisRef.current.scope !== scope) {
-      fetchedUrisRef.current = { scope, uris: new Map() };
-    }
-    const fetched = fetchedUrisRef.current.uris;
-    const uris = uriKey
-      .split("\0")
-      .filter((uri) => fetched.get(uri) !== change);
-    if (!uris.length) return;
-    let active = true;
-    for (const uri of uris) {
-      function settle(file: ResolvedAttachment | null) {
-        if (!active) return;
-        fetched.set(uri, change);
-        setResolvedFiles((previous) => ({
-          scope,
-          files: {
-            ...(previous?.scope === scope ? previous.files : undefined),
-            [uri]: file,
-          },
-        }));
-      }
-      void attachments.resolve(uri).then(settle, () => settle(null));
-    }
-    return () => {
-      active = false;
-    };
-  }, [uriKey, change, scope]);
+  const resolved = useReadMany(
+    attachmentLinkRead,
+    proofs.flatMap((item) => {
+      if (item.kind === "attachment") return [item.uri];
+      if (item.kind === "image" && item.src.startsWith("ticketd://attachment/"))
+        return [item.src];
+      return [];
+    }),
+  );
 
   const mediaProofs: MarkdownProofItem[] = [];
   const nonMediaAttachments: Extract<
@@ -405,7 +370,7 @@ function ChatMarkdownProofGroup({
       mediaProofs.push(item);
       continue;
     }
-    const found = resolved?.[item.uri];
+    const found = resolved.value(item.uri);
     const isMedia = found
       ? isMediaOrPdfAttachment(found)
       : isHintedMediaLabel(item.label, item.uri);
@@ -414,6 +379,39 @@ function ChatMarkdownProofGroup({
     } else {
       nonMediaAttachments.push(item);
     }
+  }
+
+  const availability = useAvailability(
+    mediaProofs.length < 2
+      ? []
+      : mediaProofs.flatMap((item) => {
+          const uri =
+            item.kind === "attachment"
+              ? item.uri
+              : item.kind === "image"
+                ? item.src
+                : undefined;
+          const file = uri ? resolved.value(uri) : undefined;
+          return file && file.kind === "local_snapshot" && !file.kept_version
+            ? [file.id]
+            : [];
+        }),
+  );
+  function proofRead(uri: string) {
+    const attachment = resolved.value(uri);
+    const storage =
+      attachment && !attachment.kept_version
+        ? availability.thumbnailFor(attachment.id)
+        : { available: true, current: true };
+    return {
+      attachment,
+      storage: {
+        ...storage,
+        current: storage.current && resolved.current(uri),
+      },
+      linkFailure: resolved.failure(uri),
+      onRetryLink: () => void resolved.retry(uri),
+    };
   }
 
   if (mediaProofs.length < 2) {
@@ -478,9 +476,11 @@ function ChatMarkdownProofGroup({
     );
   }
 
+  const storageFailure = availability.failedRead();
   return (
     <>
       <div className="rich-media-group">
+        {storageFailure && <FailureCaption showSentence {...storageFailure} />}
         <ul className="rich-media-grid">
           {mediaProofs.map((item, index) => {
             if (item.kind === "image") {
@@ -489,7 +489,7 @@ function ChatMarkdownProofGroup({
                   <AttachedProofCard
                     key={`${item.src}-${index}`}
                     uri={item.src}
-                    attachment={resolved?.[item.src]}
+                    {...proofRead(item.src)}
                     label={item.alt || undefined}
                     image
                     onOpen={onOpen}
@@ -545,7 +545,7 @@ function ChatMarkdownProofGroup({
               <AttachedProofCard
                 key={`${item.uri}-${index}`}
                 uri={item.uri}
-                attachment={resolved?.[item.uri]}
+                {...proofRead(item.uri)}
                 label={item.label}
                 onOpen={onOpen}
               />

@@ -1,4 +1,4 @@
-import type { AttachmentUsage } from "@/lib/api/attachments";
+import type { AttachmentProtectionSummary } from "@/lib/api/attachments";
 
 const places: Record<string, string> = {
   ticket_attachment: "Attached to a ticket",
@@ -12,7 +12,7 @@ const places: Record<string, string> = {
 };
 
 /** Where a file is used, in plain words: "In a Document · in Trash; Kept for Undo". */
-export function usageContext(usage: AttachmentUsage) {
+export function usageContext(usage: AttachmentProtectionSummary) {
   const reasons = usage.protections.map(
     (use) =>
       `${places[use.kind] ?? use.kind}${use.trashed ? " · in Trash" : ""}`,

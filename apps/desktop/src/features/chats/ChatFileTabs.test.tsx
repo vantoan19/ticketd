@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
+import { renderWithReads as render } from "@/test/render-with-reads";
 import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
 } from "@testing-library/react";
@@ -79,8 +79,10 @@ test.each(["report.html", "bundle.zip"])(
       pages: ["index.html"],
     };
     vi.spyOn(attachments, "workspaceId").mockResolvedValue("workspace");
-    vi.spyOn(syncReview, "availability").mockResolvedValue([]);
     vi.spyOn(attachments, "resolve").mockResolvedValue(file);
+    vi.spyOn(syncReview, "availability").mockResolvedValue([
+      { id: file.id, state: "downloaded", progress: null },
+    ]);
     vi.spyOn(attachments, "preview").mockResolvedValue({
       attachment: file,
       status: "available",

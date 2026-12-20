@@ -10,7 +10,11 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
 import type { AttachmentBrowseRow } from "@/lib/api/attachments";
-import { bridgeDefault, mockFileViewReads } from "@/test/bridge-defaults";
+import {
+  bridgeDefault,
+  mockFileViewReads,
+  registeredFileAvailability,
+} from "@/test/bridge-defaults";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 
@@ -225,6 +229,8 @@ test.each([
             },
           ];
       }
+      if (command === "attachment_availability")
+        return registeredFileAvailability(args, [file.id]);
       if (command === "attachment_preview")
         return {
           attachment: file,

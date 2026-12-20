@@ -560,9 +560,12 @@ fn a_live_html_session_rejects_a_replacement_under_the_same_attachment_id() {
     let file = workspace
         .import_attachment_bytes("report", "first.html", first, |_, _| true)
         .unwrap();
-    let (pages, session) = workspace
+    let ticketd_core::AttachmentHtmlPreview::Session((pages, session)) = workspace
         .open_attachment_html_preview(&identity, &file.id)
-        .unwrap();
+        .unwrap()
+    else {
+        panic!("expected a standalone HTML session")
+    };
     assert!(session.read(&workspace, "other.html").is_err());
     assert_eq!(
         session

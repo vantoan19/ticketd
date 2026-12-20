@@ -12,7 +12,11 @@ import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
 import type { AttachmentBrowseRow } from "@/lib/api/attachments";
-import { bridgeDefault, mockFileViewReads } from "@/test/bridge-defaults";
+import {
+  bridgeDefault,
+  mockFileViewReads,
+  registeredFileAvailability,
+} from "@/test/bridge-defaults";
 import { Visibility } from "@/lib/workspace-reads";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
@@ -76,7 +80,12 @@ test("Recent puts same-day files from one home in a stack under local day headin
     file("Older release evidence.pdf", weekday, true),
     file("Manual.pdf", older),
   ];
-  mockFileViewReads(async (command) => {
+  mockFileViewReads(async (command, args) => {
+    if (command === "attachment_availability")
+      return registeredFileAvailability(
+        args,
+        rows.map(({ attachment }) => attachment.id),
+      );
     if (command === "browse_attachments") return rows;
     if (command === "attachment_contact_sheet")
       return rows.filter(({ home }) => home);
@@ -115,19 +124,16 @@ test("Recent puts same-day files from one home in a stack under local day headin
       .mock.calls.flatMap(([command, args]) =>
         command === "attachment_availability" ? [args] : [],
       );
-  await waitFor(() => {
-    expect(availabilityRequests()).toEqual([
-      {
-        ids: [
-          "Screenshot 2.png",
-          "Screenshot 3.png",
-          "Screenshot 4.png",
-          "Older release evidence.pdf",
-          "Manual.pdf",
-        ],
-      },
-    ]);
-  });
+  const initial = {
+    ids: [
+      "Screenshot 2.png",
+      "Screenshot 3.png",
+      "Screenshot 4.png",
+      "Older release evidence.pdf",
+      "Manual.pdf",
+    ],
+  };
+  await waitFor(() => expect(availabilityRequests()).toEqual([initial]));
   fireEvent.click(stack);
   const tiles = await screen.findByRole("list", {
     name: "Contact sheet files",
@@ -136,15 +142,10 @@ test("Recent puts same-day files from one home in a stack under local day headin
     within(tiles).getByRole("button", { name: "Older release evidence.pdf" }),
   ).toBeTruthy();
   await waitFor(() => {
-    expect(availabilityRequests().at(-1)).toEqual({
-      ids: [
-        "Screenshot 1.pdf",
-        "Screenshot 2.png",
-        "Screenshot 3.png",
-        "Screenshot 4.png",
-        "Older release evidence.pdf",
-      ],
-    });
+    expect(availabilityRequests()).toEqual([
+      initial,
+      { ids: ["Screenshot 1.pdf"] },
+    ]);
   });
   fireEvent.click(
     within(tiles).getByRole("button", { name: "Screenshot 1.pdf" }),
@@ -370,6 +371,11 @@ test("Quarantine's Recently opened order updates after the navigator releases it
       return args && "sort" in args && args.sort === "opened"
         ? readOpened()
         : [first, second];
+    if (command === "attachment_availability")
+      return registeredFileAvailability(args, [
+        first.attachment.id,
+        second.attachment.id,
+      ]);
     if (command === "attachment_preview")
       return {
         attachment: second.attachment,
@@ -448,6 +454,11 @@ test.each([
         return args && "sort" in args && args.sort === "opened"
           ? readOpened()
           : [first, second];
+      if (command === "attachment_availability")
+        return registeredFileAvailability(args, [
+          first.attachment.id,
+          second.attachment.id,
+        ]);
       if (command === "attachment_preview")
         return {
           attachment: second.attachment,
@@ -534,6 +545,11 @@ test("a visit refreshes Recently opened after Show more fails", async () => {
       if (!canReadMore) throw new Error("The Workspace is busy");
       return [last];
     }
+    if (command === "attachment_availability")
+      return registeredFileAvailability(
+        args,
+        [first, second, ...rest, last].map(({ attachment }) => attachment.id),
+      );
     if (command === "attachment_preview")
       return {
         attachment: second.attachment,
@@ -827,12 +843,14 @@ test("renaming the open file updates the name its place keeps for Settings' way 
   } as NonNullable<Parameters<typeof AttachmentLibrary>[0]["places"]>;
   const row = file("Old name.pdf", addedOn(0));
   let current = row.attachment;
-  mockFileViewReads(async (command) => {
+  mockFileViewReads(async (command, args) => {
     if (command === "browse_attachments") return [row];
     if (command === "rename_attachment") {
       current = { ...current, display_name: "New name.pdf" };
       return current;
     }
+    if (command === "attachment_availability")
+      return registeredFileAvailability(args, [current.id]);
     if (command === "attachment_preview")
       return {
         attachment: current,

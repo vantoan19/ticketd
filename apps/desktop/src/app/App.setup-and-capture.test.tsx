@@ -43,6 +43,7 @@ import {
   attachmentBrowseFixture,
   bridgeDefault,
   mockFileViewReads,
+  registeredFileAvailability,
 } from "@/test/bridge-defaults";
 import { syncStatus, syncSettings } from "@/features/sync/sync-fixtures";
 import {
@@ -2669,6 +2670,8 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
   mockFileViewReads((command: string, args) => {
     if (command === "browse_attachments")
       return [attachmentBrowseFixture(file, "text")];
+    if (command === "attachment_availability")
+      return registeredFileAvailability(args, [file.id]);
     if (command === "attachment_preview")
       return {
         attachment: file,

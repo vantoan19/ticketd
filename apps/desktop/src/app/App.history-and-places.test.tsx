@@ -34,10 +34,13 @@ import {
 import { expect, test } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/app/App";
+import * as changeSignals from "@/lib/workspace-reads/change-signal";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import {
   attachmentBrowseFixture,
   bridgeDefault,
   mockFileViewReads,
+  registeredFileAvailability,
 } from "@/test/bridge-defaults";
 import { planFlowFixture } from "@/test/plan-work-fixture";
 import {
@@ -379,7 +382,9 @@ test("the Inbox keeps its selected entry across a visit to Files", async () => {
   ).toBeTruthy();
 });
 
-test("Files comes back on Recent with its preview open, and a file deleted meanwhile drops out", async () => {
+test("Files comes back on Recent with its preview open, and a file deleted meanwhile drops out", async ({
+  onTestFinished,
+}) => {
   const user = userEvent.setup();
   const file = {
     id: "place-file",
@@ -391,9 +396,20 @@ test("Files comes back on Recent with its preview open, and a file deleted meanw
     added_at: "2026-11-14T10:46:00Z",
   };
   let deleted = false;
+  const signal = fakeChangeSignal();
+  const poll = vi
+    .spyOn(changeSignals, "pollWorkspaceChanges")
+    .mockReturnValue(signal);
+  onTestFinished(() => poll.mockRestore());
   mockFileViewReads((command: string, args?: object) => {
     if (command === "browse_attachments")
       return [attachmentBrowseFixture(file, "text")];
+    if (command === "attachment_availability")
+      return registeredFileAvailability(args, deleted ? [] : [file.id]);
+    if (command === "inspect_attachment") {
+      if (deleted) throw { code: "not_found", message: "no such file" };
+      return file;
+    }
     if (command === "attachment_preview") {
       if (deleted) throw { code: "not_found", message: "no such file" };
       return {
@@ -432,14 +448,21 @@ test("Files comes back on Recent with its preview open, and a file deleted meanw
     ),
   );
 
-  deleted = true;
   await user.click(screen.getByRole("button", { name: "Documents" }));
   await screen.findByRole("heading", { name: "Documents" });
+  const callsBeforeDeletion = bridge.invoke.mock.calls.length;
+  deleted = true;
+  await act(async () => signal.change());
   await user.click(screen.getByRole("button", { name: "Files" }));
   await screen.findByRole("button", { name: "kept.txt" });
   await vi.waitFor(() =>
     expect(screen.queryByRole("region", { name: "kept.txt" })).toBeNull(),
   );
+  const afterDeletion = bridge.invoke.mock.calls.slice(callsBeforeDeletion);
+  expect(afterDeletion).toContainEqual(["inspect_attachment", { id: file.id }]);
+  expect(
+    afterDeletion.some(([command]) => command === "attachment_preview"),
+  ).toBe(false);
 });
 
 test("Documents comes back with the same Document open", async () => {
@@ -1206,6 +1229,8 @@ test("a link to a ticket that no longer exists shows its error with the way back
     }
     if (command === "browse_attachments")
       return [attachmentBrowseFixture(file, "text")];
+    if (command === "attachment_availability")
+      return registeredFileAvailability(args, [file.id]);
     if (command === "attachment_preview")
       return {
         attachment: file,

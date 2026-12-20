@@ -42,6 +42,7 @@ import {
   attachmentBrowseFixture,
   bridgeDefault,
   mockFileViewReads,
+  registeredFileAvailability,
 } from "@/test/bridge-defaults";
 import { planFlowFixture } from "@/test/plan-work-fixture";
 import {
@@ -761,6 +762,8 @@ test("Settings' way back names the view it returns to", async () => {
   mockFileViewReads((command: string, args?: object) => {
     if (command === "browse_attachments")
       return [attachmentBrowseFixture(file, "text")];
+    if (command === "attachment_availability")
+      return registeredFileAvailability(args, [file.id]);
     if (command === "attachment_preview")
       return {
         attachment: file,

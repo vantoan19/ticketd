@@ -224,12 +224,19 @@ test("scrolling near the beginning loads successive pages of older replies", asy
   const client = await open(
     one({ id: "c1", title: "Long Chat" }, [
       reply("earliest", "An older reply"),
-      ...Array.from({ length: 400 }, (_, index) => ({
-        id: `recent-${index}`,
+      {
+        id: "recent-0",
         at,
-        kind: "user" as const,
-        text: `Recent message ${index}`,
-        delivery: "delivered" as const,
+        kind: "user",
+        text: "Recent message 0",
+        delivery: "delivered",
+      },
+      ...Array.from({ length: 399 }, (_, index) => ({
+        id: `recent-step-${index}`,
+        at,
+        kind: "steps" as const,
+        steps: [{ kind: "run" as const, target: "npm test" }],
+        turn_id: "long-turn",
       })),
     ]),
   );
@@ -246,8 +253,38 @@ test("scrolling near the beginning loads successive pages of older replies", asy
   expect(approachTop()).toBe(1);
   expect(await conversation().findByText("An older reply")).toBeTruthy();
   expect(approachTop()).toBe(0);
-  expect(openChat).toHaveBeenCalledTimes(2);
+  expect(openChat).not.toHaveBeenCalled();
   expect(conversation().getAllByText("Recent message 0")).toHaveLength(1);
+});
+
+test("an intersecting history edge waits for a delivered page's command to settle", async () => {
+  const approachTop = observeEarlierHistory();
+  const acknowledge = deferred<void>();
+  const client = await open(
+    one({ id: "c1", title: "Long Chat" }, [
+      reply("first", "The very first reply"),
+      ...Array.from({ length: 400 }, (_, index) =>
+        reply(`reply-${index}`, `Reply number ${index}`),
+      ),
+    ]),
+  );
+  const load = client.loadEarlier;
+  const earlier = vi
+    .spyOn(client, "loadEarlier")
+    .mockImplementationOnce(async (...args) => {
+      await load(...args);
+      await acknowledge.promise;
+    });
+  expect(approachTop()).toBe(1);
+  await conversation().findByText("Reply number 0");
+  // The edge is still in range. A new observer would fire and lose that
+  // intersection while the command is still pending.
+  expect(approachTop()).toBe(0);
+  expect(earlier).toHaveBeenCalledOnce();
+  await act(async () => acknowledge.resolve());
+  expect(approachTop()).toBe(1);
+  expect(await conversation().findByText("The very first reply")).toBeTruthy();
+  expect(earlier).toHaveBeenCalledTimes(2);
 });
 
 test.each(["mock client", "desktop client"])(
@@ -263,7 +300,8 @@ test.each(["mock client", "desktop client"])(
       turn_id: "long-turn",
     });
     const desktopOpen = vi.fn<HostBridge["invoke"]>();
-    await open(
+    const deliverPage = deferred<void>();
+    const client = await open(
       one({ id: "split-turn", title: "Long turn" }, [
         note("earlier", "Earlier part of the turn"),
         note("visible", "Visible note"),
@@ -278,23 +316,45 @@ test.each(["mock client", "desktop client"])(
       undefined,
       {
         wrapClient: (mock) => {
-          if (source === "mock client") return mock;
-          let subscription = 0;
+          const mockPage = mock.loadEarlier;
+          if (source === "mock client") {
+            vi.spyOn(mock, "loadEarlier").mockImplementation(
+              async (...args) => {
+                await deliverPage.promise;
+                await mockPage(...args);
+              },
+            );
+            return mock;
+          }
+          const signal = new AbortController();
+          let unsubscribe: (() => void) | undefined;
           desktopOpen.mockImplementation(async (command, args) => {
-            if (command === "chat_close") return;
+            if (command === "chat_close") {
+              unsubscribe?.();
+              return;
+            }
+            if (command === "chat_earlier") {
+              await deliverPage.promise;
+              return mockPage(
+                String(args?.chatId),
+                Number(args?.before),
+                signal.signal,
+              );
+            }
             if (command !== "chat_open")
               throw new Error(`Unexpected ${command}`);
-            const snapshot = await mock.openChat(
-              String(args?.chatId),
-              undefined,
-              typeof args?.historyStart === "number"
-                ? {
-                    start: args.historyStart,
-                    loadEarlier: args.loadEarlier === true,
-                  }
-                : undefined,
+            const id = String(args?.chatId);
+            const snapshot = await mock.openChat(id, signal.signal);
+            const changes = args?.changes as Parameters<
+              typeof mock.subscribe
+            >[2];
+            unsubscribe = mock.subscribe(
+              id,
+              snapshot.cursor,
+              changes,
+              signal.signal,
             );
-            return { subscription: ++subscription, snapshot };
+            return { subscription: 1, snapshot };
           });
           const host = createHostChatClient({
             invoke: desktopOpen,
@@ -306,6 +366,7 @@ test.each(["mock client", "desktop client"])(
           return {
             ...mock,
             openChat: host.openChat,
+            loadEarlier: host.loadEarlier,
             subscribe: host.subscribe,
           };
         },
@@ -344,16 +405,37 @@ test.each(["mock client", "desktop client"])(
     expect(visible.closest(".chat-note")!.getBoundingClientRect().top).toBe(16);
 
     expect(approachTop()).toBe(1);
+    act(() => {
+      for (let index = 0; index < 200; index++)
+        client.push("split-turn", {
+          id: `new-step-${index}`,
+          at,
+          kind: "steps",
+          steps: [{ kind: "run", target: "npm test" }],
+          turn_id: "long-turn",
+        });
+      client.push("split-turn", note("new-200", "Live update 200"));
+    });
+    expect(await conversation().findByText("Live update 200")).toBeTruthy();
+    expect(conversation().queryByText("Earlier part of the turn")).toBeNull();
+    await act(async () => deliverPage.resolve());
     await conversation().findByText("Earlier part of the turn");
+    expect(conversation().getAllByText("Visible note")).toHaveLength(1);
+    expect(conversation().getAllByText("Live update 200")).toHaveLength(1);
     const rebuilt = conversation()
       .getByText("Visible note")
       .closest(".chat-note")!;
     expect(rebuilt.getBoundingClientRect().top).toBe(16);
-    if (source === "desktop client")
-      expect(desktopOpen).toHaveBeenCalledWith(
-        "chat_open",
-        expect.objectContaining({ historyStart: 2, loadEarlier: true }),
-      );
+    if (source === "desktop client") {
+      expect(desktopOpen).toHaveBeenCalledWith("chat_earlier", {
+        chatId: "split-turn",
+        before: 2,
+        subscription: 1,
+      });
+      expect(
+        desktopOpen.mock.calls.filter(([name]) => name === "chat_open"),
+      ).toHaveLength(1);
+    }
   },
 );
 
@@ -374,12 +456,13 @@ test("a failed history load pauses automatic paging even if the feed reconnects"
       ),
     ]),
   );
-  const page = deferred<ChatSnapshot>();
-  const openChat = vi
-    .spyOn(client, "openChat")
+  const page = deferred<void>();
+  const openChat = vi.spyOn(client, "openChat");
+  const loadEarlier = vi
+    .spyOn(client, "loadEarlier")
     .mockReturnValueOnce(page.promise);
   expect(approachTop()).toBe(1);
-  const loadingSignal = openChat.mock.calls[0]?.[1];
+  const loadingSignal = loadEarlier.mock.calls[0]?.[2];
 
   act(() => client.push("c1", message("live", "An update while loading")));
   expect(conversation().getByText("An update while loading")).toBeTruthy();
@@ -390,17 +473,17 @@ test("a failed history load pauses automatic paging even if the feed reconnects"
     client.push("c1", message("next", "An update after the gap"));
   });
   expect(openChat).toHaveBeenCalledTimes(1);
-
-  await act(async () => page.reject(new Error("History load failed")));
   expect(
     await conversation().findByText("An update missed by the feed"),
   ).toBeTruthy();
+
+  await act(async () => page.reject(new Error("History load failed")));
   expect(conversation().getByText("Recent message 0")).toBeTruthy();
   expect(loadingSignal?.aborted).toBe(true);
-  expect(openChat.mock.calls[1]?.[1]).not.toBe(loadingSignal);
+  expect(openChat.mock.calls[0]?.[1]).not.toBe(loadingSignal);
 
   expect(approachTop()).toBe(0);
-  expect(openChat).toHaveBeenCalledTimes(2);
+  expect(openChat).toHaveBeenCalledTimes(1);
   fireEvent.click(button("Retry"));
   expect(await conversation().findByText("An older reply")).toBeTruthy();
   expect(document.activeElement).toBe(document.querySelector(".chat-scroll"));

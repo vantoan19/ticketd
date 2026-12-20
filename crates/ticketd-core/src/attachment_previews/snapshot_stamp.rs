@@ -1,3 +1,6 @@
+//! Managed writes publish immutable payloads. The stamp also catches in-place edits
+//! when size and modification time match.
+
 use std::{fs::File, path::Path};
 
 #[cfg(unix)]

@@ -11,7 +11,9 @@ use percent_encoding::percent_decode_str;
 use serde::Serialize;
 use tauri::http::StatusCode;
 use tauri_plugin_opener::OpenerExt;
-use ticketd_core::{AttachmentHtmlEntry, Error, Workspace};
+use ticketd_core::{
+    AttachmentHtmlBundle, AttachmentHtmlEntry, AttachmentHtmlPreview, Error, Workspace,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -42,6 +44,7 @@ const RETIRED_TIMEOUT: Duration = Duration::from_secs(60);
 const EXTERNAL_LINK_INTERVAL: Duration = Duration::from_secs(1);
 
 type EntryReader = Arc<dyn Fn(&str) -> Result<CheckedEntry, Error> + Send + Sync>;
+type PreviewAuthorization = AttachmentHtmlPreview<(AttachmentHtmlBundle, EntryReader)>;
 type DeliveryGuard =
     dyn Fn(&mut dyn FnMut() -> io::Result<usize>) -> Result<io::Result<usize>, Error> + Send + Sync;
 
@@ -103,20 +106,37 @@ impl Default for PreviewHost {
 impl PreviewHost {
     async fn open(
         &self,
-        authorize: impl FnOnce() -> Result<(String, Vec<String>, EntryReader), Error> + Send + 'static,
+        authorize: impl FnOnce() -> Result<PreviewAuthorization, Error> + Send + 'static,
         parent_origin: String,
-    ) -> Result<PreviewSession, BridgeFailure> {
+    ) -> Result<AttachmentHtmlPreview<PreviewSession>, BridgeFailure> {
         let permit = Arc::clone(&self.reads)
             .acquire_owned()
             .await
             .map_err(|_| BridgeFailure::plain("HTML previews are unavailable."))?;
-        let (default_entry, pages, read) = blocking(move || {
+        let preview = blocking(move || {
             let _permit = permit;
             authorize()
         })
         .await
         .map_err(|_| BridgeFailure::plain("Could not check the HTML preview."))?
         .map_err(BridgeFailure::from)?;
+
+        let (manifest, read) = match preview {
+            AttachmentHtmlPreview::Session(authorized) => authorized,
+            AttachmentHtmlPreview::Archive {
+                archive_status,
+                message,
+            } => {
+                return Ok(AttachmentHtmlPreview::Archive {
+                    archive_status,
+                    message,
+                });
+            }
+        };
+        let AttachmentHtmlBundle {
+            default_entry,
+            pages,
+        } = manifest;
 
         let token = capability()?;
         let nonce = capability()?;
@@ -168,14 +188,14 @@ impl PreviewHost {
             lease,
             task: tokio::spawn(Arc::new(server).serve(listener)),
         });
-        Ok(PreviewSession {
+        Ok(AttachmentHtmlPreview::Session(PreviewSession {
             url: url.into(),
             origin,
             token,
             nonce,
             link_nonce,
             pages,
-        })
+        }))
     }
 
     async fn bind(&self) -> Result<(TcpListener, String), BridgeFailure> {
@@ -781,8 +801,19 @@ fn authorize_attachment<W: std::ops::Deref<Target = Workspace>>(
     open: impl Fn() -> Result<W, Error> + Send + Sync + 'static,
     identity: &str,
     id: &str,
-) -> Result<(String, Vec<String>, EntryReader), Error> {
-    let (pages, session) = open()?.open_attachment_html_preview(identity, id)?;
+) -> Result<PreviewAuthorization, Error> {
+    let (pages, session) = match open()?.open_attachment_html_preview(identity, id)? {
+        AttachmentHtmlPreview::Session(authorized) => authorized,
+        AttachmentHtmlPreview::Archive {
+            archive_status,
+            message,
+        } => {
+            return Ok(AttachmentHtmlPreview::Archive {
+                archive_status,
+                message,
+            });
+        }
+    };
     let session = Arc::new(session);
     let open = Arc::new(open);
     let delivery: Arc<DeliveryGuard> = {
@@ -790,16 +821,15 @@ fn authorize_attachment<W: std::ops::Deref<Target = Workspace>>(
         let open = Arc::clone(&open);
         Arc::new(move |write| session.with_delivery(&*open()?, write))
     };
-    Ok((
-        pages.default_entry,
-        pages.pages,
+    Ok(AttachmentHtmlPreview::Session((
+        pages,
         Arc::new(move |path| {
             Ok(CheckedEntry {
                 entry: session.read(&*open()?, path)?,
                 delivery: Some(Arc::clone(&delivery)),
             })
         }),
-    ))
+    )))
 }
 
 #[tauri::command]
@@ -808,7 +838,7 @@ pub(crate) async fn open_html_preview(
     host: tauri::State<'_, PreviewHost>,
     workspace: String,
     id: String,
-) -> Result<PreviewSession, BridgeFailure> {
+) -> Result<AttachmentHtmlPreview<PreviewSession>, BridgeFailure> {
     let url = webview
         .url()
         .map_err(|_| BridgeFailure::plain("Could not locate the desktop viewer."))?;
