@@ -3,10 +3,12 @@
 use tauri::{AppHandle, Manager, State};
 
 use crate::BridgeFailure;
+use crate::browser::external_apps::BrowserExternalAppAction;
 use crate::browser::manager::{
     BrowserBounds, BrowserManager, BrowserOwner, BrowserScreenshotResult, BrowserTabInfo,
 };
 use crate::browser::policy::browser_supported;
+use crate::browser::site_decisions::{BrowserSiteDecision, BrowserSiteDecisionKind};
 
 #[tauri::command]
 fn browser_is_supported() -> bool {
@@ -152,6 +154,47 @@ fn browser_open_external_url(
     manager.open_external_url(&app, &url)
 }
 
+#[tauri::command]
+fn browser_answer_permission(
+    window: tauri::Window,
+    app: AppHandle,
+    manager: State<'_, BrowserManager>,
+    request_id: String,
+    allow: bool,
+) -> Result<(), BridgeFailure> {
+    manager.answer_permission(&app, window.label(), &request_id, allow)
+}
+
+#[tauri::command]
+fn browser_answer_external_app(
+    window: tauri::Window,
+    app: AppHandle,
+    manager: State<'_, BrowserManager>,
+    request_id: String,
+    action: BrowserExternalAppAction,
+) -> Result<(), BridgeFailure> {
+    manager.answer_external_app(&app, window.label(), &request_id, action)
+}
+
+#[tauri::command]
+fn browser_site_decisions_list(
+    app: AppHandle,
+    manager: State<'_, BrowserManager>,
+) -> Vec<BrowserSiteDecision> {
+    manager.list_site_decisions(&app)
+}
+
+#[tauri::command]
+fn browser_site_decision_remove(
+    app: AppHandle,
+    manager: State<'_, BrowserManager>,
+    origin: String,
+    kind: BrowserSiteDecisionKind,
+    scheme: Option<String>,
+) {
+    manager.remove_site_decision(&app, &origin, kind, scheme.as_deref());
+}
+
 command_family![
     browser_is_supported,
     browser_open_tab: blocking,
@@ -170,4 +213,8 @@ command_family![
     browser_open_unsolicited_popup,
     browser_clear_browsing_data,
     browser_open_external_url: blocking,
+    browser_answer_permission: blocking,
+    browser_answer_external_app: blocking,
+    browser_site_decisions_list: blocking,
+    browser_site_decision_remove: blocking,
 ];

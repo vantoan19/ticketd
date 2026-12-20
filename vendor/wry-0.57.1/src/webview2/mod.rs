@@ -541,6 +541,29 @@ impl InnerWebView {
       }
     }
 
+    // ticketd backport: a webview without a permission handler is one of ticketd's own
+    // windows. Refuse device and location requests there instead of showing WebView2's prompt;
+    // HTML previews of attachments run inside those windows.
+    if attributes.permission_handler.is_none() {
+      unsafe {
+        webview.add_PermissionRequested(
+          &PermissionRequestedEventHandler::create(Box::new(|_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+            args.PermissionKind(&mut kind)?;
+            if kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
+              || kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA
+              || kind == COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION
+            {
+              args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+            }
+            Ok(())
+          })),
+          &mut token,
+        )?;
+      }
+    }
+
     // Permission handler
     if let Some(permission_handler) = attributes.permission_handler.take() {
       unsafe {
@@ -582,7 +605,34 @@ impl InnerWebView {
                 args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
               }
               PermissionResponse::Default => {
-                // Do nothing, let WebView2 show default prompt
+                // ticketd backport: keep the request open and let the hook answer later.
+                if let Some(hook) = crate::permissions::permission_deferral_hook() {
+                  let origin = {
+                    let mut uri = PWSTR::null();
+                    args.Uri(&mut uri).ok().map(|()| take_pwstr(uri))
+                  }
+                  .filter(|uri| !uri.is_empty())
+                  .map(|uri| origin_of_uri(&uri));
+                  let deferral = args.GetDeferral()?;
+                  Self::attach_main_thread_dispatcher(hwnd);
+                  let target = SendOnUiThread((args, deferral));
+                  let hwnd_raw = hwnd.0 as isize;
+                  let responder = crate::PermissionResponder::new(move |allow| {
+                    // The event args and deferral belong to the UI thread, and the
+                    // dispatched work runs there; nothing else touches them meanwhile.
+                    Self::dispatch_handler(HWND(hwnd_raw as _), move || {
+                      let (args, deferral) = target.into_inner();
+                      let _ = args.SetState(if allow {
+                        COREWEBVIEW2_PERMISSION_STATE_ALLOW
+                      } else {
+                        COREWEBVIEW2_PERMISSION_STATE_DENY
+                      });
+                      let _ = deferral.Complete();
+                    });
+                  });
+                  hook(vec![permission_kind], origin, responder);
+                }
+                // Without a hook, do nothing and let WebView2 show its default prompt.
               }
             }
 
@@ -2053,6 +2103,29 @@ fn is_windows_7() -> bool {
   let v = windows_version::OsVersion::current();
   // windows 7 is 6.1
   v.major == 6 && v.minor == 1
+}
+
+/// Event args and a deferral that only the UI thread may touch, carried in a closure
+/// that is dispatched back to that thread.
+struct SendOnUiThread<T>(T);
+
+// SAFETY: only moved into work that `dispatch_handler` runs on the UI thread.
+unsafe impl<T> Send for SendOnUiThread<T> {}
+
+impl<T> SendOnUiThread<T> {
+  fn into_inner(self) -> T {
+    self.0
+  }
+}
+
+/// `scheme://host[:port]` of the page that asked, from the URI WebView2 reports.
+fn origin_of_uri(uri: &str) -> String {
+  let Some((scheme, rest)) = uri.split_once("://") else {
+    return uri.to_owned();
+  };
+  let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+  let authority = authority.rsplit('@').next().unwrap_or_default();
+  format!("{}://{}", scheme.to_ascii_lowercase(), authority.to_ascii_lowercase())
 }
 
 thread_local! {

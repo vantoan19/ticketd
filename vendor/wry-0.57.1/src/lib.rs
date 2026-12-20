@@ -409,7 +409,10 @@ pub use cookie;
 pub use dpi;
 pub use error::*;
 pub use http;
-pub use permissions::{PermissionKind, PermissionResponse};
+pub use permissions::{
+  PermissionDeferralHook, PermissionKind, PermissionResponder, PermissionResponse,
+  set_permission_deferral_hook,
+};
 pub use proxy::{ProxyConfig, ProxyEndpoint};
 pub use web_context::WebContext;
 

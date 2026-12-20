@@ -59,8 +59,9 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 # The bounded log reader opens a task's output file with O_NOFOLLOW.
 libc = "0.2"
 
-[target.'cfg(windows)'.dependencies]
-# The patched wry (vendor/) reports whether a person started a pop-up.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+# The patched wry (vendor/) reports whether a person started a pop-up (Windows) and
+# keeps a permission request open until a person answers it.
 wry = "0.57"
 
 [target.'cfg(target_os = "linux")'.dependencies]
