@@ -1,11 +1,11 @@
 //! Tauri bridge commands for the embedded Browser.
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::BridgeFailure;
 use crate::browser::commands;
 use crate::browser::manager::{
-    BrowserBounds, BrowserManager, BrowserScreenshotResult, BrowserTabInfo, MainObjectOwner,
+    BrowserBounds, BrowserManager, BrowserOwner, BrowserScreenshotResult, BrowserTabInfo,
 };
 
 #[tauri::command]
@@ -15,15 +15,42 @@ fn browser_is_supported() -> bool {
 
 #[tauri::command]
 fn browser_open_tab(
-    app: AppHandle,
+    window: tauri::Window,
     manager: State<'_, BrowserManager>,
-    owner: MainObjectOwner,
+    owner: BrowserOwner,
     tab_id: String,
     url: String,
     bounds: BrowserBounds,
     visible: bool,
 ) -> Result<BrowserTabInfo, BridgeFailure> {
-    commands::open_tab(&app, &manager, owner, tab_id, url, bounds, visible)
+    commands::require_host_window(&owner, window.label())?;
+    commands::open_tab(
+        window.app_handle(),
+        &manager,
+        owner,
+        tab_id,
+        url,
+        bounds,
+        visible,
+    )
+}
+
+#[tauri::command]
+fn browser_open_scratch_window(
+    app: AppHandle,
+    manager: State<'_, BrowserManager>,
+    url: String,
+) -> Result<(), BridgeFailure> {
+    commands::open_scratch_window(&app, &manager, &url)
+}
+
+#[tauri::command]
+fn browser_close_scratch_window(
+    app: AppHandle,
+    manager: State<'_, BrowserManager>,
+    window_label: String,
+) -> Result<(), BridgeFailure> {
+    commands::close_scratch_window(&app, &manager, &window_label)
 }
 
 #[tauri::command]
@@ -101,7 +128,7 @@ fn browser_close_tab(
 fn browser_close_owner_tabs(
     app: AppHandle,
     manager: State<'_, BrowserManager>,
-    owner: MainObjectOwner,
+    owner: BrowserOwner,
 ) -> Result<usize, BridgeFailure> {
     commands::close_owner_tabs(&app, &manager, &owner)
 }
@@ -135,6 +162,8 @@ fn browser_open_external_url(
 command_family![
     browser_is_supported,
     browser_open_tab: blocking,
+    browser_open_scratch_window: blocking,
+    browser_close_scratch_window: blocking,
     browser_navigate: blocking,
     browser_go_back: blocking,
     browser_go_forward: blocking,

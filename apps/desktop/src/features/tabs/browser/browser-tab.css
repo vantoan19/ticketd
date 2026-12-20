@@ -224,3 +224,10 @@
 .bn-muted {
   color: var(--muted-foreground);
 }
+
+/* A scratch Browser window: the one page fills the window. */
+.scratch-browser {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}

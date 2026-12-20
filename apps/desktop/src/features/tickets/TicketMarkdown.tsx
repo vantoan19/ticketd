@@ -95,7 +95,7 @@ function TicketWebLink({
     </a>
   );
   if (!isWeb) return link;
-  if (webLink.hasMainObject && webLink.browserSupported) {
+  if (webLink.canOpenInApp && webLink.browserSupported) {
     return (
       <ExternalLinkMenu
         href={href}

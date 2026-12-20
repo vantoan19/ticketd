@@ -40,6 +40,29 @@
     }
     return;
   }
+  // A scratch Browser window has no launch or upgrade frame: only its theme and color.
+  if (label?.startsWith("scratch-browser-")) {
+    root.dataset.startupFrame = "none";
+    globalThis.ticketdStartupMode = "none";
+    if (native?.invoke) {
+      const background = dark ? "#111111" : "#FAFAFA";
+      globalThis.ticketdThemePainted = Promise.allSettled([
+        native.invoke("plugin:window|set_theme", {
+          label,
+          value: theme === "light" || theme === "dark" ? theme : null,
+        }),
+        native.invoke("plugin:window|set_background_color", {
+          label,
+          value: background,
+        }),
+        native.invoke("plugin:webview|set_webview_background_color", {
+          label,
+          value: background,
+        }),
+      ]);
+    }
+    return;
+  }
   root.dataset.startupFrame = "launch";
   globalThis.ticketdStartupMode = "launch";
   if (native?.invoke && label) {

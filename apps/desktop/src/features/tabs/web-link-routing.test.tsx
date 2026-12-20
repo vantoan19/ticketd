@@ -92,7 +92,7 @@ describe("web link routing policy", () => {
           isAgentMessage: true,
           browserSupported: true,
           preference: "ask",
-          hasMainObject: true,
+          canOpenInApp: true,
         }),
       ).toBe("ignore");
     }
@@ -125,7 +125,7 @@ describe("web link routing policy", () => {
       isAgentMessage: false,
       browserSupported: true,
       preference: "ask" as const,
-      hasMainObject: true,
+      canOpenInApp: true,
     };
 
     expect(resolveWebLinkAction(base)).toBe("ask");
@@ -158,12 +158,12 @@ describe("web link routing policy", () => {
       }),
     ).toBe("open-external");
 
-    // Ordinary pages (Documents library, Settings) always open externally.
+    // Nowhere to open the page in ticketd: external.
     expect(
       resolveWebLinkAction({
         ...base,
         preference: "in-app",
-        hasMainObject: false,
+        canOpenInApp: false,
       }),
     ).toBe("open-external");
 

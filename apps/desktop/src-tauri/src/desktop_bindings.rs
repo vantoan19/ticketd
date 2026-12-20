@@ -183,6 +183,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         screen_capture::ScreenCaptureResult,
         screen_capture::ScreenCapturePermission,
         crate::MainObjectOwner,
+        browser::manager::BrowserOwner,
         browser::manager::BrowserBounds,
         browser::manager::BrowserTabInfo,
         browser::manager::BrowserScreenshotResult,

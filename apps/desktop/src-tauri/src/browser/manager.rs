@@ -30,6 +30,12 @@ use super::policy::{
 pub(crate) const BROWSER_EVENT: &str = "ticketd://browser-event";
 pub(crate) const BROWSER_TAB_LABEL_PREFIX: &str = "browser-tab-";
 pub(crate) const BROWSER_SIGNIN_LABEL_PREFIX: &str = "browser-signin-";
+pub(crate) const SCRATCH_WINDOW_LABEL_PREFIX: &str = "scratch-browser-";
+const MAIN_WINDOW_LABEL: &str = "main";
+const SCRATCH_WINDOW_WIDTH: f64 = 960.0;
+const SCRATCH_WINDOW_HEIGHT: f64 = 720.0;
+const SCRATCH_WINDOW_MIN_WIDTH: f64 = 480.0;
+const SCRATCH_WINDOW_MIN_HEIGHT: f64 = 360.0;
 pub(crate) const USER_GESTURE_WINDOW: Duration = Duration::from_secs(2);
 #[cfg(target_os = "macos")]
 const PROVISIONAL_LOAD_TIMEOUT: Duration = Duration::from_secs(15);
@@ -48,7 +54,67 @@ pub(crate) const BROWSER_DATA_STORE_ID: [u8; 16] = [
 #[cfg(any(target_os = "windows", test))]
 pub(crate) const WINDOWS_BROWSER_DATA_DIR_NAME: &str = "browser-webview-data";
 
-pub use crate::MainObjectOwner;
+/// Who a Browser tab belongs to: a Chat, ticket or Plan in the main window, or one
+/// scratch Browser window (`id` is that window's label). Terminals never take this
+/// type, so a scratch owner cannot reach them.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BrowserOwner {
+    Chat { id: String },
+    Ticket { id: String },
+    Plan { id: String },
+    Scratch { id: String },
+}
+
+impl BrowserOwner {
+    pub(crate) fn id(&self) -> &str {
+        match self {
+            Self::Chat { id } | Self::Ticket { id } | Self::Plan { id } | Self::Scratch { id } => {
+                id
+            }
+        }
+    }
+
+    pub(crate) fn kind_str(&self) -> &'static str {
+        match self {
+            Self::Chat { .. } => "chat",
+            Self::Ticket { .. } => "ticket",
+            Self::Plan { .. } => "plan",
+            Self::Scratch { .. } => "scratch",
+        }
+    }
+
+    pub(crate) fn key(&self) -> String {
+        format!("{}:{}", self.kind_str(), self.id())
+    }
+
+    /// The window that shows this owner's tabs and receives their events.
+    pub(crate) fn host_window_label(&self) -> &str {
+        match self {
+            Self::Scratch { id } => id,
+            Self::Chat { .. } | Self::Ticket { .. } | Self::Plan { .. } => MAIN_WINDOW_LABEL,
+        }
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), BridgeFailure> {
+        if self.id().trim().is_empty() {
+            return Err(BridgeFailure::rejected(
+                "Main object owner id cannot be empty.",
+            ));
+        }
+        if matches!(self, Self::Scratch { id } if !is_scratch_window_label(id)) {
+            return Err(BridgeFailure::rejected(
+                "Scratch owner must be a scratch Browser window.",
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn is_scratch_window_label(label: &str) -> bool {
+    label.starts_with(SCRATCH_WINDOW_LABEL_PREFIX)
+}
 
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -87,7 +153,7 @@ impl BrowserBounds {
 pub struct BrowserTabInfo {
     pub tab_id: String,
     pub webview_label: String,
-    pub owner: MainObjectOwner,
+    pub owner: BrowserOwner,
     pub url: String,
     pub title: String,
     pub loading: bool,
@@ -119,7 +185,7 @@ pub enum BrowserEvent {
     #[serde(rename_all = "camelCase")]
     NavigationState {
         tab_id: String,
-        owner: MainObjectOwner,
+        owner: BrowserOwner,
         url: String,
         loading: bool,
         can_go_back: bool,
@@ -128,45 +194,45 @@ pub enum BrowserEvent {
     #[serde(rename_all = "camelCase")]
     TitleChanged {
         tab_id: String,
-        owner: MainObjectOwner,
+        owner: BrowserOwner,
         title: String,
     },
     #[serde(rename_all = "camelCase")]
     LoadFailed {
         tab_id: String,
-        owner: MainObjectOwner,
+        owner: BrowserOwner,
         url: String,
         message: String,
     },
     #[serde(rename_all = "camelCase")]
     PopupTabRequested {
         source_tab_id: String,
-        owner: MainObjectOwner,
+        owner: BrowserOwner,
         url: String,
     },
     #[serde(rename_all = "camelCase")]
     PopupBlocked {
         tab_id: String,
-        owner: MainObjectOwner,
+        owner: BrowserOwner,
         url: String,
     },
     #[serde(rename_all = "camelCase")]
     SignInWindowOpened {
         window_label: String,
         source_tab_id: String,
-        owner: MainObjectOwner,
+        owner: BrowserOwner,
         url: String,
     },
     #[serde(rename_all = "camelCase")]
     SignInWindowClosed {
         window_label: String,
         source_tab_id: String,
-        owner: MainObjectOwner,
+        owner: BrowserOwner,
     },
     #[serde(rename_all = "camelCase")]
     DownloadNotice {
         tab_id: String,
-        owner: MainObjectOwner,
+        owner: BrowserOwner,
         filename: String,
         path: String,
         status: DownloadNoticeStatus,
@@ -174,7 +240,7 @@ pub enum BrowserEvent {
     #[serde(rename_all = "camelCase")]
     PermissionDenied {
         tab_id: String,
-        owner: MainObjectOwner,
+        owner: BrowserOwner,
         permission: BrowserPermissionKind,
         offer_external: bool,
         url: String,
@@ -182,7 +248,7 @@ pub enum BrowserEvent {
     #[serde(rename_all = "camelCase")]
     NoticesCleared {
         tab_id: String,
-        owner: MainObjectOwner,
+        owner: BrowserOwner,
     },
     BrowsingDataCleared,
 }
@@ -298,7 +364,7 @@ pub(crate) fn classify_page_load_failure(
 pub(crate) struct BrowserTabMeta {
     pub(crate) tab_id: String,
     pub(crate) webview_label: String,
-    pub(crate) owner: MainObjectOwner,
+    pub(crate) owner: BrowserOwner,
     pub(crate) url: String,
     pub(crate) title: String,
     pub(crate) loading: bool,
@@ -326,7 +392,7 @@ impl BrowserTabMeta {
     pub(crate) fn new(
         tab_id: String,
         webview_label: String,
-        owner: MainObjectOwner,
+        owner: BrowserOwner,
         url: String,
         bounds: BrowserBounds,
         visible: bool,
@@ -465,7 +531,7 @@ struct BrowserTabRecord {
 struct SignInWindowRecord {
     window_label: String,
     source_tab_id: String,
-    owner: MainObjectOwner,
+    owner: BrowserOwner,
 }
 
 #[derive(Default)]
@@ -485,16 +551,16 @@ struct BrowserState {
 /// Pure in-memory ownership index used by manager state and unit tests without OS webviews.
 #[derive(Default)]
 pub(crate) struct BrowserOwnershipIndex {
-    tabs: HashMap<String, MainObjectOwner>,
-    signin_windows: HashMap<String, MainObjectOwner>,
+    tabs: HashMap<String, BrowserOwner>,
+    signin_windows: HashMap<String, BrowserOwner>,
 }
 
 impl BrowserOwnershipIndex {
-    pub(crate) fn register_tab(&mut self, tab_id: &str, owner: MainObjectOwner) {
+    pub(crate) fn register_tab(&mut self, tab_id: &str, owner: BrowserOwner) {
         self.tabs.insert(tab_id.to_owned(), owner);
     }
 
-    pub(crate) fn register_signin(&mut self, label: &str, owner: MainObjectOwner) {
+    pub(crate) fn register_signin(&mut self, label: &str, owner: BrowserOwner) {
         self.signin_windows.insert(label.to_owned(), owner);
     }
 
@@ -506,7 +572,7 @@ impl BrowserOwnershipIndex {
         self.signin_windows.remove(label).is_some()
     }
 
-    pub(crate) fn close_owner(&mut self, owner: &MainObjectOwner) -> (Vec<String>, Vec<String>) {
+    pub(crate) fn close_owner(&mut self, owner: &BrowserOwner) -> (Vec<String>, Vec<String>) {
         let owner_key = owner.key();
         let tabs: Vec<String> = self
             .tabs
@@ -611,9 +677,40 @@ fn resolve_browser_data_dir(app: &AppHandle) -> Result<PathBuf, BridgeFailure> {
     Ok(windows_browser_data_dir(&base))
 }
 
+impl BrowserEvent {
+    /// The tab owner an event is about; `None` for events about all Browser data.
+    fn owner(&self) -> Option<&BrowserOwner> {
+        match self {
+            Self::NavigationState { owner, .. }
+            | Self::TitleChanged { owner, .. }
+            | Self::LoadFailed { owner, .. }
+            | Self::PopupTabRequested { owner, .. }
+            | Self::PopupBlocked { owner, .. }
+            | Self::SignInWindowOpened { owner, .. }
+            | Self::SignInWindowClosed { owner, .. }
+            | Self::DownloadNotice { owner, .. }
+            | Self::PermissionDenied { owner, .. }
+            | Self::NoticesCleared { owner, .. } => Some(owner),
+            Self::BrowsingDataCleared => None,
+        }
+    }
+}
+
+/// Sends an event to the window that shows the tab it is about; browsing data
+/// clearing goes to every window that shows Browser tabs.
 fn emit_browser_event(app: &AppHandle, event: BrowserEvent) {
-    if let Err(error) = app.emit_to("main", BROWSER_EVENT, &event) {
-        tracing::warn!(%error, "could not emit browser event");
+    let labels: Vec<String> = match event.owner() {
+        Some(owner) => vec![owner.host_window_label().to_owned()],
+        None => app
+            .webview_windows()
+            .into_keys()
+            .filter(|label| label == MAIN_WINDOW_LABEL || is_scratch_window_label(label))
+            .collect(),
+    };
+    for label in labels {
+        if let Err(error) = app.emit_to(label.as_str(), BROWSER_EVENT, &event) {
+            tracing::warn!(%error, "could not emit browser event");
+        }
     }
 }
 
@@ -708,7 +805,7 @@ impl BrowserManager {
         &self,
         app: &AppHandle,
         tab_id: String,
-        owner: MainObjectOwner,
+        owner: BrowserOwner,
         expected_generation: u64,
     ) {
         let manager = self.clone();
@@ -743,10 +840,69 @@ impl BrowserManager {
         });
     }
 
+    /// Opens a small standalone window that shows one page; closing it discards the page.
+    pub(crate) fn open_scratch_window(
+        &self,
+        app: &AppHandle,
+        raw_url: &str,
+    ) -> Result<(), BridgeFailure> {
+        ensure_supported()?;
+        let parsed_url = validate_navigation_target(raw_url, app.state::<PreviewHost>().inner())?;
+        if self.lock_state().closed {
+            return Err(BridgeFailure::plain("Browser host is shutting down."));
+        }
+        let label = format!("{SCRATCH_WINDOW_LABEL_PREFIX}{}", self.next_sequence());
+        let mut query = tauri::Url::parse("http://localhost/")
+            .map_err(|_| BridgeFailure::plain("Could not open the Browser window."))?;
+        query
+            .query_pairs_mut()
+            .append_pair("url", parsed_url.as_str());
+        let page = format!("index.html?{}", query.query().unwrap_or_default());
+        let builder = tauri::WebviewWindowBuilder::new(
+            app,
+            &label,
+            WebviewUrl::App(std::path::PathBuf::from(page)),
+        )
+        .title(format_readonly_address(&parsed_url))
+        .inner_size(SCRATCH_WINDOW_WIDTH, SCRATCH_WINDOW_HEIGHT)
+        .min_inner_size(SCRATCH_WINDOW_MIN_WIDTH, SCRATCH_WINDOW_MIN_HEIGHT)
+        .resizable(true)
+        .zoom_hotkeys_enabled(false)
+        .center()
+        // The page reveals the window once its theme is painted.
+        .visible(false);
+        #[cfg(target_os = "macos")]
+        let builder = builder.title_bar_style(tauri::TitleBarStyle::Transparent);
+        builder.build().map_err(|error| {
+            BridgeFailure::plain(&format!("Could not open the Browser window: {error}"))
+        })?;
+        tracing::info!(window_label = %label, origin = %sanitize_url_for_log(&parsed_url), "opened scratch browser window");
+        Ok(())
+    }
+
+    /// Closes a scratch window and everything it owns.
+    pub(crate) fn close_scratch_window(
+        &self,
+        app: &AppHandle,
+        label: &str,
+    ) -> Result<(), BridgeFailure> {
+        if !is_scratch_window_label(label) {
+            return Err(BridgeFailure::rejected(
+                "That is not a scratch Browser window.",
+            ));
+        }
+        let Some(window) = app.get_webview_window(label) else {
+            return Ok(());
+        };
+        window.destroy().map_err(|error| {
+            BridgeFailure::plain(&format!("Could not close the Browser window: {error}"))
+        })
+    }
+
     pub(crate) fn open_tab(
         &self,
         app: &AppHandle,
-        owner: MainObjectOwner,
+        owner: BrowserOwner,
         tab_id: String,
         raw_url: String,
         bounds: BrowserBounds,
@@ -783,9 +939,9 @@ impl BrowserManager {
             active: true,
         };
 
-        let main_window = app
-            .get_window("main")
-            .ok_or_else(|| BridgeFailure::not_found("Main window is unavailable."))?;
+        let host_window = app
+            .get_window(owner.host_window_label())
+            .ok_or_else(|| BridgeFailure::not_found("Browser window is unavailable."))?;
 
         let (eff_width, eff_height) = bounds.effective_size();
         let builder =
@@ -795,7 +951,7 @@ impl BrowserManager {
         let builder = configure_browser_data_store(app, builder)?;
         let builder = self.attach_tab_handlers(app.clone(), owner.clone(), tab_id.clone(), builder);
 
-        let webview = main_window
+        let webview = host_window
             .add_child(
                 builder,
                 LogicalPosition::new(bounds.x, bounds.y),
@@ -856,7 +1012,7 @@ impl BrowserManager {
     fn attach_tab_handlers(
         &self,
         app: AppHandle,
-        owner: MainObjectOwner,
+        owner: BrowserOwner,
         tab_id: String,
         builder: tauri::webview::WebviewBuilder<tauri::Wry>,
     ) -> tauri::webview::WebviewBuilder<tauri::Wry> {
@@ -874,6 +1030,7 @@ impl BrowserManager {
 
         let popup_app = app.clone();
         let popup_owner = owner.clone();
+        let popup_window = owner.host_window_label().to_owned();
         let popup_tab_id = tab_id.clone();
 
         let download_app = app.clone();
@@ -986,7 +1143,7 @@ impl BrowserManager {
             .on_new_window(move |url, features| {
                 let manager = popup_app.state::<BrowserManager>();
                 let window_focused = popup_app
-                    .get_window("main")
+                    .get_window(&popup_window)
                     .and_then(|win| win.is_focused().ok())
                     .unwrap_or(false);
                 let has_window_features =
@@ -1179,7 +1336,7 @@ impl BrowserManager {
     fn create_signin_window(
         &self,
         app: &AppHandle,
-        owner: MainObjectOwner,
+        owner: BrowserOwner,
         source_tab_id: String,
         initial_url: tauri::Url,
         features: tauri::webview::NewWindowFeatures,
@@ -1270,6 +1427,24 @@ impl BrowserManager {
     }
 
     pub(crate) fn on_window_event(&self, app: &AppHandle, label: &str, event: &WindowEvent) {
+        if matches!(event, WindowEvent::Destroyed) {
+            if is_scratch_window_label(label) {
+                let owner = BrowserOwner::Scratch {
+                    id: label.to_owned(),
+                };
+                if let Err(error) = self.close_owner_tabs(app, &owner) {
+                    tracing::warn!(window_label = %label, %error, "could not close scratch window tabs");
+                }
+            } else if label == MAIN_WINDOW_LABEL {
+                for (scratch_label, window) in app.webview_windows() {
+                    if is_scratch_window_label(&scratch_label)
+                        && let Err(error) = window.destroy()
+                    {
+                        tracing::warn!(window_label = %scratch_label, %error, "could not close scratch window");
+                    }
+                }
+            }
+        }
         if matches!(event, WindowEvent::Destroyed) && label.starts_with(BROWSER_SIGNIN_LABEL_PREFIX)
         {
             let removed = {
@@ -1463,7 +1638,7 @@ impl BrowserManager {
     pub(crate) fn close_owner_tabs(
         &self,
         app: &AppHandle,
-        owner: &MainObjectOwner,
+        owner: &BrowserOwner,
     ) -> Result<usize, BridgeFailure> {
         owner.validate()?;
         let owner_key = owner.key();

@@ -20,11 +20,18 @@ export const windowClient = {
    * theme.js paints it, so the window can show before the app's modules load.
    */
   async show() {
+    if (!(await windowClient.reveal())) return;
+    await getCurrentWindow().emitTo(
+      { kind: "App" },
+      "ticketd://startup-revealed",
+    );
+  },
+  /** Shows the window once its theme is painted, without announcing startup. False outside the desktop shell. */
+  async reveal() {
     if (window.ticketdThemePainted) await window.ticketdThemePainted;
-    if (!("__TAURI_INTERNALS__" in window)) return;
-    const win = getCurrentWindow();
-    await win.show();
-    await win.emitTo({ kind: "App" }, "ticketd://startup-revealed");
+    if (!("__TAURI_INTERNALS__" in window)) return false;
+    await getCurrentWindow().show();
+    return true;
   },
   /**
    * Tells the native startup watchdog the application modules loaded. Shown
@@ -79,6 +86,27 @@ export const windowClient = {
     const win = getCurrentWindow();
     // An ordinary close passes the guard now, should destroying be refused.
     await win.destroy().catch(() => win.close());
+  },
+
+  /** Brings the window to the front, restoring it if it was minimized or hidden. Best effort. */
+  async focus() {
+    try {
+      const win = getCurrentWindow();
+      await win.unminimize();
+      await win.show();
+      await win.setFocus();
+    } catch {
+      // No native window, or the platform ignores the request.
+    }
+  },
+
+  /** Sets the native window title. Best effort, like `setTheme`. */
+  async setTitle(title: string) {
+    try {
+      await getCurrentWindow().setTitle(title);
+    } catch {
+      // No native window, or the platform ignores the request.
+    }
   },
 
   /**

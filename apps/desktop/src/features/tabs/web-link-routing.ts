@@ -29,7 +29,8 @@ export interface WebLinkRoutingInput {
   isAgentMessage: boolean;
   browserSupported: boolean;
   preference: BrowserOpenLinksPreference;
-  hasMainObject: boolean;
+  /** True where "in ticketd" has somewhere to open the page. */
+  canOpenInApp: boolean;
 }
 
 /** True for `http://` and `https://` URLs with a non-empty hostname. */
@@ -81,8 +82,8 @@ export function formatWebLinkHost(url: string): string {
 /**
  * Decides how clicking a web link should behave:
  * - Non-`http:`/`https:` (e.g. `ticketd://`) are untouched (`"ignore"`).
- * - Linux (`!browserSupported`), `⌘-click`/`Ctrl-click`, or pages without a
- *   main object (Documents library, Settings, lists) always open externally.
+ * - Linux (`!browserSupported`), `⌘-click`/`Ctrl-click`, or places with
+ *   nowhere to open the page in ticketd always open externally.
  * - Agent-shared `localhost` links open directly in ticketd on supported systems.
  * - Otherwise follows the per-computer Browser › Open links preference.
  */
@@ -90,7 +91,7 @@ export function resolveWebLinkAction(
   input: WebLinkRoutingInput,
 ): WebLinkAction {
   if (!isHttpWebUrl(input.url)) return "ignore";
-  if (!input.browserSupported || input.metaOrCtrlKey || !input.hasMainObject) {
+  if (!input.browserSupported || input.metaOrCtrlKey || !input.canOpenInApp) {
     return "open-external";
   }
   if (input.isAgentMessage && isLocalhostUrl(input.url)) {
@@ -118,15 +119,15 @@ export interface OpenWebLinkOptions {
 }
 
 export interface WebLinkNavigationValue {
-  /** True when mounted inside a Chat, Ticket, or Plan main object. */
-  hasMainObject: boolean;
+  /** True when "in ticketd" can open the page: a tab in the current main object, or a scratch window. */
+  canOpenInApp: boolean;
   /** True when embedded Browser tabs are supported on this platform. */
   browserSupported: boolean;
   /** True when ambient context marks links as coming from an agent message. */
   isAgentContext: boolean;
   /** Routes a web link click according to policy, preference, and platform. */
   openWebLink: (url: string, options?: OpenWebLinkOptions) => WebLinkAction;
-  /** Opens a web link directly in the current main object's Tabs panel. */
+  /** Opens a web link directly in ticketd: the current main object's Tabs panel, or a scratch window. */
   openInApp: (url: string, onError?: (reason: unknown) => void) => void;
   /** Opens a web link directly in the system default browser. */
   openExternal: (url: string, onError?: (reason: unknown) => void) => void;
@@ -157,7 +158,7 @@ function openExternalByDefault(
 export const WebLinkAgentContext = createContext<boolean>(false);
 
 const DEFAULT_WEB_LINK_NAVIGATION: WebLinkNavigationValue = {
-  hasMainObject: false,
+  canOpenInApp: false,
   browserSupported: false,
   isAgentContext: false,
   openWebLink(url, options) {
@@ -181,8 +182,9 @@ export const WebLinkNavigation = createContext<WebLinkNavigationValue>(
 
 export interface WebLinkNavigationProviderProps {
   /**
-   * Opens a web URL as a Browser tab inside the current main object's Tabs
-   * panel. Pass `null` or `undefined` when the main object is inactive so the
+   * Opens a web URL in ticketd: as a Browser tab inside the current main
+   * object's Tabs panel, or (the app-wide provider) in a scratch Browser
+   * window. Pass `null` or `undefined` when the main object is inactive so the
    * provider stays mounted without resetting child state.
    */
   onOpenInApp?: ((url: string) => void | Promise<void>) | null | undefined;
@@ -203,9 +205,9 @@ interface PendingChoice {
 
 /**
  * Provided by each main object (Chat, Ticket, Plan) around its content and
- * narrow record tabs so every web link follows the current main object.
- * Ordinary pages (such as the Documents library or Settings) omit this
- * provider so web links open in the system browser without a Tabs panel.
+ * narrow record tabs so every web link follows the current main object, and
+ * once app-wide so ordinary pages (the Documents library, Settings) follow the
+ * same rules but open a scratch Browser window instead of a tab.
  */
 export function WebLinkNavigationProvider({
   onOpenInApp,
@@ -214,13 +216,13 @@ export function WebLinkNavigationProvider({
   isAgentContext = false,
   children,
 }: WebLinkNavigationProviderProps) {
-  const hasMainObject = Boolean(onOpenInApp);
+  const canOpenInApp = Boolean(onOpenInApp);
   const client = useBrowserClient();
   const detectedSupported = useBrowserSupported(
     client,
-    hasMainObject && browserSupportedOverride === undefined,
+    canOpenInApp && browserSupportedOverride === undefined,
   );
-  const browserSupported = hasMainObject
+  const browserSupported = canOpenInApp
     ? (browserSupportedOverride ?? detectedSupported)
     : false;
   const [pending, setPending] = useState<PendingChoice | null>(null);
@@ -261,7 +263,7 @@ export function WebLinkNavigationProvider({
         isAgentMessage,
         browserSupported,
         preference: loadPreferences().browserOpenLinks,
-        hasMainObject,
+        canOpenInApp,
       });
 
       if (action === "ignore") return action;
@@ -284,7 +286,7 @@ export function WebLinkNavigationProvider({
       setPending({ url, anchor, onError: options?.onError });
       return "ask";
     },
-    [browserSupported, hasMainObject, isAgentContext, openExternal, openInApp],
+    [browserSupported, canOpenInApp, isAgentContext, openExternal, openInApp],
   );
 
   const handleChoose = useCallback(
@@ -306,7 +308,7 @@ export function WebLinkNavigationProvider({
 
   const value = useMemo<WebLinkNavigationValue>(
     () => ({
-      hasMainObject,
+      canOpenInApp,
       browserSupported,
       isAgentContext,
       openWebLink,
@@ -315,7 +317,7 @@ export function WebLinkNavigationProvider({
     }),
     [
       browserSupported,
-      hasMainObject,
+      canOpenInApp,
       isAgentContext,
       openExternal,
       openInApp,
@@ -324,7 +326,7 @@ export function WebLinkNavigationProvider({
   );
 
   const menu =
-    hasMainObject && pending
+    canOpenInApp && pending
       ? createElement(WebLinkChoiceMenu, {
           open: true,
           url: pending.url,

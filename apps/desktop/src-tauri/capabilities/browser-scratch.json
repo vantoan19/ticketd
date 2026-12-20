@@ -1,0 +1,18 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "browser-scratch",
+  "description": "Scratch Browser windows can show themselves, follow Light or Dark theme, set their own title, close themselves, and exchange structured events with the main window, with no filesystem or shell access. Granted to the window's own webview only: child browser webviews inside it have no capability grants.",
+  "webviews": ["scratch-browser-*"],
+  "permissions": [
+    "core:event:allow-emit-to",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-show",
+    "core:window:allow-set-title",
+    "core:window:allow-set-theme",
+    "core:window:allow-set-background-color",
+    "core:webview:allow-set-webview-background-color",
+    "core:window:allow-close",
+    "core:window:allow-destroy"
+  ]
+}
