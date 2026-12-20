@@ -37,7 +37,7 @@ import {
   Copy,
   Layers as PlanIcon,
 } from "lucide-react";
-import { type Project, type Ticket } from "@/lib/api/client";
+import { type BrowseTicket, type Project } from "@/lib/api/client";
 import { useTicketCommands } from "./use-ticket-commands";
 import {
   ticketCommandActions,
@@ -152,7 +152,7 @@ export function CommandPalette({
   pageZoom?: PageZoom | null;
   workspaceNotice?: { label: string; run: () => void } | null;
   writeUpdate?: (() => void) | null;
-  memoryTickets?: Ticket[];
+  memoryTickets?: BrowseTicket[];
   readyCount?: number | null;
   automationCount?: number | null;
   inboxCommands?:
@@ -176,7 +176,7 @@ export function CommandPalette({
   workspaceGraphActive?: boolean;
   create: (kind: "ticket" | "capture" | "chat" | "plan") => void;
   createDisabledReason: string | null;
-  initialTicket: Ticket | null;
+  initialTicket: BrowseTicket | null;
   reference: string | null;
   initialScope: TicketCommandScope | null;
   projects: Project[];

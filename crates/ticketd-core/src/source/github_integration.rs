@@ -1207,6 +1207,27 @@ pub(super) fn tracked_job<'a>(
         .or_else(|| legacy.map(GithubRefreshJob::Legacy))
 }
 
+const ACTIVE_RULE: &str = "NOT EXISTS (
+    SELECT 1 FROM github_legacy_repository_rules l WHERE l.repository = r.repository AND l.resolved = 0
+)";
+
+pub(super) fn active_repository_rules(
+    connection: &Connection,
+    repositories: impl Iterator<Item = String>,
+) -> Result<std::collections::HashSet<String>, Error> {
+    let repositories: std::collections::HashSet<_> = repositories.collect();
+    if repositories.is_empty() {
+        return Ok(std::collections::HashSet::new());
+    }
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT r.repository FROM json_each(?1) repos
+         JOIN github_repository_rules r ON r.repository = repos.value WHERE {ACTIVE_RULE}"
+    ))?;
+    Ok(statement
+        .query_map([serde_json::to_string(&repositories)?], |row| row.get(0))?
+        .collect::<Result<_, _>>()?)
+}
+
 pub(super) fn selected_job(
     connection: &Connection,
     ticket_id: &str,
@@ -1214,8 +1235,7 @@ pub(super) fn selected_job(
 ) -> Result<Option<String>, Error> {
     let repository = repository_for_partition(partition);
     let has_rule: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM github_repository_rules r WHERE r.repository = ?1 AND NOT EXISTS (
-            SELECT 1 FROM github_legacy_repository_rules l WHERE l.repository = r.repository AND l.resolved = 0))",
+        &format!("SELECT EXISTS(SELECT 1 FROM github_repository_rules r WHERE r.repository = ?1 AND {ACTIVE_RULE})"),
         [&repository], |row| row.get(0),
     )?;
     if has_rule {

@@ -1,4 +1,4 @@
-import type { StatusCounts, Ticket } from "@/lib/api/client";
+import type { StatusCounts, BrowseTicket } from "@/lib/api/client";
 import { statusCountKey, workflowStatuses } from "@/lib/statuses";
 
 export type TicketGroup = {
@@ -6,7 +6,7 @@ export type TicketGroup = {
   /** Tickets of this status in the whole filtered result. */
   count: number;
   /** The part of the group on the page being shown. */
-  tickets: Ticket[];
+  tickets: BrowseTicket[];
 };
 
 /**
@@ -16,9 +16,9 @@ export type TicketGroup = {
  * omitted.
  */
 export function groupTickets(
-  tickets: Ticket[],
+  tickets: BrowseTicket[],
   counts: StatusCounts,
-  groupStatus: (ticket: Ticket) => string = (ticket) => ticket.status,
+  groupStatus: (ticket: BrowseTicket) => string = (ticket) => ticket.status,
 ): TicketGroup[] {
   return workflowStatuses
     .map((status) => {

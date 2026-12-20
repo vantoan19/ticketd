@@ -495,8 +495,11 @@ const ticketRowSchema = lazySchema(() =>
   ticketMetadataSchema.extend({
     updated_at: ticketSchema.shape.updated_at,
     tags: ticketSchema.shape.tags,
+    local_number: z.number().int().positive(),
     latest_update: latestUpdateSchema.nullable(),
-    /** Set only while an external source owns the ticket. */
+    first_unresolved: ticketSchema.shape.prerequisites.element.nullable(),
+    publication_pending: z.boolean(),
+    /** Current ownership and the source fields used by a row. */
     source: z
       .object({
         provider: z.string(),
@@ -504,6 +507,12 @@ const ticketRowSchema = lazySchema(() =>
         place: z.string(),
         number: z.string(),
         display: z.string(),
+        ownership: z.enum(["external", "local"]),
+        place_label: z.string(),
+        provider_icon_svg: z.string().nullable().optional(),
+        unavailable: z.boolean(),
+        status_choices: z.array(statusSchema),
+        duplicate_target: duplicateTargetSchema.nullable(),
       })
       .nullable(),
     parent: ticketSchema.shape.parent,
@@ -516,6 +525,8 @@ const ticketRowSchema = lazySchema(() =>
 );
 export type TicketMetadata = z.infer<typeof ticketMetadataSchema>;
 export type TicketRow = z.infer<typeof ticketRowSchema>;
+/** A displayed row may also come from a saved full Ticket, such as in Trash. */
+export type BrowseTicket = TicketRow | Ticket;
 export type TicketTagGroupFilter = {
   group_id: string;
   tag_ids: string[];
@@ -541,6 +552,7 @@ export type FindFilter = {
 };
 const statusCountsSchema = lazySchema(() =>
   z.object({
+    counted: z.record(z.string(), statusSchema.nullable()).optional(),
     todo: z.number().int().nonnegative(),
     in_progress: z.number().int().nonnegative(),
     in_review: z.number().int().nonnegative(),
@@ -1103,6 +1115,16 @@ export const client = {
       .array(ticketRowSchema)
       .parse(await invoke("find_ticket_rows", { filter }));
   },
+  async findTicketRowPage(filter: FindFilter) {
+    return z
+      .object({
+        rows: z.array(ticketRowSchema),
+        next_offset: z.number().int().nonnegative().nullable(),
+      })
+      .parse(
+        await invoke("find_ticket_rows", { filter, withContinuation: true }),
+      );
+  },
   async findTicketMetadata(filter: FindFilter, ids?: string[]) {
     return z
       .object({ items: z.array(ticketMetadataSchema), omitted: z.boolean() })
@@ -1142,8 +1164,13 @@ export const client = {
     return page.items;
   },
   /** Counts the whole filtered result by status, ignoring its paging. */
-  async countTickets(filter: FindFilter) {
-    return statusCountsSchema.parse(await invoke("count_tickets", { filter }));
+  async countTickets(filter: FindFilter, moving?: string[]) {
+    return statusCountsSchema.parse(
+      await invoke("count_tickets", {
+        filter,
+        ...(moving?.length && { moving }),
+      }),
+    );
   },
   /** The source's comments and events retrieved for a ticket, oldest first. */
   async sourceConversation(reference: string) {

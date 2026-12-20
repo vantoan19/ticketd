@@ -51,6 +51,7 @@ function mount() {
     key: "board",
     placeTicket: vi.fn(() => ({ status: "Todo", index: 0 })),
     confirmTicket: vi.fn(),
+    beginMove: vi.fn(() => ({ finish: vi.fn() })),
     matches: vi.fn(async () => true),
   } as unknown as ReturnType<typeof useTicketBoard>;
   const workspace = {

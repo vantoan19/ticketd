@@ -1,4 +1,5 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { compactFixture } from "../../desktop/src/test/ticket-row-fixtures";
 import { bridgeDefault } from "../../desktop/src/test/bridge-defaults";
 import type {
   AuthoredActivity,
@@ -153,6 +154,7 @@ function counts(list: Ticket[]) {
 }
 type Args = {
   filter?: Partial<FindFilter>;
+  withContinuation?: boolean;
   id?: string;
   reference?: string;
   projection?: string;
@@ -171,10 +173,9 @@ mockIPC(
       ({ ticket }) =>
         matches(ticket, a.filter) && (!a.ids || a.ids.includes(ticket.id)),
     );
-    const page = range.slice(
-      a.filter?.offset ?? 0,
-      (a.filter?.offset ?? 0) + (a.filter?.limit ?? 100),
-    );
+    const offset = a.filter?.offset ?? 0;
+    const end = offset + (a.filter?.limit ?? 100);
+    const page = range.slice(offset, end);
     switch (command) {
       case "draft_retentions":
         return [];
@@ -225,15 +226,14 @@ mockIPC(
       case "find_tickets":
       case "search_tickets":
         return page.map((row) => row.ticket);
-      case "find_ticket_rows":
-        return page.map(({ ticket, latest_update }) => ({
-          ...ticket,
-          latest_update,
-          prerequisites: {
-            total: ticket.prerequisites.length,
-            unresolved: ticket.prerequisites.filter((p) => p.unresolved).length,
-          },
-        }));
+      case "find_ticket_rows": {
+        const rows = page.map(({ ticket, latest_update }) =>
+          compactFixture(ticket, latest_update),
+        );
+        return a.withContinuation
+          ? { rows, next_offset: end < range.length ? end : null }
+          : rows;
+      }
       case "get_document":
       case "show_document":
         return workspace.spec;

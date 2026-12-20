@@ -11,10 +11,15 @@ import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { useReplaced } from "@/lib/workspace-reads";
 import { followingFill, useTicket, useTicketChanged } from "./open-ticket";
+import { progressSummary } from "./ticket-row";
 import { useTicketWorkspace } from "./useTicketWorkspace";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: bridge.invoke }));
+vi.mock("@tauri-apps/api/core", async () => ({
+  invoke: (await import("@/test/ticket-row-fixtures")).withTicketRowFixtures(
+    bridge.invoke,
+  ),
+}));
 vi.mock("@tauri-apps/api/event", () => ({ listen: bridge.listen }));
 
 beforeEach(() => {
@@ -102,7 +107,7 @@ function mount(signal = fakeChangeSignal()) {
           {api.workspace.tickets.map((row) => (
             <li key={row.id}>
               {row.reference}:{row.status}:
-              {row.progress_summary?.brief.text ?? "-"}
+              {progressSummary(row)?.brief.text ?? "-"}
             </li>
           ))}
         </ul>

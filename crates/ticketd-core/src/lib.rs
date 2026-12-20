@@ -1,7 +1,9 @@
 //! Shared ticket workflows for the desktop and CLI.
 pub mod agent_skills;
 pub mod harnesses;
-pub use search::{MetadataSelection, TicketMetadata, TicketMetadataPage, TicketWithUpdate};
+pub use search::{
+    MetadataSelection, TicketMetadata, TicketMetadataPage, TicketRowPage, TicketWithUpdate,
+};
 mod backlinks;
 pub use backlinks::{
     Backlink, MentionPassage, MentionPassagePage, MentioningTicket, TicketMentions,
@@ -1661,6 +1663,18 @@ impl Workspace {
                 .collect::<Result<Vec<_>, _>>()?;
             hydrate::hydrate(connection, &mut tickets)?;
             Ok(tickets)
+        })
+    }
+
+    /// A full Ticket plus the eligible progress shown in List and Board rows.
+    pub fn show_ticket_with_update(&self, reference: &str) -> Result<TicketWithUpdate, Error> {
+        read_scope::run(&self.connection, |connection| {
+            let ticket = read_ticket(connection, reference)?;
+            let latest_update = activities::latest(connection, &ticket.id)?;
+            Ok(TicketWithUpdate {
+                ticket,
+                latest_update,
+            })
         })
     }
 

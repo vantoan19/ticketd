@@ -102,3 +102,16 @@ it("opens a long Ticket, expands its notes and returns to the list", async () =>
   fireEvent.keyDown(more, { key: "Escape" });
   await waitFor(() => expect(document.activeElement).toBe(row));
 }, 30000);
+
+it("shows the filtered Tickets as Board cards", async () => {
+  render(<FilteredList />);
+  await screen.findByText("Review release notes");
+  if (!screen.queryByRole("radio", { name: "Board" }))
+    fireEvent.click(screen.getByRole("button", { name: "Display" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Board" }));
+  const todo = await screen.findByRole("region", { name: "Todo column" });
+  await waitFor(() =>
+    expect(todo.textContent).toContain("Review release notes"),
+  );
+  expect(todo.textContent).not.toContain("Update account settings");
+}, 30000);

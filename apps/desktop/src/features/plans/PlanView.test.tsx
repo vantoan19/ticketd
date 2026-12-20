@@ -21,7 +21,7 @@ import {
 } from "@/features/chats/host-client";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { planWorkFixture } from "@/test/plan-work-fixture";
-import type { Ticket } from "@/lib/api/client";
+import type { FindFilter, Ticket } from "@/lib/api/client";
 
 class ResizeObserverStub {
   observe() {}
@@ -39,17 +39,20 @@ Object.defineProperty(window, "matchMedia", {
 });
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => ({
-  invoke: async (command: string, args: unknown) => {
-    if (command === "find_tickets_with_updates") {
-      const tickets: unknown[] = await bridge.invoke("find_tickets", args);
-      if (args && typeof args === "object" && "projection" in args)
-        return { items: tickets, omitted: false };
-      return tickets.map((ticket) => ({ ticket, latest_update: null }));
-    }
-    return bridge.invoke(command, args);
-  },
-}));
+vi.mock("@tauri-apps/api/core", async () => {
+  const { withTicketRowFixtures } = await import("@/test/ticket-row-fixtures");
+  return {
+    invoke: withTicketRowFixtures(async (command: string, args: unknown) => {
+      if (command === "find_tickets_with_updates") {
+        const tickets: unknown[] = await bridge.invoke("find_tickets", args);
+        if (args && typeof args === "object" && "projection" in args)
+          return { items: tickets, omitted: false };
+        return tickets.map((ticket) => ({ ticket, latest_update: null }));
+      }
+      return bridge.invoke(command, args);
+    }),
+  };
+});
 
 type Fake = {
   id: string;
@@ -89,6 +92,28 @@ const ticket = (item: Fake) => ({
   children: [],
 });
 
+function matchingTickets(filter?: FindFilter) {
+  return tickets.filter(
+    (item) =>
+      (!filter?.plan || item.plan === filter.plan) &&
+      (!filter?.status || item.status === filter.status),
+  );
+}
+
+function counts(items: Fake[]) {
+  const count = (status: string) =>
+    items.filter((item) => item.status === status).length;
+  return {
+    total: items.length,
+    todo: count("Todo"),
+    in_progress: count("In progress"),
+    in_review: count("In review"),
+    done: count("Done"),
+    canceled: count("Canceled"),
+    duplicate: count("Duplicate"),
+  };
+}
+
 beforeEach(() => {
   localStorage.clear();
   plans = [{ id: "e1", name: "Launch", archived: false, purpose: "" }];
@@ -120,8 +145,6 @@ beforeEach(() => {
         return plans;
       case "show_plan": {
         const members = tickets.filter((item) => item.plan === input?.id);
-        const count = (status: string) =>
-          members.filter((item) => item.status === status).length;
         const plan = plans.find((item) => item.id === input?.id);
         const open = members.filter((item) =>
           ["Todo", "In progress", "In review"].includes(item.status),
@@ -164,14 +187,7 @@ beforeEach(() => {
               item.status_since ? [[item.reference, item.status_since]] : [],
             ),
           ),
-          counts: {
-            todo: count("Todo"),
-            in_progress: count("In progress"),
-            in_review: count("In review"),
-            done: count("Done"),
-            canceled: count("Canceled"),
-            duplicate: count("Duplicate"),
-          },
+          counts: counts(members),
         };
       }
       case "show_ticket": {
@@ -204,11 +220,15 @@ beforeEach(() => {
           )
           .map(ticket);
       case "find_tickets": {
-        const plan = (input?.filter as unknown as { plan: string | null }).plan;
-        return tickets
-          .filter((item) => !plan || item.plan === plan)
+        const filter = input?.filter as FindFilter | undefined;
+        const offset = filter?.offset ?? 0;
+        const limit = filter?.limit ?? tickets.length;
+        return matchingTickets(filter)
+          .slice(offset, offset + limit)
           .map(ticket);
       }
+      case "count_tickets":
+        return counts(matchingTickets(input?.filter as FindFilter | undefined));
       case "set_plan_purpose": {
         const target = plans.find((item) => item.id === input?.id);
         if (target) target.purpose = input?.purpose ?? "";
@@ -262,7 +282,6 @@ beforeEach(() => {
       }
       case "list_projects":
         return [];
-      case "count_tickets":
       case "plan_flow":
       case "plan_record":
       case "plan_record_feed":
@@ -585,7 +604,7 @@ test("the header counts the Plan's tickets and its progress, and Remove from Pla
   expect(screen.queryByText("Active Plan")).toBeNull();
 
   fireEvent.click(
-    screen.getByRole("button", { name: "Remove T-KQ1 from Launch" }),
+    await screen.findByRole("button", { name: "Remove T-KQ1 from Launch" }),
   );
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: /^T-KQ1/ })).toBeNull(),
@@ -1178,7 +1197,9 @@ test("renaming focuses the title, shows its hint in the context line, and F2 sta
   // F2 in the ticket list is about the ticket, not the Plan.
   fireEvent.click(screen.getByRole("radio", { name: "List" }));
   const list = screen.getByRole("region", { name: "Launch" });
-  fireEvent.keyDown(within(list).getByText("Title of T-KQ1"), { key: "F2" });
+  fireEvent.keyDown(await within(list).findByText("Title of T-KQ1"), {
+    key: "F2",
+  });
   expect(screen.queryByRole("textbox", { name: "Plan name" })).toBeNull();
   fireEvent.keyDown(document.body, { key: "F2" });
   expect(

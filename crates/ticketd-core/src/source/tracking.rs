@@ -239,6 +239,10 @@ pub struct TicketSource {
 pub struct SourceAvailability {
     pub unavailable: Option<SourceUnavailable>,
 }
+fn unavailable_error(code: &str) -> bool {
+    FailureCode::parse(code).is_some_and(FailureCode::is_unavailable)
+}
+
 fn unavailable(
     authority: &str,
     code: Option<&str>,
@@ -246,14 +250,12 @@ fn unavailable(
     since: Option<&str>,
     attempted: Option<&str>,
 ) -> Option<SourceUnavailable> {
-    code.filter(|code| {
-        authority == "external" && FailureCode::parse(code).is_some_and(FailureCode::is_unavailable)
-    })
-    .map(|code| SourceUnavailable {
-        code: code.to_owned(),
-        message: message.unwrap_or_default().to_owned(),
-        since: since.or(attempted).unwrap_or_default().to_owned(),
-    })
+    code.filter(|code| authority == "external" && unavailable_error(code))
+        .map(|code| SourceUnavailable {
+            code: code.to_owned(),
+            message: message.unwrap_or_default().to_owned(),
+            since: since.or(attempted).unwrap_or_default().to_owned(),
+        })
 }
 pub(crate) fn availability_projection(
     connection: &Connection,
@@ -311,6 +313,107 @@ pub(crate) fn availability_projection(
         )
     };
     Ok(Some(SourceAvailability { unavailable }))
+}
+
+/// Read the compact unavailable indicator together for a page's external owners.
+pub(crate) fn unavailable_ticket_ids(
+    connection: &Connection,
+    ids: &[&str],
+) -> Result<std::collections::HashSet<String>, Error> {
+    #[derive(Debug)]
+    struct Route {
+        id: String,
+        provider: String,
+        partition: String,
+        error: Option<String>,
+        removed: bool,
+        affinity: Option<String>,
+        github_bound: bool,
+    }
+
+    if ids.is_empty() {
+        return Ok(std::collections::HashSet::new());
+    }
+    let mut query = connection.prepare_cached(
+        "SELECT i.ticket_id, i.provider, i.partition, i.external_id, i.locator, s.last_error_code,
+                r.ticket_id IS NOT NULL, a.connection_id, b.ticket_id IS NOT NULL OR l.ticket_id IS NOT NULL
+         FROM json_each(?1) ids
+         JOIN external_identities i ON i.ticket_id = ids.value
+         JOIN source_sync s ON s.ticket_id = i.ticket_id
+         LEFT JOIN source_connection_removals r ON r.ticket_id = i.ticket_id
+         LEFT JOIN source_connection_tickets a ON a.ticket_id = i.ticket_id
+         LEFT JOIN github_ticket_bindings b ON b.ticket_id = i.ticket_id
+         LEFT JOIN github_legacy_ticket_bindings l ON l.ticket_id = i.ticket_id",
+    )?;
+    let routes = query
+        .query_map([serde_json::to_string(ids)?], |row| {
+            let provider: String = row.get(1)?;
+            let partition = match row.get(2)? {
+                Some(partition) => partition,
+                None => super::legacy_reference_partition(
+                    &provider,
+                    &row.get::<_, String>(3)?,
+                    &row.get::<_, String>(4)?,
+                )
+                .unwrap_or_default(),
+            };
+            Ok(Route {
+                id: row.get(0)?,
+                provider,
+                partition,
+                error: row.get(5)?,
+                removed: row.get(6)?,
+                affinity: row.get(7)?,
+                github_bound: row.get(8)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let repositories = super::github_integration::active_repository_rules(
+        connection,
+        routes
+            .iter()
+            .filter(|route| {
+                super::configured_storage::uses_repository_routing(
+                    &route.provider,
+                    route.affinity.as_deref(),
+                ) && !route.removed
+                    && !route.github_bound
+            })
+            .map(|route| super::github_integration::repository_for_partition(&route.partition)),
+    )?;
+    let mut configurations = None;
+    let mut unavailable = std::collections::HashSet::new();
+    for route in routes {
+        let failed = route.error.as_deref().is_some_and(|code| {
+            code != FailureCode::NotConfigured.as_str() && unavailable_error(code)
+        });
+        let github_route = super::configured_storage::uses_repository_routing(
+            &route.provider,
+            route.affinity.as_deref(),
+        ) && (route.github_bound
+            || repositories.contains(&super::github_integration::repository_for_partition(
+                &route.partition,
+            )));
+        if route.removed || failed {
+            unavailable.insert(route.id);
+        } else if !github_route {
+            let sources = match &configurations {
+                Some(sources) => sources,
+                None => configurations.insert(super::configured_sources(connection)?),
+            };
+            if super::configured_storage::select_connection(
+                sources,
+                route.affinity.as_deref(),
+                &route.provider,
+                &route.partition,
+            )
+            .is_none()
+            {
+                unavailable.insert(route.id);
+            }
+        }
+    }
+    Ok(unavailable)
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -614,6 +717,26 @@ struct SourceRow {
     provider_icon_svg: Option<String>,
 }
 
+pub(crate) fn status_choices(ownership: Ownership, category: StateCategory) -> Vec<Status> {
+    if ownership == Ownership::External {
+        match category {
+            StateCategory::Open => ALL_STATUSES
+                .into_iter()
+                .filter(|status| status.is_local_progress())
+                .collect(),
+            StateCategory::Unknown => ALL_STATUSES
+                .into_iter()
+                .filter(|status| status.ends_work())
+                .collect(),
+            StateCategory::Completed | StateCategory::NotPlanned | StateCategory::Duplicate => {
+                Vec::new()
+            }
+        }
+    } else {
+        Vec::new()
+    }
+}
+
 pub(crate) fn populate(connection: &Connection, ticket: &mut Ticket) -> Result<(), Error> {
     let row: Option<SourceRow> = connection
         .prepare_cached(
@@ -670,23 +793,7 @@ pub(crate) fn populate(connection: &Connection, ticket: &mut Ticket) -> Result<(
         Ownership::Local
     };
     let external = ownership == Ownership::External;
-    let status_choices: Vec<Status> = if external {
-        match state.category {
-            StateCategory::Open => ALL_STATUSES
-                .into_iter()
-                .filter(|status| status.is_local_progress())
-                .collect(),
-            StateCategory::Unknown => ALL_STATUSES
-                .into_iter()
-                .filter(|status| status.ends_work())
-                .collect(),
-            StateCategory::Completed | StateCategory::NotPlanned | StateCategory::Duplicate => {
-                Vec::new()
-            }
-        }
-    } else {
-        Vec::new()
-    };
+    let status_choices = status_choices(ownership, state.category);
     let duplicate_target = duplicate_target(connection, &ticket.id)?;
     let closed_at = conversation::closed_at(connection, &ticket.id)?;
     let unavailable =
@@ -766,97 +873,67 @@ pub(crate) fn duplicate_target(
     connection: &Connection,
     ticket_id: &str,
 ) -> Result<Option<DuplicateTarget>, Error> {
-    let row = connection
-        .query_row(
-            "SELECT provider, external_id, locator, display, url, last_known FROM external_duplicate_targets WHERE ticket_id = ?1",
-            [ticket_id],
-            |row| {
-                Ok((
-                    row.get::<_, Option<String>>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, bool>(5)?,
-                ))
-            },
-        )
-        .optional()?;
-    Ok(match row {
-        None => None,
-        Some((Some(provider), Some(id), locator, display, url, last_known)) => {
-            let identity = ExternalIdentity { provider, id };
-            let (ticket, problem) = resolve_target(connection, ticket_id, &identity)?;
-            Some(DuplicateTarget::External {
-                identity,
-                locator: locator.unwrap_or_default(),
-                display: display.unwrap_or_default(),
-                ticket,
-                problem,
-                url,
-                last_known,
-            })
-        }
-        Some(_) => Some(DuplicateTarget::Unknown),
-    })
+    Ok(duplicate_targets(connection, &[ticket_id])?.remove(ticket_id))
 }
 
-/// Follows an external canonical reference to the final local canonical ticket:
-/// the ticket holding that identity, then onward through its own duplicate
-/// designation (local or external) as far as the chain is known. A chain that
-/// reaches `ticket_id` again is a cycle and resolves to nothing.
-fn resolve_target(
+/// Resolve all duplicate destinations reached from this page. UNION visits each
+/// (root, ticket) pair once, including when the destination chain contains a cycle.
+pub(crate) fn duplicate_targets(
     connection: &Connection,
-    ticket_id: &str,
-    identity: &ExternalIdentity,
-) -> Result<(Option<String>, Option<TargetProblem>), Error> {
-    let mut visited = std::collections::HashSet::from([ticket_id.to_owned()]);
-    let mut last = None;
-    let mut current = ticket_for_identity(connection, identity)?;
-    while let Some(id) = current {
-        if !visited.insert(id.clone()) {
-            return Ok((None, Some(TargetProblem::Cycle)));
-        }
-        let next: Option<String> = connection
-            .query_row(
-                "SELECT canonical_id FROM duplicate_tickets WHERE source_id = ?1",
-                [&id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        current = match next {
-            Some(next) => Some(next),
-            None => {
-                let external: Option<(Option<String>, Option<String>)> = connection
-                    .query_row(
-                        "SELECT provider, external_id FROM external_duplicate_targets WHERE ticket_id = ?1",
-                        [&id],
-                        |row| Ok((row.get(0)?, row.get(1)?)),
-                    )
-                    .optional()?;
-                match external {
-                    Some((Some(provider), Some(external_id))) => ticket_for_identity(
-                        connection,
-                        &ExternalIdentity {
-                            provider,
-                            id: external_id,
-                        },
-                    )?,
-                    _ => None,
-                }
-            }
-        };
-        last = Some(id);
+    ids: &[&str],
+) -> Result<std::collections::HashMap<String, DuplicateTarget>, Error> {
+    if ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
     }
-    let reference = match last {
-        Some(id) => Some(connection.query_row(
-            "SELECT reference FROM tickets WHERE id = ?1",
-            [&id],
-            |row| row.get(0),
-        )?),
-        None => None,
-    };
-    Ok((reference, None))
+    let mut query = connection.prepare_cached(
+        "WITH RECURSIVE
+           targets AS (
+             SELECT d.* FROM json_each(?1) ids
+             JOIN external_duplicate_targets d ON d.ticket_id = ids.value
+           ),
+           chain(root, current, following) AS (
+             SELECT d.ticket_id, i.ticket_id, i.ticket_id
+             FROM targets d
+             JOIN external_identities i ON i.provider = d.provider AND i.external_id = d.external_id
+             UNION
+             SELECT c.root, t.id, COALESCE(local.canonical_id, ext.ticket_id)
+             FROM chain c JOIN tickets t ON t.id = c.following
+             LEFT JOIN duplicate_tickets local ON local.source_id = t.id
+             LEFT JOIN external_duplicate_targets d ON d.ticket_id = t.id
+             LEFT JOIN external_identities ext ON ext.provider = d.provider AND ext.external_id = d.external_id
+             WHERE c.following <> c.root
+           ),
+           resolved AS (
+             SELECT c.root, MAX(t.reference) AS reference
+             FROM chain c
+             LEFT JOIN tickets t ON t.id = c.current AND c.following IS NULL
+             GROUP BY c.root
+           )
+         SELECT d.ticket_id, d.provider, d.external_id, d.locator, d.display, d.url, d.last_known,
+                resolved.reference, resolved.root IS NOT NULL AND resolved.reference IS NULL
+         FROM targets d LEFT JOIN resolved ON resolved.root = d.ticket_id",
+    )?;
+    let results = query
+        .query_map([serde_json::to_string(ids)?], |row| {
+            let id = row.get(0)?;
+            let provider = row.get::<_, Option<String>>(1)?;
+            let external_id = row.get::<_, Option<String>>(2)?;
+            let target = match (provider, external_id) {
+                (Some(provider), Some(id)) => DuplicateTarget::External {
+                    identity: ExternalIdentity { provider, id },
+                    locator: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    display: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                    url: row.get(5)?,
+                    last_known: row.get(6)?,
+                    ticket: row.get(7)?,
+                    problem: row.get::<_, bool>(8)?.then_some(TargetProblem::Cycle),
+                },
+                _ => DuplicateTarget::Unknown,
+            };
+            Ok((id, target))
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(results)
 }
 
 fn ticket_for_identity(
