@@ -2221,7 +2221,7 @@ export function ChatDetail({
         return;
       }
       tabs.open(
-        createChatTerminalTarget({ folder: snapshot?.chat.folder.path }),
+        createChatTerminalTarget({ cwd: snapshot?.chat.folder.path }),
         undefined,
         { keep: true },
       );
@@ -2229,7 +2229,7 @@ export function ChatDetail({
     },
     onNewTerminal: () => {
       tabs.open(
-        createChatTerminalTarget({ folder: snapshot?.chat.folder.path }),
+        createChatTerminalTarget({ cwd: snapshot?.chat.folder.path }),
         undefined,
         { keep: true },
       );
@@ -2246,10 +2246,10 @@ export function ChatDetail({
       }
       const closing = current.open.find((tab) => tab.key === activeKey);
       if (closing?.kind === "terminal") {
-        removePersistedTerminalTab(terminalOwner, closing.tabId);
-        if (closing.terminalId) {
+        removePersistedTerminalTab(terminalOwner, closing.terminalId);
+        if (closing.liveTerminalId) {
           void terminalClient
-            .close(closing.terminalId)
+            .close(closing.liveTerminalId)
             .then(() => notifyOwnerTerminalsChanged(terminalOwner))
             .catch(() => {});
         }

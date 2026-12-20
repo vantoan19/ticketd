@@ -61,6 +61,7 @@ import { TicketTabIcon } from "@/features/tabs/MainObjectTabsPanel";
 import { TabsPanel, type TabsPanelItem } from "@/features/tabs/TabsPanel";
 import { TabsPlusMenu } from "@/features/tabs/TabsPlusMenu";
 import { RecordTabStage } from "@/features/tabs/RecordTabStage";
+import { isEditablePanelTarget } from "@/features/tabs/tab-targets";
 import { useOptionalMainObjectTabs } from "@/features/tabs/main-object-tabs-context";
 import type { RecordTabTarget } from "@/features/tabs/record-tab-navigation";
 import {
@@ -91,20 +92,18 @@ import { shortcutLabel } from "@/lib/shortcuts";
 
 const TICKET_TAB_KEY = "__ticket__";
 
-function isEditablePanelTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
-  if (target.closest(".floating-composer-pill")) {
+const CHAT_EDITABLE_EXTRAS = ".git-commit-drawer, .diff-comment-draft";
+
+function isEditableChatPanelTarget(target: EventTarget | null): boolean {
+  if (target instanceof Element && target.closest(".floating-composer-pill")) {
+    // Inside the floating composer pill only real fields count, not its buttons or drawer.
     return Boolean(
       target.closest(
         'input, select, [contenteditable]:not([contenteditable="false"])',
       ),
     );
   }
-  return Boolean(
-    target.closest(
-      'input, textarea, select, [contenteditable]:not([contenteditable="false"]), .git-commit-drawer, .diff-comment-draft',
-    ),
-  );
+  return isEditablePanelTarget(target, CHAT_EDITABLE_EXTRAS);
 }
 
 function tabIcon(
@@ -272,10 +271,10 @@ export function ChatTabsPanel({
     (closingTabs: readonly ChatFileTab[]) => {
       for (const tab of closingTabs) {
         if (tab.kind === "terminal") {
-          removePersistedTerminalTab(owner, tab.tabId, terminalStorage);
-          if (tab.terminalId) {
+          removePersistedTerminalTab(owner, tab.terminalId, terminalStorage);
+          if (tab.liveTerminalId) {
             void terminalClient
-              .close(tab.terminalId)
+              .close(tab.liveTerminalId)
               .then(() => notifyOwnerTerminalsChanged(owner))
               .catch(() => {});
           }
@@ -319,7 +318,7 @@ export function ChatTabsPanel({
     (folderOverride?: string) => {
       const target = createChatTerminalTarget({
         folderOverride,
-        folder: folderOverride ?? chat.folder.path,
+        cwd: folderOverride ?? chat.folder.path,
       });
       setTicketSelected(false);
       store.open(target, undefined, { keep: true });
@@ -370,24 +369,26 @@ export function ChatTabsPanel({
     (tab: ChatTerminalTab) => {
       const nextHidden = !tab.hiddenFromAgents;
       store.updateTerminal(tab.key, { hiddenFromAgents: nextHidden });
-      const folder = tab.folder ?? tab.folderOverride ?? chat.folder.path;
+      const folder = tab.cwd ?? tab.folderOverride ?? chat.folder.path;
       if (folder) {
         upsertPersistedTerminalTab(
           {
             owner,
-            tabId: tab.tabId,
+            tabId: tab.terminalId,
             order: terminalOrderFor(tab.key),
             folder,
             title: tab.title,
-            ...(tab.terminalId ? { lastTerminalId: tab.terminalId } : {}),
+            ...(tab.liveTerminalId
+              ? { lastTerminalId: tab.liveTerminalId }
+              : {}),
             ...(nextHidden ? { hiddenFromAgents: true } : {}),
           },
           terminalStorage,
         );
       }
-      if (!tab.terminalId) return;
+      if (!tab.liveTerminalId) return;
       void terminalClient
-        .setHidden(tab.terminalId, nextHidden)
+        .setHidden(tab.liveTerminalId, nextHidden)
         .then((updated) => {
           store.updateTerminal(tab.key, {
             hiddenFromAgents: updated.hidden_from_agents,
@@ -396,7 +397,7 @@ export function ChatTabsPanel({
             upsertPersistedTerminalTab(
               {
                 owner,
-                tabId: tab.tabId,
+                tabId: tab.terminalId,
                 order: terminalOrderFor(tab.key),
                 folder: updated.folder,
                 title: updated.title || updated.shell_name || tab.title,
@@ -430,9 +431,9 @@ export function ChatTabsPanel({
     (tab: ChatTerminalTab, info: TerminalInfo, commandFailed: boolean) => {
       const nextTitle = info.title || info.shell_name || tab.title;
       store.updateTerminal(tab.key, {
-        terminalId: info.id,
+        liveTerminalId: info.id,
         title: nextTitle,
-        folder: info.folder,
+        cwd: info.folder,
         shellName: info.shell_name,
         hiddenFromAgents: info.hidden_from_agents,
       });
@@ -440,7 +441,7 @@ export function ChatTabsPanel({
         upsertPersistedTerminalTab(
           {
             owner,
-            tabId: tab.tabId,
+            tabId: tab.terminalId,
             order: terminalOrderFor(tab.key),
             folder: info.folder,
             title: nextTitle,
@@ -471,7 +472,7 @@ export function ChatTabsPanel({
 
   const handleTerminalAutoClose = useCallback(
     (tab: ChatTerminalTab, terminalId: string) => {
-      removePersistedTerminalTab(owner, tab.tabId, terminalStorage);
+      removePersistedTerminalTab(owner, tab.terminalId, terminalStorage);
       store.close(tab.key);
       void terminalClient
         .close(terminalId)
@@ -509,7 +510,7 @@ export function ChatTabsPanel({
           (status.kind === "exited" && status.code !== 0) ||
           Boolean(runtime?.commandFailed);
         const hidden = Boolean(tab.hiddenFromAgents);
-        const folder = tab.folder ?? tab.folderOverride ?? chat.folder.path;
+        const folder = tab.cwd ?? tab.folderOverride ?? chat.folder.path;
         return {
           key: tab.key,
           title: tab.title,
@@ -752,7 +753,7 @@ export function ChatTabsPanel({
       event.key !== "Escape" ||
       event.defaultPrevented ||
       event.nativeEvent.isComposing ||
-      isEditablePanelTarget(event.target)
+      isEditableChatPanelTarget(event.target)
     ) {
       return;
     }
@@ -891,9 +892,9 @@ export function ChatTabsPanel({
                 >
                   {tab.kind === "terminal" ? (
                     restoringTerminals &&
-                    !tab.terminalId &&
+                    !tab.liveTerminalId &&
                     readPersistedTerminalTabs(owner, terminalStorage).some(
-                      (saved) => saved.tabId === tab.tabId,
+                      (saved) => saved.tabId === tab.terminalId,
                     ) ? (
                       <div
                         className="terminal-view"
@@ -902,9 +903,9 @@ export function ChatTabsPanel({
                     ) : (
                       <TerminalTabView
                         owner={owner}
-                        terminalId={tab.terminalId}
+                        terminalId={tab.liveTerminalId}
                         folderOverride={tab.folderOverride}
-                        initialFolder={tab.folder ?? chat.folder.path}
+                        initialFolder={tab.cwd ?? chat.folder.path}
                         initialShellName={tab.shellName}
                         initialHidden={tab.hiddenFromAgents}
                         hiddenFromAgents={tab.hiddenFromAgents}

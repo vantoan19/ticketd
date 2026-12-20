@@ -190,6 +190,73 @@ describe("createChatFileTabs single preview tab & device persistence", () => {
       open: [{ key: chatFileKey(diffA), preview: true, ...diffA }],
     });
   });
+
+  test("loads terminal tabs saved under the old tabId/folder names", () => {
+    const legacy = {
+      kind: "terminal",
+      tabId: "term-old",
+      title: "npm run dev",
+      folderOverride: "/work",
+      folder: "/work/app",
+      shellName: "zsh",
+      hiddenFromAgents: true,
+    };
+    localStorage.setItem(
+      "ticketd.tabs-panel.object.v1:chat:legacy",
+      JSON.stringify({
+        v: 1,
+        open: true,
+        active: null,
+        tabs: [{ key: "old", preview: false, target: legacy }],
+      }),
+    );
+
+    const [tab] = createChatFileTabs().forChat("legacy").snapshot().open;
+    expect(tab).toMatchObject({
+      kind: "terminal",
+      terminalId: "term-old",
+      title: "npm run dev",
+      folderOverride: "/work",
+      cwd: "/work/app",
+      shellName: "zsh",
+      hiddenFromAgents: true,
+      preview: false,
+    });
+    expect(tab).not.toHaveProperty("tabId");
+    expect(tab).not.toHaveProperty("folder");
+  });
+
+  test("drops persisted tabs with invalid fields and ignores bad optional ones", () => {
+    localStorage.setItem(
+      "ticketd.tabs-panel.object.v1:chat:invalid",
+      JSON.stringify({
+        v: 1,
+        open: true,
+        active: null,
+        tabs: [
+          { preview: true, target: { kind: "terminal", title: "x" } },
+          {
+            preview: true,
+            target: {
+              kind: "record",
+              recordKind: "bogus",
+              id: "1",
+              title: "x",
+            },
+          },
+          {
+            preview: true,
+            target: { kind: "diff", path: "/a.ts", title: "a", line: "3" },
+          },
+        ],
+      }),
+    );
+
+    const { open } = createChatFileTabs().forChat("invalid").snapshot();
+    expect(open).toHaveLength(1);
+    expect(open[0]).toMatchObject({ kind: "diff", path: "/a.ts" });
+    expect(open[0]).not.toHaveProperty("line", "3");
+  });
 });
 
 test("file tabs are titled with the file name, not the path", () => {
