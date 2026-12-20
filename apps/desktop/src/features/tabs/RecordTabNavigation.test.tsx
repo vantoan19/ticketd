@@ -894,10 +894,14 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
     setElementWidth(workspace, 1440);
 
     // Ticket Details is open by default; click linked T-UB413 into the shared preview tab.
-    const relLink = await screen.findByRole("button", {
-      name: /T-UB413 Reset saved filters/i,
-    });
-    await user.click(relLink);
+    await user.click(
+      await screen.findByRole("button", { name: /^Blocked by T-UB413/i }),
+    );
+    await user.click(
+      await within(
+        await screen.findByRole("dialog", { name: "Blockers" }),
+      ).findByRole("button", { name: /T-UB413 Reset saved filters/i }),
+    );
 
     const panel = await waitFor(() => {
       const el = container.querySelector("[data-tabs-panel]");
@@ -1081,7 +1085,7 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
     });
   });
 
-  test("Open ↗ promotes with Back/Forward restoring owner, tabs, active tab, scroll, collapsed Details, and unsaved draft", async () => {
+  test("Open ↗ promotes with Back/Forward restoring owner, tabs, active tab, scroll, and unsaved draft", async () => {
     const user = userEvent.setup();
     const chatClient = createTestChatClient();
     const { container } = render(
@@ -1156,22 +1160,15 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
     ticketScroll.scrollTop = 180;
     fireEvent.scroll(ticketScroll);
 
-    // Collapse `Linked` on Ticket Details before navigating back.
-    const relToggle = await screen.findByRole("button", {
-      name: /Linked/i,
-    });
-    expect(relToggle.getAttribute("aria-expanded")).toBe("true");
-    await user.click(relToggle);
-    expect(relToggle.getAttribute("aria-expanded")).toBe("false");
-    // Re-open to click T-UB413, then collapse again.
-    await user.click(relToggle);
+    // Open T-UB413 from Ticket Details into this ticket's preview tab.
     await user.click(
-      await screen.findByRole("button", {
-        name: /T-UB413 Reset saved filters/i,
-      }),
+      await screen.findByRole("button", { name: /^Blocked by T-UB413/i }),
     );
-    await user.click(relToggle);
-    expect(relToggle.getAttribute("aria-expanded")).toBe("false");
+    await user.click(
+      await within(
+        await screen.findByRole("dialog", { name: "Blockers" }),
+      ).findByRole("button", { name: /T-UB413 Reset saved filters/i }),
+    );
 
     // 3) Click Back -> restores Chat with its 2 tabs, active tab T-UB412, collapsed Files section, AND unsaved draft!
     await user.click(screen.getByRole("button", { name: /Back to Chats/i }));
@@ -1208,7 +1205,7 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
       "Unsaved follow-up thought",
     );
 
-    // 4) Forward (`Alt+→`) returns to T-UB412 with its own tab (T-UB413), scroll position, and collapsed `Linked`!
+    // 4) Forward (`Alt+→`) returns to T-UB412 with its own tab (T-UB413) and scroll position!
     fireEvent.keyDown(window, { key: "ArrowRight", altKey: true });
 
     await waitFor(() => {
@@ -1228,12 +1225,6 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
       expect(tabs).toHaveLength(1);
       expect(tabs[0]?.textContent).toContain("T-UB413");
     });
-    expect(
-      screen
-        .getAllByRole("button", { name: /Linked/i })
-        .find((button) => !button.classList.contains("ticket-tab-linked"))
-        ?.getAttribute("aria-expanded"),
-    ).toBe("false");
     expect(
       (container.querySelector(".detail-scroll") as HTMLElement).scrollTop,
     ).toBe(180);
@@ -1283,10 +1274,16 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
     });
     setElementWidth(container.querySelector(".main-object-workspace")!, 1440);
 
-    const detailsChatRow = await within(
-      await screen.findByRole("complementary", { name: "Ticket details" }),
-    ).findByRole("button", { name: /Fix the cache after sign-in/i });
-    await user.click(detailsChatRow);
+    await user.click(
+      await within(
+        await screen.findByRole("complementary", { name: "Ticket details" }),
+      ).findByRole("button", { name: /^Chats: 1/ }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", {
+        name: /Fix the cache after sign-in/i,
+      }),
+    );
 
     await waitFor(() => {
       expect(screen.getByTestId("active-owner").textContent).toBe(

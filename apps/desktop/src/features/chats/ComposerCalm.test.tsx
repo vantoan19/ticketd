@@ -236,7 +236,7 @@ test("bottom tray uses pure --surface with a 28px scroll fade on .chat-reading a
   expect(trayRoles).toContain("box-shadow: none");
 });
 
-test("PlanPill, SubAgentStrip, and BackgroundTaskPill sit in one borderless .chat-tray-whisper below the composer", async () => {
+test("nothing about the Plan, sub-agents or background tasks sits under the composer", async () => {
   const base = subAgentPartFixtures().plan;
   const monitor = backgroundTaskSchema.parse({
     id: "watch",
@@ -260,24 +260,18 @@ test("PlanPill, SubAgentStrip, and BackgroundTaskPill sit in one borderless .cha
   if (hideDetails?.getAttribute("aria-pressed") === "true") {
     fireEvent.click(hideDetails);
   }
+  // Design v4: they live in Details (Activity and Plan), so the composer
+  // stays at the bottom of the Chat.
   const tray = document.querySelector<HTMLElement>(".chat-tray")!;
-  const form = tray.querySelector<HTMLFormElement>("form.chat-composer")!;
-  const whisper = tray.querySelector<HTMLElement>(".chat-tray-whisper")!;
-  expect(whisper).toBeTruthy();
   expect(
-    form.compareDocumentPosition(whisper) & Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
-  const plan = within(whisper).getByRole("button", { name: /2 of 4 done/ });
-  const strip = within(whisper).getByRole("button", {
-    name: "2 sub-agents running",
-  });
-  const taskPill = within(whisper).getByRole("button", {
-    name: /Watch the deploy log/,
-  });
-  expect(plan.parentElement).toBe(strip.parentElement);
-  expect(taskPill.parentElement).toBe(whisper);
-  expect(whisper.textContent).not.toMatch(/\bworkers?\b/i);
-  expect(whisper.querySelectorAll(".chat-whisper-sep")).toHaveLength(2);
+    within(tray).queryByRole("button", { name: /2 of 4 done/ }),
+  ).toBeNull();
+  expect(
+    within(tray).queryByRole("button", { name: /sub-agents running/ }),
+  ).toBeNull();
+  expect(
+    within(tray).queryByRole("button", { name: /Watch the deploy log/ }),
+  ).toBeNull();
 });
 
 test("queued items embed transparently inside form.chat-composer above the field, collapsing 1 item to a single row", async () => {

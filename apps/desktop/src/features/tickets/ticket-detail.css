@@ -133,6 +133,12 @@
 .ticket-context-line .ticket-rail-chat-row {
   width: auto;
 }
+/* The Chats menu sits inside a right-click target span: let it fill the row. */
+.ticket-rail-property .ticket-rail-chat-row > span,
+.ticket-rail-property .ticket-rail-chat-row > span > span {
+  flex: 1;
+  min-width: 0;
+}
 .ticket-rail-chat-icon {
   position: absolute;
   inset-inline-start: 7px;
@@ -142,7 +148,7 @@
 }
 .ticket-rail-property
   .ticket-rail-chat-row
-  > [data-slot="dropdown-menu-trigger"] {
+  [data-slot="dropdown-menu-trigger"] {
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -153,7 +159,7 @@
 }
 .ticket-rail-property
   .ticket-rail-chat-row
-  > [data-slot="dropdown-menu-trigger"]
+  [data-slot="dropdown-menu-trigger"]
   > svg:last-child {
   margin-inline-start: auto;
   width: 14px;
@@ -162,9 +168,7 @@
 .ticket-context-line .ticket-rail-chat-icon {
   inset-inline-start: 8px;
 }
-.ticket-context-line
-  .ticket-rail-chat-row
-  > [data-slot="dropdown-menu-trigger"] {
+.ticket-context-line .ticket-rail-chat-row [data-slot="dropdown-menu-trigger"] {
   height: 26px;
   min-height: 26px;
   gap: 5px;
@@ -172,7 +176,7 @@
 }
 .ticket-context-line
   .ticket-rail-chat-row
-  > [data-slot="dropdown-menu-trigger"]
+  [data-slot="dropdown-menu-trigger"]
   > svg:last-child {
   display: none;
 }
@@ -205,7 +209,7 @@
   .ticket-rail-property [data-ticket-rail-subtickets],
   .ticket-rail-property
     .ticket-rail-chat-row
-    > [data-slot="dropdown-menu-trigger"] {
+    [data-slot="dropdown-menu-trigger"] {
     height: 28px;
     min-height: 28px;
   }
@@ -688,4 +692,13 @@
 }
 .ticket-context-line .rail-row:has(.ticket-context-chevron) {
   padding-inline-end: 2px;
+}
+/* The ticket's Details column holds the page rail (property card + Linked):
+   it scrolls with the column instead of sticking, and keeps the column inset. */
+.main-details-scroll.ticket-detail-rail {
+  position: static;
+  align-self: stretch;
+  align-content: start;
+  margin-top: 0;
+  padding: 12px 12px 16px;
 }

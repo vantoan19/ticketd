@@ -257,7 +257,8 @@ export function TicketContextLine({
    * In a Tab the Plan is a link that opens the Plan beside the ticket; the
    * Chats line sits under the properties instead of in them.
    */
-  openPlan?: ((planId: string) => void) | undefined;
+  openPlan?:
+    ((planId: string, options?: RecordClickOptions) => void) | undefined;
 }) {
   const { record: ticket, changed } = useOpenTicket();
   const reminder = useOpenTicket("reminder");
@@ -346,6 +347,28 @@ export function TicketContextLine({
       ["Plan", planName, Layers, "ticket-plan"],
     ] as const) {
       if (!name) continue;
+      // In Details the Plan is a reference: it opens beside the ticket as a
+      // tab (⌘-click opens it as the page). Moving the ticket to another Plan
+      // stays in ⋯ › Move to Plan.
+      if (scope === "Plan" && openPlan && plan) {
+        addRow(
+          scope,
+          <RailRow
+            icon={<Icon aria-hidden="true" />}
+            aria-label={`Open Plan ${name}`}
+            title={`Open Plan ${name}`}
+            onClick={(event) =>
+              event.metaKey || event.ctrlKey
+                ? openPlan(plan.id, { promote: true, title: plan.name })
+                : openPlan(plan.id)
+            }
+          >
+            <CrossfadeText>{name}</CrossfadeText>
+          </RailRow>,
+          "muted",
+        );
+        continue;
+      }
       addRow(
         scope,
         <TicketCommandPicker

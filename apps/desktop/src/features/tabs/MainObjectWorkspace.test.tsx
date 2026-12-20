@@ -495,26 +495,27 @@ describe("Main objects: Ticket, Plan, and Chat Details + Tabs", () => {
       .map((b) => b.getAttribute("aria-label") || b.textContent);
     expect(tailLabels).toEqual(["Ticket actions", "Details", "Tabs"]);
 
-    // Wide (1400px): Details is open by default inline as 260px column with Properties, Linked, Chats.
+    // Wide (1400px): Details is open by default inline as a 260px column
+    // holding the ticket's property card and its Linked rail.
     const detailsColumn = await screen.findByRole("complementary", {
       name: "Ticket details",
     });
-    expect(within(detailsColumn).getByText("Properties")).toBeTruthy();
-    expect(within(detailsColumn).getByText("Linked")).toBeTruthy();
+    expect(
+      within(detailsColumn).getByRole("button", { name: /^Status: / }),
+    ).toBeTruthy();
+    expect(within(detailsColumn).getByText(/^Linked/)).toBeTruthy();
     expect(within(detailsColumn).getByText("Chats")).toBeTruthy();
     expect(await within(detailsColumn).findByText(/T-UB413/)).toBeTruthy();
     expect(
-      await within(detailsColumn).findByText("Ticket implementation Chat"),
+      await within(detailsColumn).findByRole("button", { name: /^Chats: 1/ }),
     ).toBeTruthy();
 
-    // Collapse Linked section and confirm its rows fold cleanly.
-    const relToggle = within(detailsColumn).getByRole("button", {
-      name: /Linked/,
-    });
-    expect(relToggle.getAttribute("aria-expanded")).toBe("true");
-    await user.click(relToggle);
-    expect(relToggle.getAttribute("aria-expanded")).toBe("false");
-    expect(within(detailsColumn).queryByText(/T-UB413/)).toBeNull();
+    // The blocker is a property row in the card.
+    expect(
+      within(detailsColumn).getByRole("button", {
+        name: /^Blocked by T-UB413/,
+      }),
+    ).toBeTruthy();
 
     // Opening files from TicketFiles opens a single italic preview tab in the Ticket's Tabs panel.
     const firstFileBtn = await screen.findByRole("button", {

@@ -107,23 +107,28 @@ function renderDetails(
   );
 }
 
-test("Details opens by default with the properties, and the page drops its chip bar", async () => {
+test("Details opens by default with the property card, and the page drops its chip bar", async () => {
   renderDetails();
   resizePane(1400);
   const details = await screen.findByRole("complementary", {
     name: "Ticket details",
   });
-  for (const title of ["Properties", "Linked", "Chats", "On this page"])
-    expect(
-      within(details).getByRole("button", { name: new RegExp(title) }),
-    ).toBeTruthy();
+  // The ticket's property card.
+  expect(
+    within(details).getByRole("button", { name: /Add property/ }),
+  ).toBeTruthy();
   expect(
     within(details).getByRole("button", { name: "Status: In progress" }),
   ).toBeTruthy();
   expect(
     within(details).getByRole("button", { name: /Tags: release/ }),
   ).toBeTruthy();
-  expect(screen.queryByRole("group", { name: "Ticket properties" })).toBeNull();
+  // The page itself drops its chip bar: the only properties are in Details.
+  expect(
+    screen
+      .queryAllByRole("group", { name: "Ticket properties" })
+      .filter((group) => !details.contains(group)),
+  ).toHaveLength(0);
   expect(
     screen.queryByRole("button", { name: "Add ticket property" }),
   ).toBeNull();

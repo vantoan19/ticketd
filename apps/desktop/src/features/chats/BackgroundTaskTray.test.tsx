@@ -5,7 +5,6 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -109,94 +108,9 @@ const monitor = task({
   title: "Watch the deploy log",
 });
 
-test("one running task is a pill that names itself and opens its log tab", async () => {
-  await open(chatOf([shell]));
-  const pill = within(tray()).getByRole("button", {
-    name: "Shell Run the API tests, running",
-  });
-  expect(pill.className).toContain("chat-plan-pill");
-  expect(pill.textContent).toMatch(/^Run the API tests·2m \d+s$/);
-  fireEvent.click(pill);
-  const panel = within(
-    await screen.findByRole("complementary", { name: "Tabs" }),
-  );
-  expect(
-    panel.getByRole("tab", { name: "Run the API tests", selected: true }),
-  ).toBeTruthy();
-  expect(
-    panel.getByRole("heading", { name: "Run the API tests" }),
-  ).toBeTruthy();
-});
-
-test("a task that only watches reads Monitoring with a still icon", async () => {
-  await open(chatOf([monitor]));
-  const pill = within(tray()).getByRole("button", {
-    name: /Watch the deploy log/,
-  });
-  expect(pill.textContent).toBe("Watch the deploy log·Monitoring");
-  expect(pill.querySelector(".chat-spin")).toBeNull();
-});
-
-test("several tasks count by kind and list per row with Open and Stop", async () => {
-  const user = userEvent.setup();
-  const client = await open(chatOf([shell, second, monitor]));
-  const stop = vi.spyOn(client, "stopBackgroundTask");
-  const pill = within(tray()).getByRole("button", {
-    name: "2 shells · 1 monitor",
-  });
-  expect(pill.className).toContain("chat-plan-pill");
-  await user.click(pill);
-  const list = await screen.findByRole("dialog", {
-    name: "Running background tasks",
-  });
-  expect(within(list).getByText("Main Chat")).toBeTruthy();
-  expect(within(list).getByText("Monitoring")).toBeTruthy();
-  await user.click(
-    within(list).getByRole("button", { name: "Stop Lint the API" }),
-  );
-  expect(stop).toHaveBeenCalledWith("bg", "lint");
-  // It leaves the list as it ends: the pill counts what still runs.
-  await waitFor(() =>
-    expect(
-      within(tray()).getByRole("button", { name: "1 shell · 1 monitor" }),
-    ).toBeTruthy(),
-  );
-  await user.click(
-    screen.getByRole("button", { name: /^Open Shell Run the API tests/ }),
-  );
-  const panel = within(
-    await screen.findByRole("complementary", { name: "Tabs" }),
-  );
-  expect(
-    panel.getByRole("tab", { name: "Run the API tests", selected: true }),
-  ).toBeTruthy();
-  expect(
-    panel.getByRole("heading", { name: "Run the API tests" }),
-  ).toBeTruthy();
-});
-
-test("the pill leaves when nothing runs", async () => {
-  await open(
-    chatOf([
-      task({ id: "done", state: "completed", stoppable: false }),
-      task({ id: "bad", state: "failed", stoppable: false }),
-    ]),
-  );
-  expect(tray().querySelector(".chat-task-pill")).toBeNull();
-});
-
-test("Antigravity cannot stop one task: no Stop rows, one note, and Stop in the composer says what it ends", async () => {
-  const user = userEvent.setup();
+test("Antigravity cannot stop one task: Stop in the composer says what it ends", async () => {
   const ag = (id: string) => task({ id, stoppable: false });
   await open(chatOf([ag("a"), ag("b")], { harness: "antigravity" }));
-  await user.click(within(tray()).getByRole("button", { name: "2 shells" }));
-  const list = await screen.findByRole("dialog", {
-    name: "Running background tasks",
-  });
-  expect(within(list).queryByRole("button", { name: /^Stop/ })).toBeNull();
-  expect(
-    within(list).getAllByText(/can't stop one background task/),
-  ).toHaveLength(1);
   expect(
     within(tray()).getByRole("button", {
       name: "Stop Antigravity and its 2 background tasks",
@@ -355,16 +269,4 @@ test("the sent message carries a caption that opens to the exact note", async ()
   expect(caption.getAttribute("aria-expanded")).toBe("false");
   await user.click(caption);
   expect(screen.getByText(text)).toBeTruthy();
-});
-
-test("a quiet monitoring task renders a calm monitoring StatusDot in .chat-tray-whisper", async () => {
-  await open(chatOf([monitor]));
-  const whisper = tray().querySelector<HTMLElement>(".chat-tray-whisper");
-  expect(whisper).toBeTruthy();
-  const pill = within(whisper!).getByRole("button", {
-    name: /Watch the deploy log/,
-  });
-  expect(
-    pill.querySelector('[data-slot="status-dot"]')?.getAttribute("data-tone"),
-  ).toBe("monitoring");
 });
