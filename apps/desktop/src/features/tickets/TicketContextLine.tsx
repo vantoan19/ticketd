@@ -327,14 +327,15 @@ export function TicketContextLine({
           readOnly={readOnly}
           title={`Change status (${shortcutLabel("ticket-status")})`}
           // Design v4: the status chip shows it opens a menu.
-          {...(!rail && {
-            trailing: (
-              <ChevronDown
-                aria-hidden="true"
-                className="ticket-context-chevron"
-              />
-            ),
-          })}
+          {...(!rail &&
+            openPlan && {
+              trailing: (
+                <ChevronDown
+                  aria-hidden="true"
+                  className="ticket-context-chevron"
+                />
+              ),
+            })}
         >
           <CrossfadeText>{ticket.status}</CrossfadeText>
         </RailRow>

@@ -10,6 +10,7 @@ import { SectionHeader } from "@/components/ui/section-header";
 import { Tooltip } from "@/components/ui/tooltip";
 import { documents } from "@/features/documents/api";
 import { DocumentPicker } from "./DocumentPicker";
+import { useInRecordTab } from "@/features/tabs/record-tab-context";
 import {
   originActor,
   originContext,
@@ -275,6 +276,7 @@ function RecoveredActivity({
   defaultView = "updates",
 }: ActivityProps) {
   const editingHarness = useEditingHarness();
+  const inTab = useInRecordTab();
   const recovery = useDraftRecovery();
   const targetId = target?.id;
   const targetKey = target?.key;
@@ -1085,9 +1087,9 @@ function RecoveredActivity({
       if (item.note.id === stub?.activity_id) return null;
       const author = updateAuthor(item.note);
       const edited = wasEdited(item.note);
-      // Design v4 reads "Claude Code  2m" on the page and in a Tab.
+      // Design v4 reads "Claude Code  2m" in a Tab; the page keeps full names.
       const displayAuthor =
-        recordActorName(author) ??
+        (inTab ? recordActorName(author) : undefined) ??
         author ??
         (edited || item.note.origin ? "Update" : "You");
       const origin = originContext(item.note.origin);
@@ -1206,7 +1208,12 @@ function RecoveredActivity({
                   </Presence>
                 </span>
               }
-              time={<Time value={item.note.reported_at} format="compact" />}
+              time={
+                <Time
+                  value={item.note.reported_at}
+                  {...(inTab && { format: "compact" as const })}
+                />
+              }
               actions={
                 !trashed &&
                 edit?.id !== item.note.id && (

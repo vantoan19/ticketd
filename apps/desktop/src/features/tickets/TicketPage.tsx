@@ -87,7 +87,6 @@ export function TicketPage({
   mention,
   onMention,
   tabPlan,
-  detailsHosted = false,
 }: {
   /** Only the selected ticket reads its links, evidence, and backlinks. */
   active: boolean;
@@ -110,11 +109,6 @@ export function TicketPage({
   onMention: (target: MentionTarget) => void;
   /** Set in a Tab: the Plan opens beside the ticket and the Chat is a line. */
   tabPlan?: ((planId: string) => void) | undefined;
-  /**
-   * The page's Details (column or popover) is open and holds the properties and
-   * linked work, as in Design v4: the page keeps the Chat line, not the chips.
-   */
-  detailsHosted?: boolean | undefined;
 }) {
   // A known saved list copy (`opening`) reserves geometry until the fresh
   // read of the record settles.
@@ -266,7 +260,7 @@ export function TicketPage({
       addRequest={fileAddRequest}
       hideEmpty
       addTrigger={addTrigger}
-      compact={Boolean(tabPlan || detailsHosted)}
+      compact={Boolean(tabPlan)}
     />
   );
   const runs = active && !peeking && (
@@ -350,8 +344,7 @@ export function TicketPage({
   }, [active, leaving]);
   // In a Tab (Design v4) the update reads in Activity; only a ticket waiting
   // for review keeps its card, because the decision lives there.
-  const tabQuiet =
-    Boolean(tabPlan || detailsHosted) && ticket.status !== "In review";
+  const tabQuiet = Boolean(tabPlan) && ticket.status !== "In review";
   const decisionCard =
     suppressDecisionCard || tabQuiet ? null : (
       <TicketDecisionCard
@@ -395,8 +388,8 @@ export function TicketPage({
     );
   const context = (
     <>
-      {!rail && !detailsHosted && properties()}
-      {!rail && (tabPlan || detailsHosted) && !ticket.trashed && (
+      {!rail && properties()}
+      {!rail && tabPlan && !ticket.trashed && (
         <TicketTabChatLine ticketId={ticket.id} reference={ticket.reference} />
       )}
       {decisionCard}
@@ -528,7 +521,6 @@ export function TicketPage({
       addRequest={evidenceRequest}
       showRequest={showEvidenceRequest}
       addTrigger={addTrigger}
-      compact={detailsHosted}
     />
   );
   const beforeTitle = (
@@ -655,7 +647,7 @@ export function TicketPage({
         {!peeking && rail ? (
           <div ref={setSubticketSection} className="detail-connected" />
         ) : (
-          !detailsHosted && linkedColumn
+          linkedColumn
         )}
         {evidence}
         {/* Crossing the Board breakpoint must keep open file viewers mounted. */}
@@ -688,7 +680,7 @@ export function TicketPage({
             trashed={ticket.trashed}
             select={select}
             foldEmpty
-            defaultView={tabPlan || detailsHosted ? "all" : "updates"}
+            defaultView={tabPlan ? "all" : "updates"}
             composeOnOpen={composer.requested}
             latestNoteId={ticket.latest_update?.activity_id}
             representedUpdate={

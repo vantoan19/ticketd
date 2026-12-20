@@ -189,8 +189,8 @@ export function MainObjectDetailsSection({
  * Ticket and Plan headers, matching Design v4 and Chat's header controls.
  */
 export function MainObjectHeaderControls({
-  detailsLabel,
-  detailsOpen,
+  detailsLabel = "",
+  detailsOpen = false,
   detailsDocked = false,
   detailsId,
   detailsToggleRef,
@@ -200,38 +200,41 @@ export function MainObjectHeaderControls({
   tabsRunningTerminal = false,
   onToggleTabs,
 }: {
-  detailsLabel: string;
-  detailsOpen: boolean;
+  /** Without `onToggleDetails` only the Tabs toggle renders (a ticket has no Details column). */
+  detailsLabel?: string | undefined;
+  detailsOpen?: boolean | undefined;
   detailsDocked?: boolean | undefined;
   detailsId?: string | undefined;
   detailsToggleRef?: RefObject<HTMLButtonElement | null> | undefined;
   detailsAttention?: boolean | undefined;
-  onToggleDetails: () => void;
+  onToggleDetails?: (() => void) | undefined;
   tabsOpen: boolean;
   tabsRunningTerminal?: boolean | undefined;
   onToggleTabs: () => void;
 }) {
   return (
     <>
-      <IconButton
-        ref={detailsToggleRef}
-        type="button"
-        data-details-toggle=""
-        variant="ghost"
-        size="icon-compact"
-        label="Details"
-        tooltipLabel={
-          detailsOpen ? `Hide ${detailsLabel}` : `Show ${detailsLabel}`
-        }
-        aria-pressed={detailsOpen}
-        aria-expanded={detailsOpen}
-        aria-haspopup={detailsDocked ? "dialog" : undefined}
-        aria-controls={detailsOpen ? detailsId : undefined}
-        onClick={onToggleDetails}
-      >
-        <List aria-hidden="true" />
-        {detailsAttention && <StatusDot tone="attention" size={6} />}
-      </IconButton>
+      {onToggleDetails && (
+        <IconButton
+          ref={detailsToggleRef}
+          type="button"
+          data-details-toggle=""
+          variant="ghost"
+          size="icon-compact"
+          label="Details"
+          tooltipLabel={
+            detailsOpen ? `Hide ${detailsLabel}` : `Show ${detailsLabel}`
+          }
+          aria-pressed={detailsOpen}
+          aria-expanded={detailsOpen}
+          aria-haspopup={detailsDocked ? "dialog" : undefined}
+          aria-controls={detailsOpen ? detailsId : undefined}
+          onClick={onToggleDetails}
+        >
+          <List aria-hidden="true" />
+          {detailsAttention && <StatusDot tone="attention" size={6} />}
+        </IconButton>
+      )}
       <IconButton
         type="button"
         data-tabs-toggle=""

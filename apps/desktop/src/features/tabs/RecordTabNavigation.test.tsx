@@ -893,7 +893,7 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
     const workspace = container.querySelector(".main-object-workspace")!;
     setElementWidth(workspace, 1440);
 
-    // Ticket Details is open by default; click linked T-UB413 into the shared preview tab.
+    // The page's own Blocked by row: click linked T-UB413 into the shared preview tab.
     await user.click(
       await screen.findByRole("button", { name: /^Blocked by T-UB413/i }),
     );
@@ -961,9 +961,10 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
     const workspace = container.querySelector(".main-object-workspace")!;
     setElementWidth(workspace, 1440);
 
-    // Ticket Details is open by default; click the Plan property row to open Tabs rollout in a narrow tab.
+    // The description's Plan reference opens Tabs rollout in a narrow tab (the
+    // page's own Plan property is a picker, as on any ticket page).
     const planButton = await screen.findByRole("button", {
-      name: /Open Plan Tabs rollout/i,
+      name: /^Tabs rollout$/i,
     });
     await user.click(planButton);
 
@@ -1238,7 +1239,7 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
     });
   });
 
-  test("Chat references from Ticket Details and Markdown ALWAYS open as the main object (never as a tab)", async () => {
+  test("Chat references from the ticket page and Markdown ALWAYS open as the main object (never as a tab)", async () => {
     const user = userEvent.setup();
     const chatClient = createTestChatClient();
     const { container } = render(
@@ -1265,7 +1266,7 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
     // Tabs panel never opened a Chat tab!
     expect(container.querySelector('[role="tab"]')).toBeNull();
 
-    // Go back to Ticket T-UB412 and click linked Chat inside Ticket Details › Chats.
+    // Go back to Ticket T-UB412 and click linked Chat in the page's Chats row.
     fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true });
     await waitFor(() => {
       expect(screen.getByTestId("active-owner").textContent).toBe(
@@ -1274,11 +1275,7 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
     });
     setElementWidth(container.querySelector(".main-object-workspace")!, 1440);
 
-    await user.click(
-      await within(
-        await screen.findByRole("complementary", { name: "Ticket details" }),
-      ).findByRole("button", { name: /^Chats: 1/ }),
-    );
+    await user.click(await screen.findByRole("button", { name: /^Chats: 1/ }));
     await user.click(
       await screen.findByRole("menuitem", {
         name: /Fix the cache after sign-in/i,

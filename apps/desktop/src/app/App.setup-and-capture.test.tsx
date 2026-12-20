@@ -491,10 +491,11 @@ test("menu Follow keeps failures in the pane status line, retries and respects r
   fireEvent.click(await openFollow(false));
   const retry = await screen.findByRole("button", { name: "Retry" });
   expect(
-    within(screen.getByRole("region", { name: "T-KQ1" })).getByRole("button", {
-      name: "Follow",
-    }),
-  ).toBeTruthy();
+    within(screen.getByRole("region", { name: "T-KQ1" })).queryByRole(
+      "button",
+      { name: "Follow" },
+    ),
+  ).toBeNull();
   failed = false;
   fireEvent.click(retry);
   expect(await openFollow(true)).toBeTruthy();

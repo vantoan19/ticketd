@@ -10,11 +10,6 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { TicketDetails } from "./TicketDetails";
-import {
-  clearMainObjectViewMemory,
-  writeDetailsPreference,
-} from "@/features/tabs/record-tab-navigation";
-import { mainObjectKey } from "@/features/tabs/tabs-storage";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import type { Ticket } from "@/lib/api/client";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
@@ -67,24 +62,6 @@ let evidenceProof: object[] = [];
 let current: Ticket;
 const select = vi.fn();
 beforeEach(() => {
-  // These tests read the page with Details closed, where its chips and linked
-  // work stay in the main column (Details opens by default when measured).
-  clearMainObjectViewMemory();
-  for (const reference of [
-    "T-110",
-    "T-111",
-    "T-112",
-    "T-KQ",
-    "T-KQ1",
-    "T-KQ2",
-    "T-KQ3",
-    "T-KQ4",
-    "T-KQ5",
-    "T-KQ6",
-    "T-KQ7",
-    "T-KQ9",
-  ])
-    writeDetailsPreference(mainObjectKey("ticket", reference), false);
   following = false;
   reminder = null;
   children = [];
@@ -1026,12 +1003,7 @@ test("Files shows one preview row before and after crossing the rail breakpoint"
       .map((card) => card.getAttribute("aria-label"));
   await within(filesList).findByRole("button", { name: "report.txt" });
   expect(names()).toEqual(["report.txt", "logs.txt"]);
-  fireEvent.keyDown(screen.getByRole("button", { name: "Ticket actions" }), {
-    key: "Enter",
-  });
-  fireEvent.click(
-    await screen.findByRole("menuitem", { name: "Expand ticket" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Expand ticket" }));
   resizePane(1100);
   expect(names()).toEqual(["report.txt", "logs.txt", "results.txt"]);
   const section = within(screen.getByRole("region", { name: "Files 5" }));

@@ -5,7 +5,6 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -431,7 +430,7 @@ function PlanWorkspaceHarness() {
 }
 
 describe("Main objects: Ticket, Plan, and Chat Details + Tabs", () => {
-  test("Ticket header ends with More/Details/Tabs, obeys 480px Details column vs popover, collapses sections, and opens File preview tabs", async () => {
+  test("Ticket header ends with the Tabs toggle (no Details), and its files open as preview tabs", async () => {
     const user = userEvent.setup();
     const chatClient = createMockChatClient({
       chats: [
@@ -486,36 +485,20 @@ describe("Main objects: Ticket, Plan, and Chat Details + Tabs", () => {
     const workspaceEl = container.querySelector(".main-object-workspace")!;
     setElementWidth(workspaceEl, 1400);
 
-    // Header has Follow eye button, More actions (with Expand/Close inside), Details, and Tabs in order.
+    // A ticket on its own page has the Tabs toggle at the end of its header and
+    // no Details button or column (the page shows its own properties).
     const header = container.querySelector(".detail-header") as HTMLElement;
-    expect(within(header).getByRole("button", { name: "Follow" })).toBeTruthy();
     const headerButtons = within(header).getAllByRole("button");
-    const tailLabels = headerButtons
-      .slice(-3)
-      .map((b) => b.getAttribute("aria-label") || b.textContent);
-    expect(tailLabels).toEqual(["Ticket actions", "Details", "Tabs"]);
-
-    // Wide (1400px): Details is open by default inline as a 260px column
-    // holding the ticket's property card and its Linked rail.
-    const detailsColumn = await screen.findByRole("complementary", {
-      name: "Ticket details",
-    });
+    expect(headerButtons.at(-1)?.getAttribute("aria-label")).toBe("Tabs");
     expect(
-      within(detailsColumn).getByRole("button", { name: /^Status: / }),
+      within(header).getByRole("button", { name: "Ticket actions" }),
     ).toBeTruthy();
-    expect(within(detailsColumn).getByText(/^Linked/)).toBeTruthy();
-    expect(within(detailsColumn).getByText("Chats")).toBeTruthy();
-    expect(await within(detailsColumn).findByText(/T-UB413/)).toBeTruthy();
     expect(
-      await within(detailsColumn).findByRole("button", { name: /^Chats: 1/ }),
-    ).toBeTruthy();
-
-    // The blocker is a property row in the card.
+      within(header).queryByRole("button", { name: "Details" }),
+    ).toBeNull();
     expect(
-      within(detailsColumn).getByRole("button", {
-        name: /^Blocked by T-UB413/,
-      }),
-    ).toBeTruthy();
+      screen.queryByRole("complementary", { name: "Ticket details" }),
+    ).toBeNull();
 
     // Opening files from TicketFiles opens a single italic preview tab in the Ticket's Tabs panel.
     const firstFileBtn = await screen.findByRole("button", {
@@ -553,34 +536,6 @@ describe("Main objects: Ticket, Plan, and Chat Details + Tabs", () => {
     });
     expect(secondTab.closest(".tabs-tab")?.classList.contains("preview")).toBe(
       true,
-    );
-
-    // Resize below 480px remaining main width (920 - 440 - 260 = 220 < 480):
-    // Details steps aside quietly (no ambush popover) and opens on demand as a
-    // docked role="dialog" aria-label="Details" popover.
-    setElementWidth(workspaceEl, 920);
-    await waitFor(() =>
-      expect(
-        screen.queryByRole("complementary", { name: "Ticket details" }),
-      ).toBeNull(),
-    );
-    expect(screen.queryByRole("dialog", { name: "Details" })).toBeNull();
-    await user.click(within(header).getByRole("button", { name: "Details" }));
-    const dialog = await screen.findByRole("dialog", { name: "Details" });
-    expect(dialog).toBeTruthy();
-
-    // Escape dismisses the docked Details popover.
-    fireEvent.keyDown(window, { key: "Escape" });
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Details" })).toBeNull(),
-    );
-
-    // Re-open Details popover and dismiss via outside pointer press.
-    await user.click(within(header).getByRole("button", { name: "Details" }));
-    expect(screen.getByRole("dialog", { name: "Details" })).toBeTruthy();
-    fireEvent.pointerDown(document.body);
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Details" })).toBeNull(),
     );
   });
 
