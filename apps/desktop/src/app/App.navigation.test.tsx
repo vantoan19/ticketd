@@ -41,6 +41,7 @@ import { App } from "@/app/App";
 import {
   attachmentBrowseFixture,
   bridgeDefault,
+  mockFileViewReads,
   registeredFileAvailability,
 } from "@/test/bridge-defaults";
 import { planFlowFixture } from "@/test/plan-work-fixture";
@@ -758,7 +759,7 @@ test("Settings' way back names the view it returns to", async () => {
     locator: "fixture/login",
     added_at: "2026-11-14T10:46:00Z",
   };
-  bridge.invoke.mockImplementation((command: string, args?: object) => {
+  mockFileViewReads((command: string, args?: object) => {
     if (command === "browse_attachments")
       return [attachmentBrowseFixture(file, "text")];
     if (command === "attachment_availability")
@@ -774,7 +775,7 @@ test("Settings' way back names the view it returns to", async () => {
         usage: { total: 0, legacy_drafts_pending: false, entries: [] },
       };
     return bridgeDefault(command, args);
-  });
+  }, bridge.invoke);
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Files" }));
   // Shell SH-21: it said "Back to tickets" whatever the origin.

@@ -169,8 +169,8 @@ function Readers({ ids, name }: { ids: string[]; name: string }) {
   );
 }
 
-test.each([0, 1])(
-  "readers asking for 600 and 401 IDs get their own results with %i shared IDs",
+test.each([51, 50])(
+  "readers asking for 600 and 451 IDs get their own results with %i shared IDs",
   async (overlap) => {
     vi.mocked(syncReview.availability).mockImplementation(async (ids) => {
       if (ids.length > 1000) throw new Error("invalid Attachments");
@@ -181,7 +181,7 @@ test.each([0, 1])(
       }));
     });
     const first = Array.from({ length: 600 }, (_, index) => String(index));
-    const second = Array.from({ length: 401 }, (_, index) =>
+    const second = Array.from({ length: 451 }, (_, index) =>
       String(600 - overlap + index),
     );
     await act(async () => {
@@ -194,7 +194,7 @@ test.each([0, 1])(
     });
     expect(
       vi.mocked(syncReview.availability).mock.calls.map(([ids]) => ids.length),
-    ).toEqual(overlap ? [1000] : [1000, 1]);
+    ).toEqual(overlap === 51 ? [1000] : [1000, 1]);
     expect(screen.getByLabelText("First reader").textContent).toBe(
       first.join(","),
     );

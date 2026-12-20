@@ -6,7 +6,8 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { ticketStatuses } from "@/lib/statuses";
 import { z } from "zod";
-import type { AttachmentCurrentWorkNavigator as WireAttachmentCurrentWork } from "./bindings/AttachmentCurrentWorkNavigator";
+import type { CurrentWorkWithCounts as WireAttachmentCurrentWork } from "./bindings/CurrentWorkWithCounts";
+import type { AttachmentPageWithCounts as WireAttachmentPage } from "./bindings/AttachmentPageWithCounts";
 import type { AttachmentProtectionSummary as WireAttachmentProtectionSummary } from "./bindings/AttachmentProtectionSummary";
 import type { AttachmentSearchRow as WireAttachmentSearchResult } from "./bindings/AttachmentSearchRow";
 import type { ValidatedWire } from "./validated-wire";
@@ -254,6 +255,25 @@ const attachmentBrowseCountsSchema = lazySchema(() =>
 export type AttachmentBrowseCounts = z.infer<
   typeof attachmentBrowseCountsSchema
 >;
+const attachmentCountsReadSchema = lazySchema(() =>
+  z.union([
+    z.object({ Ok: attachmentBrowseCountsSchema }),
+    z.object({ Err: z.unknown() }),
+  ]),
+);
+const attachmentBrowsePageSchema = lazySchema(() =>
+  z.object({
+    rows: z.array(attachmentBrowseRowSchema),
+    next_offset: z.number().int().nonnegative().nullable(),
+    counts: attachmentCountsReadSchema.optional(),
+  }),
+);
+
+type AttachmentBrowsePage = ValidatedWire<
+  typeof attachmentBrowsePageSchema,
+  WireAttachmentPage
+>;
+
 const attachmentFilesSearchSchema = lazySchema(() =>
   z.object({
     names: z.array(attachmentBrowseRowSchema),
@@ -300,12 +320,14 @@ const attachmentCurrentWorkSchema = lazySchema(() =>
         plan: attachmentHomePlanSchema.nullable(),
         files: z.array(attachmentBrowseRowSchema),
         stacks: z.array(attachmentCurrentStackSchema).default([]),
+        folded_count: z.number().int().positive().optional(),
       }),
     ),
     current: z.number().int().nonnegative(),
     finished: z.number().int().nonnegative(),
     unused: z.number().int().nonnegative(),
     unused_size_bytes: z.number().int().nonnegative(),
+    counts: attachmentCountsReadSchema.optional(),
   }),
 );
 export type AttachmentCurrentWork = ValidatedWire<
@@ -865,16 +887,21 @@ export const attachments = {
     fileType: AttachmentBrowseType,
     tagFilter?: LibraryTagFilter,
     includeStackMembers = false,
-  ) {
+    foldedGroups: readonly (string | null)[] = [],
+  ): Promise<AttachmentCurrentWork> {
     return attachmentCurrentWorkSchema.parse(
       await invoke(
         "current_work_attachments",
-        fileType === "all" && !tagFilter && !includeStackMembers
+        fileType === "all" &&
+          !tagFilter &&
+          !includeStackMembers &&
+          !foldedGroups.length
           ? undefined
           : {
               fileType,
               ...(tagFilter && { tagFilter }),
               ...(includeStackMembers && { includeStackMembers }),
+              ...(foldedGroups.length > 0 && { foldedGroups }),
             },
       ),
     );
@@ -885,8 +912,8 @@ export const attachments = {
     quarantined: boolean,
     offset: number,
     tagFilter?: LibraryTagFilter,
-  ) {
-    return z.array(attachmentBrowseRowSchema).parse(
+  ): Promise<AttachmentBrowsePage> {
+    return attachmentBrowsePageSchema.parse(
       await invoke("browse_attachments", {
         fileType,
         sort,
@@ -902,21 +929,16 @@ export const attachments = {
     fileType: AttachmentBrowseType,
     offset: number,
     tagFilter?: LibraryTagFilter,
-  ) {
-    return z
-      .object({
-        rows: z.array(attachmentBrowseRowSchema),
-        next_offset: z.number().int().nonnegative().nullable(),
-      })
-      .parse(
-        await invoke("attachment_stack_page", {
-          scope,
-          fileType,
-          offset,
-          limit: 50,
-          ...(tagFilter && { tagFilter }),
-        }),
-      );
+  ): Promise<AttachmentBrowsePage> {
+    return attachmentBrowsePageSchema.parse(
+      await invoke("attachment_stack_page", {
+        scope,
+        fileType,
+        offset,
+        limit: 50,
+        ...(tagFilter && { tagFilter }),
+      }),
+    );
   },
   async browseCounts(quarantined: boolean, tagFilter?: LibraryTagFilter) {
     return attachmentBrowseCountsSchema.parse(

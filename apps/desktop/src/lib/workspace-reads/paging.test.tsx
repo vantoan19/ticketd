@@ -30,6 +30,28 @@ const list = (call: ReturnType<typeof pages>, key = "list") =>
   });
 
 describe("paging", () => {
+  it("completes the first page after a change while the view defers refreshes", async () => {
+    const signal = fakeChangeSignal();
+    const stale = deferred<Page>();
+    const call = vi
+      .fn<(args: null, offset: number) => Promise<Page>>()
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValue({ items: ["recovered"], next: null });
+    const spec = list(call);
+    const { result } = renderHook(
+      () => usePagedRead(spec, null, { defer: true }),
+      { wrapper: wrap(signal) },
+    );
+    await waitFor(() => expect(call).toHaveBeenCalledOnce());
+    expect(result.current.value).toBeUndefined();
+
+    act(() => signal.change());
+    await waitFor(() => expect(result.current.value).toEqual(["recovered"]));
+
+    await act(async () => stale.resolve({ items: ["stale"], next: null }));
+    expect(result.current.value).toEqual(["recovered"]);
+  });
+
   it("reads one more page on showMore and ignores it while one is loading", async () => {
     const generation = { n: 1 };
     const second = deferred<Page>();

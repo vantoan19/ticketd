@@ -1,4 +1,8 @@
-import { attachmentBrowseFixture, bridgeDefault } from "@/test/bridge-defaults";
+import {
+  attachmentBrowseFixture,
+  bridgeDefault,
+  mockFileViewReads,
+} from "@/test/bridge-defaults";
 import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
 import {
@@ -46,7 +50,7 @@ test("opens duplicate review from the library actions without merging on Cancel"
     },
     "image",
   );
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  mockFileViewReads(async (command) => {
     if (command === "browse_attachments") return [row];
     if (command === "duplicate_attachment_groups") return [];
     return bridgeDefault(command);
@@ -72,7 +76,7 @@ test("opens duplicate review from the library actions without merging on Cancel"
 });
 
 test("discovery identifies uploaded copies without opening each preview", async () => {
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  mockFileViewReads(async (command) => {
     if (command === "browse_attachments")
       return [
         attachmentBrowseFixture(
@@ -112,7 +116,7 @@ test("explicit local cleanup reviews protections and restores quarantine", async
     locator: "stable/bytes/trace.txt",
     added_at: "2026-11-04T10:00:00Z",
   };
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     const attachment = { ...file, quarantined };
     if (command === "browse_attachments") {
       const inQuarantine = args && "quarantined" in args && args.quarantined;
@@ -238,7 +242,7 @@ test("searching from Quarantine keeps its scope and recovery actions", async () 
     size_bytes: 20,
     quarantined: true,
   };
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     if (command === "attachment_browse_counts")
       return { ...attachmentCounts, quarantined: 1 };
     if (command === "search_attachments") {
@@ -290,7 +294,7 @@ test.each([
       locator: "actionable/bytes/trace.log",
       size_bytes: 20,
     };
-    vi.mocked(invoke).mockImplementation(async (command) => {
+    mockFileViewReads(async (command) => {
       if (command === "browse_attachments")
         return [attachmentBrowseFixture(file, "text")];
       if (command === "attachment_preview")
@@ -395,7 +399,7 @@ test("a rejected cleanup keeps its review and original request identity for expl
 });
 
 test("external references with unknown size stay external and are not fetched for thumbnails", async () => {
-  vi.mocked(invoke).mockImplementation(async (command) =>
+  mockFileViewReads(async (command) =>
     command === "browse_attachments"
       ? [
           attachmentBrowseFixture(
@@ -419,7 +423,6 @@ test("external references with unknown size stay external and are not fetched fo
   expect(screen.queryByText(/0 B/)).toBeNull();
   expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toEqual([
     "current_work_attachments",
-    "attachment_browse_counts",
     "browse_attachments",
   ]);
 });
@@ -433,7 +436,7 @@ test("library searches core metadata and Type and opens the chosen stable file",
     kind: "local_snapshot",
     locator: "stable/bytes/trace.log",
   };
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     if (command === "browse_attachments")
       return [attachmentBrowseFixture(file, "text")];
     if (command === "attachment_stack_page")
@@ -521,7 +524,7 @@ test("Recent shows each file once its upload commits, even after the Add files p
     stored.map((attachment) => attachmentBrowseFixture(attachment, "text")),
   );
   vi.mocked(open).mockResolvedValue(["/tmp/first.txt", "/tmp/last.txt"]);
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     if (command === "browse_attachments") return browse();
     if (command === "begin_attachment_upload") return { kind: "local" };
     if (command === "import_attachment") {
@@ -651,7 +654,7 @@ test("typing a search keeps the rows in place until the new answer arrives", asy
     usage: { eligible: true, legacy_drafts_pending: false, protections: [] },
   });
   let answer: (result: unknown) => void = () => {};
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     if (command === "browse_attachments")
       return [row("Trace"), row("Notes")].map(({ attachment }) =>
         attachmentBrowseFixture(attachment, "text"),
@@ -710,7 +713,7 @@ test("a damaged upload names itself in the library instead of an unconfirmed res
   const id = "65a3bce1-9fda-46ba-8624-d37d2cf26ca4";
   // The exact error the core returns for a malformed recovery record.
   const message = `attachment: damaged upload ${id} (its recovery record is not valid: key must be a string at line 1 column 2). Its files were kept; repair or remove the folder named ${id} in the Workspace's attachments folder, then try again`;
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  mockFileViewReads(async (command) => {
     if (command === "browse_attachments" || command === "search_attachments")
       throw { code: "damaged_upload", message };
     return bridgeDefault(command);

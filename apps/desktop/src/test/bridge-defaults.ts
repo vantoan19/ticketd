@@ -1,3 +1,5 @@
+import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
+import { vi } from "vitest";
 import type { GithubIntegration } from "@/lib/api/github";
 import type { AttachmentFamily } from "@/lib/api/attachments";
 
@@ -160,7 +162,6 @@ export function bridgeDefault(
     case "attachment_home_set":
     case "attachment_tags":
     case "attachment_contact_sheet":
-    case "browse_attachments":
     case "inbox":
     case "search_tags":
     case "source_conversation":
@@ -181,6 +182,7 @@ export function bridgeDefault(
         project: null,
         workspace_guide_title: null,
       };
+    case "browse_attachments":
     case "attachment_stack_page":
       return { rows: [], next_offset: null };
     case "ticket_tag_vocabulary":
@@ -374,6 +376,68 @@ export function attachmentBrowseFixture(
     last_opened_at: null,
     ...details,
   };
+}
+
+type FileViewFixtureArgs = Record<string, unknown> & {
+  id?: string;
+  reference?: string;
+  query?: { search: string };
+  quarantined?: boolean;
+};
+
+/** Pack row and count fixtures into the navigator's single bridge response. */
+export function mockFileViewReads(
+  respond: (command: string, args?: FileViewFixtureArgs) => unknown,
+  mock: {
+    mockImplementation(
+      reply: (command: string, args?: InvokeArgs) => Promise<unknown>,
+    ): unknown;
+  } = vi.mocked(invoke),
+) {
+  mock.mockImplementation(async (command, options) => {
+    const response = await respond(
+      command,
+      options as FileViewFixtureArgs | undefined,
+    );
+    const offset = options && "offset" in options ? Number(options.offset) : 0;
+    const limit = options && "limit" in options ? Number(options.limit) : 50;
+    const page =
+      command === "browse_attachments" && Array.isArray(response)
+        ? {
+            rows: response,
+            next_offset: response.length === limit ? offset + limit : null,
+          }
+        : response;
+    const recent =
+      command === "attachment_stack_page" &&
+      options &&
+      "scope" in options &&
+      options.scope === "recent";
+    if (
+      (command !== "current_work_attachments" &&
+        !(offset === 0 && (recent || command === "browse_attachments"))) ||
+      !page ||
+      typeof page !== "object" ||
+      "counts" in page
+    ) {
+      return page;
+    }
+    const countArgs = {
+      quarantined: Boolean(
+        options && "quarantined" in options && options.quarantined,
+      ),
+      ...(options &&
+        "tagFilter" in options && { tagFilter: options.tagFilter }),
+    };
+    try {
+      return {
+        ...page,
+        counts: { Ok: await respond("attachment_browse_counts", countArgs) },
+      };
+    } catch (Err) {
+      return { ...page, counts: { Err } };
+    }
+  });
 }
 
 /** The native bridge omits IDs that are not registered in the fixture. */

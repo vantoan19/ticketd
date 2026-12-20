@@ -43,7 +43,11 @@ import { App } from "@/app/App";
 import * as changeSignals from "@/lib/workspace-reads/change-signal";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { MotionProvider } from "@/components/ui/motion";
-import { attachmentBrowseFixture, bridgeDefault } from "@/test/bridge-defaults";
+import {
+  attachmentBrowseFixture,
+  bridgeDefault,
+  mockFileViewReads,
+} from "@/test/bridge-defaults";
 import { freezeMotionClock } from "@/test/motion-clock";
 import { EXIT_MS, SETTLED_MS } from "@/test/motion-testbed";
 import { applyTokens } from "@/test/motion-tokens";
@@ -758,7 +762,7 @@ test("Files folds search in its header and shares the Documents navigator keys a
     locator: `fixture/${name}`,
     added_at: "2026-11-14T10:46:00Z",
   }));
-  bridge.invoke.mockImplementation(
+  mockFileViewReads(
     (
       command: string,
       args: { id?: string; ids?: string[]; query?: { search: string } } = {},
@@ -798,6 +802,7 @@ test("Files folds search in its header and shares the Documents navigator keys a
       if (command === "open_attachment") return null;
       return bridgeDefault(command, args);
     },
+    bridge.invoke,
   );
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Files" }));
@@ -889,7 +894,7 @@ test.each(["missing", "quarantined", "unavailable"])(
       quarantined: state === "quarantined" && !restored,
     });
     const owner = bulkTicket(1, { title: "Attachment owner" });
-    bridge.invoke.mockImplementation(
+    mockFileViewReads(
       (
         command: string,
         args: {
@@ -949,6 +954,7 @@ test.each(["missing", "quarantined", "unavailable"])(
         }
         return bridgeDefault(command, args);
       },
+      bridge.invoke,
     );
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Files" }));
