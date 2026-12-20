@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { compactFixture } from "@/test/ticket-row-fixtures";
 import {
   cleanup,
   fireEvent,
@@ -117,6 +118,7 @@ beforeEach(() => {
           );
         }
         case "find_ticket_rows":
+          return page.map((ticket) => compactFixture(ticket));
         case "find_tickets":
           return page;
         case "find_tickets_with_updates":

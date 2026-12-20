@@ -27,13 +27,22 @@ import { DraftRecoveryProvider } from "@/lib/draft-recovery";
 import type { DraftRetention } from "@/lib/api/attachments";
 import { isMacPlatform } from "@/lib/platform";
 
-const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
+const bridge = vi.hoisted(() => ({ invoke: vi.fn(), request: vi.fn() }));
 // Counts reads of the spring tokens; each one still reads the real tokens.
 vi.mock("@/lib/motion-tokens", async (original) => {
   const actual = await original<typeof import("@/lib/motion-tokens")>();
   return { ...actual, spring: vi.fn(actual.spring) };
 });
-vi.mock("@tauri-apps/api/core", () => bridge);
+vi.mock("@tauri-apps/api/core", async () => {
+  const { withTicketRowFixtures } = await import("@/test/ticket-row-fixtures");
+  const invoke = withTicketRowFixtures(bridge.invoke);
+  return {
+    invoke: (command: string, args: unknown) => {
+      bridge.request(command, args);
+      return invoke(command, args);
+    },
+  };
+});
 vi.mock("@uiw/react-codemirror", () => ({ default: () => null }));
 window.ResizeObserver = class {
   observe() {}
@@ -93,6 +102,7 @@ function external(overrides: Partial<TicketSource> = {}): TicketSource {
 }
 let saved: Ticket[];
 let change = 0;
+let countOverride: (() => Promise<unknown>) | null = null;
 let readOverride: ((filter: FindFilter) => Promise<unknown> | null) | null =
   null;
 let writeOverride:
@@ -131,12 +141,14 @@ beforeEach(() => {
   saved = [ticket(1), ticket(2, "In review")];
   change = 0;
   readOverride = null;
+  countOverride = null;
   writeOverride = null;
   bridge.invoke.mockImplementation(
     async (
       command: string,
       args?: {
         filter?: FindFilter;
+        withContinuation?: boolean;
         reference?: string;
         references?: string[];
         status?: string;
@@ -162,7 +174,7 @@ beforeEach(() => {
         const override = readOverride?.(args.filter);
         if (override) return override;
         const { offset, limit } = args.filter;
-        if (limit > 50)
+        if (limit > (args.withContinuation ? 51 : 50))
           throw new Error("Desktop search batches must remain bounded");
         return matching(args.filter)
           .slice(offset, offset + limit)
@@ -172,7 +184,7 @@ beforeEach(() => {
           }));
       }
       if (command === "count_tickets" && args?.filter)
-        return counts(matching(args.filter));
+        return countOverride?.() ?? counts(matching(args.filter));
       if (command === "show_ticket")
         return saved.find((item) => item.reference === args?.reference);
       if (
@@ -249,6 +261,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
   bridge.invoke.mockReset();
+  bridge.request.mockClear();
   localStorage.clear();
   expect(unknownCommands.splice(0)).toEqual([]);
 });
@@ -1933,6 +1946,33 @@ test("a move out of Ready keeps its filters, announces departure and focuses the
   expect(document.activeElement?.closest(".ticket-list")).toBeTruthy();
 });
 
+test("a move out of Ready stays out if the destination refresh fails", async () => {
+  render(<App />);
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: /^Ready/ }));
+  await settle();
+  await showBoard();
+  let reads = 0;
+  readOverride = (filter) =>
+    filter.status === "Done" && reads++ === 0
+      ? Promise.reject(new Error("Done read failed"))
+      : null;
+
+  await chooseStatus("T-KQ1", "Done");
+
+  const done = within(screen.getByRole("region", { name: "Done column" }));
+  expect(done.queryByRole("button", { name: /T-KQ1.*Ticket 1/ })).toBeNull();
+  expect(done.getByLabelText("0 matching tickets")).toBeTruthy();
+  expect(
+    screen.getByText("Moved T-KQ1 to Done. It no longer matches the filters"),
+  ).toBeTruthy();
+  readOverride = null;
+  fireEvent.click(done.getByRole("button", { name: "Retry" }));
+  await settle();
+  expect(done.queryByRole("button", { name: /T-KQ1.*Ticket 1/ })).toBeNull();
+  expect(done.queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
 test("a card status action changes only that ticket and leaves the selected detail draft intact", async () => {
   saved = [
     {
@@ -2079,6 +2119,155 @@ test("each status loads a bounded page with accurate totals and its own Load mor
   expect(
     progress.queryByRole("button", { name: /^Show \d+ more In progress$/ }),
   ).toBeNull();
+});
+
+test.each([50, 100])(
+  "a Board column stops at the end of exactly %i matching cards",
+  async (size) => {
+    saved = Array.from({ length: size }, (_, index) => ticket(index + 1));
+    localStorage.setItem(
+      "ticketd.preferences",
+      JSON.stringify({ ticketLayout: "board" }),
+    );
+    render(<App />);
+    await settle();
+
+    const todo = within(screen.getByRole("region", { name: "Todo column" }));
+    if (size > 50) {
+      fireEvent.click(todo.getByRole("button", { name: "Show 50 more Todo" }));
+      await settle();
+    }
+    expect(todo.getAllByRole("button", { name: /^T-KQ\d+/ })).toHaveLength(
+      size,
+    );
+    expect(
+      todo.queryByRole("button", { name: /^Show .*more Todo$/ }),
+    ).toBeNull();
+  },
+);
+
+test("a column pages after its grouped count fails and keeps all cards on Retry", async () => {
+  saved = Array.from({ length: 51 }, (_, index) => ticket(index + 1));
+  countOverride = () => Promise.reject(new Error("count unavailable"));
+  localStorage.setItem(
+    "ticketd.preferences",
+    JSON.stringify({ ticketLayout: "board" }),
+  );
+  render(<App />);
+  await settle();
+
+  const todo = within(screen.getByRole("region", { name: "Todo column" }));
+  const cards = () => todo.getAllByRole("button", { name: /^T-KQ\d+/ });
+  expect(cards()).toHaveLength(50);
+  fireEvent.click(todo.getByRole("button", { name: "Show more Todo" }));
+  await settle();
+  expect(cards()).toHaveLength(51);
+  expect(todo.queryByRole("button", { name: /^Show .*more Todo$/ })).toBeNull();
+
+  expect(screen.getByText("Couldn’t load Board totals.")).toBeTruthy();
+  expect(screen.queryByText(/Couldn't load Todo tickets/)).toBeNull();
+  countOverride = null;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await settle();
+  expect(cards()).toHaveLength(51);
+  expect(todo.getByLabelText("51 matching tickets")).toBeTruthy();
+});
+
+test("a compact Board page shows blockers and external duplicates without reading details", async () => {
+  saved = [
+    {
+      ...ticket(54, "Duplicate"),
+      source: external({
+        state: { category: "duplicate", name: "Duplicate" },
+        status_choices: ["Duplicate"],
+        duplicate_target: {
+          kind: "external",
+          identity: { provider: "github", id: "7" },
+          locator: "sample/repo#7",
+          display: "sample/repo#7",
+        },
+      }),
+    },
+    ...Array.from({ length: 49 }, (_, index) => ticket(53 - index)),
+    {
+      ...ticket(3),
+      availability: "Blocked",
+      prerequisites: [
+        {
+          reference: "T-KQ54",
+          title: "Ticket 54",
+          status: "Duplicate",
+          trashed: false,
+          unresolved: true,
+        },
+      ],
+    },
+    ticket(2),
+  ];
+  localStorage.setItem(
+    "ticketd.preferences",
+    JSON.stringify({ ticketLayout: "board" }),
+  );
+  render(<App />);
+  await settle();
+  const region = (status: string) =>
+    screen.getByRole("region", { name: `${status} column` });
+  const column = (status: string) => within(region(status));
+  const card = (status: string, reference: string) =>
+    column(status).getByRole("button", {
+      name: new RegExp(`${reference}\\b.*Ticket`),
+    });
+  const order = (status: string) =>
+    Array.from(
+      region(status).querySelectorAll("[data-board-reference]"),
+      (item) => item.getAttribute("data-board-reference"),
+    );
+
+  expect(column("Duplicate").queryByText("Ticket 54")).toBeNull();
+  expect(
+    bridge.request.mock.calls.filter(([command]) => command === "show_ticket"),
+  ).toEqual([]);
+  fireEvent.click(
+    column("Duplicate").getByRole("button", { name: /^Show Duplicate/ }),
+  );
+  await settle();
+  expect(
+    within(card("Duplicate", "T-KQ54")).getByText("Duplicate of sample/repo#7"),
+  ).toBeTruthy();
+
+  expect(column("Todo").queryByText("Ticket 2")).toBeNull();
+  fireEvent.click(
+    column("Todo").getByRole("button", { name: "Show 1 more Todo" }),
+  );
+  await settle();
+  expect(
+    within(card("Todo", "T-KQ3")).getByText("Blocked by T-KQ54"),
+  ).toBeTruthy();
+  expect(order("Todo").slice(-2)).toEqual(["T-KQ3", "T-KQ2"]);
+  const listReads = () =>
+    bridge.request.mock.calls.filter(
+      ([command]) =>
+        command === "find_ticket_rows" ||
+        command === "find_tickets_with_updates",
+    );
+  expect(listReads().at(-1)).toEqual([
+    "find_ticket_rows",
+    {
+      withContinuation: true,
+      filter: expect.objectContaining({
+        status: "Todo",
+        limit: 50,
+        offset: 50,
+      }),
+    },
+  ]);
+  expect(listReads().every(([command]) => command === "find_ticket_rows")).toBe(
+    true,
+  );
+  expect(bridge.request).not.toHaveBeenCalledWith(
+    "show_ticket",
+    expect.anything(),
+  );
 });
 
 test("an obsolete Load more response cannot put tickets back into a different scope", async () => {
@@ -2886,7 +3075,7 @@ test("a Type filter carries the same choices from the list into the board column
   expect(screen.queryByRole("button", { name: /Design fixture/ })).toBeNull();
   expect(bridge.invoke).toHaveBeenCalledWith("count_tickets", {
     filter: expect.objectContaining({
-      status: "In review",
+      status: null,
       tag_groups: [
         { group_id: "type", tag_ids: ["bug-id"], include_empty: true },
       ],
@@ -2960,4 +3149,21 @@ test("manual scrolling on the Board scroll container cancels an in-flight multi-
   await settle();
 
   expect(requestedOffsets).toEqual([0, 50]);
+});
+
+test("a failed count refresh keeps saved totals without promising a stale page size", async () => {
+  saved = Array.from({ length: 51 }, (_, i) => ticket(i + 1));
+  render(<App />);
+  await settle();
+  await showBoard();
+  const todo = within(screen.getByRole("region", { name: "Todo column" }));
+  expect(todo.getByRole("button", { name: "Show 1 more Todo" })).toBeTruthy();
+  countOverride = () => Promise.reject(new Error("total unavailable"));
+  saved = Array.from({ length: 100 }, (_, i) => ticket(i + 1));
+  change++;
+  await settle(2000);
+  expect(todo.getByLabelText("51 matching tickets")).toBeTruthy();
+  fireEvent.click(todo.getByRole("button", { name: "Show more Todo" }));
+  await settle();
+  expect(todo.getAllByRole("button", { name: /^T-KQ\d+/ })).toHaveLength(100);
 });

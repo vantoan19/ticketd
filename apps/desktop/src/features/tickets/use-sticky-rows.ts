@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import type { Ticket } from "@/lib/api/client";
+import type { BrowseTicket, Ticket } from "@/lib/api/client";
+import { mergeTicketPreservingSummary } from "./ticket-workspace-reads";
 
-type Placement = { status: string; index: number; ticket: Ticket };
+type Placement = { status: string; index: number; ticket: BrowseTicket };
 
-const time = (ticket: Ticket) => {
+const time = (ticket: BrowseTicket) => {
   const at = ticket.updated_at ? Date.parse(ticket.updated_at) : NaN;
   return Number.isNaN(at) ? 0 : at;
 };
@@ -15,14 +16,14 @@ const time = (ticket: Ticket) => {
  * returned), when it is strictly newer than the list's copy (compared as
  * times), and otherwise the list's copy. On a tie the list's copy wins: tags
  * and availability do not move `updated_at`, and a cached copy of a Ticket
- * nobody views may never have been read again. The summary of its latest update, which only the
- * list carries, stays while it still names the Ticket's latest update.
+ * nobody views may never have been read again. A full read includes the current
+ * eligible progress, including when a work start is the latest Activity.
  *
  * `watching` is the open Ticket when its row is held and dropped: the one
  * reference whose changes the list has to follow to keep that row current.
  */
 export function useStickyRows(
-  tickets: Ticket[],
+  tickets: BrowseTicket[],
   selected: string | null,
   known: (reference: string) => Ticket | null | undefined,
   bulkSelection: string[],
@@ -35,13 +36,10 @@ export function useStickyRows(
   const [held, setHeld] = useState(new Map<string, Placement>());
   const [arrivals, setArrivals] = useState(new Set<string>());
   const [previousSelected, setPreviousSelected] = useState(selected);
-  const newest = (listed: Ticket): Ticket => {
+  const newest = (listed: BrowseTicket): BrowseTicket => {
     const copy = known(listed.reference);
     if (!copy || time(copy) <= time(listed)) return listed;
-    return listed.progress_summary !== undefined &&
-      listed.progress_summary?.activity_id === copy.latest_update?.activity_id
-      ? { ...copy, progress_summary: listed.progress_summary }
-      : copy;
+    return mergeTicketPreservingSummary(listed, copy);
   };
   const wake = useRef<() => void>(() => {});
   // Pointing at a row re-renders nothing: the row under the pointer is read
@@ -234,7 +232,8 @@ export function useStickyRows(
   return {
     tickets: displayed,
     watching,
-    status: (ticket: Ticket) => held.get(ticket.id)?.status ?? ticket.status,
+    status: (ticket: BrowseTicket) =>
+      held.get(ticket.id)?.status ?? ticket.status,
     arrivals,
     onArrivalEnd: (id: string) =>
       setArrivals(

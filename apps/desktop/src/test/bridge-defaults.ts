@@ -24,7 +24,7 @@ export const unknownCommands: string[] = [];
 
 export function bridgeDefault(
   command: string,
-  args?: { id?: string; reference?: string },
+  args?: { id?: string; reference?: string; withContinuation?: boolean },
 ): unknown {
   switch (command) {
     case "plugin:webview|set_webview_zoom":
@@ -300,7 +300,7 @@ export function bridgeDefault(
     case "first_agent_update":
       return null;
     case "find_ticket_rows":
-      return [];
+      return args?.withContinuation ? { rows: [], next_offset: null } : [];
     case "check_cli":
       return {
         found: false,

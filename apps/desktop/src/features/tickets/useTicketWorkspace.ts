@@ -19,6 +19,7 @@ import {
   type FindFilter,
   type Project,
   type StatusCounts,
+  type BrowseTicket,
   type Ticket,
   type TicketTagGroupFilter,
 } from "@/lib/api/client";
@@ -98,9 +99,9 @@ function boardLimitsOf(
  * caps one read at 100), stopping at a short page.
  */
 async function readPages(filter: FindFilter, pages: number) {
-  const tickets: Ticket[] = [];
+  const tickets: BrowseTicket[] = [];
   for (let page = 0; page < pages; page++) {
-    const chunk = await client.findTickets({
+    const chunk = await client.findTicketRows({
       ...filter,
       offset: page * PAGE_SIZE,
       limit: PAGE_SIZE,
@@ -852,8 +853,8 @@ export function useTicketWorkspace(
   });
   const statusCountsState = useRead(
     statusCountsRead,
-    trash ? skip : filterArgs,
-    { active: layout !== "board", keepPreviousData: true },
+    trash || layout === "board" ? skip : filterArgs,
+    { keepPreviousData: true },
   );
   const sourceCountsState = useRead(
     sourceCountsRead,
