@@ -1,7 +1,9 @@
 //! Isolated child-webview host and lifecycle management for the embedded Browser.
 
 use std::collections::{HashMap, HashSet};
+#[cfg(any(target_os = "windows", test))]
 use std::fs;
+#[cfg(any(target_os = "windows", test))]
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -104,7 +106,6 @@ pub enum BrowserScreenshotResult {
         width: u32,
         height: u32,
     },
-    PermissionDenied,
     Unsupported,
     Unavailable {
         message: String,
@@ -1420,37 +1421,28 @@ impl BrowserManager {
         })
     }
 
-    pub(crate) fn capture_screenshot(
+    pub(crate) async fn capture_screenshot(
         &self,
-        app: &AppHandle,
         tab_id: &str,
     ) -> Result<BrowserScreenshotResult, BridgeFailure> {
         if !browser_supported() {
             return Ok(BrowserScreenshotResult::Unsupported);
         }
-        let (visible, bounds) = {
+        let (visible, bounds, webview) = {
             let state = self.lock_state();
             let tab = state
                 .tabs
                 .get(tab_id)
                 .ok_or_else(|| BridgeFailure::not_found("Browser tab was not found."))?;
-            (tab.meta.visible, tab.meta.bounds)
+            (tab.meta.visible, tab.meta.bounds, tab.webview.clone())
         };
         if !visible || bounds.width < 1.0 || bounds.height < 1.0 {
             return Ok(BrowserScreenshotResult::Unavailable {
                 message: "Browser view is hidden or has zero size.".to_owned(),
             });
         }
-        let main_window = app
-            .get_window("main")
-            .ok_or_else(|| BridgeFailure::not_found("Main window is unavailable."))?;
-        let inner_pos = main_window.inner_position().map_err(|error| {
-            BridgeFailure::plain(&format!("Could not read window position: {error}"))
-        })?;
-        let scale_factor = main_window.scale_factor().unwrap_or(1.0);
-        let rect = compute_capture_rect(inner_pos.x, inner_pos.y, scale_factor, bounds);
-        let temp_dir = std::env::temp_dir();
-        Ok(capture_region_with(&NativeRegionCapturer, &temp_dir, rect))
+        let png = ticketd_webview_snapshot::page_png(&webview).await;
+        Ok(screenshot_from_png(png, bounds))
     }
 
     pub(crate) fn close_tab(&self, tab_id: &str) -> Result<(), BridgeFailure> {
@@ -1716,188 +1708,27 @@ impl BrowserManager {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct CaptureRect {
-    pub x: i32,
-    pub y: i32,
-    pub width: u32,
-    pub height: u32,
-    pub logical_width: u32,
-    pub logical_height: u32,
-}
-
-pub(crate) fn compute_capture_rect(
-    window_inner_physical_x: i32,
-    window_inner_physical_y: i32,
-    scale_factor: f64,
+/// Encodes the engine's PNG of a tab's page for the overlay that stands in for it.
+pub(crate) fn screenshot_from_png(
+    png: Result<Vec<u8>, String>,
     bounds: BrowserBounds,
-) -> CaptureRect {
-    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
-        scale_factor
-    } else {
-        1.0
-    };
-    let logical_origin_x = f64::from(window_inner_physical_x) / scale;
-    let logical_origin_y = f64::from(window_inner_physical_y) / scale;
-    let logical_w = bounds.width.round().max(1.0) as u32;
-    let logical_h = bounds.height.round().max(1.0) as u32;
-
-    if cfg!(target_os = "macos") {
-        CaptureRect {
-            x: (logical_origin_x + bounds.x).round() as i32,
-            y: (logical_origin_y + bounds.y).round() as i32,
-            width: logical_w,
-            height: logical_h,
-            logical_width: logical_w,
-            logical_height: logical_h,
-        }
-    } else {
-        CaptureRect {
-            x: window_inner_physical_x + (bounds.x * scale).round() as i32,
-            y: window_inner_physical_y + (bounds.y * scale).round() as i32,
-            width: (bounds.width * scale).round().max(1.0) as u32,
-            height: (bounds.height * scale).round().max(1.0) as u32,
-            logical_width: logical_w,
-            logical_height: logical_h,
-        }
-    }
-}
-
-pub(crate) enum CaptureRunnerOutput {
-    Exited { success: bool, stderr: String },
-    SpawnFailed(String),
-}
-
-pub(crate) trait ScreenshotCapturer {
-    fn capture(&self, rect: CaptureRect, output_path: &Path) -> CaptureRunnerOutput;
-}
-
-struct NativeRegionCapturer;
-
-impl ScreenshotCapturer for NativeRegionCapturer {
-    fn capture(&self, rect: CaptureRect, output_path: &Path) -> CaptureRunnerOutput {
-        #[cfg(target_os = "macos")]
-        {
-            let region = format!("-R{},{},{},{}", rect.x, rect.y, rect.width, rect.height);
-            match std::process::Command::new("/usr/sbin/screencapture")
-                .args([&region, "-x", "-t", "png"])
-                .arg(output_path)
-                .output()
-            {
-                Ok(output) => CaptureRunnerOutput::Exited {
-                    success: output.status.success(),
-                    stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-                },
-                Err(error) => CaptureRunnerOutput::SpawnFailed(error.to_string()),
-            }
-        }
-        #[cfg(target_os = "windows")]
-        {
-            let script = r#"
-Add-Type -AssemblyName System.Drawing
-$x = [int]$env:TICKETD_CAP_X
-$y = [int]$env:TICKETD_CAP_Y
-$w = [int]$env:TICKETD_CAP_W
-$h = [int]$env:TICKETD_CAP_H
-$out = $env:TICKETD_CAP_OUT
-$bmp = New-Object System.Drawing.Bitmap($w, $h)
-$g = [System.Drawing.Graphics]::FromImage($bmp)
-try {
-    $g.CopyFromScreen($x, $y, 0, 0, $bmp.Size)
-    $bmp.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
-} finally {
-    $g.Dispose()
-    $bmp.Dispose()
-}
-"#;
-            match std::process::Command::new("powershell.exe")
-                .args([
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-WindowStyle",
-                    "Hidden",
-                    "-Command",
-                    script,
-                ])
-                .env("TICKETD_CAP_X", rect.x.to_string())
-                .env("TICKETD_CAP_Y", rect.y.to_string())
-                .env("TICKETD_CAP_W", rect.width.to_string())
-                .env("TICKETD_CAP_H", rect.height.to_string())
-                .env("TICKETD_CAP_OUT", output_path)
-                .output()
-            {
-                Ok(output) => CaptureRunnerOutput::Exited {
-                    success: output.status.success(),
-                    stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-                },
-                Err(error) => CaptureRunnerOutput::SpawnFailed(error.to_string()),
-            }
-        }
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        {
-            let _ = (rect, output_path);
-            CaptureRunnerOutput::SpawnFailed("Unsupported platform".to_owned())
-        }
-    }
-}
-
-struct TempCaptureFile(PathBuf);
-
-impl Drop for TempCaptureFile {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
-}
-
-fn is_capture_permission_error(stderr: &str) -> bool {
-    let lower = stderr.to_ascii_lowercase();
-    lower.contains("could not create image from display")
-        || lower.contains("screen recording")
-        || lower.contains("not permitted")
-        || lower.contains("permission")
-        || lower.contains("denied")
-        || lower.contains("cgdisplay")
-}
-
-pub(crate) fn capture_region_with(
-    capturer: &impl ScreenshotCapturer,
-    temp_dir: &Path,
-    rect: CaptureRect,
 ) -> BrowserScreenshotResult {
-    let temp_path = temp_dir.join(format!("ticketd-browser-shot-{}.png", uuid::Uuid::new_v4()));
-    let _cleanup = TempCaptureFile(temp_path.clone());
-
-    match capturer.capture(rect, &temp_path) {
-        CaptureRunnerOutput::SpawnFailed(error) => {
-            tracing::warn!(%error, "could not start browser region screenshot");
+    match png {
+        Ok(bytes) if !bytes.is_empty() => BrowserScreenshotResult::Captured {
+            data_url: format!(
+                "data:image/png;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(&bytes)
+            ),
+            width: bounds.width.round().max(1.0) as u32,
+            height: bounds.height.round().max(1.0) as u32,
+        },
+        Ok(_) => BrowserScreenshotResult::Unavailable {
+            message: "Captured browser screenshot was empty.".to_owned(),
+        },
+        Err(error) => {
+            tracing::warn!(%error, "could not snapshot browser page");
             BrowserScreenshotResult::Unavailable {
-                message: "Could not start browser screenshot capture.".to_owned(),
-            }
-        }
-        CaptureRunnerOutput::Exited { success, stderr } => {
-            if is_capture_permission_error(&stderr) {
-                return BrowserScreenshotResult::PermissionDenied;
-            }
-            if !success || !temp_path.exists() {
-                return BrowserScreenshotResult::Unavailable {
-                    message: "Browser screenshot capture did not complete.".to_owned(),
-                };
-            }
-            let Ok(bytes) = fs::read(&temp_path) else {
-                return BrowserScreenshotResult::Unavailable {
-                    message: "Could not read captured browser screenshot.".to_owned(),
-                };
-            };
-            if bytes.is_empty() {
-                return BrowserScreenshotResult::Unavailable {
-                    message: "Captured browser screenshot was empty.".to_owned(),
-                };
-            }
-            let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
-            BrowserScreenshotResult::Captured {
-                data_url: format!("data:image/png;base64,{encoded}"),
-                width: rect.logical_width,
-                height: rect.logical_height,
+                message: "Browser screenshot capture did not complete.".to_owned(),
             }
         }
     }

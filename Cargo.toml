@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/ticketd-process", "crates/ticketd-remote-storage", "crates/ticketd-s3", "crates/ticketd-core", "crates/ticketd-cli", "crates/ticketd-chat-host", "crates/ticketd-automation-runner", "crates/ticketd-diagnostics", "crates/ticketd-source-sdk", "crates/ticketd-source-linear", "crates/ticketd-macos-notifications", "crates/ticketd-test-support", "apps/desktop/src-tauri"]
+members = ["crates/ticketd-process", "crates/ticketd-remote-storage", "crates/ticketd-s3", "crates/ticketd-core", "crates/ticketd-cli", "crates/ticketd-chat-host", "crates/ticketd-automation-runner", "crates/ticketd-diagnostics", "crates/ticketd-source-sdk", "crates/ticketd-source-linear", "crates/ticketd-macos-notifications", "crates/ticketd-webview-snapshot", "crates/ticketd-test-support", "apps/desktop/src-tauri"]
 default-members = ["crates/ticketd-process", "crates/ticketd-remote-storage", "crates/ticketd-s3", "crates/ticketd-core", "crates/ticketd-cli", "crates/ticketd-chat-host", "crates/ticketd-automation-runner", "crates/ticketd-diagnostics", "crates/ticketd-source-sdk", "crates/ticketd-source-linear"]
 exclude = ["vendor/wry-0.57.1"]
 resolver = "3"
@@ -22,6 +22,7 @@ ticketd-chat-host = { path = "crates/ticketd-chat-host" }
 ticketd-automation-runner = { path = "crates/ticketd-automation-runner" }
 ticketd-diagnostics = { path = "crates/ticketd-diagnostics" }
 ticketd-macos-notifications = { path = "crates/ticketd-macos-notifications" }
+ticketd-webview-snapshot = { path = "crates/ticketd-webview-snapshot" }
 ticketd-test-support = { path = "crates/ticketd-test-support" }
 tracing = "0.1"
 ts-rs = { version = "12.0.1", features = ["chrono-impl", "uuid-impl", "serde-json-impl", "no-serde-warnings"] }

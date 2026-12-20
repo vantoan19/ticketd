@@ -66,12 +66,11 @@ pub(crate) fn set_visible(
     manager.set_visible(tab_id, visible)
 }
 
-pub(crate) fn capture_screenshot(
-    app: &AppHandle,
+pub(crate) async fn capture_screenshot(
     manager: &BrowserManager,
     tab_id: &str,
 ) -> Result<BrowserScreenshotResult, BridgeFailure> {
-    manager.capture_screenshot(app, tab_id)
+    manager.capture_screenshot(tab_id).await
 }
 
 pub(crate) fn close_tab(manager: &BrowserManager, tab_id: &str) -> Result<(), BridgeFailure> {

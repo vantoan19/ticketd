@@ -5636,6 +5636,7 @@ dependencies = [
  "ticketd-macos-notifications",
  "ticketd-process",
  "ticketd-test-support",
+ "ticketd-webview-snapshot",
  "tokio",
  "tracing",
  "ts-rs",
@@ -5753,6 +5754,21 @@ dependencies = [
  "ticketd-chat-host",
  "ticketd-core",
  "tokio",
+]
+
+[[package]]
+name = "ticketd-webview-snapshot"
+version = "0.2.0"
+dependencies = [
+ "block2",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-web-kit",
+ "tauri",
+ "tokio",
+ "webview2-com",
+ "windows",
 ]
 
 [[package]]

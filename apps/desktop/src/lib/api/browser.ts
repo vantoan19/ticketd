@@ -52,7 +52,6 @@ const browserScreenshotResultSchema = lazySchema(() =>
       width: z.number().int().nonnegative(),
       height: z.number().int().nonnegative(),
     }),
-    z.object({ status: z.literal("permission-denied") }),
     z.object({ status: z.literal("unsupported") }),
     z.object({ status: z.literal("unavailable"), message: z.string() }),
   ]),

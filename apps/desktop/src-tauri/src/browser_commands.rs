@@ -80,13 +80,13 @@ fn browser_set_visible(
     commands::set_visible(&manager, &tab_id, visible)
 }
 
+/// Async so the engine's snapshot callback, which runs on the main thread, can finish.
 #[tauri::command]
-fn browser_capture_screenshot(
-    app: AppHandle,
+async fn browser_capture_screenshot(
     manager: State<'_, BrowserManager>,
     tab_id: String,
 ) -> Result<BrowserScreenshotResult, BridgeFailure> {
-    commands::capture_screenshot(&app, &manager, &tab_id)
+    commands::capture_screenshot(&manager, &tab_id).await
 }
 
 #[tauri::command]

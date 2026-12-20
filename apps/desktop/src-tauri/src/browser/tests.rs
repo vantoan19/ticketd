@@ -16,12 +16,10 @@ use tauri::{
 
 use super::manager::{
     BROWSER_DATA_STORE_ID, BROWSER_TAB_LABEL_PREFIX, BrowserBounds, BrowserOwnershipIndex,
-    BrowserScreenshotResult, BrowserTabMeta, CaptureRect, CaptureRunnerOutput, MainObjectOwner,
-    NavigationHistory, PageLoadOutcome, ScreenshotCapturer, USER_GESTURE_WINDOW,
-    WINDOWS_BROWSER_DATA_DIR_NAME, WindowsDirClearOutcome, capture_region_with,
-    classify_page_load_failure, clear_windows_browser_data_dir, compute_capture_rect,
-    is_popup_user_initiated, tab_webview_label, validate_navigation_target,
-    windows_browser_data_dir,
+    BrowserScreenshotResult, BrowserTabMeta, MainObjectOwner, NavigationHistory, PageLoadOutcome,
+    USER_GESTURE_WINDOW, WINDOWS_BROWSER_DATA_DIR_NAME, WindowsDirClearOutcome,
+    classify_page_load_failure, clear_windows_browser_data_dir, is_popup_user_initiated,
+    screenshot_from_png, tab_webview_label, validate_navigation_target, windows_browser_data_dir,
 };
 use super::policy::PopupDecision;
 use crate::attachment_media_allows_webview;
@@ -354,85 +352,31 @@ fn navigation_history_tracks_back_forward_and_truncates_on_new_branch() {
     assert_eq!(history.current(), Some("https://d.test/"));
 }
 
-struct FakeCapturer<F>(F);
-impl<F: Fn(CaptureRect, &Path) -> CaptureRunnerOutput> ScreenshotCapturer for FakeCapturer<F> {
-    fn capture(&self, rect: CaptureRect, output_path: &Path) -> CaptureRunnerOutput {
-        (self.0)(rect, output_path)
-    }
-}
-
 #[test]
-fn screenshot_capture_encodes_png_data_url_handles_permissions_and_cleans_temp_files() {
-    let dir = tempfile::tempdir().unwrap();
-    let seen_path = std::sync::Mutex::new(None::<PathBuf>);
-    let rect = compute_capture_rect(
-        200,
-        100,
-        2.0,
-        BrowserBounds {
-            x: 50.0,
-            y: 25.0,
-            width: 600.0,
-            height: 400.0,
-        },
-    );
-    if cfg!(target_os = "macos") {
-        assert_eq!(rect.x, 150);
-        assert_eq!(rect.y, 75);
-        assert_eq!(rect.width, 600);
-        assert_eq!(rect.height, 400);
-    } else {
-        assert_eq!(rect.x, 300);
-        assert_eq!(rect.y, 150);
-        assert_eq!(rect.width, 1200);
-        assert_eq!(rect.height, 800);
-    }
-
-    let ok = capture_region_with(
-        &FakeCapturer(|_, path: &Path| {
-            *seen_path.lock().unwrap() = Some(path.to_path_buf());
-            fs::write(path, b"\x89PNG\r\n\x1a\nshot").unwrap();
-            CaptureRunnerOutput::Exited {
-                success: true,
-                stderr: String::new(),
-            }
-        }),
-        dir.path(),
-        rect,
-    );
-    match ok {
+fn screenshot_encodes_the_engine_png_at_the_tab_size() {
+    let bounds = BrowserBounds {
+        x: 50.0,
+        y: 25.0,
+        width: 600.4,
+        height: 399.6,
+    };
+    match screenshot_from_png(Ok(b"\x89PNG\r\n\x1a\nshot".to_vec()), bounds) {
         BrowserScreenshotResult::Captured {
             data_url,
             width,
             height,
         } => {
             assert!(data_url.starts_with("data:image/png;base64,"));
-            assert_eq!(width, 600);
-            assert_eq!(height, 400);
+            assert_eq!((width, height), (600, 400));
         }
         other => panic!("expected Captured, got {other:?}"),
     }
-    assert!(!seen_path.lock().unwrap().as_ref().unwrap().exists());
-
-    let denied = capture_region_with(
-        &FakeCapturer(|_: CaptureRect, _: &Path| CaptureRunnerOutput::Exited {
-            success: false,
-            stderr: "screencapture: could not create image from display".into(),
-        }),
-        dir.path(),
-        rect,
-    );
-    assert_eq!(denied, BrowserScreenshotResult::PermissionDenied);
-
-    let failed = capture_region_with(
-        &FakeCapturer(|_: CaptureRect, _: &Path| {
-            CaptureRunnerOutput::SpawnFailed("missing binary".into())
-        }),
-        dir.path(),
-        rect,
-    );
     assert!(matches!(
-        failed,
+        screenshot_from_png(Ok(Vec::new()), bounds),
+        BrowserScreenshotResult::Unavailable { .. }
+    ));
+    assert!(matches!(
+        screenshot_from_png(Err("timed out".into()), bounds),
         BrowserScreenshotResult::Unavailable { .. }
     ));
 }

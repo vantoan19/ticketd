@@ -397,11 +397,12 @@ describe("createBrowserOverlayCoordinator", () => {
     coordinator.dispose();
   });
 
-  it("still hides the live view with a fallback placeholder when screenshot capture is denied", async () => {
+  it("still hides the live view with a fallback placeholder when no snapshot comes back", async () => {
     const frames = createManualFrames();
     const captureScreenshot = vi.fn(
       async (): Promise<BrowserScreenshotResult> => ({
-        status: "permission-denied",
+        status: "unavailable",
+        message: "The page snapshot took too long.",
       }),
     );
     const setVisible = vi.fn();

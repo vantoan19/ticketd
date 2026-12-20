@@ -47,6 +47,7 @@ ticketd-core.workspace = true
 ticketd-process.workspace = true
 ticketd-diagnostics.workspace = true
 ticketd-macos-notifications.workspace = true
+ticketd-webview-snapshot.workspace = true
 tracing.workspace = true
 vt100 = "0.18.1"
 serde = { version = "1", features = ["derive"] }
