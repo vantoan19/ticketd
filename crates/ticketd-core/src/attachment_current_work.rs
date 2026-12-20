@@ -91,6 +91,7 @@ pub struct AttachmentNavigatorGroup {
     )]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub stacks: Vec<AttachmentCurrentStack>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folded_count: Option<u32>,
 }

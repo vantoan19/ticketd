@@ -6,7 +6,8 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { ticketStatuses } from "@/lib/statuses";
 import { z } from "zod";
-import type { AttachmentCurrentWorkNavigator as WireAttachmentCurrentWork } from "./bindings/AttachmentCurrentWorkNavigator";
+import type { CurrentWorkWithCounts as WireAttachmentCurrentWork } from "./bindings/CurrentWorkWithCounts";
+import type { AttachmentPageWithCounts as WireAttachmentPage } from "./bindings/AttachmentPageWithCounts";
 import type { AttachmentProtectionSummary as WireAttachmentProtectionSummary } from "./bindings/AttachmentProtectionSummary";
 import type { AttachmentSearchRow as WireAttachmentSearchResult } from "./bindings/AttachmentSearchRow";
 import type { ValidatedWire } from "./validated-wire";
@@ -267,6 +268,11 @@ const attachmentBrowsePageSchema = lazySchema(() =>
     counts: attachmentCountsReadSchema.optional(),
   }),
 );
+
+type AttachmentBrowsePage = ValidatedWire<
+  typeof attachmentBrowsePageSchema,
+  WireAttachmentPage
+>;
 
 const attachmentFilesSearchSchema = lazySchema(() =>
   z.object({
@@ -882,7 +888,7 @@ export const attachments = {
     tagFilter?: LibraryTagFilter,
     includeStackMembers = false,
     foldedGroups: readonly (string | null)[] = [],
-  ) {
+  ): Promise<AttachmentCurrentWork> {
     return attachmentCurrentWorkSchema.parse(
       await invoke(
         "current_work_attachments",
@@ -906,7 +912,7 @@ export const attachments = {
     quarantined: boolean,
     offset: number,
     tagFilter?: LibraryTagFilter,
-  ) {
+  ): Promise<AttachmentBrowsePage> {
     return attachmentBrowsePageSchema.parse(
       await invoke("browse_attachments", {
         fileType,
@@ -923,7 +929,7 @@ export const attachments = {
     fileType: AttachmentBrowseType,
     offset: number,
     tagFilter?: LibraryTagFilter,
-  ) {
+  ): Promise<AttachmentBrowsePage> {
     return attachmentBrowsePageSchema.parse(
       await invoke("attachment_stack_page", {
         scope,

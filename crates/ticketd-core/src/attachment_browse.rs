@@ -91,6 +91,7 @@ impl AttachmentBrowseSort {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentBrowseCounts {
     pub all: u32,

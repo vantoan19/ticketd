@@ -618,6 +618,7 @@ pub fn record_attachment_pdf_pages(
 
 type FileTypeCounts = Result<ticketd_core::AttachmentBrowseCounts, BridgeFailure>;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize)]
 pub struct CurrentWorkWithCounts {
     #[serde(flatten)]
@@ -625,10 +626,12 @@ pub struct CurrentWorkWithCounts {
     counts: FileTypeCounts,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize)]
 pub struct AttachmentPageWithCounts {
     #[serde(flatten)]
     page: ticketd_core::AttachmentStackPage,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     counts: Option<FileTypeCounts>,
 }

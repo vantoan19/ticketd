@@ -72,6 +72,8 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::AttachmentRevision,
         core::AttachmentContentUpdate,
         core::AttachmentCurrentWorkNavigator,
+        attachment_commands::CurrentWorkWithCounts,
+        attachment_commands::AttachmentPageWithCounts,
         attachment_commands::AttachmentSearchRow,
         core::Project,
         core::ProjectArchiveOutcome,

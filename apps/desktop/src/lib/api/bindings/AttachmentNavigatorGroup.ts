@@ -3,4 +3,4 @@ import type { AttachmentBrowseRow } from "./AttachmentBrowseRow";
 import type { AttachmentCurrentStack } from "./AttachmentCurrentStack";
 import type { AttachmentHomePlan } from "./AttachmentHomePlan";
 
-export type AttachmentNavigatorGroup = { plan: AttachmentHomePlan | null, files: Array<AttachmentBrowseRow>, stacks?: Array<AttachmentCurrentStack>, };
+export type AttachmentNavigatorGroup = { plan: AttachmentHomePlan | null, files: Array<AttachmentBrowseRow>, stacks?: Array<AttachmentCurrentStack>, folded_count?: number, };
