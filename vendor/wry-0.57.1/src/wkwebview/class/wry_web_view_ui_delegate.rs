@@ -238,7 +238,10 @@ define_class!(
           WKPermissionDecision::Prompt
         }
       } else {
-        WKPermissionDecision::Grant
+        // ticketd backport: a webview without a permission handler is one of ticketd's own
+        // windows, whose pages (including HTML previews of attachments) never need capture.
+        // Upstream grants here; refuse instead.
+        WKPermissionDecision::Deny
       };
 
       (*decision_handler).call((decision,));

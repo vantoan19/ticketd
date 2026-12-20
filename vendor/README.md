@@ -38,3 +38,8 @@ Once upstream ships equivalent desktop behavior, remove the path override and
 vendor directory, update `Cargo.lock`, and rerun the native checks. Package with
 `target=native-smoke` checks both report frames and a Workspace read on Linux and
 Windows, including the Linux fallback transport.
+
+A webview created without a permission handler is one of ticketd's own windows.
+Upstream Wry grants media capture there on macOS and leaves WebView2 to show its
+own prompt; the backport refuses camera, microphone and (on WebView2) location
+requests instead, because HTML previews of attachments run inside those windows.

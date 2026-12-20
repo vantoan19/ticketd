@@ -541,6 +541,29 @@ impl InnerWebView {
       }
     }
 
+    // ticketd backport: a webview without a permission handler is one of ticketd's own
+    // windows. Refuse device and location requests there instead of showing WebView2's prompt;
+    // HTML previews of attachments run inside those windows.
+    if attributes.permission_handler.is_none() {
+      unsafe {
+        webview.add_PermissionRequested(
+          &PermissionRequestedEventHandler::create(Box::new(|_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+            args.PermissionKind(&mut kind)?;
+            if kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
+              || kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA
+              || kind == COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION
+            {
+              args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+            }
+            Ok(())
+          })),
+          &mut token,
+        )?;
+      }
+    }
+
     // Permission handler
     if let Some(permission_handler) = attributes.permission_handler.take() {
       unsafe {
