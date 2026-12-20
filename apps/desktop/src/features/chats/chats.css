@@ -1726,11 +1726,9 @@ button.web-source-pill {
   margin: 0;
   padding: 0 10px;
   gap: 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--surface);
-  box-shadow:
-    var(--shadow-border-base),
-    0 2px 6px -3px rgb(0 0 0 / 0.16);
+  box-shadow: var(--shadow-card);
 }
 .chat-tray-whisper.chat-running .chat-plan-pill:hover,
 .chat-tray-whisper.chat-running .chat-plan-pill[aria-expanded="true"] {
