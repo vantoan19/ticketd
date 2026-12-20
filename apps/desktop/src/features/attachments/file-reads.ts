@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { useWorkspaceScope } from "@/lib/workspace-change";
 import type { LibraryTagFilter } from "@/lib/api/library-tag-filter";
 import {
   attachments,
@@ -35,21 +36,19 @@ export const attachmentVersionPreviewRead = read({
 
 const currentWork = read({
   key: "files-current-work",
-  call: async ({
+  call: ({
     filter,
     foldedGroups,
   }: {
     filter: CurrentWorkFilter;
     foldedGroups: readonly (string | null)[];
-  }) => ({
-    filter: JSON.stringify(filter),
-    work: await attachments.currentWork(
+  }) =>
+    attachments.currentWork(
       filter.fileType,
       filter.tagFilter,
       filter.includeStackMembers,
       foldedGroups,
     ),
-  }),
   failure: "load Current work",
 });
 
@@ -162,17 +161,17 @@ export function useFilesCurrentWork(
   const state = useRead(
     currentWork,
     { filter, foldedGroups },
-    { active, defer, keepPreviousData: true },
+    { active, defer, discardWhenUnused: true },
   );
-  // A fold should keep the existing headers and their focus while rows load.
-  // Changing filters still clears the old result.
-  return {
-    ...state,
-    value:
-      state.value?.filter === JSON.stringify(filter)
-        ? state.value.work
-        : undefined,
-  };
+  // Keep one set of headers through a pending or failed fold, scoped to this view.
+  const scope = useWorkspaceScope();
+  const key = JSON.stringify(filter);
+  const [last, setLast] = useState({ scope, key, work: state.value });
+  const same = last.scope === scope && last.key === key;
+  if (!same || (state.value !== undefined && state.value !== last.work)) {
+    setLast({ scope, key, work: state.value });
+  }
+  return { ...state, value: state.value ?? (same ? last.work : undefined) };
 }
 
 export function useFileTypeCounts(

@@ -235,6 +235,43 @@ test("Files opens on Current work, remembers group folds, and switches to Recent
   expect(document.activeElement).toBe(expanded);
 });
 
+test("a failed fold keeps the header focused and other rows available for retry", async () => {
+  let busy = false;
+  mockFileViewReads(async (command) => {
+    if (command !== "current_work_attachments") return bridgeDefault(command);
+    if (busy) throw new Error("Workspace is busy");
+    return {
+      current: 2,
+      groups: [
+        { plan, files: [row("Release trace")] },
+        { plan: null, files: [row("Open work trace")] },
+      ],
+      finished: 0,
+      unused: 0,
+      unused_size_bytes: 0,
+    };
+  });
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  const header = await screen.findByRole("button", { name: /Release\s*1/ });
+  busy = true;
+  header.focus();
+  fireEvent.keyDown(header, { key: "ArrowLeft" });
+  const failure = await screen.findByRole("alert");
+  expect(document.activeElement).toBe(header);
+  expect(screen.getByRole("button", { name: "Open work trace" })).toBeTruthy();
+  busy = false;
+  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(screen.getByRole("button", { name: /Release\s*1/ })).toBe(header);
+
+  // Returning to an old fold combination must not reuse a cached row set.
+  vi.mocked(invoke).mockClear();
+  fireEvent.keyDown(header, { key: "ArrowRight" });
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("current_work_attachments", undefined),
+  );
+});
+
 test("file rows show the whole file name and tell when and where they were added", async () => {
   const now = new Date(2026, 10, 28, 18, 0);
   vi.setSystemTime(now);

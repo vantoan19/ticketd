@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { IDBFactory } from "fake-indexeddb";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -12,6 +13,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { TicketFiles } from "./TicketFiles";
 import { TestOpenTicket } from "@/features/tickets/open-ticket/testing";
 import type { Ticket } from "@/lib/api/client";
@@ -109,6 +112,69 @@ test.each([8, 1001])(
     }
   },
 );
+
+test("re-expanding a Ticket waits for refreshed storage before reading a hidden image", async () => {
+  const signal = fakeChangeSignal();
+  const image = makeAttachment(4, "hidden.png");
+  const files = [
+    makeAttachment(1),
+    makeAttachment(2),
+    makeAttachment(3),
+    image,
+  ];
+  const held = deferred<void>();
+  let remote = false;
+  const preview = vi.fn();
+  const recheck = vi.fn();
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "ticket_attachments") return files;
+    if (command === "document_context_links") return [[], []];
+    if (command === "attachment_workspace_id") return "workspace-test";
+    if (command === "attachment_availability") {
+      const { ids } = args as { ids: string[] };
+      if (remote && ids.includes(image.id)) {
+        recheck();
+        await held.promise;
+      }
+      return ids.map((id) => ({
+        id,
+        state: !remote && id === image.id ? "downloaded" : "not_downloaded",
+        progress: null,
+      }));
+    }
+    if (command === "attachment_preview") {
+      preview();
+      return {
+        attachment: image,
+        status: "available",
+        media_type: "image/png",
+        message: null,
+        can_open: true,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    }
+    return null;
+  });
+  render(
+    <TestOpenTicket ticket={ticket} signal={signal}>
+      <TicketFiles wide />
+    </TestOpenTicket>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Show all 4" }));
+  await waitFor(() => expect(preview).toHaveBeenCalled());
+  fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+  remote = true;
+  preview.mockClear();
+  await act(async () => signal.change());
+  fireEvent.click(await screen.findByRole("button", { name: "Show all 4" }));
+  await waitFor(() => expect(recheck).toHaveBeenCalled());
+  expect(preview).not.toHaveBeenCalled();
+  await act(async () => held.resolve());
+  await waitFor(() =>
+    expect(screen.getAllByText("Not downloaded · 2 KB")).toHaveLength(4),
+  );
+  expect(preview).not.toHaveBeenCalled();
+});
 
 test("FileCard renders full unbroken filename for 2-line overflow-wrap: anywhere clamp without middle truncation", () => {
   const longName =

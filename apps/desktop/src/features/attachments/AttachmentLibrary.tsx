@@ -484,7 +484,7 @@ function Library({
     ? countRead.retry
     : showCurrent
       ? current.retry
-      : browse.retry;
+      : browse.refresh;
   // Remember how many browse pages are loaded, and reload them on return if
   // the shared read cache evicted earlier pages before scroll restores.
   useEffect(() => {

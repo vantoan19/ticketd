@@ -725,6 +725,39 @@ test.each(["Recent", "Quarantine"] as const)(
   },
 );
 
+test("Retry for counts reads the first page even after Show more fails", async () => {
+  const offsets: number[] = [];
+  const first = file("First report.pdf", addedOn(0));
+  mockFileViewReads(async (command, args) => {
+    if (command === "browse_attachments") {
+      const offset = Number(args?.offset);
+      offsets.push(offset);
+      if (offset) throw new Error("Could not read the next page");
+      return {
+        rows: [first],
+        next_offset: 50,
+        counts:
+          offsets.length === 1
+            ? { Err: "Workspace is busy" }
+            : { Ok: browseCounts(51) },
+      };
+    }
+    return bridgeDefault(command);
+  });
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  const countAlert = await screen.findByRole("alert");
+  expect(countAlert.textContent).toContain("type counts");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Show 50 more files" }),
+  );
+  await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+  fireEvent.click(within(countAlert).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(offsets.length).toBeGreaterThan(2));
+  expect(offsets[2]).toBe(0);
+  await waitFor(() => expect(countAlert.isConnected).toBe(false));
+});
+
 test("Files waits while the navigator is hovered, then keeps old type counts on a failed refresh", async () => {
   const signal = fakeChangeSignal();
   let count = 4;

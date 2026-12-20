@@ -42,7 +42,7 @@ export function AttachmentWorkList({
             {open &&
               (folded_count === undefined ? (
                 renderRows(entries, label)
-              ) : (
+              ) : view.failure ? null : (
                 <div data-loading-file-rows="">
                   <FilesListLoading count={2} label={`Loading ${label}`} />
                 </div>
