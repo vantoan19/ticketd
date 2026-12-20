@@ -375,3 +375,19 @@ export function attachmentBrowseFixture(
     ...details,
   };
 }
+
+/** The native bridge omits IDs that are not registered in the fixture. */
+export function registeredFileAvailability(
+  args: unknown,
+  ids: readonly string[],
+) {
+  const requested = (args as { ids?: string[] } | undefined)?.ids ?? [];
+  const known = new Set(ids);
+  return requested
+    .filter((id) => known.has(id))
+    .map((id) => ({
+      id,
+      state: "downloaded" as const,
+      progress: null,
+    }));
+}

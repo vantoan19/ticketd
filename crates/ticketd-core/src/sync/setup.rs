@@ -920,27 +920,61 @@ fn remembered(state: &State, folders: &[RemoteFolder]) -> Option<SyncFolder> {
     })
 }
 
+// Each named kind supplies both its queue eligibility and its display query.
+macro_rules! named_pending_records {
+    ($($kind:ident($stored_kind:literal $(, $exists:literal)?) => $sql:literal,)+) => {
+        const PENDING_RECORDS: &str = concat!(
+            $("(d.kind = '", $stored_kind, "'" $(, " AND ", $exists)?, ") OR ",)+
+            "(d.kind = 'record_origin' AND EXISTS (
+                SELECT 1 FROM portable_record_origins WHERE id = d.id
+            ))"
+        );
+
+        fn record_display_query(kind: RecordKind) -> Option<&'static str> {
+            match kind {
+                $(RecordKind::$kind => Some($sql),)+
+                // Attachments are counted separately and origins have no display name.
+                RecordKind::Attachment | RecordKind::RecordOrigin => None,
+            }
+        }
+
+        #[cfg(test)]
+        #[test]
+        fn pending_record_kinds_match_capture_spellings() {
+            $(assert_eq!(RecordKind::$kind.as_str(), $stored_kind);)+
+        }
+    };
+}
+
+named_pending_records! {
+    Ticket("ticket", "d.id IN (SELECT id FROM tickets)") =>
+        "SELECT reference, title FROM tickets WHERE id = ?1",
+    Document("document", "d.id IN (SELECT id FROM documents)") =>
+        "SELECT NULL, COALESCE(title, '') FROM documents WHERE id = ?1",
+    Plan("plan", "d.id IN (SELECT id FROM plans)") =>
+        "SELECT NULL, name FROM plans WHERE id = ?1",
+    Project("project", "d.id IN (SELECT id FROM projects)") =>
+        "SELECT NULL, name FROM projects WHERE id = ?1",
+    Automation("automation", "d.id IN (SELECT id FROM automations)") =>
+        "SELECT NULL, name FROM automations WHERE id = ?1",
+    AutomationAgent("automation_agent", "d.id IN (SELECT id FROM automation_agents)") =>
+        "SELECT NULL, name FROM automation_agents WHERE id = ?1",
+    WorkspaceInstructions("workspace_instructions", "d.id IN (SELECT id FROM workspace_instructions)") =>
+        "SELECT NULL, 'Workflow guide' FROM workspace_instructions WHERE id = ?1",
+    TicketTagLayout("ticket_tag_layout") =>
+        "SELECT NULL, 'Ticket tag groups' WHERE ?1 IS NOT NULL",
+    AttachmentTags("attachment_tags", "EXISTS (
+        SELECT 1 FROM attachments WHERE id = d.id AND kind = 'local_snapshot'
+    )") =>
+        "SELECT NULL, display_name FROM attachments WHERE id = ?1 AND kind = 'local_snapshot'",
+    TicketTagAppearance("ticket_tag_appearance", "d.id IN (SELECT id FROM ticket_tag_definitions)") =>
+        "SELECT NULL, tag_name FROM ticket_tag_definitions WHERE id = ?1",
+}
+
 /// A record as the status names it, or `None` when it is not in this Workspace.
 fn item(connection: &Connection, kind: RecordKind, id: &str) -> Result<Option<SyncItem>, Error> {
-    let sql = match kind {
-        RecordKind::Ticket => "SELECT reference, title FROM tickets WHERE id = ?1",
-        RecordKind::TicketTagLayout => "SELECT NULL, 'Ticket tag groups' WHERE ?1 IS NOT NULL",
-        RecordKind::TicketTagAppearance => {
-            "SELECT NULL, tag_name FROM ticket_tag_definitions WHERE id = ?1"
-        }
-        RecordKind::Document => "SELECT NULL, COALESCE(title, '') FROM documents WHERE id = ?1",
-        RecordKind::AttachmentTags => {
-            "SELECT NULL, display_name FROM attachments WHERE id = ?1 AND kind = 'local_snapshot'"
-        }
-        RecordKind::WorkspaceInstructions => {
-            "SELECT NULL, 'Workflow guide' FROM workspace_instructions WHERE id = ?1"
-        }
-        RecordKind::Plan => "SELECT NULL, name FROM plans WHERE id = ?1",
-        RecordKind::Project => "SELECT NULL, name FROM projects WHERE id = ?1",
-        RecordKind::Automation => "SELECT NULL, name FROM automations WHERE id = ?1",
-        RecordKind::AutomationAgent => "SELECT NULL, name FROM automation_agents WHERE id = ?1",
-        // Named by what the storage holds, not by a mark.
-        RecordKind::Attachment | RecordKind::RecordOrigin => return Ok(None),
+    let Some(sql) = record_display_query(kind) else {
+        return Ok(None);
     };
     Ok(connection
         .query_row(sql, [id], |row| {
@@ -953,6 +987,38 @@ fn item(connection: &Connection, kind: RecordKind, id: &str) -> Result<Option<Sy
             })
         })
         .optional()?)
+}
+
+/// Count pending records and read only their display page.
+fn pending_records(connection: &Connection) -> Result<(u64, Vec<SyncItem>), Error> {
+    // Skip the eligibility queries when the queue is empty.
+    if !connection.query_row("SELECT EXISTS(SELECT 1 FROM sync_dirty)", [], |row| {
+        row.get::<_, bool>(0)
+    })? {
+        return Ok((0, Vec::new()));
+    }
+
+    // A held file has a notice instead of counting as a pending upload.
+    let pending_records = format!("d.id NOT IN ({HELD_FILE_IDS}) AND ({PENDING_RECORDS})");
+    let total = count(
+        connection,
+        &format!("SELECT COUNT(*) FROM sync_dirty d WHERE {pending_records}"),
+    )?;
+    let mut pending = Vec::new();
+    if total > 0 {
+        // Origins count toward the total but have no name to display.
+        let mut statement = connection.prepare(&format!(
+            "SELECT d.kind, d.id FROM sync_dirty d
+             WHERE d.kind <> 'record_origin' AND {pending_records}
+             ORDER BY d.mark, d.rowid LIMIT ?1"
+        ))?;
+        let mut rows = statement.query([PENDING_PAGE])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(1)?;
+            pending.extend(item(connection, row.get(0)?, &id)?);
+        }
+    }
+    Ok((total, pending))
 }
 
 fn bind(
@@ -1288,48 +1354,24 @@ impl Workspace {
 
     /// What to show about sync. Reads this Workspace only, never the storage.
     pub fn sync_status(&self) -> Result<SyncStatus, Error> {
+        self.read(Self::sync_status_snapshot)
+    }
+
+    fn sync_status_snapshot(&self) -> Result<SyncStatus, Error> {
         let connection = &self.connection;
         let state = state(connection)?;
         let connected = state.folder.is_some();
         let mut pending_uploads = Vec::new();
         let mut pending_total = 0;
         if connected {
-            // A held file has a notice instead of counting as a pending upload.
-            let mut statement = connection.prepare(HELD_FILE_IDS)?;
-            let held = statement
-                .query_map([], |row| row.get::<_, String>(0))?
-                .collect::<Result<BTreeSet<_>, _>>()?;
-            drop(statement);
-            for dirty in self.dirty_records()? {
-                if pending_uploads.len() == PENDING_PAGE {
-                    break;
-                }
-                if held.contains(&dirty.id) {
-                    continue;
-                }
-                pending_uploads.extend(item(connection, dirty.kind, &dirty.id)?);
-            }
-            let attachments = super::attachments::pending_uploads(connection)?;
-            pending_total = count(
-                connection,
-                &format!(
-                    "SELECT COUNT(*) FROM sync_dirty d WHERE d.id NOT IN ({HELD_FILE_IDS}) AND (
-                        (d.kind = 'ticket' AND d.id IN (SELECT id FROM tickets))
-                        OR (d.kind = 'document' AND d.id IN (SELECT id FROM documents))
-                        OR (d.kind = 'plan' AND d.id IN (SELECT id FROM plans))
-                        OR (d.kind = 'project' AND d.id IN (SELECT id FROM projects))
-                        OR (d.kind = 'automation' AND d.id IN (SELECT id FROM automations))
-                        OR (d.kind = 'automation_agent' AND d.id IN (SELECT id FROM automation_agents))
-                        OR (d.kind = 'workspace_instructions' AND d.id IN (SELECT id FROM workspace_instructions))
-                        OR d.kind = 'ticket_tag_layout'
-                        OR (d.kind = 'attachment_tags' AND d.id IN (SELECT id FROM attachments WHERE kind = 'local_snapshot'))
-                        OR (d.kind = 'ticket_tag_appearance' AND d.id IN (SELECT id FROM ticket_tag_definitions))
-                        OR (d.kind = 'record_origin' AND d.id IN (SELECT id FROM portable_record_origins))
-                    )"
-                ),
-            )? + attachments.len() as u64;
+            let (record_total, records) = pending_records(connection)?;
+            pending_total = record_total;
+            pending_uploads = records;
             let room = PENDING_PAGE - pending_uploads.len();
-            pending_uploads.extend(attachments.into_iter().take(room));
+            let (attachment_total, attachments) =
+                super::attachments::pending_uploads(connection, room)?;
+            pending_total += attachment_total;
+            pending_uploads.extend(attachments);
         }
         let mut statement = connection.prepare(concat!(
             "SELECT kind, id FROM sync_conflicts WHERE ",
@@ -2232,3 +2274,6 @@ impl Drop for Running {
         runs().running.remove(&self.0);
     }
 }
+
+#[cfg(test)]
+mod status_tests;

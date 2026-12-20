@@ -1254,12 +1254,13 @@ fn a_storage_failure_becomes_a_recovery_state_that_keeps_local_work_until_a_run_
         assert_eq!(recovery.action(), action);
         assert_eq!(status.pending_uploads.len(), 1);
         assert_eq!(a.show_ticket(&reference).unwrap().title, title);
-        // The state is what a later launch finds too.
-        assert_eq!(a.sync_status().unwrap().recovery, Some(recovery));
+        // The status publisher can read the complete failure and recovery.
+        assert_eq!(a.sync_status().unwrap(), status);
 
         let status = a.sync_recover(&desks.remote).unwrap();
         assert_eq!(recovered(&status), (None, SyncState::Uploaded));
         assert_eq!(status.pending_uploads, []);
+        assert_eq!(a.sync_status().unwrap(), status);
     }
 }
 
@@ -2539,17 +2540,32 @@ fn a_slow_download_shows_it_is_moving_well_before_a_megabyte_arrived() {
     let mut b = desks.joined("Desk B", AttachmentDownload::OnOpen);
     b.sync_now(&desks.remote).unwrap();
 
-    // What an open waiting on another connection goes by.
+    assert_eq!(b.sync_status().unwrap().attachment_downloads.count, 0);
+
+    // Claiming the download moves the token. Later progress must be visible
+    // while the token stays at the value from the claim.
+    let started = std::sync::Mutex::new(None);
     let seen = std::sync::Mutex::new(None);
     let slow = Hooked {
         remote: desks.remote.clone(),
-        during_download: Box::new(|| {}),
+        during_download: Box::new(|| {
+            let other = Workspace::open(desks.directory.path().join("Desk B")).unwrap();
+            let downloading = other.sync_status().unwrap().attachment_downloads;
+            assert_eq!((downloading.count, downloading.bytes_left), (1, 200 * 1024));
+            *started.lock().unwrap() = Some(other.change_token().unwrap());
+        }),
         during_listing: None,
         halfway: Some(Box::new(|| {
             let other = Workspace::open(desks.directory.path().join("Desk B")).unwrap();
             let found = other
                 .attachment_availability(std::slice::from_ref(&attachment))
                 .unwrap();
+            assert_eq!(
+                other.change_token().unwrap(),
+                started.lock().unwrap().unwrap()
+            );
+            let downloading = other.sync_status().unwrap().attachment_downloads;
+            assert_eq!((downloading.count, downloading.bytes_left), (1, 100 * 1024));
             *seen.lock().unwrap() = found[0].progress;
             true
         })),
@@ -2558,6 +2574,7 @@ fn a_slow_download_shows_it_is_moving_well_before_a_megabyte_arrived() {
 
     let progress = seen.lock().unwrap().unwrap();
     assert!((1..=50).contains(&progress), "{progress}");
+    assert_eq!(b.sync_status().unwrap().attachment_downloads.count, 0);
 }
 
 #[test]

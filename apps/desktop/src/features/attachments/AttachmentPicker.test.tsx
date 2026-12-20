@@ -637,14 +637,30 @@ test("explicit local fallback inserts at its original selection position", async
 test("existing files search keeps related usage distinct and inserts selected identities in selection order", async () => {
   const related = file("ticket.log");
   const recent = file("recent.png");
+  const quarantined = { ...file("quarantined.txt"), quarantined: true };
+  const purged = {
+    ...quarantined,
+    ...file("purged.txt"),
+    purge_state: "purged",
+  };
+  const unused = {
+    eligible: true,
+    legacy_drafts_pending: false,
+    protections: [],
+  };
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "attachment_upload_destination") return { kind: "local" };
     if (command === "begin_attachment_upload")
       return (args as { explicit?: unknown })?.explicit ?? { kind: "local" };
     if (command === "attachment_workspace_id") return "workspace-test";
     if (command === "attachment_upload_limit") return 104857600;
-    if (command === "search_attachments")
-      return [
+    if (command === "search_attachments") {
+      const { search, limit } = (
+        args as {
+          query: { search: string; limit: number };
+        }
+      ).query;
+      const rows = [
         {
           attachment: related,
           related: true,
@@ -658,24 +674,51 @@ test("existing files search keeps related usage distinct and inserts selected id
                 ticket_id: null,
                 trashed: true,
               },
+              {
+                kind: "draft",
+                owner: "draft",
+                ticket_id: null,
+                trashed: false,
+              },
+              {
+                kind: "undo",
+                owner: "undo",
+                ticket_id: null,
+                trashed: false,
+              },
             ],
           },
         },
         {
           attachment: recent,
           related: false,
-          usage: {
-            eligible: true,
-            legacy_drafts_pending: false,
-            protections: [],
-          },
+          usage: unused,
         },
+        { attachment: quarantined, related: false, usage: unused },
+        {
+          attachment: purged,
+          related: false,
+          usage: { ...unused, eligible: false },
+        },
+        ...Array.from({ length: 47 }, (_, i) => ({
+          attachment: file(`unrelated-${i}.txt`),
+          related: false,
+          usage: unused,
+        })),
       ];
+      return (
+        search ? rows.filter((row) => row.attachment.id === search) : rows
+      ).slice(0, limit);
+    }
     if (command === "inspect_attachment")
       return (args as { id: string }).id === related.id ? related : recent;
     throw new Error(`Unexpected ${command}`);
   });
-  const picked = vi.fn().mockResolvedValue(undefined);
+  const picked = vi
+    .fn()
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error("Temporary write failure"))
+    .mockResolvedValue(undefined);
   const closed = vi.fn();
   render(
     <AttachmentPicker
@@ -686,30 +729,68 @@ test("existing files search keeps related usage distinct and inserts selected id
     />,
   );
   fireEvent.click(screen.getByRole("radio", { name: "Existing files" }));
-  await screen.findByText("Related to this ticket");
-  expect(screen.getByText(/In a Document · in Trash/)).toBeTruthy();
+  const group = await screen.findByRole("region", {
+    name: "Related to this ticket",
+  });
+  expect(
+    within(group).getByText(
+      /In a Document · in Trash; In an unsaved draft; Kept for Undo/,
+    ),
+  ).toBeTruthy();
+  const elsewhere = screen.getByRole("region", {
+    name: "Elsewhere in the workspace",
+  });
+  expect(within(elsewhere).getAllByText(/Unused/).length).toBeGreaterThan(0);
+  expect(
+    (
+      screen.getByRole("checkbox", {
+        name: "Select quarantined.txt",
+      }) as HTMLInputElement
+    ).disabled,
+  ).toBe(false);
+  expect(
+    (
+      screen.getByRole("checkbox", {
+        name: "Select purged.txt",
+      }) as HTMLInputElement
+    ).disabled,
+  ).toBe(true);
+  expect(within(elsewhere).getByText(/Deleted permanently/)).toBeTruthy();
+  expect(
+    screen.queryByRole("checkbox", { name: "Select unrelated-46.txt" }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show 50 more files" }));
+  await screen.findByRole("checkbox", { name: "Select unrelated-46.txt" });
+
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select recent.png" }));
   fireEvent.change(
     screen.getByRole("searchbox", { name: "Search existing files" }),
-    { target: { value: "log" } },
+    {
+      target: { value: `<ticketd://attachment/workspace-test/${related.id}>` },
+    },
   );
   await waitFor(() =>
     expect(invoke).toHaveBeenCalledWith("search_attachments", {
       query: expect.objectContaining({
-        search: "log",
+        search: related.id,
         ticket: "T-KQ1",
         limit: 50,
       }),
     }),
   );
-  fireEvent.click(
-    await screen.findByRole("checkbox", { name: "Select recent.png" }),
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("checkbox", { name: "Select recent.png" }),
+    ).toBeNull(),
   );
   fireEvent.click(screen.getByRole("checkbox", { name: "Select ticket.log" }));
   fireEvent.click(screen.getByRole("button", { name: "Insert selected" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   await waitFor(() => expect(closed).toHaveBeenCalledWith(false));
   expect(
     picked.mock.calls.map((call) => (call[0] as { id: string }).id),
-  ).toEqual([recent.id, related.id]);
+  ).toEqual([recent.id, related.id, related.id]);
+  expect(picked.mock.calls[1]?.[1]).toBe(picked.mock.calls[2]?.[1]);
   expect(
     vi
       .mocked(invoke)
