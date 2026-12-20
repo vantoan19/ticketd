@@ -56,7 +56,7 @@ struct CheckedEntry {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PreviewSession {
-    url: String,
+    pub(crate) url: String,
     origin: String,
     token: String,
     nonce: String,
@@ -105,6 +105,32 @@ impl Default for PreviewHost {
 }
 
 impl PreviewHost {
+    /// A live preview session whose pages are never read, for tests that need
+    /// one of this host's loopback origins.
+    #[cfg(test)]
+    #[allow(clippy::panic)]
+    pub(crate) async fn open_unread_for_test(&self) -> PreviewSession {
+        let opened = self
+            .open(
+                || {
+                    let read: EntryReader = Arc::new(|_| unreachable!());
+                    Ok(AttachmentHtmlPreview::Session((
+                        AttachmentHtmlBundle {
+                            default_entry: "index.html".into(),
+                            pages: Vec::new(),
+                        },
+                        read,
+                    )))
+                },
+                "tauri://localhost".into(),
+            )
+            .await;
+        match opened {
+            Ok(AttachmentHtmlPreview::Session(session)) => session,
+            _ => panic!("expected a live preview"),
+        }
+    }
+
     async fn open(
         &self,
         authorize: impl FnOnce() -> Result<PreviewAuthorization, Error> + Send + 'static,
@@ -280,7 +306,6 @@ impl PreviewHost {
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub(crate) fn recognizes_origin(&self, url: &tauri::Url) -> bool {
         url.scheme() == "http"
             && url.host_str() == Some("127.0.0.1")

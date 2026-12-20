@@ -78,6 +78,10 @@ import {
   ticketTagLabel,
   useTicketTagDisplay,
 } from "./ticket-tag-display";
+import {
+  isPromoteClick,
+  type RecordClickOptions,
+} from "@/features/tabs/record-tab-navigation";
 import { StatusIcon } from "./StatusIcon";
 import { SourcePill } from "./TicketList";
 import { PullRequestAttentionFlag } from "./PullRequestAttentionFlag";
@@ -136,7 +140,7 @@ export function TicketBoard({
   onRevealed,
 }: {
   workspace: TicketWorkspace;
-  onOpen: (reference: string) => void;
+  onOpen: (reference: string, options?: RecordClickOptions) => void;
   /**
    * The view's empty state, when nothing matches at all: drawn once in place
    * of six empty columns (BD-06).
@@ -452,8 +456,13 @@ export function TicketBoard({
     pointerDown: (event, ticket) => latest.current.start(event, ticket),
     click: (event, reference) => {
       if (Date.now() < guardUntil.current) return;
-      if (latest.current.open(event.currentTarget, event.detail))
-        latest.current.onOpen(reference);
+      if (latest.current.open(event.currentTarget, event.detail)) {
+        if (isPromoteClick(event)) {
+          latest.current.onOpen(reference, { promote: true });
+        } else {
+          latest.current.onOpen(reference);
+        }
+      }
     },
     choose: (ticket, status) =>
       void latest.current.statusAction.choose(ticket, status),

@@ -104,7 +104,12 @@ const viewSchema = lazySchema(() =>
     }),
     documents: z
       .array(
-        z.object({ id: z.string(), heading: z.string(), trashed: z.boolean() }),
+        z.object({
+          id: z.string(),
+          heading: z.string(),
+          trashed: z.boolean(),
+          origin_ticket: z.string().nullish(),
+        }),
       )
       .default([]),
     counts: z.object({

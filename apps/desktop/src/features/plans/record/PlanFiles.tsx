@@ -30,6 +30,8 @@ import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
 import { FileCard } from "@/features/attachments/FileCard";
 import { useNearViewport } from "@/features/attachments/use-near-viewport";
 import { DocumentNavigation } from "@/features/documents/navigation";
+import { useMainObjectAttachmentOpener } from "@/features/tabs";
+import { useInRecordTab } from "@/features/tabs/record-tab-context";
 import { DocumentPage } from "@/features/tickets/DocumentPage";
 import { useAttachmentItems } from "@/features/tickets/use-attachment-items";
 import type { Attachment } from "@/lib/api/attachments";
@@ -78,6 +80,7 @@ export function PlanFiles({
   const statusLine = useStatusLine();
   const openDocument = useContext(DocumentNavigation);
   const headingId = useId();
+  const inTab = useInRecordTab();
   const gridId = `${headingId}-grid`;
   const anchor = useRef<HTMLButtonElement>(null);
   const [picker, setPicker] = useState(false);
@@ -96,10 +99,15 @@ export function PlanFiles({
     ? [spec, ...view.documents.filter((doc) => doc.id !== spec.id)]
     : view.documents;
   const total = documents.length + files.length;
+  const openAttachmentInTabs = useMainObjectAttachmentOpener();
   const fileItems = useAttachmentItems(
     files,
     (file) => {
       setError(null);
+      if (openAttachmentInTabs) {
+        openAttachmentInTabs(file);
+        return;
+      }
       setSelected(file);
     },
     cardWidth,
@@ -166,7 +174,7 @@ export function PlanFiles({
           aria-labelledby={headingId}
         >
           <SectionHeader
-            title="Files & Documents"
+            title={inTab ? "Files" : "Files & Documents"}
             titleId={headingId}
             level={2}
             count={total || undefined}
@@ -313,11 +321,17 @@ function PlanDocumentCard({
   onOpen: () => void;
 }) {
   const [ref, near] = useNearViewport<HTMLDivElement>();
-  const caption = [
-    "Document",
-    isSpec ? "Spec" : "Linked",
-    doc.trashed ? "In Trash" : null,
-  ]
+  // A Tab names the kind only: "Spec" or "Document".
+  const inTab = useInRecordTab();
+  const caption = (
+    inTab
+      ? [isSpec ? "Spec" : "Document", doc.trashed ? "In Trash" : null]
+      : [
+          "Document",
+          isSpec ? "Spec" : "Linked",
+          doc.trashed ? "In Trash" : null,
+        ]
+  )
     .filter(Boolean)
     .join(" · ");
   return (

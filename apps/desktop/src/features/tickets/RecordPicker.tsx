@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { FileText, Folder, Layers } from "lucide-react";
+import { FileText, Folder, Layers, MessagesSquare } from "lucide-react";
 import { ChoiceList, type ChoiceGroup } from "@/components/ui/choice-list";
 import { StatusIcon } from "./StatusIcon";
 
@@ -23,7 +23,7 @@ export type PickRecord =
       caption?: string;
     }
   | {
-      kind: "document" | "plan" | "project";
+      kind: "document" | "plan" | "project" | "chat";
       key: string;
       title: string;
       caption?: string;
@@ -136,6 +136,8 @@ export function RecordPicker<Record extends PickRecord>({
             <FileText aria-hidden="true" />
           ) : record.kind === "plan" ? (
             <Layers aria-hidden="true" />
+          ) : record.kind === "chat" ? (
+            <MessagesSquare aria-hidden="true" />
           ) : (
             <Folder aria-hidden="true" />
           ),

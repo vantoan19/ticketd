@@ -1,0 +1,501 @@
+/* Design v4 alignment for MainObject Details column, docked popover, and
+   header Details / Tabs toggle badges. Imported after ./tabs-panel.css.
+
+   The Details shell, in Design v4 terms (style.css, "Details: column and
+   popover"). Chat Details (chats.css) uses the same numbers:
+   .dt column      260px wide, 1px --border on the left
+   .hd header      48px, padding 0 12px 0 16px, 14/20 weight 500
+   .rail           scroll area, padding-bottom 8px
+   .rs section     padding 12px 0 8px; the next section starts with a 1px
+                   --group-hairline divider, margin 0 16px 12px
+   .rsh label row  24px, padding 0 16px, gap 4px, 12/16 weight 500 muted,
+                   14px chevron, .meta on the right (weight 400)
+   .rr row         30px, margin 0 8px, padding 0 8px, gap 10px, radius
+                   --radius, 13/20; 16px icon box with a 14px glyph; .meta 12/16
+                   muted; .sub rows pad-left 32px; rows touch (no gap)
+   .pbar           4px, margin 6px 16px 10px
+   .pop            popover: 320px wide, top 52px, right 44px, --radius-panel,
+                   --shadow-menu, no heading, overflow hidden */
+
+.main-details-column {
+  display: flex;
+  flex: 0 0 260px;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.main-details-header {
+  height: 48px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: 0 12px 0 16px;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+  box-shadow: inset 0 -1px 0 var(--header-boundary);
+}
+
+.main-details-popover {
+  position: absolute;
+  top: 52px;
+  right: 44px;
+  width: 320px;
+  max-width: calc(100% - 24px);
+  max-height: calc(100% - 66px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  border: 0;
+  border-radius: var(--radius-panel);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-menu);
+  overflow: hidden;
+}
+
+:root[data-theme="dark"] .main-details-popover,
+[data-theme-preview="dark"] .main-details-popover {
+  /* Design v4 --menu-edge: the dark edge is inside the box, so nothing shifts. */
+  box-shadow:
+    var(--shadow-menu),
+    inset 0 0 0 1px var(--border);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .main-details-popover {
+    animation: main-details-popover-in var(--dur-lift) var(--ease-out);
+  }
+}
+
+@keyframes main-details-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* A popover has no height of its own: let the list size it, up to max-height. */
+.main-details-popover > .main-details-scroll {
+  flex: 0 1 auto;
+}
+
+.main-details-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  /* Design v4 .rail: padding-bottom 8px. */
+  padding: 0 0 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overscroll-behavior: contain;
+}
+
+.main-details-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+  padding: 12px 0 8px;
+}
+
+.main-details-section + .main-details-section {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.main-details-section + .main-details-section::before {
+  content: "";
+  display: block;
+  height: 1px;
+  background: var(--group-hairline);
+  margin: 0 16px 12px;
+}
+
+.main-details-section-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.main-details-section-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 0;
+  min-width: 0;
+  /* Design v4 .rsh: a 24px label row with a 16px inset. */
+  height: 24px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color var(--dur-lift) var(--ease-out),
+    color var(--dur-lift) var(--ease-out);
+}
+
+.main-details-section-toggle:hover {
+  color: var(--foreground);
+}
+
+.main-details-section-toggle:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.main-details-section-chevron {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--muted-foreground);
+  transition: transform var(--dur-lift) var(--ease-out);
+}
+
+.main-details-section-toggle[aria-expanded="false"]
+  .main-details-section-chevron {
+  transform: rotate(-90deg);
+}
+
+.main-details-section-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.main-details-section-count {
+  margin-left: auto;
+  color: var(--muted-foreground);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.main-details-section-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.main-details-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+}
+
+.main-details-empty {
+  margin: 0;
+  padding: 4px 16px;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+
+.main-details-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.main-details-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: calc(100% - 16px);
+  height: 30px;
+  min-height: 30px;
+  margin: 0 8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-lift) var(--ease-out),
+    color var(--dur-lift) var(--ease-out);
+}
+
+.main-details-row:hover {
+  background: var(--well);
+  color: var(--foreground);
+}
+
+.main-details-row[aria-current="true"] {
+  background: var(--accent);
+  color: var(--foreground);
+  font-weight: 400;
+}
+
+.main-details-row[aria-current="true"] .main-details-row-icon {
+  color: var(--foreground);
+}
+
+.main-details-row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.main-details-row[data-static] {
+  cursor: default;
+}
+
+.main-details-row[data-static]:hover {
+  background: transparent;
+}
+
+.main-details-row-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--muted-foreground);
+}
+
+.main-details-row-icon > svg {
+  width: 14px;
+  height: 14px;
+}
+
+.main-details-row-label {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.main-details-row-meta {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
+}
+
+.main-details-row-meta[data-mono] {
+  font-family: var(--font-mono);
+}
+
+/* Ticket Properties: aligned .fact rows and bordered .tags2 chips */
+.main-details-fact {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 0 16px;
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-variant-numeric: tabular-nums;
+}
+
+.main-details-fact-key {
+  color: var(--muted-foreground);
+  width: 66px;
+  flex: none;
+}
+
+.main-details-fact-value {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 0;
+  color: var(--foreground);
+}
+
+.main-details-fact-value-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px;
+  margin: -4px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-lift) var(--ease-out),
+    color var(--dur-lift) var(--ease-out);
+}
+
+.main-details-fact-value-btn:hover {
+  background: var(--well);
+  color: var(--foreground);
+}
+
+.main-details-fact-value-btn[aria-current="true"] {
+  background: var(--accent);
+}
+
+.main-details-fact-value-btn:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.main-details-fact-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted-foreground);
+}
+
+.main-details-fact-value-btn[aria-current="true"] .main-details-fact-icon {
+  color: var(--foreground);
+}
+
+.main-details-fact-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.main-details-tagset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.main-details-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  color: var(--foreground);
+  white-space: nowrap;
+}
+
+.main-details-tag-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--tag-red-mark);
+}
+
+.main-details-tag-dot[data-tag-tone="blue"] {
+  background: var(--status-unread);
+}
+
+.main-details-tag-dot[data-tag-tone="teal"] {
+  background: var(--tag-teal-mark);
+}
+
+.main-details-tag-dot[data-tag-tone="purple"] {
+  background: var(--tag-purple-mark);
+}
+
+.main-details-tag-dot[data-tag-tone="green"] {
+  background: var(--tag-green-mark);
+}
+
+.main-details-tag-dot[data-tag-tone="orange"] {
+  background: var(--tag-orange-mark);
+}
+
+/* Plan Progress note, bar, and 2-column legend */
+.main-details-note {
+  padding: 4px 16px 6px;
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.main-details-plan-bar {
+  padding: 6px 16px 10px;
+}
+
+.main-details-legend {
+  list-style: none;
+  margin: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 10px;
+  padding: 2px 16px 9px;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.main-details-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.main-details-legend-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: var(--radius-pill);
+}
+
+.main-details-legend-dot[data-tone="in_review"] {
+  background: var(--seg-review);
+}
+
+.main-details-legend-dot[data-tone="in_progress"] {
+  background: var(--seg-progress);
+}
+
+.main-details-legend-dot[data-tone="done"] {
+  background: var(--seg-done);
+}
+
+.main-details-legend-dot[data-tone="todo"] {
+  background: var(--track);
+}
+
+@media (forced-colors: active) {
+  .main-details-row[aria-current="true"],
+  .main-details-fact-value-btn[aria-current="true"] {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}

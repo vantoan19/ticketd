@@ -11,6 +11,8 @@ import {
 import { useEffect, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { PlaceStore } from "@/app/navigation";
+import { writeDetailsPreference } from "@/features/tabs/record-tab-navigation";
+import { mainObjectKey } from "@/features/tabs/tabs-storage";
 import { setPreference } from "@/lib/preferences";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { planWorkFixture } from "@/test/plan-work-fixture";
@@ -70,6 +72,10 @@ const clientWidth = Object.getOwnPropertyDescriptor(
   "clientWidth",
 );
 beforeEach(() => {
+  // Design v4 opens a Plan's Details by default, which condenses the header's
+  // view switch; these tests are about the page, so they start with it closed.
+  for (const id of ["P-1", "P-2"])
+    writeDetailsPreference(mainObjectKey("plan", id), false);
   Element.prototype.scrollIntoView = vi.fn();
   Object.defineProperty(HTMLElement.prototype, "clientWidth", {
     configurable: true,
@@ -1725,7 +1731,7 @@ function withWork() {
   );
 }
 
-test("a Plan's Overview is a record column beside the tickets rail, and the rail alone beside an open ticket", async () => {
+test("a Plan's Overview is one column with a Plan | Tickets switch, and the rail alone beside an open ticket", async () => {
   withWork();
   await openPlan();
   act(() => handle.workspace!.setPlanView("overview"));
@@ -1736,7 +1742,7 @@ test("a Plan's Overview is a record column beside the tickets rail, and the rail
   expect(rail.contains(column)).toBe(false);
   expect(
     document.querySelector(".plan-overview")?.getAttribute("data-layout"),
-  ).toBe("split");
+  ).toBe("single");
   // Plan updates and files belong to the column; the rail lists tickets only.
   expect(within(rail).queryByRole("heading", { name: "Files" })).toBeNull();
 

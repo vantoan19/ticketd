@@ -18,4 +18,5 @@ mod skills_command;
 #[cfg(debug_assertions)]
 mod source_command;
 mod source_extension;
+mod terminal_command;
 mod workspace_command;

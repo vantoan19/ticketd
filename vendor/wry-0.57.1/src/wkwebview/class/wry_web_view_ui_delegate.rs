@@ -21,7 +21,71 @@ use objc2_web_kit::{
   WKFrameInfo, WKMediaCaptureType, WKPermissionDecision, WKSecurityOrigin, WKUIDelegate,
 };
 
-use crate::{NewWindowFeatures, NewWindowResponse, PermissionKind, PermissionResponse, WryWebView};
+use crate::{
+  NewWindowFeatures, NewWindowResponse, PermissionKind, PermissionResponder, PermissionResponse,
+  WryWebView,
+};
+
+/// A copied WebKit decision block that may be called later, on the main thread only.
+struct SendBlock(block2::RcBlock<dyn Fn(WKPermissionDecision)>);
+
+// SAFETY: the block is only called through `run_on_main_thread`, and WebKit's
+// completion handlers are meant to be called from the main thread.
+unsafe impl Send for SendBlock {}
+
+impl SendBlock {
+  fn call(&self, decision: WKPermissionDecision) {
+    self.0.call((decision,));
+  }
+}
+
+unsafe extern "C" {
+  static _dispatch_main_q: u8;
+  fn dispatch_async_f(
+    queue: *const std::ffi::c_void,
+    context: *mut std::ffi::c_void,
+    work: extern "C" fn(*mut std::ffi::c_void),
+  );
+}
+
+extern "C" fn run_boxed_work(context: *mut std::ffi::c_void) {
+  // SAFETY: `context` is the `Box<Box<dyn FnOnce()>>` leaked by `run_on_main_thread`,
+  // and GCD calls this function exactly once.
+  let work = unsafe { Box::from_raw(context as *mut Box<dyn FnOnce()>) };
+  work();
+}
+
+/// Runs `work` now when already on the main thread, otherwise on the main queue.
+fn run_on_main_thread(work: impl FnOnce() + Send + 'static) {
+  if MainThreadMarker::new().is_some() {
+    work();
+    return;
+  }
+  let boxed: Box<Box<dyn FnOnce()>> = Box::new(Box::new(work));
+  // SAFETY: the main queue lives for the whole process, and `run_boxed_work` takes
+  // back the box it is given. `work` is `Send`, so running it on another thread is sound.
+  unsafe {
+    dispatch_async_f(
+      (&raw const _dispatch_main_q).cast(),
+      Box::into_raw(boxed).cast(),
+      run_boxed_work,
+    );
+  }
+}
+
+/// `scheme://host[:port]` of the page that asked, as the web engine reports it.
+fn security_origin_string(origin: &WKSecurityOrigin) -> Option<String> {
+  let (protocol, host, port) = unsafe { (origin.protocol(), origin.host(), origin.port()) };
+  let (protocol, host) = (protocol.to_string(), host.to_string());
+  if protocol.is_empty() || host.is_empty() {
+    return None;
+  }
+  Some(if port > 0 {
+    format!("{protocol}://{host}:{port}")
+  } else {
+    format!("{protocol}://{host}")
+  })
+}
 
 #[cfg(target_os = "macos")]
 struct NewWindow {
@@ -129,38 +193,55 @@ define_class!(
     fn request_media_capture_permission(
       &self,
       _webview: &WryWebView,
-      _origin: &WKSecurityOrigin,
+      origin: &WKSecurityOrigin,
       _frame: &WKFrameInfo,
       capture_type: WKMediaCaptureType,
       decision_handler: &Block<dyn Fn(WKPermissionDecision)>,
     ) {
       // Call user's permission handler if set
       let decision = if let Some(handler) = &self.ivars().permission_handler {
-        let translate_response = |res: PermissionResponse| match res {
-          PermissionResponse::Allow => WKPermissionDecision::Grant,
-          PermissionResponse::Deny => WKPermissionDecision::Deny,
-          PermissionResponse::Default => WKPermissionDecision::Prompt,
-        };
-
-        match capture_type {
-          WKMediaCaptureType::Camera => translate_response(handler(PermissionKind::Camera)),
-          WKMediaCaptureType::Microphone => translate_response(handler(PermissionKind::Microphone)),
+        // Microphone is asked before camera, matching the order of the handler calls.
+        let kinds = match capture_type {
+          WKMediaCaptureType::Camera => vec![PermissionKind::Camera],
+          WKMediaCaptureType::Microphone => vec![PermissionKind::Microphone],
           WKMediaCaptureType::CameraAndMicrophone => {
-            let mic_res = handler(PermissionKind::Microphone);
-            let cam_res = handler(PermissionKind::Camera);
-
-            match (mic_res, cam_res) {
-              (PermissionResponse::Allow, PermissionResponse::Allow) => WKPermissionDecision::Grant,
-              (PermissionResponse::Deny, _) | (_, PermissionResponse::Deny) => {
-                WKPermissionDecision::Deny
-              }
-              _ => WKPermissionDecision::Prompt,
-            }
+            vec![PermissionKind::Microphone, PermissionKind::Camera]
           }
-          _ => translate_response(handler(PermissionKind::Other)),
+          _ => vec![PermissionKind::Other],
+        };
+        let responses: Vec<PermissionResponse> = kinds.iter().map(|kind| handler(*kind)).collect();
+
+        if responses.contains(&PermissionResponse::Deny) {
+          WKPermissionDecision::Deny
+        } else if responses.iter().all(|res| *res == PermissionResponse::Allow) {
+          WKPermissionDecision::Grant
+        } else if let Some(hook) = crate::permissions::permission_deferral_hook() {
+          // ticketd backport: keep the request open and let the hook answer later.
+          let undecided: Vec<PermissionKind> = kinds
+            .into_iter()
+            .zip(responses)
+            .filter(|(_, res)| *res == PermissionResponse::Default)
+            .map(|(kind, _)| kind)
+            .collect();
+          let block = SendBlock(decision_handler.copy());
+          let responder = PermissionResponder::new(move |allow| {
+            let decision = if allow {
+              WKPermissionDecision::Grant
+            } else {
+              WKPermissionDecision::Deny
+            };
+            run_on_main_thread(move || block.call(decision));
+          });
+          hook(undecided, security_origin_string(origin), responder);
+          return;
+        } else {
+          WKPermissionDecision::Prompt
         }
       } else {
-        WKPermissionDecision::Grant
+        // ticketd backport: a webview without a permission handler is one of ticketd's own
+        // windows, whose pages (including HTML previews of attachments) never need capture.
+        // Upstream grants here; refuse instead.
+        WKPermissionDecision::Deny
       };
 
       (*decision_handler).call((decision,));

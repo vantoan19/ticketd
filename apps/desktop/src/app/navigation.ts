@@ -196,7 +196,8 @@ type Action =
       origin?: Origin;
       from?: string;
       key?: string;
-      record?: string;
+      record?: string | null;
+      promote?: boolean;
       graph: GraphMode;
     }
   | { type: "graph"; id: string; options?: GraphOptions }
@@ -300,9 +301,10 @@ function arrive(
   mode: GraphMode,
   options: {
     key?: string;
-    record?: string;
+    record?: string | null;
     origin?: Origin;
     from?: string;
+    promote?: boolean;
   } = {},
 ): State {
   const here = currentOf(state);
@@ -326,8 +328,11 @@ function arrive(
   // Documents is the one destination that remembers where a record came from.
   if (view === "documents" && options.origin && here.view !== "documents")
     step.origin = options.origin;
-  // Only a move to another place replaced something worth naming.
-  if (options.from && (view !== here.view || key !== here.key))
+  // Only a move to another place (or promoting a record to main) replaced something worth naming.
+  if (
+    options.from &&
+    (options.promote || view !== here.view || key !== here.key)
+  )
     step.from = options.from;
   return push({ ...state, shown: graphOrigin, graph: nextGraph }, step);
 }
@@ -426,6 +431,7 @@ function reduce(state: State, action: Action): State {
         ...(action.record !== undefined && { record: action.record }),
         ...(action.origin && { origin: action.origin }),
         ...(action.from && { from: action.from }),
+        ...(action.promote && { promote: action.promote }),
       });
     case "graph": {
       const graph = withGraph(state.graph, action.id, action.options);
@@ -585,13 +591,16 @@ export interface OpenRecordOptions {
   /** How to return from a record in Documents. */
   origin?: Origin;
   key?: string;
-  /** The record that opens, or beside its origin. */
-  record?: string;
+  /** The record that opens, or beside its origin. Null opens the scope itself (e.g. a Plan). */
+  record?: string | null;
   /**
    * The place a jump or link replaced, by name ("Trash"), for the way back it
-   * leaves at the top left. Ignored when the record opens in the place you are in.
+   * leaves at the top left. Ignored when the record opens in the place you are in
+   * unless `promote` is true.
    */
   from?: string;
+  /** Promoted via `Open ↗` or `⌘-click` from a main object: always keep `from` for Back. */
+  promote?: boolean;
 }
 
 export interface NavigationOptions {

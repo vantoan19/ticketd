@@ -11,7 +11,8 @@ import {
 } from "@/features/markdown/attachment-order";
 import type { Attachment } from "@/lib/api/attachments";
 import { createContext } from "react";
-import type { ChatFileTarget, OpenChatFile } from "./chat-file-tabs";
+import type { OpenChatFile } from "./chat-file-tabs";
+import type { TabTarget } from "@/features/tabs/owner-tabs";
 
 /**
  * What a transcript's file names need from their Chat: its folder's name, and how
@@ -23,7 +24,7 @@ export type ChatFiles = {
   chatId?: string;
   folderPath?: string;
   preview?: OpenChatFile;
-  linkedFiles?: (source: string) => ReadonlyMap<string, ChatFileTarget>;
+  linkedFiles?: (source: string) => ReadonlyMap<string, TabTarget>;
   /** Fails with a `gone` ChatError when the file is no longer there. */
   open?: (path: string) => Promise<void>;
   /** A step's whole output by its tool call, for a row that carries only its end. */
@@ -95,7 +96,7 @@ export const tailLength = (name: string) => {
 };
 
 type LinkedMessage = ItemOf<"response"> | ItemOf<"reasoning">;
-type LinkedFiles = ReadonlyMap<string, ChatFileTarget>;
+type LinkedFiles = ReadonlyMap<string, TabTarget>;
 const fileDestinations = new WeakMap<LinkedMessage, LinkedFiles>();
 
 function isLinkedMessage(item: TranscriptItem): item is LinkedMessage {
@@ -114,7 +115,7 @@ export function linkedMessageFiles(
   );
   const cached = item && fileDestinations.get(item);
   if (cached) return cached;
-  const links = new Map<string, ChatFileTarget>();
+  const links = new Map<string, TabTarget>();
   for (const { url, label, image } of markdownFileDestinations(source)) {
     if (url.startsWith(ATTACHMENT_LINK_PREFIX)) {
       if (!links.has(url))
@@ -144,7 +145,7 @@ export function conversationFiles(
   const files = new Map<string, { file: ChangedFile; reportId: string }>();
   const attachments = new Map<string, ChatAttachment>();
   const images = new Map<string, Attachment>();
-  const links = new Map<string, ChatFileTarget>();
+  const links = new Map<string, TabTarget>();
   const sources = new Map<string, LinkedFiles>();
   for (const item of items) {
     if (item.kind === "files")
@@ -175,10 +176,10 @@ export function conversationFiles(
 
 /** Filters markdown file links so inline workspace images already listed in the rail aren't duplicated. */
 export function filterLinkedFiles(
-  links: readonly [string, ChatFileTarget][],
+  links: readonly [string, TabTarget][],
   images: readonly Attachment[],
   workspace: string | undefined,
-): [string, ChatFileTarget][] {
+): [string, TabTarget][] {
   if (!workspace || images.length === 0) return [...links];
   const knownImages = new Set(
     images.map((file) => `${ATTACHMENT_LINK_PREFIX}${workspace}/${file.id}`),

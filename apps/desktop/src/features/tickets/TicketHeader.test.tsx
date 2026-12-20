@@ -386,10 +386,13 @@ test("the actions menu opens the graph, the duplicate dialog, and trash", async 
     screen.getByRole("button", { name: "Ticket actions" }),
   );
   await chooseAction("Move to Trash");
-  expect(bridge.invoke).toHaveBeenCalledWith("set_trashed", {
-    reference: "T-KQ1",
-    trashed: true,
-  });
+  // Moving to Trash first checks the ticket's running Terminals and Browser tabs.
+  await waitFor(() =>
+    expect(bridge.invoke).toHaveBeenCalledWith("set_trashed", {
+      reference: "T-KQ1",
+      trashed: true,
+    }),
+  );
 });
 
 test("Move to Trash says so in the status line with Undo, never in the header", async () => {

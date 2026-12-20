@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useEffectEvent, useState } from "react";
 import { RefreshCw, Trash2 } from "lucide-react";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import {
@@ -11,9 +11,38 @@ import {
   worktreeStorage,
   type StorageWorktree,
   type WorktreeRemovalPreview,
+  type WorktreeRunningTerminal,
 } from "@/lib/api/worktree-storage";
+import { homeRelative, withoutVerbatim } from "@/lib/paths";
 import { worktreeName } from "@/lib/worktree-name";
 import { formatBytes } from "../settings-format";
+
+function runningTerminalsTitle(count: number): string {
+  return count === 1
+    ? "1 terminal is running in this folder"
+    : `${count} terminals are running in this folder`;
+}
+
+function runningTerminalsDescription(
+  terminals: readonly WorktreeRunningTerminal[],
+): string {
+  const names = terminals.map(
+    (terminal) =>
+      terminal.title.trim() || terminal.shell_name.trim() || "Terminal",
+  );
+  if (names.length === 1) {
+    return `Removing the worktree closes ${names[0]}.`;
+  }
+  if (names.length === 2) {
+    return `Removing the worktree closes ${names[0]} and ${names[1]}.`;
+  }
+  if (names.length === 3) {
+    return `Removing the worktree closes ${names[0]}, ${names[1]}, and ${names[2]}.`;
+  }
+  const shown = names.slice(0, 3).join(", ");
+  const rest = names.length - 3;
+  return `Removing the worktree closes ${shown}, and ${rest === 1 ? "1 other" : `${rest} others`}.`;
+}
 
 type Review =
   | { kind: "loading" }
@@ -132,6 +161,7 @@ export function WorktreeRemovalDialog({
         id,
         preview.review,
         acknowledged,
+        preview.running_terminals.length > 0,
       );
       setAcknowledged(false);
       switch (result.kind) {
@@ -183,7 +213,7 @@ export function WorktreeRemovalDialog({
     state.kind === "preview" || state.kind === "removing"
       ? state.preview
       : null;
-  const path = preview?.path ?? worktree.path;
+  const path = homeRelative(withoutVerbatim(preview?.path ?? worktree.path));
   const pathParts = path.split(/(?<=[\\/])/);
   let blockedReason: string | null = null;
   if (state.kind === "removing") blockedReason = "Removing the checkout…";
@@ -244,6 +274,18 @@ export function WorktreeRemovalDialog({
           <AlertDescription>{blockerText[blocker]}</AlertDescription>
         </Alert>
       )}
+      {currentPreview &&
+        !blocker &&
+        currentPreview.running_terminals.length > 0 && (
+          <Alert presentation="callout">
+            <AlertTitle>
+              {runningTerminalsTitle(currentPreview.running_terminals.length)}
+            </AlertTitle>
+            <AlertDescription>
+              {runningTerminalsDescription(currentPreview.running_terminals)}
+            </AlertDescription>
+          </Alert>
+        )}
       <dl className="worktree-removal-details text-sm">
         <dt>Folder</dt>
         <dd>

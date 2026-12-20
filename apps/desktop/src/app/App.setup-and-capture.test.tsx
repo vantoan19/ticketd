@@ -1991,19 +1991,13 @@ test("supporting Document open failure survives an unrelated browse success and 
   bridge.invoke.mockImplementation((command: string, args) => {
     if (command === "find_tickets") return [current];
     if (command === "show_ticket") return current;
-    if (command === "activity_feed")
+    if (command === "search_documents")
       return [
         {
-          type: "authored",
-          activity: {
-            id: "support-update",
-            ticket_id: current.id,
-            brief: "Supporting result",
-            reported_at: doc.updated_at,
-            updated_at: doc.updated_at,
-            editing_agent: null,
-            supporting_document_id: doc.id,
-          },
+          id: doc.id,
+          heading: doc.title,
+          updated_at: doc.updated_at,
+          trashed: false,
         },
       ];
     if (command === "show_document") return doc;
@@ -2015,12 +2009,14 @@ test("supporting Document open failure survives an unrelated browse success and 
   });
   render(<App />);
   fireEvent.click(
-    await screen.findByRole("button", { name: /Supporting reader outcome/ }),
+    await screen.findByRole("button", { name: "Search or jump to…" }),
   );
+  const search = await screen.findByRole("combobox", {
+    name: "Search tickets and destinations",
+  });
+  fireEvent.change(search, { target: { value: "Supporting context" } });
   fireEvent.click(
-    await screen.findByRole("button", {
-      name: "Attached: Supporting context · Document Open",
-    }),
+    await screen.findByRole("option", { name: /Supporting context/ }),
   );
   await act(async () => rejectOpen?.(new Error("Open unavailable")));
   await act(async () =>
@@ -2159,10 +2155,8 @@ test("Plan Add tickets returns focus to its opener after keyboard dismissal", as
   });
   render(<App />);
   await user.click(await screen.findByRole("button", { name: /^Focus Plan/ }));
-  const switcher = await screen.findByRole("radiogroup", { name: "Plan view" });
-  const add = within(switcher.closest("header")!).getByRole("button", {
-    name: "Add tickets",
-  });
+  // An empty Plan's Overview offers Add tickets in its empty state.
+  const add = await screen.findByRole("button", { name: "Add tickets" });
   await user.click(add);
   await screen.findByRole("dialog", { name: "Add tickets to Focus Plan" });
   await user.keyboard("{Escape}");
@@ -2199,30 +2193,33 @@ test("a Plan's header sits over its list pane, folded, while a ticket is open be
   expect(full.closest(".ticket-list")).toBeNull();
 
   await user.click(await screen.findByRole("button", { name: /First/ }));
-  const list = await screen.findByRole("region", {
-    name: "Beside Plan",
-  });
-  const header = list.querySelector("header") as HTMLElement;
-  expect(screen.queryByRole("radiogroup", { name: "Plan view" })).toBeNull();
-  // The views fold into a menu; Start chat and Add tickets are icon buttons.
-  const views = within(header).getByRole("button", { name: "List" });
-  expect(views.getAttribute("aria-haspopup")).toBe("menu");
-  for (const name of ["Add tickets", "Start chat with this plan"])
-    expect(within(header).getByRole("button", { name }).textContent).toBe("");
+  // Opening a ticket from Plan List opens it in the Plan's Tabs panel while
+  // keeping the Plan header full-width over the List.
+  expect(
+    await screen.findByRole("button", { name: "Open T-KQ1 as main view" }),
+  ).toBeTruthy();
+  // With Tabs open the Plan's view switch folds into a menu in the same row.
+  const header = screen
+    .getByRole("button", { name: "Plan actions" })
+    .closest("header") as HTMLElement;
   expect(
     within(header).getByRole("button", { name: "Plan actions" }),
   ).toBeTruthy();
   expect(
     within(header).getByRole("heading", { name: "Beside Plan" }),
   ).toBeTruthy();
-  views.focus();
-  await user.keyboard("{Enter}");
-  expect(
-    await screen.findByRole("menuitemradio", { name: "List" }),
-  ).toBeTruthy();
-  await user.click(screen.getByRole("menuitemradio", { name: "Board" }));
+  await user.click(
+    within(header).getByRole("button", {
+      name: /^(Overview|List|Board|Flow)$/,
+    }),
+  );
+  await user.click(await screen.findByRole("menuitemradio", { name: "Board" }));
   await vi.waitFor(() =>
-    expect(screen.getByRole("radiogroup", { name: "Plan view" })).toBeTruthy(),
+    expect(
+      within(header)
+        .getByRole("button", { name: "Board" })
+        .getAttribute("aria-expanded"),
+    ).toBe("false"),
   );
 });
 
@@ -2415,12 +2412,7 @@ test("Plan multi-add is one retryable atomic request and Undo resumes only unfin
   });
   render(<App />);
   await user.click(await screen.findByRole("button", { name: /^Atomic Plan/ }));
-  const switcher = await screen.findByRole("radiogroup", { name: "Plan view" });
-  await user.click(
-    within(switcher.closest("header")!).getByRole("button", {
-      name: "Add tickets",
-    }),
-  );
+  await user.click(await screen.findByRole("button", { name: "Add tickets" }));
   const dialog = await screen.findByRole("dialog", {
     name: "Add tickets to Atomic Plan",
   });

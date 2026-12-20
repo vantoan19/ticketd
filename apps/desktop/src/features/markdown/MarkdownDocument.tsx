@@ -32,7 +32,15 @@ import {
   PlanNavigation,
 } from "@/features/documents/navigation";
 import { documents } from "@/features/documents/api";
-import { workspaceClient } from "@/lib/api/workspace";
+import {
+  isHttpWebUrl,
+  useWebLinkNavigation,
+} from "@/features/tabs/web-link-routing";
+import {
+  isPromoteClick,
+  type RecordClickOptions,
+} from "@/features/tabs/record-tab-navigation";
+import { useChatFeature } from "@/features/chats/use-chats";
 import { writeClipboard } from "@/lib/clipboard";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { RecordLink } from "@/components/ui/record-link";
@@ -684,7 +692,8 @@ function BlockRange({ node, children }: ExtraProps & { children?: ReactNode }) {
     : children;
 }
 const TicketNavigation = createContext<{
-  select: ((reference: string) => void) | undefined;
+  select:
+    ((reference: string, options?: RecordClickOptions) => void) | undefined;
   revision: number | undefined;
 }>({ select: undefined, revision: undefined });
 
@@ -751,6 +760,7 @@ function MarkdownLink({ href, children, node }: DocumentLinkProps) {
   const { select, revision } = useContext(TicketNavigation);
   const openDocument = useContext(DocumentNavigation);
   const openPlan = useContext(PlanNavigation);
+  const { requestChat } = useChatFeature();
   const replacement = useContext(AttachmentReplacement);
   const glyph = useContext(AttachmentCards);
   if (href?.startsWith("ticketd://attachment/"))
@@ -763,15 +773,41 @@ function MarkdownLink({ href, children, node }: DocumentLinkProps) {
         {children}
       </AttachmentLink>
     );
+  if (href?.startsWith("ticketd://chat/")) {
+    const id = href.slice("ticketd://chat/".length);
+    return (
+      <RecordLink
+        onClick={() =>
+          requestChat({ kind: "open", chatId: id, retention: "active" })
+        }
+      >
+        {children}
+      </RecordLink>
+    );
+  }
   if (href?.startsWith("ticketd://plan/")) {
     const id = href.slice("ticketd://plan/".length);
+    const label = nodeText(children).trim();
     return openPlan ? (
       <RecordChipMenu
         label="Plan link actions"
-        markdown={`[${nodeText(children)}](${href})`}
+        markdown={`[${label}](${href})`}
         onOpen={() => openPlan(id)}
       >
-        <RecordLink onClick={() => openPlan(id)}>{children}</RecordLink>
+        <RecordLink
+          onClick={(event) => {
+            if (isPromoteClick(event)) {
+              openPlan(id, {
+                promote: true,
+                ...(label && { title: label }),
+              });
+            } else {
+              openPlan(id);
+            }
+          }}
+        >
+          {children}
+        </RecordLink>
       </RecordChipMenu>
     ) : (
       <>{children}</>
@@ -836,8 +872,9 @@ function linkHost(href: string): string {
 
 /**
  * A link in Markdown, including text written at a source such as GitHub. The app
- * window never navigates: an https link opens in the default browser, and any
- * other address does nothing, so a link in someone else's text cannot replace the app.
+ * window never navigates: http/https links route through the web link policy
+ * (in-app Browser tab, system browser, or link-choice popover), and any other
+ * address does nothing, so a link in someone else's text cannot replace the app.
  */
 function ExternalLink({
   href,
@@ -849,41 +886,55 @@ function ExternalLink({
   // A failure is an outcome, not part of the text: it goes to the pane's
   // status line instead of being inserted after the link (detA MK, P8).
   const statusLine = useStatusLine();
-  const open = () => {
-    if (!href.startsWith("https://")) return;
-    workspaceClient.openLink(href).catch(() =>
-      statusLine.show({
-        tone: "error",
-        message: `Couldn't open ${linkHost(href)}`,
-        action: {
-          label: "Copy link",
-          run: async () => {
-            const failure = await writeClipboard(href);
-            if (failure !== null) throw new Error(failure);
-          },
+  const webLink = useWebLinkNavigation();
+  const isWeb = isHttpWebUrl(href);
+  const reportFailure = () => {
+    statusLine.show({
+      tone: "error",
+      message: `Couldn't open ${linkHost(href)}`,
+      action: {
+        label: "Copy link",
+        run: async () => {
+          const failure = await writeClipboard(href);
+          if (failure !== null) throw new Error(failure);
         },
-      }),
-    );
+      },
+    });
   };
   const link = (
     <a
       href={href}
       rel="noreferrer"
       onClick={(event) => {
+        if (event.defaultPrevented) return;
         event.preventDefault();
-        open();
+        if (!isWeb) return;
+        webLink.openWebLink(href, { event, onError: reportFailure });
       }}
     >
       {children}
     </a>
   );
-  // A link that cannot open (not https) has no menu either.
-  return href.startsWith("https://") ? (
-    <ExternalLinkMenu href={href} onOpen={open}>
+  // A link that cannot open (not http/https) has no menu either.
+  if (!isWeb) return link;
+  if (webLink.canOpenInApp && webLink.browserSupported) {
+    return (
+      <ExternalLinkMenu
+        href={href}
+        onOpenInApp={() => webLink.openInApp(href, reportFailure)}
+        onOpenExternal={() => webLink.openExternal(href, reportFailure)}
+      >
+        {link}
+      </ExternalLinkMenu>
+    );
+  }
+  return (
+    <ExternalLinkMenu
+      href={href}
+      onOpen={() => webLink.openExternal(href, reportFailure)}
+    >
       {link}
     </ExternalLinkMenu>
-  ) : (
-    link
   );
 }
 
@@ -1458,7 +1509,8 @@ export function MarkdownDocument({
   onOpenFileLine,
 }: {
   source: string;
-  select?: ((reference: string) => void) | undefined;
+  select?:
+    ((reference: string, options?: RecordClickOptions) => void) | undefined;
   revision?: number | undefined;
   /** A passage to mark: highlighted, focusable and described. */
   mention?: MentionMark | undefined;

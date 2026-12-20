@@ -30,7 +30,7 @@ import { purged } from "./file-words";
 import type { Size } from "./image-layout";
 
 export type PreviewTarget =
-  { uri: string } | { id: string; initial?: Attachment };
+  { uri: string } | { id: string; initial?: Attachment | undefined };
 
 const missingLink = describeFailure(
   new BridgeFailure(

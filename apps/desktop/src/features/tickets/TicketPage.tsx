@@ -63,6 +63,9 @@ import { noun, plural } from "@/lib/format";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import type { Plan } from "@/lib/api/plans";
 import type { LatestUpdate } from "@/lib/api/progress";
+import type { RecordClickOptions } from "@/features/tabs/record-tab-navigation";
+import { TicketTabLinked } from "@/features/tabs/TicketTabLinked";
+import { TicketTabChatLine } from "@/features/tabs/TicketTabChatLine";
 import { onTicketUpdate } from "./activity-composer-request";
 
 type NoteTarget = { id: string; key: number };
@@ -83,6 +86,7 @@ export function TicketPage({
   noteTarget,
   mention,
   onMention,
+  tabPlan,
 }: {
   /** Only the selected ticket reads its links, evidence, and backlinks. */
   active: boolean;
@@ -98,11 +102,13 @@ export function TicketPage({
   readReviewQueue?: ReadReviewQueue | undefined;
   projects: Project[];
   plans: Plan[];
-  select: (reference: string | null) => void;
+  select: (reference: string | null, options?: RecordClickOptions) => void;
   noteTarget: NoteTarget | null;
   /** The description mention being followed, once the ticket has been fetched. */
   mention: (MentionTarget & { key: number }) | null;
   onMention: (target: MentionTarget) => void;
+  /** Set in a Tab: the Plan opens beside the ticket and the Chat is a line. */
+  tabPlan?: ((planId: string) => void) | undefined;
 }) {
   // A known saved list copy (`opening`) reserves geometry until the fresh
   // read of the record settles.
@@ -254,6 +260,7 @@ export function TicketPage({
       addRequest={fileAddRequest}
       hideEmpty
       addTrigger={addTrigger}
+      compact={Boolean(tabPlan)}
     />
   );
   const runs = active && !peeking && (
@@ -265,6 +272,7 @@ export function TicketPage({
   const properties = (subtickets?: ReactNode, forceInline?: boolean) => (
     <TicketContextLine
       rail={forceInline ? false : rail}
+      openPlan={tabPlan}
       subtickets={subtickets}
       projects={projects}
       plans={plans}
@@ -334,49 +342,56 @@ export function TicketPage({
       decisionFocusRef.current = null;
     };
   }, [active, leaving]);
-  const decisionCard = suppressDecisionCard ? null : (
-    <TicketDecisionCard
-      active={active && !leaving}
-      seenTime={seenTime}
-      onRepresentedUpdate={setRepresentedUpdate}
-      reviewDecision={reviewDecision}
-      decisionFocusRef={decisionFocusRef}
-      blockerCount={blockerCount}
-      blockers={
-        blockerCount > 0 ? (
-          <TicketBlockersPopover
-            work={work}
-            select={select}
-            trigger={
-              <Button
-                variant="attention"
-                size="compact"
-                aria-label={`${plural(blockerCount, "blocker")} still open`}
-              >
-                <StatusDot tone="attention" size={6} />
-                <span className="ticket-blocker-text">
-                  {plural(blockerCount, "blocker")}
-                </span>
-              </Button>
-            }
-          />
-        ) : null
-      }
-      doneFallback={<TicketClosingLine />}
-      onOpenUpdate={openUpdate}
-      onEvidence={() => {
-        if (openFromPeek) {
-          showEvidenceOnExpand.current = true;
-          openFromPeek();
-        } else setShowEvidenceRequest((count) => count + 1);
-      }}
-      select={select}
-      onAcceptance={() => revealTicketDescription(ticket.id, "acceptance")}
-    />
-  );
+  // In a Tab (Design v4) the update reads in Activity; only a ticket waiting
+  // for review keeps its card, because the decision lives there.
+  const tabQuiet = Boolean(tabPlan) && ticket.status !== "In review";
+  const decisionCard =
+    suppressDecisionCard || tabQuiet ? null : (
+      <TicketDecisionCard
+        active={active && !leaving}
+        seenTime={seenTime}
+        onRepresentedUpdate={setRepresentedUpdate}
+        reviewDecision={reviewDecision}
+        decisionFocusRef={decisionFocusRef}
+        blockerCount={blockerCount}
+        blockers={
+          blockerCount > 0 ? (
+            <TicketBlockersPopover
+              work={work}
+              select={select}
+              trigger={
+                <Button
+                  variant="attention"
+                  size="compact"
+                  aria-label={`${plural(blockerCount, "blocker")} still open`}
+                >
+                  <StatusDot tone="attention" size={6} />
+                  <span className="ticket-blocker-text">
+                    {plural(blockerCount, "blocker")}
+                  </span>
+                </Button>
+              }
+            />
+          ) : null
+        }
+        doneFallback={<TicketClosingLine />}
+        onOpenUpdate={openUpdate}
+        onEvidence={() => {
+          if (openFromPeek) {
+            showEvidenceOnExpand.current = true;
+            openFromPeek();
+          } else setShowEvidenceRequest((count) => count + 1);
+        }}
+        select={select}
+        onAcceptance={() => revealTicketDescription(ticket.id, "acceptance")}
+      />
+    );
   const context = (
     <>
       {!rail && properties()}
+      {!rail && tabPlan && !ticket.trashed && (
+        <TicketTabChatLine ticketId={ticket.id} reference={ticket.reference} />
+      )}
       {decisionCard}
     </>
   );
@@ -475,19 +490,31 @@ export function TicketPage({
   const linkedColumn = (
     <RailPlacement value="column">
       <div ref={linked} className="detail-connected">
-        {active && (
-          <LinkedWork
-            ref={linkedWork}
-            work={work}
-            select={select}
-            onMention={onMention}
-            inlineSubtickets={!openFromPeek}
-          />
+        {active && tabPlan ? (
+          <TicketTabLinked count={work.rows.length}>
+            <LinkedWork
+              ref={linkedWork}
+              work={work}
+              select={select}
+              onMention={onMention}
+              inlineSubtickets
+            />
+          </TicketTabLinked>
+        ) : (
+          active && (
+            <LinkedWork
+              ref={linkedWork}
+              work={work}
+              select={select}
+              onMention={onMention}
+              inlineSubtickets={!openFromPeek}
+            />
+          )
         )}
       </div>
     </RailPlacement>
   );
-  const evidence = active && (
+  const evidence = active && !tabPlan && (
     <Evidence
       trashed={ticket.trashed}
       folded
@@ -653,9 +680,12 @@ export function TicketPage({
             trashed={ticket.trashed}
             select={select}
             foldEmpty
+            defaultView={tabPlan ? "all" : "updates"}
             composeOnOpen={composer.requested}
             latestNoteId={ticket.latest_update?.activity_id}
-            representedUpdate={suppressDecisionCard ? null : representedUpdate}
+            representedUpdate={
+              suppressDecisionCard || tabQuiet ? null : representedUpdate
+            }
             seenTime={seenTime}
             sourceName={source?.provider_name}
           />

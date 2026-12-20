@@ -1,13 +1,14 @@
 import { createContext } from "react";
+import type { RecordClickOptions } from "@/features/tabs/record-tab-navigation";
 
 /** `backLabel` names where the reader's Back goes when the caller knows (a Plan). */
 export const DocumentNavigation = createContext<
   ((id: string, backLabel?: string) => void) | null
 >(null);
 
-export const PlanNavigation = createContext<((id: string) => void) | null>(
-  null,
-);
+export const PlanNavigation = createContext<
+  ((id: string, options?: RecordClickOptions) => void) | null
+>(null);
 
 /** Opens a Project's tickets, by its id. */
 export const ProjectNavigation = createContext<((id: string) => void) | null>(

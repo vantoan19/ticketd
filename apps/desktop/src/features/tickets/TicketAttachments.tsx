@@ -1,4 +1,4 @@
-import { Unlink } from "lucide-react";
+import { FileText, Image as ImageIcon, Unlink } from "lucide-react";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -92,6 +92,13 @@ function AttachmentListRow({
         onClick={() => onOpen(file)}
       >
         <span className="ticket-files-list-badge">{badge}</span>
+        {/\.(png|jpe?g|gif|webp|heic|avif|svg)$/i.test(
+          file.original_filename,
+        ) ? (
+          <ImageIcon aria-hidden="true" className="ticket-files-list-icon" />
+        ) : (
+          <FileText aria-hidden="true" className="ticket-files-list-icon" />
+        )}
         <Tooltip content={file.display_name} overflowOnly>
           <span className="ticket-files-list-name">{file.display_name}</span>
         </Tooltip>

@@ -23,10 +23,7 @@ import {
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
 import { ChatArtifactInspector } from "@/features/chats/ChatArtifactInspector";
-import {
-  createChatFileTabs,
-  type ChatFileTarget,
-} from "@/features/chats/chat-file-tabs";
+import { type TabTarget } from "@/features/tabs/owner-tabs";
 import { clearReviewComments } from "@/features/chats/diff-review-drafts";
 import { claudeTasks } from "@/features/chats/background-task-fixtures";
 import {
@@ -37,6 +34,7 @@ import {
 import { clearQuoteDrafts } from "@/features/chats/quotes";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { closeBackLayer } from "@/lib/back-layers";
+import { createOwnerTabsRegistry } from "@/features/tabs/owner-tabs";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => bridge);
@@ -226,21 +224,53 @@ function inspectorChat(): MockChat {
   };
 }
 
-test.each([1500, 480])(
-  "Quick Look returns to the same file reader before Escape returns to the draft and opener at %ipx",
-  async (width) => {
+test.each([false, true])(
+  "Quick Look returns to the same file reader before Escape closes direct inspector (compact: %s)",
+  async (compact) => {
     const user = userEvent.setup();
-    setup(inspectorChat());
-    await openChat("Inspector conversation", width);
-    const chat = screen.getByRole("region", { name: "Inspector conversation" });
-    const composer = within(chat).getByRole("textbox") as HTMLTextAreaElement;
-    composer.focus();
-    await user.keyboard("Keep my reply");
-    expect(composer.value).toBe("Keep my reply");
-    const opener = within(chat).getByRole("button", { name: /notes\.txt/ });
-    const transcript = opener.closest<HTMLElement>(".chat-scroll")!;
-    transcript.scrollTop = 75;
-    await user.click(opener);
+    const chat = inspectorChat();
+    const client = createMockChatClient({ chats: [chat] });
+    vi.spyOn(client, "attachmentPreview").mockResolvedValue({
+      kind: "text",
+      text: "Side-by-side attachment preview",
+    });
+    const store = createOwnerTabsRegistry().forOwner({
+      kind: "chat",
+      id: chat.chat.id,
+    });
+    const notes: TabTarget = {
+      kind: "sent",
+      title: "notes.txt",
+      file: { id: "notes", name: "notes.txt", media_type: "text/plain" },
+    };
+    const appendix: TabTarget = {
+      kind: "sent",
+      title: "appendix.txt",
+      file: { id: "appendix", name: "appendix.txt", media_type: "text/plain" },
+    };
+    store.open(notes, { messageFiles: [notes, appendix] });
+    const snapshot = await client.openChat(chat.chat.id);
+    const onClose = vi.fn();
+    function DirectInspector() {
+      const [host, setHost] = useState<HTMLDivElement | null>(null);
+      return (
+        <ChatClientContext value={client}>
+          <div ref={setHost}>
+            <ChatArtifactInspector
+              snapshot={snapshot}
+              store={store}
+              compact={compact}
+              maximized={false}
+              {...(compact && { drawerHost: host })}
+              onBackToDetails={() => {}}
+              onToggleMaximize={() => {}}
+              onClose={onClose}
+            />
+          </div>
+        </ChatClientContext>
+      );
+    }
+    render(<DirectInspector />);
 
     const reader = await screen.findByRole("region", { name: "notes.txt" });
     expect(screen.getByRole("group", { name: "Preview files" })).toBeTruthy();
@@ -265,51 +295,68 @@ test.each([1500, 480])(
       name: "Find in the text",
     });
     closeQuickLook.focus();
-    if (width === 1500) await user.keyboard("{Escape}");
+    if (!compact) await user.keyboard("{Escape}");
     else fireEvent(quickLook, new Event("cancel", { cancelable: true }));
     expect(find.isConnected).toBe(false);
     expect(screen.getByRole("dialog", { name: "Quick Look: notes.txt" })).toBe(
       quickLook,
     );
-    reader.scrollTop = 294;
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: /Quick Look/ })).toBeNull();
     expect(screen.getByRole("region", { name: "notes.txt" })).toBe(reader);
     expect(screen.getByRole("group", { name: "Preview files" })).toBeTruthy();
     expect(reader.scrollTop).toBe(126);
     expect(document.activeElement).toBe(expand);
-
-    transcript.scrollTop = 130;
-    await user.keyboard("{Escape}");
-    expect(screen.queryByRole("region", { name: "notes.txt" })).toBeNull();
-    await waitFor(() => expect(document.activeElement).toBe(opener));
-    expect(transcript.scrollTop).toBe(75);
-    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe(
-      "Keep my reply",
-    );
+    if (compact) {
+      await user.keyboard("{Escape}");
+      expect(onClose).toHaveBeenCalled();
+    }
   },
 );
 
 test.each([
-  [1500, 480],
-  [480, 1500],
+  [false, true],
+  [true, false],
 ])(
-  "Quick Look returns the same scriptless frame when the width changes from %ipx to %ipx",
-  async (from, to) => {
+  "Quick Look returns the same scriptless frame when compact changes from %s to %s",
+  async (fromCompact, toCompact) => {
     const user = userEvent.setup();
-    const { client } = setup(inspectorChat());
-    vi.mocked(client.attachmentPreview).mockResolvedValue({
+    const chat = inspectorChat();
+    const client = createMockChatClient({ chats: [chat] });
+    vi.spyOn(client, "attachmentPreview").mockResolvedValue({
       kind: "html",
       text: "<h1>Release report</h1><p>Checks passed.</p>",
     });
-    const { workspace, layout } = await openChat(
-      "Inspector conversation",
-      from,
-    );
-    const chat = within(
-      screen.getByRole("region", { name: "Inspector conversation" }),
-    );
-    await user.click(chat.getByRole("button", { name: "notes.txt" }));
+    const store = createOwnerTabsRegistry().forOwner({
+      kind: "chat",
+      id: chat.chat.id,
+    });
+    store.open({
+      kind: "sent",
+      title: "notes.txt",
+      file: { id: "notes", name: "notes.txt", media_type: "text/plain" },
+    });
+    const snapshot = await client.openChat(chat.chat.id);
+    function DirectInspector({ compact }: { compact: boolean }) {
+      const [host, setHost] = useState<HTMLDivElement | null>(null);
+      return (
+        <ChatClientContext value={client}>
+          <div ref={setHost}>
+            <ChatArtifactInspector
+              snapshot={snapshot}
+              store={store}
+              compact={compact}
+              maximized={false}
+              {...(compact && { drawerHost: host })}
+              onBackToDetails={() => {}}
+              onToggleMaximize={() => {}}
+              onClose={() => {}}
+            />
+          </div>
+        </ChatClientContext>
+      );
+    }
+    const { rerender } = render(<DirectInspector compact={fromCompact} />);
     const paneFrame =
       await screen.findByLabelText<HTMLIFrameElement>("Report: notes.txt");
     const paneWindow = paneFrame.contentWindow;
@@ -331,8 +378,7 @@ test.each([
     expect(paneFrame.getAttribute("sandbox")).toBe("");
     expect(popupFrame.getAttribute("sandbox")).toBe("");
 
-    resize(workspace, to);
-    if (layout) resize(layout, to - 260);
+    rerender(<DirectInspector compact={toCompact} />);
     expect(screen.getByRole("dialog", { name: "Quick Look: notes.txt" })).toBe(
       dialog,
     );
@@ -342,8 +388,8 @@ test.each([
     ).toBeNull();
     await user.keyboard("{Escape}");
 
-    const inspector = screen.getByRole(to < 840 ? "dialog" : "complementary", {
-      name: "Artifact inspector",
+    const inspector = screen.getByRole(toCompact ? "dialog" : "region", {
+      name: toCompact ? "Artifact inspector" : "Artifact inspector reader",
     });
     expect(within(inspector).getByLabelText("Report: notes.txt")).toBe(
       paneFrame,
@@ -356,10 +402,10 @@ test.each([
   },
 );
 
-test("closing after a direct file switch returns to the new transcript position and opener", async () => {
+test("switching direct file references updates the preview tab and closing Tabs preserves transcript scroll", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());
-  await openChat("Inspector conversation");
+  await openChat("Inspector conversation", 1600);
   const chat = within(
     screen.getByRole("region", { name: "Inspector conversation" }),
   );
@@ -368,29 +414,36 @@ test("closing after a direct file switch returns to the new transcript position 
   const transcript = first.closest<HTMLElement>(".chat-scroll")!;
   transcript.scrollTop = 30;
   await user.click(first);
+  const panel = await screen.findByRole("complementary", { name: "Tabs" });
+  expect(
+    within(panel).getByRole("tab", { name: "notes.txt", selected: true }),
+  ).toBeTruthy();
   transcript.scrollTop = 530;
   await user.click(second);
-  transcript.scrollTop = 850;
+  expect(
+    within(panel).getByRole("tab", { name: "appendix.txt", selected: true }),
+  ).toBeTruthy();
   await user.click(
-    screen.getByRole("button", { name: "Close Artifact inspector" }),
+    within(panel).getByRole("button", { name: "Close appendix.txt" }),
   );
-  expect(document.activeElement).toBe(second);
+  expect(within(panel).getByText("No tabs yet")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: /^Tabs/ }));
+  expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
   expect(transcript.scrollTop).toBe(530);
 });
 
-test("closing the file drawer with its button returns focus to the transcript file", async () => {
+test("toggling Tabs on narrow widths closes the file panel cleanly", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());
   await openChat("Inspector conversation", 480);
   const opener = screen.getByRole("button", { name: "notes.txt" });
   await user.click(opener);
-  const drawer = await screen.findByRole("dialog", {
-    name: "Artifact inspector",
-  });
-  await user.click(
-    within(drawer).getByRole("button", { name: "Close Artifact inspector" }),
-  );
-  await waitFor(() => expect(document.activeElement).toBe(opener));
+  const panel = await screen.findByRole("complementary", { name: "Tabs" });
+  expect(
+    within(panel).getByRole("tab", { name: "notes.txt", selected: true }),
+  ).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: /^Tabs/ }));
+  expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
 });
 
 test("file stepping stays within the message and follows its order", async () => {
@@ -401,18 +454,21 @@ test("file stepping stays within the message and follows its order", async () =>
     kind: "text",
     text: "File contents",
   });
-  const store = createChatFileTabs().forChat(chat.chat.id);
-  const report: ChatFileTarget = {
+  const store = createOwnerTabsRegistry().forOwner({
+    kind: "chat",
+    id: chat.chat.id,
+  });
+  const report: TabTarget = {
     kind: "sent",
     title: "report.txt",
     file: { id: "report", name: "report.txt", media_type: "text/plain" },
   };
-  const notes: ChatFileTarget = {
+  const notes: TabTarget = {
     kind: "sent",
     title: "notes.txt",
     file: { id: "notes", name: "notes.txt", media_type: "text/plain" },
   };
-  store.open(report, [report, notes]);
+  store.open(report, { messageFiles: [report, notes] });
   const snapshot = await client.openChat(chat.chat.id);
   render(
     <ChatClientContext value={client}>
@@ -478,38 +534,31 @@ test("a merged reply steps through its own images in reading order", async () =>
       return "data:image/png;base64,aW1hZ2U=";
     throw new Error("The image is outside the Chat folder");
   });
-  await openChat("Inspector conversation");
+  await openChat("Inspector conversation", 1600);
   fireEvent.click(await screen.findByRole("button", { name: "Open First" }));
 
-  const navigation = await screen.findByRole("group", {
-    name: "Files in this message",
+  // The Tabs panel has no previous/next strip; the merged reply's links must
+  // still resolve to their own images and open as tabs.
+  const panel = await screen.findByRole("complementary", { name: "Tabs" });
+  await within(panel).findByRole("tab", { name: "first.png", selected: true });
+  fireEvent.click(await screen.findByRole("button", { name: "Open Second" }));
+  await within(panel).findByRole("tab", {
+    name: "second.png",
+    selected: true,
   });
-  const previous = within(navigation).getByRole<HTMLButtonElement>("button", {
-    name: "Previous file",
-  });
-  const next = within(navigation).getByRole<HTMLButtonElement>("button", {
-    name: "Next file",
-  });
-  expect(previous.disabled).toBe(true);
-  expect(within(navigation).getByText("1 of 2")).toBeTruthy();
-  fireEvent.click(next);
-  expect(within(navigation).getByText("2 of 2")).toBeTruthy();
-  expect(next.disabled).toBe(true);
-  fireEvent.click(previous);
-  expect(within(navigation).getByText("1 of 2")).toBeTruthy();
 });
 
-test("unified 440px Artifact inspector keeps center stream live, switches mode tabs and multi-file pills, and returns cleanly to Chat details", async () => {
+test("Tabs panel keeps center stream and inline Chat details live at >=480px remaining, switches tabs, and preserves rail state", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());
-  await openChat("Inspector conversation");
+  await openChat("Inspector conversation", 1600);
 
   const rail = await screen.findByRole("complementary", {
     name: "Chat details",
   });
   expect(within(rail).queryByRole("tab", { name: "Changes" })).toBeNull();
 
-  // Switch Activity filter before inspecting to verify rail state survives roundtrip.
+  // Switch Activity filter before opening Tabs to verify rail state survives cleanly.
   await user.click(within(rail).getByRole("radio", { name: "Live" }));
   expect(
     within(rail)
@@ -523,13 +572,13 @@ test("unified 440px Artifact inspector keeps center stream live, switches mode t
   });
   expect(file.textContent).toBe("storage.rs+12 −4");
   await user.click(file);
-  const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+  const panel = await screen.findByRole("complementary", {
+    name: "Tabs",
   });
-  expect(inspector.getAttribute("data-mode")).toBe("inspector");
+  // At 1340px layout (>= 1260px), Chat details stays visible inline alongside Tabs.
   expect(
-    screen.queryByRole("complementary", { name: "Chat details" }),
-  ).toBeNull();
+    screen.getByRole("complementary", { name: "Chat details" }),
+  ).toBeTruthy();
 
   // Center chat stream and composer remain visible side-by-side.
   expect(
@@ -537,128 +586,91 @@ test("unified 440px Artifact inspector keeps center stream live, switches mode t
   ).toBeTruthy();
   expect(screen.getByRole("textbox")).toBeTruthy();
 
-  // Mode underline tabs + multi-file switcher pills + .inspect-stage/.inspect-footer hooks.
-  const tablist = within(inspector).getByRole("tablist", {
-    name: "Artifact inspector",
+  const storageTab = within(panel).getByRole("tab", {
+    name: "storage.rs",
+    selected: true,
   });
-  expect(tablist.className).toContain("inspect-tabs");
-  expect(
-    within(tablist).getByRole("tab", { name: "Changes", selected: true }),
-  ).toBeTruthy();
-  expect(inspector.querySelector(".inspect-stage")).toBeTruthy();
-  expect(inspector.querySelector(".inspect-footer")).toBeNull();
-
-  const switcher = within(inspector).getByRole("group", {
-    name: "Changed files",
-  });
+  await user.dblClick(storageTab);
   await user.click(
-    within(switcher).getByRole("button", { name: /workspace\.rs/ }),
+    within(rail).getByRole("button", { name: /Open src\/workspace\.rs/i }),
   );
   expect(
-    within(inspector).getByRole("region", { name: "src/workspace.rs" }),
+    within(panel).getByRole("region", {
+      name: "Unified diff for src/workspace.rs",
+    }),
   ).toBeTruthy();
-
-  // Back to Chat details preserves SubAgentTree Live filter state.
-  await user.click(
-    within(inspector).getByRole("button", { name: "Back to Chat details" }),
-  );
-  const restoredRail = await screen.findByRole("complementary", {
-    name: "Chat details",
-  });
   expect(
-    within(restoredRail)
+    within(rail)
       .getByRole("radio", { name: "Live" })
       .getAttribute("aria-checked"),
   ).toBe("true");
 });
 
-test("Task log, Preview, and embedded Ticket share the 440px inspector without nested chat-beside seam", async () => {
+test("Task log, Preview, and embedded Ticket share the Tabs panel without nested chat-beside seam", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());
-  await openChat("Inspector conversation");
+  await openChat("Inspector conversation", 1600);
 
   const rail = await screen.findByRole("complementary", {
     name: "Chat details",
   });
   await user.click(within(rail).getByRole("button", { name: /Lint the API/ }));
-  const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+  const panel = await screen.findByRole("complementary", {
+    name: "Tabs",
   });
   expect(
-    within(inspector).getByRole("tab", { name: "Task log", selected: true }),
+    within(panel).getByRole("tab", { name: "Lint the API", selected: true }),
   ).toBeTruthy();
-  expect(await within(inspector).findByText(/line 1: ok/)).toBeTruthy();
+  expect(await within(panel).findByText(/line 1: ok/)).toBeTruthy();
 
-  // Also open linked ticket and verify Ticket mode tab renders ChatTicketPane embedded.
-  await user.click(
-    within(inspector).getByRole("button", { name: "Back to Chat details" }),
-  );
-  const restored = await screen.findByRole("complementary", {
-    name: "Chat details",
-  });
-  await user.click(
-    within(restored).getByRole("button", { name: /Open T-KQ29/ }),
-  );
-  const ticketInspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
-  });
+  // Also open linked ticket and verify Ticket tab renders ChatTicketPane embedded.
+  await user.click(within(rail).getByRole("button", { name: /Open T-KQ29/ }));
   expect(
-    within(ticketInspector).getByRole("tab", {
+    within(panel).getByRole("tab", {
       name: "T-KQ29",
       selected: true,
     }),
   ).toBeTruthy();
   expect(
-    ticketInspector.querySelector(".chat-beside-ticket[data-embedded]"),
+    panel.querySelector(".chat-beside-ticket[data-embedded]"),
   ).toBeTruthy();
   await waitFor(() =>
-    expect(
-      within(ticketInspector).getByRole("heading", { name: "T-KQ29" }),
-    ).toBeTruthy(),
+    expect(within(panel).getByRole("heading", { name: "T-KQ29" })).toBeTruthy(),
   );
 });
 
-test.each(["Back to Chat details", "Escape"])(
-  "%s returns focus to the task that opened a docked Task log",
-  async (exit) => {
-    const user = userEvent.setup();
-    setup(inspectorChat());
-    // At this width details are a rail, while the inspector opens in a drawer.
-    await openChat("Inspector conversation", 1040);
-    const rail = await screen.findByRole("complementary", {
-      name: "Chat details",
-    });
-    await user.click(within(rail).getByRole("radio", { name: "Tasks" }));
-    const task = within(rail).getByRole("button", { name: /Build the docs/ });
-    task.focus();
-    await user.keyboard("{Enter}");
-    const inspector = await screen.findByRole("dialog", {
-      name: "Artifact inspector",
-    });
-    const back = within(inspector).getByRole("button", {
-      name: "Back to Chat details",
-    });
-    back.focus();
-    await user.keyboard(exit === "Escape" ? "{Escape}" : "{Enter}");
-
-    const restored = await screen.findByRole("complementary", {
-      name: "Chat details",
-    });
-    const rebuiltTask = within(restored).getByRole("button", {
-      name: /Build the docs/,
-    });
-    expect(rebuiltTask).not.toBe(task);
-    expect(
-      await within(restored).findByRole("radio", { name: "Tasks" }),
-    ).toHaveProperty("ariaChecked", "true");
-    await waitFor(() => expect(document.activeElement).toBe(rebuiltTask));
-  },
-);
+test("docked Task log preserves Details Tasks radio filter when reopening Details", async () => {
+  const user = userEvent.setup();
+  setup(inspectorChat());
+  // At 1040px, opening Tabs pushes remaining width < 480px so Details docks into popover.
+  await openChat("Inspector conversation", 1040);
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(within(rail).getByRole("radio", { name: "Tasks" }));
+  const task = within(rail).getByRole("button", { name: /Build the docs/ });
+  task.focus();
+  await user.keyboard("{Enter}");
+  const panel = await screen.findByRole("complementary", { name: "Tabs" });
+  expect(
+    within(panel).getByRole("tab", { name: "Build the docs", selected: true }),
+  ).toBeTruthy();
+  await user.click(
+    within(panel).getByRole("button", { name: "Close Build the docs" }),
+  );
+  await user.click(screen.getByRole("button", { name: /^Details/ }));
+  const dialog = await screen.findByRole("dialog", { name: "Details" });
+  expect(
+    (await within(dialog).findByRole("radio", { name: "Tasks" })).getAttribute(
+      "aria-checked",
+    ),
+  ).toBe("true");
+});
 
 test("Maximize hides center stream with inert, shares live draft in floating composer pill, and Escape restores", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());
-  await openChat("Inspector conversation");
+  await openChat("Inspector conversation", 1600);
 
   const composer = screen.getByRole("textbox") as HTMLTextAreaElement;
   composer.focus();
@@ -672,13 +684,13 @@ test("Maximize hides center stream with inert, shares live draft in floating com
     within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
   );
   const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+    name: "Tabs",
   });
   const centerPane = screen.getByRole("region", {
     name: "Inspector conversation",
   });
   await user.click(
-    within(inspector).getByRole("button", { name: "Maximize inspector" }),
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
   );
 
   const layout = document.querySelector(".chat-layout")!;
@@ -728,7 +740,7 @@ test.each([false, true])(
     vi.spyOn(client, "codexAccountReady").mockResolvedValue(null);
     vi.spyOn(client, "signInToCodex").mockResolvedValue("signed_in");
     const send = vi.spyOn(client, "send");
-    await openChat("Inspector conversation");
+    await openChat("Inspector conversation", 1600);
     const composer = screen.getByRole("textbox");
     fireEvent.change(composer, { target: { value: "Keep my draft" } });
     const accountStatus = canRestore
@@ -743,11 +755,9 @@ test.each([false, true])(
       within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
     );
     const inspector = within(
-      await screen.findByRole("complementary", { name: "Artifact inspector" }),
+      await screen.findByRole("complementary", { name: "Tabs" }),
     );
-    await user.click(
-      inspector.getByRole("button", { name: "Maximize inspector" }),
-    );
+    await user.click(inspector.getByRole("button", { name: "Expand Tabs" }));
     const floatingBox = inspector.getByRole("textbox");
     expect(inspector.getByRole("button", { name: "Send" })).toHaveProperty(
       "disabled",
@@ -790,7 +800,7 @@ test("a maximized Artifact inspector offers skills from its Chat's named Codex a
         ? [{ name: "work-skill", description: "Work account skill" }]
         : [{ name: "system-skill", description: "System login skill" }],
     );
-  await openChat("Inspector conversation");
+  await openChat("Inspector conversation", 1600);
 
   const rail = await screen.findByRole("complementary", {
     name: "Chat details",
@@ -799,10 +809,10 @@ test("a maximized Artifact inspector offers skills from its Chat's named Codex a
     within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
   );
   const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+    name: "Tabs",
   });
   await user.click(
-    within(inspector).getByRole("button", { name: "Maximize inspector" }),
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
   );
   const box = within(inspector).getByRole<HTMLTextAreaElement>("textbox");
   expect(within(inspector).getByText("Account: Work")).toBeTruthy();
@@ -824,12 +834,12 @@ test("a maximized Artifact inspector offers skills from its Chat's named Codex a
   ).toBeNull();
 });
 
-test("workspace breakpoints keep list open at 1200, auto-collapse with inline rail at 1040, and use the drawer at 784 and 480", async () => {
+test("opening Tabs folds the Chats list to a rail, stays mounted across resizes, and closing Tabs restores the list", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());
-  const { workspace, layout } = await openChat("Inspector conversation", 1200);
+  const { workspace, layout } = await openChat("Inspector conversation", 1600);
 
-  // At 1200px workspace (1440px window), list and inline rail stay open.
+  // At 1600px workspace, Chats list and inline Details stay open while Tabs is closed.
   expect(
     screen.getByRole("button", { name: "Collapse Chat list" }),
   ).toBeTruthy();
@@ -838,55 +848,44 @@ test("workspace breakpoints keep list open at 1200, auto-collapse with inline ra
   await user.keyboard("Keep across resizes");
   expect(composer.value).toBe("Keep across resizes");
 
+  // Opening a reference opens the right Tabs panel and folds Chats list to its 48px rail.
   await user.click(
     within(
       screen.getByRole("region", { name: "Inspector conversation" }),
     ).getByRole("button", { name: "notes.txt" }),
   );
-  await screen.findByRole("complementary", { name: "Artifact inspector" });
-  expect(
-    screen.getByRole("button", { name: "Collapse Chat list" }),
-  ).toBeTruthy();
-
-  // At 1040px workspace (1280px window), list auto-collapses while inline inspector remains docked.
-  resize(workspace, 1040);
-  if (layout) resize(layout, 992);
+  await screen.findByRole("complementary", { name: "Tabs" });
   expect(
     await screen.findByRole("button", { name: "Expand Chat list" }),
   ).toBeTruthy();
+
+  // Across narrower workspace sizes, the Tabs panel remains docked and preserves draft.
+  resize(workspace, 1040);
+  if (layout) resize(layout, 992);
   expect(
-    await screen.findByRole("complementary", { name: "Artifact inspector" }),
+    await screen.findByRole("complementary", { name: "Tabs" }),
   ).toBeTruthy();
 
-  // At 784px workspace (1024px window), inspector switches to the drawer.
   resize(workspace, 784);
   if (layout) resize(layout, 736);
-  const tabletDrawer = await screen.findByRole("dialog", {
-    name: "Artifact inspector",
-  });
   expect(
-    within(tabletDrawer).queryByRole("button", { name: /Maximize inspector/i }),
-  ).toBeNull();
+    await screen.findByRole("complementary", { name: "Tabs" }),
+  ).toBeTruthy();
 
-  // At 480px workspace, narrow drawer stays open and preserves draft.
   resize(workspace, 480);
   if (layout) resize(layout, 480);
-  const narrowDrawer = await screen.findByRole("dialog", {
-    name: "Artifact inspector",
-  });
-  expect(narrowDrawer).toBeTruthy();
+  expect(
+    await screen.findByRole("complementary", { name: "Tabs" }),
+  ).toBeTruthy();
   expect(composer.value).toBe("Keep across resizes");
 
-  // Resize back to 1200px and close inspector: list restores expanded!
-  resize(workspace, 1200);
-  if (layout) resize(layout, 940);
-  const restoredInspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
-  });
-  await user.click(
-    within(restoredInspector).getByRole("button", {
-      name: "Close Artifact inspector",
-    }),
+  // Resize back to 1600px and close Tabs via header toggle: list restores expanded!
+  resize(workspace, 1600);
+  if (layout) resize(layout, 1340);
+  await screen.findByRole("complementary", { name: "Tabs" });
+  await user.click(screen.getByRole("button", { name: "Tabs", pressed: true }));
+  await waitFor(() =>
+    expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull(),
   );
   await waitFor(() =>
     expect(
@@ -928,8 +927,13 @@ test("maximized Escape does not cancel a running turn until inspector is restore
   const user = userEvent.setup();
   await openChat("Live build");
 
-  const showBtn = screen.queryByRole("button", { name: /^Show Chat details/ });
-  if (showBtn) fireEvent.click(showBtn);
+  const showBtn = screen.queryByRole("button", { name: /^Details/ });
+  if (
+    showBtn &&
+    !screen.queryByRole("complementary", { name: "Chat details" })
+  ) {
+    fireEvent.click(showBtn);
+  }
   const rail = await screen.findByRole("complementary", {
     name: "Chat details",
   });
@@ -937,10 +941,10 @@ test("maximized Escape does not cancel a running turn until inspector is restore
     within(rail).getByRole("button", { name: /Open src\/lib\.rs/i }),
   );
   const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+    name: "Tabs",
   });
   await user.click(
-    within(inspector).getByRole("button", { name: "Maximize inspector" }),
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
   );
   const pillBox = within(
     inspector.querySelector(".floating-composer-pill") as HTMLElement,
@@ -971,7 +975,7 @@ test("modified Enter in the empty floating composer steers the first eligible qu
   };
   const { client } = setup(mock);
   const steer = vi.spyOn(client, "sendQueuedNow");
-  await openChat("Inspector conversation");
+  await openChat("Inspector conversation", 1600);
 
   const rail = await screen.findByRole("complementary", {
     name: "Chat details",
@@ -980,10 +984,10 @@ test("modified Enter in the empty floating composer steers the first eligible qu
     within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
   );
   const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+    name: "Tabs",
   });
   await user.click(
-    within(inspector).getByRole("button", { name: "Maximize inspector" }),
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
   );
   const composer = within(inspector).getByRole("textbox");
   fireEvent.keyDown(composer, { key: "Enter", ctrlKey: true });
@@ -996,10 +1000,10 @@ test("modified Enter in the empty floating composer steers the first eligible qu
   );
 });
 
-test("preserves the selected Preview mode and scroll offset across 1200 <-> 784 <-> 480 resizes", async () => {
+test("preserves the selected file tab and scroll offset across 1600 <-> 784 <-> 480 resizes", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());
-  const { workspace, layout } = await openChat("Inspector conversation", 1200);
+  const { workspace, layout } = await openChat("Inspector conversation", 1600);
 
   const rail = await screen.findByRole("complementary", {
     name: "Chat details",
@@ -1008,10 +1012,10 @@ test("preserves the selected Preview mode and scroll offset across 1200 <-> 784 
     within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
   );
   let inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+    name: "Tabs",
   });
 
-  // Switch from Changes to the file reader and scroll.
+  // Switch from diff to notes.txt reader and scroll.
   await user.click(
     within(
       screen.getByRole("region", { name: "Inspector conversation" }),
@@ -1020,7 +1024,7 @@ test("preserves the selected Preview mode and scroll offset across 1200 <-> 784 
   await within(inspector).findByText("Side-by-side attachment preview");
 
   const scrollBox = inspector.querySelector(
-    ".inspect-stage-scroll:not([hidden])",
+    ".tabs-body [data-tab-stage-active] .attachment-preview-stage",
   ) as HTMLElement;
   Object.defineProperty(scrollBox, "scrollTop", {
     configurable: true,
@@ -1029,59 +1033,55 @@ test("preserves the selected Preview mode and scroll offset across 1200 <-> 784 
   });
   fireEvent.scroll(scrollBox);
 
-  // Switch into the compact drawer (784px -> 480px) and verify mode and scroll survive.
+  // Resize across 784px -> 480px and verify tab selection and scroll survive.
   resize(workspace, 784);
   if (layout) resize(layout, 736);
-  let drawer = await screen.findByRole("dialog", {
-    name: "Artifact inspector",
-  });
+  inspector = await screen.findByRole("complementary", { name: "Tabs" });
   expect(
-    within(drawer).getByRole("tab", { name: "Preview", selected: true }),
+    within(inspector).getByRole("tab", { name: "notes.txt", selected: true }),
   ).toBeTruthy();
-  const drawerScroll = drawer.querySelector(
-    ".inspect-stage-scroll:not([hidden])",
+  const narrowScroll = inspector.querySelector(
+    ".tabs-body [data-tab-stage-active] .attachment-preview-stage",
   ) as HTMLElement;
-  expect(drawerScroll.scrollTop).toBe(140);
+  expect(narrowScroll.scrollTop).toBe(140);
 
   resize(workspace, 480);
   if (layout) resize(layout, 480);
-  drawer = await screen.findByRole("dialog", { name: "Artifact inspector" });
+  inspector = await screen.findByRole("complementary", { name: "Tabs" });
   expect(
-    within(drawer).getByRole("tab", { name: "Preview", selected: true }),
+    within(inspector).getByRole("tab", { name: "notes.txt", selected: true }),
   ).toBeTruthy();
 
-  // Resize back to 1200px: the reader and scroll position return to the rail.
-  resize(workspace, 1200);
-  if (layout) resize(layout, 940);
-  inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
-  });
+  // Resize back to 1600px: the reader and scroll position remain intact.
+  resize(workspace, 1600);
+  if (layout) resize(layout, 1340);
+  inspector = await screen.findByRole("complementary", { name: "Tabs" });
   expect(
-    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
+    within(inspector).getByRole("tab", { name: "notes.txt", selected: true }),
   ).toBeTruthy();
   const restoredScroll = inspector.querySelector(
-    ".inspect-stage-scroll:not([hidden])",
+    ".tabs-body [data-tab-stage-active] .attachment-preview-stage",
   ) as HTMLElement;
   expect(restoredScroll.scrollTop).toBe(140);
 });
 
-test("re-clicking an already-active artifact from transcript while viewing Ticket switches mode back to that artifact", async () => {
+test("re-clicking an already-active artifact from transcript while viewing Ticket switches back to that artifact", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());
-  await openChat("Inspector conversation");
+  await openChat("Inspector conversation", 1600);
 
   const rail = await screen.findByRole("complementary", {
     name: "Chat details",
   });
   await user.click(within(rail).getByRole("button", { name: /Open T-KQ29/ }));
   const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+    name: "Tabs",
   });
   expect(
     within(inspector).getByRole("tab", { name: "T-KQ29", selected: true }),
   ).toBeTruthy();
 
-  // Open notes.txt -> switches to Preview, then manually switch back to T-KQ29 Ticket tab.
+  // Open notes.txt -> activates notes.txt tab, then manually switch back to T-KQ29 Ticket tab.
   const conversation = screen.getByRole("region", {
     name: "Inspector conversation",
   });
@@ -1090,29 +1090,28 @@ test("re-clicking an already-active artifact from transcript while viewing Ticke
   });
   await user.click(notesBtn);
   expect(
-    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
+    within(inspector).getByRole("tab", { name: "notes.txt", selected: true }),
   ).toBeTruthy();
 
   const ticketTab = within(inspector).getByRole("tab", { name: "T-KQ29" });
-  fireEvent.mouseDown(ticketTab, { button: 0 });
   fireEvent.click(ticketTab);
   expect(
     within(inspector).getByRole("tab", { name: "T-KQ29", selected: true }),
   ).toBeTruthy();
 
-  // Re-click the already-active notes.txt artifact: selectedMode switches back to Preview!
+  // Re-click the already-open notes.txt artifact: active tab switches back to notes.txt!
   await user.click(notesBtn);
   expect(
-    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
+    within(inspector).getByRole("tab", { name: "notes.txt", selected: true }),
   ).toBeTruthy();
   expect(
     await within(inspector).findByText("Side-by-side attachment preview"),
   ).toBeTruthy();
 
-  // Manual Tabs.List arrow-key switching moves focus and activates on Enter.
-  const previewTab = within(inspector).getByRole("tab", { name: "Preview" });
-  previewTab.focus();
-  await user.keyboard("{ArrowRight}");
+  // ArrowLeft from notes.txt moves focus to T-KQ29, and Enter activates it.
+  const notesTab = within(inspector).getByRole("tab", { name: "notes.txt" });
+  notesTab.focus();
+  await user.keyboard("{ArrowLeft}");
   expect(document.activeElement).toBe(
     within(inspector).getByRole("tab", { name: "T-KQ29" }),
   );
@@ -1155,7 +1154,7 @@ test("floating composer pill sits in non-overlapping dock, reflects answering st
     .spyOn(client, "stop")
     .mockRejectedValueOnce(new Error("Stop refused"));
   const user = userEvent.setup();
-  await openChat("Inspector conversation");
+  await openChat("Inspector conversation", 1600);
 
   const rail = await screen.findByRole("complementary", {
     name: "Chat details",
@@ -1164,17 +1163,17 @@ test("floating composer pill sits in non-overlapping dock, reflects answering st
     within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
   );
   const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+    name: "Tabs",
   });
   await user.click(
-    within(inspector).getByRole("button", { name: "Maximize inspector" }),
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
   );
 
   // Dock sits outside tabpanel stage so pill never overlaps stage content.
   const dock = inspector.querySelector(".inspect-floating-dock") as HTMLElement;
   expect(dock).toBeTruthy();
-  const changesStage = within(inspector).getByRole("tabpanel", {
-    name: "Changes",
+  const changesStage = within(inspector).getByRole("region", {
+    name: /Unified diff for src\/storage\.rs/i,
   });
   expect(within(changesStage).queryByRole("textbox")).toBeNull();
   const pill = within(dock)
@@ -1209,10 +1208,7 @@ test("floating composer pill sits in non-overlapping dock, reflects answering st
 
   // Un-maximize, navigate into a sub-agent, then re-maximize: Main Chat floating composer must stay hidden.
   await user.click(
-    within(inspector).getByRole("button", { name: "Restore inspector" }),
-  );
-  await user.click(
-    within(inspector).getByRole("button", { name: "Back to Chat details" }),
+    within(inspector).getByRole("button", { name: "Restore layout" }),
   );
   const railAgain = await screen.findByRole("complementary", {
     name: "Chat details",
@@ -1232,18 +1228,18 @@ test("floating composer pill sits in non-overlapping dock, reflects answering st
     }),
   );
   const subInspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+    name: "Tabs",
   });
   await user.click(
-    within(subInspector).getByRole("button", { name: "Maximize inspector" }),
+    within(subInspector).getByRole("button", { name: "Expand Tabs" }),
   );
   expect(subInspector.querySelector(".floating-composer-pill")).toBeNull();
 });
 
-test("desktop Escape steps cleanly through maximize -> Chat details and exempts editable inputs inside embedded inspector", async () => {
+test("desktop Escape steps cleanly through maximize and exempts editable inputs inside Tabs panel", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());
-  await openChat("Inspector conversation");
+  await openChat("Inspector conversation", 1600);
 
   const rail = await screen.findByRole("complementary", {
     name: "Chat details",
@@ -1253,16 +1249,16 @@ test("desktop Escape steps cleanly through maximize -> Chat details and exempts 
   });
   await user.click(fileRow);
   const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+    name: "Tabs",
   });
 
-  // Switch to embedded Ticket pane and type in editable filter input inside embedded ticket if present, or input element: Escape inside an editable input must NOT un-maximize or close.
+  // Escape inside an editable input inside Tabs must NOT un-maximize or close.
   await user.click(
-    within(inspector).getByRole("button", { name: "Maximize inspector" }),
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
   );
   const editable = document.createElement("input");
   within(inspector)
-    .getByRole("tabpanel", { name: "Changes" })
+    .getByRole("region", { name: /Unified diff for src\/storage\.rs/i })
     .appendChild(editable);
   editable.focus();
   fireEvent.keyDown(editable, { key: "Escape" });
@@ -1273,27 +1269,21 @@ test("desktop Escape steps cleanly through maximize -> Chat details and exempts 
   ).toBe(true);
   editable.remove();
 
-  // Now press Escape from the stage: 1st Escape restores maximize, 2nd steps back to Chat details focusing fileRow.
-  const stage = inspector.querySelector(
-    ".inspect-stage-scroll:not([hidden])",
-  ) as HTMLElement;
-  stage.focus();
-  fireEvent.keyDown(stage, { key: "Escape" });
+  // Press Escape from inside Tabs: restores expand while keeping Tabs open and inline Chat details mounted.
+  const storageTab = within(inspector).getByRole("tab", {
+    name: "storage.rs",
+  });
+  storageTab.focus();
+  fireEvent.keyDown(storageTab, { key: "Escape" });
   expect(
     document
       .querySelector(".chat-layout")
       ?.hasAttribute("data-inspector-maximized"),
   ).toBe(false);
+  expect(screen.getByRole("complementary", { name: "Tabs" })).toBeTruthy();
   expect(
-    screen.getByRole("complementary", { name: "Artifact inspector" }),
+    screen.getByRole("complementary", { name: "Chat details" }),
   ).toBeTruthy();
-
-  fireEvent.keyDown(stage, { key: "Escape" });
-  const restoredRail = await screen.findByRole("complementary", {
-    name: "Chat details",
-  });
-  expect(restoredRail).toBeTruthy();
-  await waitFor(() => expect(document.activeElement).toBe(fileRow));
 });
 
 test("chats.css enforces coarse-pointer 44px hit targets, flat L2+ padding, and non-overlapping floating dock", () => {
@@ -1311,36 +1301,39 @@ test("chats.css enforces coarse-pointer 44px hit targets, flat L2+ padding, and 
     /\[data-chat-rail\] \.rail-tab-quiet \{\s*min-width: 44px;\s*justify-content: center;/,
   );
   expect(css).toMatch(
-    /\[data-chat-rail\] \.rail-sublist \.rail-row \{[^}]*padding-inline: 3px 8px;/,
+    /\[data-chat-rail\] \.rail-sublist \.rail-row \{[^}]*padding-inline-start: 32px;/,
   );
   expect(css).toMatch(
     /\.inspect-floating-dock \{\s*display: flex;\s*flex: none;\s*justify-content: center;/,
   );
 });
 
-test("Back to Chat details restores focus to the file that opened Preview", async () => {
+test("closing the last tab reveals the empty Tabs state while keeping inline Chat details", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());
-  await openChat("Inspector conversation");
+  await openChat("Inspector conversation", 1600);
   const rail = await screen.findByRole("complementary", {
     name: "Chat details",
   });
-  const file = within(rail).getByRole("button", { name: /notes\.txt/i });
-  await user.click(file);
+  await user.click(within(rail).getByRole("button", { name: /notes\.txt/i }));
+  const panel = await screen.findByRole("complementary", { name: "Tabs" });
   await user.click(
-    await screen.findByRole("button", { name: "Back to Chat details" }),
+    within(panel).getByRole("button", { name: "Close notes.txt" }),
   );
-  await waitFor(() => expect(document.activeElement).toBe(file));
+  expect(await within(panel).findByText("No tabs yet")).toBeTruthy();
+  expect(
+    screen.getByRole("complementary", { name: "Chat details" }),
+  ).toBeTruthy();
 });
 
-test.each(["Preview", "Task log"])(
-  "switching to Preview or Task log (%s) in the drawer keeps an unsaved Changes comment",
-  async (mode) => {
+test.each(["notes.txt", "T-KQ29"])(
+  "switching to another tab (%s) at narrow width keeps an unsaved Changes comment",
+  async (target) => {
     const user = userEvent.setup();
     setup(inspectorChat());
     const { workspace, layout } = await openChat(
       "Inspector conversation",
-      1200,
+      1600,
     );
     const rail = await screen.findByRole("complementary", {
       name: "Chat details",
@@ -1348,37 +1341,59 @@ test.each(["Preview", "Task log"])(
     await user.click(
       within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
     );
+    const panel = await screen.findByRole("complementary", { name: "Tabs" });
+    await user.dblClick(within(panel).getByRole("tab", { name: "storage.rs" }));
+
     resize(workspace, 784);
     if (layout) resize(layout, 736);
-    const drawer = await screen.findByRole("dialog", {
-      name: "Artifact inspector",
-    });
     await user.click(
-      await within(drawer).findByRole("button", {
+      await within(panel).findByRole("button", {
         name: "Add review comment on line 2",
       }),
     );
     const name = "Review comment for line 2";
     await user.type(
-      within(drawer).getByRole("textbox", { name }),
+      within(panel).getByRole("textbox", { name }),
       "Check this line",
     );
-    await user.click(within(drawer).getByRole("tab", { name: mode }));
-    await screen.findByRole("tab", { name: mode, selected: true });
-    await user.click(screen.getByRole("tab", { name: "Changes" }));
-    const input = await screen.findByRole<HTMLTextAreaElement>("textbox", {
-      name,
-    });
+
+    if (target === "notes.txt") {
+      await user.click(
+        within(
+          screen.getByRole("region", { name: "Inspector conversation" }),
+        ).getByRole("button", { name: "notes.txt" }),
+      );
+      await within(panel).findByRole("tab", {
+        name: "notes.txt",
+        selected: true,
+      });
+    } else {
+      await user.click(screen.getByRole("button", { name: /Details/i }));
+      const popover = await screen.findByRole("dialog", { name: "Details" });
+      await user.click(
+        within(popover).getByRole("button", { name: /Open T-KQ29/ }),
+      );
+      await within(panel).findByRole("tab", {
+        name: "T-KQ29",
+        selected: true,
+      });
+    }
+
+    await user.click(within(panel).getByRole("tab", { name: "storage.rs" }));
+    const input = await within(panel).findByRole<HTMLTextAreaElement>(
+      "textbox",
+      { name },
+    );
     expect(input.value).toBe("Check this line");
   },
 );
 
-test("batched diff review comments persist across file/mode switches and Send review appends to main composer without auto-sending", async () => {
+test("batched diff review comments persist across file/tab switches and Send review appends to main composer without auto-sending", async () => {
   const user = userEvent.setup();
   const { client } = setup(inspectorChat());
   const sendSpy = vi.spyOn(client, "send");
   const queueSpy = vi.spyOn(client, "queue");
-  await openChat("Inspector conversation");
+  await openChat("Inspector conversation", 1600);
 
   const composer = screen.getByRole("textbox") as HTMLTextAreaElement;
   composer.focus();
@@ -1392,8 +1407,11 @@ test("batched diff review comments persist across file/mode switches and Send re
     within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
   );
   const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+    name: "Tabs",
   });
+  await user.dblClick(
+    within(inspector).getByRole("tab", { name: "storage.rs" }),
+  );
   expect(inspector.querySelector(".inspect-footer")).toBeNull();
 
   // Add comment on line 2 of src/storage.rs.
@@ -1422,12 +1440,12 @@ test("batched diff review comments persist across file/mode switches and Send re
   expect(batchBar).toBeTruthy();
   expect(within(batchBar).getByText("1 review comment")).toBeTruthy();
 
-  // Switch to src/workspace.rs via file switcher and add a second comment.
-  const switcher = within(inspector).getByRole("group", {
-    name: "Changed files",
-  });
+  // Open src/workspace.rs from Details as a second kept tab and add a comment.
   await user.click(
-    within(switcher).getByRole("button", { name: /workspace\.rs/ }),
+    within(rail).getByRole("button", { name: /Open src\/workspace\.rs/i }),
+  );
+  await user.dblClick(
+    within(inspector).getByRole("tab", { name: "workspace.rs" }),
   );
   const workspaceGutter = await within(inspector).findByRole("button", {
     name: "Add review comment on line 1",
@@ -1443,13 +1461,14 @@ test("batched diff review comments persist across file/mode switches and Send re
   );
   expect(within(batchBar).getByText("2 review comments")).toBeTruthy();
 
-  // Switch mode to Preview and back to Changes: both comments & footer survive.
-  await user.click(within(inspector).getByRole("tab", { name: "Preview" }));
-  expect(within(batchBar).getByText("2 review comments")).toBeTruthy();
-  await user.click(within(inspector).getByRole("tab", { name: "Changes" }));
+  // Switch to notes.txt preview and back to storage.rs: both comments & footer survive.
   await user.click(
-    within(switcher).getByRole("button", { name: /storage\.rs/ }),
+    within(
+      screen.getByRole("region", { name: "Inspector conversation" }),
+    ).getByRole("button", { name: "notes.txt" }),
   );
+  expect(within(batchBar).getByText("2 review comments")).toBeTruthy();
+  await user.click(within(inspector).getByRole("tab", { name: "storage.rs" }));
   expect(
     await within(inspector).findByText("Check WAL pragma error handling."),
   ).toBeTruthy();
@@ -1481,7 +1500,7 @@ test("Clear empties batched comments, maximized Send review focuses floating pil
   const user = userEvent.setup();
   const { client } = setup(inspectorChat());
   const sendSpy = vi.spyOn(client, "send");
-  const { workspace, layout } = await openChat("Inspector conversation", 1200);
+  const { workspace, layout } = await openChat("Inspector conversation", 1600);
 
   const rail = await screen.findByRole("complementary", {
     name: "Chat details",
@@ -1490,10 +1509,10 @@ test("Clear empties batched comments, maximized Send review focuses floating pil
     within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
   );
   const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+    name: "Tabs",
   });
 
-  // Open a draft in side-by-side mode and press Escape on Cancel button: stays in Changes inspector.
+  // Open a draft in side-by-side mode and press Escape on Cancel button: stays in Tabs panel.
   const gutter1 = await within(inspector).findByRole("button", {
     name: "Add review comment on line 1",
   });
@@ -1503,9 +1522,7 @@ test("Clear empties batched comments, maximized Send review focuses floating pil
   fireEvent.keyDown(cancelBtn, { key: "Escape" });
   expect(inspector.querySelector(".diff-comment-draft")).toBeNull();
   expect(document.activeElement).toBe(gutter1);
-  expect(
-    screen.getByRole("complementary", { name: "Artifact inspector" }),
-  ).toBeTruthy();
+  expect(screen.getByRole("complementary", { name: "Tabs" })).toBeTruthy();
 
   // Add a comment, then test Clear.
   await user.click(gutter1);
@@ -1521,9 +1538,9 @@ test("Clear empties batched comments, maximized Send review focuses floating pil
   expect(inspector.querySelector(".inspect-footer")).toBeNull();
   expect(inspector.querySelector(".diff-review-thread")).toBeNull();
 
-  // Maximize inspector, open a draft, press Escape -> keeps maximized; then add comment and Send review -> focuses floating pill.
+  // Expand Tabs, open a draft, press Escape -> keeps expanded; then add comment and Send review -> focuses floating pill.
   await user.click(
-    within(inspector).getByRole("button", { name: "Maximize inspector" }),
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
   );
   const layoutEl = document.querySelector(".chat-layout")!;
   expect(layoutEl.hasAttribute("data-inspector-maximized")).toBe(true);
@@ -1561,27 +1578,25 @@ test("Clear empties batched comments, maximized Send review focuses floating pil
   expect(document.activeElement).toBe(pillBox);
   expect(pillBox.value).toContain("Maximized review note");
 
-  // Restore maximize and switch to compact drawer (784px): Escape on open draft keeps drawer open!
+  // Restore expand and resize to narrow width (784px): Escape on open draft keeps Tabs open!
   await user.click(
-    within(inspector).getByRole("button", { name: "Restore inspector" }),
+    within(inspector).getByRole("button", { name: "Restore layout" }),
   );
   resize(workspace, 784);
   if (layout) resize(layout, 736);
-  const drawer = await screen.findByRole("dialog", {
-    name: "Artifact inspector",
+  const narrowPanel = await screen.findByRole("complementary", {
+    name: "Tabs",
   });
-  const drawerGutter = await within(drawer).findByRole("button", {
+  const drawerGutter = await within(narrowPanel).findByRole("button", {
     name: "Add review comment on line 1",
   });
   await user.click(drawerGutter);
-  const drawerInput = within(drawer).getByRole("textbox", {
+  const drawerInput = within(narrowPanel).getByRole("textbox", {
     name: "Review comment for line 1",
   });
   fireEvent.keyDown(drawerInput, { key: "Escape" });
-  expect(
-    screen.getByRole("dialog", { name: "Artifact inspector" }),
-  ).toBeTruthy();
-  expect(drawer.querySelector(".diff-comment-draft")).toBeNull();
+  expect(screen.getByRole("complementary", { name: "Tabs" })).toBeTruthy();
+  expect(narrowPanel.querySelector(".diff-comment-draft")).toBeNull();
   expect(document.activeElement).toBe(drawerGutter);
 });
 
@@ -1649,7 +1664,7 @@ test("T-AX238: Changes inspector shows persistent .git-inspect-bar, preserves Co
   });
   const commitSpy = vi.spyOn(client, "gitCommit");
 
-  await openChat("Inspector conversation");
+  await openChat("Inspector conversation", 1600);
   const rail = await screen.findByRole("complementary", {
     name: "Chat details",
   });
@@ -1657,7 +1672,7 @@ test("T-AX238: Changes inspector shows persistent .git-inspect-bar, preserves Co
     within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
   );
   const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+    name: "Tabs",
   });
 
   const gitBar = inspector.querySelector(".git-inspect-bar") as HTMLElement;
@@ -1671,18 +1686,6 @@ test("T-AX238: Changes inspector shows persistent .git-inspect-bar, preserves Co
     await within(inspector).findByLabelText<HTMLTextAreaElement>(
       "Commit message",
     );
-  const fileSwitcher = within(inspector).getByRole("group", {
-    name: "Changed files",
-  });
-  expect(
-    fileSwitcher.compareDocumentPosition(input) &
-      Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
-  expect(
-    within(fileSwitcher)
-      .getByRole("button", { name: "storage.rs" })
-      .getAttribute("aria-current"),
-  ).toBe("true");
   input.focus();
   expect(document.activeElement).toBe(input);
   expect(input.disabled).toBe(false);
@@ -1695,9 +1698,7 @@ test("T-AX238: Changes inspector shows persistent .git-inspect-bar, preserves Co
   await waitFor(() => {
     expect(within(inspector).queryByLabelText("Commit message")).toBeNull();
   });
-  expect(
-    screen.getByRole("complementary", { name: "Artifact inspector" }),
-  ).toBeTruthy();
+  expect(screen.getByRole("complementary", { name: "Tabs" })).toBeTruthy();
 
   await user.click(within(gitBar).getByRole("button", { name: "Commit…" }));
   expect(
@@ -1721,7 +1722,7 @@ test("maximized FloatingComposerPill renders quotes, focuses floating input inst
   const user = userEvent.setup();
   const { client } = setup(inspectorChat());
   const sendSpy = vi.spyOn(client, "send");
-  await openChat("Inspector conversation");
+  await openChat("Inspector conversation", 1600);
 
   const mainPane = document.querySelector(
     ".ticket-detail.chat-pane",
@@ -1735,11 +1736,11 @@ test("maximized FloatingComposerPill renders quotes, focuses floating input inst
     within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
   );
   const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+    name: "Tabs",
   });
 
   await user.click(
-    within(inspector).getByRole("button", { name: "Maximize inspector" }),
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
   );
   expect(mainPane.hasAttribute("inert")).toBe(true);
 
@@ -1807,7 +1808,7 @@ test("Escape anywhere inside inspector dismisses diff draft first, then commit d
     pr_url: null,
   });
 
-  const { workspace, layout } = await openChat("Inspector conversation", 1200);
+  const { workspace, layout } = await openChat("Inspector conversation", 1600);
   const rail = await screen.findByRole("complementary", {
     name: "Chat details",
   });
@@ -1815,12 +1816,12 @@ test("Escape anywhere inside inspector dismisses diff draft first, then commit d
     within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
   );
   const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+    name: "Tabs",
   });
 
-  // Maximized mode: open commit drawer first, type draft, then open diff draft, then press Escape on FloatingComposerPill.
+  // Expand mode: open commit drawer first, type draft, then open diff draft, then press Escape on FloatingComposerPill.
   await user.click(
-    within(inspector).getByRole("button", { name: "Maximize inspector" }),
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
   );
   const commitToggle = await within(inspector).findByRole("button", {
     name: "Commit…",
@@ -1883,57 +1884,46 @@ test("Escape anywhere inside inspector dismisses diff draft first, then commit d
 
   resize(workspace, 784);
   if (layout) resize(layout, 736);
-  const drawer = await screen.findByRole("dialog", {
-    name: "Artifact inspector",
+  const narrowPanel = await screen.findByRole("complementary", {
+    name: "Tabs",
   });
   // Resizing keeps the Changes reader and its open commit drawer mounted.
-  const drawerCommitToggle = within(drawer).getByRole("button", {
+  const drawerCommitToggle = within(narrowPanel).getByRole("button", {
     name: "Commit…",
   });
   expect(
-    within(drawer).getByLabelText<HTMLTextAreaElement>("Commit message").value,
+    within(narrowPanel).getByLabelText<HTMLTextAreaElement>("Commit message")
+      .value,
   ).toBe("wip: preserve commit text");
-  const drawerGutter1 = await within(drawer).findByRole("button", {
+  const drawerGutter1 = await within(narrowPanel).findByRole("button", {
     name: "Add review comment on line 1",
   });
   await user.click(drawerGutter1);
-  expect(drawer.querySelector(".diff-comment-draft")).toBeTruthy();
-  expect(drawer.querySelector(".git-commit-drawer")).toBeTruthy();
+  expect(narrowPanel.querySelector(".diff-comment-draft")).toBeTruthy();
+  expect(narrowPanel.querySelector(".git-commit-drawer")).toBeTruthy();
 
-  const closeDrawerBtn = within(drawer).getByRole("button", {
-    name: "Close Artifact inspector",
+  const closeTabBtn = within(narrowPanel).getByRole("button", {
+    name: "Close storage.rs",
   });
-  closeDrawerBtn.focus();
+  closeTabBtn.focus();
 
-  // 1st Escape from header button in Sheet dismisses diff draft first and restores focus to gutter +.
-  fireEvent.keyDown(closeDrawerBtn, { key: "Escape" });
-  expect(drawer.querySelector(".diff-comment-draft")).toBeNull();
+  // 1st Escape from tab close button in Tabs dismisses diff draft first and restores focus to gutter +.
+  fireEvent.keyDown(closeTabBtn, { key: "Escape" });
+  expect(narrowPanel.querySelector(".diff-comment-draft")).toBeNull();
   expect(document.activeElement).toBe(drawerGutter1);
-  expect(drawer.querySelector(".git-commit-drawer")).toBeTruthy();
-  expect(
-    screen.getByRole("dialog", { name: "Artifact inspector" }),
-  ).toBeTruthy();
+  expect(narrowPanel.querySelector(".git-commit-drawer")).toBeTruthy();
+  expect(screen.getByRole("complementary", { name: "Tabs" })).toBeTruthy();
 
-  // 2nd Escape from header button in Sheet closes commit drawer next and restores focus to Commit….
-  closeDrawerBtn.focus();
-  fireEvent.keyDown(closeDrawerBtn, { key: "Escape" });
-  expect(drawer.querySelector(".git-commit-drawer")).toBeNull();
+  // 2nd Escape from header button in Tabs closes commit drawer next and restores focus to Commit….
+  closeTabBtn.focus();
+  fireEvent.keyDown(closeTabBtn, { key: "Escape" });
+  expect(narrowPanel.querySelector(".git-commit-drawer")).toBeNull();
   expect(document.activeElement).toBe(drawerCommitToggle);
-  expect(
-    screen.getByRole("dialog", { name: "Artifact inspector" }),
-  ).toBeTruthy();
+  expect(screen.getByRole("complementary", { name: "Tabs" })).toBeTruthy();
 
-  // Restore desktop width, back to details, open sub-agent view, and verify diff review is disabled (!view).
-  resize(workspace, 1200);
-  if (layout) resize(layout, 940);
-  const desktopInspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
-  });
-  await user.click(
-    within(desktopInspector).getByRole("button", {
-      name: "Back to Chat details",
-    }),
-  );
+  // Restore desktop width, open sub-agent view from Details, and verify diff review is disabled (!view).
+  resize(workspace, 1600);
+  if (layout) resize(layout, 1340);
   const detailsRail = await screen.findByRole("complementary", {
     name: "Chat details",
   });
@@ -1950,7 +1940,7 @@ test("Escape anywhere inside inspector dismisses diff draft first, then commit d
     within(subRail).getByRole("button", { name: /Open src\/storage\.rs/i }),
   );
   const subInspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+    name: "Tabs",
   });
   await within(subInspector).findByRole("region", {
     name: "Unified diff for src/storage.rs",
@@ -1991,7 +1981,7 @@ test("committing via ChatGitInspectorBar refreshes open DiffStage and file-line 
   const gitStatusSpy = vi.spyOn(client, "gitStatus");
   const fileDiffSpy = vi.spyOn(client, "fileDiff");
 
-  await openChat("Inspector conversation");
+  await openChat("Inspector conversation", 1600);
   const rail = await screen.findByRole("complementary", {
     name: "Chat details",
   });
@@ -1999,7 +1989,7 @@ test("committing via ChatGitInspectorBar refreshes open DiffStage and file-line 
     within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
   );
   const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+    name: "Tabs",
   });
 
   await within(inspector).findByRole("region", {
@@ -2071,8 +2061,8 @@ test("closing the compact linked-ticket inspector returns focus to Chat context"
   chip.focus();
   await user.keyboard("{Enter}");
 
-  const inspector = await screen.findByRole("dialog", {
-    name: "Artifact inspector",
+  const inspector = await screen.findByRole("complementary", {
+    name: "Tabs",
   });
   await within(inspector).findByRole("heading", { name: "T-KQ29" });
   await user.keyboard("{Escape}");
@@ -2084,24 +2074,26 @@ test("closing the compact linked-ticket inspector returns focus to Chat context"
   expect(document.activeElement).toBe(context);
 });
 
-test("useBackLayer steps back while linked ticket is open in inspector and Escape closes Find before inspector", async () => {
+test("useBackLayer steps back while linked ticket is open in Tabs and Escape closes Find before dismissing ticket", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());
-  await openChat("Inspector conversation");
+  await openChat("Inspector conversation", 1600);
 
-  // Open linked ticket T-KQ29 inside inspector and verify Find closes before inspector on Escape.
+  // Open linked ticket T-KQ29 inside Tabs and verify Find closes before dismissing the ticket on Escape.
   const rail = await screen.findByRole("complementary", {
     name: "Chat details",
   });
   await user.click(within(rail).getByRole("button", { name: /Open T-KQ29/ }));
   const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+    name: "Tabs",
   });
-  await within(inspector).findByRole("heading", { name: "T-KQ29" });
+  const ticketHeading = await within(inspector).findByRole("heading", {
+    name: "T-KQ29",
+  });
 
-  // Maximize inspector while besideTicket is active -> closeBackLayer() restores maximize instead of bypassing inspector.
+  // Expand Tabs while besideTicket is active -> closeBackLayer() restores expand instead of bypassing Tabs.
   await user.click(
-    within(inspector).getByRole("button", { name: "Maximize inspector" }),
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
   );
   const layout = document.querySelector(".chat-layout")!;
   expect(layout.hasAttribute("data-inspector-maximized")).toBe(true);
@@ -2109,34 +2101,34 @@ test("useBackLayer steps back while linked ticket is open in inspector and Escap
     expect(closeBackLayer()).toBe(true);
   });
   expect(layout.hasAttribute("data-inspector-maximized")).toBe(false);
-  expect(
-    screen.getByRole("complementary", { name: "Artifact inspector" }),
-  ).toBeTruthy();
+  expect(screen.getByRole("complementary", { name: "Tabs" })).toBeTruthy();
 
-  // Open Find in Chat -> Escape from Find/center/unfocused body closes Find BEFORE stepping back to Chat details.
-  await user.click(screen.getByRole("button", { name: /^Find in Chat/i }));
+  // Open Find in Chat via Chat actions -> Escape closes Find BEFORE closing the beside ticket.
+  await user.click(screen.getByRole("button", { name: "Chat actions" }));
+  await user.click(
+    await screen.findByRole("menuitem", { name: /Find in Chat/i }),
+  );
   expect(screen.getByRole("searchbox", { name: "Find in Chat" })).toBeTruthy();
   fireEvent.keyDown(document.body, { key: "Escape" });
   expect(screen.queryByRole("searchbox", { name: "Find in Chat" })).toBeNull();
-  expect(
-    screen.getByRole("complementary", { name: "Artifact inspector" }),
-  ).toBeTruthy();
+  expect(screen.getByRole("complementary", { name: "Tabs" })).toBeTruthy();
 
-  // Next Escape inside inspector steps back to Chat details.
-  const closeInspectorBtn = within(inspector).getByRole("button", {
-    name: "Close Artifact inspector",
-  });
-  closeInspectorBtn.focus();
-  fireEvent.keyDown(closeInspectorBtn, { key: "Escape" });
+  // Next Escape inside Tabs dismisses the beside ticket while inline Chat details stays mounted.
+  ticketHeading.focus();
+  fireEvent.keyDown(ticketHeading, { key: "Escape" });
+  await waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "T-KQ29" })).toBeNull(),
+  );
+  expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
   expect(
     await screen.findByRole("complementary", { name: "Chat details" }),
   ).toBeTruthy();
 });
 
-test("compact drawer Send review closes drawer and moves focus to un-inert main composer", async () => {
+test("narrow Tabs panel Send review keeps Tabs mounted and moves focus to un-inert main composer", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());
-  const { workspace, layout } = await openChat("Inspector conversation", 1200);
+  const { workspace, layout } = await openChat("Inspector conversation", 1600);
 
   const rail = await screen.findByRole("complementary", {
     name: "Chat details",
@@ -2144,29 +2136,31 @@ test("compact drawer Send review closes drawer and moves focus to un-inert main 
   await user.click(
     within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
   );
-  await screen.findByRole("complementary", { name: "Artifact inspector" });
+  await screen.findByRole("complementary", { name: "Tabs" });
 
   resize(workspace, 784);
   if (layout) resize(layout, 736);
-  const drawer = await screen.findByRole("dialog", {
-    name: "Artifact inspector",
+  const narrowPanel = await screen.findByRole("complementary", {
+    name: "Tabs",
   });
   await user.click(
-    await within(drawer).findByRole("button", {
+    await within(narrowPanel).findByRole("button", {
       name: "Add review comment on line 1",
     }),
   );
-  const draftInput = within(drawer).getByLabelText("Review comment for line 1");
+  const draftInput = within(narrowPanel).getByLabelText(
+    "Review comment for line 1",
+  );
   draftInput.focus();
   await user.keyboard("Extract helper");
-  await user.click(within(drawer).getByRole("button", { name: "Add comment" }));
-
-  await user.click(within(drawer).getByRole("button", { name: "Send review" }));
-  await waitFor(() =>
-    expect(
-      screen.queryByRole("dialog", { name: "Artifact inspector" }),
-    ).toBeNull(),
+  await user.click(
+    within(narrowPanel).getByRole("button", { name: "Add comment" }),
   );
+
+  await user.click(
+    within(narrowPanel).getByRole("button", { name: "Send review" }),
+  );
+  expect(narrowPanel.querySelector(".inspect-footer")).toBeNull();
   const mainComposer = screen.getByRole("textbox") as HTMLTextAreaElement;
   await waitFor(() => expect(document.activeElement).toBe(mainComposer));
   expect(mainComposer.value).toContain("Extract helper");
@@ -2175,7 +2169,7 @@ test("compact drawer Send review closes drawer and moves focus to un-inert main 
 test("unfocused Escape on document.body or outer shell landmark cascades from maximized inspector to docked inspector to Chat details without stealing outside inputs", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());
-  const { layout } = await openChat("Inspector conversation");
+  const { layout } = await openChat("Inspector conversation", 1600);
   expect(layout).toBeTruthy();
 
   const rail = await screen.findByRole("complementary", {
@@ -2185,10 +2179,10 @@ test("unfocused Escape on document.body or outer shell landmark cascades from ma
     within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
   );
   const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+    name: "Tabs",
   });
   await user.click(
-    within(inspector).getByRole("button", { name: "Maximize inspector" }),
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
   );
   expect(layout!.hasAttribute("data-inspector-maximized")).toBe(true);
 
@@ -2207,10 +2201,8 @@ test("unfocused Escape on document.body or outer shell landmark cascades from ma
   fireEvent.keyDown(outerShell, { key: "Escape" });
   expect(layout!.hasAttribute("data-inspector-maximized")).toBe(false);
   expect(
-    await screen.findByRole("complementary", { name: "Artifact inspector" }),
+    await screen.findByRole("complementary", { name: "Tabs" }),
   ).toBeTruthy();
-
-  fireEvent.keyDown(document.body, { key: "Escape" });
   expect(
     await screen.findByRole("complementary", { name: "Chat details" }),
   ).toBeTruthy();
@@ -2258,7 +2250,7 @@ for (const stage of ["idle", "starting", "running"] as const) {
           within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
         );
         const inspector = await screen.findByRole("complementary", {
-          name: "Artifact inspector",
+          name: "Tabs",
         });
         fireEvent.change(screen.getByRole("textbox"), {
           target: { value: "Follow-up" },
@@ -2266,7 +2258,7 @@ for (const stage of ["idle", "starting", "running"] as const) {
         if (layout === "maximized")
           await user.click(
             within(inspector).getByRole("button", {
-              name: "Maximize inspector",
+              name: "Expand Tabs",
             }),
           );
         const target = layout === "inline" ? screen : within(inspector);
@@ -2320,14 +2312,14 @@ async function openComposer(
     within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
   );
   const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+    name: "Tabs",
   });
   fireEvent.change(screen.getByRole("textbox"), {
     target: { value: "Follow-up" },
   });
   if (layout === "maximized")
     await user.click(
-      within(inspector).getByRole("button", { name: "Maximize inspector" }),
+      within(inspector).getByRole("button", { name: "Expand Tabs" }),
     );
   const target = layout === "inline" ? screen : within(inspector);
   return { user, queue, send, target, box: target.getByRole("textbox") };

@@ -369,6 +369,12 @@ test("Smart Bulk: Clear selection and Trash use the bulk selection; Trash has Un
     "T-KQ2",
   ]);
   expect(shown[0]!.message).toBe("Moved 2 tickets to Trash");
+  // Each ticket is checked for running terminals first, as single Trash does.
+  expect(
+    bridge.invoke.mock.calls
+      .filter(([command]) => command === "terminal_running_for_owner")
+      .map(([, args]) => (args as { owner: { id: string } }).owner.id),
+  ).toEqual(["T-KQ1", "T-KQ2"]);
   await shown[0]!.undo!();
   expect(
     writes("set_trashed")

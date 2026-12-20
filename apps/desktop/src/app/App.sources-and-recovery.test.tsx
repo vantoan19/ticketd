@@ -523,7 +523,9 @@ test("Source refresh and its persisted failure keep raw diagnostics behind Detai
     }),
   );
   expect(screen.queryByText(raw)).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Details" }),
+  );
   expect(screen.getByText(raw)).toBeTruthy();
   fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   fireEvent.click(screen.getByRole("button", { name: "Refresh" }));

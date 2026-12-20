@@ -308,8 +308,25 @@ async function openLaunch() {
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Launch" }));
   const overview = await screen.findByRole("region", { name: "Launch" });
-  await within(overview).findByText(/^[0-9]+ of [0-9]+ done$/);
+  await ticketsShown(overview);
   return within(overview).getByRole("heading", { name: "Launch" });
+}
+// The Tickets page is on screen once its rows (or its empty state) are.
+async function ticketsShown(overview: HTMLElement) {
+  await waitFor(() =>
+    expect(
+      overview.querySelector(
+        "[data-overview-reference], [data-slot='empty-state']",
+      ),
+    ).not.toBeNull(),
+  );
+}
+// Progress is Details' (a column in a test window).
+async function planDetails() {
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  return within(
+    await screen.findByRole("complementary", { name: "Plan details" }),
+  );
 }
 const context = () => screen.getByRole("region", { name: "Launch" });
 
@@ -362,8 +379,9 @@ test("an empty Plan offers Add tickets from Overview, Board and Flow", async () 
   );
   fireEvent.click(await within(dialog).findByRole("option", { name: /T-KQ3/ }));
   fireEvent.click(within(dialog).getByRole("button", { name: "Add tickets" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-  await within(emptyOverview).findByText("0 of 1 done");
+  expect(await (await planDetails()).findByText("0 of 1 done")).toBeTruthy();
   expect(within(emptyOverview).queryByText(noTickets)).toBeNull();
 });
 
@@ -598,8 +616,10 @@ test("the header counts the Plan's tickets and its progress, and Remove from Pla
   expect(
     screen.getByRole("button", { name: "Start chat with this plan" }),
   ).toBeTruthy();
-  expect(within(context()).getByText("1 of 2 done")).toBeTruthy();
-  fireEvent.click(screen.getByRole("radio", { name: "List" }));
+  expect(await (await planDetails()).findByText("1 of 2 done")).toBeTruthy();
+  // Close Details so the header shows its full view switch again.
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  fireEvent.click(await screen.findByRole("radio", { name: "List" }));
   // An active Plan shows no state chip (plans PL-05).
   expect(screen.queryByText("Active Plan")).toBeNull();
 
@@ -630,86 +650,21 @@ test("progress leaves out Canceled and Duplicate tickets", async () => {
     { id: "3", reference: "T-KQ3", status: "Duplicate", plan: "e1" },
   ];
   await openLaunch();
-  expect(await screen.findByText("1 of 1 done")).toBeTruthy();
+  expect(await (await planDetails()).findByText("1 of 1 done")).toBeTruthy();
 });
 
-test("the progress strip names counted tickets in progress order", async () => {
-  const blocked = {
-    availability: "Blocked",
-    prerequisites: [
-      {
-        reference: "T-KQ8",
-        title: "Review the release",
-        status: "In review",
-        trashed: false,
-        unresolved: true,
-      },
-    ],
-  };
-  const members = [
-    { id: "1", status: "Todo", availability: "Ready", strip_order: 5 },
-    {
-      id: "2",
-      status: "Done",
-      status_since: "2026-11-28T03:00:00Z",
-      strip_order: 1,
-    },
-    { id: "3", status: "Todo", ...blocked, strip_order: 6 },
-    { id: "4", status: "Canceled" },
-    {
-      id: "5",
-      status: "Done",
-      status_since: "2026-11-28T02:00:00Z",
-      strip_order: 0,
-    },
-    { id: "6", status: "In progress", strip_order: 4 },
-    { id: "7", status: "In review", strip_order: 3 },
-    { id: "8", status: "In review", strip_order: 2 },
-    { id: "9", status: "Duplicate" },
-  ];
-  tickets = members.map((item) => ({
-    ...item,
-    reference: `T-KQ${item.id}`,
-    plan: "e1",
-  }));
-  await openLaunch();
-  const strip = within(context()).getByRole("toolbar", {
-    name: "Plan progress",
-  });
-  const segments = within(strip).getAllByRole("button");
-  const ordered = [
-    "T-KQ5 Title of T-KQ5 · Done",
-    "T-KQ2 Title of T-KQ2 · Done",
-    "T-KQ8 Title of T-KQ8 · In review",
-    "T-KQ7 Title of T-KQ7 · In review",
-    "T-KQ6 Title of T-KQ6 · In progress",
-    "T-KQ1 Title of T-KQ1 · Ready",
-    "T-KQ3 Title of T-KQ3 · Blocked",
-  ];
-  expect(segments).toEqual(
-    ordered.map((name) => within(strip).getByRole("button", { name })),
-  );
-});
-
-test("a source-held Todo still appears in work and progress", async () => {
+test("a source-held Todo still appears in work and Details' progress", async () => {
   tickets[0]!.availability = null;
   await openLaunch();
 
   const overview = within(context());
-  expect(overview.getByText("1 of 2 done")).toBeTruthy();
-  expect(overview.getByText("1 held by source")).toBeTruthy();
+  const details = await planDetails();
+  expect(await details.findByText("1 of 2 done")).toBeTruthy();
+  expect(details.getByText("1 held by source")).toBeTruthy();
   const held = within(overview.getByRole("region", { name: "Held by source" }));
   expect(
     held.getByRole("button", {
       name: "T-KQ1 Title of T-KQ1, Held by source",
-    }),
-  ).toBeTruthy();
-  const strip = within(
-    overview.getByRole("toolbar", { name: "Plan progress" }),
-  );
-  expect(
-    strip.getByRole("button", {
-      name: "T-KQ1 Title of T-KQ1 · Held by source",
     }),
   ).toBeTruthy();
   expect(overview.queryByRole("region", { name: "Ready" })).toBeNull();
@@ -741,127 +696,10 @@ test("a blocked row names every unresolved blocker, including one in Trash", asy
   const row = overview.getByRole("button", {
     name: "T-KQ1 Title of T-KQ1, Blocked by T-KQ3 Outside blocker, T-KQ4 Trashed blocker (in Trash)",
   });
-  expect(within(row).getByText("after T-KQ3 +1")).toBeTruthy();
+  expect(within(row).getByText("Waiting on T-KQ3 +1")).toBeTruthy();
   expect(
     overview.queryByRole("region", { name: "Ready to wrap up" }),
   ).toBeNull();
-});
-
-test("the progress strip has one Tab stop and opens the focused ticket beside it", async () => {
-  tickets = [
-    { id: "1", reference: "T-KQ1", status: "Done", plan: "e1" },
-    { id: "2", reference: "T-KQ2", status: "In review", plan: "e1" },
-    {
-      id: "3",
-      reference: "T-KQ3",
-      status: "Todo",
-      availability: "Ready",
-      plan: "e1",
-    },
-  ];
-  const user = userEvent.setup();
-  await openLaunch();
-  const strip = within(context()).getByRole("toolbar", {
-    name: "Plan progress",
-  });
-  const done = within(strip).getByRole("button", { name: /T-KQ1.*Done/ });
-  const review = within(strip).getByRole("button", {
-    name: /T-KQ2.*In review/,
-  });
-  const ready = within(strip).getByRole("button", { name: /T-KQ3.*Ready/ });
-
-  // The Plan record column now precedes the rail, so enter the strip from
-  // the stop just before it instead of from the Purpose editor.
-  act(() => done.focus());
-  await user.tab({ shift: true });
-  const before = document.activeElement;
-  expect(strip.contains(before)).toBe(false);
-  await user.tab();
-  expect(document.activeElement).toBe(done);
-  await user.tab();
-  expect(strip.contains(document.activeElement)).toBe(false);
-
-  await user.tab({ shift: true });
-  expect(document.activeElement).toBe(done);
-  await user.keyboard("{ArrowRight}");
-  expect(document.activeElement).toBe(review);
-  expect((await screen.findByRole("tooltip")).textContent).toBe(
-    "T-KQ2 Title of T-KQ2 · In review",
-  );
-  await user.keyboard("{End}");
-  expect(document.activeElement).toBe(ready);
-  await user.keyboard("{ArrowLeft}");
-  expect(document.activeElement).toBe(review);
-  await user.keyboard("{Home}");
-  expect(document.activeElement).toBe(done);
-  await user.keyboard("{End}");
-  await user.tab({ shift: true });
-  expect(document.activeElement).toBe(before);
-  await user.tab();
-  expect(document.activeElement).toBe(done);
-  await user.keyboard("{ArrowRight}{Enter}");
-
-  const detail = screen.getByRole("region", { name: "T-KQ2" });
-  expect(await within(detail).findByText("Title of T-KQ2")).toBeTruthy();
-  expect(calls).toContainEqual(["show_ticket", { reference: "T-KQ2" }]);
-  expect(review.getAttribute("aria-current")).toBe("true");
-  expect(done.hasAttribute("aria-current")).toBe(false);
-
-  await user.click(
-    screen.getByRole("button", { name: "Close ticket details" }),
-  );
-  const reviewRow = within(context()).getByRole("button", {
-    name: "T-KQ2 Title of T-KQ2, In review",
-  });
-  expect(document.activeElement).toBe(reviewRow);
-  expect(review.hasAttribute("aria-current")).toBe(false);
-  await user.click(done);
-  expect(calls).toContainEqual(["show_ticket", { reference: "T-KQ1" }]);
-  expect(done.getAttribute("aria-current")).toBe("true");
-});
-
-test("above 60 tickets the progress strip shows counted status runs", async () => {
-  tickets = Array.from({ length: 54 }, (_unused, index) => ({
-    id: `done-${index}`,
-    reference: `T-KQ${index + 10}`,
-    status: "Done",
-    plan: "e1",
-  }));
-  tickets.push(
-    { id: "1", reference: "T-KQ1", status: "In review", plan: "e1" },
-    { id: "2", reference: "T-KQ2", status: "In review", plan: "e1" },
-    { id: "3", reference: "T-KQ3", status: "In review", plan: "e1" },
-    { id: "4", reference: "T-KQ4", status: "In review", plan: "e1" },
-    {
-      id: "5",
-      reference: "T-KQ5",
-      status: "Todo",
-      availability: "Ready",
-      plan: "e1",
-    },
-    {
-      id: "6",
-      reference: "T-KQ6",
-      status: "Todo",
-      availability: "Ready",
-      plan: "e1",
-    },
-    {
-      id: "7",
-      reference: "T-KQ7",
-      status: "Todo",
-      availability: "Blocked",
-      plan: "e1",
-    },
-  );
-  await openLaunch();
-  const strip = within(context()).getByRole("group", { name: "Plan progress" });
-  expect(within(strip).getAllByRole("img")).toEqual(
-    ["54 done", "4 in review", "2 ready", "1 blocked"].map((name) =>
-      within(strip).getByRole("img", { name }),
-    ),
-  );
-  expect(within(strip).queryByRole("button")).toBeNull();
 });
 
 test("an empty name says so in the context line and changes nothing", async () => {
@@ -1234,11 +1072,9 @@ test("every visit to a Plan starts on Overview and its ticket views have no summ
   ).toBe("true");
   const overview = await screen.findByRole("region", { name: "Launch" });
   expect(within(overview).getByText("Prepare the release")).toBeTruthy();
-  expect(await within(overview).findByText("1 of 2 done")).toBeTruthy();
   for (const name of ["List", "Board", "Flow"]) {
     switchView(name);
     expect(screen.queryByText("Prepare the release")).toBeNull();
-    expect(screen.queryByText("1 of 2 done")).toBeNull();
   }
   fireEvent.click(launch());
   expect(
@@ -1277,17 +1113,19 @@ test("keeps the Overview head while the Plan loads and retries in the pane", asy
     within(overview).getByRole("heading", { name: "Launch" }),
   ).toBeTruthy();
   expect(
-    within(overview).queryByRole("status", { name: "Loading Plan" }),
+    within(overview).queryByRole("status", { name: "Loading tickets" }),
   ).toBeNull();
   expect(
-    await within(overview).findByRole("status", { name: "Loading Plan" }),
+    await within(overview).findByRole("status", { name: "Loading tickets" }),
   ).toBeTruthy();
   await waitFor(() => expect(finish).toBeDefined());
   finish?.();
   fireEvent.click(
     await within(overview).findByRole("button", { name: "Retry" }),
   );
-  expect(await within(overview).findByText("1 of 2 done")).toBeTruthy();
+  expect(
+    (await within(overview).findAllByRole("button", { name: /^T-KQ/ })).length,
+  ).toBeGreaterThan(0);
 });
 
 test("a failed Overview refresh retains work and Retry reads the Plan again", async () => {
@@ -1312,7 +1150,6 @@ test("a failed Overview refresh retains work and Retry reads the Plan again", as
   fireEvent.keyDown(purpose, { key: "Enter" });
   const retry = await overview.findByRole("button", { name: "Retry" });
   expect(overview.getByRole("region", { name: "Ready" })).toBe(ready);
-  expect(overview.getByText("1 of 2 done")).toBeTruthy();
 
   fail = false;
   fireEvent.click(retry);
@@ -1356,7 +1193,7 @@ test("a first visit records a last look only after leaving the Plan", async () =
     </StrictMode>,
   );
   fireEvent.click(await screen.findByRole("button", { name: "Launch" }));
-  await within(context()).findByText("1 of 2 done");
+  await ticketsShown(context());
   await waitFor(() =>
     expect(bridge.invoke).toHaveBeenCalledWith("plan_activity", {
       id: "e1",
@@ -1523,9 +1360,7 @@ test("the Overview shows new changes, opens their ticket, and clears on return",
     name: /Verified the release\./,
   });
   fireEvent.click(update);
-  const close = await screen.findByRole("button", {
-    name: "Close ticket details",
-  });
+  await screen.findByRole("button", { name: "Open T-KQ1 as main view" });
   expect(bridge.invoke).toHaveBeenCalledWith("show_ticket", {
     reference: "T-KQ1",
   });
@@ -1534,11 +1369,7 @@ test("the Overview shows new changes, opens their ticket, and clears on return",
     screen.getByRole("region", { name: "Since you last looked" }),
   ).toBeTruthy();
 
-  const row = within(context()).getByRole("button", {
-    name: "T-KQ1 Title of T-KQ1, Held by source",
-  });
-  fireEvent.click(close);
-  await waitFor(() => expect(document.activeElement).toBe(row));
+  fireEvent.click(screen.getByRole("button", { name: "Close T-KQ1" }));
   fireEvent(window, new Event(windowQuittingEvent));
   expect(loadPreferences().planLastLook.e1).toBe(timestamp);
   cleanup();
@@ -1848,7 +1679,7 @@ test("an empty Plan has no wrap-up panel", async () => {
   const overview = await screen.findByRole("region", { name: "Launch" });
   await waitFor(() =>
     expect(
-      within(overview).queryByRole("status", { name: "Loading Plan" }),
+      within(overview).queryByRole("status", { name: "Loading tickets" }),
     ).toBeNull(),
   );
   expect(

@@ -9,7 +9,6 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import { App } from "@/app/App";
 import type { Attachment } from "@/lib/api/attachments";
 import {
   bridgeDefault,
@@ -17,6 +16,10 @@ import {
   registeredFileAvailability,
 } from "@/test/bridge-defaults";
 import { planWorkFixture } from "@/test/plan-work-fixture";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import { PlanOverviewFiles } from "./PlanOverviewFiles";
+import { overviewWork } from "./plan-overview-work";
+import { usePlanOverviewFiles } from "./usePlanOverviewFiles";
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -88,6 +91,25 @@ const groups = members.map(({ reference, title, status }, index) => ({
   files: filesByTicket[index] ?? [],
 }));
 
+const openTicket = vi.fn();
+function FilesHarness({ archived }: { archived: boolean }) {
+  // The groups follow the Overview's order, as the navigator's rail gives them.
+  const work = overviewWork({
+    members,
+    work: planWorkFixture(members),
+  } as never);
+  const state = usePlanOverviewFiles(plan.id, work);
+  return (
+    <section aria-label="Launch">
+      <PlanOverviewFiles
+        archived={archived}
+        state={state}
+        onOpenTicket={openTicket}
+      />
+    </section>
+  );
+}
+
 async function openPlan({
   archived = false,
   files = groups,
@@ -140,17 +162,14 @@ async function openPlan({
       }
     },
   );
-  render(<App />);
   const user = userEvent.setup();
-  if (archived) {
-    await user.click(await screen.findByRole("button", { name: "Plans" }));
-    await user.click(await screen.findByRole("radio", { name: "Archived" }));
-  }
-  await user.click(
-    await screen.findByRole("button", {
-      name: archived ? "Open Plan Launch" : "Launch",
-    }),
+  render(
+    <TestReads>
+      <FilesHarness archived={archived} />
+    </TestReads>,
   );
+  // Ticket files are the navigator's now; the Tickets page leaves them to
+  // Details' Files from tickets.
   const overview = await screen.findByRole("region", { name: "Launch" });
   return { overview, user };
 }
@@ -158,6 +177,7 @@ async function openPlan({
 afterEach(() => {
   cleanup();
   invoke.mockReset();
+  openTicket.mockReset();
   expect(unknownCommands.splice(0)).toEqual([]);
 });
 
@@ -227,46 +247,8 @@ test("Go through all steps across tickets, including reuse of one attachment", a
   expect(viewer.getByRole("heading", { name: "Archive" })).toBeTruthy();
 
   await user.click(viewer.getByRole("button", { name: "Open ticket" }));
-  expect(
-    await screen.findByRole("button", { name: "Close ticket details" }),
-  ).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "T-1" })).toBeTruthy();
+  expect(openTicket).toHaveBeenCalledWith("T-1");
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(invoke).toHaveBeenCalledWith(
-    "show_ticket",
-    expect.objectContaining({ reference: "T-1" }),
-  );
-});
-
-test("work row paperclips open the ticket's own files", async () => {
-  const { overview, user } = await openPlan();
-  const review = within(
-    within(overview).getByRole("region", { name: "Needs you" }),
-  );
-  const progress = within(
-    within(overview).getByRole("region", { name: "In progress" }),
-  );
-  const reviewFiles = await review.findByRole("button", {
-    name: "6 files for T-3",
-  });
-  await user.click(reviewFiles);
-  let viewer = within(await screen.findByRole("dialog", { name: "Results" }));
-  expect(
-    within(viewer.getByRole("group", { name: "Browse files" })).getByText(
-      "1 of 6",
-    ),
-  ).toBeTruthy();
-  await user.click(viewer.getByRole("button", { name: "Close" }));
-  expect(document.activeElement).toBe(reviewFiles);
-
-  await user.click(progress.getByRole("button", { name: "2 files for T-4" }));
-  viewer = within(await screen.findByRole("dialog", { name: "Results" }));
-  expect(
-    within(viewer.getByRole("group", { name: "Browse files" })).getByText(
-      "1 of 2",
-    ),
-  ).toBeTruthy();
-  expect(viewer.getByText("Check the report")).toBeTruthy();
 });
 
 test("archived Plans keep only the Files heading and the full walk", async () => {
@@ -290,7 +272,7 @@ test("archived Plans keep only the Files heading and the full walk", async () =>
   ).toBeTruthy();
 });
 
-test("a Plan without files has no Files section or paperclip actions", async () => {
+test("a Plan without files has no Files section", async () => {
   let finish!: (result: typeof groups) => void;
   const files = new Promise<typeof groups>((resolve) => {
     finish = resolve;
@@ -302,8 +284,5 @@ test("a Plan without files has no Files section or paperclip actions", async () 
   await act(async () => finish([]));
   expect(
     within(overview).queryByRole("region", { name: /^Files\b/ }),
-  ).toBeNull();
-  expect(
-    within(overview).queryByRole("button", { name: /files for/ }),
   ).toBeNull();
 });

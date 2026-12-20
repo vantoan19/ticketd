@@ -1447,6 +1447,9 @@ button.chat-steps:hover .chat-step-command {
 [data-chat-rail] .rail-section-toggle {
   background: transparent;
   cursor: pointer;
+  transition:
+    background-color var(--dur-lift) var(--ease-out),
+    color var(--dur-lift) var(--ease-out);
 }
 
 [data-chat-rail] .rail-section-toggle:hover {
@@ -1454,9 +1457,9 @@ button.chat-steps:hover .chat-step-command {
 }
 
 [data-chat-rail] .rail-section-toggle:focus-visible {
-  border-radius: var(--radius-segment);
+  border-radius: var(--radius);
   outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 
 [data-chat-rail] .rail-section-meta {
@@ -1490,14 +1493,6 @@ button.chat-steps:hover .chat-step-command {
   outline-offset: 2px;
 }
 
-[data-chat-rail] .rail-sublist:not([data-flat]) {
-  border-inline-start: 1px solid var(--group-hairline);
-}
-
-[data-chat-rail] .rail-sublist[data-live]:not([data-flat]) {
-  border-inline-start-color: var(--border);
-}
-
 [data-chat-rail] .rail-row {
   border-radius: var(--radius);
   background: transparent;
@@ -1509,12 +1504,13 @@ button.chat-steps:hover .chat-step-command {
 }
 
 [data-chat-rail] .rail-row:not([data-static]):hover {
-  background: var(--hover);
+  background: var(--well);
+  color: var(--foreground);
 }
 
 [data-chat-rail] .rail-row[aria-current] {
   background: var(--accent);
-  font-weight: 500;
+  font-weight: 400;
 }
 
 [data-chat-rail] .rail-row:focus-visible {
@@ -1524,6 +1520,10 @@ button.chat-steps:hover .chat-step-command {
 
 [data-chat-rail] .rail-row-icon {
   color: var(--muted-foreground);
+}
+
+[data-chat-rail] .rail-row[aria-current="true"] .rail-row-icon {
+  color: var(--foreground);
 }
 
 [data-chat-rail] .rail-row-label {
@@ -1552,6 +1552,24 @@ button.chat-steps:hover .chat-step-command {
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
   font-variant-numeric: tabular-nums;
+}
+
+/* Design v4: the branch row's ahead count is a plain muted note. */
+[data-chat-rail] .chat-git-ahead {
+  color: var(--muted-foreground);
+}
+
+[data-chat-rail] .rail-diff-add {
+  color: var(--icon-positive);
+}
+
+[data-chat-rail] .rail-diff-del {
+  color: var(--destructive);
+}
+
+:root[data-theme="dark"] [data-chat-rail] .rail-diff-del,
+[data-theme-preview="dark"] [data-chat-rail] .rail-diff-del {
+  color: var(--error-foreground);
 }
 
 [data-chat-rail] .rail-row-meta[data-mono],

@@ -2,7 +2,9 @@
 //! progress"), for the step row and the approval card. Only calls whose meaning is
 //! plain from their words are told; any other call says "run `ticketd …`" with its
 //! words as they are, and the exact command is always one click away.
-use serde::Serialize;
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
 
 #[cfg_attr(test, derive(ts_rs::TS))]
 /// One ticketd call: a verb the view puts in the step's tense, and what follows it.
@@ -69,8 +71,68 @@ fn call(verb: &'static str, words: Vec<Word>) -> Option<Call> {
     Some(Call { verb, words })
 }
 
+/// The terminal ID in `ticketd terminal read [--offset N] [--limit N] <ID>`.
+fn terminal_read_id(rest: &[String]) -> Option<&str> {
+    let mut index = 0;
+    while let Some(arg) = rest.get(index) {
+        if arg == "--offset" || arg == "--limit" {
+            index += 2;
+            continue;
+        }
+        if arg.starts_with("--offset=") || arg.starts_with("--limit=") {
+            index += 1;
+            continue;
+        }
+        if arg == "--" {
+            return rest.get(index + 1).map(String::as_str);
+        }
+        if !arg.starts_with('-') {
+            return Some(arg.as_str());
+        }
+        return None;
+    }
+    None
+}
+
+#[derive(Deserialize)]
+struct TerminalReadTitleHint {
+    terminal_id: String,
+    title: String,
+}
+
+/// Extracts `(terminal_id -> title)` hints from `ticketd terminal read` JSON output so a
+/// completed Step reads ``Read the terminal `npm run dev` `` instead of a raw UUID.
+fn terminal_titles_from_output(output: Option<&str>) -> HashMap<String, String> {
+    fn record_hint(titles: &mut HashMap<String, String>, candidate: &str) {
+        if let Ok(hint) = serde_json::from_str::<TerminalReadTitleHint>(candidate) {
+            let title = hint.title.trim();
+            if !hint.terminal_id.is_empty() && !title.is_empty() {
+                titles.insert(hint.terminal_id, title.to_owned());
+            }
+        }
+    }
+
+    let mut titles = HashMap::new();
+    let Some(raw) = output else {
+        return titles;
+    };
+    let trimmed = raw.trim();
+    if trimmed.starts_with('{') {
+        record_hint(&mut titles, trimmed);
+    }
+    if titles.is_empty() {
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('{') && trimmed.ends_with('}') {
+                record_hint(&mut titles, trimmed);
+            }
+        }
+    }
+    titles
+}
+
 /// The sentence for one call's arguments, or `None` when its meaning is not plain.
-fn one(args: &[String]) -> Option<Call> {
+fn one(args: &[String], terminal_titles: &HashMap<String, String>) -> Option<Call> {
     // Positional words come before the first flag.
     let lead: Vec<&str> = args
         .iter()
@@ -161,6 +223,16 @@ fn one(args: &[String]) -> Option<Call> {
             call("read", vec![text("the ticketd"), code(name), text("guide")])
         }
         ["skills", "list"] => call("list", vec![text("ticketd guides")]),
+        ["terminal", "list"] => call("list", vec![text("terminals")]),
+        ["terminal", "read", id] => {
+            let label = terminal_titles.get(*id).map(String::as_str).unwrap_or(id);
+            call("read", vec![text("the terminal"), code(label)])
+        }
+        ["terminal", "read"] => {
+            let id = terminal_read_id(rest)?;
+            let label = terminal_titles.get(id).map(String::as_str).unwrap_or(id);
+            call("read", vec![text("the terminal"), code(label)])
+        }
         _ => None,
     }
 }
@@ -190,14 +262,24 @@ fn help(args: &[String]) -> Option<Call> {
 /// Every call as a sentence: a plain one as what it does, any other as "run
 /// `ticketd …`" with its words, so nothing that runs goes unsaid. `None` only when
 /// there are no calls.
+#[cfg(test)]
 pub fn sentences(calls: &[Vec<String>]) -> Option<Vec<Call>> {
+    sentences_with_output(calls, None)
+}
+
+/// Like [`sentences`], using captured JSON command output to label terminal reads by
+/// title when available.
+pub fn sentences_with_output(calls: &[Vec<String>], output: Option<&str>) -> Option<Vec<Call>> {
+    let terminal_titles = terminal_titles_from_output(output);
     let said: Vec<Call> = calls
         .iter()
         .map(|args| {
-            help(args).or_else(|| one(args)).unwrap_or_else(|| Call {
-                verb: "run",
-                words: vec![code(&ticketd_chat_host::step_kind::ticketd_command(args))],
-            })
+            help(args)
+                .or_else(|| one(args, &terminal_titles))
+                .unwrap_or_else(|| Call {
+                    verb: "run",
+                    words: vec![code(&ticketd_chat_host::step_kind::ticketd_command(args))],
+                })
         })
         .collect();
     (!said.is_empty()).then_some(said)
@@ -205,7 +287,7 @@ pub fn sentences(calls: &[Vec<String>]) -> Option<Vec<Call>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Call, sentences};
+    use super::{Call, sentences, sentences_with_output};
 
     /// The words as the view joins them, with the verb in its plain form.
     fn said(command: &[&str]) -> Option<String> {
@@ -293,6 +375,19 @@ mod tests {
                 Some("read the help for ticketd change"),
             ),
             (&["--help"], Some("read the ticketd help")),
+            (&["terminal", "list"], Some("list terminals")),
+            (
+                &[
+                    "terminal", "read", "term-1", "--offset", "0", "--limit", "200",
+                ],
+                Some("read the terminal term-1"),
+            ),
+            (
+                &[
+                    "terminal", "read", "--offset", "50", "--limit", "100", "term-1",
+                ],
+                Some("read the terminal term-1"),
+            ),
         ];
         for (command, expected) in cases {
             assert_eq!(said(command).as_deref(), *expected, "{command:?}");
@@ -300,5 +395,24 @@ mod tests {
         let words =
             &sentences(&[vec!["project".into(), "show".into(), "f33f".into()]]).unwrap()[0].words;
         assert_eq!(words[1].record, Some("project"));
+
+        // When JSON output includes the terminal's title, the read Step names that title.
+        let read_output = r#"{"terminal_id":"term-1","title":"npm run dev","owner":{"kind":"chat","id":"c1"},"status":{"kind":"running"},"lines":["ready"],"offset":0,"next_offset":1,"total_lines":1,"truncated":false,"has_more":false}"#;
+        let titled = sentences_with_output(
+            &[vec![
+                "terminal".into(),
+                "read".into(),
+                "term-1".into(),
+                "--offset".into(),
+                "0".into(),
+            ]],
+            Some(read_output),
+        )
+        .unwrap();
+        assert_eq!(titled[0].verb, "read");
+        assert_eq!(titled[0].words[0].text, "the terminal");
+        assert!(!titled[0].words[0].code);
+        assert_eq!(titled[0].words[1].text, "npm run dev");
+        assert!(titled[0].words[1].code);
     }
 }

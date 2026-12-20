@@ -29,7 +29,7 @@ import {
 import { Tooltip } from "@/components/ui/tooltip";
 import { useCopy } from "@/components/ui/use-copy";
 import { TranscriptMarkdown } from "./ChatMarkdown";
-import type { OpenChatFile } from "./chat-file-tabs";
+import { fileTabTitle, type OpenChatFile } from "./chat-file-tabs";
 import type { ChangedFile, PlanStep, ItemOf } from "@/features/chats/client";
 import { duration } from "@/features/chats/model";
 import { useTranscriptDetail } from "@/features/chats/transcript-detail";
@@ -341,7 +341,7 @@ export function FileRow({
                     onPreview({
                       kind: "diff",
                       path: file.open_path,
-                      title: file.path,
+                      title: fileTabTitle(file.path),
                       toolId: reportId,
                     })
                 : undefined
@@ -367,7 +367,7 @@ export function FileRow({
                       {
                         kind: "diff",
                         path: file.open_path,
-                        title: file.path,
+                        title: fileTabTitle(file.path),
                         toolId: reportId,
                       },
                       event.currentTarget,

@@ -746,11 +746,11 @@ test("narrowing the window keeps Main Chat and the Artifact inspector usable alo
     await screen.findByRole("button", { name: /^Review the example/ }),
   );
   fireEvent.click(await screen.findByRole("button", { name: "example.html" }));
-  const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+  const panel = await screen.findByRole("complementary", {
+    name: "Tabs",
   });
   expect(
-    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
+    within(panel).getByRole("tab", { name: "example.html", selected: true }),
   ).toBeTruthy();
 
   // The WebView can flush a render between media-query change callbacks.
@@ -761,7 +761,7 @@ test("narrowing the window keeps Main Chat and the Artifact inspector usable alo
     screen.getByRole("region", { name: "Review the example" }),
   ).toBeTruthy();
   expect(
-    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
+    within(panel).getByRole("tab", { name: "example.html", selected: true }),
   ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
   const sheet = screen.getByRole("dialog", { name: "Navigation" });
@@ -769,12 +769,12 @@ test("narrowing the window keeps Main Chat and the Artifact inspector usable alo
     within(sheet).getByRole("button", { name: "Close navigation" }),
   );
   expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
-  const restoredInspector = screen.getByRole("complementary", {
-    name: "Artifact inspector",
+  const restoredPanel = screen.getByRole("complementary", {
+    name: "Tabs",
   });
   expect(
-    within(restoredInspector).getByRole("tab", {
-      name: "Preview",
+    within(restoredPanel).getByRole("tab", {
+      name: "example.html",
       selected: true,
     }),
   ).toBeTruthy();

@@ -11,6 +11,7 @@ import {
   Ban,
   Bell,
   Check,
+  ChevronDown,
   CornerDownRight,
   CornerUpLeft,
   Folder,
@@ -68,6 +69,10 @@ import type { AddableKind } from "./linked-work";
 import { useOpenTicket } from "./open-ticket";
 import { reminderSummary } from "./reminder-summary";
 import { orderBlockers, type LinkedWorkState } from "./useLinkedWork";
+import {
+  isPromoteClick,
+  type RecordClickOptions,
+} from "@/features/tabs/record-tab-navigation";
 
 function addBlockerKey(event: KeyboardEvent, addBlocker: () => void) {
   if (
@@ -90,7 +95,7 @@ export function TicketBlockersPopover({
   removable = false,
 }: {
   work: LinkedWorkState;
-  select: (reference: string) => void;
+  select: (reference: string, options?: RecordClickOptions) => void;
   trigger: ReactElement;
   removable?: boolean;
 }) {
@@ -119,9 +124,13 @@ export function TicketBlockersPopover({
               <li key={row.reference} className="ticket-blocker-row">
                 <RailRow
                   icon={<StatusIcon status={row.status} decorative />}
-                  onClick={() => {
+                  onClick={(event) => {
                     setOpen(false);
-                    select(row.reference);
+                    if (isPromoteClick(event)) {
+                      select(row.reference, { promote: true });
+                    } else {
+                      select(row.reference);
+                    }
                   }}
                 >
                   <span>
@@ -233,16 +242,23 @@ export function TicketContextLine({
   subtickets,
   addTriggerRef,
   additionalActions,
+  openPlan,
 }: {
   projects: Project[];
   plans: Plan[];
   work: LinkedWorkState;
-  select: (reference: string) => void;
+  select: (reference: string, options?: RecordClickOptions) => void;
   onOpenSubtickets: () => void;
   rail?: boolean;
   subtickets?: ReactNode;
   addTriggerRef?: (button: HTMLButtonElement | null) => void;
   additionalActions?: ReactNode;
+  /**
+   * In a Tab the Plan is a link that opens the Plan beside the ticket; the
+   * Chats line sits under the properties instead of in them.
+   */
+  openPlan?:
+    ((planId: string, options?: RecordClickOptions) => void) | undefined;
 }) {
   const { record: ticket, changed } = useOpenTicket();
   const reminder = useOpenTicket("reminder");
@@ -310,6 +326,16 @@ export function TicketContextLine({
           disabled={readOnly}
           readOnly={readOnly}
           title={`Change status (${shortcutLabel("ticket-status")})`}
+          // Design v4: the status chip shows it opens a menu.
+          {...(!rail &&
+            openPlan && {
+              trailing: (
+                <ChevronDown
+                  aria-hidden="true"
+                  className="ticket-context-chevron"
+                />
+              ),
+            })}
         >
           <CrossfadeText>{ticket.status}</CrossfadeText>
         </RailRow>
@@ -322,6 +348,28 @@ export function TicketContextLine({
       ["Plan", planName, Layers, "ticket-plan"],
     ] as const) {
       if (!name) continue;
+      // In Details the Plan is a reference: it opens beside the ticket as a
+      // tab (⌘-click opens it as the page). Moving the ticket to another Plan
+      // stays in ⋯ › Move to Plan.
+      if (scope === "Plan" && openPlan && plan) {
+        addRow(
+          scope,
+          <RailRow
+            icon={<Icon aria-hidden="true" />}
+            aria-label={`Open Plan ${name}`}
+            title={`Open Plan ${name}`}
+            onClick={(event) =>
+              event.metaKey || event.ctrlKey
+                ? openPlan(plan.id, { promote: true, title: plan.name })
+                : openPlan(plan.id)
+            }
+          >
+            <CrossfadeText>{name}</CrossfadeText>
+          </RailRow>,
+          "muted",
+        );
+        continue;
+      }
       addRow(
         scope,
         <TicketCommandPicker
@@ -342,6 +390,18 @@ export function TicketContextLine({
         scope === "Plan" ? "muted" : undefined,
       );
     }
+  } else if (openPlan && plan) {
+    addRow(
+      "Plan",
+      <RailRow
+        icon={<Layers aria-hidden="true" />}
+        aria-label={`Open Plan ${planName}`}
+        title={`Open Plan ${planName}`}
+        onClick={() => openPlan(plan.id)}
+      >
+        <CrossfadeText>{planName ?? plan.name}</CrossfadeText>
+      </RailRow>,
+    );
   } else if (assignmentName) {
     const scope = projectName ? "Project" : "Plan";
     const trigger = (
@@ -499,7 +559,7 @@ export function TicketContextLine({
       </RailRow>,
     );
   }
-  if (!rail && chatsRow) addRow("Chats", chatsRow);
+  if (!rail && !openPlan && chatsRow) addRow("Chats", chatsRow);
   if (ticket.tags.length > 0) {
     const hiddenCount = Math.max(0, ticket.tags.length - visibleTagLimit);
     addRow(

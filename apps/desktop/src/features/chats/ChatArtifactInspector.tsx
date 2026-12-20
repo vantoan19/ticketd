@@ -51,13 +51,15 @@ import {
 import { draftOf } from "@/features/chats/drafts";
 import { conversationFiles, filterLinkedFiles } from "@/features/chats/files";
 import {
-  chatFileKey,
   focusChatFilePreview,
   modeOfTab,
-  type ChatFileTabStore,
-  type ChatFileTarget,
   type InspectMode,
 } from "@/features/chats/chat-file-tabs";
+import {
+  tabKey,
+  type OwnerTabs,
+  type TabTarget,
+} from "@/features/tabs/owner-tabs";
 import { useChatClient, type ChatSnapshot } from "@/features/chats/client";
 import { InspectingChatId } from "@/features/tickets/navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
@@ -90,7 +92,7 @@ type SwitcherEntry = {
   key: string;
   label: string;
   full?: string;
-  target: ChatFileTarget;
+  target: TabTarget;
 };
 
 function InspectorSwitcher({
@@ -107,8 +109,8 @@ function InspectorSwitcher({
   entries: readonly SwitcherEntry[];
   minItems: number;
   showTooltips: boolean;
-  isSelected: (target: ChatFileTarget) => boolean;
-  onSelect: (target: ChatFileTarget) => void;
+  isSelected: (target: TabTarget) => boolean;
+  onSelect: (target: TabTarget) => void;
 }) {
   const menu = useChatMenuActions();
   if (entries.length < minItems) return null;
@@ -173,7 +175,7 @@ function InspectorSwitcher({
   );
 }
 
-function ReviewBatchBar({
+export function ReviewBatchBar({
   count,
   onClear,
   onSend,
@@ -232,7 +234,7 @@ export function ChatArtifactInspector({
 }: {
   snapshot: ChatSnapshot;
   conversation?: ReturnType<typeof conversationFiles>;
-  store: ChatFileTabStore;
+  store: OwnerTabs;
   workspace?: string | undefined;
   besideTicket?: BesideTicketProps | undefined;
   compact: boolean;
@@ -292,7 +294,7 @@ export function ChatArtifactInspector({
       key: string;
       label: string;
       full: string;
-      target: ChatFileTarget;
+      target: TabTarget;
     }[] = files.map(({ file, reportId }) => ({
       key: file.open_path,
       label: basename(file.path),
@@ -322,7 +324,7 @@ export function ChatArtifactInspector({
       key: string;
       label: string;
       full: string;
-      target: ChatFileTarget;
+      target: TabTarget;
     }[] = [
       ...attachments.map((file) => ({
         key: `sent:${file.id}`,
@@ -368,7 +370,7 @@ export function ChatArtifactInspector({
     return entries;
   }, [activeTab, attachments, images, linkedFiles]);
   const taskCandidates = useMemo(() => {
-    const entries: { key: string; label: string; target: ChatFileTarget }[] =
+    const entries: { key: string; label: string; target: TabTarget }[] =
       chat.background_tasks.map((task) => ({
         key: task.id,
         label: task.title,
@@ -392,7 +394,7 @@ export function ChatArtifactInspector({
     return entries;
   }, [activeTab, chat.background_tasks]);
 
-  const tabMode = modeOfTab(activeTab);
+  const tabMode = modeOfTab(activeTab ?? undefined);
   const ticketRef = besideTicket?.reference ?? null;
   const linkedTicket = chat.links.find(
     (link) => link.kind === "ticket" && link.reference === ticketRef,
@@ -462,17 +464,23 @@ export function ChatArtifactInspector({
   function switchMode(next: InspectMode) {
     updateSelectedMode(next);
     if (next === "ticket") return;
-    if (next === "changes" && modeOfTab(activeTab) !== "changes") {
+    if (next === "changes" && modeOfTab(activeTab ?? undefined) !== "changes") {
       const target =
         openTabs.find((tab) => tab.kind === "diff") ??
         changeCandidates[0]?.target;
       if (target) store.open(target);
-    } else if (next === "preview" && modeOfTab(activeTab) !== "preview") {
+    } else if (
+      next === "preview" &&
+      modeOfTab(activeTab ?? undefined) !== "preview"
+    ) {
       const target =
         openTabs.find((tab) => modeOfTab(tab) === "preview") ??
         previewCandidates[0]?.target;
       if (target) store.open(target);
-    } else if (next === "tasklog" && modeOfTab(activeTab) !== "tasklog") {
+    } else if (
+      next === "tasklog" &&
+      modeOfTab(activeTab ?? undefined) !== "tasklog"
+    ) {
       const target =
         openTabs.find((tab) => modeOfTab(tab) === "tasklog") ??
         taskCandidates[0]?.target;
@@ -609,7 +617,7 @@ export function ChatArtifactInspector({
   }, [inspectorRoot, modal, quickLook, stageTab?.key]);
 
   const messageIndex = previewingFile
-    ? messageFiles.findIndex((target) => chatFileKey(target) === stageTab.key)
+    ? messageFiles.findIndex((target) => tabKey(target) === stageTab.key)
     : -1;
   const previousFile = messageIndex > 0 ? messageFiles[messageIndex - 1] : null;
   const nextFile = messageIndex >= 0 ? messageFiles[messageIndex + 1] : null;
@@ -650,7 +658,7 @@ export function ChatArtifactInspector({
     focusChatFilePreview(stageRef.current);
   }, [activeMode, activeTab]);
 
-  const isTargetSelected = (target: ChatFileTarget) => {
+  const isTargetSelected = (target: TabTarget) => {
     if (!stageTab || target.kind !== stageTab.kind) return false;
     switch (target.kind) {
       case "diff":
@@ -666,6 +674,25 @@ export function ChatArtifactInspector({
         );
       case "output":
         return stageTab.kind === "output" && target.id === stageTab.id;
+      case "document":
+        return stageTab.kind === "document" && target.id === stageTab.id;
+      case "record":
+        return (
+          stageTab.kind === "record" &&
+          target.recordKind === stageTab.recordKind &&
+          target.id === stageTab.id
+        );
+      case "terminal":
+        return (
+          stageTab.kind === "terminal" &&
+          target.terminalId === stageTab.terminalId
+        );
+      case "browser":
+        return (
+          stageTab.kind === "browser" && target.browserId === stageTab.browserId
+        );
+      case "file":
+        return stageTab.kind === "file" && target.path === stageTab.path;
       case "attachment":
         return (
           stageTab.kind === "attachment" &&

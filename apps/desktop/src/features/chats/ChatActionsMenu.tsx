@@ -8,11 +8,14 @@ import {
   Link2,
   Mail,
   MailOpen,
+  Maximize2,
+  Minimize2,
   Pencil,
   Pin,
   PinOff,
   Search,
   Trash2,
+  X,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -128,6 +131,11 @@ export function ChatMoreMenu({
   onCloseAutoFocus,
   trigger,
   onFind,
+  expanded = false,
+  single = false,
+  onExpand,
+  onReturn,
+  onClose,
   rowAction = false,
 }: {
   actions: ChatActions;
@@ -138,12 +146,20 @@ export function ChatMoreMenu({
   onCloseAutoFocus?: (event: Event) => void;
   trigger?: RefObject<HTMLButtonElement | null>;
   onFind?: (() => void) | undefined;
+  expanded?: boolean | undefined;
+  single?: boolean | undefined;
+  onExpand?: (() => void) | undefined;
+  onReturn?: (() => void) | undefined;
+  onClose?: (() => void) | undefined;
   rowAction?: boolean;
 }) {
   const detail = useTranscriptDetail();
   const fallbackTrigger = useRef<HTMLButtonElement>(null);
   const triggerRef = trigger ?? fallbackTrigger;
   const findAfterClose = useRef(false);
+  const showExpand = !rowAction && !expanded && !single && Boolean(onExpand);
+  const showReturn = !rowAction && expanded && Boolean(onReturn);
+  const showClose = !rowAction && Boolean(onClose);
   return (
     <DropdownMenu
       {...(open !== undefined && { open })}
@@ -160,6 +176,7 @@ export function ChatMoreMenu({
         </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent
+        aria-label={label}
         data-chat-actions-panel={!rowAction ? "" : undefined}
         align="end"
         indicators={!rowAction}
@@ -174,20 +191,34 @@ export function ChatMoreMenu({
           }
         }}
       >
-        {onFind && (
+        {(onFind || showExpand || showReturn) && (
           <>
-            <DropdownMenuItem
-              aria-keyshortcuts={ariaKeyShortcuts("chat-find")}
-              onSelect={() => {
-                findAfterClose.current = true;
-              }}
-            >
-              <Search aria-hidden />
-              Find in Chat
-              <DropdownMenuShortcut>
-                {shortcutLabel("chat-find")}
-              </DropdownMenuShortcut>
-            </DropdownMenuItem>
+            {onFind && (
+              <DropdownMenuItem
+                aria-keyshortcuts={ariaKeyShortcuts("chat-find")}
+                onSelect={() => {
+                  findAfterClose.current = true;
+                }}
+              >
+                <Search aria-hidden />
+                Find in Chat
+                <DropdownMenuShortcut>
+                  {shortcutLabel("chat-find")}
+                </DropdownMenuShortcut>
+              </DropdownMenuItem>
+            )}
+            {showExpand && (
+              <DropdownMenuItem onSelect={() => onExpand?.()}>
+                <Maximize2 aria-hidden />
+                Expand Chat
+              </DropdownMenuItem>
+            )}
+            {showReturn && (
+              <DropdownMenuItem onSelect={() => onReturn?.()}>
+                <Minimize2 aria-hidden />
+                Show beside the list
+              </DropdownMenuItem>
+            )}
             <DropdownMenuSeparator />
           </>
         )}
@@ -215,6 +246,103 @@ export function ChatMoreMenu({
           </>
         )}
         <ChatActionRows actions={actions} />
+        {showClose && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => onClose?.()}>
+              <X aria-hidden />
+              Close Chat
+            </DropdownMenuItem>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** Fallback `⋯` menu used while a Chat is still loading or viewing a sub-agent. */
+export function ChatPaneMenu({
+  label = "Chat actions",
+  onFind,
+  expanded = false,
+  single = false,
+  onExpand,
+  onReturn,
+  onClose,
+}: {
+  label?: string;
+  onFind?: (() => void) | undefined;
+  expanded?: boolean | undefined;
+  single?: boolean | undefined;
+  onExpand?: (() => void) | undefined;
+  onReturn?: (() => void) | undefined;
+  onClose?: (() => void) | undefined;
+}) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const findAfterClose = useRef(false);
+  const showExpand = !expanded && !single && Boolean(onExpand);
+  const showReturn = expanded && Boolean(onReturn);
+  if (!onFind && !showExpand && !showReturn && !onClose) return null;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <IconButton
+          ref={triggerRef}
+          label={label}
+          data-chat-actions=""
+          size="icon-sm"
+        >
+          <Ellipsis aria-hidden />
+        </IconButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        aria-label={label}
+        data-chat-actions-panel=""
+        align="end"
+        onCloseAutoFocus={(event) => {
+          if (findAfterClose.current) {
+            findAfterClose.current = false;
+            event.preventDefault();
+            triggerRef.current?.focus({ preventScroll: true });
+            onFind?.();
+          }
+        }}
+      >
+        {onFind && (
+          <DropdownMenuItem
+            aria-keyshortcuts={ariaKeyShortcuts("chat-find")}
+            onSelect={() => {
+              findAfterClose.current = true;
+            }}
+          >
+            <Search aria-hidden />
+            Find in Chat
+            <DropdownMenuShortcut>
+              {shortcutLabel("chat-find")}
+            </DropdownMenuShortcut>
+          </DropdownMenuItem>
+        )}
+        {showExpand && (
+          <DropdownMenuItem onSelect={() => onExpand?.()}>
+            <Maximize2 aria-hidden />
+            Expand Chat
+          </DropdownMenuItem>
+        )}
+        {showReturn && (
+          <DropdownMenuItem onSelect={() => onReturn?.()}>
+            <Minimize2 aria-hidden />
+            Show beside the list
+          </DropdownMenuItem>
+        )}
+        {onClose && (
+          <>
+            {(onFind || showExpand || showReturn) && <DropdownMenuSeparator />}
+            <DropdownMenuItem onSelect={onClose}>
+              <X aria-hidden />
+              Close Chat
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -230,14 +358,24 @@ export function ChatActionsMenu({
   onResult,
   onLink,
   onFind,
+  expanded,
+  single,
+  onExpand,
+  onReturn,
+  onClose,
   rowAction,
 }: {
   chat: ActionTarget;
   /** "Chat actions" in the header. */
   label: string;
   /** Where the menu can link a record: the Chat header, whose Chat may have no chip row. */
-  onLink?: () => void;
+  onLink?: (() => void) | undefined;
   onFind?: (() => void) | undefined;
+  expanded?: boolean | undefined;
+  single?: boolean | undefined;
+  onExpand?: (() => void) | undefined;
+  onReturn?: (() => void) | undefined;
+  onClose?: (() => void) | undefined;
   rowAction?: boolean | undefined;
   onResult: (failure: ChatFailureNotice | null) => void;
 }) {
@@ -245,7 +383,7 @@ export function ChatActionsMenu({
   const actions = useChatActions({
     chat,
     onResult,
-    onLink,
+    ...(onLink && { onLink }),
     returnFocus: trigger,
   });
   return (
@@ -255,6 +393,11 @@ export function ChatActionsMenu({
         label={label}
         trigger={trigger}
         {...(onFind && { onFind })}
+        {...(expanded !== undefined && { expanded })}
+        {...(single !== undefined && { single })}
+        {...(onExpand && { onExpand })}
+        {...(onReturn && { onReturn })}
+        {...(onClose && { onClose })}
         {...(rowAction !== undefined && { rowAction })}
       />
       {actions.dialog}

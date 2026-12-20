@@ -388,6 +388,7 @@ export function ChatsView({
   beside: besideRecord,
   besideChat,
   onBeside,
+  onOpenChatChange,
 }: {
   projects?: readonly Project[];
   /** For the ticket open beside a Chat. */
@@ -407,6 +408,8 @@ export function ChatsView({
     how: "open" | "close",
     chatId?: string | null,
   ) => void;
+  /** Reports the open Chat id (or `null` on empty list / New Chat draft). */
+  onOpenChatChange?: (chatId: string | null) => void;
   /** Rises when New Chat is chosen elsewhere, such as the sidebar's compose menu. */
   newChatRequest?: number;
 }) {
@@ -422,6 +425,14 @@ export function ChatsView({
   const expandButton = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState<Open>(null);
   const openChatId = open?.kind === "chat" ? open.id : null;
+  useEffect(() => {
+    onOpenChatChange?.(openChatId);
+  }, [onOpenChatChange, openChatId]);
+  useEffect(() => {
+    return () => {
+      onOpenChatChange?.(null);
+    };
+  }, [onOpenChatChange]);
   const takenOver = useTakenOverLine(openChatId);
   const [expanded, setExpanded] = useState(false);
   // A ticket opened from a Chat's chip opens beside it; the Chat takes the
@@ -537,10 +548,9 @@ export function ChatsView({
   const now = useNow();
   const workspaceRef = useRef<HTMLDivElement>(null);
   const narrow = useNarrowPane(workspaceRef, STACK_MIN_WIDTH);
-  const autoCollapseNarrow = useNarrowPane(workspaceRef, 1200);
   const [inspecting, setInspecting] = useState(false);
   const effectiveInspecting = open?.kind === "chat" && inspecting;
-  const shouldAutoCollapse = effectiveInspecting && autoCollapseNarrow;
+  const shouldAutoCollapse = effectiveInspecting;
   const [inspectCollapseOverride, setInspectCollapseOverride] = useState<
     boolean | null
   >(null);
@@ -1040,9 +1050,10 @@ export function ChatsView({
         }
       >
         {rail && (
-          <div className="chats-rail flex w-12 flex-none flex-col items-center gap-1 border-r pt-2">
+          <div className="chats-rail flex w-12 flex-none flex-col items-center gap-1 border-r pt-2.5">
             <IconButton
               ref={expandButton}
+              size="icon-compact"
               label="Expand Chat list"
               aria-expanded={false}
               aria-controls={listId}
@@ -1050,7 +1061,7 @@ export function ChatsView({
             >
               <PanelLeftOpen aria-hidden />
             </IconButton>
-            <IconButton label="New Chat" onClick={startNew}>
+            <IconButton size="icon-compact" label="New Chat" onClick={startNew}>
               <SquarePen aria-hidden />
             </IconButton>
           </div>
