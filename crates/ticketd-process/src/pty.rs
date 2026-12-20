@@ -144,7 +144,7 @@ impl OwnedPty {
             && let Err(error) = guard.arm(pid, &owner_token)
         {
             let _ = child.kill();
-            cleanup_unix_tree(pid, &owner_token, rustix::process::Signal::KILL);
+            cleanup_unix_tree(pid, &owner_token, rustix::process::Signal::KILL, true);
             return Err(error);
         }
 
@@ -284,6 +284,15 @@ impl OwnedPty {
         Ok(code)
     }
 
+    /// Whether the root process has been reaped. Its PID (and process group ID)
+    /// may then belong to an unrelated process, so it must not be signalled.
+    fn root_reaped(&self) -> bool {
+        self.child
+            .lock()
+            .map(|guard| matches!(&*guard, ChildSlot::Exited(_)))
+            .unwrap_or(true)
+    }
+
     /// Requests graceful termination of the PTY process tree (`SIGTERM` on Unix).
     pub fn terminate(&self) -> io::Result<()> {
         if self.cleaned.load(Ordering::SeqCst) {
@@ -291,7 +300,13 @@ impl OwnedPty {
         }
         #[cfg(unix)]
         if let Some(pid) = self.pid {
-            cleanup_unix_tree(pid, &self.owner_token, rustix::process::Signal::TERM);
+            let include_root = !self.root_reaped();
+            cleanup_unix_tree(
+                pid,
+                &self.owner_token,
+                rustix::process::Signal::TERM,
+                include_root,
+            );
         }
         #[cfg(windows)]
         if let Ok(mut guard) = self.killer.lock()
@@ -304,7 +319,7 @@ impl OwnedPty {
 
     /// Forcefully kills the PTY process tree, closes master/writer handles, and disarms the guardian.
     pub fn kill(&self) -> io::Result<()> {
-        self.cleaned.store(true, Ordering::SeqCst);
+        let already_cleaned = self.cleaned.swap(true, Ordering::SeqCst);
 
         #[cfg(unix)]
         {
@@ -312,8 +327,18 @@ impl OwnedPty {
             // because closing master delivers SIGHUP to the session leader; if it
             // exits first, any nested `setsid` descendants reparent to PID 1 before
             // `ps` snapshots their `ppid`.
+            //
+            // Once the tree was cleaned after exit, or the root was reaped, the root
+            // PID may be recycled: skip it and sweep only processes carrying this
+            // PTY's owner token.
             if let Some(pid) = self.pid {
-                cleanup_unix_tree(pid, &self.owner_token, rustix::process::Signal::KILL);
+                let include_root = !already_cleaned && !self.root_reaped();
+                cleanup_unix_tree(
+                    pid,
+                    &self.owner_token,
+                    rustix::process::Signal::KILL,
+                    include_root,
+                );
             }
             if let Ok(mut guard) = self.killer.lock()
                 && let Some(mut killer) = guard.take()
@@ -620,7 +645,12 @@ fn cleanup_unix_group_only(root_pid: u32, signal: rustix::process::Signal) {
 }
 
 #[cfg(unix)]
-fn cleanup_unix_tree(root_pid: u32, owner_token: &str, signal: rustix::process::Signal) {
+fn cleanup_unix_tree(
+    root_pid: u32,
+    owner_token: &str,
+    signal: rustix::process::Signal,
+    include_root: bool,
+) {
     use std::collections::HashSet;
 
     let Ok(raw_root) = i32::try_from(root_pid) else {
@@ -653,10 +683,10 @@ fn cleanup_unix_tree(root_pid: u32, owner_token: &str, signal: rustix::process::
 
     let mut pids = HashSet::new();
     let mut pgids = HashSet::new();
-    if raw_root != self_pid {
+    if include_root && raw_root != self_pid {
         pids.insert(raw_root);
     }
-    if raw_root != self_pgid {
+    if include_root && raw_root != self_pgid {
         pgids.insert(raw_root);
     }
 
@@ -723,5 +753,41 @@ fn cleanup_unix_tree(root_pid: u32, owner_token: &str, signal: rustix::process::
         if let Some(pid) = rustix::process::Pid::from_raw(p) {
             let _ = rustix::process::kill_process(pid, signal);
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::{process::Command, thread, time::Duration};
+
+    use super::cleanup_unix_tree;
+
+    fn alive(child: &mut std::process::Child) -> bool {
+        thread::sleep(Duration::from_millis(100));
+        child.try_wait().unwrap().is_none()
+    }
+
+    // After a shell is reaped its PID can be reused. Closing its tab must then
+    // leave whatever process now holds that PID alone.
+    #[test]
+    fn a_reaped_root_pid_is_not_signalled() {
+        let mut stranger = Command::new("sleep").arg("30").spawn().unwrap();
+        cleanup_unix_tree(
+            stranger.id(),
+            "token-of-a-closed-pty",
+            rustix::process::Signal::KILL,
+            false,
+        );
+        assert!(alive(&mut stranger), "an unrelated process was killed");
+
+        cleanup_unix_tree(
+            stranger.id(),
+            "token-of-a-closed-pty",
+            rustix::process::Signal::KILL,
+            true,
+        );
+        assert!(!alive(&mut stranger), "a live root must still be killed");
     }
 }

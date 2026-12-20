@@ -297,6 +297,34 @@ describe("TerminalTabView", () => {
     expect(fakeXterm.isDisposed()).toBe(true);
   });
 
+  test("a shell that finishes starting after its tab is gone is closed, not left running", async () => {
+    const fakeXterm = createFakeXterm();
+    const mock = createMockTerminalClient(baseInfo);
+    let finishSpawn: (info: TerminalInfo) => void = () => {};
+    vi.mocked(mock.client.spawn).mockImplementationOnce(
+      () =>
+        new Promise<TerminalInfo>((resolve) => {
+          finishSpawn = resolve;
+        }),
+    );
+
+    const { unmount } = render(
+      <TerminalTabView
+        owner={owner}
+        active
+        client={mock.client}
+        createHandle={fakeXterm.factory}
+      />,
+    );
+    await waitFor(() => expect(mock.client.spawn).toHaveBeenCalled());
+    unmount();
+    await act(async () => {
+      finishSpawn({ ...baseInfo, id: "term-late" });
+    });
+
+    expect(mock.client.close).toHaveBeenCalledWith("term-late");
+  });
+
   test("shows Hidden from agents in footer, tooltip, and crossed-eye tab icon", async () => {
     const fakeXterm = createFakeXterm();
     const mock = createMockTerminalClient({

@@ -322,6 +322,12 @@ export function TerminalTabView({
 
       let resolved: TerminalInfo | null = null;
       let respawned = false;
+      // A shell started here that no tab adopts would run until the app quits.
+      const discardIfStale = (id: string) => {
+        if (generation === generationRef.current) return false;
+        void client.close(id).catch(() => {});
+        return true;
+      };
 
       if (existingId) {
         try {
@@ -351,6 +357,7 @@ export function TerminalTabView({
           setSpawnError(describeFailure(reason, "start the terminal"));
           return;
         }
+        if (discardIfStale(resolved.id)) return;
       }
 
       if (generation !== generationRef.current) return;
@@ -365,7 +372,7 @@ export function TerminalTabView({
         } catch {
           // Keep the spawned session even if restoring hidden state failed.
         }
-        if (generation !== generationRef.current) return;
+        if (discardIfStale(resolved.id)) return;
       }
 
       notifyInfo(

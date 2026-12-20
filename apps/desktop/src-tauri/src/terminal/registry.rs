@@ -704,6 +704,13 @@ impl TerminalRegistry {
                 .sessions
                 .lock()
                 .map_err(|_| BridgeFailure::plain("Terminal registry state was poisoned"))?;
+            // `shutdown_all` sets the flag before draining under this lock, so checking
+            // here means a shell is either drained with the rest or never registered.
+            if self.shutting_down.load(Ordering::SeqCst) {
+                drop(sessions);
+                discard_live_pty(&live);
+                return Err(BridgeFailure::plain("ticketd is shutting down."));
+            }
             sessions.insert(id, Arc::clone(&session));
         }
 
@@ -858,6 +865,24 @@ impl TerminalRegistry {
         });
 
         let info = {
+            // Swap in the new shell only while the session is still registered: if it
+            // was closed or shut down during the restart, nothing would ever stop it.
+            let sessions = self
+                .sessions
+                .lock()
+                .map_err(|_| BridgeFailure::plain("Terminal registry state was poisoned"))?;
+            let still_open = !self.shutting_down.load(Ordering::SeqCst)
+                && sessions
+                    .get(id)
+                    .is_some_and(|current| Arc::ptr_eq(current, &session));
+            if !still_open {
+                drop(sessions);
+                discard_live_pty(&live);
+                return Err(BridgeFailure::coded(
+                    "not_found",
+                    "That terminal was closed.".into(),
+                ));
+            }
             let mut inner = session
                 .inner
                 .lock()
@@ -1390,6 +1415,12 @@ async fn stop_and_wait_session(session: &TerminalSession) {
         Arc::clone(&inner.live)
     };
     stop_live_pty(&live).await;
+}
+
+/// Kills a shell that was started but never registered, and frees its worktree claim.
+fn discard_live_pty(live: &LivePty) {
+    let _ = live.pty.kill();
+    live.release_worktree_claim();
 }
 
 async fn stop_live_pty(live: &LivePty) {
