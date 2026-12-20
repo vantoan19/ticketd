@@ -221,7 +221,7 @@ impl Tracked {
         if self.removed {
             return None;
         }
-        if self.provider == github::PROVIDER && self.affinity.is_none() {
+        if uses_repository_routing(&self.provider, self.affinity.as_deref()) {
             let repository = repository_for_partition(&self.partition);
             let rule = GithubRefreshJob::Rule(&repository);
             let tracked = tracked_job(
@@ -539,6 +539,11 @@ pub(super) fn select_connection<'a>(
         })
 }
 
+/// An explicit connection takes precedence over GitHub repository rules and bindings.
+pub(super) fn uses_repository_routing(provider: &str, affinity: Option<&str>) -> bool {
+    provider == GITHUB_INTEGRATION && affinity.is_none()
+}
+
 pub(super) fn selected_connection(
     connection: &Connection,
     ticket_id: &str,
@@ -555,8 +560,7 @@ pub(super) fn selected_connection(
             |row| row.get(0),
         )
         .optional()?;
-    if provider == GITHUB_INTEGRATION
-        && affinity.is_none()
+    if uses_repository_routing(provider, affinity.as_deref())
         && let Some(job) = github_integration::selected_job(connection, ticket_id, part)?
     {
         return Ok(Some(job));

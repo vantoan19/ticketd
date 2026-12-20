@@ -60,6 +60,17 @@ type TicketListValue = {
   pageCount: number;
 };
 
+function joinTicketPages(pages: readonly TicketPage[]): TicketListValue {
+  return {
+    tickets: [
+      ...new Map(
+        pages.flatMap(({ rows }) => rows).map((ticket) => [ticket.id, ticket]),
+      ).values(),
+    ],
+    pageCount: pages.length,
+  };
+}
+
 export const ticketListRead = pagedRead<
   TicketListArgs,
   TicketPage,
@@ -82,14 +93,7 @@ export const ticketListRead = pagedRead<
     };
   },
   next: (page) => page.nextOffset,
-  join: (pages) => ({
-    tickets: [
-      ...new Map(
-        pages.flatMap(({ rows }) => rows).map((ticket) => [ticket.id, ticket]),
-      ).values(),
-    ],
-    pageCount: pages.length,
-  }),
+  join: joinTicketPages,
   // A Ticket a write returned changes its row in place in every cached list.
   seededBy: { ticket: (ticket, page) => withTicket(page, ticket) },
   failure: "load tickets",
@@ -124,14 +128,7 @@ export const boardColumnCardsRead = pagedRead<
     return { rows: page.rows, nextOffset: page.next_offset };
   },
   next: (page) => page.nextOffset,
-  join: (pages) => ({
-    tickets: [
-      ...new Map(
-        pages.flatMap(({ rows }) => rows).map((ticket) => [ticket.id, ticket]),
-      ).values(),
-    ],
-    pageCount: pages.length,
-  }),
+  join: joinTicketPages,
   failure: ({ status }) => `load ${status} tickets`,
   more: ({ status }) => `load more ${status} tickets`,
 });

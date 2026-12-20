@@ -373,9 +373,10 @@ pub(crate) fn unavailable_ticket_ids(
         routes
             .iter()
             .filter(|route| {
-                route.provider == super::github_integration::GITHUB_INTEGRATION
-                    && !route.removed
-                    && route.affinity.is_none()
+                super::configured_storage::uses_repository_routing(
+                    &route.provider,
+                    route.affinity.as_deref(),
+                ) && !route.removed
                     && !route.github_bound
             })
             .map(|route| super::github_integration::repository_for_partition(&route.partition)),
@@ -386,12 +387,13 @@ pub(crate) fn unavailable_ticket_ids(
         let failed = route.error.as_deref().is_some_and(|code| {
             code != FailureCode::NotConfigured.as_str() && unavailable_error(code)
         });
-        let github_route = route.provider == super::github_integration::GITHUB_INTEGRATION
-            && route.affinity.is_none()
-            && (route.github_bound
-                || repositories.contains(&super::github_integration::repository_for_partition(
-                    &route.partition,
-                )));
+        let github_route = super::configured_storage::uses_repository_routing(
+            &route.provider,
+            route.affinity.as_deref(),
+        ) && (route.github_bound
+            || repositories.contains(&super::github_integration::repository_for_partition(
+                &route.partition,
+            )));
         if route.removed || failed {
             unavailable.insert(route.id);
         } else if !github_route {

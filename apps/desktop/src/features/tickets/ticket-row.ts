@@ -1,5 +1,9 @@
 import { externalDuplicateTarget } from "./ticket-source";
-import type { BrowseTicket } from "@/lib/api/client";
+import type { BrowseTicket, Ticket } from "@/lib/api/client";
+
+export function isFullTicket(ticket: BrowseTicket): ticket is Ticket {
+  return "body" in ticket;
+}
 
 export type RowScope = {
   /** Show the Plan when the view spans several Plans. */
@@ -22,7 +26,7 @@ export function readiness(ticket: BrowseTicket): Readiness {
   if (ticket.availability === "Ready") return { kind: "ready" };
   let first: { reference: string; trashed: boolean } | null | undefined;
   let count: number;
-  if ("body" in ticket) {
+  if (isFullTicket(ticket)) {
     const blockers = ticket.prerequisites.filter((item) => item.unresolved);
     first = blockers[0];
     count = blockers.length;
@@ -53,7 +57,7 @@ export function readyForReview(ticket: BrowseTicket): boolean {
 }
 
 export function progressSummary(ticket: BrowseTicket) {
-  return "body" in ticket ? ticket.progress_summary : ticket.latest_update;
+  return isFullTicket(ticket) ? ticket.progress_summary : ticket.latest_update;
 }
 
 /** Visible form: the count comes right after the first blocker so truncation cannot hide it. */

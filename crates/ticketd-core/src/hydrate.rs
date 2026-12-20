@@ -271,6 +271,16 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
     Ok(())
 }
 
+struct RowSource {
+    provider: String,
+    locator: String,
+    display: String,
+    cached_name: Option<String>,
+    cached_icon: Option<String>,
+    ownership: Ownership,
+    category: StateCategory,
+}
+
 /// Fills in what list and board rows show about their relationships.
 pub(crate) fn rows(connection: &Connection, rows: &mut [TicketRow]) -> Result<(), Error> {
     if rows.is_empty() {
@@ -299,15 +309,15 @@ pub(crate) fn rows(connection: &Connection, rows: &mut [TicketRow]) -> Result<()
             } else {
                 Ownership::Local
             };
-            Ok((
+            Ok(RowSource {
                 provider,
                 locator,
                 display,
-                row.get::<_, Option<String>>(4)?,
-                row.get::<_, Option<String>>(5)?,
+                cached_name: row.get(4)?,
+                cached_icon: row.get(5)?,
                 ownership,
-                StateCategory::parse(&row.get::<_, String>(7)?),
-            ))
+                category: StateCategory::parse(&row.get::<_, String>(7)?),
+            })
         },
     )?;
     let external_ids: Vec<_> = pills
@@ -315,7 +325,7 @@ pub(crate) fn rows(connection: &Connection, rows: &mut [TicketRow]) -> Result<()
         .filter(|(_, values)| {
             values
                 .first()
-                .is_some_and(|value| value.5 == Ownership::External)
+                .is_some_and(|value| value.ownership == Ownership::External)
         })
         .map(|(id, _)| id.as_str())
         .collect();
@@ -334,7 +344,7 @@ pub(crate) fn rows(connection: &Connection, rows: &mut [TicketRow]) -> Result<()
         connection,
         pills
             .values()
-            .filter_map(|values| values.first().map(|value| value.0.as_str())),
+            .filter_map(|values| values.first().map(|value| value.provider.as_str())),
     )?;
     for row in rows.iter_mut() {
         let id = row.id.as_str();
@@ -349,7 +359,7 @@ pub(crate) fn rows(connection: &Connection, rows: &mut [TicketRow]) -> Result<()
         row.duplicate_of = first(&mut duplicate_of, id).map(|(_, reference)| reference);
         row.latest_update = first(&mut latest, id);
         row.publication_pending = publishing.iter().any(|publishing| publishing == id);
-        row.source = if let Some((
+        row.source = if let Some(RowSource {
             provider,
             locator,
             display,
@@ -357,7 +367,7 @@ pub(crate) fn rows(connection: &Connection, rows: &mut [TicketRow]) -> Result<()
             cached_icon,
             ownership,
             category,
-        )) = first(&mut pills, id)
+        }) = first(&mut pills, id)
         {
             let description = descriptions.get(&provider).map(std::ops::Deref::deref);
             let (provider_name, place, number, place_label) =

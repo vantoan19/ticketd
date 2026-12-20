@@ -1,3 +1,4 @@
+import { isFullTicket } from "./ticket-row";
 import { useEffect, useState } from "react";
 import type { BrowseTicket, Ticket } from "@/lib/api/client";
 import { sourcesClient, type PublicationPreview } from "@/lib/api/sources";
@@ -59,14 +60,14 @@ export function usePublicationPreview(
     preview: PublicationPreview;
   } | null>(null);
   const reference = ticket?.reference;
-  const full = ticket && "body" in ticket ? ticket : undefined;
+  const full = ticket && isFullTicket(ticket) ? ticket : undefined;
   const routeBasis = JSON.stringify([
     reference,
     ticket?.project_id,
     ticket?.status,
     ticket?.trashed,
     ticket &&
-      ("body" in ticket
+      (isFullTicket(ticket)
         ? ticket.publication?.state
         : ticket.publication_pending),
     target?.provider,
