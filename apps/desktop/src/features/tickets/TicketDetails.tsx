@@ -18,7 +18,6 @@ import { Kbd } from "@/components/ui/kbd";
 import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
 import {
   MainObjectAttachmentOpenerContext,
-  MainObjectDetailsPopover,
   MainObjectDocumentNavigationProvider,
   MainObjectOwnerKeyContext,
   MainObjectTabsPanel,
@@ -28,7 +27,6 @@ import {
   openDocumentInMainObjectTab,
   useActiveTabDocumentId,
   useContainerWidth,
-  useMainObjectDetailsState,
   useMainObjectPanelState,
   useMainObjectTabs,
   type MainObjectAttachmentOpener,
@@ -38,7 +36,6 @@ import {
 import { WebLinkNavigationProvider } from "@/features/tabs/web-link-routing";
 import { TicketHeader } from "@/features/tickets/TicketHeader";
 import "@/features/tabs/record-tab.css";
-import { TicketDetailsSidebar } from "@/features/tickets/TicketDetailsSidebar";
 import { useBackLayer } from "@/lib/back-layers";
 import { attachQuietScroll, attachSmartStickyRail } from "./detail-scroll";
 import {
@@ -177,8 +174,6 @@ export function TicketDetails({
     },
     [connectWorkspace],
   );
-  const detailsId = useId();
-  const detailsToggleRef = useRef<HTMLButtonElement>(null);
   const ticketMainActive =
     !embedded &&
     !hidden &&
@@ -195,27 +190,11 @@ export function TicketDetails({
   const tabsPanelOpen = ticketMainActive && panelState.open;
   const panelWidth = clampTabsPanelWidth(panelState.width, layoutWidth);
   const ticketOwnerKey = selected ? mainObjectKey("ticket", selected) : null;
-  const { detailsDocked, detailsOpen, toggleDetails, closeDetails } =
-    useMainObjectDetailsState({
-      canvasWidth: layoutWidth,
-      tabsPanelOpen,
-      panelWidth,
-      // Open when there is room (Design v4); an unmeasured pane stays closed.
-      defaultOpen: layoutWidth > 0,
-      enabled: ticketMainActive,
-      ownerKey: ticketOwnerKey,
-    });
   const [tabsExpanded, setTabsExpanded] = useState(false);
   if ((!tabsPanelOpen || !ticketMainActive) && tabsExpanded) {
     setTabsExpanded(false);
   }
-  useBackLayer(
-    ticketMainActive && (tabsExpanded || (detailsOpen && detailsDocked)),
-    () => {
-      if (tabsExpanded) setTabsExpanded(false);
-      else closeDetails();
-    },
-  );
+  useBackLayer(ticketMainActive && tabsExpanded, () => setTabsExpanded(false));
   const openAttachmentInTabs = useCallback<MainObjectAttachmentOpener>(
     (attachment, options) => {
       if (!ticketTabStore) return;
@@ -441,18 +420,6 @@ export function TicketDetails({
     mention: (target) => latest.current.setSelected(target.reference, target),
     expand: () => latest.current.onExpand(),
   }));
-  const detailsSidebar =
-    ticketMainActive && selected ? (
-      <OpenTicket reference={selected} seed={preview}>
-        <TicketDetailsSidebar
-          projects={projects}
-          plans={plans}
-          select={openTicketReference}
-          onNavigate={detailsDocked ? closeDetails : undefined}
-        />
-      </OpenTicket>
-    ) : null;
-
   const workspaceContent = (
     <MainObjectAttachmentOpenerContext.Provider
       value={ticketMainActive ? openAttachmentInTabs : null}
@@ -501,11 +468,6 @@ export function TicketDetails({
                   {...(onAdjacent && { onAdjacent })}
                   positionOnly={besidePane}
                   {...(ticketMainActive && {
-                    detailsOpen,
-                    detailsDocked,
-                    detailsId,
-                    detailsToggleRef,
-                    onToggleDetails: toggleDetails,
                     tabsOpen: tabsPanelOpen,
                     tabsRunningTerminal,
                     onToggleTabs: () => mainTabs.registry.togglePanel(),
@@ -513,7 +475,7 @@ export function TicketDetails({
                 />
                 <div
                   ref={setScroller}
-                  className={`detail-scroll q-scroll${ticketMainActive && detailsOpen ? " record-tab-ticket-body" : ""}`}
+                  className="detail-scroll q-scroll"
                   onScroll={(event) => {
                     const scroller = event.currentTarget;
                     const title = scroller.querySelector<HTMLElement>(
@@ -566,7 +528,7 @@ export function TicketDetails({
                         active={reference === selected}
                         reading={reference === selected && !hidden && !leaving}
                         openFromPeek={peek ? pageActions.expand : undefined}
-                        rail={expanded && !narrow && !detailsOpen}
+                        rail={expanded && !narrow}
                         suppressDecisionCard={suppressDecisionCard}
                         hidden={hidden || reference !== selected}
                         swap={swap.swapped && reference === selected}
@@ -586,7 +548,6 @@ export function TicketDetails({
                           mention?.reference === reference ? mention : null
                         }
                         actions={pageActions}
-                        detailsHosted={ticketMainActive && detailsOpen}
                       />
                     );
                   })}
@@ -594,28 +555,7 @@ export function TicketDetails({
               </>
             )}
           </TicketAgentSession>
-          {ticketMainActive && detailsOpen && detailsDocked && (
-            <MainObjectDetailsPopover
-              id={detailsId}
-              open
-              onClose={closeDetails}
-              returnFocus={detailsToggleRef}
-            >
-              {detailsSidebar}
-            </MainObjectDetailsPopover>
-          )}
         </section>
-        {ticketMainActive && detailsOpen && !detailsDocked && (
-          <aside
-            id={detailsId}
-            className="main-details-column"
-            data-details-column=""
-            aria-label="Ticket details"
-          >
-            <div className="main-details-header">Details</div>
-            {detailsSidebar}
-          </aside>
-        )}
         {ticketMainActive && selected && ticketTabStore && (
           <MainObjectTabsPanel
             owner={{
@@ -699,7 +639,6 @@ const OpenedPage = memo(function OpenedPage({
   inboxTarget,
   mention,
   actions,
-  detailsHosted,
 }: {
   reference: string;
   active: boolean;
@@ -719,7 +658,6 @@ const OpenedPage = memo(function OpenedPage({
   /** The mention being followed, when it is on this page. */
   mention: FollowedMention | null;
   actions: PageActions;
-  detailsHosted: boolean;
 }) {
   return (
     <OpenTicket reference={reference} seed={seed} hidden={hidden}>
@@ -741,7 +679,6 @@ const OpenedPage = memo(function OpenedPage({
         )}
         mention={mention && !mention.noteId && mention.ready ? mention : null}
         onMention={actions.mention}
-        detailsHosted={detailsHosted}
       />
     </OpenTicket>
   );

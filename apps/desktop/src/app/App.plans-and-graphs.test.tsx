@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { recordActorName } from "@/features/tickets/record-origin";
 import { vi } from "vitest";
 
 vi.mock(
@@ -42,7 +41,6 @@ import { syncStatus } from "@/features/sync/sync-fixtures";
 import {
   bridge,
   bulkTicket,
-  chooseTicketAction,
   counted,
   graphAvailability,
   paletteTickets,
@@ -594,10 +592,7 @@ test.each([
     const update = await screen.findByRole("article", {
       name: `Update by ${agent}`,
     });
-    // Activity shows the agent's display name (Design v4): "codex" reads "Codex".
-    expect(
-      within(update).getByText(recordActorName(agent) ?? agent),
-    ).toBeTruthy();
+    expect(within(update).getByText(agent)).toBeTruthy();
     expect(publisherMark(update.closest('[data-slot="comment-row"]')!)).toBe(
       viewBox,
     );
@@ -2271,7 +2266,7 @@ test.each([false, true])(
           .closest(".detail-header") as HTMLElement,
       ).queryByText("Approval needed"),
     ).toBeNull();
-    await chooseTicketAction("Close ticket details");
+    fireEvent.click(screen.getByRole("button", { name: /Close ticket/ }));
     fireEvent.click(screen.getByRole("button", { name: /Focused Ticket/ }));
     expect(
       await screen.findByRole("region", { name: "Agents on this ticket" }),

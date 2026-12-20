@@ -371,20 +371,3 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-/* Design v4 `.fact .i` chevron after the Status value in Ticket Details. */
-.ticket-details-chevron {
-  flex: none;
-  color: var(--muted-foreground);
-}
-
-/* The picker wraps its trigger in an anchor; in a Details fact the anchor takes
-   the value column and the trigger is as wide as its content. */
-.main-details-fact > .ticket-command-anchor {
-  display: flex;
-  flex: 1 1 0;
-  min-width: 0;
-}
-.main-details-fact > .ticket-command-anchor > .main-details-fact-value-btn {
-  flex: 0 1 auto;
-}

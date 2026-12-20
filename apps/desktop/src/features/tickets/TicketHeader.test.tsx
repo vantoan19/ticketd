@@ -272,9 +272,6 @@ test("the actions menu captions the update and orders the available actions", as
     "Export Markdown with files…",
     "Mark as duplicate…",
     "",
-    "Expand ticket",
-    "Close ticket detailsEsc",
-    "",
     "Move to Trash",
   ]);
   for (const row of [...within(menu).getAllByRole("menuitem")]) {
@@ -389,6 +386,7 @@ test("the actions menu opens the graph, the duplicate dialog, and trash", async 
     screen.getByRole("button", { name: "Ticket actions" }),
   );
   await chooseAction("Move to Trash");
+  // Moving to Trash first checks the ticket's running Terminals and Browser tabs.
   await waitFor(() =>
     expect(bridge.invoke).toHaveBeenCalledWith("set_trashed", {
       reference: "T-KQ1",
@@ -503,13 +501,10 @@ test("Next onto the last ticket hands focus to Previous, not to nowhere", () => 
   );
 });
 
-test("expanded view offers Show beside the list instead of Expand", async () => {
+test("expanded view offers Show beside the list instead of Expand", () => {
   const props = header({ expanded: true });
-  openActions();
-  expect(screen.queryByRole("menuitem", { name: "Expand ticket" })).toBeNull();
-  fireEvent.click(
-    await screen.findByRole("menuitem", { name: "Show beside the list" }),
-  );
+  expect(screen.queryByRole("button", { name: "Expand ticket" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show beside the list" }));
   expect(props.onReturn).toHaveBeenCalled();
 });
 
@@ -588,7 +583,7 @@ test("a compact stacked header keeps Back, reference copy, and the list position
   expect(onReturn).toHaveBeenCalledOnce();
 });
 
-test("docked header beside Chat omits the redundant return-to-list breadcrumb while keeping Expand and Close", async () => {
+test("docked header beside Chat omits the redundant return-to-list breadcrumb while keeping Expand and Close", () => {
   const onExpand = vi.fn();
   const onClose = vi.fn();
   render(
@@ -612,19 +607,16 @@ test("docked header beside Chat omits the redundant return-to-list breadcrumb wh
   expect(
     screen.queryByRole("button", { name: /Back to Discuss lease guard/ }),
   ).toBeNull();
-  await chooseAction("Expand ticket");
-  await chooseAction("Close ticket details");
+  fireEvent.click(screen.getByRole("button", { name: "Expand ticket" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close ticket details" }));
   expect(onExpand).toHaveBeenCalledTimes(1);
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
-test("embedded omits only Close ticket details while keeping Expand ticket intact", async () => {
+test("embedded omits only Close ticket details while keeping Expand ticket intact", () => {
   header({ embedded: true });
-  openActions();
   expect(
-    await screen.findByRole("menuitem", { name: "Expand ticket" }),
-  ).toBeTruthy();
-  expect(
-    screen.queryByRole("menuitem", { name: "Close ticket details" }),
+    screen.queryByRole("button", { name: "Close ticket details" }),
   ).toBeNull();
+  expect(screen.getByRole("button", { name: "Expand ticket" })).toBeTruthy();
 });

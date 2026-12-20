@@ -10,11 +10,6 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { TicketDetails } from "./TicketDetails";
-import {
-  clearMainObjectViewMemory,
-  writeDetailsPreference,
-} from "@/features/tabs/record-tab-navigation";
-import { mainObjectKey } from "@/features/tabs/tabs-storage";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import type { Ticket } from "@/lib/api/client";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
@@ -49,9 +44,6 @@ const changes: object[] = [];
 let following = false;
 let reminder: string | null = null;
 beforeEach(() => {
-  // These tests read the property bar, which Details replaces while it is open.
-  clearMainObjectViewMemory();
-  writeDetailsPreference(mainObjectKey("ticket", "T-KQ1"), false);
   callbacks = [];
   following = false;
   reminder = null;
@@ -146,7 +138,7 @@ test("the compact pane keeps Copy, position, and navigation in the header", asyn
     "Back to All tickets",
     "Previous ticket",
     "Next ticket",
-    "Ticket actions",
+    "Close ticket details",
   ])
     expect(within(header).getByRole("button", { name })).toBeTruthy();
   fireEvent.keyDown(
@@ -159,9 +151,6 @@ test("the compact pane keeps Copy, position, and navigation in the header", asyn
   expect(within(menu).getByText("2 of 11 in progress")).toBeTruthy();
   expect(
     within(menu).getByRole("menuitem", { name: "Copy reference" }),
-  ).toBeTruthy();
-  expect(
-    within(menu).getByRole("menuitem", { name: "Close ticket details" }),
   ).toBeTruthy();
 });
 
