@@ -89,7 +89,7 @@ pub(super) fn configure_browser_data_store(
 }
 
 #[cfg(target_os = "windows")]
-fn configure_signin_window_data_dir<'a>(
+pub(super) fn configure_signin_window_data_dir<'a>(
     app: &AppHandle,
     builder: tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle>,
 ) -> Result<tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle>, BridgeFailure> {
