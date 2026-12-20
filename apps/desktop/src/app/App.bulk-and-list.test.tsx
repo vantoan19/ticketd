@@ -27,6 +27,7 @@ import { githubSource } from "@/test/source-fixtures";
 import { DraftRecoveryProvider } from "@/lib/draft-recovery";
 import type { SourceHealth } from "@/lib/api/sources";
 import { chooseFilter } from "@/test/filters";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { setPreference } from "@/lib/preferences";
 import {
   act,
@@ -43,6 +44,7 @@ import { launch } from "@/components/layout/launch";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { syncStatus, syncSettings } from "@/features/sync/sync-fixtures";
 import {
+  altBack,
   bridge,
   bulkTicket,
   counted,
@@ -787,6 +789,19 @@ test("a completed Workspace restore clears Chat drafts even when recovery cannot
       { chat: chatState({ id: chatId, title: "Common Chat" }), items: [] },
     ],
   });
+  const summaries = await client.listAttentionChats();
+  let finishSummaries!: (rows: typeof summaries) => void;
+  const oldSummaryRead = new Promise<typeof summaries>((resolve) => {
+    finishSummaries = resolve;
+  });
+  const list = vi.spyOn(client, "listAttentionChats");
+  const lateSummaries = {
+    ...summaries,
+    active: summaries.active.map((row) => ({
+      ...row,
+      title: "Old Workspace Chat",
+    })),
+  };
   vi.spyOn(client, "captureAttachment").mockResolvedValue({
     name: "old.txt",
     dataUrl: "data:text/plain;base64,b2xk",
@@ -894,6 +909,11 @@ test("a completed Workspace restore clears Chat drafts even when recovery cannot
   fireEvent.click(screen.getByRole("button", { name: "Start Chat" }));
   expect(create).toHaveBeenCalledTimes(1);
 
+  list.mockClear();
+  list.mockReturnValueOnce(oldSummaryRead);
+  await act(async () => client.patch(chatId, { title: "Common Chat" }));
+  expect(list).toHaveBeenCalledTimes(1);
+
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   fireEvent.click(
     within(
@@ -926,6 +946,11 @@ test("a completed Workspace restore clears Chat drafts even when recovery cannot
   ).toHaveProperty("value", "");
   fireEvent.click(await chat());
   expect(await message()).toHaveProperty("value", "");
+  await act(async () => finishSummaries(lateSummaries));
+  expect(
+    screen.queryByRole("button", { name: /^Old Workspace Chat,/ }),
+  ).toBeNull();
+  expect(await chat()).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Remove old.txt" })).toBeNull();
   expect(screen.queryByText("Old quoted words")).toBeNull();
   expect(screen.queryByText(/Too late/)).toBeNull();
@@ -1523,6 +1548,7 @@ test("Show more adds the next page under the rows and keeps the selection", asyn
 test.each([
   "later pages",
   "row layout",
+  "a delay laying out List padding after Inbox",
   "manual scroll",
   "PageDown at the current scroll limit",
   "keyboard selection",
@@ -1531,15 +1557,19 @@ test.each([
   "a shorter viewport before row layout finishes",
   "a taller viewport before row layout finishes",
 ])(
-  "All tickets keeps its place after visiting a Plan with %s",
+  "All tickets keeps its saved Place when returning after %s",
   async (delay) => {
     const plan = { id: "P-launch", name: "Launch", archived: false };
     const all = Array.from({ length: 51 }, (_, index) =>
       bulkTicket(index + 1, { title: `Ticket ${index + 1}` }),
     );
     const shorter = delay === "a shorter result and viewport resize";
+    const delayedPadding =
+      delay === "a delay laying out List padding after Inbox";
+    if (delayedPadding) viewportState.narrowViewport = true;
     let available = all.length;
-    let viewportHeight = 824;
+    let viewportHeight = delayedPadding ? 852 : 824;
+    let listPadding = delayedPadding ? 30 : 0;
     let extraHeight = 0;
     let holdLaterPages = false;
     let holdRowLayout = false;
@@ -1558,6 +1588,7 @@ test.each([
     )!;
     const RealResizeObserver = window.ResizeObserver;
     let rowsResized: (() => void) | undefined;
+    let paddingResized: (() => void) | undefined;
     let viewportResized: (() => void) | undefined;
     window.ResizeObserver = class extends RealResizeObserver {
       private readonly report: () => void;
@@ -1565,14 +1596,18 @@ test.each([
         super(callback);
         this.report = () => callback([], this);
       }
-      override observe(target: Element) {
+      override observe(target: Element, options?: ResizeObserverOptions) {
         super.observe(target);
-        if (target.matches(".ticket-rows")) rowsResized = this.report;
+        if (target.matches(".ticket-rows")) {
+          rowsResized = this.report;
+          if (options?.box === "border-box") paddingResized = this.report;
+        }
         if (target.matches(".ticket-scroll")) viewportResized = this.report;
       }
       override disconnect() {
         super.disconnect();
         if (rowsResized === this.report) rowsResized = undefined;
+        if (paddingResized === this.report) paddingResized = undefined;
         if (viewportResized === this.report) viewportResized = undefined;
       }
     };
@@ -1586,7 +1621,9 @@ test.each([
               "[data-ticket-reference]",
             ).length;
             return (
-              Math.min(count, holdRowLayout ? 50 : count) * 28 + extraHeight
+              Math.min(count, holdRowLayout ? 50 : count) * 28 +
+              extraHeight +
+              listPadding
             );
           };
           if (!Object.hasOwn(this, "scrollHeight")) {
@@ -1641,20 +1678,30 @@ test.each([
       });
       await flush();
 
-      fireEvent.click(screen.getByRole("button", { name: /^Launch/ }));
+      if (delayedPadding) {
+        fireEvent.keyDown(document.activeElement!, { key: "g" });
+        fireEvent.keyDown(document.activeElement!, { key: "i" });
+      } else fireEvent.click(screen.getByRole("button", { name: /^Launch/ }));
       await flush();
-      expect(screen.getByRole("heading", { name: "Launch" })).toBeTruthy();
+      expect(
+        screen.getByRole("heading", {
+          name: delayedPadding ? "Inbox" : "Launch",
+        }),
+      ).toBeTruthy();
       if (shorter) available = 50;
       if (delay === "later pages" || shorter) {
         // Let the inactive result expire while its Place is still remembered.
         await act(async () => vi.advanceTimersByTime(61 * 60 * 1000));
         holdLaterPages = !shorter;
-      } else holdRowLayout = true;
+      } else if (delayedPadding) listPadding = 0;
+      else holdRowLayout = true;
 
-      fireEvent.click(screen.getByRole("button", { name: "All tickets" }));
+      if (delayedPadding) fireEvent.keyDown(window, altBack);
+      else fireEvent.click(screen.getByRole("button", { name: "All tickets" }));
       await flush();
       expect(rows()).toHaveLength(holdLaterPages ? 50 : available);
-      if (holdRowLayout || shorter) expect(list().scrollTop).toBe(576);
+      if (holdRowLayout || shorter || delayedPadding)
+        expect(list().scrollTop).toBe(576);
       if (delay === "manual scroll") {
         fireEvent.wheel(list(), { deltaY: -376 });
         fireEvent.scroll(list(), { target: { scrollTop: 200 } });
@@ -1704,7 +1751,11 @@ test.each([
         expect(scroller.scrollTop).toBe(viewportHeight === 820 ? 576 : 574);
       }
       holdRowLayout = false;
-      rowsResized?.();
+      if (delayedPadding) {
+        // WebKit can lay out the padding after all rows have their final height.
+        listPadding = 30;
+        paddingResized?.();
+      } else rowsResized?.();
       releaseLaterPages();
       await flush();
 
@@ -1909,6 +1960,12 @@ test("Board Retry restores its header total and each well through one shared ref
       (args as { filter?: { status?: string } })?.filter?.status,
   );
   expect(wellReads).toHaveLength(6);
+  const countReads = bridge.invoke.mock.calls.filter(
+    ([command]) => command === "count_tickets",
+  );
+  expect(countReads).toEqual([
+    ["count_tickets", { filter: expect.objectContaining({ status: null }) }],
+  ]);
 });
 
 test("a failed Board status stays on its card with anchored Details and the same Retry intent", async () => {
@@ -2250,7 +2307,7 @@ test("the ticket detail bounds one document scroller and keeps properties in the
     id: "1",
     reference: "T-KQ1",
     title: "First",
-    body: "",
+    body: "Body fetched on open.",
     status: "Todo",
     trashed: false,
     tags: [],
@@ -2261,15 +2318,20 @@ test("the ticket detail bounds one document scroller and keeps properties in the
     parent: null,
     children: [],
   };
+  const open = deferred<typeof ticket>();
   bridge.invoke.mockImplementation(async (command: string) => {
     if (command === "find_tickets") return [ticket];
-    if (command === "show_ticket") return ticket;
+    if (command === "show_ticket") return open.promise;
     return command === "count_tickets" ? bridgeDefault(command) : [];
   });
   const { container } = render(<App />);
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
+  expect(bridge.invoke).not.toHaveBeenCalledWith(
+    "show_ticket",
+    expect.objectContaining({ reference: ticket.reference }),
+  );
   fireEvent.click(screen.getByRole("button", { name: /First/ }));
   const panel = container
     .querySelector<HTMLElement>(".ticket-detail")!
@@ -2285,11 +2347,20 @@ test("the ticket detail bounds one document scroller and keeps properties in the
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "show_ticket",
+    expect.objectContaining({ reference: ticket.reference }),
+  );
+  expect(screen.queryByText(ticket.body)).toBeNull();
+  await act(async () => {
+    open.resolve(ticket);
+    await vi.advanceTimersByTimeAsync(0);
+  });
   const content = bounded[0]!.querySelector<HTMLElement>(".detail-content")!;
   const reading = content.querySelector<HTMLElement>(
     ":scope > .detail-document",
   )!;
-  expect(reading).toBeTruthy();
+  expect(within(reading).getByText(ticket.body)).toBeTruthy();
   expect(content.querySelector(":scope > .ticket-properties")).toBeNull();
   expect(
     within(reading).getByRole("group", { name: "Ticket properties" }),

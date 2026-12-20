@@ -7,7 +7,7 @@ import {
   focusableRecordTarget,
   openRecordTarget,
 } from "@/lib/context-menu-policy";
-import type { Project, Ticket } from "@/lib/api/client";
+import type { BrowseTicket, Project } from "@/lib/api/client";
 import { BulkActions } from "./bulk-ticket-actions";
 import { BulkTagDialog } from "./BulkTagDialog";
 import { Duplicates } from "./Duplicates";
@@ -42,14 +42,14 @@ export function TicketContextTarget({
   onOpenChange,
   children,
 }: {
-  ticket: Ticket;
+  ticket: BrowseTicket;
   projects: Project[];
   plans: PlanChoice[];
   onOpen: () => void;
   /** The list's bulk selection; a Board has none. */
   bulk?: BulkEdit;
   /** The tickets the list shows, for the bulk menu's counts. */
-  listed?: Ticket[];
+  listed?: BrowseTicket[];
   /** The ticket is open in the detail pane. */
   open?: boolean;
   ring?: ContextRing;

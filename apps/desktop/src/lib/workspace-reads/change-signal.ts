@@ -3,11 +3,12 @@ import { changesClient } from "@/lib/api/changes";
 /**
  * How the reads module learns that the Workspace changed. `subscribe` calls
  * `onChange` each time the core's change token moved since the last time it was
- * seen; `catchUp` reads the token now and counts it as seen, so a write the
- * desktop made itself does not start a second wave when the next poll arrives.
+ * seen. `onUnchanged` runs on ordinary polls with an unchanged token for
+ * visible reads that track intermediate state. `catchUp` reads the token now
+ * and counts it as seen, so the next poll does not repeat a local write’s refresh.
  */
 export type ChangeSignal = {
-  subscribe(onChange: () => void): () => void;
+  subscribe(onChange: () => void, onUnchanged?: () => void): () => void;
   catchUp(): Promise<void>;
 };
 
@@ -21,20 +22,20 @@ const POLL_MS = 2000;
  * delivers due reminders when the token is read.
  */
 export function pollWorkspaceChanges(everyMs = POLL_MS): ChangeSignal {
-  const listeners = new Set<() => void>();
+  const listeners = new Map<() => void, (() => void) | undefined>();
   let last: number | null = null;
   let timer: number | undefined;
   // Answers can arrive out of order; only a newer read may replace `last`.
   let sent = 0;
   let applied = 0;
 
-  /** Reads the token; resolves true when it moved since the last one applied. */
-  const read = async (): Promise<boolean> => {
+  /** Reads the token and compares it with the last one applied, if any. */
+  const read = async (): Promise<boolean | undefined> => {
     const order = ++sent;
     const token = await changesClient.token();
-    if (order < applied) return false;
+    if (order < applied) return undefined;
     applied = order;
-    const moved = last !== null && token !== last;
+    const moved = last === null ? undefined : token !== last;
     last = token;
     return moved;
   };
@@ -42,13 +43,15 @@ export function pollWorkspaceChanges(everyMs = POLL_MS): ChangeSignal {
   const poll = () =>
     void read()
       .then((moved) => {
-        if (moved) for (const listener of [...listeners]) listener();
+        if (moved === undefined) return;
+        for (const [onChange, onUnchanged] of [...listeners])
+          (moved ? onChange : onUnchanged)?.();
       })
       .catch(() => {});
 
   return {
-    subscribe(onChange) {
-      listeners.add(onChange);
+    subscribe(onChange, onUnchanged) {
+      listeners.set(onChange, onUnchanged);
       if (listeners.size === 1) {
         poll();
         timer = window.setInterval(poll, everyMs);

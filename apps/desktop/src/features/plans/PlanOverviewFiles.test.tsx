@@ -10,7 +10,11 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Attachment } from "@/lib/api/attachments";
-import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
+import {
+  bridgeDefault,
+  unknownCommands,
+  registeredFileAvailability,
+} from "@/test/bridge-defaults";
 import { planWorkFixture } from "@/test/plan-work-fixture";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { PlanOverviewFiles } from "./PlanOverviewFiles";
@@ -139,6 +143,11 @@ async function openPlan({
           return [];
         case "show_ticket":
           return members.find((ticket) => ticket.reference === args?.reference);
+        case "attachment_availability":
+          return registeredFileAvailability(
+            args,
+            filesByTicket.flat().map(({ id }) => id),
+          );
         case "attachment_preview":
           return {
             attachment: filesByTicket.flat().find(({ id }) => id === args?.id),

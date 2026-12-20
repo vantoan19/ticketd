@@ -1053,6 +1053,27 @@ impl Tracker {
         tracker
     }
 
+    pub(crate) fn include_earlier<'a>(
+        &mut self,
+        items: impl IntoIterator<Item = &'a ChatItem>,
+        start: Option<i64>,
+    ) {
+        let mut rebuilt = Self::default();
+        for item in items {
+            rebuilt.note(item);
+        }
+        rebuilt.sub_agents = std::mem::take(&mut self.sub_agents);
+        rebuilt.background_tasks = std::mem::take(&mut self.background_tasks);
+        rebuilt.older_sub_agent_tools = std::mem::take(&mut self.older_sub_agent_tools);
+        rebuilt
+            .older_sub_agent_tools
+            .retain(|tool| start.is_some_and(|start| tool.position < start));
+        // A live text delta can reach the view before its first stored checkpoint.
+        rebuilt.open.extend(std::mem::take(&mut self.open));
+        rebuilt.refold.clear();
+        *self = rebuilt;
+    }
+
     /// Starts from every background task of the Chat.
     pub fn with_background_tasks(mut self, tasks: &[ChatBackgroundTask]) -> Self {
         self.background_tasks = tasks.to_vec();
@@ -2541,6 +2562,19 @@ fn turn_item(turn: &ChatTurn) -> Item {
             },
             sub_agent: origin.sub_agent.clone(),
         }),
+    }
+}
+
+/// Whether a row can read differently when earlier context becomes visible.
+pub(crate) fn depends_on_history(item: &ChatItem) -> bool {
+    match item {
+        ChatItem::Interaction(_) => true,
+        ChatItem::Tool(tool) => tool.name == AGENT_CHANGES_RECORD_NAME,
+        ChatItem::Session(_)
+        | ChatItem::Message(_)
+        | ChatItem::Turn(_)
+        | ChatItem::Notice(_)
+        | ChatItem::SubAgentRun(_) => false,
     }
 }
 

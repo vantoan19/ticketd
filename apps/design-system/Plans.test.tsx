@@ -68,3 +68,14 @@ it("switches between the Plan and its members at a narrow width", async () => {
     screen.queryByRole("complementary", { name: "Plan tickets" }),
   ).toBeNull();
 }, 30000);
+
+it("shows each member in its own Plan Board column", async () => {
+  open(1500);
+  await screen.findByLabelText("Plan record");
+  fireEvent.click(await screen.findByRole("radio", { name: "Board" }));
+  const review = within(
+    await screen.findByRole("region", { name: "In review column" }),
+  );
+  expect(await review.findByText("Review keyboard access")).toBeTruthy();
+  expect(review.queryByText("Publish the guide")).toBeNull();
+}, 30000);

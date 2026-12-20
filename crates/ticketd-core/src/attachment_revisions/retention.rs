@@ -121,14 +121,20 @@ pub(crate) fn mark_file(
     let automatic = history(connection, file)?.into_iter().filter(|revision| {
         !revision.entry.current && revision.entry.label.is_none() && !revision.expired()
     });
+    let mut preview_expired = false;
     for (index, revision) in automatic.enumerate() {
         if age_expiry(&revision.entry, now).is_some() || index >= AUTOMATIC_LIMIT {
-            connection.execute(
+            let updated = connection.execute(
                 "UPDATE attachment_revisions SET expired_at = ?3
                  WHERE attachment_id = ?1 AND id = ?2 AND expired_at IS NULL",
                 params![file.id, revision.entry.id, expired_at],
             )?;
+            preview_expired |= updated != 0
+                && crate::attachment_previews::is_live_html_name(&revision.entry.filename);
         }
+    }
+    if preview_expired {
+        crate::attachment_previews::authorization::drain_delivery(connection)?;
     }
     Ok(())
 }

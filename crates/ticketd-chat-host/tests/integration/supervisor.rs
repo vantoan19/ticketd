@@ -10072,6 +10072,8 @@ mod background {
         assert_eq!(live.background_tasks, 1);
 
         f.emit(end("sh", BackgroundTaskOutcome::Completed)).await;
+        // Monitoring is derived from the persisted task, which can lag the harness event.
+        eventually(|| task(&f, "sh").state == BackgroundTaskState::Completed).await;
         assert_eq!(status(&f).await.rank, Rank::Done);
     }
 

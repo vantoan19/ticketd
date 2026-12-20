@@ -23,7 +23,7 @@ export function AttachmentWorkList({
 }) {
   return (
     <>
-      {view.groups.map(({ plan, id, open, files, entries }) => {
+      {view.groups.map(({ plan, id, open, count, entries, folded_count }) => {
         const label = plan?.name ?? "Open tickets";
         return (
           <section
@@ -33,13 +33,20 @@ export function AttachmentWorkList({
           >
             <GroupHeader
               label={label}
-              count={files.length}
+              count={count}
               open={open}
               onOpenChange={(next) => view.folds.setOpen(id, next)}
               roving={item(id)}
               foldShortcut="attachments-fold"
             />
-            {open && renderRows(entries, label)}
+            {open &&
+              (folded_count === undefined ? (
+                renderRows(entries, label)
+              ) : view.failure ? null : (
+                <div data-loading-file-rows="">
+                  <FilesListLoading count={2} label={`Loading ${label}`} />
+                </div>
+              ))}
           </section>
         );
       })}

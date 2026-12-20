@@ -779,7 +779,8 @@ export function TicketWorkspaceView({
         observer = null;
       }
       if (content && observer) {
-        observer.observe(content);
+        // List padding can finish layout after the rows reach their full height.
+        observer.observe(content, { box: "border-box" });
         observer.observe(rows);
       }
       return cleanup;

@@ -29,6 +29,12 @@ pub struct TicketWithUpdate {
     pub latest_update: Option<crate::LatestUpdate>,
 }
 
+#[derive(Debug, Serialize)]
+pub struct TicketRowPage {
+    pub rows: Vec<TicketRow>,
+    pub next_offset: Option<u32>,
+}
+
 use crate::{Error, Ticket, Workspace, listed_ticket_from_row, read_scope, relationships};
 use crate::{Status, StatusCounts};
 use rusqlite::{Connection, params, params_from_iter, types::Value};
@@ -127,6 +133,7 @@ pub struct TicketMetadata {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TicketRow {
     pub id: String,
+    pub local_number: i64,
     pub reference: String,
     pub title: String,
     pub status: Status,
@@ -136,13 +143,16 @@ pub struct TicketRow {
     pub availability: Option<String>,
     pub updated_at: Option<String>,
     pub tags: Vec<String>,
-    /// The latest Activity, with the start of its brief.
+    /// The latest progress Activity, with a bounded brief.
     pub latest_update: Option<crate::LatestUpdate>,
-    /// Set only while an external source owns the ticket.
+    /// Source labels, ownership and available actions, including retained provenance.
     pub source: Option<SourcePill>,
     pub parent: Option<crate::hierarchy::RelatedTicket>,
     pub duplicate_of: Option<String>,
     pub prerequisites: PrerequisiteCounts,
+    pub first_unresolved: Option<relationships::Prerequisite>,
+    /// An open publication attempt needs to be resolved before another can start.
+    pub publication_pending: bool,
 }
 
 /// A ticket offered to pick up or link: who it is and when it last changed.
@@ -225,7 +235,7 @@ pub(crate) fn suggestion_candidates(
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
-/// Who owns an externally owned ticket, as its row names it.
+/// What the row shows about an external source and which actions are available.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SourcePill {
     pub provider: String,
@@ -236,6 +246,14 @@ pub struct SourcePill {
     /// The provider's short number for the issue, such as "#98".
     pub number: String,
     pub display: String,
+    pub ownership: crate::source::Ownership,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_icon_svg: Option<String>,
+    pub place_label: String,
+    pub unavailable: bool,
+    pub status_choices: Vec<Status>,
+    pub duplicate_target: Option<crate::source::DuplicateTarget>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -505,11 +523,25 @@ impl Workspace {
     /// The page [`Workspace::find_tickets`] finds, as the rows of a list or board: no
     /// bodies, and each relationship read once for the page.
     pub fn find_ticket_rows(&self, filter: &TicketFilter) -> Result<Vec<TicketRow>, Error> {
+        Ok(self.ticket_row_page(filter, false)?.rows)
+    }
+
+    /// Read at most the requested number of compact rows and say whether more match.
+    pub fn find_ticket_row_page(&self, filter: &TicketFilter) -> Result<TicketRowPage, Error> {
+        self.ticket_row_page(filter, true)
+    }
+
+    fn ticket_row_page(
+        &self,
+        filter: &TicketFilter,
+        look_ahead: bool,
+    ) -> Result<TicketRowPage, Error> {
+        let limit = filter.limit.clamp(1, 100);
         read_scope::run(&self.connection, |connection| {
             let (conditions, mut values) = self.filter_conditions(filter)?;
             let trashed = trashed_column(filter.order);
             let mut sql = format!(
-                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {} FROM tickets t WHERE {trashed} = 0{conditions}",
+                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number FROM tickets t WHERE {trashed} = 0{conditions}",
                 crate::readiness::indicator_sql("t")
             );
             match filter.order {
@@ -520,7 +552,7 @@ impl Workspace {
                 )),
             }
             sql.push_str(" LIMIT ? OFFSET ?");
-            values.push(i64::from(filter.limit.clamp(1, 100)).into());
+            values.push((i64::from(limit) + i64::from(look_ahead)).into());
             values.push(i64::from(filter.offset).into());
             let mut statement = connection.prepare_cached(&sql)?;
             let mut rows = statement
@@ -541,18 +573,24 @@ impl Workspace {
                         plan_id: row.get(6)?,
                         updated_at: row.get(7)?,
                         availability: row.get(8)?,
+                        local_number: row.get(9)?,
                         tags: Vec::new(),
                         latest_update: None,
                         source: None,
                         parent: None,
                         duplicate_of: None,
                         prerequisites: PrerequisiteCounts::default(),
+                        first_unresolved: None,
+                        publication_pending: false,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
             drop(statement);
+            let next_offset =
+                (rows.len() > limit as usize).then(|| filter.offset.saturating_add(limit));
+            rows.truncate(limit as usize);
             crate::hydrate::rows(connection, &mut rows)?;
-            Ok(rows)
+            Ok(TicketRowPage { rows, next_offset })
         })
     }
 
@@ -736,5 +774,240 @@ impl Workspace {
             crate::hydrate::hydrate(connection, &mut tickets)?;
             Ok(tickets)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document_links::query_plan_tests::inspect_query_plans;
+
+    #[test]
+    fn compact_source_reads_do_not_grow_with_duplicate_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("sources.sqlite3")).unwrap();
+        let mut ids = Vec::new();
+        let mut canonical = String::new();
+        for index in 0..51 {
+            let ticket = workspace.create_ticket(&format!("Issue {index}")).unwrap();
+            if index == 0 {
+                canonical = ticket.reference;
+            }
+            let display = format!("sample/repo#{index}");
+            workspace.connection.execute(
+                "INSERT INTO external_identities (ticket_id, provider, external_id, locator, display, url, origin)
+                 VALUES (?1, 'github', ?2, ?3, ?3, '', 'imported')",
+                params![ticket.id, index.to_string(), display],
+            ).unwrap();
+            workspace
+                .connection
+                .execute(
+                    "INSERT INTO external_ownership (ticket_id, authority) VALUES (?1, 'external')",
+                    [&ticket.id],
+                )
+                .unwrap();
+            workspace
+                .connection
+                .execute(
+                    "INSERT INTO source_sync (ticket_id, state_category) VALUES (?1, ?2)",
+                    params![ticket.id, if index == 0 { "open" } else { "duplicate" }],
+                )
+                .unwrap();
+            ids.push(ticket.id);
+        }
+        for id in &ids[1..] {
+            workspace
+                .connection
+                .execute(
+                    "UPDATE tickets SET status = 'Duplicate' WHERE id = ?1",
+                    [id],
+                )
+                .unwrap();
+            workspace.connection.execute(
+                "INSERT INTO external_duplicate_targets (ticket_id, provider, external_id, display, locator)
+                 VALUES (?1, 'github', '0', 'sample/repo#0', 'sample/repo#0')",
+                [id],
+            ).unwrap();
+        }
+        workspace
+            .connection
+            .execute(
+                "INSERT INTO github_repository_rules (repository,host,labels,revision,saved_at)
+             VALUES ('github.com/sample/repo','github.com','[]','','')",
+                [],
+            )
+            .unwrap();
+        workspace.connection.execute(
+            "INSERT INTO source_connection_removals (ticket_id, removed_at) VALUES (?1, '2026-12-01')",
+            [&ids[1]],
+        ).unwrap();
+        workspace
+            .connection
+            .execute(
+                "UPDATE external_duplicate_targets SET external_id = '5' WHERE ticket_id = ?1",
+                [&ids[4]],
+            )
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "UPDATE external_duplicate_targets SET external_id = '4' WHERE ticket_id = ?1",
+                [&ids[5]],
+            )
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "UPDATE external_duplicate_targets SET external_id = '2' WHERE ticket_id = ?1",
+                [&ids[6]],
+            )
+            .unwrap();
+        let filter = TicketFilter {
+            status: Some(Status::Duplicate),
+            ..Default::default()
+        };
+        let (one, one_trace) = inspect_query_plans(&workspace, |w| {
+            w.find_ticket_rows(&TicketFilter {
+                limit: 1,
+                ..filter.clone()
+            })
+        })
+        .unwrap();
+        let (rows, trace) =
+            inspect_query_plans(&workspace, |w| w.find_ticket_rows(&filter)).unwrap();
+        let full = workspace.find_tickets(&filter).unwrap();
+        assert_eq!(one.len(), 1);
+        assert_eq!(rows.len(), 50);
+        use crate::source::{DuplicateTarget, TargetProblem};
+        let by_id = |index: usize| {
+            rows.iter()
+                .find(|row| row.id == ids[index])
+                .unwrap()
+                .source
+                .as_ref()
+                .unwrap()
+        };
+        assert!(by_id(1).unavailable);
+        assert!(!by_id(2).unavailable);
+        assert!(matches!(
+            by_id(4).duplicate_target,
+            Some(DuplicateTarget::External {
+                ticket: None,
+                problem: Some(TargetProblem::Cycle),
+                ..
+            })
+        ));
+        assert!(matches!(
+            &by_id(6).duplicate_target,
+            Some(DuplicateTarget::External { ticket: Some(reference), problem: None, .. })
+                if reference == &canonical
+        ));
+        for (row, ticket) in rows.iter().zip(full) {
+            let source = row.source.as_ref().unwrap();
+            let full = ticket.source.as_ref().unwrap();
+            assert_eq!(source.provider_name, full.provider_name);
+            assert_eq!(source.place, full.place);
+            assert_eq!(source.place_label, full.place_label);
+            assert_eq!(source.number, full.number);
+            assert_eq!(source.status_choices, full.status_choices);
+            assert_eq!(source.unavailable, full.unavailable.is_some());
+            assert_eq!(source.duplicate_target, full.duplicate_target);
+        }
+        assert_eq!(
+            trace.statement_count(),
+            one_trace.statement_count(),
+            "a 50-row page should issue the same number of SELECTs as a one-row page"
+        );
+    }
+
+    #[test]
+    fn fifty_browse_rows_keep_progress_and_use_bounded_reads_and_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("rows.sqlite3")).unwrap();
+        let filters =
+            [None, Some(Status::Todo), Some(Status::InReview)].map(|status| TicketFilter {
+                status,
+                order: TicketOrder::Workflow,
+                ..Default::default()
+            });
+        for index in 0..100 {
+            let ticket = workspace.create_ticket(&format!("Ticket {index}")).unwrap();
+            if index % 2 == 0 {
+                workspace
+                    .change_ticket(
+                        &ticket.reference,
+                        crate::TicketPatch {
+                            status: Some(Status::InReview),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+            }
+            workspace
+                .add_activity(&ticket.reference, "Saved a result", Some("codex"))
+                .unwrap();
+        }
+        for filter in &filters {
+            let page = workspace.find_ticket_row_page(filter).unwrap();
+            assert_eq!(page.rows.len(), 50);
+            assert_eq!(page.next_offset, filter.status.is_none().then_some(50));
+        }
+        let last_page = workspace
+            .find_ticket_row_page(&TicketFilter {
+                offset: 50,
+                ..filters[0].clone()
+            })
+            .unwrap();
+        assert_eq!(last_page.rows.len(), 50);
+        assert_eq!(last_page.next_offset, None);
+        for bytes in [0, 8 * 1024, 32 * 1024] {
+            let body = "Body of a ticket. ".repeat(bytes / 18) + &"x".repeat(bytes % 18);
+            if bytes > 0 {
+                for ticket in workspace.list_tickets().unwrap() {
+                    workspace
+                        .change_ticket(
+                            &ticket.reference,
+                            crate::TicketPatch {
+                                body: Some(body.clone()),
+                                ..Default::default()
+                            },
+                        )
+                        .unwrap();
+                }
+            }
+            for filter in &filters {
+                let (full, full_trace) =
+                    inspect_query_plans(&workspace, |w| w.find_tickets_with_updates(filter))
+                        .unwrap();
+                let (rows, rows_trace) =
+                    inspect_query_plans(&workspace, |w| w.find_ticket_rows(filter)).unwrap();
+                assert_eq!(full.len(), 50);
+                assert_eq!(rows.len(), 50);
+                for (full, row) in full.iter().zip(&rows) {
+                    assert_eq!(row.reference, full.ticket.reference);
+                    assert_eq!(row.latest_update, full.latest_update);
+                    assert_eq!(row.local_number, full.ticket.local_number.unwrap());
+                }
+                assert!(
+                    full_trace.statement_count() >= 50 && rows_trace.statement_count() < 10,
+                    "{:?}, {bytes} description bytes: {} full SELECTs, {} compact SELECTs",
+                    filter.status,
+                    full_trace.statement_count(),
+                    rows_trace.statement_count(),
+                );
+
+                let full_bytes = serde_json::to_vec(&full).unwrap().len();
+                let row_bytes = serde_json::to_vec(&rows).unwrap().len();
+                if bytes > 0 {
+                    assert!(
+                        row_bytes * 5 <= full_bytes,
+                        "{:?}, {bytes} description bytes: {full_bytes} full bytes, {row_bytes} compact bytes",
+                        filter.status,
+                    );
+                }
+                let opened = workspace.show_ticket(&rows[0].reference).unwrap();
+                assert_eq!(opened.body, body);
+            }
+        }
     }
 }

@@ -5,7 +5,11 @@ import { AttachmentLibrary } from "@/features/attachments/AttachmentLibrary";
 import type { Attachment } from "@/lib/api/attachments";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { installWidthQueries } from "@/lib/width-queries";
-import { attachmentBrowseFixture, bridgeDefault } from "@/test/bridge-defaults";
+import {
+  attachmentBrowseFixture,
+  bridgeDefault,
+  registeredFileAvailability,
+} from "@/test/bridge-defaults";
 
 const filename =
   "weekly-report-desktop-release-accessibility-keyboard-navigation-and-preview-checks-2026-06-15-approved.txt";
@@ -70,6 +74,8 @@ function installFiles(failFirst: boolean) {
       case "attachment_home_set":
       case "attachment_contact_sheet":
         return [row];
+      case "attachment_availability":
+        return registeredFileAvailability(payload, [file.id]);
       case "search_files": {
         const names =
           (fileType === "all" || fileType === "text") &&

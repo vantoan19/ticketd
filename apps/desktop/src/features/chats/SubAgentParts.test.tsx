@@ -62,6 +62,12 @@ async function open(
     }),
   );
   await screen.findByRole("heading", { name: chat.chat.title });
+  // The list supplies the title while the conversation is still loading.
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("status", { name: "Opening the Chat" }),
+    ).toBeNull(),
+  );
   return client;
 }
 

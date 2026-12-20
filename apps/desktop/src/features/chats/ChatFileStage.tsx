@@ -20,6 +20,7 @@ import { openHtmlFindShortcut } from "@/features/attachments/html-preview-keys";
 import { ImageStage } from "@/features/attachments/ImageStage";
 import { PdfStage, type StageKeys } from "@/features/attachments/PdfStage";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
+import { useHistoricalPreview } from "@/features/attachments/use-historical-preview";
 import { PreviewStage } from "@/features/attachments/PreviewStage";
 import { StaticHtmlStage } from "@/features/attachments/StaticHtmlStage";
 import { SvgStage } from "@/features/attachments/SvgStage";
@@ -234,8 +235,10 @@ function WorkspaceStage({
   active: boolean;
   readingPosition?: Ref<QuickLookReadingPosition> | undefined;
 }) {
-  const preview = usePreview(tab.target);
+  const current = usePreview(tab.target, undefined, active);
+  const preview = useHistoricalPreview(current, current.pinned, active);
   const { file, busy } = preview;
+  const revision = current.pinned;
   const stage = useRef<HTMLDivElement>(null);
   const htmlCommands = useRef<HtmlStageCommands>(null);
   const dismissTextFind = useRef<() => boolean>(null);
@@ -280,6 +283,17 @@ function WorkspaceStage({
       action={
         file && (
           <>
+            {revision && preview.downloadVersion && preview.missing && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="compact"
+                disabled={busy}
+                onClick={() => void preview.downloadVersion?.()}
+              >
+                Download version
+              </Button>
+            )}
             <Button
               type="button"
               variant="ghost"

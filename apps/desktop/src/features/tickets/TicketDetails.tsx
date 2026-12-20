@@ -43,7 +43,7 @@ import {
   PlanNavigation,
 } from "@/features/documents/navigation";
 import { ReadingPlaceContext } from "./reading-place";
-import { type Project, type Ticket } from "@/lib/api/client";
+import { type BrowseTicket, type Project, type Ticket } from "@/lib/api/client";
 import { OpenTicket, useKnownTicket, useTicket } from "./open-ticket";
 import { hasTicketDraft } from "./ticket-draft";
 import { useDraftRecovery } from "@/lib/draft-recovery-context";
@@ -141,8 +141,8 @@ export function TicketDetails({
   onMentionReady: (reference: string) => void;
   /** The followed mention ends: the selected ticket moved to or from Trash. */
   onClearMention: () => void;
-  /** A complete Ticket already read for the list, retained while its fresh read runs. */
-  preview?: Ticket | undefined;
+  /** The listed record can preview agent work. Only a complete Ticket can seed the detail. */
+  preview?: BrowseTicket | undefined;
   projects: Project[];
   plans: Plan[];
 }) {
@@ -533,7 +533,11 @@ export function TicketDetails({
                         hidden={hidden || reference !== selected}
                         swap={swap.swapped && reference === selected}
                         leaving={reference === swap.leaving}
-                        seed={reference === selected ? preview : undefined}
+                        seed={
+                          reference === selected && preview && "body" in preview
+                            ? preview
+                            : undefined
+                        }
                         readReviewQueue={
                           reference === selected ? readReviewQueue : undefined
                         }

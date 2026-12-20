@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { IDBFactory } from "fake-indexeddb";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -12,6 +13,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { TicketFiles } from "./TicketFiles";
 import { TestOpenTicket } from "@/features/tickets/open-ticket/testing";
 import type { Ticket } from "@/lib/api/client";
@@ -47,6 +50,132 @@ const makeAttachment = (index: number, filename = `artifact-${index}.log`) => ({
   locator: `f-${index}/bytes/${filename}`,
 });
 
+test.each([8, 1001])(
+  "TicketFiles checks only the visible cards before expanding %i attachments",
+  async (count) => {
+    const image = makeAttachment(1, `visible-${count}.png`);
+    const files = Array.from({ length: count }, (_, index) =>
+      index === 0 ? image : makeAttachment(index + 1),
+    );
+    const requested: string[] = [];
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "ticket_attachments") return files;
+      if (command === "document_context_links") return [[], []];
+      if (command === "attachment_workspace_id") return "workspace-test";
+      if (command === "attachment_availability") {
+        const ids = (args as { ids: string[] }).ids;
+        requested.push(...ids);
+        return ids.map((id) => ({
+          id,
+          state: id === image.id ? "downloaded" : "not_downloaded",
+          progress: null,
+        }));
+      }
+      if (command === "attachment_preview")
+        return {
+          attachment: image,
+          status: "available",
+          media_type: "image/png",
+          message: null,
+          can_open: true,
+          usage: { total: 0, entries: [], legacy_drafts_pending: false },
+        };
+      return null;
+    });
+    render(
+      <TestOpenTicket ticket={ticket}>
+        <TicketFiles wide />
+      </TestOpenTicket>,
+    );
+    const expand = await screen.findByRole("button", {
+      name: `Show all ${count}`,
+    });
+    await screen.findAllByText("Not downloaded · 2 KB");
+    expect(new Set(requested).size).toBe(3);
+    expect([...new Set(requested)]).toEqual(["f-1", "f-2", "f-3"]);
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "attachment_preview",
+        expect.objectContaining({ id: image.id, staticOnly: true }),
+      ),
+    );
+    if (count === 8) {
+      requested.length = 0;
+      fireEvent.click(expand);
+      const last = screen.getByRole("button", { name: "artifact-8.log" });
+      await waitFor(() =>
+        expect(new Set(requested)).toEqual(
+          new Set(files.slice(3).map(({ id }) => id)),
+        ),
+      );
+      expect(last.hasAttribute("disabled")).toBe(false);
+    }
+  },
+);
+
+test("re-expanding a Ticket waits for refreshed storage before reading a hidden image", async () => {
+  const signal = fakeChangeSignal();
+  const image = makeAttachment(4, "hidden.png");
+  const files = [
+    makeAttachment(1),
+    makeAttachment(2),
+    makeAttachment(3),
+    image,
+  ];
+  const held = deferred<void>();
+  let remote = false;
+  const preview = vi.fn();
+  const recheck = vi.fn();
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "ticket_attachments") return files;
+    if (command === "document_context_links") return [[], []];
+    if (command === "attachment_workspace_id") return "workspace-test";
+    if (command === "attachment_availability") {
+      const { ids } = args as { ids: string[] };
+      if (remote && ids.includes(image.id)) {
+        recheck();
+        await held.promise;
+      }
+      return ids.map((id) => ({
+        id,
+        state: !remote && id === image.id ? "downloaded" : "not_downloaded",
+        progress: null,
+      }));
+    }
+    if (command === "attachment_preview") {
+      preview();
+      return {
+        attachment: image,
+        status: "available",
+        media_type: "image/png",
+        message: null,
+        can_open: true,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    }
+    return null;
+  });
+  render(
+    <TestOpenTicket ticket={ticket} signal={signal}>
+      <TicketFiles wide />
+    </TestOpenTicket>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Show all 4" }));
+  await waitFor(() => expect(preview).toHaveBeenCalled());
+  fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+  remote = true;
+  preview.mockClear();
+  await act(async () => signal.change());
+  fireEvent.click(await screen.findByRole("button", { name: "Show all 4" }));
+  await waitFor(() => expect(recheck).toHaveBeenCalled());
+  expect(preview).not.toHaveBeenCalled();
+  await act(async () => held.resolve());
+  await waitFor(() =>
+    expect(screen.getAllByText("Not downloaded · 2 KB")).toHaveLength(4),
+  );
+  expect(preview).not.toHaveBeenCalled();
+});
+
 test("FileCard renders full unbroken filename for 2-line overflow-wrap: anywhere clamp without middle truncation", () => {
   const longName =
     "load-test-results-2026-11-25-checkout-captures-final-verification.html";
@@ -72,7 +201,12 @@ test("TicketFiles provides a Grid | List toggle and opens AttachmentPreview from
     if (command === "ticket_attachments") return files;
     if (command === "document_context_links") return [[], []];
     if (command === "attachment_workspace_id") return "workspace-test";
-    if (command === "attachment_availability") return [];
+    if (command === "attachment_availability")
+      return (args as { ids: string[] }).ids.map((id) => ({
+        id,
+        state: "downloaded",
+        progress: null,
+      }));
     if (command === "attachment_preview") {
       const id = (args as { id: string }).id;
       return {
@@ -122,10 +256,15 @@ test("TicketFiles provides a Grid | List toggle and opens AttachmentPreview from
 });
 
 test("the populated Files header opens the attachment picker", async () => {
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "ticket_attachments") return [makeAttachment(1)];
     if (command === "document_context_links") return [[], []];
-    if (command === "attachment_availability") return [];
+    if (command === "attachment_availability")
+      return (args as { ids: string[] }).ids.map((id) => ({
+        id,
+        state: "downloaded",
+        progress: null,
+      }));
     return null;
   });
   render(

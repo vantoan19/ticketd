@@ -643,6 +643,10 @@ export function createMockChatClient(
     ]),
   );
   /** Chats the person marked unread: as the host, they keep their seen words. */
+  const pageFeeds = new Map<
+    AbortSignal,
+    (id: string, before: number) => void
+  >();
   const marked = new Set<string>();
   const suppressedSubAgentLinks = new Set<string>();
   const knownSubAgentTickets = new Map<string, SubAgentLinkedTicket>();
@@ -1524,7 +1528,7 @@ export function createMockChatClient(
       const start =
         history === undefined
           ? Math.max(0, entry.items.length - 200)
-          : Math.max(0, history.start - 1 - (history.loadEarlier ? 200 : 0));
+          : Math.max(0, history.start - 1);
       return chatSnapshotSchema.parse(
         structuredClone({
           chat: reportedChat(entry.chat),
@@ -1535,7 +1539,13 @@ export function createMockChatClient(
         }),
       );
     },
-    subscribe(id, cursor, listener) {
+    async loadEarlier(id, before, signal) {
+      await Promise.resolve();
+      const deliver = pageFeeds.get(signal);
+      if (!deliver) throw new Error("This Chat view has closed.");
+      deliver(id, before);
+    },
+    subscribe(id, cursor, listener, signal) {
       const entry = get(id);
       const kept = entry.log.filter((change) => change.seq > cursor);
       // The log no longer reaches back to the cursor: only a snapshot is truthful.
@@ -1543,20 +1553,39 @@ export function createMockChatClient(
         kept.length < entry.seq - cursor
           ? [{ seq: entry.seq, kind: "resync" }]
           : kept;
+      let pages = 0;
+      let received = cursor;
+      const forward = (change: ChatChange) => {
+        received = change.seq;
+        listener({ ...change, seq: change.seq + pages });
+      };
       const registration = Symbol();
-      const current = () => entry.listeners.get(listener) === registration;
-      entry.listeners.set(listener, registration);
+      const current = () => entry.listeners.get(forward) === registration;
+      entry.listeners.set(forward, registration);
+      if (signal)
+        pageFeeds.set(signal, (chatId, before) => {
+          if (chatId !== id) throw new Error("This Chat view has closed.");
+          const start = Math.max(0, before - 1 - 200);
+          notify(listener, {
+            kind: "history",
+            seq: received + ++pages,
+            items: structuredClone(entry.items.slice(start, before - 1)),
+            earlier: start > 0,
+            history_start: start + 1,
+          });
+        });
       const deliver = () => {
         for (const change of replay) {
           if (!current()) break;
-          notify(listener, change);
+          notify(forward, change);
         }
       };
       // Replay before any live changes that its listeners create.
       if (notifications.length) deliver();
       else enqueueNotification(deliver);
       return () => {
-        if (current()) entry.listeners.delete(listener);
+        if (signal) pageFeeds.delete(signal);
+        if (current()) entry.listeners.delete(forward);
       };
     },
     send: (id, text, links = [], files, edit) =>

@@ -2,6 +2,8 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { FindFilter, Ticket } from "@/lib/api/client";
+import { statusCountKey, ticketStatuses } from "@/lib/statuses";
+import { useReplaced, useWrote } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { deferred, wrap } from "@/lib/workspace-reads/test-support";
 import { useTicketBoard } from "./useTicketBoard";
@@ -13,28 +15,56 @@ import { useTicketBoard } from "./useTicketBoard";
 const read = vi.hoisted(() => ({
   tickets: [] as Ticket[],
   failNext: false,
+  countFilters: [] as FindFilter[],
+  failCounts: false,
+  pendingCount: null as Promise<void> | null,
+  pendingCards: null as Promise<void> | null,
   pending: null as (() => Promise<void>) | null,
 }));
 vi.mock("@/lib/api/client", () => ({
   client: {
-    findTickets: async (filter: FindFilter) => {
-      if (read.pending) await read.pending();
-      if (read.failNext) throw new Error("read failed");
-      return read.tickets.filter(
-        (item) =>
-          item.status === filter.status &&
-          (!filter.project || item.project_id === filter.project),
-      );
-    },
-    countTickets: async (filter: FindFilter) => {
+    findTicketRowPage: async (filter: FindFilter) => {
+      if (read.pendingCards) await read.pendingCards;
       if (read.pending) await read.pending();
       if (read.failNext) throw new Error("read failed");
       return {
-        total: read.tickets.filter(
+        rows: read.tickets.filter(
           (item) =>
             item.status === filter.status &&
+            (!filter.availability ||
+              item.availability === filter.availability) &&
             (!filter.project || item.project_id === filter.project),
-        ).length,
+        ),
+        next_offset: null,
+      };
+    },
+    countTickets: async (filter: FindFilter, moving: string[] = []) => {
+      read.countFilters.push(filter);
+      if (read.pending) await read.pending();
+      if (read.failNext || read.failCounts) throw new Error("count failed");
+      const matching = read.tickets.filter(
+        (item) =>
+          (!filter.status || item.status === filter.status) &&
+          (!filter.availability || item.availability === filter.availability) &&
+          (!filter.project || item.project_id === filter.project),
+      );
+      const pendingCount = read.pendingCount;
+      read.pendingCount = null;
+      if (pendingCount) await pendingCount;
+      return {
+        counted: Object.fromEntries(
+          moving.map((id) => [
+            id,
+            matching.find((t) => t.id === id)?.status ?? null,
+          ]),
+        ),
+        total: matching.length,
+        ...Object.fromEntries(
+          ticketStatuses.map((status) => [
+            statusCountKey[status],
+            matching.filter((item) => item.status === status).length,
+          ]),
+        ),
       };
     },
   },
@@ -57,6 +87,10 @@ const filter = { tags: [], project: null } as unknown as FindFilter;
 beforeEach(() => {
   read.tickets = [ticket(1), ticket(2, "In review")];
   read.failNext = false;
+  read.countFilters = [];
+  read.failCounts = false;
+  read.pendingCount = null;
+  read.pendingCards = null;
   read.pending = null;
 });
 
@@ -69,6 +103,30 @@ async function settled(view: { current: { columns: { loading: boolean }[] } }) {
     expect(view.current.columns.every((c) => !c.loading)).toBe(true),
   );
 }
+
+it("reads all Board totals once and keeps an explicit status filter scoped", async () => {
+  read.tickets = [ticket(1), ticket(2), ticket(3, "In review")];
+  const { result, rerender } = renderHook(
+    ({ activeFilter }: { activeFilter: FindFilter }) =>
+      useTicketBoard(activeFilter, true),
+    { initialProps: { activeFilter: filter }, wrapper: wrap() },
+  );
+  await settled(result);
+  expect(read.countFilters.map((value) => value.status)).toEqual([undefined]);
+  expect(result.current.columns.map((column) => column.total)).toEqual([
+    2, 0, 1, 0, 0, 0,
+  ]);
+
+  rerender({ activeFilter: { ...filter, status: "In review" } });
+  await settled(result);
+  expect(read.countFilters.map((value) => value.status)).toEqual([
+    undefined,
+    "In review",
+  ]);
+  expect(result.current.columns.map((column) => column.total)).toEqual([
+    0, 0, 1, 0, 0, 0,
+  ]);
+});
 
 it("the first read shows no card as news", async () => {
   const { result } = renderHook(() => useTicketBoard(filter, true), {
@@ -265,7 +323,9 @@ it("confirmTicket updates declared column reads and totals directly and survives
   await settled(result);
 
   await act(async () => {
-    result.current.confirmTicket({ ...ticket(1, "Done") });
+    const move = result.current.beginMove(ticket(1));
+    result.current.confirmTicket(ticket(1, "Done"), move);
+    move.finish();
   });
 
   const todoAfterConfirm = result.current.columns.find(
@@ -296,4 +356,258 @@ it("confirmTicket updates declared column reads and totals directly and survives
   expect(todoAfterFail.failed).toBe(true);
   expect(todoAfterFail.tickets).toEqual([]);
   expect(doneAfterFail.tickets.map((t) => t.reference)).toEqual(["T-2", "T-1"]);
+});
+
+it("a grouped count sent before a saved move cannot replace confirmed totals", async () => {
+  read.tickets = [ticket(1), ticket(2, "Done")];
+  const { result } = renderHook(
+    () => ({ board: useTicketBoard(filter, true), wrote: useWrote() }),
+    { wrapper: wrap() },
+  );
+  await waitFor(() => expect(result.current.board.columns[0]?.total).toBe(1));
+  const move = result.current.board.beginMove(ticket(1));
+  const stale = deferred<void>();
+  read.pendingCount = stale.promise;
+  act(() => {
+    void result.current.board.refresh();
+  });
+  await waitFor(() => expect(read.countFilters).toHaveLength(2));
+
+  read.tickets = [ticket(1, "Done"), ticket(2, "Done")];
+  read.failCounts = true;
+  await act(async () => {
+    const wrote = result.current.wrote();
+    result.current.board.confirmTicket(read.tickets[0]!, move);
+    move.finish();
+    await wrote;
+  });
+  await waitFor(() => expect(result.current.board.countsFailed).toBe(true));
+  const totals = () =>
+    result.current.board.columns.map((column) => column.total);
+  expect(totals()).toEqual([0, 0, 0, 2, 0, 0]);
+  await act(async () => stale.resolve());
+  expect(totals()).toEqual([0, 0, 0, 2, 0, 0]);
+  expect(read.countFilters).toHaveLength(3);
+
+  read.failCounts = false;
+  await act(async () => result.current.board.retryFailed());
+  expect(read.countFilters).toHaveLength(4);
+  expect(result.current.board.countsFailed).toBe(false);
+  expect(totals()).toEqual([0, 0, 0, 2, 0, 0]);
+});
+
+it("a grouped refresh that observes the move does not apply it again on confirmation", async () => {
+  const moving = ticket(1, "Todo");
+  const moved = { ...moving, status: "Done" };
+  read.tickets = [moving, ticket(2, "Todo"), ticket(3, "Done")];
+  const { result } = renderHook(
+    () => ({ board: useTicketBoard(filter, true), wrote: useWrote() }),
+    { wrapper: wrap() },
+  );
+  const totals = () =>
+    result.current.board.columns.map((column) => column.total);
+  await waitFor(() => expect(totals()).toEqual([2, 0, 0, 1, 0, 0]));
+  const move = result.current.board.beginMove(moving);
+  act(() => result.current.board.placeTicket(moved));
+
+  const cardReads = deferred<void>();
+  const overlappingCount = deferred<void>();
+  read.pendingCards = cardReads.promise;
+  read.pendingCount = overlappingCount.promise;
+  read.tickets = [moved, ticket(2, "Todo"), ticket(3, "Done")];
+  act(() => void result.current.board.refresh());
+  await waitFor(() => expect(read.countFilters).toHaveLength(2));
+  await act(async () => overlappingCount.resolve());
+  read.pendingCards = null;
+  read.failCounts = true;
+  await act(async () => {
+    const wrote = result.current.wrote();
+    result.current.board.confirmTicket(moved, move);
+    move.finish();
+    await wrote;
+  });
+  expect(totals()).toEqual([1, 0, 0, 2, 0, 0]);
+  await act(async () => cardReads.resolve());
+  expect(totals()).toEqual([1, 0, 0, 2, 0, 0]);
+  read.failCounts = false;
+  await act(async () => result.current.board.retryFailed());
+  expect(totals()).toEqual([1, 0, 0, 2, 0, 0]);
+});
+
+it("a confirmed move preserves unrelated refreshed totals after a failed count", async () => {
+  const moving = ticket(1, "Todo");
+  const moved = { ...moving, status: "Done" };
+  read.tickets = [moving, ticket(2, "Todo"), ticket(3, "Done")];
+  const { result } = renderHook(
+    () => ({ board: useTicketBoard(filter, true), wrote: useWrote() }),
+    { wrapper: wrap() },
+  );
+  const totals = () =>
+    result.current.board.columns.map((column) => column.total);
+  await waitFor(() => expect(totals()).toEqual([2, 0, 0, 1, 0, 0]));
+  const move = result.current.board.beginMove(moving);
+  act(() => result.current.board.placeTicket(moved));
+
+  const cardReads = deferred<void>();
+  const overlappingCount = deferred<void>();
+  read.pendingCards = cardReads.promise;
+  read.pendingCount = overlappingCount.promise;
+  read.tickets = [
+    moving,
+    ticket(2, "Todo"),
+    ticket(3, "Done"),
+    ticket(4, "In review"),
+  ];
+  act(() => void result.current.board.refresh());
+  await waitFor(() => expect(read.countFilters).toHaveLength(2));
+  await act(async () => overlappingCount.resolve());
+  read.tickets = [
+    moved,
+    ticket(2, "Todo"),
+    ticket(3, "Done"),
+    ticket(4, "In review"),
+  ];
+  read.pendingCards = null;
+  read.failCounts = true;
+  await act(async () => {
+    const wrote = result.current.wrote();
+    result.current.board.confirmTicket(moved, move);
+    move.finish();
+    await wrote;
+  });
+  expect(totals()).toEqual([1, 0, 1, 2, 0, 0]);
+  await act(async () => cardReads.resolve());
+  expect(totals()).toEqual([1, 0, 1, 2, 0, 0]);
+  read.failCounts = false;
+  await act(async () => result.current.board.retryFailed());
+  expect(totals()).toEqual([1, 0, 1, 2, 0, 0]);
+});
+
+it("late grouped totals cannot replace the current filter or a replacement Workspace", async () => {
+  read.tickets = [ticket(1, "Todo", "first"), ticket(2, "Done", "second")];
+  const { result, rerender } = renderHook(
+    ({ project }) => ({
+      board: useTicketBoard({ ...filter, project }, true),
+      replaced: useReplaced(),
+    }),
+    { initialProps: { project: "first" }, wrapper: wrap() },
+  );
+  await waitFor(() => expect(result.current.board.columns[0]?.total).toBe(1));
+  const totals = () =>
+    result.current.board.columns.map((column) => column.total);
+  const priorFilter = deferred<void>();
+  read.pendingCount = priorFilter.promise;
+  act(() => {
+    void result.current.board.refresh();
+  });
+  await waitFor(() => expect(read.countFilters).toHaveLength(2));
+
+  rerender({ project: "second" });
+  await waitFor(() => expect(totals()).toEqual([0, 0, 0, 1, 0, 0]));
+  await act(async () => priorFilter.resolve());
+  expect(totals()).toEqual([0, 0, 0, 1, 0, 0]);
+
+  const priorWorkspace = deferred<void>();
+  read.pendingCount = priorWorkspace.promise;
+  act(() => {
+    void result.current.board.refresh();
+  });
+  await waitFor(() => expect(read.countFilters).toHaveLength(4));
+  read.tickets = [ticket(3, "In review", "second")];
+  await act(async () => result.current.replaced());
+  await waitFor(() => expect(totals()).toEqual([0, 0, 1, 0, 0, 0]));
+  await act(async () => priorWorkspace.resolve());
+  expect(totals()).toEqual([0, 0, 1, 0, 0, 0]);
+  expect(read.countFilters.map((value) => value.project)).toEqual([
+    "first",
+    "first",
+    "second",
+    "second",
+    "second",
+  ]);
+});
+
+it.each(["Ready", "Blocked"] as const)(
+  "counts a confirmed move out of %s and Undo even when totals fail",
+  async (availability) => {
+    const moving = { ...ticket(1), availability };
+    read.tickets = [moving];
+    const { result } = renderHook(
+      () => useTicketBoard({ ...filter, availability }, true),
+      { wrapper: wrap() },
+    );
+    await settled(result);
+    expect(result.current.columns[0]?.total).toBe(1);
+    const move = result.current.beginMove(moving);
+    const moved = { ...moving, status: "In progress", availability: null };
+    read.tickets = [moved];
+    read.failCounts = true;
+    await act(async () => {
+      result.current.confirmTicket(moved, move);
+      await result.current.refresh();
+    });
+    expect(result.current.columns.flatMap((c) => c.tickets)).toEqual([]);
+    expect(result.current.columns.map((c) => c.total)).toEqual([
+      0, 0, 0, 0, 0, 0,
+    ]);
+    const undo = result.current.beginMove(moved);
+    read.tickets = [moving];
+    await act(async () => {
+      result.current.confirmTicket(moving, undo);
+      await result.current.refresh();
+    });
+    expect(result.current.columns[0]?.total).toBe(1);
+  },
+);
+
+it("counts both overlapping moves when a grouped read saw only the first write", async () => {
+  const first = ticket(1);
+  const second = ticket(2, "In progress");
+  read.tickets = [first, second];
+  const { result } = renderHook(() => useTicketBoard(filter, true), {
+    wrapper: wrap(),
+  });
+  await settled(result);
+  const a = result.current.beginMove(first);
+  const b = result.current.beginMove(second);
+  const movedFirst = ticket(1, "In progress");
+  const movedSecond = ticket(2, "Done");
+  const cards = deferred<void>();
+  read.pendingCards = cards.promise;
+  read.tickets = [movedFirst, second];
+  act(() => void result.current.refresh());
+  const totals = () => result.current.columns.map((c) => c.total);
+  await waitFor(() => expect(totals()).toEqual([0, 2, 0, 0, 0, 0]));
+  read.tickets = [movedFirst, movedSecond];
+  read.failCounts = true;
+  await act(async () => {
+    result.current.confirmTicket(movedSecond, b);
+    result.current.confirmTicket(movedFirst, a);
+    cards.resolve();
+    await result.current.refresh();
+  });
+  expect(totals()).toEqual([0, 1, 0, 1, 0, 0]);
+});
+
+it("keeps a new arrival in the source column when a confirmed move outlives the count", async () => {
+  const moving = ticket(1);
+  read.tickets = [moving, ticket(2), ticket(3, "Done")];
+  const { result } = renderHook(() => useTicketBoard(filter, true), {
+    wrapper: wrap(),
+  });
+  await settled(result);
+  const move = result.current.beginMove(moving);
+  read.tickets.push(ticket(4));
+  await act(async () => result.current.refresh());
+  expect(result.current.columns[0]?.total).toBe(3);
+  const moved = ticket(1, "Done");
+  read.tickets[0] = moved;
+  read.failCounts = true;
+  await act(async () => {
+    result.current.confirmTicket(moved, move);
+    await result.current.refresh();
+  });
+  expect(result.current.columns.map((c) => c.total)).toEqual([
+    2, 0, 0, 2, 0, 0,
+  ]);
 });

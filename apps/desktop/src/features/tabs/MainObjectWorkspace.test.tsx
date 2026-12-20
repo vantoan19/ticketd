@@ -289,6 +289,13 @@ beforeEach(() => {
           files: [ticketAttachmentOne],
         },
       ];
+    // Every file is downloaded on this computer, so previews read its bytes.
+    if (command === "attachment_availability")
+      return ((record.ids as string[] | undefined) ?? []).map((id) => ({
+        id,
+        state: "downloaded",
+        progress: null,
+      }));
     if (command === "attachment_preview") {
       const id = String(record.id ?? "att-ticket-1");
       const attachment =

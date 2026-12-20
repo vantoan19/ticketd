@@ -121,14 +121,20 @@ export function TicketFiles({
       },
     }),
   });
+  const hasMore = total > limit;
+  const showAll = all && hasMore;
+  const visibleDocLinks = showAll ? docLinks : docLinks.slice(0, limit);
+  const visibleAttachments = showAll
+    ? attachedFiles
+    : attachedFiles.slice(0, Math.max(0, limit - visibleDocLinks.length));
   const fileCardItems = useAttachmentItems(
-    attachedFiles,
+    view === "grid" ? visibleAttachments : [],
     (file) => openFile(file),
     cardWidth,
     attachmentActions,
   );
   const gridItems = [
-    ...docLinks.map((link) => (
+    ...visibleDocLinks.map((link) => (
       <DocumentRow
         key={link.target_id}
         link={link}
@@ -144,12 +150,6 @@ export function TicketFiles({
     )),
     ...fileCardItems,
   ];
-  const hasMore = total > limit;
-  const showAll = all && hasMore;
-  const visibleDocLinks = showAll ? docLinks : docLinks.slice(0, limit);
-  const visibleAttachments = showAll
-    ? attachedFiles
-    : attachedFiles.slice(0, Math.max(0, limit - visibleDocLinks.length));
   return (
     <>
       {!hidden && (
@@ -280,10 +280,8 @@ export function TicketFiles({
                     actionsOf={attachmentActions}
                   />
                 </>
-              ) : showAll ? (
-                gridItems
               ) : (
-                gridItems.slice(0, limit)
+                gridItems
               )}
             </ul>
           )}

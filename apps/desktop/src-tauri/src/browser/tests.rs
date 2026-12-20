@@ -230,14 +230,7 @@ fn mock_runtime_child_browser_webview_is_rejected_by_command_dispatch() {
 #[tokio::test]
 async fn preview_host_origins_are_recognized_for_browser_isolation() {
     let host = PreviewHost::default();
-    let session = host
-        .open(
-            || Ok(("index.html".into(), Vec::new())),
-            std::sync::Arc::new(|_| unreachable!()),
-            "tauri://localhost".into(),
-        )
-        .await
-        .unwrap();
+    let session = host.open_unread_for_test().await;
     let parsed: tauri::Url = session.url.parse().unwrap();
     assert!(host.recognizes_origin(&parsed));
     assert!(!host.recognizes_origin(&"https://example.com/".parse().unwrap()));
@@ -677,14 +670,7 @@ async fn controlled_http_server_verifies_shared_store_persistence_isolation_canc
 #[tokio::test]
 async fn preview_host_origin_is_rejected_synchronously_without_mutating_tab_state() {
     let host = PreviewHost::default();
-    let session = host
-        .open(
-            || Ok(("index.html".into(), Vec::new())),
-            std::sync::Arc::new(|_| unreachable!()),
-            "tauri://localhost".into(),
-        )
-        .await
-        .unwrap();
+    let session = host.open_unread_for_test().await;
 
     // open_tab path: validate_navigation_target rejects the live PreviewHost origin synchronously.
     let err = validate_navigation_target(&session.url, &host)

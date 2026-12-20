@@ -91,6 +91,50 @@ fn message(workspace: &Workspace, chat: &Chat, id: &str) -> ChatMessage {
 }
 
 #[test]
+fn list_rows_keep_the_last_result_after_work_starts() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    let reported = workspace.create_ticket("Has a result").unwrap();
+    let unreported = workspace.create_ticket("Only a start").unwrap();
+    start_turn(&mut workspace, &chat, "Work on the list", "list");
+    workspace.act_for_chat(&chat.id).unwrap();
+    workspace
+        .record_ticket_work(&reported.reference, TicketWorkAction::Start, "Start", None)
+        .unwrap();
+    let result = workspace
+        .record_ticket_work(
+            &reported.reference,
+            TicketWorkAction::Finish,
+            "Checked the earlier result",
+            None,
+        )
+        .unwrap();
+    for ticket in [&reported, &unreported] {
+        workspace
+            .record_ticket_work(&ticket.reference, TicketWorkAction::Start, "Resume", None)
+            .unwrap();
+    }
+
+    let filter = ticketd_core::TicketFilter::default();
+    let full = workspace.find_tickets_with_updates(&filter).unwrap();
+    let rows = workspace.find_ticket_rows(&filter).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(full[0].ticket.reference, unreported.reference);
+    assert_eq!(full[0].latest_update, None);
+    assert_eq!(
+        full[1].latest_update.as_ref().unwrap().activity_id,
+        result.activity.id
+    );
+    for (row, full) in rows.iter().zip(full) {
+        assert_eq!(row.reference, full.ticket.reference);
+        assert_eq!(row.latest_update, full.latest_update, "{}", row.reference);
+        let detail = workspace.show_ticket_with_update(&row.reference).unwrap();
+        assert_eq!(detail.ticket, full.ticket);
+        assert_eq!(detail.latest_update, row.latest_update);
+    }
+}
+
+#[test]
 fn review_keeps_the_recorded_result_during_concurrent_progress_in_the_same_cycle() {
     let dir = tempfile::tempdir().unwrap();
     let (mut host, implementer) = workspace_with_chat(&dir);

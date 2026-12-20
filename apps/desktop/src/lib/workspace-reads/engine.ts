@@ -6,6 +6,7 @@ import {
   type Query,
   type QueryKey,
 } from "@tanstack/react-query";
+import { createBatchReads } from "./batch";
 import type { ChangeSignal } from "./change-signal";
 import { fillsFor, type Fill, type Returned } from "./catalog";
 // Declared reads fill from returned Tickets only once they are declared.
@@ -17,17 +18,21 @@ import "./reads";
 notifyManager.setScheduler((callback) => queueMicrotask(callback));
 
 /**
- * The cache and the rules for when it is read. Nothing reads on a timer, on
- * window focus or on reconnect. A read is read when it is first shown, and
- * again when the person presses Retry, when a change or an own write makes it
- * stale while it is visible, or when it is shown after such a change it missed.
+ * The cache and the rules for when it is read. Views never set their own timers
+ * or read on focus or reconnect. Ordinary reads start when shown for the first
+ * time, on Retry, or when shown after a change or a write made them stale.
  * A read that failed is not read again because another view of it mounted or
  * because it was shown again with no change since it failed.
  */
 export type Reads = {
   readonly client: QueryClient;
+  readonly batch: ReturnType<typeof createBatchReads>;
+  /** Keeps a failure visible while an initially unanswered read is retried. */
+  failure(queryKey: QueryKey): unknown;
   /** The Workspace changed behind our back: make every visible read stale. */
   changed(): void;
+  /** A stable Workspace token can still advance a visible download. */
+  unchanged(): void;
   /** The desktop's own write succeeded; see `useWrote`. */
   wrote(returned?: Returned): Promise<void>;
   /** The whole Workspace was replaced; see `useReplaced`. */
@@ -69,7 +74,10 @@ export type Reads = {
   prime(returned: Returned): void;
 };
 
-export function createReads(signal: ChangeSignal, moved: () => void): Reads {
+export function createReads(
+  signal: ChangeSignal,
+  moved: (replaced?: boolean) => void,
+): Reads {
   const client = new QueryClient({
     defaultOptions: {
       queries: {
@@ -92,7 +100,7 @@ export function createReads(signal: ChangeSignal, moved: () => void): Reads {
   // write, a replace). A read that failed at the current count has seen every
   // change there was, so only a later one is a reason to read it again.
   let epoch = 0;
-  const failedAt = new Map<string, number>();
+  const failures = new Map<string, { epoch: number; error: unknown }>();
   // How many reads of an entry have answered, with a value or a failure.
   const answers = new Map<string, number>();
 
@@ -150,18 +158,19 @@ export function createReads(signal: ChangeSignal, moved: () => void): Reads {
     const hash = event.query.queryHash;
     if (event.type === "removed") {
       wanted.delete(hash);
-      failedAt.delete(hash);
+      failures.delete(hash);
       answers.delete(hash);
       return;
     }
     if (event.type !== "updated") return;
     const { query, action } = event;
     if (action.type === "error" && !isCancelledError(action.error)) {
-      failedAt.set(hash, epoch);
+      failures.set(hash, { epoch, error: action.error });
       answers.set(hash, (answers.get(hash) ?? 0) + 1);
       // The pages before it could not be read, so the page cannot follow them.
       wanted.delete(hash);
     } else if (action.type === "success") {
+      failures.delete(hash);
       // A fill is a success too, but not an answer to a read.
       if (!action.manual) answers.set(hash, (answers.get(hash) ?? 0) + 1);
       if (wanted.size > 0) queueMicrotask(() => readWanted(query));
@@ -211,6 +220,7 @@ export function createReads(signal: ChangeSignal, moved: () => void): Reads {
   // started after the last `supersede` is reused rather than restarted. A page
   // that was being added is read once the loaded ones are back (`readWanted`).
   const deferred = (query: Query) =>
+    query.state.data !== undefined &&
     shown(query) &&
     !query.observers.some(
       ({ options }) => options.meta?.visible && !options.meta.defer,
@@ -245,6 +255,8 @@ export function createReads(signal: ChangeSignal, moved: () => void): Reads {
 
   return {
     client,
+    batch: createBatchReads(),
+    failure: (queryKey) => failures.get(hashKey(queryKey))?.error,
     prime(returned) {
       applyFills(fillsFor(returned));
     },
@@ -254,13 +266,29 @@ export function createReads(signal: ChangeSignal, moved: () => void): Reads {
     mayRead(query) {
       return !(
         query.state.status === "error" &&
-        (failedAt.get(query.queryHash) ?? -1) >= epoch
+        (failures.get(query.queryHash)?.epoch ?? -1) >= epoch
       );
     },
     changed() {
       supersede();
       void makeStale(true).catch(() => {});
       moved();
+    },
+    unchanged() {
+      void client.refetchQueries(
+        {
+          type: "active",
+          predicate: (query) => {
+            const pollWhile = query.meta?.pollWhile;
+            return (
+              query.state.fetchStatus === "idle" &&
+              typeof pollWhile === "function" &&
+              pollWhile(query.state.data)
+            );
+          },
+        },
+        { cancelRefetch: false },
+      );
     },
     async reread(queryKey, start) {
       const query = lookup(queryKey);
@@ -352,11 +380,12 @@ export function createReads(signal: ChangeSignal, moved: () => void): Reads {
       // again, as for a write, so the poll starts no second wave.
       await signal.catchUp().catch(() => {});
       wanted.clear();
+      failures.clear();
       epoch += 1;
       // Resetting drops every value (and the late answer of a call in flight)
       // and reads again what is visible.
       const settled = client.resetQueries();
-      moved();
+      moved(true);
       await settled.catch(() => {});
     },
   };

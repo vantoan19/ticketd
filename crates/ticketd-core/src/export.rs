@@ -1,4 +1,8 @@
-use std::{io::Write, path::Path};
+use std::{
+    fs::File,
+    io::{self, BufWriter, Write},
+    path::Path,
+};
 
 use rusqlite::types::ValueRef;
 use serde_json::{Map, Value};
@@ -62,17 +66,28 @@ impl Workspace {
 
     /// Write an export without replacing an existing destination.
     pub fn export_file(&self, path: impl AsRef<Path>) -> Result<(), Error> {
+        self.export_file_with(
+            path.as_ref(),
+            |file, data| write_export(file, data),
+            File::sync_all,
+        )
+    }
+
+    fn export_file_with(
+        &self,
+        path: &Path,
+        write: impl FnOnce(&mut File, &Value) -> io::Result<()>,
+        sync: impl FnOnce(&File) -> io::Result<()>,
+    ) -> Result<(), Error> {
         let data = self.export()?;
-        let path = path.as_ref();
         let parent = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
         let mut temp = tempfile::NamedTempFile::new_in(parent)
             .map_err(|e| crate::path_error("destination folder", parent, e))?;
-        serde_json::to_writer_pretty(&mut temp, &data).map_err(std::io::Error::other)?;
-        writeln!(temp)?;
-        temp.as_file().sync_all()?;
+        write(temp.as_file_mut(), &data)?;
+        sync(temp.as_file())?;
         temp.persist_noclobber(path)
             .map_err(|error| match error.error.kind() {
                 std::io::ErrorKind::AlreadyExists => Error::FileExists(path.to_path_buf()),
@@ -80,6 +95,13 @@ impl Workspace {
             })?;
         Ok(())
     }
+}
+
+fn write_export(writer: impl Write, data: &Value) -> io::Result<()> {
+    let mut writer = BufWriter::with_capacity(64 * 1024, writer);
+    serde_json::to_writer_pretty(&mut writer, data)?;
+    writeln!(writer)?;
+    writer.flush()
 }
 
 fn hide_managed_worktree_folders(
@@ -97,3 +119,6 @@ fn hide_managed_worktree_folders(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

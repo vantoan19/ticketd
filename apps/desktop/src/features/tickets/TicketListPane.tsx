@@ -60,7 +60,7 @@ import { setPlanListDone, usePreferences } from "@/lib/preferences";
 import { TicketRowsSkeleton } from "@/features/tickets/TicketRowsSkeleton";
 import type { RecordClickOptions } from "@/features/tabs/record-tab-navigation";
 import type { BulkEdit } from "@/features/tickets/useBulkEdit";
-import type { Ticket } from "@/lib/api/client";
+import type { BrowseTicket } from "@/lib/api/client";
 import {
   PAGE_SIZE,
   type TicketWorkspace,
@@ -815,7 +815,7 @@ function TicketListBody({
                       }}
                       {...(scopedPlan &&
                         planWritable && {
-                          rowAction: (ticket: Ticket) => (
+                          rowAction: (ticket: BrowseTicket) => (
                             <IconButton
                               disabled={planState.pending}
                               label={`Remove ${ticket.reference} from ${scopedPlan.name}`}

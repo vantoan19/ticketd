@@ -23,7 +23,7 @@ import { useMenuParts } from "@/components/ui/menu-parts";
 import { useTicketCommands } from "@/app/use-ticket-commands";
 import { useChatAboutTicket } from "@/features/chats/use-ticket-chats";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
-import type { Project, Ticket } from "@/lib/api/client";
+import type { BrowseTicket, Project } from "@/lib/api/client";
 import type { PublicationPreview } from "@/lib/api/sources";
 import {
   TicketCommandContext,
@@ -164,7 +164,7 @@ export function TrashRow({
 }
 
 export type TicketActionsProps = {
-  ticket: Ticket;
+  ticket: BrowseTicket;
   projects: Project[];
   plans: PlanChoice[];
   /** Opens the ticket; without it the menu leaves Open out. */

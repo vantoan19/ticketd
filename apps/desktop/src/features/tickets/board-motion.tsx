@@ -1,6 +1,5 @@
 import { Component, useEffect, type ReactNode, type RefObject } from "react";
 import { m, PresenceContext } from "motion/react";
-import type { Ticket } from "@/lib/api/client";
 import { spring } from "@/lib/motion-tokens";
 
 // Cards that change column (DESIGN.md section 6, Board; section 12, Motion).
@@ -10,7 +9,10 @@ import { spring } from "@/lib/motion-tokens";
 // where the card was to where it landed, while the real card waits unseen in
 // its new place. Cards around it glide with the layout (TicketBoard).
 
-type Columns = readonly { status: string; tickets: readonly Ticket[] }[];
+type Columns = readonly {
+  status: string;
+  tickets: readonly { reference: string }[];
+}[];
 type Corner = { left: number; top: number };
 
 /**

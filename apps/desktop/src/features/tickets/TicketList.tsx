@@ -67,6 +67,7 @@ import { useStickyRows } from "./use-sticky-rows";
 import { revealAfterLayout } from "./reveal-after-layout";
 import { groupTickets } from "./ticket-groups";
 import {
+  progressSummary,
   readiness,
   readinessLabel,
   readyForReview,
@@ -75,7 +76,7 @@ import {
   type RowScope,
 } from "./ticket-row";
 import { compactAgo, formatDateTime } from "@/lib/format";
-import type { Project, StatusCounts, Ticket } from "@/lib/api/client";
+import type { BrowseTicket, Project, StatusCounts } from "@/lib/api/client";
 import { TicketContextTarget } from "./TicketContextTarget";
 import type { PlanChoice } from "./ticket-actions-support";
 import type { BulkEdit } from "./useBulkEdit";
@@ -143,7 +144,7 @@ function stillHere(
     : { cascading, still };
 }
 
-function hasSharedContext(tickets: Ticket[], scope: RowScope): boolean {
+function hasSharedContext(tickets: BrowseTicket[], scope: RowScope): boolean {
   const first = tickets[0];
   if (!first) return false;
   const { parent, project_id: project } = first;
@@ -170,9 +171,9 @@ function RowMenu({
   children,
 }: {
   menu: Parameters<typeof TicketList>[0]["menu"];
-  ticket: Ticket;
+  ticket: BrowseTicket;
   open: boolean;
-  listed: Ticket[];
+  listed: BrowseTicket[];
   onOpen: () => void;
   children: ReactElement;
 }) {
@@ -210,7 +211,7 @@ function createRowFocus() {
       focused = id;
       moveTabStop(id);
     },
-    reconcile(ordered: Ticket[], selected: string | null) {
+    reconcile(ordered: BrowseTicket[], selected: string | null) {
       // The last focused row remains the Tab stop while it is listed.
       moveTabStop(
         ordered.find((ticket) => ticket.id === focused)?.id ??
@@ -271,7 +272,7 @@ export function TicketList({
   reveal = null,
   onRevealed,
 }: {
-  tickets: Ticket[];
+  tickets: BrowseTicket[];
   empty?: ReactNode;
   scopeKey?: string;
   /**
@@ -312,7 +313,7 @@ export function TicketList({
   /** In a Plan, omit a parent or project label shared by every displayed row. */
   hideSharedContext?: boolean;
   /** An optional control after each row, revealed on hover and keyboard focus. */
-  rowAction?: (ticket: Ticket) => ReactNode;
+  rowAction?: (ticket: BrowseTicket) => ReactNode;
   /**
    * Group the rows by status, with the counts of the whole result and an Add
    * action per group. Without it the list is flat and each row names its status.
@@ -400,7 +401,8 @@ export function TicketList({
   // Groups and rows share one list so a row that changes group keeps its
   // element and the list keeps its scroll position.
   const entries: (
-    { header: ReturnType<typeof groupTickets>[number] } | { ticket: Ticket }
+    | { header: ReturnType<typeof groupTickets>[number] }
+    | { ticket: BrowseTicket }
   )[] =
     grouping && !singleStatus
       ? groupTickets(sticky.tickets, grouping.counts, sticky.status).flatMap(
@@ -420,14 +422,14 @@ export function TicketList({
     () => rowFocus.reconcile(ordered, selected),
     [rowFocus, ordered, selected],
   );
-  const focusRow = (ticket: Ticket | undefined) => {
+  const focusRow = (ticket: BrowseTicket | undefined) => {
     if (ticket) rows.current.get(ticket.id)?.focus();
   };
   // Where a Shift range starts: the ticket last toggled by itself.
   const anchor = useRef<string | null>(null);
   // A Shift-click already applied its range; its change event must not toggle.
   const ranged = useRef(false);
-  const range = (to: Ticket) => {
+  const range = (to: BrowseTicket) => {
     const from = ordered.findIndex((item) => item.reference === anchor.current);
     const end = ordered.indexOf(to);
     if (from < 0 || end < 0) return [to.reference];
@@ -928,7 +930,7 @@ export function SourcePill({
   ticket,
   showOnRowFocus = false,
 }: {
-  ticket: Ticket;
+  ticket: BrowseTicket;
   showOnRowFocus?: boolean;
 }) {
   const source = externalSource(ticket);
@@ -973,7 +975,7 @@ function ContextIcon({ kind }: { kind: RowContextKind | "unlinked" }) {
 }
 
 type RowFaceProps = {
-  ticket: Ticket;
+  ticket: BrowseTicket;
   /** The group header names the status, so the row's glyph has no tooltip. */
   grouped: boolean;
   scope: RowScope;
@@ -1067,7 +1069,7 @@ function RowDetails({
   reminder,
   prAttention,
 }: {
-  ticket: Ticket;
+  ticket: BrowseTicket;
   scope: RowScope;
   hideContext: boolean;
   simple: boolean;
@@ -1091,7 +1093,7 @@ function RowDetails({
   const contextLabel = hideContext
     ? ""
     : (context?.label ?? (ticket.project_id ? "" : "No project"));
-  const update = ticket.progress_summary;
+  const update = progressSummary(ticket);
   const editingHarness = useEditingHarness();
   const harness = editingHarness(update?.editing_agent);
   const due = reminder && Date.parse(reminder) <= now;
@@ -1277,7 +1279,7 @@ function RowDetails({
 }
 
 function visibleAge(
-  ticket: Ticket,
+  ticket: BrowseTicket,
   now: number,
   navigator: boolean,
   trashView: boolean,
@@ -1293,7 +1295,7 @@ function RowTime({
   navigator,
   trashView,
 }: {
-  ticket: Ticket;
+  ticket: BrowseTicket;
   navigator: boolean;
   trashView: boolean;
 }) {

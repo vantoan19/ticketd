@@ -20,9 +20,16 @@ import type {
 import { Visibility } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
-import { bridgeDefault } from "@/test/bridge-defaults";
+import {
+  bridgeDefault,
+  mockFileViewReads,
+  registeredFileAvailability,
+} from "@/test/bridge-defaults";
 import { AttachmentContactSheet } from "./AttachmentContactSheet";
-import { AttachmentLibrary } from "./AttachmentLibrary";
+import {
+  AttachmentLibrary,
+  type AttachmentCommands,
+} from "./AttachmentLibrary";
 import { AttachmentPreview } from "./AttachmentPreview";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -70,13 +77,40 @@ const rows = [
   legacy_drafts_pending: false,
 }));
 
-function serveFiles(home: AttachmentHome = ticket) {
+function compactCurrentGroup(
+  files: AttachmentBrowseRow[],
+  source: AttachmentHome,
+) {
+  return {
+    plan: null,
+    files: files.length < 4 ? files : files.slice(0, 3),
+    stacks:
+      files.length < 4
+        ? []
+        : [
+            {
+              source,
+              members: files.map(({ attachment }) => ({
+                id: attachment.id,
+                unread: true,
+                local: true,
+              })),
+              newest: null,
+              has_tags: files.some(({ tags }) => tags?.length),
+            },
+          ],
+  };
+}
+
+function serveFiles(home: AttachmentHome = ticket, compact = false) {
   const homeRows = rows.map((row) => ({ ...row, home }));
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     switch (command) {
       case "current_work_attachments":
         return {
-          groups: [{ plan: null, files: homeRows.slice(0, 4).reverse() }],
+          groups: compact
+            ? [compactCurrentGroup(homeRows.slice(0, 4), home)]
+            : [{ plan: null, files: homeRows.slice(0, 4).reverse() }],
           current: 4,
           finished: 0,
           unused: 0,
@@ -131,7 +165,10 @@ function serveFiles(home: AttachmentHome = ticket) {
           quarantined: 0,
         };
       case "attachment_availability":
-        return [];
+        return registeredFileAvailability(
+          args,
+          homeRows.map(({ attachment }) => attachment.id),
+        );
       case "record_attachment_open":
         return "2026-11-28T00:00:00.000Z";
       case "attachment_workspace_id":
@@ -237,11 +274,13 @@ test("a contact sheet catches up once when shown and keeps its tiles if that rea
 });
 
 test("a stack shows its complete contact sheet in home order and a tile opens its file and stack", async () => {
-  serveFiles();
+  serveFiles(ticket, true);
   const openTicket = vi.fn();
+  const onCommandsChange =
+    vi.fn<(commands: AttachmentCommands | null) => void>();
   render(
     <TicketNavigation.Provider value={openTicket}>
-      <AttachmentLibrary />
+      <AttachmentLibrary onCommandsChange={onCommandsChange} />
     </TicketNavigation.Provider>,
     { wrapper: TestReads },
   );
@@ -249,7 +288,12 @@ test("a stack shows its complete contact sheet in home order and a tile opens it
   const stack = await screen.findByRole("button", {
     name: "Compare release evidence, 4 files",
   });
-  fireEvent.click(stack);
+  expect(invoke).not.toHaveBeenCalledWith(
+    "attachment_contact_sheet",
+    expect.anything(),
+  );
+  stack.focus();
+  await userEvent.setup().keyboard("{Enter}");
   const tiles = await screen.findByRole("list", {
     name: "Contact sheet files",
   });
@@ -272,16 +316,24 @@ test("a stack shows its complete contact sheet in home order and a tile opens it
   fireEvent.click(screen.getByRole("button", { name: "Open ticket" }));
   expect(openTicket).toHaveBeenCalledWith("T-KQ12");
 
-  fireEvent.click(within(tiles).getByRole("button", { name: "Before dark" }));
+  fireEvent.click(within(tiles).getByRole("button", { name: "After dark" }));
   expect(
-    await screen.findByRole("heading", { name: "Before dark" }),
+    await screen.findByRole("heading", { name: "After dark" }),
   ).toBeTruthy();
   expect(stack.getAttribute("aria-expanded")).toBe("true");
   expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "attachment_contact_sheet"),
+  ).toHaveLength(1);
+  expect(
     screen
-      .getByRole("button", { name: "Before dark" })
+      .getByRole("button", { name: "After dark" })
       .getAttribute("aria-current"),
   ).toBe("true");
+  const selected = screen.getByRole("button", { name: "After dark" });
+  act(() => onCommandsChange.mock.lastCall?.[0]?.back?.());
+  expect(document.activeElement).toBe(selected);
 });
 
 test("the contact sheet keeps the selected ticket when its opening file moves", async () => {
@@ -488,7 +540,7 @@ test("Back to Files keeps the original Recent row after visiting tiles beyond th
     }),
   ];
   const serve = vi.mocked(invoke).getMockImplementation()!;
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     if (command === "browse_attachments" && args && "offset" in args)
       return args.offset === 0 ? firstPage : rows.slice(1);
     return serve(command, args);
@@ -527,6 +579,15 @@ test("a filtered Plan stack opens and walks the same files, then returns focus t
   });
   const openPlan = vi.fn();
   render(<AttachmentLibrary onOpenPlan={openPlan} />, { wrapper: TestReads });
+  const availabilityRequests = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.flatMap(([command, args]) =>
+        command === "attachment_availability" ? [args] : [],
+      );
+  await waitFor(() => {
+    expect(availabilityRequests()).toEqual([{ ids: ["3", "2", "1"] }]);
+  });
   fireEvent.pointerDown(
     await screen.findByRole("button", { name: "More library actions" }),
     { button: 0, ctrlKey: false },
@@ -541,12 +602,23 @@ test("a filtered Plan stack opens and walks the same files, then returns focus t
   const stack = await screen.findByRole("button", {
     name: "Release checklist, 4 files",
   });
+  await waitFor(() => {
+    expect(availabilityRequests()).toEqual([
+      { ids: ["3", "2", "1"] },
+      { ids: ["0"] },
+    ]);
+  });
   fireEvent.click(stack);
   const sheet = screen.getByRole("region", { name: "Contact sheet" });
   const tiles = await within(sheet).findByRole("list", {
     name: "Contact sheet files",
   });
   expect(within(tiles).getAllByRole("button")).toHaveLength(4);
+  await act(async () => {});
+  expect(availabilityRequests()).toEqual([
+    { ids: ["3", "2", "1"] },
+    { ids: ["0"] },
+  ]);
   expect(invoke).toHaveBeenCalledWith(
     "search_files",
     expect.objectContaining({ fileType: "pictures" }),
@@ -649,7 +721,7 @@ test("changing filters refreshes an open navigator stack and leaves explicit Hom
           (filter?.tag_ids?.every((tag) => row.tags.includes(tag)) ?? true),
       );
       return {
-        groups: [{ plan: null, files }],
+        groups: [compactCurrentGroup(files, ticket)],
         current: files.length,
         finished: 0,
         unused: 0,
@@ -685,13 +757,22 @@ test("changing filters refreshes an open navigator stack and leaves explicit Hom
     }),
   );
   await screen.findByRole("list", { name: "Contact sheet files" });
-  expect(tiles().getAllByRole("button")).toHaveLength(5);
+  expect(
+    tiles()
+      .getAllByRole("button")
+      .map((tile) => tile.getAttribute("aria-label")),
+  ).toEqual(rows.map(({ attachment }) => attachment.display_name));
 
   await chooseFilter("File type", "Pictures");
   await screen.findByRole("button", {
     name: "Compare release evidence, 4 files",
   });
   await waitFor(() => expect(tiles().getAllByRole("button")).toHaveLength(4));
+  expect(
+    tiles()
+      .getAllByRole("button")
+      .map((tile) => tile.getAttribute("aria-label")),
+  ).toEqual(rows.slice(0, 4).map(({ attachment }) => attachment.display_name));
   expect(tiles().queryByRole("button", { name: "Release notes" })).toBeNull();
 
   await chooseFilter("File type", "All types");
@@ -869,7 +950,10 @@ test("Group by tag shows individual Files, with one count and the selected previ
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "current_work_attachments")
       return {
-        groups: [{ plan: null, files: tagged }],
+        groups:
+          args && "includeStackMembers" in args && args.includeStackMembers
+            ? [{ plan: null, files: tagged }]
+            : [compactCurrentGroup(tagged, ticket)],
         current: 4,
         finished: 0,
         unused: 0,
@@ -903,6 +987,10 @@ test("Group by tag shows individual Files, with one count and the selected previ
     name: "Files grouped by tag",
   });
   expect(within(groups).getByRole("status").textContent).toBe("4 files");
+  expect(invoke).toHaveBeenCalledWith("current_work_attachments", {
+    fileType: "all",
+    includeStackMembers: true,
+  });
   expect(
     within(groups).getAllByRole("button", { name: "Before light" }),
   ).toHaveLength(2);

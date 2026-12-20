@@ -609,6 +609,36 @@ pub(crate) fn cached_description(
     }
 }
 
+/// Source presentation for all providers represented in a Ticket page.
+pub(crate) fn cached_descriptions<'a>(
+    connection: &Connection,
+    providers: impl Iterator<Item = &'a str>,
+) -> Result<std::collections::HashMap<String, Cow<'static, SourceDescription>>, Error> {
+    let providers: std::collections::HashSet<_> = providers.collect();
+    if providers.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let mut statement = connection.prepare_cached(
+        "SELECT provider, description FROM source_presentations
+         WHERE provider IN (SELECT value FROM json_each(?1))",
+    )?;
+    let mut descriptions = std::collections::HashMap::new();
+    for row in statement.query_map([serde_json::to_string(&providers)?], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })? {
+        let (provider, description) = row?;
+        descriptions.insert(provider, Cow::Owned(serde_json::from_str(&description)?));
+    }
+    for provider in providers {
+        if !descriptions.contains_key(provider)
+            && let Some(description) = Engine::builtin_description(provider)
+        {
+            descriptions.insert(provider.to_owned(), Cow::Borrowed(description));
+        }
+    }
+    Ok(descriptions)
+}
+
 pub(crate) fn display_parts(
     description: Option<&SourceDescription>,
     provider: &str,

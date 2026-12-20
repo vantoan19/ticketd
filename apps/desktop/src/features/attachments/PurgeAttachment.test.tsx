@@ -1,4 +1,8 @@
-import { attachmentBrowseFixture, bridgeDefault } from "@/test/bridge-defaults";
+import {
+  attachmentBrowseFixture,
+  bridgeDefault,
+  mockFileViewReads,
+} from "@/test/bridge-defaults";
 import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
 import {
@@ -10,7 +14,6 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { invoke } from "@tauri-apps/api/core";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 
@@ -57,7 +60,7 @@ test("pending purge keeps technical diagnostics collapsed and retries without cl
     legacy_drafts_pending: false,
     protections: [],
   };
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  mockFileViewReads(async (command) => {
     const attachment = { ...file, purge_state: state };
     if (command === "attachment_browse_counts")
       return { ...(bridgeDefault(command) as object), quarantined: 1 };
@@ -126,7 +129,7 @@ test("quarantine separates restore from confirmed purge and keeps failures actio
     legacy_drafts_pending: false,
     protections: [],
   };
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  mockFileViewReads(async (command) => {
     const attachment = { ...file, purge_state: purged ? "purged" : "retained" };
     if (command === "attachment_browse_counts")
       return { ...(bridgeDefault(command) as object), quarantined: 1 };

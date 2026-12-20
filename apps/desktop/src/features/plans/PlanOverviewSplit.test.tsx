@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { compactFixture } from "@/test/ticket-row-fixtures";
 import {
   act,
   cleanup,
@@ -103,6 +104,8 @@ function answer({ archived = false }: { archived?: boolean } = {}) {
       switch (command) {
         case "list_plans":
           return [shown];
+        case "find_ticket_rows":
+          return members.map((ticket) => compactFixture(ticket));
         case "find_tickets_with_updates":
           return members.map((ticket) => ({ ticket, latest_update: null }));
         case "show_ticket":

@@ -516,7 +516,7 @@ export function ChatsView({
     setOpen({ kind: "new" });
     setNewFocus((count) => count + 1);
   }
-  const list = useChatList(scope);
+  const list = useChatList(scope, active);
   const rootChats = (list?.chats ?? []).filter((chat) => !chat.sub_agent);
   const term = query.trim().toLowerCase();
   const placed = rootChats

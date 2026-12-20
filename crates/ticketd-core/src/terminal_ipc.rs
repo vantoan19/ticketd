@@ -1,6 +1,6 @@
 //! Device-local authenticated IPC protocol for read-only agent access to desktop terminals.
 //!
-//! Consistent with ADR 0004 and ADR 0052, the CLI never requires an always-running daemon.
+//! Consistent with ADR 0004 and ADR 0054, the CLI never requires an always-running daemon.
 //! While the desktop app is open for a Workspace, it binds a loopback TCP listener on an
 //! ephemeral port and writes a `0600` endpoint metadata file next to the Workspace database
 //! holding `{ version, port, token, pid }`. The CLI reads that file to issue authenticated

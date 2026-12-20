@@ -1045,9 +1045,16 @@ fn a_reopened_workspace_names_issues_using_the_configured_sources_description() 
     assert_eq!(source.place, "o/r");
     assert_eq!(source.number, "BEACON-42");
     let rows = reopened.find_ticket_rows(&TicketFilter::default()).unwrap();
-    let source = rows[0].source.as_ref().unwrap();
-    assert_eq!(source.provider_name, "Beacon Tracker");
-    assert_eq!(source.number, "BEACON-42");
+    let row = rows[0].source.as_ref().unwrap();
+    assert_eq!(row.provider_name, source.provider_name);
+    assert_eq!(row.place, source.place);
+    assert_eq!(row.place_label, source.place_label);
+    assert_eq!(row.number, source.number);
+    assert_eq!(row.display, source.display);
+    assert_eq!(row.provider_icon_svg, source.provider_icon_svg);
+    assert_eq!(row.ownership, source.ownership);
+    assert_eq!(row.status_choices, source.status_choices);
+    assert_eq!(row.unavailable, source.unavailable.is_some());
 }
 
 #[test]
@@ -2253,6 +2260,14 @@ fn an_external_canonical_is_linked_recorded_in_history_and_never_erased_without_
     named.duplicate_of_url = Some("https://example.test/o/r/issues/2".into());
     f.publish(named, true);
     f.refresh();
+    let rows = f
+        .workspace
+        .find_ticket_rows(&TicketFilter::default())
+        .unwrap();
+    assert_eq!(
+        rows[0].source.as_ref().unwrap().duplicate_target.as_ref(),
+        Some(&target(&f.ticket(1))),
+    );
     match target(&f.ticket(1)) {
         DuplicateTarget::External {
             url, last_known, ..

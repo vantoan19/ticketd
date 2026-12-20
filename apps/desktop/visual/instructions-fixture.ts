@@ -1,3 +1,4 @@
+import { compactFixture } from "@/test/ticket-row-fixtures";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import type {
   Document,
@@ -661,6 +662,10 @@ mockIPC(
       case "draft_retentions":
       case "document_tags":
         return [];
+      case "find_ticket_rows":
+        return seededPlan
+          ? planTickets.map((ticket) => compactFixture(ticket))
+          : [];
       case "find_tickets_with_updates":
         if (args.projection)
           return { items: seededPlan ? planTickets : [], omitted: false };

@@ -42,7 +42,13 @@ export function useAttachmentItems(
           file={file}
           meta={originMeta || undefined}
           storage={availability.of(file.id)}
-          storageKnown={availability.known}
+          storageCurrent={
+            file.kind === "external_reference" ||
+            availability.currentFor(file.id)
+          }
+          storageKnown={
+            availability.knownFor(file.id) && !availability.omittedFor(file.id)
+          }
           onOpen={() => onOpen(file)}
           width={cardWidth}
         />

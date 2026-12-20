@@ -1,3 +1,4 @@
+import { attachments } from "@/lib/api/attachments";
 import { client, type Ticket } from "@/lib/api/client";
 import { toFailure } from "@/lib/api/bridge-failure";
 import {
@@ -32,4 +33,18 @@ export const ticketTagVocabularyRead = read<null, TicketTagVocabulary>({
   key: "ticket-tag-vocabulary",
   call: ticketTagGroupsClient.read,
   failure: "load workspace tags",
+});
+
+/** An absent File link is a successful answer. A failed read keeps its last File. */
+export const attachmentLinkRead = read({
+  key: "attachment-link",
+  call: async (uri: string) => {
+    try {
+      return await attachments.resolve(uri);
+    } catch (reason) {
+      if (toFailure(reason).code === "not_found") return null;
+      throw reason;
+    }
+  },
+  failure: "find the linked file",
 });

@@ -1,3 +1,4 @@
+import { Visibility } from "@/lib/workspace-reads";
 import {
   useContext,
   useLayoutEffect,
@@ -222,7 +223,9 @@ export function ChatFileTabs({
           className="col-start-1 row-start-1 flex min-h-0 min-w-0 flex-col aria-hidden:invisible"
           tabIndex={-1}
         >
-          {children}
+          <Visibility hidden={!visible || active !== null}>
+            {children}
+          </Visibility>
         </Tabs.Content>
         {open.map((tab) => (
           <Tabs.Content

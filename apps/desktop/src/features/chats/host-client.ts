@@ -209,11 +209,11 @@ export function createHostChatClient(
     };
   }
 
-  /** Feeds awaiting their view. Readers without a signal use the Chat ID. */
-  const unclaimed = new Map<Feed["key"], Feed>();
+  /** Each open view has its own feed. Readers without a signal use the Chat ID. */
+  const feeds = new Map<Feed["key"], Feed>();
   function close(feed: Feed) {
     if (feed.closed) return;
-    if (unclaimed.get(feed.key) === feed) unclaimed.delete(feed.key);
+    if (feeds.get(feed.key) === feed) feeds.delete(feed.key);
     feed.closed = true;
     feed.waiting = [];
     feed.removeAbortListener?.();
@@ -374,7 +374,6 @@ export function createHostChatClient(
           await call("chat_open", {
             chatId: id,
             ...(history && { historyStart: history.start }),
-            ...(history?.loadEarlier && { loadEarlier: true }),
             changes,
           }),
         );
@@ -392,9 +391,9 @@ export function createHostChatClient(
       } else if (signal?.aborted) {
         close(feed);
       } else {
-        const earlier = unclaimed.get(key);
+        const earlier = feeds.get(key);
         if (earlier) close(earlier);
-        unclaimed.set(key, feed);
+        feeds.set(key, feed);
         if (signal) {
           const cancel = () => close(feed);
           signal.addEventListener("abort", cancel, { once: true });
@@ -404,10 +403,20 @@ export function createHostChatClient(
       }
       return opened.snapshot;
     },
+    async loadEarlier(id, before, signal) {
+      const feed = feeds.get(signal);
+      if (feed?.subscription === undefined || feed.closed || !feed.listener)
+        throw new Error("This Chat view has closed.");
+      await run("chat_earlier", {
+        chatId: id,
+        before,
+        subscription: feed.subscription,
+      });
+    },
     subscribe(id, cursor, listener, signal) {
       const key = signal ?? id;
-      const feed = unclaimed.get(key);
-      if (!feed || feed.closed || feed.last !== cursor) {
+      const feed = feeds.get(key);
+      if (!feed || feed.closed || feed.listener || feed.last !== cursor) {
         // No feed follows that snapshot: the view opens the Chat again.
         let current = true;
         queueMicrotask(() => {
@@ -417,7 +426,6 @@ export function createHostChatClient(
           current = false;
         };
       }
-      unclaimed.delete(key);
       feed.listener = listener;
       for (const change of feed.waiting.splice(0)) {
         if (feed.closed) break;

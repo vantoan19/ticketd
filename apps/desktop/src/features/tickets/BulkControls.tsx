@@ -48,7 +48,7 @@ import {
   type BulkEdit,
 } from "@/features/tickets/useBulkEdit";
 import type { TicketWorkspace } from "@/features/tickets/useTicketWorkspace";
-import type { Ticket } from "@/lib/api/client";
+import type { BrowseTicket } from "@/lib/api/client";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { skip, ticketTagVocabularyRead, useRead } from "@/lib/workspace-reads";
 import { useStatusLine } from "@/components/ui/use-status-line";
@@ -100,7 +100,7 @@ export function BulkControls({
    * Tickets currently listed, for Select all. They stand in for the Status and
    * Plan counts until the selection's own read answers.
    */
-  visible: Ticket[];
+  visible: BrowseTicket[];
   /** Every ticket the search and filters match, listed or not. */
   total: number;
   /** Reads every matching reference, for "Select all 59 matching". */

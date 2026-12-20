@@ -3,7 +3,7 @@ import type { PreviewTarget } from "@/features/attachments/use-attachment-previe
 import { attachmentSchema } from "@/lib/api/attachments";
 
 /**
- * The tab shapes a Chat and a ticket/Plan share (ADR 0052 vocabulary):
+ * The tab shapes a Chat and a ticket/Plan share (ADR 0054 vocabulary):
  * `terminalId` is the stable device-local tab identity that persists across
  * relaunches, `liveTerminalId` is the backend PTY id for this process only,
  * and `cwd` is the folder the shell runs in.

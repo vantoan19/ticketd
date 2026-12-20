@@ -173,6 +173,8 @@ test("draws an attachment image in the text and opens its preview (MK-02)", asyn
   bridge.invoke.mockImplementation(async (command: string) => {
     if (command === "resolve_attachment_uri") return file;
     if (command === "attachment_workspace_id") return "workspace-1";
+    if (command === "attachment_availability")
+      return [{ id: file.id, state: "downloaded", progress: null }];
     if (command === "attachment_preview")
       return {
         attachment: file,
@@ -185,7 +187,9 @@ test("draws an attachment image in the text and opens its preview (MK-02)", asyn
     return null;
   });
   render(
-    <MarkdownDocument source="![Board icon](ticketd://attachment/workspace-1/file-1)" />,
+    <TestReads>
+      <MarkdownDocument source="![Board icon](ticketd://attachment/workspace-1/file-1)" />
+    </TestReads>,
   );
   const image = await screen.findByRole("img", { name: "Board icon" });
   expect(image.getAttribute("src")).toContain("file-1");
@@ -206,7 +210,9 @@ test("keeps a file that is not a picture as its label (MK-02)", async () => {
       : null,
   );
   render(
-    <MarkdownDocument source="![Notes](ticketd://attachment/workspace-1/file-2)" />,
+    <TestReads>
+      <MarkdownDocument source="![Notes](ticketd://attachment/workspace-1/file-2)" />
+    </TestReads>,
   );
   expect(await screen.findByRole("button", { name: "Notes" })).toBeTruthy();
   expect(screen.queryByRole("img", { name: "Notes" })).toBeNull();

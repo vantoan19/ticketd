@@ -10,7 +10,6 @@ import { useSyncStatus } from "@/features/sync/sync-status";
 import {
   attachments,
   type Attachment,
-  type AttachmentRevision,
   type DriveCopyInspection,
   type PreviewInfo,
 } from "@/lib/api/attachments";
@@ -18,12 +17,28 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import { useWorkspaceScope } from "@/lib/workspace-change";
+import {
+  attachmentLinkRead,
+  skip,
+  useRead,
+  useVisible,
+} from "@/lib/workspace-reads";
+import { BridgeFailure } from "@/lib/api/bridge-failure";
 import { syncApi } from "@/lib/sync-api";
 import { purged } from "./file-words";
 import type { Size } from "./image-layout";
 
 export type PreviewTarget =
   { uri: string } | { id: string; initial?: Attachment | undefined };
+
+const missingLink = describeFailure(
+  new BridgeFailure(
+    "not_found",
+    "This Workspace did not list the linked file.",
+  ),
+  "find the linked file",
+);
 
 type PreviewError = {
   source: "read" | "action";
@@ -37,30 +52,57 @@ type PreviewError = {
 export function usePreview(
   target: PreviewTarget,
   warm?: Map<string, PreviewInfo>,
+  active = true,
 ) {
+  const scope = useWorkspaceScope();
+  const visible = useVisible() && active;
   const id = "id" in target ? target.id : undefined;
   const uri = "uri" in target ? target.uri : undefined;
   const initial = "initial" in target ? (target.initial ?? null) : null;
-  const prefetched = id ? (warm?.get(id) ?? null) : null;
-  const initialFile = initial ?? prefetched?.attachment ?? null;
+  const link = useRead(attachmentLinkRead, uri ?? skip, { active });
+  const linkedFile = link.value;
+  const pinned = linkedFile?.kept_version;
+  const neighbor = id ? warm?.get(id) : undefined;
+  const prefetched =
+    neighbor && (!initial || neighbor.attachment.locator === initial.locator)
+      ? neighbor
+      : null;
+  const initialFile = initial ?? linkedFile ?? prefetched?.attachment ?? null;
   const [file, setFile] = useState<Attachment | null>(initialFile);
-  const [pinned, setPinned] = useState<AttachmentRevision>();
+  const [lastLinkedFile, setLastLinkedFile] = useState(linkedFile);
   const [info, setInfo] = useState<PreviewInfo | null>(prefetched);
   const [pictureSize, setPictureSize] = useState<Size | null>(null);
+  const [bundle, setBundle] = useState<{
+    scope: symbol;
+    locator: string;
+    pages: number;
+  }>();
+  const recordBundle = useCallback(
+    (locator: string, pages: number) => {
+      setBundle({ scope, locator, pages });
+    },
+    [scope],
+  );
   const [copy, setCopy] = useState<DriveCopyInspection | null>(null);
   const [workspace, setWorkspace] = useState("");
   const [attempt, setAttempt] = useState(0);
   const refreshDrive = useCallback(() => setAttempt((value) => value + 1), []);
   const [failed, setFailed] = useState(false);
+  const [resolveError, setResolveError] = useState<FailureDescription | null>(
+    null,
+  );
+  const [inspectError, setInspectError] = useState<FailureDescription | null>(
+    null,
+  );
   const [previewError, setError] = useState<PreviewError | null>(null);
-  const error = previewError?.failure ?? null;
   const [busy, setBusy] = useState(false);
   const generation = useRef(0);
   // The viewer steps through files without remounting: a new target starts from
   // nothing of the last one's state. A neighbor read ahead shows at once and is
   // still read again, so the state shown is never older than this open.
   const identity = `${id ?? ""}|${uri ?? ""}`;
-  const [shown, setShown] = useState(identity);
+  const [lastLocator, setLastLocator] = useState(initial?.locator);
+  const [shown, setShown] = useState({ identity, scope });
   // Counts the viewer's visits: stepping away and back to a file is a new visit, so an
   // action started on the first cannot settle the second's state.
   const [visit, setVisit] = useState(0);
@@ -71,30 +113,98 @@ export function usePreview(
     visit,
     fileId: undefined as string | undefined,
   });
-  if (shown !== identity) {
-    setShown(identity);
+  const locatorChanged = lastLocator !== initial?.locator;
+  if (locatorChanged) setLastLocator(initial?.locator);
+  const replacedPayload =
+    locatorChanged &&
+    initial &&
+    file?.id === initial.id &&
+    file.locator !== initial.locator;
+  if (shown.identity !== identity || shown.scope !== scope || replacedPayload) {
+    if (replacedPayload) setAttempt((value) => value + 1);
+    const replaced = shown.scope !== scope;
+    setShown({ identity, scope });
     setVisit((value) => value + 1);
-    setFile(initialFile);
-    setPinned(undefined);
-    setInfo(prefetched);
+    setFile(replaced ? null : initialFile);
+    setLastLinkedFile(linkedFile);
+    setWorkspace("");
+    setInfo(replaced ? null : prefetched);
     setPictureSize(null);
     setCopy(null);
     setFailed(false);
+    setResolveError(null);
+    setInspectError(null);
     setError(null);
     setBusy(false);
+  } else if (lastLinkedFile !== linkedFile) {
+    setLastLinkedFile(linkedFile);
+    if (linkedFile !== undefined) {
+      setFile(linkedFile);
+      if (linkedFile?.locator !== lastLinkedFile?.locator) {
+        setInfo(null);
+        setPictureSize(null);
+        setFailed(false);
+      }
+    }
   }
+  const resolvedId = id ?? linkedFile?.id;
+  const [confirmedStorageTarget, setConfirmedStorageTarget] =
+    useState<string>();
   const availability = useAvailability(
-    file && file.kind !== "external_reference" ? [file.id] : [],
+    resolvedId && file?.kind !== "external_reference" ? [resolvedId] : [],
+    active,
   );
   useLayoutEffect(() => {
     latest.current = { visit, fileId: file?.id };
   });
-  const stored = file ? availability.of(file.id) : undefined;
+  const stored = resolvedId ? availability.of(resolvedId) : undefined;
+  const availabilityKnown = !resolvedId || availability.knownFor(resolvedId);
+  const availabilityOmitted = Boolean(
+    resolvedId && availability.omittedFor(resolvedId),
+  );
+  const storageTarget =
+    visible && resolvedId && availability.hereFor(resolvedId)
+      ? `${visit}/${resolvedId}/${linkedFile?.locator ?? ""}`
+      : undefined;
+  const storageCurrent = Boolean(
+    resolvedId && availability.currentFor(resolvedId) && (!uri || link.current),
+  );
+  // A new visit waits for any missed storage change. Once confirmed, later
+  // background refreshes can keep the running viewer while the answer arrives.
+  if (storageTarget !== confirmedStorageTarget) {
+    const confirmed = storageCurrent ? storageTarget : undefined;
+    if (confirmed !== confirmedStorageTarget)
+      setConfirmedStorageTarget(confirmed);
+  }
+  const canReadBytes = Boolean(
+    storageTarget &&
+    (storageCurrent || confirmedStorageTarget === storageTarget),
+  );
+  const availabilityFailure = resolvedId
+    ? availability.failureFor(resolvedId)
+    : undefined;
   // The bytes are still in the sync storage, or on their way: there is nothing to preview
   // yet. Once they arrive the preview is read again.
   const awaited = stored !== undefined && stored.state !== "downloaded";
+  const missingRecord =
+    availabilityOmitted && inspectError?.code === "not_found";
+  const error = missingRecord
+    ? inspectError
+    : ((awaited && previewError?.source === "read"
+        ? null
+        : previewError?.failure) ??
+      (linkedFile ? null : link.failure) ??
+      (linkedFile === null ? missingLink : null) ??
+      resolveError ??
+      (file && !availabilityOmitted ? null : inspectError));
   const absent =
-    (!pinned || currentVisit === visit) && stored?.state === "not_downloaded"
+    visible &&
+    workspace &&
+    file &&
+    !availabilityFailure &&
+    (!uri || link.current) &&
+    (!pinned || currentVisit === visit) &&
+    stored?.state === "not_downloaded"
       ? stored.id
       : "";
   const sync = useSyncStatus();
@@ -110,6 +220,10 @@ export function usePreview(
   // once per file, so a download that failed waits for the Download button, even
   // after the viewer stepped away and came back.
   const fetched = useRef(new Set<string>());
+  useLayoutEffect(() => {
+    fetched.current.clear();
+    manualDownloads.current.clear();
+  }, [scope]);
   useEffect(() => {
     if (!absent || fetched.current.has(absent)) return;
     fetched.current.add(absent);
@@ -134,28 +248,74 @@ export function usePreview(
           });
       });
   }, [absent, download, visit]);
+  // Identify the owning Workspace before probing payload bytes.
   useEffect(() => {
-    const current = ++generation.current;
-    let read = false;
+    if (!visible) return;
+    let active = true;
     void (async () => {
       const owningWorkspace = await attachments.workspaceId();
-      const resolvedFile = id ? null : await attachments.resolve(uri ?? "");
-      if (generation.current === current) {
-        setWorkspace(owningWorkspace);
-        setPinned(resolvedFile?.kept_version);
-        if (resolvedFile) setFile(resolvedFile);
-      }
-      const resolved = id ?? resolvedFile?.id ?? "";
-      const preview = await attachments.preview(owningWorkspace, resolved);
-      if (generation.current !== current) return;
+      if (!active) return;
       setWorkspace(owningWorkspace);
+      setResolveError(null);
+    })().catch((reason: unknown) => {
+      if (active) setResolveError(describeFailure(reason, "load the preview"));
+    });
+    return () => {
+      active = false;
+    };
+  }, [identity, attempt, scope, visible]);
+
+  const linkedLocator = linkedFile?.locator;
+
+  // An ID-only caller may need metadata to describe a remote file. This
+  // record lookup does not open the payload.
+  const needsMetadata = (awaited && !file) || availabilityOmitted;
+  const retryAvailability = availability.retryFor;
+  useEffect(() => {
+    if (!visible || !workspace || !id || !needsMetadata) return;
+    let active = true;
+    void attachments.inspect(id).then(
+      (attachment) => {
+        if (!active) return;
+        setFile(attachment);
+        setInspectError(null);
+        if (availabilityOmitted) void retryAvailability(id);
+      },
+      (reason: unknown) => {
+        if (!active) return;
+        const failure = describeFailure(reason, "load the file");
+        if (availabilityOmitted && failure.code === "not_found") setInfo(null);
+        setInspectError(failure);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [
+    workspace,
+    id,
+    needsMetadata,
+    availabilityOmitted,
+    retryAvailability,
+    attempt,
+    scope,
+    visible,
+  ]);
+
+  useEffect(() => {
+    const current = ++generation.current;
+    if (!visible || !workspace || !resolvedId || !canReadBytes) return;
+    let read = false;
+    void (async () => {
+      const preview = await attachments.preview(workspace, resolvedId);
+      if (generation.current !== current) return;
       setFile(preview.attachment);
       setInfo(preview);
-      setError((previous) => (previous?.source === "read" ? null : previous));
+      setError((previous) => (previous?.source === "action" ? previous : null));
       read = true;
       setCopy(null);
       if (preview.attachment.kind === "external_reference") {
-        const inspection = await attachments.inspectDriveCopy(resolved);
+        const inspection = await attachments.inspectDriveCopy(resolvedId);
         if (generation.current === current) setCopy(inspection);
       }
     })().catch((reason: unknown) => {
@@ -170,7 +330,16 @@ export function usePreview(
     return () => {
       generation.current += 1;
     };
-  }, [id, uri, attempt, awaited]);
+  }, [
+    identity,
+    workspace,
+    resolvedId,
+    linkedLocator,
+    attempt,
+    canReadBytes,
+    scope,
+    visible,
+  ]);
   async function action(verb: string, run: () => Promise<void>) {
     // The same file's metadata may reload while this runs (its download finished);
     // only a new visit (stepping to a file, even back to this one) hands the viewer's
@@ -196,7 +365,7 @@ export function usePreview(
   function mediaFailed() {
     setFailed(true);
     setPictureSize(null);
-    if (!file) return;
+    if (!file || !workspace || !canReadBytes) return;
     const current = generation.current;
     // A decode error alone cannot distinguish unsupported codecs from lost bytes.
     void attachments
@@ -211,9 +380,12 @@ export function usePreview(
   }
   /** Reads the file again: after a transient failure, or a change elsewhere. */
   function retry() {
+    if (uri) void link.retry();
     setInfo(null);
     setPictureSize(null);
     setFailed(false);
+    setResolveError(null);
+    setInspectError(null);
     setError(null);
     setAttempt((value) => value + 1);
   }
@@ -240,6 +412,11 @@ export function usePreview(
     info,
     pictureSize,
     setPictureSize,
+    recordBundle,
+    bundlePages: (locator: string) =>
+      bundle?.scope === scope && bundle.locator === locator
+        ? bundle.pages
+        : undefined,
     copy,
     workspace,
     attempt,
@@ -250,11 +427,18 @@ export function usePreview(
     retryIfShown,
     renamed,
     error,
+    refreshFailure:
+      linkedFile && link.failure
+        ? { failure: link.failure, retry: link.retry }
+        : null,
     busy,
     action,
     downloadManually,
     viewCurrent: () => setCurrentVisit(visit),
     availability,
+    availabilityKnown,
+    availabilityOmitted,
+    availabilityFailure,
     stored,
     awaited,
     signedOut,
@@ -264,7 +448,7 @@ export function usePreview(
     // A file still in the sync storage reads as missing here; it is waiting, not lost.
     missing:
       !awaited &&
-      availability.known &&
+      availabilityKnown &&
       (info?.status === "missing" || info?.status === "incomplete"),
     link:
       workspace && file ? `<ticketd://attachment/${workspace}/${file.id}>` : "",
@@ -279,18 +463,30 @@ export function useReadAhead(
   ready: boolean,
   warm: Map<string, PreviewInfo>,
 ) {
-  const key = ids.join("\n");
+  const requested = ready ? ids : [];
+  const availability = useAvailability(requested);
+  const eligible = requested
+    .filter(
+      (id) => id && availability.hereFor(id) && availability.currentFor(id),
+    )
+    .join("\n");
+  const scope = useWorkspaceScope();
+  const visible = useVisible();
+  useLayoutEffect(() => {
+    return () => warm.clear();
+  }, [scope, warm]);
   useEffect(() => {
-    if (!ready || !key) return;
+    if (!visible || !eligible) return;
     let active = true;
     void attachments
       .workspaceId()
       .then(async (workspace) => {
-        for (const id of key.split("\n")) {
+        for (const id of eligible.split("\n")) {
           if (!active || warm.has(id)) continue;
           // One neighbor that will not read does not stop the others.
           try {
-            warm.set(id, await attachments.preview(workspace, id));
+            const info = await attachments.preview(workspace, id);
+            if (active) warm.set(id, info);
           } catch {
             // A step to it reads it again and shows why.
           }
@@ -300,5 +496,5 @@ export function useReadAhead(
     return () => {
       active = false;
     };
-  }, [key, ready, warm]);
+  }, [eligible, scope, visible, warm]);
 }

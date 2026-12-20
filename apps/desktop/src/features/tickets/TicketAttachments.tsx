@@ -17,7 +17,10 @@ import {
 import { fileType, stateWord } from "@/features/attachments/file-words";
 import { formatSize } from "@/features/attachments/format-size";
 import { useNearViewport } from "@/features/attachments/use-near-viewport";
-import { useAvailability } from "@/features/sync-review/availability";
+import {
+  useAvailability,
+  type ThumbnailAvailability,
+} from "@/features/sync-review/availability";
 import { attachments, type Attachment } from "@/lib/api/attachments";
 import type { Ticket } from "@/lib/api/client";
 import type { Availability } from "@/lib/sync-review-api";
@@ -61,20 +64,22 @@ function attachmentSummary(
 function AttachmentListRow({
   file,
   storage,
-  storageKnown,
+  thumbnailStorage,
   onOpen,
   actionsOf,
 }: {
   file: Attachment;
   storage: Availability | undefined;
-  storageKnown: boolean;
+  thumbnailStorage: ThumbnailAvailability;
   onOpen: (file: Attachment) => void;
   actionsOf?: ((file: Attachment) => AttachmentActions) | undefined;
 }) {
   const [ref, near] = useNearViewport<HTMLLIElement>();
-  const here =
-    storageKnown && (storage === undefined || storage.state === "downloaded");
-  const missing = useMissing(file, near && here);
+  const missing = useMissing(
+    file,
+    thumbnailStorage.available,
+    near && thumbnailStorage.current,
+  );
   const drive = useDriveType(file, near);
   const badge = attachmentBadge(file, drive);
   const summary = attachmentSummary(file, storage, missing, drive);
@@ -136,7 +141,7 @@ export function AttachmentListRows({
           key={file.id}
           file={file}
           storage={availability.of(file.id)}
-          storageKnown={availability.known}
+          thumbnailStorage={availability.thumbnailFor(file.id)}
           onOpen={onOpen}
           actionsOf={actionsOf}
         />

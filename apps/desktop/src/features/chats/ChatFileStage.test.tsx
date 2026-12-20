@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
+import { renderWithReads as render } from "@/test/render-with-reads";
+import { syncReview } from "@/lib/sync-review-api";
 import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
 } from "@testing-library/react";
@@ -91,6 +92,9 @@ test("read-only workspace file toolbar displays muted directory prefix, foregrou
   vi.spyOn(attachments, "text").mockResolvedValue(
     "export const session = true;",
   );
+  vi.spyOn(syncReview, "availability").mockResolvedValue([
+    { id: "att-1", state: "downloaded", progress: null },
+  ]);
   const openSpy = vi.spyOn(attachments, "open").mockResolvedValue(undefined);
   show(
     {
