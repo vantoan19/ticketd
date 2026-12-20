@@ -160,7 +160,15 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Chat attachment**: A local snapshot of a file/image attached to a draft, queued, or sent Chat message; belongs strictly to that Chat.
 
-**Harness / Agent / Model**: The user's installed agent program (`Harness` in code/CLI, `Agent` in UI; owns auth, billing, settings, and session — _Avoid_: provider, bot, assistant) and the AI model it reports (`Model`; credits ticket writes, distinct from Harness).
+**Harness** means the installed program that owns sign-in, billing, settings and sessions. Some existing controls label the Harness “Agent”. Use Harness when distinguishing it from a saved profile.
+
+**Model** means the AI model the Harness reports. It can receive credit for ticket writes without identifying a saved Agent.
+
+**Agent** (also **saved Agent**) means a reusable personal identity with a stable ID, instructions and preferences. An Agent uses a Harness and can participate in different Chats. An ordinary Chat requires no saved Agent.
+
+**Home Chat** is the Agent's ongoing personal conversation with its owner. Asking that Agent in a different conversation keeps Home history separate.
+
+**Discussion** is a thread attached to a source record or a location in it. It can contain comments alone. After an invitation, one visible Chat can show replies from several Agents running in separate sessions.
 
 **Main agent / Sub-agent**: The primary agent receiving Main Chat messages (`Main agent` — _Avoid_: parent, lead) vs. a sub-agent spawned by the harness under the same session/billing (`Sub-agent` — _Avoid_: subagent, helper, child, task, thread, worker), with its own transcript and direct input where confirmed.
 

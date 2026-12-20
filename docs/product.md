@@ -56,6 +56,16 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
 - **Restore points vs. standalone backups:** The desktop saves one local restore point on first open each day and on each "Back up now" (retaining the last 7 plus labeled pre-restore/pre-upgrade safety copies), sharing Attachment bytes on that device. `ticketd backup PATH` creates a single portable file that restores anywhere. Restoring validates integrity and required views ([ADR 0038](adr/0038-validate-required-views-in-backups.md)) and assigns a fresh device code.
 - **Exports:** Full-workspace JSON export and per-ticket Markdown export are deterministic, local-only snapshots (see [export formats](contracts/export.md)).
 
+### Saved Agents and discussions
+
+The [accepted design for optional participation](adr/0056-optional-agent-participation.md) establishes these requirements for native Agents.
+
+- **Ordinary Chat** starts, queues, steers where supported and resumes with no saved Agent. Inviting an Agent preserves the original conversation.
+- **Discussions** can begin with a comment alone. Only an explicit local send to an Agent starts work there. The source and its expanded Chat share one conversation. Each invited Agent uses its own session and permissions. A direct answer appears at the source. Private advice stays in Chat.
+- **Context** starts with the question and material the person chooses to include. All personal Agents can look up readable Workspace records on demand. A quote grants no additional access.
+- **Memory** belongs to one Agent on this desktop, within a Project or across Projects. Save explicit requests immediately and ask before saving suggestions. The person can inspect, correct and forget facts. Forgetting prevents future retrieval through memory and preserves prior transcripts.
+- **Continuity** keeps the same identity and Home entry across compatible Harness changes. A change affecting Automations is reviewable before it applies to future runs. Unattended permissions remain independent.
+
 ### Native Chats
 
 - **Launch-ready harness supervision ([ADR 0030](adr/0030-chats-are-available-at-launch.md)):** Chats supervise the person's installed harnesses (Claude Code, Codex, Antigravity) under the harness's own authentication, billing, and native session. A Chat is standalone and optionally links to Projects, tickets, Documents, and Plans.
