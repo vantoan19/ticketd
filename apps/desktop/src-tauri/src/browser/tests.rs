@@ -14,12 +14,19 @@ use tauri::{
     webview::{InvokeRequest, PageLoadEvent, WebviewBuilder},
 };
 
-use super::manager::{
-    BROWSER_DATA_STORE_ID, BROWSER_TAB_LABEL_PREFIX, BrowserBounds, BrowserOwner,
-    BrowserOwnershipIndex, BrowserScreenshotResult, BrowserTabMeta, NavigationHistory,
-    PageLoadOutcome, USER_GESTURE_WINDOW, WINDOWS_BROWSER_DATA_DIR_NAME, WindowsDirClearOutcome,
-    classify_page_load_failure, clear_windows_browser_data_dir, is_popup_user_initiated,
-    screenshot_from_png, tab_webview_label, validate_navigation_target, windows_browser_data_dir,
+use super::manager::BROWSER_TAB_LABEL_PREFIX;
+use super::manager::model::{
+    BrowserBounds, BrowserOwner, BrowserScreenshotResult, tab_webview_label,
+};
+use super::manager::navigation::{
+    BrowserTabMeta, NavigationHistory, PageLoadOutcome, USER_GESTURE_WINDOW,
+    classify_page_load_failure, is_popup_user_initiated, validate_navigation_target,
+};
+use super::manager::ownership::BrowserOwnershipIndex;
+use super::manager::tabs::screenshot_from_png;
+use super::manager::website_data::{
+    BROWSER_DATA_STORE_ID, WINDOWS_BROWSER_DATA_DIR_NAME, WindowsDirClearOutcome,
+    clear_windows_browser_data_dir, windows_browser_data_dir,
 };
 use super::policy::PopupDecision;
 use crate::attachment_media_allows_webview;

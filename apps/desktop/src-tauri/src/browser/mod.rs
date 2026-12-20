@@ -1,6 +1,5 @@
 //! Embedded Browser host, security policies, and isolation boundaries.
 
-pub mod commands;
 pub mod manager;
 pub mod policy;
 
