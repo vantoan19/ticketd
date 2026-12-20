@@ -25,7 +25,7 @@ function ChatWorkspaceImageCard({
   image: Attachment;
   onOpen: OpenChatFile;
 }) {
-  const { ref, still } = useNearStill(image, true, "picture");
+  const { ref, still } = useNearStill(image, "picture");
   const picture = still?.kind === "image" ? still : null;
   const title = image.display_name;
   const ext = extensionLabel(image.original_filename);
@@ -136,11 +136,12 @@ function ChatSentAttachment({
   const [broken, setBroken] = useState<string>();
   useEffect(() => {
     if (!near || !canPreview) return;
-    let active = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     void scheduleStillRead(
       async () => {
         const preview = await client.attachmentPreview(chatId, file.id);
-        if (!active) return;
+        if (signal.aborted) return;
         switch (preview.kind) {
           case "image": {
             const source = chatImageSource.safeParse(preview.src);
@@ -154,8 +155,8 @@ function ChatSentAttachment({
             });
             break;
           case "pdf": {
-            const page = await drawPdfStill(preview.bytes);
-            if (active) setStill({ kind: "pdf", url: page.url });
+            const page = await drawPdfStill(preview.bytes, signal);
+            if (!signal.aborted) setStill({ kind: "pdf", url: page.url });
             break;
           }
           case "html": {
@@ -174,10 +175,10 @@ function ChatSentAttachment({
             break;
         }
       },
-      () => !active,
+      () => signal.aborted,
     ).catch(() => {});
     return () => {
-      active = false;
+      controller.abort();
     };
   }, [client, chatId, file.id, near, canPreview]);
 

@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { WorkspaceChangeProvider } from "@/lib/workspace-change";
+import {
+  WorkspaceChangeProvider,
+  WorkspaceScopeProvider,
+} from "@/lib/workspace-change";
 import { pollWorkspaceChanges, type ChangeSignal } from "./change-signal";
 import { createReads } from "./engine";
 import { ReadsContext } from "./reads-context";
@@ -18,15 +21,24 @@ export function WorkspaceReads({
   children: ReactNode;
 }) {
   const [version, setVersion] = useState(0);
+  const [scope, setScope] = useState(() => Symbol());
   const [polled] = useState(() => pollWorkspaceChanges());
   const source = signal ?? polled;
-  const moved = useCallback(() => setVersion((value) => value + 1), []);
+  const moved = useCallback((replaced = false) => {
+    if (replaced) setScope(Symbol());
+    setVersion((value) => value + 1);
+  }, []);
   const [reads] = useState(() => createReads(source, moved));
-  useEffect(() => source.subscribe(reads.changed), [source, reads]);
+  useEffect(
+    () => source.subscribe(reads.changed, reads.unchanged),
+    [source, reads],
+  );
   return (
     <ReadsContext.Provider value={reads}>
       <WorkspaceChangeProvider value={version}>
-        {children}
+        <WorkspaceScopeProvider value={scope}>
+          {children}
+        </WorkspaceScopeProvider>
       </WorkspaceChangeProvider>
     </ReadsContext.Provider>
   );

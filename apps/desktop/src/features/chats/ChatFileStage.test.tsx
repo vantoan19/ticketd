@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
+import { renderWithReads as render } from "@/test/render-with-reads";
 import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
 } from "@testing-library/react";

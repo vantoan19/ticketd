@@ -1544,6 +1544,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fs-id"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e84b2d456a46e2c22b04e53d8ccb548fed80b29b41bb971679042cea3b26788"
+dependencies = [
+ "libc",
+ "wasi",
+ "windows-sys 0.60.2",
+]
+
+[[package]]
 name = "fs2"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5479,6 +5490,7 @@ dependencies = [
  "dbus-secret-service",
  "directories",
  "file-id",
+ "fs-id",
  "fs2",
  "keyring",
  "nix 0.31.3",
