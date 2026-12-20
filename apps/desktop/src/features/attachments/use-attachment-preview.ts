@@ -101,6 +101,7 @@ export function usePreview(
   // nothing of the last one's state. A neighbor read ahead shows at once and is
   // still read again, so the state shown is never older than this open.
   const identity = `${id ?? ""}|${uri ?? ""}`;
+  const [lastLocator, setLastLocator] = useState(initial?.locator);
   const [shown, setShown] = useState({ identity, scope });
   // Counts the viewer's visits: stepping away and back to a file is a new visit, so an
   // action started on the first cannot settle the second's state.
@@ -112,7 +113,15 @@ export function usePreview(
     visit,
     fileId: undefined as string | undefined,
   });
-  if (shown.identity !== identity || shown.scope !== scope) {
+  const locatorChanged = lastLocator !== initial?.locator;
+  if (locatorChanged) setLastLocator(initial?.locator);
+  const replacedPayload =
+    locatorChanged &&
+    initial &&
+    file?.id === initial.id &&
+    file.locator !== initial.locator;
+  if (shown.identity !== identity || shown.scope !== scope || replacedPayload) {
+    if (replacedPayload) setAttempt((value) => value + 1);
     const replaced = shown.scope !== scope;
     setShown({ identity, scope });
     setVisit((value) => value + 1);

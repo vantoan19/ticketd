@@ -538,7 +538,15 @@ export function AttachmentPreview({
   const fromOpeningReference =
     homeWalk === null || homeWalk.selected.id === homeWalk.referenceId;
   const [warm] = useState(() => new Map<string, PreviewInfo>());
-  const preview = usePreview(target, warm);
+  // The opening selection is a snapshot. A replacement keeps its File ID.
+  const liveFile =
+    "id" in target
+      ? browse?.files.find((file) => file.id === target.id)
+      : undefined;
+  const preview = usePreview(
+    liveFile ? { id: liveFile.id, initial: liveFile } : target,
+    warm,
+  );
   const { file } = preview;
   const presence = useDialogPresence(onClose);
   const [picker, setPicker] = useState<

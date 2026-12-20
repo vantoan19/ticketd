@@ -733,6 +733,40 @@ const reportSession = {
   pages: [],
 };
 
+test("replacing the open HTML file in the browse list retires the old report", async () => {
+  const next = nextReportSession(reportSession);
+  const revised = { ...reportFile, locator: "report-1/bytes/revised.html" };
+  let current = reportFile;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_preview")
+      return { ...reportPreview, attachment: current };
+    if (command === "open_html_preview")
+      return current === reportFile ? reportSession : next;
+    return null;
+  });
+  const viewer = () => (
+    <AttachmentPreview
+      target={{ id: reportFile.id, initial: reportFile }}
+      browse={{ files: [current], onSelect: () => {} }}
+      onClose={() => {}}
+    />
+  );
+  const view = render(viewer());
+  const frame = await screen.findByLabelText("Report: E2E report");
+  expect(frame.getAttribute("src")).toBe(reportSession.url);
+  current = revised;
+  view.rerender(viewer());
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("close_html_preview", {
+      token: reportSession.token,
+    }),
+  );
+  expect(
+    (await screen.findByLabelText("Report: E2E report")).getAttribute("src"),
+  ).toBe(next.url);
+});
+
 test("an HTML report opens an interactive sandbox and revokes it on close", async () => {
   serveReport();
   const view = render(
