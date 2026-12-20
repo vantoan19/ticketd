@@ -21,7 +21,8 @@ use super::policy::{
     BrowserPermissionKind, DownloadDecision, DownloadNoticeState, DownloadNoticeStatus,
     PermissionDecision, PopupDecision, PopupRequest, TabNoticeState, browser_supported,
     classify_permission, classify_popup, decide_download, format_readonly_address,
-    is_auth_flow_url, normalize_address_input, sanitize_url_for_log, validate_browser_url,
+    is_auth_flow_url, normalize_address_input, release_download_destination, sanitize_url_for_log,
+    validate_browser_url,
 };
 
 pub(crate) const BROWSER_EVENT: &str = "ticketd://browser-event";
@@ -385,17 +386,22 @@ impl BrowserTabMeta {
         now: Instant,
         url: &tauri::Url,
         has_window_features: bool,
+        engine_user_initiated: Option<bool>,
     ) -> PopupDecision {
         let gesture_age = self
             .last_user_gesture
             .and_then(|at| now.checked_duration_since(at));
-        let user_initiated = is_popup_user_initiated(
-            self.visible,
-            window_focused,
-            gesture_age,
-            has_window_features,
-            url,
-        );
+        // WebView2 reports whether a person started the pop-up; trust it when it can
+        // tell, and fall back to the gesture/focus heuristic otherwise.
+        let user_initiated = engine_user_initiated.unwrap_or_else(|| {
+            is_popup_user_initiated(
+                self.visible,
+                window_focused,
+                gesture_age,
+                has_window_features,
+                url,
+            )
+        });
         classify_popup(&PopupRequest {
             url: url.as_str(),
             user_initiated,
@@ -984,6 +990,10 @@ impl BrowserManager {
                     .unwrap_or(false);
                 let has_window_features =
                     features.size().is_some() || features.position().is_some();
+                #[cfg(windows)]
+                let engine_user_initiated = wry::new_window_request_user_initiated();
+                #[cfg(not(windows))]
+                let engine_user_initiated = None;
                 let decision = {
                     let state = manager.lock_state();
                     match state.tabs.get(&popup_tab_id) {
@@ -992,6 +1002,7 @@ impl BrowserManager {
                             Instant::now(),
                             &url,
                             has_window_features,
+                            engine_user_initiated,
                         ),
                         None => PopupDecision::DenyInvalid,
                     }
@@ -1100,6 +1111,7 @@ impl BrowserManager {
                             let mut state = manager.lock_state();
                             state.tabs.get_mut(&download_tab_id).and_then(|tab| {
                                 let existing = tab.meta.notices.download.as_mut()?;
+                                release_download_destination(&existing.path);
                                 if let Some(actual_path) = path
                                     && !actual_path.as_os_str().is_empty()
                                 {

@@ -17,6 +17,10 @@ A main-frame-only script relays string IPC messages from the desktop document
 through a DOM event. The page world keeps Tauri's fallback transport through
 `window.ipc` in the main frame.
 
+On WebView2, the new-window handler reads `IsUserInitiated` and exposes it to
+the handler through `wry::new_window_request_user_initiated()`, so ticketd can
+block pop-ups that a script opened without a person's click.
+
 Once upstream ships equivalent desktop behavior, remove the path override and
 vendor directory, update `Cargo.lock`, and rerun the native checks. Package with
 `target=native-smoke` checks both report frames and a Workspace read on Linux and

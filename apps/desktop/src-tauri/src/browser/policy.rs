@@ -221,12 +221,41 @@ fn sanitize_download_filename(raw: &str) -> String {
             other => other,
         })
         .collect();
-    let trimmed = cleaned.trim_matches([' ', '.']);
-    if matches!(segment, "" | "." | "..") || trimmed.is_empty() {
-        "download".to_owned()
-    } else {
-        cleaned
+    // Windows drops trailing dots and spaces from file names, which would make the
+    // saved name differ from the one shown; a leading dot (".env") is kept.
+    let trimmed = cleaned.trim_end_matches([' ', '.']).trim_start();
+    if matches!(segment, "" | "." | "..") || trimmed.trim_matches('.').is_empty() {
+        return "download".to_owned();
     }
+    if is_windows_reserved_name(trimmed) {
+        return format!("_{trimmed}");
+    }
+    trimmed.to_owned()
+}
+
+/// `CON`, `NUL`, `COM1`… name devices on Windows, with or without an extension.
+fn is_windows_reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let upper = stem.to_ascii_uppercase();
+    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((upper.starts_with("COM") || upper.starts_with("LPT"))
+            && upper.len() == 4
+            && upper.as_bytes()[3].is_ascii_digit()
+            && upper.as_bytes()[3] != b'0')
+}
+
+/// Destinations handed to a download that hasn't finished yet. Two downloads that
+/// start together with the same name would otherwise both pick the free name.
+static DOWNLOADS_IN_FLIGHT: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashSet<PathBuf>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Frees a destination picked by `decide_download` once its download ends.
+pub(crate) fn release_download_destination(path: &Path) {
+    DOWNLOADS_IN_FLIGHT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(path);
 }
 
 fn split_filename(name: &str) -> (&str, &str) {
@@ -285,8 +314,16 @@ pub(crate) fn decide_download(
     let Some(dir) = downloads_dir else {
         return DownloadDecision::DenyNoDownloadsDir;
     };
-    let (destination, filename) =
-        unique_download_path_with(dir, suggested_filename, |path| path.exists());
+    let (destination, filename) = {
+        let mut in_flight = DOWNLOADS_IN_FLIGHT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let picked = unique_download_path_with(dir, suggested_filename, |path| {
+            in_flight.contains(path) || path.exists()
+        });
+        in_flight.insert(picked.0.clone());
+        picked
+    };
     DownloadDecision::Allow {
         destination,
         filename,
@@ -605,6 +642,44 @@ mod tests {
                 "expected DenyInvalid for {invalid}"
             );
         }
+    }
+
+    #[test]
+    fn download_names_survive_windows_rules() {
+        // Windows drops trailing dots/spaces and reserves device names.
+        assert_eq!(sanitize_download_filename("report.pdf. . "), "report.pdf");
+        assert_eq!(sanitize_download_filename("notes..."), "notes");
+        assert_eq!(sanitize_download_filename(".env"), ".env");
+        assert_eq!(sanitize_download_filename("CON"), "_CON");
+        assert_eq!(sanitize_download_filename("nul.txt"), "_nul.txt");
+        assert_eq!(sanitize_download_filename("com1.log"), "_com1.log");
+        assert_eq!(sanitize_download_filename("com10.log"), "com10.log");
+        assert_eq!(sanitize_download_filename("console.txt"), "console.txt");
+        assert_eq!(sanitize_download_filename(" . "), "download");
+    }
+
+    #[test]
+    fn two_downloads_starting_together_get_different_names() {
+        let temp = tempfile::tempdir().unwrap();
+        let url = "https://example.com/same.csv";
+        let first = decide_download(url, "same.csv", Some(temp.path()));
+        let second = decide_download(url, "same.csv", Some(temp.path()));
+        let (
+            DownloadDecision::Allow { destination: a, .. },
+            DownloadDecision::Allow { destination: b, .. },
+        ) = (first, second)
+        else {
+            panic!("both downloads should be allowed");
+        };
+        assert_ne!(a, b);
+        release_download_destination(&a);
+        let third = decide_download(url, "same.csv", Some(temp.path()));
+        let DownloadDecision::Allow { destination: c, .. } = third else {
+            panic!("download should be allowed");
+        };
+        assert_eq!(c, a, "a finished download frees its name");
+        release_download_destination(&b);
+        release_download_destination(&c);
     }
 
     #[test]

@@ -775,7 +775,7 @@ fn popup_user_initiation_blocks_unsolicited_popups_on_visible_tabs_unless_gestur
 
     // Unsolicited script pop-up on a visible, focused tab without a recent user gesture is blocked once.
     assert_eq!(
-        tab.classify_popup_request(true, now, &promo_url, false),
+        tab.classify_popup_request(true, now, &promo_url, false, None),
         PopupDecision::BlockedOnce {
             url: promo_url.clone()
         }
@@ -784,7 +784,13 @@ fn popup_user_initiation_blocks_unsolicited_popups_on_visible_tabs_unless_gestur
     // Recording a recent user gesture permits the pop-up to open as a new tab.
     tab.record_user_gesture(now);
     assert_eq!(
-        tab.classify_popup_request(true, now + Duration::from_millis(500), &promo_url, false),
+        tab.classify_popup_request(
+            true,
+            now + Duration::from_millis(500),
+            &promo_url,
+            false,
+            None
+        ),
         PopupDecision::NewTab {
             url: promo_url.clone()
         }
@@ -796,7 +802,8 @@ fn popup_user_initiation_blocks_unsolicited_popups_on_visible_tabs_unless_gestur
             true,
             now + USER_GESTURE_WINDOW + Duration::from_millis(100),
             &promo_url,
-            false
+            false,
+            None
         ),
         PopupDecision::BlockedOnce {
             url: promo_url.clone()
@@ -809,10 +816,33 @@ fn popup_user_initiation_blocks_unsolicited_popups_on_visible_tabs_unless_gestur
             true,
             now + USER_GESTURE_WINDOW + Duration::from_secs(5),
             &oauth_url,
-            true
+            true,
+            None
         ),
         PopupDecision::OpenerSignInWindow {
             url: oauth_url.clone()
+        }
+    );
+
+    // When the engine can tell (WebView2), its answer wins over the gesture heuristic:
+    // a script pop-up right after a click elsewhere is still blocked...
+    assert_eq!(
+        tab.classify_popup_request(true, now, &promo_url, false, Some(false)),
+        PopupDecision::BlockedOnce {
+            url: promo_url.clone()
+        }
+    );
+    // ...and a pop-up a person started opens even with no recorded gesture.
+    assert_eq!(
+        tab.classify_popup_request(
+            true,
+            now + USER_GESTURE_WINDOW + Duration::from_secs(60),
+            &promo_url,
+            false,
+            Some(true)
+        ),
+        PopupDecision::NewTab {
+            url: promo_url.clone()
         }
     );
 

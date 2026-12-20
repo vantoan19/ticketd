@@ -242,7 +242,14 @@ fn test_registry(db_path: PathBuf, default_folder: Option<PathBuf>) -> Arc<Termi
     let session = Arc::new(crate::workspace_session::Session::new());
     let open = Arc::new(move || session.open(|| Workspace::open(&db_path)));
     let default = Arc::new(move || default_folder.clone());
-    Arc::new(TerminalRegistry::new(open, default))
+    // An empty zsh config folder: a developer's prompt that sets the window title
+    // would otherwise replace the titles these tests check.
+    static EMPTY_ZDOTDIR: std::sync::LazyLock<tempfile::TempDir> =
+        std::sync::LazyLock::new(|| tempfile::tempdir().unwrap());
+    Arc::new(TerminalRegistry::new(open, default).with_shell_env(vec![(
+        "ZDOTDIR".into(),
+        EMPTY_ZDOTDIR.path().as_os_str().to_owned(),
+    )]))
 }
 
 fn channel_sink() -> (

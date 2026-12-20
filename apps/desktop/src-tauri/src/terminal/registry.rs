@@ -600,7 +600,12 @@ pub struct TerminalRegistry {
     next_order: AtomicU64,
     shutting_down: AtomicBool,
     coordinator: Coordinator,
+    /// Extra environment for every shell. Empty in the app; tests use it to start
+    /// shells without the developer's own startup files.
+    shell_env: ShellEnv,
 }
+
+type ShellEnv = Arc<Vec<(std::ffi::OsString, std::ffi::OsString)>>;
 
 impl TerminalRegistry {
     pub fn new(open_workspace: OpenWorkspaceFn, default_folder: DefaultFolderFn) -> Self {
@@ -611,7 +616,18 @@ impl TerminalRegistry {
             next_order: AtomicU64::new(1),
             shutting_down: AtomicBool::new(false),
             coordinator: Coordinator::default(),
+            shell_env: Arc::default(),
         }
+    }
+
+    /// Starts every shell with these extra variables (tests only).
+    #[cfg(test)]
+    pub(crate) fn with_shell_env(
+        mut self,
+        env: Vec<(std::ffi::OsString, std::ffi::OsString)>,
+    ) -> Self {
+        self.shell_env = Arc::new(env);
+        self
     }
 
     pub(crate) fn open_workspace_fn(&self) -> OpenWorkspaceFn {
@@ -661,9 +677,10 @@ impl TerminalRegistry {
 
         let open_workspace = Arc::clone(&self.open_workspace);
         let spawn_dir = PathBuf::from(&resolved.folder);
+        let shell_env = Arc::clone(&self.shell_env);
         let launched = tokio::task::spawn_blocking(move || {
             let workspace = open_workspace().map_err(BridgeFailure::from)?;
-            spawn_claimed_pty(&workspace, &spawn_dir, cols, rows)
+            spawn_claimed_pty(&workspace, &spawn_dir, cols, rows, &shell_env)
         })
         .await
         .map_err(|error| BridgeFailure::plain(&error.to_string()))??;
@@ -699,19 +716,22 @@ impl TerminalRegistry {
         });
 
         let info = session.info();
-        {
+        let registered = {
             let mut sessions = self
                 .sessions
                 .lock()
                 .map_err(|_| BridgeFailure::plain("Terminal registry state was poisoned"))?;
             // `shutdown_all` sets the flag before draining under this lock, so checking
             // here means a shell is either drained with the rest or never registered.
-            if self.shutting_down.load(Ordering::SeqCst) {
-                drop(sessions);
-                discard_live_pty(&live);
-                return Err(BridgeFailure::plain("ticketd is shutting down."));
+            let open = !self.shutting_down.load(Ordering::SeqCst);
+            if open {
+                sessions.insert(id, Arc::clone(&session));
             }
-            sessions.insert(id, Arc::clone(&session));
+            open
+        };
+        if !registered {
+            discard_live_pty(&live).await;
+            return Err(BridgeFailure::plain("ticketd is shutting down."));
         }
 
         start_session_tasks(session, live, launched.reader);
@@ -847,9 +867,10 @@ impl TerminalRegistry {
 
         let open_workspace = Arc::clone(&self.open_workspace);
         let spawn_dir = folder.clone();
+        let shell_env = Arc::clone(&self.shell_env);
         let launched = tokio::task::spawn_blocking(move || {
             let workspace = open_workspace().map_err(BridgeFailure::from)?;
-            spawn_claimed_pty(&workspace, &spawn_dir, cols, rows)
+            spawn_claimed_pty(&workspace, &spawn_dir, cols, rows, &shell_env)
         })
         .await
         .map_err(|error| BridgeFailure::plain(&error.to_string()))??;
@@ -876,35 +897,38 @@ impl TerminalRegistry {
                     .get(id)
                     .is_some_and(|current| Arc::ptr_eq(current, &session));
             if !still_open {
-                drop(sessions);
-                discard_live_pty(&live);
-                return Err(BridgeFailure::coded(
-                    "not_found",
-                    "That terminal was closed.".into(),
-                ));
+                None
+            } else {
+                let mut inner = session
+                    .inner
+                    .lock()
+                    .map_err(|_| BridgeFailure::plain("Terminal session state was poisoned"))?;
+                inner.folder = folder_str;
+                inner.canonical_folder = canonical;
+                inner.shell_name = shell_name.clone();
+                inner.title = shell_name;
+                inner.status = TerminalStatus::Running;
+                inner.emulator = TerminalEmulator::new(cols, rows);
+                inner.sink = Some(Arc::clone(&sink));
+                inner.live = Arc::clone(&live);
+                let info = inner.info();
+                let _ = sink(TerminalStreamEvent::Title {
+                    id: info.id.clone(),
+                    title: info.title.clone(),
+                });
+                let _ = sink(TerminalStreamEvent::Status {
+                    id: info.id.clone(),
+                    status: info.status,
+                });
+                Some(info)
             }
-            let mut inner = session
-                .inner
-                .lock()
-                .map_err(|_| BridgeFailure::plain("Terminal session state was poisoned"))?;
-            inner.folder = folder_str;
-            inner.canonical_folder = canonical;
-            inner.shell_name = shell_name.clone();
-            inner.title = shell_name;
-            inner.status = TerminalStatus::Running;
-            inner.emulator = TerminalEmulator::new(cols, rows);
-            inner.sink = Some(Arc::clone(&sink));
-            inner.live = Arc::clone(&live);
-            let info = inner.info();
-            let _ = sink(TerminalStreamEvent::Title {
-                id: info.id.clone(),
-                title: info.title.clone(),
-            });
-            let _ = sink(TerminalStreamEvent::Status {
-                id: info.id.clone(),
-                status: info.status,
-            });
-            info
+        };
+        let Some(info) = info else {
+            discard_live_pty(&live).await;
+            return Err(BridgeFailure::coded(
+                "not_found",
+                "That terminal was closed.".into(),
+            ));
         };
 
         start_session_tasks(session, live, launched.reader);
@@ -1263,6 +1287,7 @@ fn spawn_claimed_pty(
     folder: &Path,
     cols: u16,
     rows: u16,
+    shell_env: &[(std::ffi::OsString, std::ffi::OsString)],
 ) -> Result<LaunchedPty, BridgeFailure> {
     let (admitted_folder, worktree_use) = workspace
         .admit_managed_worktree_terminal(folder)
@@ -1277,7 +1302,7 @@ fn spawn_claimed_pty(
         command: PtyCommand::LoginShell,
         cwd: admitted_folder.clone(),
         size: PtySize { cols, rows },
-        env_overrides: Vec::new(),
+        env_overrides: shell_env.to_vec(),
         env_remove: vec![
             ticketd_core::CHAT_ID_VARIABLE.into(),
             "TICKETD_AUTOMATION_RUN_ID".into(),
@@ -1418,19 +1443,31 @@ async fn stop_and_wait_session(session: &TerminalSession) {
 }
 
 /// Kills a shell that was started but never registered, and frees its worktree claim.
-fn discard_live_pty(live: &LivePty) {
-    let _ = live.pty.kill();
+async fn discard_live_pty(live: &LivePty) {
+    kill_off_runtime(&live.pty).await;
     live.release_worktree_claim();
+}
+
+/// `OwnedPty::terminate` and `kill` walk the process table (`ps`), so they run on
+/// the blocking pool instead of stalling an async worker.
+async fn terminate_off_runtime(pty: &Arc<OwnedPty>) {
+    let pty = Arc::clone(pty);
+    let _ = tokio::task::spawn_blocking(move || pty.terminate()).await;
+}
+
+async fn kill_off_runtime(pty: &Arc<OwnedPty>) {
+    let pty = Arc::clone(pty);
+    let _ = tokio::task::spawn_blocking(move || pty.kill()).await;
 }
 
 async fn stop_live_pty(live: &LivePty) {
     if live.pty.try_wait().ok().flatten().is_none() {
-        let _ = live.pty.terminate();
+        terminate_off_runtime(&live.pty).await;
         let exited = tokio::time::timeout(TERMINATE_GRACE, live.wait_exit_done())
             .await
             .is_ok();
         if !exited {
-            let _ = live.pty.kill();
+            kill_off_runtime(&live.pty).await;
         }
     }
     live.wait_exit_done().await;

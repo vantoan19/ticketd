@@ -59,6 +59,8 @@ pub struct OwnedPty {
     owner_token: String,
     shell_name: String,
     cleaned: AtomicBool,
+    /// Set once `kill` has swept the tree, so `Drop` doesn't walk the process table again.
+    killed: AtomicBool,
     #[cfg(unix)]
     guardian: Mutex<Option<PtyGuardian>>,
     #[cfg(windows)]
@@ -158,6 +160,7 @@ impl OwnedPty {
             owner_token,
             shell_name,
             cleaned: AtomicBool::new(false),
+            killed: AtomicBool::new(false),
             #[cfg(unix)]
             guardian: Mutex::new(guardian),
             #[cfg(windows)]
@@ -294,6 +297,8 @@ impl OwnedPty {
     }
 
     /// Requests graceful termination of the PTY process tree (`SIGTERM` on Unix).
+    ///
+    /// This walks the process table on Unix: call it from a blocking context.
     pub fn terminate(&self) -> io::Result<()> {
         if self.cleaned.load(Ordering::SeqCst) {
             return Ok(());
@@ -318,7 +323,12 @@ impl OwnedPty {
     }
 
     /// Forcefully kills the PTY process tree, closes master/writer handles, and disarms the guardian.
+    ///
+    /// This walks the process table on Unix: call it from a blocking context.
     pub fn kill(&self) -> io::Result<()> {
+        if self.killed.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
         let already_cleaned = self.cleaned.swap(true, Ordering::SeqCst);
 
         #[cfg(unix)]

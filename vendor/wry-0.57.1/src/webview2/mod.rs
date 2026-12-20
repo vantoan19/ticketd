@@ -7,7 +7,7 @@ mod util;
 
 use std::{
   borrow::Cow,
-  cell::RefCell,
+  cell::{Cell, RefCell},
   collections::HashSet,
   fmt::Write,
   fs,
@@ -781,6 +781,7 @@ impl InnerWebView {
         .new_window_req_handler
         .take()
         .map(std::rc::Rc::new);
+      // ticketd backport: WebView2 knows whether a person started the pop-up.
       let env_ = env.clone();
       // New window handler
       webview.add_NewWindowRequested(
@@ -843,11 +844,18 @@ impl InnerWebView {
               });
 
             let new_window_req_handler = new_window_req_handler.clone();
+            let user_initiated = {
+              let mut value: BOOL = false.into();
+              args.IsUserInitiated(&mut value).ok().map(|()| value.as_bool())
+            };
             let deferral = args.GetDeferral()?;
             // Use `dispatch_handler` to schedule the run on the message loop after this callback completes,
             // this is needed for `new_window_req_handler` to create new webviews for `NewWindowResponse::Create`
             // or it will deadlock, see https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/threading-model#reentrancy
-            Self::dispatch_handler(hwnd, move || match new_window_req_handler(uri, features) {
+            Self::dispatch_handler(hwnd, move || match with_new_window_user_initiated(
+              user_initiated,
+              || new_window_req_handler(uri, features),
+            ) {
               NewWindowResponse::Allow => {
                 let _ = args.SetHandled(false);
                 let _ = deferral.Complete();
@@ -2045,4 +2053,22 @@ fn is_windows_7() -> bool {
   let v = windows_version::OsVersion::current();
   // windows 7 is 6.1
   v.major == 6 && v.minor == 1
+}
+
+thread_local! {
+  static NEW_WINDOW_USER_INITIATED: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+fn with_new_window_user_initiated<T>(value: Option<bool>, run: impl FnOnce() -> T) -> T {
+  NEW_WINDOW_USER_INITIATED.with(|cell| cell.set(value));
+  let result = run();
+  NEW_WINDOW_USER_INITIATED.with(|cell| cell.set(None));
+  result
+}
+
+/// ticketd backport: inside a new-window request handler, whether WebView2 reports that
+/// a person started the request (`ICoreWebView2NewWindowRequestedEventArgs::IsUserInitiated`).
+/// `None` outside a handler or when WebView2 could not tell.
+pub fn new_window_request_user_initiated() -> Option<bool> {
+  NEW_WINDOW_USER_INITIATED.with(Cell::get)
 }

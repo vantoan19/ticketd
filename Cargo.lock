@@ -5642,6 +5642,7 @@ dependencies = [
  "uuid",
  "vt100",
  "webkit2gtk",
+ "wry",
  "zip",
 ]
 
