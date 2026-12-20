@@ -6326,6 +6326,374 @@ async fn a_step_s_whole_output_is_read_when_its_row_opens() {
     );
 }
 
+#[tokio::test]
+async fn a_long_turn_keeps_previews_and_full_reads_through_a_late_approval_and_reopen() {
+    use std::collections::HashSet;
+
+    let mut measurements = Vec::new();
+    for size in [64 * 1024, 1024 * 1024] {
+        let f = Fixture::new().await;
+        let id = f.chat().await;
+        f.wait_for_turn(&id, ChatTurnState::Active).await;
+        let (opened, seen) = f.open(&id).await;
+        let output = |number| {
+            if number == 0 {
+                format!("match{}", " ".repeat(size - 5))
+            } else {
+                format!("{number:04}{}", "€".repeat((size - 4) / 3))
+            }
+        };
+        for n in 0..100 {
+            f.emit(EventKind::ToolUpdated {
+                turn: turn(),
+                item: NativeItemId::new(format!("long-command-{n}")),
+                title: "commandExecution".to_owned(),
+                status: ToolStatus::Succeeded,
+                output: Some(output(n)),
+                detail: Some(ProviderDetail::new(
+                    "commandExecution",
+                    &json!({
+                        "type": "commandExecution",
+                        "command": format!("rg needle file-{n}"),
+                        "status": "completed",
+                        "exitCode": 0,
+                    })
+                    .to_string(),
+                )),
+            })
+            .await;
+            // Keep 1 MiB outputs below the host's unpublished preview budget.
+            if size == 1024 * 1024 || n % 3 == 2 || n == 99 {
+                let command = format!("long-command-{n}");
+                let saved = format!("the open view sees saved command {n} at {size} bytes");
+                wait_until(&saved, || {
+                    saw_saved_step(&seen.lock().unwrap(), &command, "done")
+                })
+                .await;
+            }
+        }
+        let mut ids = HashSet::new();
+        let mut steps: Vec<Value> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|change| &change["item"])
+            .filter(|item| {
+                item["steps"][0]["state"] == "done"
+                    && item["steps"][0]["started_at"].is_string()
+                    && item["id"]
+                        .as_str()
+                        .is_some_and(|id| ids.insert(id.to_owned()))
+            })
+            .cloned()
+            .collect();
+        assert_eq!(steps.len(), 100);
+        let tail = "€".repeat(1365);
+        let blank_tail = " ".repeat(4096);
+        let check_steps = |steps: &[Value]| {
+            for (n, item) in steps.iter().enumerate() {
+                let tool = item["id"].as_str().unwrap();
+                assert!(tool.ends_with(&format!(":long-command-{n}")));
+                let step = &item["steps"][0];
+                assert_eq!(step["kind"], "search");
+                assert_eq!(step["state"], "done");
+                assert_eq!(step["no_matches"], false);
+                assert_eq!(
+                    step["output"].as_str(),
+                    Some(if n == 0 {
+                        blank_tail.as_str()
+                    } else {
+                        tail.as_str()
+                    })
+                );
+                assert_eq!(step["full_output"]["tool_id"], tool);
+                assert_eq!(step["full_output"]["bytes"], size);
+                assert_eq!(f.chats.step_output(&id, tool).unwrap(), Some(output(n)));
+            }
+        };
+        check_steps(&steps);
+
+        f.emit(EventKind::InteractionRequested(InteractionRequest {
+            request: NativeRequestId::new("late-approval"),
+            turn: Some(turn()),
+            owner: None,
+            item: Some(NativeItemId::new("long-command-0")),
+            kind: InteractionKind::Approval {
+                description: "Search the file".to_owned(),
+                reason: None,
+                decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
+            },
+            detail: None,
+        }))
+        .await;
+        let request_id = || {
+            seen.lock().unwrap().iter().find_map(|change| {
+                let item = &change["item"];
+                (item["kind"] == "request").then(|| item["id"].as_str().unwrap().to_owned())
+            })
+        };
+        wait_until("the late approval reaches the open view", || {
+            request_id().is_some()
+        })
+        .await;
+        f.chats
+            .answer(
+                &id,
+                &request_id().unwrap(),
+                Answer::Choice {
+                    option_id: "deny".to_owned(),
+                },
+            )
+            .await
+            .unwrap();
+        let decided_step = || {
+            seen.lock().unwrap().iter().find_map(|change| {
+                let item = &change["item"];
+                (item["steps"][0]["decision"] == "You declined this").then(|| item.clone())
+            })
+        };
+        wait_until("the settled Step refolds with the late decision", || {
+            decided_step().is_some()
+        })
+        .await;
+        steps[0]["steps"][0]["decision"] = json!("You declined this");
+        assert_eq!(decided_step().unwrap(), steps[0]);
+        let retained = |subscription| {
+            lock(&f.chats.feeds)
+                .get(&subscription)
+                .unwrap()
+                .retained_output_capacity
+        };
+        let live = retained(opened.subscription);
+
+        f.start_sub_agent(
+            "late-worker",
+            json!({ "description": "Finish after the Main agent" }),
+        )
+        .await;
+        f.end_turn().await;
+        f.wait_for_turn(&id, ChatTurnState::Completed).await;
+        f.end_sub_agent("late-worker").await;
+        wait_until(
+            "the Sub-agent's completion reaches the view after the Main agent's Turn",
+            || {
+                seen.lock().unwrap().iter().any(|change| {
+                    let item = &change["item"];
+                    item["kind"] == "sub_agent"
+                        && item["sub_agent"] == "late-worker"
+                        && item["status"] == "completed"
+                })
+            },
+        )
+        .await;
+        f.chats.close(opened.subscription);
+        let (opened, next_seen) = f.open(&id).await;
+        let reopened: Vec<_> = opened
+            .snapshot
+            .items
+            .iter()
+            .filter(|item| matches!(item, Item::Steps { steps, .. } if steps[0].kind == "search"))
+            .map(|item| serde_json::to_value(item).unwrap())
+            .collect();
+        assert_eq!(reopened, steps);
+        check_steps(&reopened);
+        let reopened = retained(opened.subscription);
+        measurements.push((size, live, reopened));
+        let another = f
+            .core()
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".to_owned(),
+                    execution_folder: f.dir.path().to_string_lossy().into_owned(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            f.chats
+                .step_output(&another.id, steps[0]["id"].as_str().unwrap())
+                .unwrap(),
+            None
+        );
+
+        f.chats
+            .send(&id, "Run another Turn", SendMode::Auto)
+            .await
+            .unwrap();
+        f.wait_for_turn(&id, ChatTurnState::Active).await;
+        f.emit(EventKind::ToolUpdated {
+            turn: NativeTurnId::new("turn-2"),
+            item: NativeItemId::new("next-command"),
+            title: "commandExecution".to_owned(),
+            status: ToolStatus::Succeeded,
+            output: Some("ok".to_owned()),
+            detail: None,
+        })
+        .await;
+        wait_until("the next Turn's Step appears", || {
+            saw_saved_step(&next_seen.lock().unwrap(), "next-command", "done")
+        })
+        .await;
+        assert_eq!(retained(opened.subscription), (2, 0));
+        assert_eq!(
+            f.chats
+                .step_output(&id, steps[0]["id"].as_str().unwrap())
+                .unwrap(),
+            Some(output(0))
+        );
+    }
+    for (size, live, reopened) in measurements {
+        assert_eq!(
+            [live, reopened],
+            [(0, 409_501); 2],
+            "retained (full, preview) bytes in the live and reopened views for {size}-byte commands",
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_completed_step_remains_visible_during_locked_stop_and_replays_once() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    let (opened, seen) = f.open(&id).await;
+    let output = "é".repeat(32 * 1024);
+    let mut saved = command_tool("saved-command", "cargo test", ToolStatus::Succeeded);
+    if let EventKind::ToolUpdated { output: body, .. } = &mut saved {
+        *body = Some(output.clone());
+    }
+    f.emit(saved).await;
+    f.emit(command_tool(
+        "locked-command",
+        "cargo test",
+        ToolStatus::Running,
+    ))
+    .await;
+    wait_until(
+        "a completed and a running Step are saved before locking",
+        || {
+            let seen = seen.lock().unwrap();
+            saw_saved_step(&seen, "saved-command", "done")
+                && saw_saved_step(&seen, "locked-command", "running")
+                && !f.chats.live(&id).saving
+        },
+    )
+    .await;
+    let path = f.dir.path().join("workspace.sqlite3");
+    let before = ticketd_core::ChatJournalCutoff::capture(&path)
+        .unwrap()
+        .accepted();
+    f.storage_locked.store(true, Ordering::SeqCst);
+    let mut command = command_tool("locked-command", "cargo test", ToolStatus::Succeeded);
+    if let EventKind::ToolUpdated {
+        output: pending, ..
+    } = &mut command
+    {
+        *pending = Some(output.clone());
+    }
+    f.emit(command).await;
+    let preview = || {
+        seen.lock().unwrap().iter().find_map(|update| {
+            let item = &update["item"];
+            (item["steps"][0]["state"] == "done"
+                && item["id"]
+                    .as_str()
+                    .is_some_and(|id| id.ends_with("locked-command")))
+            .then(|| item.clone())
+        })
+    };
+    wait_until("the unsaved completed Step reaches the open view", || {
+        preview().is_some()
+    })
+    .await;
+    let item = preview().unwrap();
+    let tool_id = item["id"].as_str().unwrap();
+    assert_eq!(item["steps"][0]["output"], "é".repeat(2048));
+    assert_eq!(item["steps"][0]["state"], "done");
+    assert_eq!(item["steps"][0]["full_output"]["bytes"], output.len());
+    assert_eq!(f.core().chat_tool_output(&id, tool_id).unwrap(), None);
+    assert_eq!(
+        lock(&f.chats.feeds)[&opened.subscription].retained_output_capacity,
+        (output.len(), 4096)
+    );
+    let (mixed, _) = f.open(&id).await;
+    assert!(mixed.snapshot.chat.saving_history);
+    let pending = mixed
+        .snapshot
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Steps { id, steps, .. } if id == tool_id => steps.first(),
+            _ => None,
+        })
+        .unwrap();
+    assert!(pending.started_at.is_some());
+    assert_eq!(pending.state, "done");
+    assert_eq!(pending.output.as_deref(), Some("é".repeat(2048).as_str()));
+    assert_eq!(
+        lock(&f.chats.feeds)[&mixed.subscription].retained_output_capacity,
+        (output.len(), 4096),
+        "the already saved Step releases its copy while the overlaid completion keeps its full output",
+    );
+    wait_until(
+        "the local journal accepts the output while the Workspace is locked",
+        || {
+            ticketd_core::ChatJournalCutoff::capture(&path)
+                .is_ok_and(|cutoff| cutoff.accepted() > before)
+        },
+    )
+    .await;
+    f.chats.stop(&id).await.unwrap();
+    assert!(
+        f.fake
+            .written()
+            .iter()
+            .any(|write| matches!(write, Written::Interrupt(_)))
+    );
+    assert_eq!(f.core().chat_tool_output(&id, tool_id).unwrap(), None);
+
+    // Quit with the drain blocked while the accepted output only exists in the local journal.
+    f.chats.close(opened.subscription);
+    f.chats.close(mixed.subscription);
+    let Fixture {
+        dir: _dir, chats, ..
+    } = f;
+    let _ = chats.quit().await;
+    drop(chats);
+    let restarted = Chats::new(
+        Arc::new(move || ticketd_core::WorkspaceSession::for_file(&path)?.workspace()),
+        vec![Arc::new(FakeAdapter::codex())],
+        Vec::new(),
+        None,
+    );
+    let reopened = restarted
+        .open(&id, None, false, Arc::new(|_| true))
+        .await
+        .unwrap();
+    let steps: Vec<_> = reopened
+        .snapshot
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Steps { id, steps, .. } if id == tool_id => Some(steps),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(steps.len(), 1);
+    assert_eq!(
+        steps[0][0].output.as_deref(),
+        Some("é".repeat(2048).as_str())
+    );
+    assert_eq!(restarted.step_output(&id, tool_id).unwrap(), Some(output));
+    assert_eq!(
+        lock(&restarted.feeds)[&reopened.subscription].retained_output_capacity,
+        (0, 8192)
+    );
+}
+
 #[test]
 fn stopping_a_task_maps_the_hosts_refusals_to_the_contract_codes() {
     use ticketd_chat_host::HostError;

@@ -1177,6 +1177,8 @@ fn messages(workspace: &Workspace, chat_id: &str) -> Result<Vec<ChatMessage>, ti
 /// One open view's feed, so it can be closed or told to read a new snapshot.
 struct Feed {
     chat_id: String,
+    #[cfg(test)]
+    retained_output_capacity: (usize, usize),
     /// Pending seen intent changes under the feed map lock.
     seen_retry: watch::Sender<bool>,
     /// Dropped to end the feed.
@@ -2768,7 +2770,15 @@ impl Chats {
             .snapshot
             .items
             .iter()
-            .flat_map(|item| chat_view::items(item, &chat, &attached.live, fresh, &tracker))
+            .flat_map(|record| {
+                let shown = chat_view::items(record, &chat, &attached.live, fresh, &tracker);
+                if let ChatItem::Tool(tool) = record
+                    && !attached.preview_tool_ids.contains(&tool.id)
+                {
+                    tracker.release_saved_output(record, &shown);
+                }
+                shown
+            })
             .map(|item| match stored {
                 Some(workspace) => with_gone(workspace, item),
                 None => item,
@@ -2799,6 +2809,8 @@ impl Chats {
                 id,
                 Feed {
                     chat_id: chat_id.to_owned(),
+                    #[cfg(test)]
+                    retained_output_capacity: tracker.retained_output_capacity(),
                     seen_retry,
                     _end: resync,
                     earlier,
@@ -3059,6 +3071,7 @@ impl Chats {
             // cannot remove it, so the view reads the history again.
             let mut hidden = false;
             let mut refresh_while_saving = false;
+            let mut saved_records = 0;
             let records = match update {
                 Update::Earlier(EarlierPage {
                     before,
@@ -3156,6 +3169,7 @@ impl Chats {
                             }
                         }
                     }
+                    saved_records = records.len();
                     // A turn that ended changes how its unfinished responses read.
                     if active != view.chat.active_turn.as_ref().map(|turn| turn.id.clone()) {
                         records.extend(view.tracker.dependents());
@@ -3277,7 +3291,7 @@ impl Chats {
             let mut lent = None;
             let mut batch = Vec::new();
             let fresh = self.fresh(&view.chat.id);
-            for record in records {
+            for (index, record) in records.into_iter().enumerate() {
                 // A run that began before the displayed history keeps its earlier
                 // place when it finishes. The view can reveal it with Load earlier.
                 if matches!(record, ChatItem::SubAgentRun(_))
@@ -3287,8 +3301,10 @@ impl Chats {
                 {
                     continue;
                 }
-                let tracker = &view.tracker;
-                let shown = chat_view::items(&record, &view.chat, &view.live, fresh, tracker);
+                let shown = chat_view::items(&record, &view.chat, &view.live, fresh, &view.tracker);
+                if index < saved_records {
+                    view.tracker.release_saved_output(&record, &shown);
+                }
                 if let ChatItem::Tool(tool) = &record
                     && shown.is_empty()
                     && view.sent.contains_key(&tool.id)
@@ -3321,6 +3337,10 @@ impl Chats {
                 batch.push(number(&mut view, change));
             }
             drop(lent);
+            #[cfg(test)]
+            if let Some(feed) = lock(&self.feeds).get_mut(&view.id) {
+                feed.retained_output_capacity = view.tracker.retained_output_capacity();
+            }
             // An update's changes arrive together, so the view draws once for them.
             if !batch.is_empty() && !sink(Value::Array(batch)) {
                 return;

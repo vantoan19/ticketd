@@ -963,7 +963,7 @@ pub struct Tracker {
     /// What the person decided about the approval asked for each tool call, by tool id.
     decided: Decided,
     /// The latest turn's tool calls, to show again when an approval for one is decided.
-    turn_tools: HashMap<String, ChatTool>,
+    turn_tools: HashMap<String, TrackedTool>,
     /// Tool calls whose approval was just decided, to show again with the decision.
     refold: Vec<String>,
     /// Assistant messages that are not complete; they stop streaming when their turn ends.
@@ -995,6 +995,12 @@ pub struct Tracker {
     sub_agent_tools: HashMap<String, ChatTool>,
     /// Earlier Step evidence contributes to counts without reopening transcript rows.
     pub(crate) older_sub_agent_tools: Vec<ChatTool>,
+}
+
+#[derive(Debug, Clone)]
+struct TrackedTool {
+    tool: ChatTool,
+    steps: Option<Vec<Step>>,
 }
 
 /// What one ticketd call changed, and the segment of its turn it ran in.
@@ -1467,8 +1473,14 @@ impl Tracker {
                 }
                 // Only the latest turn's calls can still be asked about.
                 self.turn_tools
-                    .retain(|_, kept| kept.turn_id == tool.turn_id);
-                self.turn_tools.insert(tool.id.clone(), tool.clone());
+                    .retain(|_, kept| kept.tool.turn_id == tool.turn_id);
+                self.turn_tools.insert(
+                    tool.id.clone(),
+                    TrackedTool {
+                        tool: tool.clone(),
+                        steps: None,
+                    },
+                );
             }
             ChatItem::Notice(notice) => {
                 if let Some(count) = notice.sub_agents_stopped {
@@ -1648,7 +1660,53 @@ impl Tracker {
     fn tool(&self, id: &str) -> Option<&ChatTool> {
         self.turn_tools
             .get(id)
+            .map(|kept| &kept.tool)
             .or_else(|| self.sub_agent_tools.get(id))
+    }
+
+    /// Keep the Harness reader's result once the full output can be read from history.
+    /// The feed can project an earlier revision after noting a newer one in the same batch.
+    pub(crate) fn release_saved_output(&mut self, record: &ChatItem, shown: &[Item]) {
+        if let (ChatItem::Tool(tool), [Item::Steps { steps, .. }]) = (record, shown)
+            && matches!(
+                tool.state,
+                ChatToolState::Completed | ChatToolState::Failed | ChatToolState::Declined
+            )
+            && steps.iter().any(|step| step.full_output.is_some())
+            && let Some(kept) = self.turn_tools.get_mut(&tool.id)
+            && kept.tool.output.is_some()
+            && kept.tool == *tool
+        {
+            kept.steps = Some(steps.clone());
+            kept.tool.output = None;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn retained_output_capacity(&self) -> (usize, usize) {
+        let full = self
+            .turn_tools
+            .values()
+            .filter_map(|kept| kept.tool.output.as_ref())
+            .map(String::capacity)
+            .sum();
+        let previews = self
+            .turn_tools
+            .values()
+            .filter_map(|kept| kept.steps.as_ref())
+            .flatten()
+            .filter_map(|step| step.output.as_ref())
+            .map(String::capacity)
+            .sum();
+        (full, previews)
+    }
+
+    fn tool_steps(&self, tool: &ChatTool, harness: &str, chat: &Chat) -> Vec<Step> {
+        self.turn_tools
+            .get(&tool.id)
+            .and_then(|kept| kept.steps.as_ref().filter(|_| kept.tool == *tool))
+            .cloned()
+            .unwrap_or_else(|| steps(tool, harness, chat, home_folder().as_deref()))
     }
 
     /// Tool calls to show again because an approval asked for them was decided since
@@ -2428,7 +2486,8 @@ pub fn item(
         ChatItem::Tool(tool) => Item::Steps {
             id: tool.id.clone(),
             at: String::new(),
-            steps: steps(tool, harness, chat, home_folder().as_deref())
+            steps: tracker
+                .tool_steps(tool, harness, chat)
                 .into_iter()
                 .map(|step| Step {
                     decision: tracker.decided().get(&tool.id).cloned(),
@@ -2444,7 +2503,7 @@ pub fn item(
                 .tool_id
                 .as_deref()
                 .and_then(|id| tracker.tool(id))
-                .map(|tool| steps(tool, harness, chat, home_folder().as_deref()))
+                .map(|tool| tracker.tool_steps(tool, harness, chat))
                 .unwrap_or_default();
             // An accepted request can reach the view before the sub-agent record.
             let mut item = request(interaction, live, harness, &rows);
@@ -3462,7 +3521,7 @@ fn asking(chat: &Chat, live: &ChatLive, tracker: &Tracker, harness: &str) -> Vec
                 .tool_id
                 .as_deref()
                 .and_then(|id| tracker.tool(id))
-                .map(|tool| steps(tool, harness, chat, home_folder().as_deref()))
+                .map(|tool| tracker.tool_steps(tool, harness, chat))
                 .unwrap_or_default();
             let Item::Request { title, subject, .. } = self::request(request, live, harness, &rows)
             else {
@@ -3525,6 +3584,7 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         tracker
             .turn_tools
             .values()
+            .map(|kept| &kept.tool)
             .filter(|tool| {
                 tool.state == ChatToolState::Running
                     && tool.turn_id.as_deref() == Some(turn.id.as_str())
