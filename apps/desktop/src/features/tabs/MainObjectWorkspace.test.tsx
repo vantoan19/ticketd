@@ -803,7 +803,11 @@ describe("Main objects: Ticket, Plan, and Chat Details + Tabs", () => {
     expect(
       screen.getByRole("button", { name: "New tab for ticket" }),
     ).toBeTruthy();
-    expect(document.querySelector(".tabs-alive-dot")).toBeTruthy();
+    expect(
+      document.querySelector(
+        '[data-slot="status-dot"][data-tone="monitoring"]',
+      ),
+    ).toBeTruthy();
 
     // Open a file tab on Ticket A.
     const fileBtn = await screen.findByRole("button", {

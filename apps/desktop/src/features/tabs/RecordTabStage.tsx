@@ -238,7 +238,7 @@ function TicketRecordStage({
       data-record-tab="ticket"
       data-record-reference={reference}
     >
-      <div className="reader-bar" data-reader-bar="ticket">
+      <div className="ui-reader-bar reader-bar" data-reader-bar="ticket">
         <span className="reader-bar-ref">{reference}</span>
         <CopyButton
           label="Copy reference"
@@ -308,6 +308,7 @@ function TicketRecordStage({
       </div>
       <div
         className="record-tab-scroll record-tab-ticket-body"
+        data-density="tab ticket"
         onInputCapture={markEdited}
         onChangeCapture={markEdited}
       >
@@ -517,9 +518,9 @@ function PlanRecordStage({
       data-record-tab="plan"
       data-record-plan-id={planId}
     >
-      <div className="reader-bar" data-reader-bar="plan">
+      <div className="ui-reader-bar reader-bar" data-reader-bar="plan">
         <Layers size={15} aria-hidden="true" className="reader-bar-icon" />
-        <span className="reader-bar-title">Plan</span>
+        <span className="ui-reader-bar-title reader-bar-title">Plan</span>
         <span className="reader-bar-spacer" aria-hidden="true" />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -576,6 +577,7 @@ function PlanRecordStage({
       </div>
       <div
         className="record-tab-scroll record-tab-plan-body"
+        data-density="tab plan"
         onInputCapture={markEdited}
         onChangeCapture={markEdited}
       >

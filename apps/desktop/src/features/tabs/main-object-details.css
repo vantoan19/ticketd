@@ -17,37 +17,6 @@
    .pop            popover: 320px wide, top 52px, right 44px, --radius-panel,
                    --shadow-menu, no heading, overflow hidden */
 
-[data-details-toggle],
-[data-tabs-toggle] {
-  position: relative;
-}
-
-[data-details-toggle] > [data-slot="status-dot"],
-[data-tabs-toggle] > .tabs-alive-dot,
-[data-tabs-toggle] > [data-slot="status-dot"] {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-pill);
-  box-shadow: 0 0 0 2px var(--surface);
-  pointer-events: none;
-}
-
-[data-details-toggle]:not([aria-pressed="true"]):hover
-  > [data-slot="status-dot"],
-[data-tabs-toggle]:not([aria-pressed="true"]):hover > .tabs-alive-dot,
-[data-tabs-toggle]:not([aria-pressed="true"]):hover > [data-slot="status-dot"] {
-  box-shadow: 0 0 0 2px var(--hover);
-}
-
-[data-details-toggle][aria-pressed="true"] > [data-slot="status-dot"],
-[data-tabs-toggle][aria-pressed="true"] > .tabs-alive-dot,
-[data-tabs-toggle][aria-pressed="true"] > [data-slot="status-dot"] {
-  box-shadow: 0 0 0 2px var(--accent);
-}
-
 .main-details-column {
   display: flex;
   flex: 0 0 260px;

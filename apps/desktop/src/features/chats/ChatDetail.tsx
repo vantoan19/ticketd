@@ -3116,6 +3116,7 @@ export function ChatDetail({
                 ref={sidebarToggle}
                 type="button"
                 data-details-toggle=""
+                data-badged=""
                 variant="ghost"
                 size="icon-compact"
                 label={
@@ -3165,6 +3166,7 @@ export function ChatDetail({
               <IconButton
                 type="button"
                 data-tabs-toggle=""
+                data-badged=""
                 variant="ghost"
                 size="icon-compact"
                 label={

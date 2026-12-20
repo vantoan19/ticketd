@@ -219,6 +219,7 @@ export function MainObjectHeaderControls({
           ref={detailsToggleRef}
           type="button"
           data-details-toggle=""
+          data-badged=""
           variant="ghost"
           size="icon-compact"
           label="Details"
@@ -238,6 +239,7 @@ export function MainObjectHeaderControls({
       <IconButton
         type="button"
         data-tabs-toggle=""
+        data-badged=""
         variant="ghost"
         size="icon-compact"
         label="Tabs"
@@ -248,9 +250,7 @@ export function MainObjectHeaderControls({
         onClick={onToggleTabs}
       >
         <PanelRight aria-hidden="true" />
-        {tabsRunningTerminal && (
-          <span className="tabs-alive-dot" aria-hidden="true" />
-        )}
+        {tabsRunningTerminal && <StatusDot tone="monitoring" size={6} />}
       </IconButton>
     </>
   );
