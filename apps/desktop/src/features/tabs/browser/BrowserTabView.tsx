@@ -216,13 +216,39 @@ export function BrowserTabView({
   const [loadError, setLoadError] = useState<LoadFailure | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [notice, setNotice] = useState<BrowserNotice | null>(null);
-  const [request, setRequest] = useState<BrowserRequest | null>(null);
+  // Site requests wait in order; Rust holds each one until it is answered.
+  const [requests, setRequestsState] = useState<BrowserRequest[]>([]);
+  const requestsRef = useRef<BrowserRequest[]>([]);
+  const setRequests = useCallback(
+    (update: (current: BrowserRequest[]) => BrowserRequest[]) => {
+      requestsRef.current = update(requestsRef.current);
+      setRequestsState(requestsRef.current);
+    },
+    [],
+  );
+  const request = requests[0] ?? null;
   const loadDetailsId = useId();
   const [placeholder, setPlaceholder] =
     useState<BrowserOverlayPlaceholder | null>(null);
   const [signInWindowLabels, setSignInWindowLabels] = useState<string[]>([]);
 
   const activeRef = useLatestRef(active);
+  const clientRef = useLatestRef(client);
+  // Leaving the page must not leave a site waiting: deny what is still queued.
+  useEffect(() => {
+    const latestClient = clientRef;
+    return () => {
+      const pending = requestsRef.current;
+      requestsRef.current = [];
+      for (const item of pending) {
+        const answer =
+          item.kind === "permission"
+            ? latestClient.current.answerPermission(item.requestId, false)
+            : latestClient.current.answerExternalApp(item.requestId, "cancel");
+        void answer.catch(() => {});
+      }
+    };
+  }, [clientRef]);
   const initialUrlRef = useLatestRef(initialUrl);
   const openedRef = useLatestRef(opened);
   const loadErrorRef = useLatestRef(loadError);
@@ -520,29 +546,36 @@ export function BrowserTabView({
         }
         case "permission-requested": {
           if (event.tabId !== tabId) return;
-          setRequest({
-            kind: "permission",
-            requestId: event.requestId,
-            origin: event.origin,
-            permissions: event.permissions,
-          });
+          setRequests((current) => [
+            ...current,
+            {
+              kind: "permission",
+              requestId: event.requestId,
+              origin: event.origin,
+              permissions: event.permissions,
+            },
+          ]);
           return;
         }
         case "external-app-requested": {
           if (event.tabId !== tabId) return;
-          setRequest({
-            kind: "external-app",
-            requestId: event.requestId,
-            origin: event.origin,
-            scheme: event.scheme,
-          });
+          // A newer link replaces the older one, which Rust has already ended.
+          setRequests((current) => [
+            ...current.filter((item) => item.kind !== "external-app"),
+            {
+              kind: "external-app",
+              requestId: event.requestId,
+              origin: event.origin,
+              scheme: event.scheme,
+            },
+          ]);
           return;
         }
         case "permission-request-ended":
         case "external-app-request-ended": {
           if (event.tabId !== tabId) return;
-          setRequest((current) =>
-            current?.requestId === event.requestId ? null : current,
+          setRequests((current) =>
+            current.filter((item) => item.requestId !== event.requestId),
           );
           return;
         }
@@ -597,6 +630,7 @@ export function BrowserTabView({
   }, [
     supported,
     client,
+    setRequests,
     tabId,
     editingUrlRef,
     onOpenNewTabRef,
@@ -971,11 +1005,15 @@ export function BrowserTabView({
       <BrowserRequestBar
         request={request}
         onAllow={(requestId, allow) => {
-          setRequest(null);
+          setRequests((current) =>
+            current.filter((item) => item.requestId !== requestId),
+          );
           void client.answerPermission(requestId, allow).catch(() => {});
         }}
         onExternalApp={(requestId, action) => {
-          setRequest(null);
+          setRequests((current) =>
+            current.filter((item) => item.requestId !== requestId),
+          );
           void client.answerExternalApp(requestId, action).catch(() => {});
         }}
       />
