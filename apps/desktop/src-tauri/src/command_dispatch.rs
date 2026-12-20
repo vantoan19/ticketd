@@ -93,6 +93,36 @@ pub(crate) fn is_trusted_ipc_webview(label: &str) -> bool {
     matches!(label, "main" | "quick-capture") || is_scratch_window_label(label)
 }
 
+/// The only app commands a scratch Browser window's page may call. The window is trusted by
+/// label, but it only shows one web page with its toolbar, so it gets no workspace commands.
+/// Derived from what `ScratchBrowserApp` reaches: `lib/api/browser.ts` (tab and toolbar
+/// calls, popup and external-link handoff), `report_webview_error` from the error reporter,
+/// and the permission and open-another-app answers its notice bar sends. Window title, show,
+/// close and events go through Tauri plugin commands, which capabilities already limit.
+pub(crate) const SCRATCH_WINDOW_COMMANDS: &[&str] = &[
+    "browser_is_supported",
+    "browser_open_tab",
+    "browser_navigate",
+    "browser_go_back",
+    "browser_go_forward",
+    "browser_reload",
+    "browser_stop",
+    "browser_set_bounds",
+    "browser_set_visible",
+    "browser_capture_screenshot",
+    "browser_close_tab",
+    "browser_open_unsolicited_popup",
+    "browser_open_external_url",
+    "browser_answer_permission",
+    "browser_answer_external_app",
+    "report_webview_error",
+];
+
+/// Whether a trusted window may call one of the app's own commands.
+pub(crate) fn window_may_call(label: &str, command: &str) -> bool {
+    !is_scratch_window_label(label) || SCRATCH_WINDOW_COMMANDS.contains(&command)
+}
+
 pub(crate) fn dispatch<R: tauri::Runtime>(
     families: &'static [CommandFamily<R>],
 ) -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
@@ -109,6 +139,14 @@ pub(crate) fn dispatch<R: tauri::Runtime>(
             invoke
                 .resolver
                 .reject("IPC commands are disabled for isolated webviews.");
+            return true;
+        }
+        if handlers.contains_key(invoke.message.command())
+            && !window_may_call(invoke.message.webview().label(), invoke.message.command())
+        {
+            invoke
+                .resolver
+                .reject("This window may not call that command.");
             return true;
         }
         match handlers.get_key_value(invoke.message.command()) {
@@ -148,7 +186,9 @@ mod tests {
         webview::InvokeRequest,
     };
 
-    use super::{CommandFamily, dispatch};
+    use super::{
+        COMMAND_FAMILIES, CommandFamily, SCRATCH_WINDOW_COMMANDS, dispatch, window_may_call,
+    };
 
     #[tauri::command]
     fn read_example() -> u32 {
@@ -205,5 +245,87 @@ mod tests {
             request("unregistered_example", json!({})),
             Err(json!("Command unregistered_example not found")),
         );
+    }
+
+    #[tauri::command]
+    fn browser_navigate() -> u32 {
+        1
+    }
+
+    #[test]
+    fn scratch_window_reaches_only_its_listed_commands() {
+        const FAMILIES: &[CommandFamily<MockRuntime>] = &[
+            (
+                &[("read_example", false)],
+                tauri::generate_handler![read_example],
+            ),
+            (
+                &[("browser_navigate", false)],
+                tauri::generate_handler![browser_navigate],
+            ),
+        ];
+        let app = mock_builder()
+            .invoke_handler(dispatch(FAMILIES))
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let request = |name: &str| InvokeRequest {
+            cmd: name.to_owned(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: if cfg!(windows) {
+                "http://tauri.localhost"
+            } else {
+                "tauri://localhost"
+            }
+            .parse()
+            .unwrap(),
+            body: InvokeBody::Json(json!({})),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.to_owned(),
+        };
+        let scratch = WebviewWindowBuilder::new(&app, "scratch-browser-1", Default::default())
+            .build()
+            .unwrap();
+        assert_ipc_response(
+            &scratch,
+            request("read_example"),
+            Err(json!("This window may not call that command.")),
+        );
+        assert_ipc_response(&scratch, request("browser_navigate"), Ok(json!(1)));
+        let main = WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        assert_ipc_response(&main, request("read_example"), Ok(json!(7)));
+        assert_ipc_response(&main, request("browser_navigate"), Ok(json!(1)));
+    }
+
+    #[test]
+    fn window_may_call_limits_only_scratch_windows() {
+        assert!(!window_may_call("scratch-browser-2", "create_ticket"));
+        assert!(!window_may_call(
+            "scratch-browser-2",
+            "browser_open_scratch_window"
+        ));
+        assert!(window_may_call("scratch-browser-2", "browser_navigate"));
+        assert!(window_may_call("main", "create_ticket"));
+        assert!(window_may_call("quick-capture", "create_ticket"));
+    }
+
+    #[test]
+    fn scratch_list_names_real_commands() {
+        let registered: Vec<&str> = COMMAND_FAMILIES
+            .iter()
+            .flat_map(|(names, _)| names.iter().map(|&(name, _)| name))
+            .collect();
+        for name in SCRATCH_WINDOW_COMMANDS {
+            // The two answer commands land with the Browser permissions change.
+            if name.starts_with("browser_answer_") {
+                continue;
+            }
+            assert!(
+                registered.contains(name),
+                "{name} is not a registered command"
+            );
+        }
     }
 }

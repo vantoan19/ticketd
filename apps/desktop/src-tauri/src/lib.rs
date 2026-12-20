@@ -58,6 +58,7 @@ mod ticket_commands;
 mod ticket_credit;
 mod ticket_record_commands;
 mod tray;
+mod trusted_navigation;
 mod updates;
 mod upgrade_progress;
 mod usage_scheduler;
@@ -817,26 +818,7 @@ pub fn run() -> Result<(), tauri::Error> {
         // Tauri classifies registered schemes as local IPC origins. Media is never a document.
         .plugin(
             tauri::plugin::Builder::<_, ()>::new("attachment-media-navigation")
-                .on_navigation(|_webview, url| {
-                    if url.scheme() == "attachment-media"
-                        || url.host_str() == Some("attachment-media.localhost")
-                    {
-                        return false;
-                    }
-                    // Wry provides a main-frame-only callback on WebView2. On other
-                    // engines this callback also receives legitimate iframe navigation.
-                    #[cfg(target_os = "windows")]
-                    {
-                        use tauri::Manager;
-                        if _webview
-                            .state::<html_preview::PreviewHost>()
-                            .recognizes_origin(url)
-                        {
-                            return false;
-                        }
-                    }
-                    true
-                })
+                .on_navigation(trusted_navigation::on_navigation)
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
