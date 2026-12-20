@@ -3,7 +3,7 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -49,9 +49,15 @@ enum ChildSlot {
 /// pairs it on Unix with a dedicated lease-pipe guardian that reaps the entire
 /// descendant tree (including nested `setsid` sessions) on host crash, and on
 /// Windows assigns the ConPTY child to a `Job` with kill-on-job-close.
+/// The PTY input, shared with the reader that answers ConPTY's startup query.
+type SharedWriter = Arc<Mutex<Option<Box<dyn Write + Send>>>>;
+
 pub struct OwnedPty {
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
-    writer: Mutex<Option<Box<dyn Write + Send>>>,
+    writer: SharedWriter,
+    /// Set once ConPTY's startup cursor query has been answered.
+    #[cfg(windows)]
+    cursor_query_answered: Arc<AtomicBool>,
     child: Mutex<ChildSlot>,
     killer: Mutex<Option<Box<dyn ChildKiller + Send + Sync>>>,
     pid: Option<u32>,
@@ -152,7 +158,9 @@ impl OwnedPty {
 
         Ok(Self {
             master: Mutex::new(Some(pair.master)),
-            writer: Mutex::new(Some(writer)),
+            writer: Arc::new(Mutex::new(Some(writer))),
+            #[cfg(windows)]
+            cursor_query_answered: Arc::new(AtomicBool::new(false)),
             child: Mutex::new(ChildSlot::Running(child)),
             killer: Mutex::new(Some(killer)),
             pid,
@@ -198,7 +206,14 @@ impl OwnedPty {
         let master = guard
             .as_ref()
             .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "pty already closed"))?;
-        master.try_clone_reader().map_err(io::Error::other)
+        let reader = master.try_clone_reader().map_err(io::Error::other)?;
+        #[cfg(windows)]
+        let reader: Box<dyn Read + Send> = Box::new(AnswerStartupCursorQuery::new(
+            reader,
+            Arc::clone(&self.writer),
+            Arc::clone(&self.cursor_query_answered),
+        ));
+        Ok(reader)
     }
 
     /// Writes raw bytes to the PTY master input.
@@ -480,6 +495,72 @@ fn short_program_name(path: &Path, fallback: &str) -> String {
         .filter(|name| !name.is_empty())
         .unwrap_or(fallback)
         .to_owned()
+}
+
+/// ConPTY opens with a cursor position query (`ESC [ 6 n`, asked because
+/// portable-pty creates it with `PSEUDOCONSOLE_INHERIT_CURSOR`) and shows
+/// nothing more until it is answered. The reader answers it, so a shell starts
+/// whether or not a terminal view is attached yet, and drops it from the
+/// output so the view does not answer it a second time. Later queries, from
+/// programs in the shell, pass through untouched.
+#[cfg(any(windows, test))]
+struct AnswerStartupCursorQuery {
+    inner: Box<dyn Read + Send>,
+    writer: SharedWriter,
+    answered: Arc<AtomicBool>,
+    seen: usize,
+}
+
+#[cfg(any(windows, test))]
+impl AnswerStartupCursorQuery {
+    const QUERY: &'static [u8] = b"\x1b[6n";
+    const REPLY: &'static [u8] = b"\x1b[1;1R";
+    /// The query is ConPTY's first output; stop looking after this much.
+    const STARTUP_BYTES: usize = 4096;
+
+    fn new(inner: Box<dyn Read + Send>, writer: SharedWriter, answered: Arc<AtomicBool>) -> Self {
+        Self {
+            inner,
+            writer,
+            answered,
+            seen: 0,
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+impl Read for AnswerStartupCursorQuery {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let read = self.inner.read(buf)?;
+            if read == 0 || self.seen >= Self::STARTUP_BYTES || self.answered.load(Ordering::SeqCst)
+            {
+                return Ok(read);
+            }
+            self.seen += read;
+            let Some(at) = buf[..read]
+                .windows(Self::QUERY.len())
+                .position(|window| window == Self::QUERY)
+            else {
+                return Ok(read);
+            };
+            if self.answered.swap(true, Ordering::SeqCst) {
+                return Ok(read);
+            }
+            if let Ok(mut guard) = self.writer.lock()
+                && let Some(writer) = guard.as_mut()
+            {
+                let _ = writer.write_all(Self::REPLY);
+                let _ = writer.flush();
+            }
+            buf.copy_within(at + Self::QUERY.len()..read, at);
+            let left = read - Self::QUERY.len();
+            if left > 0 {
+                return Ok(left);
+            }
+            // The chunk held only the query: read on rather than report the end.
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -805,5 +886,59 @@ mod tests {
             true,
         );
         assert!(!alive(&mut stranger), "a live root must still be killed");
+    }
+}
+
+#[cfg(test)]
+mod cursor_query_tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::{
+        io::{Cursor, Read, Write},
+        sync::{Arc, Mutex, atomic::AtomicBool},
+    };
+
+    use super::AnswerStartupCursorQuery;
+
+    struct Shared(Arc<Mutex<Vec<u8>>>);
+    impl Write for Shared {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(data);
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn read_all(output: &[u8]) -> (Vec<u8>, Vec<u8>) {
+        let input = Arc::new(Mutex::new(Vec::new()));
+        let writer: Box<dyn Write + Send> = Box::new(Shared(Arc::clone(&input)));
+        let mut reader = AnswerStartupCursorQuery::new(
+            Box::new(Cursor::new(output.to_vec())),
+            Arc::new(Mutex::new(Some(writer))),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let mut shown = Vec::new();
+        reader.read_to_end(&mut shown).unwrap();
+        let answered = input.lock().unwrap().clone();
+        (shown, answered)
+    }
+
+    // ConPTY waits for an answer to its opening cursor query before it shows
+    // the shell; the view must not see that query and answer it again.
+    #[test]
+    fn the_startup_cursor_query_is_answered_once_and_hidden() {
+        let (shown, answered) = read_all(b"\x1b[6nC:\\> ready \x1b[6n");
+        assert_eq!(answered, b"\x1b[1;1R");
+        assert_eq!(shown, b"C:\\> ready \x1b[6n");
+
+        let (shown, answered) = read_all(b"\x1b[6n");
+        assert_eq!(answered, b"\x1b[1;1R");
+        assert!(shown.is_empty());
+
+        let (shown, answered) = read_all(b"plain output");
+        assert!(answered.is_empty());
+        assert_eq!(shown, b"plain output");
     }
 }

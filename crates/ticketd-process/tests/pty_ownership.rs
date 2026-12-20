@@ -36,6 +36,21 @@ fn fixture_options(role: &str, listener: &str, cwd: PathBuf) -> PtySpawnOptions 
     }
 }
 
+/// ConPTY holds the shell back until its output is read and its opening
+/// cursor query answered (the reader answers it), as the terminal view does.
+/// On Unix the tests leave the output unread so a closed PTY is not held open.
+fn drain_output(pty: &OwnedPty) {
+    #[cfg(windows)]
+    {
+        let mut reader = pty.try_clone_reader().unwrap();
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut reader, &mut std::io::sink());
+        });
+    }
+    #[cfg(not(windows))]
+    let _ = pty;
+}
+
 fn spawn_child_fixture(role: &str, listener: &str) -> std::process::Child {
     Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "pty_fixture_process", "--nocapture"])
@@ -53,7 +68,8 @@ fn pty_fixture_process() {
     let listener = std::env::var(FIXTURE_LISTENER).unwrap();
     if role == "host" {
         let cwd = std::env::temp_dir();
-        let _pty = OwnedPty::spawn(fixture_options("parent_setsid", &listener, cwd)).unwrap();
+        let pty = OwnedPty::spawn(fixture_options("parent_setsid", &listener, cwd)).unwrap();
+        drain_output(&pty);
         let mut lease = TcpStream::connect(listener).unwrap();
         lease.set_read_timeout(Some(WAIT)).unwrap();
         let _ = lease.write_all(b"H");
@@ -264,6 +280,7 @@ async fn termination_and_drop_close_every_process_including_setsid() {
         std::env::temp_dir(),
     ))
     .unwrap();
+    drain_output(&pty);
     let sockets = ready(&listener1, b"CGP").await;
     let _ = pty.terminate();
     pty.kill().unwrap();
@@ -277,6 +294,7 @@ async fn termination_and_drop_close_every_process_including_setsid() {
         std::env::temp_dir(),
     ))
     .unwrap();
+    drain_output(&pty2);
     let sockets2 = ready(&listener2, b"CGP").await;
     drop(pty2);
     assert_tree_closed(sockets2);
@@ -286,6 +304,7 @@ async fn termination_and_drop_close_every_process_including_setsid() {
 async fn an_exited_shell_cannot_leave_descendants_running() {
     let (listener, address) = listener();
     let pty = OwnedPty::spawn(fixture_options("parent", &address, std::env::temp_dir())).unwrap();
+    drain_output(&pty);
     let mut sockets = ready(&listener, b"CGP").await;
     let (_, parent) = sockets.pop().unwrap();
     drop(parent);
@@ -311,6 +330,7 @@ async fn polling_pty_try_wait_does_not_lose_exit_status() {
         env_remove: Vec::new(),
     })
     .unwrap();
+    drain_output(&pty);
     let code = tokio::time::timeout(WAIT, async {
         loop {
             if let Some(code) = pty.try_wait().unwrap() {

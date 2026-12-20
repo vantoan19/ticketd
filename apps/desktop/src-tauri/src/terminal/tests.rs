@@ -19,7 +19,7 @@ use tokio::sync::mpsc;
 use super::ipc::TerminalIpcServer;
 use super::registry::{
     MainObjectOwner, TerminalFolderSource, TerminalRegistry, TerminalStatus, TerminalStreamEvent,
-    resolve_terminal_folder,
+    canonicalize_best_effort, resolve_terminal_folder,
 };
 use super::settings::{TerminalSettings, load_from_path, normalize_default_folder, save_to_path};
 
@@ -50,7 +50,7 @@ fn settings_save_reload_and_validate_default_folder() {
     let folder = dir.path().join("workspace-folder");
     fs::create_dir_all(&folder).unwrap();
     let normalized = normalize_default_folder(Some(format!("  {}  ", folder.display()))).unwrap();
-    let expected = fs::canonicalize(&folder).unwrap();
+    let expected = canonicalize_best_effort(&folder);
     assert_eq!(normalized.as_deref(), expected.to_str());
 
     let custom = TerminalSettings {
@@ -138,7 +138,7 @@ fn resolves_folders_by_owner_override_default_and_home() {
     assert_eq!(resolved_chat.source, TerminalFolderSource::Chat);
     assert_eq!(
         PathBuf::from(&resolved_chat.folder),
-        fs::canonicalize(&chat_folder).unwrap()
+        canonicalize_best_effort(&chat_folder)
     );
 
     // 2. Ticket resolves to its Project checkout folder (also accepts reference or UUID).
@@ -155,7 +155,7 @@ fn resolves_folders_by_owner_override_default_and_home() {
     assert_eq!(resolved_ticket.source, TerminalFolderSource::TicketProject);
     assert_eq!(
         PathBuf::from(&resolved_ticket.folder),
-        fs::canonicalize(&repo_a).unwrap()
+        canonicalize_best_effort(&repo_a)
     );
 
     // 3. Plan resolves to the Project most of its tickets belong to.
@@ -172,7 +172,7 @@ fn resolves_folders_by_owner_override_default_and_home() {
     assert_eq!(resolved_plan.source, TerminalFolderSource::PlanProject);
     assert_eq!(
         PathBuf::from(&resolved_plan.folder),
-        fs::canonicalize(&repo_b).unwrap()
+        canonicalize_best_effort(&repo_b)
     );
 
     // 4. Unassigned ticket falls back to default_setting, or home when default is unset/missing.
@@ -192,7 +192,7 @@ fn resolves_folders_by_owner_override_default_and_home() {
     );
     assert_eq!(
         PathBuf::from(&resolved_default.folder),
-        fs::canonicalize(&default_dir).unwrap()
+        canonicalize_best_effort(&default_dir)
     );
 
     let resolved_home = resolve_terminal_folder(
@@ -208,7 +208,7 @@ fn resolves_folders_by_owner_override_default_and_home() {
     assert_eq!(resolved_home.source, TerminalFolderSource::Home);
     assert_eq!(
         PathBuf::from(&resolved_home.folder),
-        fs::canonicalize(&home_dir).unwrap()
+        canonicalize_best_effort(&home_dir)
     );
 
     // 5. Explicit override wins over owner and rejects nonexistent override.
@@ -223,7 +223,7 @@ fn resolves_folders_by_owner_override_default_and_home() {
     assert_eq!(resolved_override.source, TerminalFolderSource::Override);
     assert_eq!(
         PathBuf::from(&resolved_override.folder),
-        fs::canonicalize(&override_dir).unwrap()
+        canonicalize_best_effort(&override_dir)
     );
 
     assert!(
