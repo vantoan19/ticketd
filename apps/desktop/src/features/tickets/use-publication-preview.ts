@@ -1,5 +1,6 @@
+import { isFullTicket } from "./ticket-row";
 import { useEffect, useState } from "react";
-import type { Ticket } from "@/lib/api/client";
+import type { BrowseTicket, Ticket } from "@/lib/api/client";
 import { sourcesClient, type PublicationPreview } from "@/lib/api/sources";
 import { useSources } from "@/features/settings/sources/use-sources";
 
@@ -20,7 +21,7 @@ export function useSourcesConfigured(): boolean {
  * was saved, so changing it in Settings makes the answer change. A connector
  * that is not set up offers nothing to publish to.
  */
-export function usePublishTarget(ticket?: Ticket): {
+export function usePublishTarget(ticket?: Pick<Ticket, "project_id">): {
   provider: string;
   saved: string;
   name: string;
@@ -51,7 +52,7 @@ export function usePublishTarget(ticket?: Ticket): {
  * previous answer immediately.
  */
 export function usePublicationPreview(
-  ticket: Ticket | undefined,
+  ticket: BrowseTicket | undefined,
   target: { provider: string; saved: string } | null,
 ): PublicationPreview | null {
   const [result, setResult] = useState<{
@@ -59,16 +60,23 @@ export function usePublicationPreview(
     preview: PublicationPreview;
   } | null>(null);
   const reference = ticket?.reference;
+  const full = ticket && isFullTicket(ticket) ? ticket : undefined;
   const routeBasis = JSON.stringify([
     reference,
     ticket?.project_id,
     ticket?.status,
     ticket?.trashed,
-    ticket?.publication?.state,
+    ticket &&
+      (isFullTicket(ticket)
+        ? ticket.publication?.state
+        : ticket.publication_pending),
     target?.provider,
     target?.saved,
   ]);
-  const contentBasis = JSON.stringify([ticket?.title, ticket?.body]);
+  const contentBasis = JSON.stringify([
+    ticket?.title,
+    full?.body ?? ticket?.updated_at,
+  ]);
   const provider = target?.provider;
 
   useEffect(() => {

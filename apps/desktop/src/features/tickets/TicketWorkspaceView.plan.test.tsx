@@ -26,7 +26,11 @@ import { useTicketWorkspace } from "./useTicketWorkspace";
 // (to the narrow layout) or is left and shown again.
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => bridge);
+vi.mock("@tauri-apps/api/core", async () => ({
+  invoke: (await import("@/test/ticket-row-fixtures")).withTicketRowFixtures(
+    bridge.invoke,
+  ),
+}));
 
 const plan = { id: "P-1", name: "Launch", archived: false, purpose: "" };
 const ticket = {
@@ -1093,13 +1097,10 @@ test("Board keeps a folded column's saved scroll offset across scrolls and resto
       }
       if (command === "count_tickets") {
         const { filter } = args as { filter?: { status?: string | null } };
-        const count =
-          !filter?.status ||
-          filter.status === "Todo" ||
-          filter.status === "Canceled"
-            ? 1
-            : 0;
-        return { ...counts, total: count, todo: 1 };
+        const todo = !filter?.status || filter.status === "Todo" ? 1 : 0;
+        const canceled =
+          !filter?.status || filter.status === "Canceled" ? 1 : 0;
+        return { ...counts, total: todo + canceled, todo, canceled };
       }
       return base(command, args);
     },
@@ -1340,17 +1341,20 @@ test("Board jump re-checks status when jumping to the same ticket after it moved
       }
       if (command === "count_tickets") {
         const { filter } = args as { filter?: { status?: string | null } };
-        const count =
-          filter?.status === "Todo"
+        const todo =
+          !filter?.status || filter.status === "Todo" ? (moved ? 79 : 80) : 0;
+        const inProgressCount =
+          !filter?.status || filter.status === "In progress"
             ? moved
-              ? 79
+              ? 81
               : 80
-            : filter?.status === "In progress"
-              ? moved
-                ? 81
-                : 80
-              : 160;
-        return { ...counts, total: count, todo: 80 };
+            : 0;
+        return {
+          ...counts,
+          total: todo + inProgressCount,
+          todo,
+          in_progress: inProgressCount,
+        };
       }
       return base(command, args);
     },

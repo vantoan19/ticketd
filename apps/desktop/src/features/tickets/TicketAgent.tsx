@@ -21,12 +21,13 @@ import {
 } from "@/features/chats/client";
 import { useLinkedChats } from "@/features/chats/use-chats";
 import { useTicketAgents } from "@/features/chats/use-ticket-agents";
-import type { Ticket } from "@/lib/api/client";
+import type { BrowseTicket } from "@/lib/api/client";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { ariaKeyShortcuts } from "@/lib/shortcuts";
 import { useInboxAttention } from "./use-inbox-attention";
 import { useLatestUpdateOf, type TicketState } from "./open-ticket";
 import { InspectingChatId } from "./navigation";
+import { progressSummary } from "./ticket-row";
 import { AgentContext } from "./ticket-agent-context";
 import {
   agentState,
@@ -78,7 +79,7 @@ export function TicketAgentSession({
 }: {
   selected: string | null;
   record: TicketState;
-  preview: Ticket | undefined;
+  preview: BrowseTicket | undefined;
   children: (loading: boolean) => ReactNode;
 }) {
   const ticket = record.value === undefined ? preview : record.value;
@@ -195,7 +196,9 @@ export function TicketAgentSession({
         reportUnknownAnswer,
         update:
           latest.value === undefined
-            ? (ticket?.progress_summary ?? null)
+            ? ticket
+              ? (progressSummary(ticket) ?? null)
+              : null
             : latest.value,
       }}
     >

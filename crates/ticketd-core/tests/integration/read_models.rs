@@ -752,7 +752,10 @@ fn pages() -> Vec<TicketFilter> {
 
 #[test]
 fn a_ticket_row_says_what_the_full_ticket_says_without_its_body() {
-    let Seeded { workspace, _dir } = seeded();
+    let Seeded {
+        mut workspace,
+        _dir,
+    } = seeded();
     for filter in pages() {
         let expected: Vec<TicketRow> = workspace
             .find_tickets_with_updates(&filter)
@@ -766,6 +769,7 @@ fn a_ticket_row_says_what_the_full_ticket_says_without_its_body() {
                     // The seeded Workspace has no source, so no row names one.
                     assert!(ticket.source.is_none());
                     TicketRow {
+                        local_number: ticket.local_number.unwrap(),
                         tags: ticket.tags,
                         latest_update,
                         source: None,
@@ -778,6 +782,12 @@ fn a_ticket_row_says_what_the_full_ticket_says_without_its_body() {
                                 .filter(|blocker| blocker.unresolved)
                                 .count(),
                         },
+                        publication_pending: ticket.publication.is_some(),
+                        first_unresolved: ticket
+                            .prerequisites
+                            .iter()
+                            .find(|blocker| blocker.unresolved)
+                            .cloned(),
                         parent: ticket.parent,
                         id: ticket.id,
                         reference: ticket.reference,
@@ -809,8 +819,41 @@ fn a_ticket_row_says_what_the_full_ticket_says_without_its_body() {
             unresolved: 1
         }
     );
+    let blocker = first.first_unresolved.as_ref().unwrap();
+    assert_eq!(
+        blocker.reference,
+        numbered(&workspace.list_tickets().unwrap(), 3).reference
+    );
     let brief = &first.latest_update.as_ref().unwrap().brief;
     assert!(brief.truncated && brief.text.chars().count() == 1024);
+    let reference = first.reference.clone();
+    let blocker = blocker.reference.clone();
+    workspace.set_trashed(&blocker, true, None).unwrap();
+    let filter = TicketFilter {
+        tags: vec!["api".into()],
+        ..Default::default()
+    };
+    let row = workspace.find_ticket_rows(&filter).unwrap().remove(0);
+    let full = workspace.show_ticket(&reference).unwrap();
+    assert_eq!(
+        row.first_unresolved.as_ref(),
+        full.prerequisites.iter().find(|item| item.unresolved)
+    );
+    assert!(row.first_unresolved.as_ref().unwrap().trashed);
+
+    workspace.set_trashed(&blocker, false, None).unwrap();
+    workspace
+        .change_ticket(
+            &blocker,
+            TicketPatch {
+                status: Some(Status::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let row = workspace.find_ticket_rows(&filter).unwrap().remove(0);
+    assert!(row.first_unresolved.is_none());
+    assert_eq!(row.availability.as_deref(), Some("Ready"));
 }
 
 #[test]

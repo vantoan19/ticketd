@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { Ticket } from "@/lib/api/client";
+import type { BrowseTicket, Ticket } from "@/lib/api/client";
+import { compactFixture } from "@/test/ticket-row-fixtures";
+import { progressSummary } from "./ticket-row";
 import { useStickyRows } from "./use-sticky-rows";
 
 const base = {
@@ -31,7 +33,7 @@ const ticket = (
   }) as unknown as Ticket;
 
 type Props = {
-  tickets: Ticket[];
+  tickets: BrowseTicket[];
   /** The copies of Tickets known besides the list's. */
   record: Ticket | undefined;
   scopeKey: string;
@@ -50,7 +52,7 @@ const mount = (initial: Props) =>
       ),
     { initialProps: initial },
   );
-const rows = (tickets: Ticket[]) =>
+const rows = (tickets: BrowseTicket[]) =>
   tickets.map((item) => `${item.reference}:${item.title}:${item.status}`);
 
 afterEach(() => vi.useRealTimers());
@@ -202,7 +204,7 @@ it("a held row keeps its update caption when the newest copy has none", () => {
   hook.rerender({ tickets: [other], record: fresh, scopeKey: "a" });
   const held = hook.result.current.tickets[0];
   expect(held?.status).toBe("In review");
-  expect(held?.progress_summary).toEqual(summary);
+  expect(held && progressSummary(held)).toEqual(summary);
 });
 
 it("copies are compared as times, not as text", () => {
@@ -256,3 +258,59 @@ it("pointing at a row re-renders nothing, and the row under the pointer holds it
   )!;
   expect(view.result.current.status(shown)).toBe("In progress");
 });
+
+it.each(["new progress", "removed progress", "work start"] as const)(
+  "a held compact row shows the current eligible progress after %s",
+  (change) => {
+    const original = {
+      activity_id: "result",
+      brief: { text: "Previous result", truncated: false },
+      reported_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+      editing_agent: null,
+      supporting_document_id: null,
+    };
+    const compact = {
+      ...compactFixture({ ...listed, local_number: 1 }, original),
+      status: "In progress" as const,
+      availability: null,
+      source: null,
+    };
+    const hook = mount({
+      tickets: [compact, other],
+      record: undefined,
+      scopeKey: "a",
+    });
+
+    const summary =
+      change === "new progress"
+        ? {
+            ...original,
+            activity_id: "new-result",
+            brief: { text: "New result", truncated: false },
+          }
+        : change === "removed progress"
+          ? null
+          : original;
+    const raw =
+      change === "work start"
+        ? { ...original, activity_id: "work-start" }
+        : summary;
+    hook.rerender({
+      tickets: [other],
+      record: {
+        ...listed,
+        status: "Done",
+        updated_at: "2026-01-02T00:00:00Z",
+        latest_update: raw,
+        progress_summary: summary,
+      },
+      scopeKey: "a",
+    });
+    const held = hook.result.current.tickets.find(
+      (item) => item.id === listed.id,
+    );
+    expect(held?.status).toBe("Done");
+    expect(held && progressSummary(held)).toEqual(summary);
+  },
+);

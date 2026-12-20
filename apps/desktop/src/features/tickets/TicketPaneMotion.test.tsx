@@ -30,7 +30,11 @@ import { TestReads } from "@/lib/workspace-reads/testing";
 // animation, so this checks the attributes the stylesheet plays from.
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => bridge);
+vi.mock("@tauri-apps/api/core", async () => ({
+  invoke: (await import("@/test/ticket-row-fixtures")).withTicketRowFixtures(
+    bridge.invoke,
+  ),
+}));
 
 let restoreTokens: () => void;
 type Observer = { targets: Set<Element>; callback: ResizeObserverCallback };
