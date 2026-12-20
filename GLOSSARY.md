@@ -6,7 +6,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 ### Workspace & persistence
 
-**Workspace**: The local boundary containing tickets, Documents, Activities, Projects, Plans, Attachments, Chats, Automations, and their shared tag vocabulary.
+**Workspace**: The local boundary containing tickets, Documents, Activities, Projects, Plans, Files, Artifacts, Chats, Automations, and their shared tag vocabulary.
 
 **Format version**: The compatibility boundary for the Workspace database. A backup also needs a ticketd build that recognizes all of its applied migrations. _Avoid_: schema version.
 
@@ -14,7 +14,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Device code**: Two uppercase letters identifying one Workspace installation in issued Ticket references, preventing collisions across synced desktops. Restored or conflicting installations take a fresh code ([ADR 0011](docs/adr/0011-markdown-file-sync-through-google-drive.md#identity)).
 
-**Restore point**: A verified local desktop copy of the Workspace saved daily on first open or via Back up now (last 7 kept, plus labeled pre-restore/pre-upgrade safety copies). Shares local Attachment bytes on this computer; distinct from a portable `ticketd backup` file and from a Version. _Avoid_: snapshot, auto-backup.
+**Restore point**: A verified local desktop copy of the Workspace saved daily on first open or via Back up now (last 7 kept, plus labeled pre-restore/pre-upgrade safety copies). Shares local file contents on this computer; distinct from a portable `ticketd backup` file and from a Version. _Avoid_: snapshot, auto-backup.
 
 **Version**: An earlier local state of one ticket or Document (title, body, status, trash) kept for 30 days on edits or incoming sync. Restoring a Version is an ordinary edit.
 
@@ -74,7 +74,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Zero mixing**: The invariant that Plan-owned records (Plan updates, evidence, direct files, Plan events) and ticket-owned records are never merged, counted together, or used as fallbacks for each other.
 
-**Tag**: A label from the shared Workspace vocabulary (name, color, icon, description) classifying tickets, Documents, and Attachments independently of other relationships.
+**Tag**: A label from the shared Workspace vocabulary (name, color, icon, description) classifying tickets, Documents, Files and Artifacts independently of other relationships.
 
 **Tag group**: A named set of tags (at most one group per tag) enforcing zero-or-one selection on its scoped collections (e.g. `Type` on Tickets) while remaining freely assignable elsewhere.
 
@@ -82,7 +82,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Ticket reminder**: A scheduled prompt bringing a ticket back to attention independently of status or readiness.
 
-### Context, Activities, Documents, and Attachments
+### Context, Activities, Documents, Files and Artifacts
 
 **Activity**: An automatic event or authored update attached to one ticket or one Plan. Authored Activities (called **updates** in the UI) have a required brief, optional supporting details Document, and optional Editing agent attribution; automatic events are immutable. Never say "note" in the UI.
 
@@ -110,23 +110,23 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Linked pull request**: A hosted PR attached as a ticket's Implementation evidence (watched on-device); a PR recorded on a Plan is a static row and is not watched.
 
-**Attachment**: A workspace-scoped file identity (display name, original filename, metadata, locator) distinct from Documents and evidence. Replacing a Workspace-stored Attachment records a new immutable payload under the same Attachment identity. Direct attachments belong to one ticket or Plan under Zero mixing.
+**File** means a stored item or external reference with a stable identity, display name, original filename and metadata. A managed File keeps that identity across revisions, and each direct link belongs to one **Ticket** or **Plan** under **Zero mixing**.
 
-**Files**: Desktop view listing a Workspace's Attachments.
+**Files** is the storage layer for individual files and their revisions. **Artifacts** is the library of deliverables built from those files.
 
 **Artifact** is a deliverable in a **Workspace** with one identity and a history of handoffs. Separate alternatives have distinct identities even when their files share a name.
 
-**Artifact version** is one complete handoff of an **Artifact**, including the exact contents of each member file. A pin identifies the version someone reviewed even after a later handoff becomes current.
+**Artifact version** is one complete handoff of an **Artifact**, including the exact contents of each member **File**. A pin identifies the version someone reviewed even after a later handoff becomes current.
 
 **Artifact revision request** is a person's explicit instruction in a discussion for one designated Agent to revise one **Artifact** from a particular **Artifact version**. An advice request leaves the decision to revise open.
 
-**File home**: An Attachment's live owner by precedence: direct attachment → ticket description link → update/details link → Document link (ties go to earliest reference). Trash, drafts, and Undo confer no home; homeless files are unused.
+**File home** is the first live owner of a **File** in this order — direct link, ticket description, update or details, then Document, with the earliest reference breaking ties. Trash, drafts and Undo confer no home, so a File with only these references is unused.
 
-**Quarantined Attachment / Purged Attachment**: Reversible move of unused local Attachment bytes out of active storage (`Quarantined`, still occupies disk and included in backups) vs. explicitly confirmed permanent byte deletion (`Purged`, retaining identity/references as unavailable). Pending purge requires explicit retry.
+**Quarantined File / Purged File**: Reversible move of unused local file contents out of active storage (`Quarantined`, still occupies disk and included in backups) vs. explicitly confirmed permanent byte deletion (`Purged`, retaining identity/references as unavailable). Pending purge requires explicit retry.
 
-**External attachment reference / Uploaded copy**: Non-snapshot Attachments pointing to live provider files (e.g. Google Drive per-file authorized items) or files uploaded by ticketd to a chosen remote folder (Google Drive sync's `Uploads` folder). Detaching or canceling never deletes remote files.
+**External file reference / Uploaded copy**: References to live provider files (e.g. Google Drive per-file authorized items) or files uploaded by ticketd to a chosen remote folder (Google Drive sync's `Uploads` folder). Detaching or canceling never deletes remote files.
 
-**Recoverable draft**: Durable unpublished editor content whose Attachment references protect files while closed; Undo states hold independent protection.
+**Recoverable draft**: Durable unpublished editor content whose file references protect files while closed; Undo states hold independent protection.
 
 **Context graph / Workspace graph / Dependencies (graph)**: Bounded views of explicit relationships among tickets, Documents, and Plans (`Workspace graph` spans the Workspace or one Plan; `Dependencies` filters a ticket's item graph to `blocks`).
 
@@ -164,7 +164,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Chat**: A standalone conversation linked to a harness session, with optional links to Projects, tickets, Documents, and Plans.
 
-**Chat attachment**: A local snapshot of a file/image attached to a draft, queued, or sent Chat message; belongs strictly to that Chat.
+**Chat file** means a private snapshot supplied with a draft, queued or sent message in one **Chat**. A deliberate save creates a separate **Workspace** copy.
 
 **Harness / Agent / Model**: The user's installed agent program (`Harness` in code/CLI, `Agent` in UI; owns auth, billing, settings, and session — _Avoid_: provider, bot, assistant) and the AI model it reports (`Model`; credits ticket writes, distinct from Harness).
 
