@@ -4,7 +4,7 @@
 //! the engine (WKWebView on macOS, WebView2 on Windows) needs no Screen Recording
 //! permission and never includes other apps' windows, unlike capturing the screen.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri::{Runtime, Webview};
@@ -14,8 +14,13 @@ const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(3);
 
 type Reply = Arc<Mutex<Option<tokio::sync::oneshot::Sender<Result<Vec<u8>, String>>>>>;
 
+#[cfg(any(target_os = "macos", windows))]
 fn send(reply: &Reply, result: Result<Vec<u8>, String>) {
-    if let Some(sender) = reply.lock().unwrap_or_else(PoisonError::into_inner).take() {
+    if let Some(sender) = reply
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+    {
         let _ = sender.send(result);
     }
 }

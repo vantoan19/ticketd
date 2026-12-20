@@ -33,7 +33,7 @@ pub(crate) const BROWSER_SIGNIN_LABEL_PREFIX: &str = "browser-signin-";
 pub(crate) const USER_GESTURE_WINDOW: Duration = Duration::from_secs(2);
 #[cfg(target_os = "macos")]
 const PROVISIONAL_LOAD_TIMEOUT: Duration = Duration::from_secs(15);
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 const BROWSER_CLEAR_TMP_PREFIX: &str = "browser-clear-tmp-";
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 const BROWSER_CLEAR_SETTLE_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
@@ -662,10 +662,10 @@ fn configure_browser_data_store(
 }
 
 #[cfg(target_os = "windows")]
-fn configure_signin_window_data_dir(
+fn configure_signin_window_data_dir<'a>(
     app: &AppHandle,
-    builder: tauri::WebviewWindowBuilder<'_, tauri::Wry, AppHandle>,
-) -> Result<tauri::WebviewWindowBuilder<'_, tauri::Wry, AppHandle>, BridgeFailure> {
+    builder: tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle>,
+) -> Result<tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle>, BridgeFailure> {
     let dir = resolve_browser_data_dir(app)?;
     Ok(builder.data_directory(dir))
 }

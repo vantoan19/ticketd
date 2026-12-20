@@ -4,9 +4,9 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 use portable_pty::{Child, ChildKiller, CommandBuilder, MasterPty, native_pty_system};
@@ -289,6 +289,7 @@ impl OwnedPty {
 
     /// Whether the root process has been reaped. Its PID (and process group ID)
     /// may then belong to an unrelated process, so it must not be signalled.
+    #[cfg(unix)]
     fn root_reaped(&self) -> bool {
         self.child
             .lock()
@@ -329,6 +330,7 @@ impl OwnedPty {
         if self.killed.swap(true, Ordering::SeqCst) {
             return Ok(());
         }
+        #[cfg_attr(not(unix), allow(unused_variables))]
         let already_cleaned = self.cleaned.swap(true, Ordering::SeqCst);
 
         #[cfg(unix)]
@@ -485,6 +487,10 @@ const OWNER_ENV_KEY: &str = "TICKETD_PTY_OWNER";
 
 #[cfg(unix)]
 fn next_owner_token() -> String {
+    use std::{
+        sync::atomic::AtomicU64,
+        time::{SystemTime, UNIX_EPOCH},
+    };
     static SEQ: AtomicU64 = AtomicU64::new(1);
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()

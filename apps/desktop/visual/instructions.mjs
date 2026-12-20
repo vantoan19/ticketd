@@ -1126,12 +1126,33 @@ async function stackedWayBack(page, origin) {
   await page.locator("#detail").waitFor({ state: "hidden" });
 }
 
+// The Plan's view switch: a segmented control while its header has room, an
+// "Overview ⌄" menu once Details or Tabs take that room.
+const PLAN_VIEW_MENU = /^(Overview|List|Board|Flow)$/;
+const planViewSwitch = (page) => {
+  const header = page.locator(".plan-header").first();
+  return header
+    .getByRole("radiogroup", { name: "Plan view", exact: true })
+    .or(header.getByRole("button", { name: PLAN_VIEW_MENU }))
+    .first();
+};
+async function choosePlanView(page, name) {
+  await planViewSwitch(page).waitFor();
+  const radio = named(page.locator(".plan-header").first(), "radio", name);
+  if (await radio.count()) return radio.click();
+  await page
+    .locator(".plan-header")
+    .first()
+    .getByRole("button", { name: PLAN_VIEW_MENU })
+    .click();
+  await named(page, "menuitemradio", name).click();
+}
+
 async function planHeaders(page, capture) {
   await openNavigation(page);
   await page.getByRole("button", { name: /^Header lanes/ }).click();
-  await named(page, "radio", "List").click();
-  // Nothing open: the Plan's header keeps its full form over the panel.
-  await named(page, "radiogroup", "Plan view").waitFor();
+  await choosePlanView(page, "List");
+  await planViewSwitch(page).waitFor();
   await capture("H-Plan-list");
 
   await page.locator('[data-ticket-reference="T-HL1"]').click();
@@ -1144,7 +1165,7 @@ async function planHeaders(page, capture) {
       ".plan-workspace > .main-object-workspace > .main-object-main",
     );
     const header = planMain.locator(".plan-header").first();
-    await named(page, "radiogroup", "Plan view").waitFor();
+    await planViewSwitch(page).waitFor();
     await button(header, "Add tickets").waitFor();
     await button(header, "Start chat with this plan").waitFor();
     pixels((await box(header)).height, 48, "Plan header height");
@@ -1198,7 +1219,7 @@ async function filteredList(page, capture) {
 async function flowWithTicket(page, capture) {
   await openNavigation(page);
   await page.getByRole("button", { name: /^Header lanes/ }).click();
-  await named(page, "radio", "Flow").click();
+  await choosePlanView(page, "Flow");
   const card = named(page, "button", /^T-HL1 /);
   await card.waitFor();
   await capture("H-Flow");
@@ -1214,7 +1235,7 @@ async function flowWithTicket(page, capture) {
       ".plan-workspace > .main-object-workspace > .main-object-main",
     );
     const header = planMain.locator(".plan-header").first();
-    await named(page, "radiogroup", "Plan view").waitFor();
+    await planViewSwitch(page).waitFor();
     pixels((await box(header)).height, 48, "Plan header height");
     await sameLine(header, tabsPanel.locator(".tph"), "Plan and Tabs headers");
     await sameLine(planMain, tabsPanel, "Flow and Tabs panes");
@@ -1225,7 +1246,7 @@ async function flowWithTicket(page, capture) {
   await button(tabsPanel, "Open T-HL1 as main view").waitFor({
     state: "hidden",
   });
-  await named(page, "radiogroup", "Plan view").waitFor();
+  await planViewSwitch(page).waitFor();
   assert.equal(await card.getAttribute("aria-pressed"), "true");
 }
 
@@ -1233,8 +1254,7 @@ async function flowWithTicket(page, capture) {
 async function planOverviewTicket(page, capture) {
   await openNavigation(page);
   await page.getByRole("button", { name: /^Header lanes/ }).click();
-  // A Plan opens on its Overview, with its full header over the panel.
-  await named(page, "radiogroup", "Plan view").waitFor();
+  await planViewSwitch(page).waitFor();
   await capture("H-Overview");
   if (narrow) {
     await named(page, "radiogroup", "Show")
@@ -1251,7 +1271,7 @@ async function planOverviewTicket(page, capture) {
       ".plan-workspace > .main-object-workspace > .main-object-main",
     );
     const header = planMain.locator(".plan-header").first();
-    await named(page, "radiogroup", "Plan view").waitFor();
+    await planViewSwitch(page).waitFor();
     pixels((await box(header)).height, 48, "Plan header height");
     await sameLine(
       header,
