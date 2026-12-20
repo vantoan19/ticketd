@@ -13,10 +13,10 @@ use ticketd_core as core;
 use ts_rs::{Config, ExportError, TS};
 
 use crate::{
-    BridgeFailure, attachment_commands, automation_commands, chat_commands, chat_view, chats,
-    drive_commands, folder_probe, quick_capture, quick_capture_prefs, restore_points,
-    review_commands, screen_capture, source_commands, sync_commands, ticket_agents,
-    upgrade_progress,
+    BridgeFailure, attachment_commands, automation_commands, browser, chat_commands, chat_view,
+    chats, drive_commands, folder_probe, quick_capture, quick_capture_prefs, restore_points,
+    review_commands, screen_capture, source_commands, sync_commands, terminal, ticket_agents,
+    upgrade_progress, worktree_storage_commands,
 };
 
 fn export_bindings(config: &Config) -> Result<(), ExportError> {
@@ -72,6 +72,8 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::AttachmentRevision,
         core::AttachmentContentUpdate,
         core::AttachmentCurrentWorkNavigator,
+        attachment_commands::CurrentWorkWithCounts,
+        attachment_commands::AttachmentPageWithCounts,
         attachment_commands::AttachmentSearchRow,
         core::Project,
         core::ProjectArchiveOutcome,
@@ -162,6 +164,8 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::WorktreeStorageMeasurement,
         core::WorktreeRemovalPreview,
         core::WorktreeRemovalOutcome,
+        worktree_storage_commands::WorktreeRunningTerminal,
+        worktree_storage_commands::StorageWorktreeRemovalPreview,
     );
 
     // Automation definitions, settings, and run summaries/details.
@@ -177,14 +181,33 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         automation_commands::RunsAtOnce,
     );
 
-    // Native capture and the typed Drive picker results.
+    // Native capture, embedded Browser, terminal registry, and the typed Drive picker results.
     export!(
         quick_capture::QuickCaptureContext,
         quick_capture_prefs::QuickCaptureSettings,
         screen_capture::ScreenCaptureResult,
         screen_capture::ScreenCapturePermission,
+        crate::MainObjectOwner,
+        browser::manager::BrowserOwner,
+        browser::manager::BrowserBounds,
+        browser::manager::BrowserTabInfo,
+        browser::manager::BrowserScreenshotResult,
+        browser::manager::BrowserEvent,
+        browser::policy::BrowserPermissionKind,
+        browser::policy::DownloadNoticeStatus,
+        browser::site_decisions::BrowserSitePermission,
+        browser::site_decisions::BrowserSiteDecisionKind,
+        browser::site_decisions::BrowserSiteDecision,
+        browser::external_apps::BrowserExternalAppAction,
         drive_commands::DriveConfiguration,
         drive_commands::DriveFiles,
+        terminal::registry::TerminalStatus,
+        terminal::registry::TerminalInfo,
+        terminal::registry::TerminalFolderSource,
+        terminal::registry::ResolvedTerminalFolder,
+        terminal::registry::TerminalStreamEvent,
+        terminal::registry::TerminalOutputPage,
+        terminal::settings::TerminalSettings,
     );
     Ok(())
 }

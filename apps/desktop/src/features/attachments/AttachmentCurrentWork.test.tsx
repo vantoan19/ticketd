@@ -15,7 +15,7 @@ import type {
   AttachmentFamily,
   AttachmentHome,
 } from "@/lib/api/attachments";
-import { bridgeDefault } from "@/test/bridge-defaults";
+import { bridgeDefault, mockFileViewReads } from "@/test/bridge-defaults";
 import { setPreference } from "@/lib/preferences";
 import { useReplaced } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
@@ -157,12 +157,17 @@ test("the Files pane clears the opened file's dot and leaves other rows unread",
 
 test("Files opens on Current work, remembers group folds, and switches to Recent", async () => {
   const planned = row("Release trace");
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  mockFileViewReads(async (command, args) => {
     if (command === "current_work_attachments") {
+      const folded = (
+        args as { foldedGroups?: string[] } | undefined
+      )?.foldedGroups?.includes(plan.id);
       return {
         current: 2,
         groups: [
-          { plan, files: [planned] },
+          folded
+            ? { plan, files: [], folded_count: 1 }
+            : { plan, files: [planned] },
           { plan: null, files: [row("Open work trace")] },
         ],
         finished: 0,
@@ -191,6 +196,14 @@ test("Files opens on Current work, remembers group folds, and switches to Recent
   fireEvent.keyDown(release, { key: "ArrowLeft" });
   expect(release.getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByRole("button", { name: "Release trace" })).toBeNull();
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(
+      "current_work_attachments",
+      expect.objectContaining({ foldedGroups: [plan.id] }),
+    ),
+  );
+  expect(screen.getByRole("button", { name: /Release\s*1/ })).toBe(release);
+  expect(document.activeElement).toBe(release);
   expect(invoke).not.toHaveBeenCalledWith(
     "search_attachments",
     expect.anything(),
@@ -213,6 +226,50 @@ test("Files opens on Current work, remembers group folds, and switches to Recent
   expect(
     screen.queryByRole("button", { name: "Most recent trace" }),
   ).toBeNull();
+  const folded = screen.getByRole("button", { name: /Release\s*1/ });
+  folded.focus();
+  fireEvent.keyDown(folded, { key: "ArrowRight" });
+  const expanded = await screen.findByRole("button", { name: "Release trace" });
+  expect(document.activeElement).toBe(folded);
+  fireEvent.keyDown(folded, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(expanded);
+});
+
+test("a failed fold keeps the header focused and other rows available for retry", async () => {
+  let busy = false;
+  mockFileViewReads(async (command) => {
+    if (command !== "current_work_attachments") return bridgeDefault(command);
+    if (busy) throw new Error("Workspace is busy");
+    return {
+      current: 2,
+      groups: [
+        { plan, files: [row("Release trace")] },
+        { plan: null, files: [row("Open work trace")] },
+      ],
+      finished: 0,
+      unused: 0,
+      unused_size_bytes: 0,
+    };
+  });
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  const header = await screen.findByRole("button", { name: /Release\s*1/ });
+  busy = true;
+  header.focus();
+  fireEvent.keyDown(header, { key: "ArrowLeft" });
+  const failure = await screen.findByRole("alert");
+  expect(document.activeElement).toBe(header);
+  expect(screen.getByRole("button", { name: "Open work trace" })).toBeTruthy();
+  busy = false;
+  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(screen.getByRole("button", { name: /Release\s*1/ })).toBe(header);
+
+  // Returning to an old fold combination must not reuse a cached row set.
+  vi.mocked(invoke).mockClear();
+  fireEvent.keyDown(header, { key: "ArrowRight" });
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("current_work_attachments", undefined),
+  );
 });
 
 test("file rows show the whole file name and tell when and where they were added", async () => {
@@ -1079,7 +1136,7 @@ test.each(["current", "recent"] as const)(
     );
     const group = { ...compactGroup(files), files: files.slice(1) };
     const reads: string[][] = [];
-    vi.mocked(invoke).mockImplementation(async (command, args) => {
+    mockFileViewReads(async (command, args) => {
       if (command === "current_work_attachments")
         return {
           groups: [group],

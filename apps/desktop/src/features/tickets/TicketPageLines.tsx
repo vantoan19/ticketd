@@ -17,6 +17,10 @@ import { read, skip, useRead } from "@/lib/workspace-reads";
 import { SourceLink } from "./SourceLink";
 import { useOpenTicket } from "./open-ticket";
 import { externalSource } from "./ticket-source";
+import {
+  isPromoteClick,
+  type RecordClickOptions,
+} from "@/features/tabs/record-tab-navigation";
 
 /**
  * The parent line above the title. Right-click, Shift+F10 or the ContextMenu
@@ -29,7 +33,7 @@ export function TicketParentLine({
   onRemove,
 }: {
   parent: NonNullable<Ticket["parent"]>;
-  select: (reference: string) => void;
+  select: (reference: string, options?: RecordClickOptions) => void;
   onRemove?: () => void;
 }) {
   const copy = useCopyText();
@@ -67,7 +71,13 @@ export function TicketParentLine({
           role="link"
           variant="context"
           aria-label={`${parent.reference} ${parent.title}${parent.trashed ? ", in Trash" : ""}`}
-          onClick={() => select(parent.reference)}
+          onClick={(event) => {
+            if (isPromoteClick(event)) {
+              select(parent.reference, { promote: true });
+            } else {
+              select(parent.reference);
+            }
+          }}
         >
           <span aria-hidden="true">↰</span>
           <Reference>{parent.reference}</Reference>

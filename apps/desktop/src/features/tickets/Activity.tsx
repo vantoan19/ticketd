@@ -10,7 +10,13 @@ import { SectionHeader } from "@/components/ui/section-header";
 import { Tooltip } from "@/components/ui/tooltip";
 import { documents } from "@/features/documents/api";
 import { DocumentPicker } from "./DocumentPicker";
-import { originActor, originContext, updateAuthor } from "./record-origin";
+import { useInRecordTab } from "@/features/tabs/record-tab-context";
+import {
+  originActor,
+  originContext,
+  recordActorName,
+  updateAuthor,
+} from "./record-origin";
 import { hasVisibleText } from "./brief-text";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { DocumentNavigation } from "@/features/documents/navigation";
@@ -151,11 +157,10 @@ function activityRowTransform(_values: unknown, transform: string) {
     : transform;
 }
 
-function readActivityView(): ActivityView {
-  return (
-    unsavedActivityView ??
-    (localValue(activityViewKey) === "all" ? "all" : "updates")
-  );
+function readActivityView(fallback: ActivityView = "updates"): ActivityView {
+  if (unsavedActivityView) return unsavedActivityView;
+  const stored = localValue(activityViewKey);
+  return stored === "all" || stored === "updates" ? stored : fallback;
 }
 
 function chooseActivityView(view: ActivityView) {
@@ -224,6 +229,8 @@ const hasDraft = (draft: Draft) =>
 
 type ActivityProps = {
   foldEmpty?: boolean;
+  /** The view shown until the person picks one: a Tab opens on All. */
+  defaultView?: ActivityView;
   composeOnOpen?: boolean;
   sourceName?: string | undefined;
   latestNoteId?: string | undefined;
@@ -234,7 +241,10 @@ type ActivityProps = {
   projects: Project[];
   active: boolean;
   trashed: boolean;
-  select?: (reference: string) => void;
+  select?: (
+    reference: string,
+    options?: import("@/features/tabs/record-tab-navigation").RecordClickOptions,
+  ) => void;
   target?: { id: string; key: number } | null;
   plans?: Plan[];
 };
@@ -263,8 +273,10 @@ function RecoveredActivity({
   seenTime = null,
   foldEmpty = false,
   composeOnOpen = false,
+  defaultView = "updates",
 }: ActivityProps) {
   const editingHarness = useEditingHarness();
+  const inTab = useInRecordTab();
   const recovery = useDraftRecovery();
   const targetId = target?.id;
   const targetKey = target?.key;
@@ -282,7 +294,9 @@ function RecoveredActivity({
   const { changed, record } = useOpenTicket();
   // Unmigrated readers below (Documents, Markdown) still follow the change signal.
   const revision = useWorkspaceChange();
-  const view = useSyncExternalStore(subscribeActivityView, readActivityView);
+  const view = useSyncExternalStore(subscribeActivityView, () =>
+    readActivityView(defaultView),
+  );
   const updates = useOpenTicket("activity", "updates", view === "updates");
   const readHistory = view === "updates" && updates.value?.length === 0;
   const all = useOpenTicket("activity", "all", view === "all" || readHistory);
@@ -1073,8 +1087,11 @@ function RecoveredActivity({
       if (item.note.id === stub?.activity_id) return null;
       const author = updateAuthor(item.note);
       const edited = wasEdited(item.note);
+      // Design v4 reads "Claude Code  2m" in a Tab; the page keeps full names.
       const displayAuthor =
-        author ?? (edited || item.note.origin ? "Update" : "You");
+        (inTab ? recordActorName(author) : undefined) ??
+        author ??
+        (edited || item.note.origin ? "Update" : "You");
       const origin = originContext(item.note.origin);
       const editedLabel = edited
         ? item.note.editing_agent
@@ -1191,7 +1208,12 @@ function RecoveredActivity({
                   </Presence>
                 </span>
               }
-              time={<Time value={item.note.reported_at} />}
+              time={
+                <Time
+                  value={item.note.reported_at}
+                  {...(inTab && { format: "compact" as const })}
+                />
+              }
               actions={
                 !trashed &&
                 edit?.id !== item.note.id && (

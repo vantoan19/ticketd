@@ -56,7 +56,7 @@ struct CheckedEntry {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PreviewSession {
-    url: String,
+    pub(crate) url: String,
     origin: String,
     token: String,
     nonce: String,
@@ -75,6 +75,7 @@ struct Registry {
 }
 
 struct RegisteredListener {
+    server: std::sync::Weak<Server>,
     token: String,
     lease: watch::Sender<Option<Instant>>,
     task: JoinHandle<()>,
@@ -104,6 +105,32 @@ impl Default for PreviewHost {
 }
 
 impl PreviewHost {
+    /// A live preview session whose pages are never read, for tests that need
+    /// one of this host's loopback origins.
+    #[cfg(test)]
+    #[allow(clippy::panic)]
+    pub(crate) async fn open_unread_for_test(&self) -> PreviewSession {
+        let opened = self
+            .open(
+                || {
+                    let read: EntryReader = Arc::new(|_| unreachable!());
+                    Ok(AttachmentHtmlPreview::Session((
+                        AttachmentHtmlBundle {
+                            default_entry: "index.html".into(),
+                            pages: Vec::new(),
+                        },
+                        read,
+                    )))
+                },
+                "tauri://localhost".into(),
+            )
+            .await;
+        match opened {
+            Ok(AttachmentHtmlPreview::Session(session)) => session,
+            _ => panic!("expected a live preview"),
+        }
+    }
+
     async fn open(
         &self,
         authorize: impl FnOnce() -> Result<PreviewAuthorization, Error> + Send + 'static,
@@ -152,7 +179,7 @@ impl PreviewHost {
             .push(&token)
             .extend(default_entry.split('/'));
         let (lease, _) = watch::channel(Some(Instant::now()));
-        let server = Server {
+        let server = Arc::new(Server {
             host,
             token: token.clone(),
             page_response: HtmlResponse::new(&parent_origin, &token, &nonce, &link_nonce),
@@ -161,7 +188,7 @@ impl PreviewHost {
             read: Mutex::new(Some(read)),
             connections: Arc::clone(&self.connections),
             reads: Arc::clone(&self.reads),
-        };
+        });
 
         let mut registry = self
             .registry
@@ -184,9 +211,10 @@ impl PreviewHost {
             }
         }
         registry.listeners.push(RegisteredListener {
+            server: Arc::downgrade(&server),
             token: token.clone(),
             lease,
-            task: tokio::spawn(Arc::new(server).serve(listener)),
+            task: tokio::spawn(server.serve(listener)),
         });
         Ok(AttachmentHtmlPreview::Session(PreviewSession {
             url: url.into(),
@@ -259,6 +287,18 @@ impl PreviewHost {
         Ok(())
     }
 
+    /// Windows cannot move the attachment directory while a report pins a File.
+    /// Release idle readers synchronously and keep the listeners to reject old URLs.
+    pub(crate) fn retire_for_restore(&self) {
+        let registry = self.registry.lock().unwrap_or_else(|e| e.into_inner());
+        for entry in &registry.listeners {
+            entry.lease.send_replace(None);
+            if let Some(server) = entry.server.upgrade() {
+                server.read.lock().unwrap_or_else(|e| e.into_inner()).take();
+            }
+        }
+    }
+
     pub(crate) fn shutdown(&self) {
         if let Ok(mut registry) = self.registry.lock() {
             registry.closed = true;
@@ -266,7 +306,6 @@ impl PreviewHost {
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub(crate) fn recognizes_origin(&self, url: &tauri::Url) -> bool {
         url.scheme() == "http"
             && url.host_str() == Some("127.0.0.1")
@@ -816,19 +855,17 @@ fn authorize_attachment<W: std::ops::Deref<Target = Workspace>>(
     };
     let session = Arc::new(session);
     let open = Arc::new(open);
-    let delivery: Option<Arc<DeliveryGuard>> = session.is_bundle().then(|| {
+    let delivery: Arc<DeliveryGuard> = {
         let session = Arc::clone(&session);
         let open = Arc::clone(&open);
-        let guard: Arc<DeliveryGuard> =
-            Arc::new(move |write| session.with_bundle_delivery(&*open()?, write));
-        guard
-    });
+        Arc::new(move |write| session.with_delivery(&*open()?, write))
+    };
     Ok(AttachmentHtmlPreview::Session((
         pages,
         Arc::new(move |path| {
             Ok(CheckedEntry {
                 entry: session.read(&*open()?, path)?,
-                delivery: delivery.clone(),
+                delivery: Some(Arc::clone(&delivery)),
             })
         }),
     )))

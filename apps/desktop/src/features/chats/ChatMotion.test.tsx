@@ -163,9 +163,7 @@ test("returning to a streaming Chat shows the latest files without replaying chu
   );
   const { rerender } = render(tree(true));
   fireEvent.click(await screen.findByRole("button", { name: /^Limiter/ }));
-  fireEvent.click(
-    await screen.findByRole("button", { name: /Show Chat details/ }),
-  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Details/ }));
   const rail = await screen.findByRole("complementary", {
     name: "Chat details",
   });

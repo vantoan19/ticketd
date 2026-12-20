@@ -2730,9 +2730,12 @@ async fn back_up_now_waits_for_accepted_chat_history_while_the_chat_keeps_runnin
 
     f.chats
         .restore(PathBuf::from(point.path), move |backup| {
-            crate::chat_commands::replace_workspace(&path, &backup, || {
-                WorkspaceSession::for_file(&path)
-            })
+            crate::chat_commands::replace_workspace(
+                &path,
+                &backup,
+                &crate::html_preview::PreviewHost::default(),
+                || WorkspaceSession::for_file(&path),
+            )
         })
         .await
         .unwrap();
@@ -2777,9 +2780,12 @@ async fn an_installed_restore_with_a_sync_warning_reconciles_chats_and_dispatche
     let restored = f
         .chats
         .restore(backup, move |backup| {
-            let safety = crate::chat_commands::replace_workspace(&live, &backup, || {
-                ticketd_core::WorkspaceSession::for_file(&live)
-            })?;
+            let safety = crate::chat_commands::replace_workspace(
+                &live,
+                &backup,
+                &crate::html_preview::PreviewHost::default(),
+                || ticketd_core::WorkspaceSession::for_file(&live),
+            )?;
             Err(ticketd_core::Error::RestoreInstalled {
                 safety,
                 source: Box::new(ticketd_core::Error::Directory(std::io::Error::other(
@@ -4381,9 +4387,12 @@ async fn folder_peers_follow_retention_moves_and_workspace_replacement() {
     let live = f.dir.path().join("workspace.sqlite3");
     f.chats
         .restore(backup, move |backup| {
-            crate::chat_commands::replace_workspace(&live, &backup, || {
-                ticketd_core::WorkspaceSession::for_file(&live)
-            })
+            crate::chat_commands::replace_workspace(
+                &live,
+                &backup,
+                &crate::html_preview::PreviewHost::default(),
+                || ticketd_core::WorkspaceSession::for_file(&live),
+            )
         })
         .await
         .unwrap();

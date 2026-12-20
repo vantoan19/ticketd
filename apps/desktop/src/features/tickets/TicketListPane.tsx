@@ -58,6 +58,7 @@ import { watchManualScroll } from "./reveal-after-layout";
 import { DisplayMenu } from "@/features/tickets/DisplayMenu";
 import { setPlanListDone, usePreferences } from "@/lib/preferences";
 import { TicketRowsSkeleton } from "@/features/tickets/TicketRowsSkeleton";
+import type { RecordClickOptions } from "@/features/tabs/record-tab-navigation";
 import type { BulkEdit } from "@/features/tickets/useBulkEdit";
 import type { BrowseTicket } from "@/lib/api/client";
 import {
@@ -91,6 +92,7 @@ function TicketListBody({
   onCreate,
   filtersMenu: sharedFiltersMenu,
   planHeader,
+  selectedOverride,
   hidden,
   visible = true,
   coldStartSkeleton = false,
@@ -102,12 +104,14 @@ function TicketListBody({
   bulk: BulkEdit;
   listRef: RefObject<HTMLElement | null>;
   planState: PlanViewState;
-  onOpen: (reference: string) => void;
+  onOpen: (reference: string, options?: RecordClickOptions) => void;
   onCreate: (trigger: HTMLButtonElement, status?: string) => void;
   /** The Plan header's Filters menu, which the chip row shares. */
   filtersMenu?: FiltersMenuState;
   /** The Plan's header, when it sits over this pane beside an open ticket. */
   planHeader?: ReactNode;
+  /** Active ticket tab highlight when a Plan shows tickets in its Tabs panel. */
+  selectedOverride?: string | null;
   /** The Plan's Flow is shown in its place; the list stays mounted. */
   hidden?: boolean;
   /** False when covered by another view, expanded detail, or stacked narrow detail. */
@@ -757,7 +761,7 @@ function TicketListBody({
                         plans,
                         projects,
                       }}
-                      selected={selected}
+                      selected={selected ?? selectedOverride ?? null}
                       readyView={settledList.readyView}
                       trashView={settledList.trash}
                       simple={ticketRows === "simple"}
@@ -805,9 +809,9 @@ function TicketListBody({
                       onToggle={bulk.toggle}
                       onSelectMany={bulk.selectAll}
                       menu={{ projects, plans, bulk }}
-                      onOpen={(reference) => {
+                      onOpen={(reference, options) => {
                         if (Date.now() < guardUntil.current) return;
-                        onOpen(reference);
+                        onOpen(reference, options);
                       }}
                       {...(scopedPlan &&
                         planWritable && {

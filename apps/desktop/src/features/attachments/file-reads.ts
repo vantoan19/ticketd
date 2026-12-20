@@ -1,20 +1,31 @@
+import { useEffect, useState } from "react";
+import { useWorkspaceScope } from "@/lib/workspace-change";
 import type { LibraryTagFilter } from "@/lib/api/library-tag-filter";
 import {
   attachments,
+  type AttachmentBrowseCounts,
   type AttachmentBrowseRow,
   type AttachmentBrowseSort,
   type AttachmentBrowseType,
   type AttachmentContactSheetSource,
 } from "@/lib/api/attachments";
 import {
+  fillRead,
   pagedRead,
   read,
   skip,
   usePagedRead,
+  usePrime,
   useRead,
   type PagedState,
 } from "@/lib/workspace-reads";
 import { ATTACHMENT_PAGE } from "./use-attachment-search";
+
+type CurrentWorkFilter = {
+  fileType: AttachmentBrowseType;
+  tagFilter: LibraryTagFilter | undefined;
+  includeStackMembers: boolean;
+};
 
 export const attachmentVersionPreviewRead = read({
   key: "file-version-preview",
@@ -26,14 +37,18 @@ export const attachmentVersionPreviewRead = read({
 const currentWork = read({
   key: "files-current-work",
   call: ({
-    fileType,
-    tagFilter,
-    includeStackMembers,
+    filter,
+    foldedGroups,
   }: {
-    fileType: AttachmentBrowseType;
-    tagFilter: LibraryTagFilter | undefined;
-    includeStackMembers: boolean;
-  }) => attachments.currentWork(fileType, tagFilter, includeStackMembers),
+    filter: CurrentWorkFilter;
+    foldedGroups: readonly (string | null)[];
+  }) =>
+    attachments.currentWork(
+      filter.fileType,
+      filter.tagFilter,
+      filter.includeStackMembers,
+      foldedGroups,
+    ),
   failure: "load Current work",
 });
 
@@ -104,12 +119,12 @@ const browse = pagedRead({
   call: ({ fileType, sort, quarantined, tagFilter }: Browse, offset) =>
     !quarantined && sort === "added" && (tagFilter || fileType !== "all")
       ? attachments.stackPage("recent", fileType, offset, tagFilter)
-      : filePageAt(
-          attachments.browse(fileType, sort, quarantined, offset, tagFilter),
-          offset,
-        ),
-  next: (page: FilePage) => page.next_offset,
-  join: joinFilePages,
+      : attachments.browse(fileType, sort, quarantined, offset, tagFilter),
+  next: (page) => page.next_offset,
+  join: (pages) => ({
+    rows: joinFilePages(pages),
+    counts: pages[0]?.counts,
+  }),
   failure: ({ quarantined }) =>
     quarantined ? "load Quarantine" : "load Recent files",
   more: "load more files",
@@ -140,12 +155,23 @@ export function useFilesCurrentWork(
   defer: boolean,
   tagFilter: LibraryTagFilter | undefined,
   includeStackMembers: boolean,
+  foldedGroups: readonly (string | null)[],
 ) {
-  return useRead(
+  const filter = { fileType, tagFilter, includeStackMembers };
+  const state = useRead(
     currentWork,
-    { fileType, tagFilter, includeStackMembers },
-    { active, defer },
+    { filter, foldedGroups },
+    { active, defer, discardWhenUnused: true },
   );
+  // Keep one set of headers through a pending or failed fold, scoped to this view.
+  const scope = useWorkspaceScope();
+  const key = JSON.stringify(filter);
+  const [last, setLast] = useState({ scope, key, work: state.value });
+  const same = last.scope === scope && last.key === key;
+  if (!same || (state.value !== undefined && state.value !== last.work)) {
+    setLast({ scope, key, work: state.value });
+  }
+  return { ...state, value: state.value ?? (same ? last.work : undefined) };
 }
 
 export function useFileTypeCounts(
@@ -153,7 +179,14 @@ export function useFileTypeCounts(
   active: boolean,
   defer: boolean,
   tagFilter: LibraryTagFilter | undefined,
+  related: AttachmentBrowseCounts | undefined,
 ) {
+  const prime = usePrime();
+  useEffect(() => {
+    if (related) {
+      prime({ fills: [fillRead(counts, { quarantined, tagFilter }, related)] });
+    }
+  }, [prime, quarantined, related, tagFilter]);
   return useRead(counts, { quarantined, tagFilter }, { active, defer });
 }
 
@@ -173,14 +206,19 @@ export function useAttachmentContactSheet(
   );
 }
 
-export function useBrowseFiles(
-  args: Browse,
-  open: boolean,
-  defer: boolean,
-  total?: number,
-) {
+export function useBrowseFiles(args: Browse, open: boolean, defer: boolean) {
   const page = usePagedRead(browse, args, { active: open, defer });
-  return { ...filePage(page, open, total), refresh: page.refresh };
+  const counts = page.value?.counts;
+  const total =
+    page.current && counts && "Ok" in counts
+      ? counts.Ok[args.fileType]
+      : undefined;
+  return {
+    ...filePage(page, page.value?.rows, open, total),
+    counts,
+    current: page.current,
+    refresh: page.refresh,
+  };
 }
 
 export function useWorkGroup(
@@ -189,19 +227,17 @@ export function useWorkGroup(
   defer: boolean,
   total: number | undefined,
 ) {
-  return filePage(
-    usePagedRead(workGroup, args, { active: open, defer }),
-    open,
-    total,
-  );
+  const page = usePagedRead(workGroup, args, { active: open, defer });
+  return filePage(page, page.value, open, total);
 }
 
 function filePage(
-  page: PagedState<AttachmentBrowseRow[]>,
+  page: PagedState<unknown>,
+  value: AttachmentBrowseRow[] | undefined,
   open: boolean,
   total: number | undefined,
 ) {
-  const rows = open ? (page.value ?? []) : [];
+  const rows = open ? (value ?? []) : [];
   const remaining = (total ?? 0) - rows.length;
   return {
     open,

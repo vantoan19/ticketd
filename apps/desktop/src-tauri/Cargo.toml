@@ -44,9 +44,12 @@ httparse = "1"
 percent-encoding = "2"
 uuid = { version = "1", features = ["v4"] }
 ticketd-core.workspace = true
+ticketd-process.workspace = true
 ticketd-diagnostics.workspace = true
 ticketd-macos-notifications.workspace = true
+ticketd-webview-snapshot.workspace = true
 tracing.workspace = true
+vt100 = "0.18.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 semver = "1"
@@ -55,6 +58,11 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 [target.'cfg(unix)'.dependencies]
 # The bounded log reader opens a task's output file with O_NOFOLLOW.
 libc = "0.2"
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+# The patched wry (vendor/) reports whether a person started a pop-up (Windows) and
+# keeps a permission request open until a person answers it.
+wry = "0.57"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"

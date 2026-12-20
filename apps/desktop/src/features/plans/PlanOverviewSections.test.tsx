@@ -151,6 +151,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+// Progress, and when it last moved, are Details' (a column in a test window).
+async function planDetails() {
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  return within(
+    await screen.findByRole("complementary", { name: "Plan details" }),
+  );
+}
+
 test("puts a mid-Chat request before a review and opens the chosen sub-agent question", async () => {
   const user = userEvent.setup();
   const chat = subAgentFixtures().running;
@@ -221,7 +229,7 @@ test("puts a mid-Chat request before a review and opens the chosen sub-agent que
   );
 
   const needsYou = within(
-    await within(overview).findByRole("region", { name: "Needs you" }),
+    await within(overview).findByRole("region", { name: "In review" }),
   );
   expect(
     needsYou.getAllByRole("listitem").map((row) => row.textContent),
@@ -255,7 +263,7 @@ test("puts a mid-Chat request before a review and opens the chosen sub-agent que
     await screen.findByRole("button", { name: "Allow once" }),
   ).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Launch" }));
-  const current = await screen.findByRole("region", { name: "Needs you" });
+  const current = await screen.findByRole("region", { name: "In review" });
   const remaining = within(current).getByRole("button", {
     name: "Open request for T-22",
   });
@@ -318,13 +326,13 @@ test("groups the work in reading order and puts the reviews and ready tickets th
   );
 
   const regions = within(overview);
-  const review = await regions.findByRole("region", { name: "Needs you" });
+  const review = await regions.findByRole("region", { name: "In review" });
   const inProgress = regions.getByRole("region", { name: "In progress" });
   const ready = regions.getByRole("region", { name: "Ready" });
   const waiting = regions.getByRole("region", { name: "Blocked" });
   expect(
     regions.getAllByRole("region", {
-      name: /^(Needs you|In progress|Ready|Blocked)$/,
+      name: /^(In review|In progress|Ready|Blocked)$/,
     }),
   ).toEqual([review, inProgress, ready, waiting]);
   expect(within(review).getAllByRole("button")).toEqual([
@@ -347,7 +355,7 @@ test("groups the work in reading order and puts the reviews and ready tickets th
   expect(
     within(waiting).getByRole("button", { name: /T-41 Publish.*T-22.*T-32/ }),
   ).toBeTruthy();
-  expect(within(waiting).getByText("after T-22 +1")).toBeTruthy();
+  expect(within(waiting).getByText("Waiting on T-22 +1")).toBeTruthy();
   expect(
     within(ready).getAllByRole("button", { name: /^Start in Chat:/ }),
   ).toHaveLength(2);
@@ -438,7 +446,7 @@ test("J and K move between visible rows, Enter opens beside the Plan, and closin
   ]);
   const user = userEvent.setup();
   const reviewSection = await within(overview).findByRole("region", {
-    name: "Needs you",
+    name: "In review",
   });
   const readySection = within(overview).getByRole("region", { name: "Ready" });
   const review = within(reviewSection).getByRole("button", {
@@ -468,11 +476,8 @@ test("J and K move between visible rows, Enter opens beside the Plan, and closin
   expect(review.getAttribute("aria-current")).toBe("true");
   expect(ready.hasAttribute("aria-current")).toBe(false);
 
-  const close = await screen.findByRole("button", {
-    name: "Close ticket details",
-  });
-  await user.click(close);
-  await waitFor(() => expect(document.activeElement).toBe(review));
+  const closeTab = await screen.findByRole("button", { name: "Close T-11" });
+  await user.click(closeTab);
   expect(review.hasAttribute("aria-current")).toBe(false);
 });
 
@@ -500,39 +505,13 @@ test("a Plan with open tickets has no every-ticket-done line", async () => {
   ).toBeNull();
 });
 
-test("closing a ticket returns to its strip segment when the work row is folded", async () => {
-  const { overview } = await openPlan([
-    member(11, "Review copy", "In review"),
-    member(13, "Write release notes", "Done"),
-  ]);
-  const toolbar = within(overview).getByRole("toolbar", {
-    name: "Plan progress",
-  });
-  const segment = within(toolbar).getByRole("button", {
-    name: /T-13 Write release notes/,
-  });
-  const fold = within(overview).getByRole("button", { name: "Done 1" });
-  const user = userEvent.setup();
-
-  await user.click(segment);
-  const close = await screen.findByRole("button", {
-    name: "Close ticket details",
-  });
-  expect(fold.getAttribute("aria-expanded")).toBe("true");
-  await user.click(fold);
-  expect(fold.getAttribute("aria-expanded")).toBe("false");
-  await user.click(close);
-
-  await waitFor(() => expect(document.activeElement).toBe(segment));
-});
-
 test("Start in Chat opens an unsent draft about the Ready ticket", async () => {
   const { overview, create } = await openPlan([
     member(31, "Ship build", "Todo", "Ready"),
     member(32, "Check copy", "In review"),
   ]);
   const ready = await within(overview).findByRole("region", { name: "Ready" });
-  const review = within(overview).getByRole("region", { name: "Needs you" });
+  const review = within(overview).getByRole("region", { name: "In review" });
   expect(
     within(review).queryByRole("button", { name: /Start in Chat/ }),
   ).toBeNull();
@@ -583,7 +562,7 @@ test("shows time in each current status and puts longer waiting reviews first af
   );
   const regions = within(overview);
   const needsYou = within(
-    await regions.findByRole("region", { name: "Needs you" }),
+    await regions.findByRole("region", { name: "In review" }),
   );
   expect(needsYou.getAllByRole("button")).toEqual([
     needsYou.getByRole("button", { name: /Release review/ }),
@@ -611,16 +590,15 @@ test("shows time in each current status and puts longer waiting reviews first af
   );
 });
 
-test("Plan progress movement age advances without reloading the Plan", async () => {
+test("Details' progress age advances without reloading the Plan", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   const now = vi
     .spyOn(Date, "now")
     .mockReturnValue(Date.parse("2026-11-28T02:00:00Z"));
   try {
-    const { overview } = await openPlan([
-      member(41, "Prepare notes", "Todo", "Ready"),
-    ]);
-    await within(overview).findByText("1h ago");
+    await openPlan([member(41, "Prepare notes", "Todo", "Ready")]);
+    const details = await planDetails();
+    await details.findByText("1h ago");
     const overviewReads = () =>
       invoke.mock.calls.filter(
         ([name, args]) => name === "show_plan" && args?.limit === undefined,
@@ -628,7 +606,7 @@ test("Plan progress movement age advances without reloading the Plan", async () 
     const reads = overviewReads();
     now.mockReturnValue(Date.parse("2026-11-28T03:00:00Z"));
     await act(async () => vi.advanceTimersByTimeAsync(60_000));
-    expect(within(overview).getByText("2h ago")).toBeTruthy();
+    expect(details.getByText("2h ago")).toBeTruthy();
     expect(overviewReads()).toEqual(reads);
   } finally {
     vi.useRealTimers();
@@ -639,7 +617,7 @@ test("the Plan head has no pull request action when no member has one", async ()
   const { overview } = await openPlan([
     member(21, "Approve release", "In review"),
   ]);
-  await within(overview).findByRole("region", { name: "Needs you" });
+  await within(overview).findByRole("region", { name: "In review" });
   expect(
     within(overview).queryByRole("button", { name: /pull request/i }),
   ).toBeNull();

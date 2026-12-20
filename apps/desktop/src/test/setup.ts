@@ -1,4 +1,10 @@
 import { configure } from "@testing-library/react";
+import { afterEach } from "vitest";
+import { clearMainObjectViewMemory } from "@/features/tabs/record-tab-navigation";
+
+afterEach(() => {
+  clearMainObjectViewMemory();
+});
 
 // How long `findBy…` and `waitFor` wait is only a guard against a hang. The default one
 // second is too short when every test file starts at once on a busy machine.

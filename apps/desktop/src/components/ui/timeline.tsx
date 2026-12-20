@@ -4,6 +4,7 @@ import { cn } from "cn";
 import { ChevronRight, type LucideIcon } from "lucide-react";
 import { Expand, Presence } from "@/components/ui/motion";
 import { arrival, departure, glide } from "@/components/ui/row-motion";
+import "./density.css";
 
 type ItemProps = Omit<React.ComponentProps<typeof m.li>, "children">;
 

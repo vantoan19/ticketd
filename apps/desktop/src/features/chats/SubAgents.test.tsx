@@ -213,9 +213,12 @@ test("Enter opens a sub-agent's view: the path back, the brief, its own work and
     screen.getByRole("region", { name: "Find limiter bypasses" }),
   );
   expect(pane.queryByText(/I started three reviewers/)).toBeNull();
-  expect(screen.queryByRole("textbox")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Chat actions" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Close Chat" })).toBeTruthy();
+  expect(pane.queryByRole("textbox")).toBeNull();
+  const paneActions = pane.getByRole("button", { name: "Chat actions" });
+  fireEvent.keyDown(paneActions, { key: "Enter" });
+  expect(screen.getByRole("menuitem", { name: "Close Chat" })).toBeTruthy();
+  expect(screen.queryByRole("menuitem", { name: /Archive/i })).toBeNull();
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
 });
 
 test("a brief that the pane later narrows past four lines offers Show more", async () => {
@@ -724,11 +727,14 @@ test("Main Chat linked chips render Plans and Tickets uniformly without auto bad
   };
   const client = await open(chat);
   const removeSpy = vi.spyOn(client, "removeLink");
-  fireEvent.click(screen.getByRole("button", { name: /^Autonomous linking/ }));
-  const contextDialog = await screen.findByRole("dialog", {
-    name: "Chat context",
-  });
-  const group = within(contextDialog).getByRole("group", {
+  const detailsBtn = screen.getByRole("button", { name: /^Details/ });
+  if (detailsBtn.getAttribute("aria-pressed") !== "true") {
+    fireEvent.click(detailsBtn);
+  }
+  const details =
+    screen.queryByRole("complementary", { name: "Chat details" }) ??
+    (await screen.findByRole("dialog", { name: "Details" }));
+  const group = within(details).getByRole("group", {
     name: "Linked records",
   });
   const planChip = within(group).getByRole("button", {
@@ -737,12 +743,13 @@ test("Main Chat linked chips render Plans and Tickets uniformly without auto bad
   const ticketChip = within(group).getByRole("button", {
     name: "Open T-UB555 Display clickable Ticket chips",
   });
-  expect(planChip.textContent).toBe("Autonomous linking");
+  expect(planChip.textContent).toContain("Autonomous linking");
   expect(ticketChip.textContent).not.toMatch(/auto/i);
 
+  fireEvent.contextMenu(ticketChip);
   fireEvent.click(
-    within(group).getByRole("button", {
-      name: "Remove the link to T-UB555 Display clickable Ticket chips",
+    await screen.findByRole("menuitem", {
+      name: "Remove link",
     }),
   );
   expect(removeSpy).toHaveBeenCalledWith(chat.chat.id, {

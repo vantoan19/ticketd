@@ -1,11 +1,12 @@
 import {
   useContext,
   useId,
+  useState,
   type Dispatch,
   type KeyboardEvent,
   type SetStateAction,
 } from "react";
-import { Bot, Check, LoaderCircle } from "lucide-react";
+import { Bot, Check, ChevronDown, LoaderCircle } from "lucide-react";
 import { RadioGroup } from "radix-ui";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -34,6 +35,11 @@ import { TaskLeaf } from "@/features/chats/TaskLeaf";
 import type { AgentBranch } from "@/features/chats/sub-agents";
 import { useNow } from "@/features/chats/use-now";
 import { TicketNavigation } from "@/features/tickets/navigation";
+import {
+  readDetailsSectionOpen,
+  writeDetailsSectionOpen,
+} from "@/features/tabs/record-tab-navigation";
+import { mainObjectKey } from "@/features/tabs/tabs-storage";
 
 const outcome: Record<SubAgent["status"], string> = {
   running: "Working",
@@ -339,6 +345,16 @@ export function SubAgentTree({
   );
   const mainLeaves = leavesFor(MAIN_OWNER, controls);
   const groupId = useId();
+  const bodyId = useId();
+  const ownerKey = mainObjectKey("chat", chat.id);
+  const [open, setOpenState] = useState(
+    () => readDetailsSectionOpen(ownerKey, "Activity") ?? true,
+  );
+  const setOpen = (next: boolean) => {
+    writeDetailsSectionOpen(ownerKey, "Activity", next);
+    setOpenState(next);
+  };
+  const working = chat.activity === "working";
   const owners =
     filter === "tasks"
       ? [
@@ -369,33 +385,58 @@ export function SubAgentTree({
   return (
     <section className="rail-section" data-chat-rail="" aria-label="Activity">
       <div className="rail-section-head">
-        <span className="rail-section-title">Activity</span>
-        <RadioGroup.Root
-          aria-label="Filter activity"
-          className="rail-tabs-quiet"
-          value={filter}
-          onValueChange={(value) =>
-            setState((current) => ({ ...current, filter: value as Filter }))
-          }
+        <button
+          type="button"
+          className="rail-section-toggle"
+          aria-label="Activity"
+          aria-expanded={open}
+          aria-controls={bodyId}
+          onClick={() => setOpen(!open)}
         >
-          {(
-            [
-              ["all", "All"],
-              ["live", "Live"],
-              ["tasks", "Tasks"],
-            ] as const
-          ).map(([value, label]) => (
-            <RadioGroup.Item
-              key={value}
-              value={value}
-              className="rail-tab-quiet"
-            >
-              {label}
-            </RadioGroup.Item>
-          ))}
-        </RadioGroup.Root>
+          <span>Activity</span>
+          <ChevronDown
+            size={14}
+            className="rail-section-chevron"
+            aria-hidden="true"
+          />
+        </button>
+        {/* Design v4 shows the label alone; the filter only earns its place
+            once there is something finished or in the background to filter. */}
+        {(chat.background_tasks.length > 0 ||
+          filter !== "all" ||
+          branches.some((branch) => !branchHasLiveWork(branch, groups))) && (
+          <RadioGroup.Root
+            aria-label="Filter activity"
+            className="rail-tabs-quiet"
+            value={filter}
+            onValueChange={(value) =>
+              setState((current) => ({ ...current, filter: value as Filter }))
+            }
+          >
+            {(
+              [
+                ["all", "All"],
+                ["live", "Live"],
+                ["tasks", "Tasks"],
+              ] as const
+            ).map(([value, label]) => (
+              <RadioGroup.Item
+                key={value}
+                value={value}
+                className="rail-tab-quiet"
+              >
+                {label}
+              </RadioGroup.Item>
+            ))}
+          </RadioGroup.Root>
+        )}
       </div>
-      <div className="rail-tree-body" onKeyDown={moveInTree}>
+      <div
+        id={bodyId}
+        className="rail-tree-body"
+        hidden={!open}
+        onKeyDown={moveInTree}
+      >
         {filter === "tasks" ? (
           <ul className="rail-list">
             {owners.map(({ key, branch }) => (
@@ -442,13 +483,18 @@ export function SubAgentTree({
               onClick={() => select(null)}
             >
               <span className="rail-row-icon" aria-hidden="true">
-                <HarnessMark
-                  harness={chat.harness.id}
-                  name={chat.harness.name}
-                  decorative
-                />
+                {working ? (
+                  <LoaderCircle className="chat-spin" aria-hidden />
+                ) : (
+                  <HarnessMark
+                    harness={chat.harness.id}
+                    name={chat.harness.name}
+                    decorative
+                  />
+                )}
               </span>
               <span className="rail-row-label truncate">Main Chat</span>
+              {working && <span className="rail-row-meta">Working</span>}
             </button>
             <ul id={groupId} className="rail-list" data-live="">
               <Leaves

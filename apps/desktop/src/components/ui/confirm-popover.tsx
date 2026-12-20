@@ -167,7 +167,7 @@ export function ConfirmPopover({
               <Button
                 ref={cancelRef}
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="compact"
                 disabled={busy}
                 onClick={() => onOpenChange(false)}

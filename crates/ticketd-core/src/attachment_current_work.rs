@@ -18,7 +18,10 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
     ),
 ]);
 
-use std::collections::HashMap;
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet, hash_map::Entry},
+};
 
 use rusqlite::{OptionalExtension, Row, Transaction, params, params_from_iter};
 use serde::{Deserialize, Serialize};
@@ -88,6 +91,9 @@ pub struct AttachmentNavigatorGroup {
     )]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub stacks: Vec<AttachmentCurrentStack>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folded_count: Option<u32>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -229,7 +235,12 @@ impl Workspace {
         file_type: AttachmentBrowseType,
         filter: &LibraryTagFilter,
     ) -> Result<AttachmentCurrentWork, Error> {
-        self.read_current_work(file_type, filter, Self::browse_row)
+        self.read_current_work(
+            file_type,
+            filter,
+            Self::browse_row,
+            &mut CurrentWorkFolds::default(),
+        )
     }
 
     /// Send ordinary rows and stack stills in the same order as Current work.
@@ -240,13 +251,37 @@ impl Workspace {
         filter: &LibraryTagFilter,
         include_stack_members: bool,
     ) -> Result<AttachmentCurrentWorkNavigator, Error> {
+        self.current_work_attachment_navigator_with_folds(
+            file_type,
+            filter,
+            include_stack_members,
+            &[],
+        )
+    }
+
+    /// Folded Plan groups and Open tickets (`None`) return their header count only.
+    pub fn current_work_attachment_navigator_with_folds(
+        &self,
+        file_type: AttachmentBrowseType,
+        filter: &LibraryTagFilter,
+        include_stack_members: bool,
+        folded_groups: &[Option<String>],
+    ) -> Result<AttachmentCurrentWorkNavigator, Error> {
+        let mut folds = CurrentWorkFolds {
+            closed: if include_stack_members {
+                HashSet::new()
+            } else {
+                folded_groups.iter().map(Option::as_deref).collect()
+            },
+            ..Default::default()
+        };
         let read_row = if include_stack_members {
             Self::browse_row
         } else {
             Self::browse_row_metadata
         };
-        let work = self.read_current_work(file_type, filter, read_row)?;
-        let groups = work
+        let work = self.read_current_work(file_type, filter, read_row, &mut folds)?;
+        let mut groups: Vec<_> = work
             .groups
             .into_iter()
             .map(|group| {
@@ -255,12 +290,14 @@ impl Workspace {
                         plan: group.plan,
                         files: group.files,
                         stacks: Vec::new(),
+                        folded_count: None,
                     }
                 } else {
                     self.compact_work_group(group)
                 }
             })
             .collect();
+        folds.merge_into(&mut groups);
         Ok(AttachmentCurrentWorkNavigator {
             groups,
             current: work.current,
@@ -314,6 +351,7 @@ impl Workspace {
             plan: group.plan,
             files,
             stacks,
+            folded_count: None,
         }
     }
 
@@ -322,8 +360,9 @@ impl Workspace {
         file_type: AttachmentBrowseType,
         filter: &LibraryTagFilter,
         read_row: fn(&Self, &Row<'_>) -> rusqlite::Result<AttachmentBrowseRow>,
+        folds: &mut CurrentWorkFolds<'_>,
     ) -> Result<AttachmentCurrentWork, Error> {
-        self.recover_uploads()?;
+        self.prepare_discovery()?;
         let mut values = vec![file_type.key().to_owned().into()];
         let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
         let classified = classified(&tags);
@@ -369,6 +408,9 @@ impl Workspace {
             work.unused_size_bytes = row.get("unused_size")?;
             if work.current == 0 {
                 break;
+            }
+            if folds.summarize(row)? {
+                continue;
             }
             current.push(OrderedFile::read(
                 read_row(self, row)?,
@@ -831,6 +873,61 @@ struct OrderedFile {
     reference_order: i64,
     source_id: String,
     source_uri: Option<String>,
+}
+
+#[derive(Default)]
+struct CurrentWorkFolds<'a> {
+    closed: HashSet<Option<&'a str>>,
+    summaries: HashMap<Option<String>, AttachmentNavigatorGroup>,
+    newest: HashMap<Option<String>, (Option<String>, i64)>,
+}
+
+impl CurrentWorkFolds<'_> {
+    fn summarize(&mut self, row: &Row<'_>) -> rusqlite::Result<bool> {
+        if self.closed.is_empty() {
+            return Ok(false);
+        }
+        let plan_id: Option<String> = row.get("plan_id")?;
+        let rank = (row.get("added_at")?, row.get("added_order")?);
+        let newest = self.newest.entry(plan_id.clone()).or_default();
+        if rank > *newest {
+            *newest = rank;
+        }
+        if !self.closed.contains(&plan_id.as_deref()) {
+            return Ok(false);
+        }
+        let group = match self.summaries.entry(plan_id.clone()) {
+            Entry::Occupied(group) => group.into_mut(),
+            Entry::Vacant(group) => group.insert(AttachmentNavigatorGroup {
+                plan: if let Some(id) = plan_id {
+                    Some(AttachmentHomePlan {
+                        id,
+                        name: row.get("plan_name")?,
+                        archived: row.get("plan_archived")?,
+                    })
+                } else {
+                    None
+                },
+                files: Vec::new(),
+                stacks: Vec::new(),
+                folded_count: None,
+            }),
+        };
+        *group.folded_count.get_or_insert(0) += 1;
+        Ok(true)
+    }
+
+    fn merge_into(self, groups: &mut Vec<AttachmentNavigatorGroup>) {
+        if self.summaries.is_empty() {
+            return;
+        }
+        groups.extend(self.summaries.into_values());
+        // The latest File of the latest home is also the latest File in the group.
+        groups.sort_by_cached_key(|group| {
+            let id = group.plan.as_ref().map(|plan| plan.id.clone());
+            (id.is_none(), Reverse(self.newest.get(&id).cloned()))
+        });
+    }
 }
 
 impl OrderedFile {

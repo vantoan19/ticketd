@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { renderWithReads as render } from "@/test/render-with-reads";
+import { syncReview } from "@/lib/sync-review-api";
 import {
   act,
   cleanup,
@@ -16,7 +17,7 @@ import { ChatClientContext, type ChatClient } from "./client";
 import { clearReviewComments } from "./diff-review-drafts";
 import { createMockChatClient } from "./mock-client";
 import { clearQuoteDrafts, quoteDraft } from "./quotes";
-import type { ChatFileTab } from "./chat-file-tabs";
+import type { OwnerTab } from "@/features/tabs/owner-tabs";
 
 afterEach(() => {
   clearReviewComments("current-chat");
@@ -25,7 +26,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function show(tab: ChatFileTab, overrides: Partial<ChatClient>) {
+function show(tab: OwnerTab, overrides: Partial<ChatClient>) {
   render(
     <ChatClientContext value={{ ...createMockChatClient(), ...overrides }}>
       <ChatFileStage chatId="current-chat" tab={tab} />
@@ -46,7 +47,7 @@ test("sent HTML opens as a static sandboxed snapshot and can be exported", async
     .fn<ChatClient["exportAttachment"]>()
     .mockResolvedValue(undefined);
   show(
-    { key: "1", kind: "sent", title: file.name, file },
+    { key: "1", kind: "sent", title: file.name, file, preview: false },
     { attachmentPreview, exportAttachment },
   );
   const report = await screen.findByLabelText("Report: report.html");
@@ -63,6 +64,61 @@ test("sent HTML opens as a static sandboxed snapshot and can be exported", async
     "current-chat",
     file,
   );
+  const toolbar = document.querySelector<HTMLElement>(".file-stage-toolbar")!;
+  expect(toolbar).toBeTruthy();
+  expect(toolbar.querySelector(".file-stage-path-base")?.textContent).toBe(
+    "report.html",
+  );
+});
+
+test("read-only workspace file toolbar displays muted directory prefix, foreground basename, and Open externally", async () => {
+  vi.spyOn(attachments, "workspaceId").mockResolvedValue("ws-1");
+  vi.spyOn(attachments, "preview").mockResolvedValue({
+    attachment: {
+      id: "att-1",
+      display_name: "session.ts",
+      original_filename: "src/auth/session.ts",
+      size_bytes: 120,
+      kind: "external_reference",
+      locator: "src/auth/session.ts",
+    },
+    status: "unsupported",
+    media_type: null,
+    message: null,
+    can_open: true,
+    text: { total_bytes: 28, shown_bytes: 28, partial: false },
+    usage: { total: 0, entries: [], legacy_drafts_pending: false },
+  });
+  vi.spyOn(attachments, "text").mockResolvedValue(
+    "export const session = true;",
+  );
+  vi.spyOn(syncReview, "availability").mockResolvedValue([
+    { id: "att-1", state: "downloaded", progress: null },
+  ]);
+  const openSpy = vi.spyOn(attachments, "open").mockResolvedValue(undefined);
+  show(
+    {
+      key: "att-1",
+      kind: "attachment",
+      title: "session.ts",
+      target: { id: "att-1" },
+      preview: true,
+    },
+    {},
+  );
+  const openBtn = await screen.findByRole("button", {
+    name: "Open externally",
+  });
+  const toolbar = document.querySelector<HTMLElement>(".file-stage-toolbar")!;
+  expect(toolbar).toBeTruthy();
+  expect(toolbar.querySelector(".file-stage-path-dir")?.textContent).toBe(
+    "src/auth/",
+  );
+  expect(toolbar.querySelector(".file-stage-path-base")?.textContent).toBe(
+    "session.ts",
+  );
+  fireEvent.click(openBtn);
+  expect(openSpy).toHaveBeenCalledExactlyOnceWith("att-1");
 });
 
 test("a changed file displays an in-app unified diff with external open secondary", async () => {
@@ -90,6 +146,7 @@ test("a changed file displays an in-app unified diff with external open secondar
       title: "app.ts",
       path: "src/app.ts",
       toolId: "tool-edit",
+      preview: false,
     },
     { fileDiff, openFile },
   );
@@ -134,6 +191,7 @@ test("reports a failed full command-output read and retries it", async () => {
       title: "Build output",
       toolId: "tool-run",
       output: { command: "npm run build", text: "last line", wrap: false },
+      preview: false,
     },
     { stepOutput },
   );
@@ -188,6 +246,7 @@ test("marks and scrolls to target diff line across hunks and re-scrolls on repea
           path: "src/app.ts",
           line: 11,
           jumpId: 1,
+          preview: false,
         }}
       />
     </ChatClientContext>,
@@ -231,6 +290,7 @@ test("marks and scrolls to target diff line across hunks and re-scrolls on repea
           path: "src/app.ts",
           line: 20,
           jumpId: 2,
+          preview: false,
         }}
       />
     </ChatClientContext>,
@@ -277,6 +337,7 @@ test("falls back to oldLine when targetLine only exists on a removed line", asyn
           path: "src/old.ts",
           line: 6,
           jumpId: 1,
+          preview: false,
         }}
       />
     </ChatClientContext>,
@@ -329,6 +390,7 @@ test("the inspector diff shows line numbers and keeps added and removed lines se
       kind: "diff",
       title: "storage.rs",
       path: "src/storage.rs",
+      preview: false,
     },
     { fileDiff },
   );
@@ -428,6 +490,7 @@ test("InlineDiffView supports one-click Quote in composer without typing a comme
             kind: "diff",
             title: "app.ts",
             path: "src/app.ts",
+            preview: false,
           }}
         />
       </ChatClientContext>
@@ -495,6 +558,7 @@ test("DiffStage re-fetches fileDiff immediately when a git commit is recorded", 
           kind: "diff",
           title: "app.ts",
           path: "src/app.ts",
+          preview: false,
         }}
       />
     </ChatClientContext>,

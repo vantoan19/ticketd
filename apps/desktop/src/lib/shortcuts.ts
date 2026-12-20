@@ -185,6 +185,34 @@ export const SHORTCUTS = [
     label: "Search Settings",
     note: "While Settings is open.",
   },
+  {
+    id: "tabs-open-terminal",
+    keys: [["Ctrl", "`"]],
+    scope: "Everywhere",
+    label: "Open a Terminal",
+    note: "Opens the Tabs panel on a Terminal or starts one.",
+  },
+  {
+    id: "tabs-new-terminal",
+    keys: [["Mod", "T"]],
+    scope: "Everywhere",
+    label: "New Terminal tab",
+    note: "In an open Chat, ticket or Plan.",
+  },
+  {
+    id: "tabs-close",
+    keys: [["Mod", "W"]],
+    scope: "Everywhere",
+    label: "Close the active tab",
+    note: "While the Tabs panel is open.",
+  },
+  {
+    id: "tabs-switch",
+    keys: [["Mod", "1–9"]],
+    scope: "Everywhere",
+    label: "Switch to tab 1–9",
+    note: "While the Tabs panel is open.",
+  },
   ...(
     [
       ["attachments-search", [["/"]], "Search files"],
@@ -561,16 +589,18 @@ export function shortcut(id: ShortcutId): Shortcut {
 }
 
 const MAC_GLYPHS: Record<string, string> = {
+  Ctrl: "⌃",
   Mod: "⌘",
   Shift: "⇧",
   Alt: "⌥",
   Enter: "↵",
 };
 const OTHER_NAMES: Record<string, string> = {
+  Ctrl: "Ctrl",
   Mod: "Ctrl",
 };
 
-/** One key as this platform writes it: ⌘ ⇧ ⌥ on macOS, Ctrl Shift Alt elsewhere. */
+/** One key as this platform writes it: ⌃ ⌘ ⇧ ⌥ on macOS, Ctrl Shift Alt elsewhere. */
 export function keyGlyph(key: string, mac = isMacPlatform()): string {
   return (mac ? MAC_GLYPHS[key] : OTHER_NAMES[key]) ?? key;
 }
@@ -579,7 +609,7 @@ export function keyGlyph(key: string, mac = isMacPlatform()): string {
 export function chordLabel(chord: readonly string[], mac = isMacPlatform()) {
   if (!mac) return chord.map((key) => keyGlyph(key, false)).join("+");
   // macOS writes modifiers in a fixed order before the key: ⌃⌥⇧⌘.
-  const order = ["Alt", "Shift", "Mod"];
+  const order = ["Ctrl", "Alt", "Shift", "Mod"];
   const modifiers = order.filter((key) => chord.includes(key));
   const rest = chord.filter((key) => !order.includes(key));
   return [...modifiers, ...rest].map((key) => keyGlyph(key, true)).join("");
@@ -596,6 +626,7 @@ export function shortcutLabel(id: ShortcutId, mac = isMacPlatform()): string {
 }
 
 const ARIA_NAMES: Record<string, string> = {
+  Ctrl: "Control",
   Shift: "Shift",
   Alt: "Alt",
   Esc: "Escape",
@@ -625,6 +656,7 @@ export function ariaKeyShortcuts(id: ShortcutId, mac = isMacPlatform()) {
 }
 
 const SPOKEN: Record<string, string> = {
+  Ctrl: "Control",
   Mod: "Command",
   "↑": "Up arrow",
   "↓": "Down arrow",
@@ -662,19 +694,23 @@ export function matchesShortcut(
   event: Pick<
     KeyboardEvent,
     "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey"
-  >,
+  > & { code?: string },
   id: ShortcutId,
   mac = isMacPlatform(),
 ): boolean {
   return shortcutKeys(shortcut(id), mac).some((chord) => {
     const mod = chord.includes("Mod");
+    const explicitCtrl = chord.includes("Ctrl");
     const wantMeta = mod && mac;
-    const wantCtrl = mod && !mac;
+    const wantCtrl = explicitCtrl || (mod && !mac);
     if (event.metaKey !== wantMeta || event.ctrlKey !== wantCtrl) return false;
     if (event.shiftKey !== chord.includes("Shift")) return false;
     if (event.altKey !== chord.includes("Alt")) return false;
-    const key = chord.find((part) => !["Mod", "Shift", "Alt"].includes(part));
+    const key = chord.find(
+      (part) => !["Mod", "Ctrl", "Shift", "Alt"].includes(part),
+    );
     if (!key) return false;
+    if (key === "`" && event.code === "Backquote") return true;
     const pressed = event.key === " " ? "Space" : event.key;
     return pressed.toLowerCase() === (ARIA_NAMES[key] ?? key).toLowerCase();
   });

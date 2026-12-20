@@ -26,6 +26,7 @@ import {
   CircleDashed,
   Link2,
   MoreHorizontal,
+  Pencil,
   Pin,
   RotateCcw,
   Tag,
@@ -130,6 +131,8 @@ import "./documents.css";
  */
 function DocumentSurface({
   capture,
+  compact = false,
+  workspaceRef,
   modalCapture,
   initialFocus,
   open,
@@ -143,6 +146,8 @@ function DocumentSurface({
 }: {
   footer: ReactNode;
   capture: boolean;
+  compact?: boolean | undefined;
+  workspaceRef?: RefObject<HTMLElement | null> | undefined;
   modalCapture: ModalCapture | undefined;
   initialFocus: RefObject<HTMLElement | null> | undefined;
   open: boolean;
@@ -156,7 +161,15 @@ function DocumentSurface({
   children: ReactNode;
 }) {
   if (!capture)
-    return <article className="document-workspace">{children}</article>;
+    return (
+      <article
+        ref={workspaceRef}
+        className="document-workspace"
+        data-compact={compact ? "" : undefined}
+      >
+        {children}
+      </article>
+    );
   return (
     <DialogShell
       open={open}
@@ -356,6 +369,10 @@ type DocumentEditorProps = {
   /** Label of the reader's footer button; the Documents list says where it returns to. */
   backLabel?: string;
   preferReturnCrumb?: boolean;
+  /** Narrow Tabs-panel presentation with a sticky 40px reader bar and no Open ↗ button. */
+  compact?: boolean | undefined;
+  /** Called synchronously on the first user edit so a preview tab can be kept immediately. */
+  onDirtyEdit?: (() => void) | undefined;
   children?: ReactNode | ((state: { trashed: boolean }) => ReactNode);
 };
 
@@ -388,8 +405,11 @@ function RecoveredDocumentEditor({
   closeRequest = 0,
   backLabel = "Back to work",
   preferReturnCrumb = false,
+  compact = false,
+  onDirtyEdit,
   children,
 }: DocumentEditorProps) {
+  const workspaceRef = useRef<HTMLElement>(null);
   const readOnly = useRef(readOnlyReason);
   useLayoutEffect(() => {
     readOnly.current = readOnlyReason;
@@ -1231,6 +1251,8 @@ function RecoveredDocumentEditor({
     );
     setSourceAtEdit(edit ? readSource : "");
     setWriting(edit);
+    // Starting to edit in a Tab keeps it, as typing would: no longer italic.
+    if (edit && compact) onDirtyEdit?.();
   };
   const actionsTrigger = useRef<HTMLButtonElement>(null);
   const copyLink = useCopyDocumentLink();
@@ -1250,6 +1272,9 @@ function RecoveredDocumentEditor({
   const finishEditing = (origin: Element | null) => {
     editExitFocus.current = origin;
     setEditing(false);
+    if (compact && !externalRef.current) {
+      void saveRef.current();
+    }
   };
   useLayoutEffect(() => {
     if (writing || !editExitFocus.current) return;
@@ -1272,6 +1297,12 @@ function RecoveredDocumentEditor({
       if (!button || !active || button.closest("[hidden]")) return;
       const target = event.target;
       if (
+        compact &&
+        (!(target instanceof Node) || !workspaceRef.current?.contains(target))
+      ) {
+        return;
+      }
+      if (
         target instanceof Element &&
         target.closest(
           "input, textarea, select, [contenteditable], [role=dialog], [role=menu], [role=listbox]",
@@ -1283,11 +1314,13 @@ function RecoveredDocumentEditor({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [reader, active]);
+  }, [reader, active, compact]);
   const titleValue = title || (head ? heading : "");
   const changeTitle = (value: string) => {
+    const changed = value !== draft.current.title;
     draft.current = { ...draft.current, title: value };
     setTitle(value);
+    if (changed) onDirtyEdit?.();
   };
   const titleInput = capture ? (
     <Input
@@ -1313,7 +1346,14 @@ function RecoveredDocumentEditor({
         changeTitle(event.target.value.replace(/[\r\n]+/g, " "))
       }
       onKeyDown={(event) => {
-        if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+        if (event.nativeEvent.isComposing) return;
+        if (compact && event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          finishEditing(event.currentTarget);
+          return;
+        }
+        if (event.key !== "Enter") return;
         event.preventDefault();
         refocusEditor();
       }}
@@ -1514,6 +1554,7 @@ function RecoveredDocumentEditor({
         : "Details";
   const changeTag = async (tag: string, present: boolean) => {
     if (!reader || locked) return;
+    onDirtyEdit?.();
     try {
       await documents.setOrdinaryTag(reader.id, tag, present);
     } catch (error) {
@@ -1528,6 +1569,7 @@ function RecoveredDocumentEditor({
     nextTagId: string | null,
   ) => {
     if (!reader || locked) return;
+    onDirtyEdit?.();
     try {
       const tags = await documents.setTagGroupValue(
         reader.id,
@@ -1600,6 +1642,7 @@ function RecoveredDocumentEditor({
               : link;
             draft.current = { ...draft.current, body: next };
             setBody(next);
+            onDirtyEdit?.();
             setLinkError(null);
             setPanel(null);
           }}
@@ -1778,9 +1821,163 @@ function RecoveredDocumentEditor({
   );
   const captureFeedback =
     capture && (saveError || external || discarded) && editorFeedback;
+  const actionsMenu = reader && (
+    <Popover
+      open={panel !== null}
+      onOpenChange={(open) => {
+        if (!open && !creatingTicket.current) setPanel(null);
+      }}
+    >
+      <PopoverAnchor asChild>
+        <span className="document-more">
+          {/* Kept in Trash too, with Restore, so the header never changes shape (DR-10). */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <IconButton
+                ref={actionsTrigger}
+                label="Document actions"
+                size={compact ? "icon-compact" : "icon-sm"}
+                disabled={transitioning || ticketCreationPending}
+              >
+                <MoreHorizontal />
+              </IconButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              sideOffset={4}
+              onCloseAutoFocus={(event) => {
+                // A panel the menu opened keeps focus.
+                if (panel || tagPickerOpen) event.preventDefault();
+              }}
+            >
+              {!locked && role?.kind === "workflow_guide" && workflowGuide && (
+                <>
+                  <DropdownMenuGroup>
+                    {workflowGuide.menuItem}
+                  </DropdownMenuGroup>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              <DropdownMenuItem onSelect={() => setPanel("details")}>
+                <Info aria-hidden="true" />
+                Details
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={locked}
+                onSelect={() => setTagPickerOpen(true)}
+              >
+                <Tag aria-hidden="true" />
+                Add tags…
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={locked}
+                onSelect={() => setPanel("link")}
+              >
+                <Link2 aria-hidden="true" />
+                Link a Document…
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DocumentActionRows
+                actions={{
+                  ...(onOpenGraph && {
+                    onOpenGraph: () => navigate(() => onOpenGraph(reader.id)),
+                  }),
+                  onHistory: () => setHistoryOpen(true),
+                  createTicketDisabled: locked,
+                  onCreateTicket: () => {
+                    // One step creates: the title starts as the Document's heading.
+                    if (!ticketTitle.trim()) setTicketTitle(heading);
+                    setPanel("ticket");
+                  },
+                  onCopyLink: () => copyLink(reader.id, heading),
+                  onExport: () => void markdownExport.run(),
+                  exportBusy: markdownExport.busy,
+                  ...(!instructionLocked && {
+                    trash: { trashed, toggle: toggleTrash },
+                  }),
+                }}
+              />
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </span>
+      </PopoverAnchor>
+      <PopoverContent
+        align="end"
+        variant={
+          panel === "link"
+            ? "list"
+            : panel === "ticket"
+              ? "form-footer"
+              : "form"
+        }
+        aria-label={panelLabel}
+        onEscapeKeyDown={(event) => {
+          if (creatingTicket.current) event.preventDefault();
+        }}
+        onInteractOutside={(event) => {
+          if (creatingTicket.current) event.preventDefault();
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          actionsTrigger.current?.focus();
+        }}
+      >
+        {panelContent}
+      </PopoverContent>
+    </Popover>
+  );
+  const compactStatus = external ? (
+    <span
+      role="status"
+      aria-label="Document save status"
+      className="document-reader-status"
+      data-tone="attention"
+    >
+      Not saved — changed elsewhere
+    </span>
+  ) : failed ? (
+    <span
+      role="status"
+      aria-label="Document save status"
+      className="document-reader-status"
+      data-tone="error"
+    >
+      Not saved{" "}
+      <Button variant="link" size="inline" onClick={retry}>
+        Retry
+      </Button>
+    </span>
+  ) : reviewRequired ? (
+    <span
+      role="status"
+      aria-label="Document save status"
+      className="document-reader-status"
+      data-tone="attention"
+    >
+      Needs review
+    </span>
+  ) : isSaved ? (
+    <span
+      role="status"
+      aria-label="Document save status"
+      className="document-reader-status"
+    >
+      {sync === "synced" ? "Synced to Drive" : "Saved"}
+    </span>
+  ) : (
+    <span
+      role="status"
+      aria-label="Document save status"
+      className="document-reader-status"
+    >
+      {status}
+    </span>
+  );
   return (
     <DocumentSurface
       capture={capture}
+      compact={compact}
+      workspaceRef={workspaceRef}
       modalCapture={modalCapture}
       initialFocus={modalCapture ? initialEditorFocus : undefined}
       open={presence.dialog.open}
@@ -1832,7 +2029,60 @@ function RecoveredDocumentEditor({
         )
       }
     >
-      {reader && (
+      {reader && compact && (
+        <header
+          className="ui-reader-bar document-reader-bar"
+          data-document-reader-bar=""
+        >
+          <span className="document-reader-bar-identity">
+            <FileText size={15} aria-hidden="true" />
+            <span className="ui-reader-bar-title document-reader-bar-title">
+              Document
+            </span>
+          </span>
+          <div className="document-reader-bar-actions">
+            {compactStatus}
+            {actionsMenu}
+            {!instructionLocked &&
+              (writing ? (
+                <Button
+                  type="button"
+                  variant="default"
+                  size="compact"
+                  aria-keyshortcuts="Escape"
+                  disabled={transitioning}
+                  onClick={(event) => {
+                    const { currentTarget, detail } = event;
+                    finishEditing(
+                      detail === 0 &&
+                        currentTarget.ownerDocument.activeElement ===
+                          currentTarget
+                        ? currentTarget
+                        : null,
+                    );
+                  }}
+                >
+                  Done
+                </Button>
+              ) : (
+                <Button
+                  ref={editTrigger}
+                  type="button"
+                  variant="outline"
+                  size="compact"
+                  aria-keyshortcuts="E"
+                  disabled={transitioning || trashed}
+                  onClick={() => setEditing(true)}
+                >
+                  <Pencil size={13} aria-hidden="true" />
+                  Edit
+                </Button>
+              ))}
+          </div>
+          {markdownExport.element}
+        </header>
+      )}
+      {reader && !compact && (
         <header className="document-bar" data-expanded={expanded || undefined}>
           {reading && expanded && (
             <span className="document-show-list">
@@ -1962,111 +2212,7 @@ function RecoveredDocumentEditor({
                 <Pin fill={pinned ? "currentColor" : "none"} />
               </IconButton>
             )}
-            <Popover
-              open={panel !== null}
-              onOpenChange={(open) => {
-                if (!open && !creatingTicket.current) setPanel(null);
-              }}
-            >
-              <PopoverAnchor asChild>
-                <span className="document-more">
-                  {/* Kept in Trash too, with Restore, so the header never changes shape (DR-10). */}
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <IconButton
-                        ref={actionsTrigger}
-                        label="Document actions"
-                        disabled={transitioning || ticketCreationPending}
-                      >
-                        <MoreHorizontal />
-                      </IconButton>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent
-                      align="end"
-                      sideOffset={4}
-                      onCloseAutoFocus={(event) => {
-                        // A panel the menu opened keeps focus.
-                        if (panel || tagPickerOpen) event.preventDefault();
-                      }}
-                    >
-                      {!locked &&
-                        role?.kind === "workflow_guide" &&
-                        workflowGuide && (
-                          <>
-                            <DropdownMenuGroup>
-                              {workflowGuide.menuItem}
-                            </DropdownMenuGroup>
-                            <DropdownMenuSeparator />
-                          </>
-                        )}
-                      <DropdownMenuItem onSelect={() => setPanel("details")}>
-                        <Info aria-hidden="true" />
-                        Details
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        disabled={locked}
-                        onSelect={() => setTagPickerOpen(true)}
-                      >
-                        <Tag aria-hidden="true" />
-                        Add tags…
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        disabled={locked}
-                        onSelect={() => setPanel("link")}
-                      >
-                        <Link2 aria-hidden="true" />
-                        Link a Document…
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DocumentActionRows
-                        actions={{
-                          ...(onOpenGraph && {
-                            onOpenGraph: () =>
-                              navigate(() => onOpenGraph(reader.id)),
-                          }),
-                          onHistory: () => setHistoryOpen(true),
-                          createTicketDisabled: locked,
-                          onCreateTicket: () => {
-                            // One step creates: the title starts as the Document's heading.
-                            if (!ticketTitle.trim()) setTicketTitle(heading);
-                            setPanel("ticket");
-                          },
-                          onCopyLink: () => copyLink(reader.id, heading),
-                          onExport: () => void markdownExport.run(),
-                          exportBusy: markdownExport.busy,
-                          ...(!instructionLocked && {
-                            trash: { trashed, toggle: toggleTrash },
-                          }),
-                        }}
-                      />
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </span>
-              </PopoverAnchor>
-              <PopoverContent
-                align="end"
-                variant={
-                  panel === "link"
-                    ? "list"
-                    : panel === "ticket"
-                      ? "form-footer"
-                      : "form"
-                }
-                aria-label={panelLabel}
-                onEscapeKeyDown={(event) => {
-                  if (creatingTicket.current) event.preventDefault();
-                }}
-                onInteractOutside={(event) => {
-                  if (creatingTicket.current) event.preventDefault();
-                }}
-                onCloseAutoFocus={(event) => {
-                  event.preventDefault();
-                  actionsTrigger.current?.focus();
-                }}
-              >
-                {panelContent}
-              </PopoverContent>
-            </Popover>
+            {actionsMenu}
           </div>
           {markdownExport.element}
         </header>
@@ -2082,6 +2228,7 @@ function RecoveredDocumentEditor({
       )}
       {/* The ticks come before the text in the tab order (right after the bar); they are positioned, so they stay where they are drawn. */}
       {reader &&
+        !compact &&
         !writing &&
         scroller &&
         !railShown &&
@@ -2105,10 +2252,10 @@ function RecoveredDocumentEditor({
       <div
         className="document-main"
         ref={setScroller}
-        data-rail={(railRoom && scroller) || undefined}
+        data-rail={(!compact && railRoom && scroller) || undefined}
         data-writing={writing || undefined}
       >
-        {railShown && scroller && (
+        {!compact && railShown && scroller && (
           <DocumentRail
             headings={outline}
             current={currentAnchor}
@@ -2173,6 +2320,16 @@ function RecoveredDocumentEditor({
             </Alert>
           </div>
         )}
+        {reader && compact && writing && (
+          <div
+            role="group"
+            aria-label="Edit controls"
+            className="document-compact-toolbar"
+            data-density="tools"
+          >
+            <span ref={setSessionHost} className="floating-edit-tools" />
+          </div>
+        )}
         {reader &&
           (writing ? (
             // The title edits in place at the heading's size, without a box.
@@ -2184,45 +2341,49 @@ function RecoveredDocumentEditor({
           ))}
         {reader && (
           // Reading metadata stays in place; editing tools float outside the body.
+          // A Document in a Tab starts at its text, as Design v4 draws it: the
+          // line shows only when there is something to read or change on it.
           <>
-            <DocumentMeta
-              row={row}
-              role={roleMetadata}
-              updatedAt={updatedAt}
-              minutes={minutes}
-              storage={(isSaved || reviewRequired) && statusLine}
-              tags={tagDisplay.tagsFor(row?.tags ?? [])}
-              tagsLocked={locked}
-              onRemoveTag={(tag) => void removeTag(tag)}
-              tagEditor={
-                !instructionLocked && (
-                  <SavedItemTagPicker
-                    collection="documents"
-                    names={row?.tags ?? []}
-                    open={tagPickerOpen && !locked}
-                    onOpenChange={setTagPickerOpen}
-                    onToggle={changeTag}
-                    onGroupChange={changeTagGroup}
-                  >
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="compact-caption"
-                      className="h-6"
-                      disabled={locked}
+            {(!compact || roleMetadata || (row?.tags?.length ?? 0) > 0) && (
+              <DocumentMeta
+                row={row}
+                role={roleMetadata}
+                updatedAt={updatedAt}
+                minutes={minutes}
+                storage={!compact && (isSaved || reviewRequired) && statusLine}
+                tags={tagDisplay.tagsFor(row?.tags ?? [])}
+                tagsLocked={locked}
+                onRemoveTag={(tag) => void removeTag(tag)}
+                tagEditor={
+                  !instructionLocked && (
+                    <SavedItemTagPicker
+                      collection="documents"
+                      names={row?.tags ?? []}
+                      open={tagPickerOpen && !locked}
+                      onOpenChange={setTagPickerOpen}
+                      onToggle={changeTag}
+                      onGroupChange={changeTagGroup}
                     >
-                      <Tag aria-hidden="true" data-icon="inline-start" />
-                      {row?.tags?.length ? "Edit tags" : "Add tags"}
-                    </Button>
-                  </SavedItemTagPicker>
-                )
-              }
-              onOpenPlan={(id) => navigate(() => onOpenPlan?.(id))}
-              onOpenTicket={(reference) =>
-                navigate(() => onOpenTicket?.(reference))
-              }
-            />
-            {writing ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="compact-caption"
+                        className="h-6"
+                        disabled={locked}
+                      >
+                        <Tag aria-hidden="true" data-icon="inline-start" />
+                        {row?.tags?.length ? "Edit tags" : "Add tags"}
+                      </Button>
+                    </SavedItemTagPicker>
+                  )
+                }
+                onOpenPlan={(id) => navigate(() => onOpenPlan?.(id))}
+                onOpenTicket={(reference) =>
+                  navigate(() => onOpenTicket?.(reference))
+                }
+              />
+            )}
+            {writing && !(compact && !summary) ? (
               // The author's one-line summary edits in the place it is read.
               // `data-value` mirrors the text so the field is as tall as the whole summary.
               <div className="document-summary" data-value={summary}>
@@ -2235,13 +2396,21 @@ function RecoveredDocumentEditor({
                   onChange={(event) => {
                     // One line of text: a pasted line break becomes a space.
                     const value = event.target.value.replace(/[\r\n]+/g, " ");
+                    const changed = value !== draft.current.summary;
                     draft.current = { ...draft.current, summary: value };
                     setSummary(value);
+                    if (changed) onDirtyEdit?.();
                   }}
                   onKeyDown={(event) => {
-                    // Enter leaves the field for the text, as it would end a line.
-                    if (event.key !== "Enter" || event.nativeEvent.isComposing)
+                    if (event.nativeEvent.isComposing) return;
+                    if (compact && event.key === "Escape") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      finishEditing(event.currentTarget);
                       return;
+                    }
+                    // Enter leaves the field for the text, as it would end a line.
+                    if (event.key !== "Enter") return;
                     event.preventDefault();
                     refocusEditor();
                   }}
@@ -2263,46 +2432,52 @@ function RecoveredDocumentEditor({
             )}
           </>
         )}
-        {reader && (writing || saveError || external || discarded) && (
-          <FloatingEditBar
-            feedback={
-              saveError || external || discarded ? editorFeedback : null
-            }
-            status={
-              failed && !external ? (
-                <span role="status" aria-label="Document save status">
-                  Not saved{" "}
-                  <Button variant="link" size="inline" onClick={retry}>
-                    Retry
-                  </Button>
-                </span>
-              ) : isSaved ? (
-                fadedStatus === status ? null : (
+        {reader && compact && (saveError || external || discarded) && (
+          <div className="document-compact-feedback">{editorFeedback}</div>
+        )}
+        {reader &&
+          !compact &&
+          (writing || saveError || external || discarded) && (
+            <FloatingEditBar
+              feedback={
+                saveError || external || discarded ? editorFeedback : null
+              }
+              status={
+                failed && !external ? (
                   <span role="status" aria-label="Document save status">
-                    <Check className="size-3" aria-hidden="true" />
-                    Saved
+                    Not saved{" "}
+                    <Button variant="link" size="inline" onClick={retry}>
+                      Retry
+                    </Button>
+                  </span>
+                ) : isSaved ? (
+                  fadedStatus === status ? null : (
+                    <span role="status" aria-label="Document save status">
+                      <Check className="size-3" aria-hidden="true" />
+                      Saved
+                    </span>
+                  )
+                ) : (
+                  <span role="status" aria-label="Document save status">
+                    {status}
                   </span>
                 )
-              ) : (
-                <span role="status" aria-label="Document save status">
-                  {status}
-                </span>
-              )
-            }
-            controlsRef={setSessionHost}
-            {...(writing && {
-              onDone: (event) => {
-                const { currentTarget, detail } = event;
-                finishEditing(
-                  detail === 0 &&
-                    currentTarget.ownerDocument.activeElement === currentTarget
-                    ? currentTarget
-                    : null,
-                );
-              },
-            })}
-          />
-        )}
+              }
+              controlsRef={setSessionHost}
+              {...(writing && {
+                onDone: (event) => {
+                  const { currentTarget, detail } = event;
+                  finishEditing(
+                    detail === 0 &&
+                      currentTarget.ownerDocument.activeElement ===
+                        currentTarget
+                      ? currentTarget
+                      : null,
+                  );
+                },
+              })}
+            />
+          )}
         {!capture && suggestion && (
           <p>
             Connected to {suggestion}{" "}
@@ -2356,11 +2531,14 @@ function RecoveredDocumentEditor({
               value={head ? body.slice(head.length) : body}
               onChange={(value) => {
                 const next = head + value;
+                const changed = next !== draft.current.body;
                 draft.current = { ...draft.current, body: next };
                 setBody(next);
+                if (changed) onDirtyEdit?.();
               }}
               onPendingChange={(pending) => {
                 editorPending.current = pending;
+                if (pending) onDirtyEdit?.();
               }}
               label={capture ? "Your thought" : "Document"}
               placeholder={
@@ -2369,14 +2547,22 @@ function RecoveredDocumentEditor({
                   : "Write — type / for blocks"
               }
               readOnly={locked || restoringCapture}
-              autoFocus={modalCapture ? focusBodyOnLoad : capture}
+              autoFocus={
+                compact
+                  ? writing && active
+                  : modalCapture
+                    ? focusBodyOnLoad
+                    : capture
+              }
               chrome={capture ? "compact" : "floating"}
               chromeHost={sessionHost}
+              tabTools={compact}
               showAttachmentButton={!modalCapture}
               {...(!capture && {
                 onEscape: () =>
                   finishEditing(
-                    editTrigger.current?.ownerDocument.activeElement ?? null,
+                    (editTrigger.current ?? workspaceRef.current)?.ownerDocument
+                      .activeElement ?? null,
                   ),
               })}
               focusRequest={focusRequest}
@@ -2403,8 +2589,10 @@ function RecoveredDocumentEditor({
                           const next =
                             body.slice(0, body.length - readSource.length) +
                             value;
+                          const changed = next !== draft.current.body;
                           draft.current = { ...draft.current, body: next };
                           setBody(next);
+                          if (changed) onDirtyEdit?.();
                         }
                   }
                   source={readSource}

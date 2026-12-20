@@ -19,6 +19,7 @@ import {
   MoreHorizontal,
   X,
 } from "lucide-react";
+import { MainObjectHeaderControls } from "@/features/tabs/MainObjectWorkspace";
 import { StatusIcon } from "./StatusIcon";
 import { IconButton } from "@/components/ui/icon-button";
 import {
@@ -105,6 +106,9 @@ export function TicketHeader({
   narrow = false,
   compact = narrow,
   headingId = "detail-heading",
+  tabsOpen = false,
+  tabsRunningTerminal = false,
+  onToggleTabs,
 }: {
   /** DOM ID for this detail pane's heading so Open beside has its own aria-labelledby target. */
   headingId?: string;
@@ -140,6 +144,10 @@ export function TicketHeader({
   onClose: () => void;
   /** Opens the ticket's graph; without it the menu leaves the entry out. */
   onOpenGraph?: () => void;
+  /** A ticket that is the main object has a Tabs panel; its toggle ends the header. */
+  tabsOpen?: boolean | undefined;
+  tabsRunningTerminal?: boolean | undefined;
+  onToggleTabs?: (() => void) | undefined;
 }) {
   const now = useNow();
   const chatAbout = useChatAboutTicket(
@@ -604,6 +612,7 @@ export function TicketHeader({
                           void trash.setTrashed(
                             ticket.reference,
                             !ticket.trashed,
+                            { title: ticket.title },
                           )
                         }
                       />
@@ -638,6 +647,13 @@ export function TicketHeader({
                   >
                     <X />
                   </IconButton>
+                )}
+                {onToggleTabs && (
+                  <MainObjectHeaderControls
+                    tabsOpen={tabsOpen}
+                    tabsRunningTerminal={tabsRunningTerminal}
+                    onToggleTabs={onToggleTabs}
+                  />
                 )}
               </div>
             )}

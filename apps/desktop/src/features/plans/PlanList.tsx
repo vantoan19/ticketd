@@ -14,6 +14,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { ManagementPage, PageHeader } from "@/components/ui/page-header";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useStatusLine } from "@/components/ui/use-status-line";
+import { useOwnerEndingGuard } from "@/features/tabs/owner-ending";
 import { WaitingGate } from "@/components/ui/waiting";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { plansClient, type Plan } from "@/lib/api/plans";
@@ -56,6 +57,7 @@ export function PlanList({
   const [creating, setCreating] = useState(false);
   const [pending, setPending] = useState("");
   const statusLine = useStatusLine();
+  const ownerEnding = useOwnerEndingGuard();
   const shown = useMemo(
     () => plans.filter((item) => item.archived === archived),
     [plans, archived],
@@ -94,8 +96,17 @@ export function PlanList({
       statusLine.show({
         message: `Reactivated ${item.name}`,
         undo: async () => {
-          await plansClient.change(item.id, null, true);
-          await refresh();
+          await ownerEnding.guard(
+            {
+              owner: { kind: "plan", id: item.id },
+              name: item.name,
+              action: "archive",
+            },
+            async () => {
+              await plansClient.change(item.id, null, true);
+              await refresh();
+            },
+          );
         },
       });
     } catch (reason) {
@@ -185,6 +196,7 @@ export function PlanList({
         refresh={refresh}
         onCreated={onOpen}
       />
+      {ownerEnding.dialog}
     </ManagementPage>
   );
 }

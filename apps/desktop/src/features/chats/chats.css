@@ -301,9 +301,9 @@
   > span {
   display: none;
 }
-/* The mark and the title are 10px apart (the title group's 6px gap and 4px). */
+/* The mark and the title are 10px apart (the title group's 4px gap and 6px). */
 .chat-head-mark + .chat-head-title {
-  margin-left: 4px;
+  margin-left: 6px;
 }
 /* A pane under 640px takes the column's 16px gutter, and so does the header's
    first item: the mark's edge, or a leading control's glyph inside its 28px
@@ -1702,6 +1702,49 @@ button.web-source-pill {
   width: 12px;
   height: 12px;
 }
+/* T-UB837 (variant B): what still runs floats just above the composer as
+   one pill per kind. It is out of flow, so the composer never moves when a
+   pill arrives or leaves; each pill opens its own list with Stop on rows. */
+.chat-tray-whisper.chat-running {
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc(100% + 8px);
+  flex-wrap: nowrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.chat-running > * {
+  pointer-events: auto;
+}
+.chat-tray-whisper.chat-running .chat-plan-pill {
+  flex: none;
+  max-width: 100%;
+  height: 28px;
+  margin: 0;
+  padding: 0 10px;
+  gap: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+.chat-tray-whisper.chat-running .chat-plan-pill:hover,
+.chat-tray-whisper.chat-running .chat-plan-pill[aria-expanded="true"] {
+  background: var(--hover);
+}
+/* The Plan pill reads "Plan 3 of 5 done"; its current step is in the list. */
+.chat-running
+  .chat-plan-pill:not(.chat-subagent-pill)
+  :is(.chat-plan-pill-separator, .chat-plan-pill-now) {
+  display: none;
+}
+@media (pointer: coarse) {
+  .chat-tray-whisper.chat-running .chat-plan-pill {
+    min-height: 44px;
+  }
+}
 /* Every section above the message box ends in a hairline. */
 .harness-cmd-box {
   display: flex;
@@ -3004,6 +3047,63 @@ button.web-source-pill {
   min-height: 0;
 }
 
+[data-chat-sidebar="rail"][data-mode="details"] {
+  border-left: 1px solid var(--border);
+}
+
+.chat-details-popover {
+  position: absolute;
+  top: 52px;
+  right: 44px;
+  width: 320px;
+  max-width: calc(100% - 24px);
+  max-height: calc(100% - 66px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  border: 0;
+  border-radius: var(--radius-panel);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-menu);
+  overflow: hidden;
+}
+
+:root[data-theme="dark"] .chat-details-popover,
+[data-theme-preview="dark"] .chat-details-popover {
+  /* Design v4 --menu-edge: the dark edge is inside the box, so nothing shifts. */
+  box-shadow:
+    var(--shadow-menu),
+    inset 0 0 0 1px var(--border);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chat-details-popover {
+    animation: chat-details-popover-in var(--dur-lift) var(--ease-out);
+  }
+}
+
+@keyframes chat-details-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.chat-details-popover .rail-details-view {
+  min-height: 0;
+}
+
+.rail-row[aria-current="true"] {
+  background: var(--accent);
+  color: var(--foreground);
+  font-weight: 400;
+}
+
 [data-chat-sidebar="rail"][data-mode="inspector"] {
   flex: 0 0 440px;
 }
@@ -3251,12 +3351,15 @@ button.web-source-pill {
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  padding-bottom: 12px;
+  /* Design v4 .rail: padding-bottom 8px (shell metrics: tabs/main-object-details.css). */
+  padding: 0 0 8px;
 }
 
 .rail-section[data-chat-rail],
 [data-chat-rail] .rail-section {
   padding: 12px 0 8px;
+  /* The label row and the rows touch (the ticket rail's .rail-section gaps 4px). */
+  gap: 0;
 }
 
 [data-chat-rail] .rail-section + .rail-section {
@@ -3275,8 +3378,8 @@ button.web-source-pill {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 24px;
-  margin-bottom: 4px;
+  /* Design v4 .rsh: a 24px label row, rows follow directly. */
+  height: 24px;
   padding-inline: 16px;
 }
 
@@ -3288,9 +3391,44 @@ button.web-source-pill {
   padding: 0;
 }
 
+[data-chat-rail] .rail-section > .rail-section-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  /* Design v4 .rsh: a 24px label row with a 16px inset. */
+  height: 24px;
+  min-width: 0;
+  margin: 0;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius);
+  text-align: start;
+  user-select: none;
+}
+
+[data-chat-rail] .rail-section-chevron {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--muted-foreground);
+  transition: transform var(--dur-lift) var(--ease-out);
+}
+
+[data-chat-rail]
+  .rail-section-toggle[aria-expanded="false"]
+  .rail-section-chevron {
+  transform: rotate(-90deg);
+}
+
 [data-chat-rail] .rail-section-meta {
   flex: none;
   white-space: nowrap;
+}
+
+[data-chat-rail] .rail-section-toggle > .rail-section-meta {
+  margin-left: auto;
+  font-weight: 400;
 }
 
 [data-chat-rail] .rail-tabs-quiet {
@@ -3312,15 +3450,6 @@ button.web-source-pill {
   list-style: none;
 }
 
-[data-chat-rail] .rail-sublist:not([data-flat]) {
-  margin-inline-start: 24px;
-  padding-inline-start: 12px;
-}
-
-[data-chat-rail] :is(.rail-list, .rail-sublist) > li + li {
-  margin-block-start: 1px;
-}
-
 [data-chat-rail] .rail-row {
   display: flex;
   align-items: center;
@@ -3334,10 +3463,20 @@ button.web-source-pill {
   text-align: start;
 }
 
+/* The default view needs no mark: Design v4 draws Main Chat as an ordinary row. */
+[data-chat-rail] .rail-row[data-chat-tree-select="main"][aria-current] {
+  background: transparent;
+}
+
+[data-chat-rail] .rail-row[data-chat-tree-select="main"][aria-current]:hover {
+  background: var(--well);
+}
+
+/* Design v4 .rr.sub: what Main Chat started (its tasks, its sub-agents and
+   theirs) is the same row, padded to 32px. */
+[data-chat-rail] .rail-list[data-live] .rail-row,
 [data-chat-rail] .rail-sublist .rail-row {
-  width: calc(100% - 8px);
-  margin-inline: 0 8px;
-  padding-inline: 3px 8px;
+  padding-inline-start: 32px;
 }
 
 [data-chat-rail] .rail-row-icon {
@@ -3376,11 +3515,18 @@ button.web-source-pill {
 [data-chat-rail] .rail-plan-bar {
   width: calc(100% - 32px);
   height: 4px;
-  margin: 0 16px;
+  /* Design v4 .rail .rs .pbar: no gaps between segments, a pill track. */
+  margin: 6px 16px 10px;
+  gap: 0;
+  border-radius: var(--radius-pill);
 }
 
-[data-chat-rail] .rail-plan-steps {
-  padding: 4px 16px 0;
+[data-chat-rail] .rail-plan-bar [data-segment="done"] {
+  background: var(--foreground);
+}
+
+[data-chat-rail] .rail-plan-bar [data-segment="progress"] {
+  background: var(--faint);
 }
 
 [data-chat-rail] .rail-row-more {
@@ -3705,11 +3851,6 @@ button.web-source-pill {
 [data-details-toggle] {
   position: relative;
 }
-[data-details-toggle][data-size="icon-sm"] > [data-slot="status-dot"] {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-}
 /* A slow Chat history save, beside the title. */
 .chat-save-status {
   display: inline-flex;
@@ -3717,6 +3858,24 @@ button.web-source-pill {
   gap: 6px;
   margin-left: 8px;
   white-space: nowrap;
+}
+
+.chat-head-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 10px;
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  color: var(--foreground);
+  white-space: nowrap;
+  flex: none;
+}
+
+.chat-head-status > svg {
+  width: 12px;
+  height: 12px;
+  color: var(--muted-foreground);
 }
 
 @media (max-width: 360px) {

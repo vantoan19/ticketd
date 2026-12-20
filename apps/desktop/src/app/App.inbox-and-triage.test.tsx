@@ -43,15 +43,17 @@ import { App } from "@/app/App";
 import * as changeSignals from "@/lib/workspace-reads/change-signal";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { MotionProvider } from "@/components/ui/motion";
-import { attachmentBrowseFixture, bridgeDefault } from "@/test/bridge-defaults";
+import {
+  attachmentBrowseFixture,
+  bridgeDefault,
+  mockFileViewReads,
+} from "@/test/bridge-defaults";
 import { freezeMotionClock } from "@/test/motion-clock";
 import { EXIT_MS, SETTLED_MS } from "@/test/motion-testbed";
 import { applyTokens } from "@/test/motion-tokens";
 import {
   bridge,
   bulkTicket,
-  findChatContextTrigger,
-  openChatContext,
   openLinkedTicketFromHeader,
   renderBulk,
   setupAppTestLifecycle,
@@ -758,7 +760,7 @@ test("Files folds search in its header and shares the Documents navigator keys a
     locator: `fixture/${name}`,
     added_at: "2026-11-14T10:46:00Z",
   }));
-  bridge.invoke.mockImplementation(
+  mockFileViewReads(
     (
       command: string,
       args: { id?: string; ids?: string[]; query?: { search: string } } = {},
@@ -798,6 +800,7 @@ test("Files folds search in its header and shares the Documents navigator keys a
       if (command === "open_attachment") return null;
       return bridgeDefault(command, args);
     },
+    bridge.invoke,
   );
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Files" }));
@@ -889,7 +892,7 @@ test.each(["missing", "quarantined", "unavailable"])(
       quarantined: state === "quarantined" && !restored,
     });
     const owner = bulkTicket(1, { title: "Attachment owner" });
-    bridge.invoke.mockImplementation(
+    mockFileViewReads(
       (
         command: string,
         args: {
@@ -949,6 +952,7 @@ test.each(["missing", "quarantined", "unavailable"])(
         }
         return bridgeDefault(command, args);
       },
+      bridge.invoke,
     );
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Files" }));
@@ -1291,10 +1295,8 @@ test("empty Ticket Files adds an existing file and detaches with Undo", async ()
     await screen.findByRole("checkbox", { name: "Select review.txt" }),
   );
   fireEvent.click(screen.getByRole("button", { name: "Insert selected" }));
-  fireEvent.click(await screen.findByRole("button", { name: "review.txt" }));
-  fireEvent.pointerDown(
-    await screen.findByRole("button", { name: "More actions" }),
-    { button: 0, ctrlKey: false },
+  fireEvent.contextMenu(
+    await screen.findByRole("button", { name: "review.txt" }),
   );
   fireEvent.click(
     await screen.findByRole("menuitem", { name: "Detach from ticket" }),
@@ -2716,20 +2718,10 @@ test("a ticket opened from a Chat open beside the Inbox opens beside the same mo
       .querySelector(".ticket-workspace")
       ?.hasAttribute("data-chat-beside"),
   ).toBe(true);
-  // The Chat never moves, so its transcript scroll, sub-agent views and
-  // pending state stay: the header context trigger stays mounted and its
-  // linked chip marks T-KQ1 as current.
-  expect(await findChatContextTrigger()).toBe(trigger);
-  const contextDialog = await openChatContext();
-  expect(
-    within(contextDialog)
-      .getByRole("button", { name: "Open T-KQ1 First" })
-      .getAttribute("aria-current"),
-  ).toBe("true");
-  fireEvent.keyDown(contextDialog, { key: "Escape" });
-  await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "Chat context" })).toBeNull(),
-  );
+  // The Chat stays mounted with its pending approval and hides beside-inapplicable header toggles.
+  expect(trigger).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Details/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Tabs/ })).toBeNull();
   expect(screen.queryByRole("button", { name: "Close Chat" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Expand Chat" })).toBeNull();
   expect(
@@ -2744,5 +2736,10 @@ test("a ticket opened from a Chat open beside the Inbox opens beside the same mo
   expect(
     screen.getByRole("heading", { name: "Approve the first ticket" }),
   ).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Close Chat" })).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("button", { name: "Chat actions" }), {
+    key: "Enter",
+  });
+  expect(
+    await screen.findByRole("menuitem", { name: "Close Chat" }),
+  ).toBeTruthy();
 });

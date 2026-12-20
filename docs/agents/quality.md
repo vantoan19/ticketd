@@ -11,7 +11,7 @@ High-signal rules that linters and compilers cannot check on their own. Formatti
 
 ## Rust
 
-- Keep `unsafe` forbidden across workspace crates; the sole exception is `ticketd-macos-notifications` for Apple's notification callback pointer. Scope any narrow lint exception and explain why.
+- Keep `unsafe` forbidden across workspace crates; the exceptions are `ticketd-macos-notifications` for Apple's notification callback pointer and `ticketd-webview-snapshot` for the Browser's engine snapshots (Objective-C and COM calls). Scope any narrow lint exception and explain why.
 - Return `Result` for expected failures (`unwrap`, `expect`, and explicit panics are allowed in tests for setup/assertions only).
 - Use exhaustive `match` on domain enums so new variants require explicit handling. Prefer owned values and simple borrowing over shared mutable state.
 - Keep SQL and Tauri out of domain calculations. Use parameterized SQL and short transactions (never hold a SQLite transaction across network or subprocess I/O); test persistence through the core interface.

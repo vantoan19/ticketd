@@ -1,3 +1,4 @@
+import { isWindowsPlatform } from "@/lib/platform";
 import { SCOPE_CAPTIONS } from "@/lib/shortcuts";
 import { BUY_ME_A_COFFEE_URL } from "@/lib/support-links";
 import {
@@ -68,6 +69,27 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
       "Approvals, questions, failures and finished turns. Mute one Chat from its menu.",
     keywords: "chat notification notifications alert sound badge dock mute",
     section: "attention",
+  },
+  {
+    title: "Default terminal folder",
+    description: "Changes apply to new terminals.",
+    keywords:
+      "terminal shell home folder default directory working directory path start",
+    section: "terminal",
+  },
+  {
+    title: "Open links",
+    description: `Links in Chats, tickets and Documents. ${isWindowsPlatform() ? "Ctrl-click" : "⌘-click"} always opens your browser.`,
+    keywords:
+      "browser web link links ask each time in ticketd default browser external",
+    section: "browser",
+  },
+  {
+    title: "Clear browsing data",
+    description: "Signs you out of every site and clears cookies and cache.",
+    keywords:
+      "browser sign in sign out cookies cache session website storage clear",
+    section: "browser",
   },
   {
     title: "Show icon in menu bar",

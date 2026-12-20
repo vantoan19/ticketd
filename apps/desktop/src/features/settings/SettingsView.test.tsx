@@ -612,6 +612,7 @@ test("Storage clears ignored-file approval when removal needs a fresh review", a
     id,
     review: "review-2",
     acknowledgeIgnored: true,
+    closeRunningTerminals: false,
   });
   expect(
     screen.queryByRole("button", { name: "Actions for cleanup" }),
@@ -714,6 +715,7 @@ test("Storage explains active use and retries a Git refusal after a fresh review
     id,
     review: "preview-2",
     acknowledgeIgnored: false,
+    closeRunningTerminals: false,
   });
   const empty = screen.getByText("No worktrees yet.");
   await waitFor(() =>
@@ -788,4 +790,317 @@ test("Storage checks a partially removed checkout after its remaining files are 
       .mocked(invoke)
       .mock.calls.filter(([command]) => command === "worktree_storage_remove"),
   ).toHaveLength(1);
+});
+
+test("Storage warns about running terminals across owners, preserves on Cancel, and closes on Confirm", async () => {
+  const id = "3c6d4234-9c44-4a56-8b5a-3dc06b3f0e41";
+  const path = "/workspace/ticketd-wt/cache-fix";
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "worktree_storage_list":
+        return [
+          {
+            id,
+            path,
+            branch: "fix/cache-sign-in",
+            availability: "available",
+            project_name: "ticketd",
+            project_archived: false,
+            in_use: true,
+          },
+        ];
+      case "worktree_storage_measure":
+        return [];
+      case "worktree_storage_preview_removal":
+        return {
+          path,
+          branch: "fix/cache-sign-in",
+          commit: "a1b2c3d",
+          size_bytes: 412 * 1024 * 1024,
+          clean: true,
+          ignored_paths: [],
+          related_chats: ["Fix the cache after sign-in"],
+          blocker: null,
+          review: "review-terminals-1",
+          running_terminals: [
+            {
+              id: "term-1",
+              title: "npm run dev",
+              shell_name: "zsh",
+              owner: { kind: "chat", id: "chat-1" },
+            },
+            {
+              id: "term-2",
+              title: "zsh",
+              shell_name: "zsh",
+              owner: { kind: "ticket", id: "T-UB412" },
+            },
+          ],
+        };
+      case "worktree_storage_remove":
+        return { kind: "removed", branch: "fix/cache-sign-in" };
+      case "attachment_upload_destination":
+        return { kind: "local" };
+      default:
+        return undefined;
+    }
+  });
+
+  render(<SettingsView selected="files" onRestore={async () => {}} />);
+  await screen.findByText("ticketd · In use");
+  const trigger = screen.getByRole("button", {
+    name: "Actions for fix/cache-sign-in",
+  });
+  async function openReview() {
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Review removal…" }),
+    );
+    return screen.findByRole("dialog");
+  }
+
+  let dialog = await openReview();
+  await within(dialog).findByText("2 terminals are running in this folder");
+  expect(
+    within(dialog).getByText(
+      "Removing the worktree closes npm run dev and zsh.",
+    ),
+  ).toBeTruthy();
+
+  // Cancel preserves the worktree and never invokes removal.
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "worktree_storage_remove"),
+  ).toHaveLength(0);
+  expect(
+    screen.getByRole("button", { name: "Actions for fix/cache-sign-in" }),
+  ).toBeTruthy();
+
+  // Confirm passes closeRunningTerminals: true and removes the worktree.
+  dialog = await openReview();
+  await within(dialog).findByText("2 terminals are running in this folder");
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Remove worktree" }),
+  );
+  await screen.findByText("Removed fix/cache-sign-in. Branch kept.");
+  expect(invoke).toHaveBeenLastCalledWith("worktree_storage_remove", {
+    id,
+    review: "review-terminals-1",
+    acknowledgeIgnored: false,
+    closeRunningTerminals: true,
+  });
+});
+
+test("Storage keeps active_use blocking when an unrelated claim is active alongside running terminals", async () => {
+  const id = "9a01b70d-13f1-4628-a06c-c3b7a00b319c";
+  let unrelatedActive = true;
+  let count = 1;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "worktree_storage_list":
+        return [
+          {
+            id,
+            path: "/workspace/wt/busy",
+            branch: "feat/busy",
+            availability: "available",
+            project_name: "ticketd",
+            project_archived: false,
+            in_use: true,
+          },
+        ];
+      case "worktree_storage_measure":
+        return [];
+      case "worktree_storage_preview_removal":
+        return {
+          path: "/workspace/wt/busy",
+          branch: "feat/busy",
+          commit: "deadbee",
+          size_bytes: 1024,
+          clean: true,
+          ignored_paths: [],
+          related_chats: [],
+          blocker: unrelatedActive ? "active_use" : null,
+          review: unrelatedActive ? null : `review-${count}`,
+          running_terminals:
+            count === 1
+              ? [
+                  {
+                    id: "term-1",
+                    title: "zsh",
+                    shell_name: "zsh",
+                    owner: { kind: "chat", id: "chat-1" },
+                  },
+                ]
+              : [
+                  {
+                    id: "term-1",
+                    title: "npm run dev",
+                    shell_name: "zsh",
+                    owner: { kind: "chat", id: "chat-1" },
+                  },
+                  {
+                    id: "term-2",
+                    title: "vitest",
+                    shell_name: "zsh",
+                    owner: { kind: "ticket", id: "T-1" },
+                  },
+                  {
+                    id: "term-3",
+                    title: "cargo watch",
+                    shell_name: "zsh",
+                    owner: { kind: "plan", id: "P-1" },
+                  },
+                  {
+                    id: "term-4",
+                    title: "zsh",
+                    shell_name: "zsh",
+                    owner: { kind: "ticket", id: "T-2" },
+                  },
+                ],
+        };
+      case "attachment_upload_destination":
+        return { kind: "local" };
+      default:
+        return undefined;
+    }
+  });
+
+  render(<SettingsView selected="files" onRestore={async () => {}} />);
+  const trigger = await screen.findByRole("button", {
+    name: "Actions for feat/busy",
+  });
+  async function openReview() {
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Review removal…" }),
+    );
+    return screen.findByRole("dialog");
+  }
+
+  let dialog = await openReview();
+  await within(dialog).findByText(
+    /A Chat or Automation is using this worktree/,
+  );
+  expect(within(dialog).queryByText(/Removing the worktree closes/)).toBeNull();
+  expect(
+    within(dialog).queryByRole("button", { name: "Remove worktree" }),
+  ).toBeNull();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  // Single terminal copy when unblocked.
+  unrelatedActive = false;
+  dialog = await openReview();
+  await within(dialog).findByText("1 terminal is running in this folder");
+  expect(
+    within(dialog).getByText("Removing the worktree closes zsh."),
+  ).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  // 4+ terminals summarize the first three and count the rest.
+  count = 4;
+  dialog = await openReview();
+  await within(dialog).findByText("4 terminals are running in this folder");
+  expect(
+    within(dialog).getByText(
+      "Removing the worktree closes npm run dev, vitest, cargo watch, and 1 other.",
+    ),
+  ).toBeTruthy();
+});
+
+test("Storage refreshes running terminals after review_again when a shell starts mid-review", async () => {
+  const id = "51b1a0c7-98b3-4027-ab89-37b944524a12";
+  let previews = 0;
+  let attempts = 0;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "worktree_storage_list":
+        return [
+          {
+            id,
+            path: "/workspace/wt/race",
+            branch: "feat/race",
+            availability: "available",
+            project_name: "ticketd",
+            project_archived: false,
+            in_use: false,
+          },
+        ];
+      case "worktree_storage_measure":
+        return [];
+      case "worktree_storage_preview_removal":
+        previews += 1;
+        return {
+          path: "/workspace/wt/race",
+          branch: "feat/race",
+          commit: "1234567",
+          size_bytes: 512,
+          clean: true,
+          ignored_paths: [],
+          related_chats: [],
+          blocker: null,
+          review: `review-${previews}`,
+          running_terminals:
+            previews === 1
+              ? []
+              : [
+                  {
+                    id: "term-late",
+                    title: "vitest",
+                    shell_name: "zsh",
+                    owner: { kind: "ticket", id: "T-UB777" },
+                  },
+                ],
+        };
+      case "worktree_storage_remove":
+        attempts += 1;
+        return attempts === 1
+          ? { kind: "review_again" }
+          : { kind: "removed", branch: "feat/race" };
+      case "attachment_upload_destination":
+        return { kind: "local" };
+      default:
+        return undefined;
+    }
+  });
+
+  render(<SettingsView selected="files" onRestore={async () => {}} />);
+  fireEvent.keyDown(
+    await screen.findByRole("button", { name: "Actions for feat/race" }),
+    { key: "Enter" },
+  );
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Review removal…" }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(
+    await within(dialog).findByRole("button", { name: "Remove worktree" }),
+  );
+  expect(invoke).toHaveBeenLastCalledWith("worktree_storage_remove", {
+    id,
+    review: "review-1",
+    acknowledgeIgnored: false,
+    closeRunningTerminals: false,
+  });
+  await within(dialog).findByText(/The checkout changed/);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Review again" }));
+  await within(dialog).findByText("1 terminal is running in this folder");
+  expect(
+    within(dialog).getByText("Removing the worktree closes vitest."),
+  ).toBeTruthy();
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Remove worktree" }),
+  );
+  await screen.findByText("Removed feat/race. Branch kept.");
+  expect(invoke).toHaveBeenLastCalledWith("worktree_storage_remove", {
+    id,
+    review: "review-2",
+    acknowledgeIgnored: false,
+    closeRunningTerminals: true,
+  });
 });

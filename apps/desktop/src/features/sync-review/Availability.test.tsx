@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { renderWithReads as render } from "@/test/render-with-reads";
-import { attachmentBrowseFixture } from "@/test/bridge-defaults";
+import {
+  attachmentBrowseFixture,
+  mockFileViewReads,
+} from "@/test/bridge-defaults";
 import { useState } from "react";
 import { revealFailureDetails } from "@/test/failure-details";
 
@@ -70,7 +73,7 @@ beforeEach(() => {
       item.id === id ? { ...item, state: "downloading", progress: 0 } : item,
     );
   });
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
+  mockFileViewReads(async (command, args) => {
     if (command === "inspect_attachment")
       return files.find((file) => file.id === (args as { id: string }).id);
     if (command === "browse_attachments")
@@ -601,7 +604,7 @@ test("Files wait for a successful storage read after failure or Workspace replac
   }
   const bridge = vi.mocked(invoke);
   const served = bridge.getMockImplementation()!;
-  bridge.mockImplementation(async (command, args) =>
+  mockFileViewReads(async (command, args) =>
     command === "browse_attachments"
       ? [attachmentBrowseFixture(image, "file")]
       : served(command, args),

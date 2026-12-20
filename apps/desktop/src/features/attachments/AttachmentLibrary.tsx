@@ -454,20 +454,37 @@ function Library({
     fileType,
     tagFilter,
     groupedByTag,
+    Boolean(openedContactSet || sheet),
   );
-  const countRead = useFileTypeCounts(
-    quarantined,
-    readNavigator,
-    holdLiveChanges,
-    tagFilter,
-  );
-  const counts = countRead.value ?? null;
   const browse = useBrowseFiles(
     { fileType, sort, quarantined, tagFilter },
     showBrowse && readNavigator,
     holdLiveChanges,
-    countRead.current ? counts?.[fileType] : undefined,
   );
+  const relatedCounts = showCurrent ? current.work?.counts : browse.counts;
+  const countsAreCurrent = showCurrent ? current.isCurrent : browse.current;
+  const latestCounts =
+    !searching && countsAreCurrent && relatedCounts && "Ok" in relatedCounts
+      ? relatedCounts.Ok
+      : undefined;
+  const countRead = useFileTypeCounts(
+    quarantined,
+    searching && readNavigator,
+    holdLiveChanges,
+    tagFilter,
+    latestCounts,
+  );
+  const counts = latestCounts ?? countRead.value ?? null;
+  const countFailure = searching
+    ? countRead.failure
+    : relatedCounts && "Err" in relatedCounts
+      ? describeFailure(relatedCounts.Err, "load file type counts")
+      : null;
+  const retryCounts = searching
+    ? countRead.retry
+    : showCurrent
+      ? current.retry
+      : browse.refresh;
   // Remember how many browse pages are loaded, and reload them on return if
   // the shared read cache evicted earlier pages before scroll restores.
   useEffect(() => {
@@ -1273,8 +1290,8 @@ function Library({
     if (scrollRestored.current || !listShown || !scopeKnown || !scroller)
       return;
     const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-    const waitingForStack = scroller.querySelector("[data-loading-stack]");
-    if ((moreRows || waitingForStack) && max < scrolled.current) return;
+    const waitingForRows = scroller.querySelector("[data-loading-file-rows]");
+    if ((moreRows || waitingForRows) && max < scrolled.current) return;
     scrollRestored.current = true;
     const target = scrolled.current;
     restoringScroll.current = true;
@@ -1293,8 +1310,8 @@ function Library({
   const resultCount =
     showCurrent && current.work
       ? current.work.current + current.finishedCount + current.unusedCount
-      : showBrowse && countRead.current
-        ? counts?.[fileType]
+      : showBrowse
+        ? latestCounts?.[fileType]
         : searchTotal;
   if (tagSections && scopeKnown) {
     const total = resultCount ?? tagSections.total;
@@ -1498,10 +1515,10 @@ function Library({
               });
           }}
         >
-          {countRead.failure && (
+          {countFailure && (
             <FailureAlert
-              failure={countRead.failure}
-              onRetry={countRead.retry}
+              failure={countFailure}
+              onRetry={retryCounts}
               size="compact"
             />
           )}

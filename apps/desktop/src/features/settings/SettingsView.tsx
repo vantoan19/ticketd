@@ -23,6 +23,8 @@ import { AgentsPage } from "@/features/settings/pages/AgentsPage";
 import { AgentSkillsPage } from "@/features/settings/pages/AgentSkillsPage";
 import { AppearancePage } from "@/features/settings/pages/AppearancePage";
 import { AttentionPage } from "@/features/settings/pages/AttentionPage";
+import { BrowserPage } from "@/features/settings/pages/BrowserPage";
+import { TerminalPage } from "@/features/settings/pages/TerminalPage";
 import { QuickCapturePage } from "@/features/settings/pages/QuickCapturePage";
 import { AutomationsPage } from "@/features/settings/pages/AutomationsPage";
 import { BackupsExportPage } from "@/features/settings/pages/BackupsExportPage";
@@ -42,6 +44,7 @@ import { useFadeThrough } from "@/features/settings/fade-through";
 import { showSetting } from "@/features/settings/settings-highlight";
 import { useSettingsState } from "@/features/settings/use-settings-state";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { browserClient, useBrowserSupported } from "@/lib/api/browser";
 // The keyframes of the page's own entrance (settings-layout.css plays them).
 import "@/components/ui/enter";
 import "@/features/settings/settings.css";
@@ -115,7 +118,18 @@ export function SettingsView({
     refreshGithubReadiness,
     checkGithubReadiness,
   } = useSources();
-  const chosen = resolveSettingsPage(chosenName);
+  const {
+    target,
+    clearTarget,
+    setNavOpen,
+    browserSupported: contextBrowserSupported,
+  } = useSettingsState();
+  const detectedBrowserSupported = useBrowserSupported(
+    browserClient,
+    contextBrowserSupported === undefined,
+  );
+  const browserSupported = contextBrowserSupported ?? detectedBrowserSupported;
+  const chosen = resolveSettingsPage(chosenName, { browserSupported });
   // Choosing another page fades the open one out, then the next arrives.
   const { shown: selected, leaving } = useFadeThrough(chosen);
   // Every page shares one scroll container, so a page would otherwise open at
@@ -127,7 +141,6 @@ export function SettingsView({
   // A result of Search opens its page and shows the setting there. The page
   // is `selected` once the old one has faded out. Going elsewhere first drops
   // the request, so it never fires on a later visit.
-  const { target, clearTarget, setNavOpen } = useSettingsState();
   const shownSetting = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (target && target.page !== chosen) clearTarget?.();
@@ -191,6 +204,8 @@ export function SettingsView({
       {selected === "setup" && <SetupPage />}
       {selected === "appearance" && <AppearancePage />}
       {selected === "attention" && <AttentionPage />}
+      {selected === "terminal" && <TerminalPage />}
+      {selected === "browser" && browserSupported && <BrowserPage />}
       {selected === "quick-capture" && <QuickCapturePage />}
       {selected === "files" && <FilesPage key={restores} />}
       {selected === "tags" && <TagsPage key={restores} />}

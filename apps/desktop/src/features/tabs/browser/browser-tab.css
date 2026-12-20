@@ -1,0 +1,239 @@
+.browser-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--foreground);
+}
+
+/* Browser toolbar (.bt) */
+.bt {
+  height: 40px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 8px;
+  background: var(--surface);
+  box-shadow: inset 0 -1px 0 var(--group-hairline);
+}
+
+/* Mono address bar (.url) */
+.browser-url {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 28px;
+  margin: 0 4px 0 6px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  display: flex;
+  align-items: center;
+  outline: 2px solid transparent;
+  outline-offset: -1px;
+  transition:
+    outline-color var(--dur-1) var(--ease-out),
+    background-color var(--dur-1) var(--ease-out);
+}
+
+.browser-url:focus-within {
+  background: var(--surface);
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
+}
+
+.browser-url-display {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  color: var(--muted-foreground);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: text;
+}
+
+.browser-url-display:focus-visible {
+  outline: none;
+}
+
+.browser-url-host {
+  flex: none;
+  color: var(--foreground);
+  font-weight: 400;
+}
+
+.browser-url-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted-foreground);
+}
+
+.browser-url-placeholder {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--disabled-foreground);
+}
+
+.browser-url-input {
+  width: 100%;
+  height: 100%;
+  padding: 0 10px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  box-shadow: none;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  color: var(--foreground);
+  outline: none;
+}
+
+.browser-url-input::placeholder {
+  color: var(--disabled-foreground);
+}
+
+/* Native webview viewport (.page) */
+.browser-page {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.browser-page.blank {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow-y: auto;
+}
+
+.browser-page.blank .ui-empty {
+  padding-top: 56px;
+}
+
+.browser-page.blank .ui-icon-tile {
+  color: var(--foreground);
+}
+
+.browser-page.blank .ui-empty-sentence {
+  max-width: 320px;
+  text-wrap: balance;
+}
+
+.browser-page.blank .ui-empty-footnote {
+  margin-top: 12px;
+}
+
+.browser-load-details {
+  max-width: 400px;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+/* Still screenshot placeholder shown while overlays paint above the page */
+.browser-placeholder {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: var(--surface);
+  pointer-events: none;
+}
+
+.browser-placeholder-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top left;
+  user-select: none;
+}
+
+/* Linux fallback empty-state container */
+.browser-fallback {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0 24px 24px;
+  overflow-y: auto;
+}
+
+.browser-fallback-url {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  color: var(--muted-foreground);
+  word-break: break-all;
+}
+
+/* Docked single-row notice bar (.bn) below .page */
+.bn {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 8px 6px 14px;
+  background: var(--surface);
+  box-shadow: inset 0 1px 0 var(--header-boundary);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  color: var(--foreground);
+}
+
+.bn-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted-foreground);
+}
+
+.bn.err .bn-icon {
+  color: var(--destructive);
+}
+
+.bn-text {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A question the page is waiting on: never cut the site or what it asks for. */
+.bn-request .bn-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.bn-muted {
+  color: var(--muted-foreground);
+}
+
+/* A scratch Browser window: the one page fills the window. */
+.scratch-browser {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}

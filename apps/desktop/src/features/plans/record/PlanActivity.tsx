@@ -12,6 +12,7 @@ import {
   FileText,
   History,
   Link2,
+  MessageCircle,
   MessageSquare,
   Plus,
   X,
@@ -63,6 +64,8 @@ import {
 import type { PlanFeedEntry, PlanUpdate } from "@/lib/api/plan-records";
 import { plansClient } from "@/lib/api/plans";
 import { formatDateTime } from "@/lib/format";
+import { recordActorName } from "@/features/tickets/record-origin";
+import { useInRecordTab } from "@/features/tabs/record-tab-context";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { WaitingGate } from "@/components/ui/waiting";
 import { useWaitingDelay } from "@/lib/waiting";
@@ -310,9 +313,13 @@ export function PlanActivity({
     feed.loading && entries.length === 0,
     `${planId}:${view}`,
   );
+  // A Tab reads as the design does: "Write an update…", "Codex · 12m".
+  const inTab = useInRecordTab();
   const prompt = archived
     ? "Write a follow-up Plan update…"
-    : "Write a Plan update…";
+    : inTab
+      ? "Write an update…"
+      : "Write a Plan update…";
   const hasText = hasVisibleText(draft);
   const updateActions = {
     disabled: pending,
@@ -416,16 +423,20 @@ export function PlanActivity({
       );
     }
     const { update } = entry;
-    const author = update.editing_agent ?? "You";
+    const author = inTab
+      ? (recordActorName(update.editing_agent) ?? "You")
+      : (update.editing_agent ?? "You");
     const harness = editingHarness(update.editing_agent);
     const edited = update.updated_at !== update.reported_at;
     return (
       <Fragment key={`update-${update.id}`}>
         {divider}
         <CommentRow
-          icon={update.editing_agent ? Bot : MessageSquare}
+          icon={
+            inTab ? MessageCircle : update.editing_agent ? Bot : MessageSquare
+          }
           mark={
-            harness ? (
+            harness && !inTab ? (
               <HarnessMark harness={harness} name={author} decorative />
             ) : undefined
           }
@@ -436,7 +447,10 @@ export function PlanActivity({
             <span className="activity-author">
               <strong>{author}</strong>
               <span aria-hidden="true">·</span>
-              <Time value={update.reported_at} format="ago" />
+              <Time
+                value={update.reported_at}
+                format={inTab ? "compact" : "ago"}
+              />
               {fresh && <NewUpdateDot />}
               {edited && (
                 <>

@@ -24,6 +24,8 @@ import type {
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { setPreference } from "@/lib/preferences";
+import type { Availability } from "@/lib/sync-review-api";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { fakePdf } from "@/test/fake-pdf";
@@ -730,6 +732,40 @@ const reportSession = {
   linkNonce: "d".repeat(64),
   pages: [],
 };
+
+test("replacing the open HTML file in the browse list retires the old report", async () => {
+  const next = nextReportSession(reportSession);
+  const revised = { ...reportFile, locator: "report-1/bytes/revised.html" };
+  let current = reportFile;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_preview")
+      return { ...reportPreview, attachment: current };
+    if (command === "open_html_preview")
+      return current === reportFile ? reportSession : next;
+    return null;
+  });
+  const viewer = () => (
+    <AttachmentPreview
+      target={{ id: reportFile.id, initial: reportFile }}
+      browse={{ files: [current], onSelect: () => {} }}
+      onClose={() => {}}
+    />
+  );
+  const view = render(viewer());
+  const frame = await screen.findByLabelText("Report: E2E report");
+  expect(frame.getAttribute("src")).toBe(reportSession.url);
+  current = revised;
+  view.rerender(viewer());
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("close_html_preview", {
+      token: reportSession.token,
+    }),
+  );
+  expect(
+    (await screen.findByLabelText("Report: E2E report")).getAttribute("src"),
+  ).toBe(next.url);
+});
 
 test("an HTML report opens an interactive sandbox and revokes it on close", async () => {
   serveReport();
@@ -2535,6 +2571,58 @@ test("the Copy link confirmation clears when the viewer steps to another file", 
   expect(write).toHaveBeenLastCalledWith(
     `<ticketd://attachment/workspace/${reportFile.id}>`,
   );
+});
+
+test("read-ahead waits for the current preview and the neighbors' storage states", async () => {
+  serveWalk();
+  const served = vi.mocked(invoke).getMockImplementation()!;
+  const current = deferred<void>();
+  const neighbors = deferred<Availability[]>();
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (
+      command === "attachment_preview" &&
+      (args as { id: string }).id === reportFile.id
+    )
+      await current.promise;
+    if (command === "attachment_availability") {
+      const { ids } = args as { ids: string[] };
+      if (ids.includes(pdfFile.id)) return neighbors.promise;
+      return ids.map((id) => ({ id, state: "downloaded", progress: null }));
+    }
+    return served(command, args);
+  });
+  const readAhead = () =>
+    vi.mocked(invoke).mock.calls.flatMap(([command, args]) => {
+      if (command !== "attachment_preview") return [];
+      const { id } = args as { id: string };
+      return id === reportFile.id ? [] : [id];
+    });
+
+  render(<Walk start={1} />, { storage: "controlled" });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Open file" }));
+  });
+  expect(invoke).toHaveBeenCalledWith("attachment_preview", {
+    workspace: "workspace",
+    id: reportFile.id,
+  });
+  expect(readAhead()).toEqual([]);
+
+  await act(async () => current.resolve());
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("attachment_availability", {
+      ids: expect.arrayContaining([shot.id, pdfFile.id]),
+    }),
+  );
+  expect(readAhead()).toEqual([]);
+
+  await act(async () =>
+    neighbors.resolve([
+      { id: shot.id, state: "downloaded", progress: null },
+      { id: pdfFile.id, state: "not_downloaded", progress: null },
+    ]),
+  );
+  expect(readAhead()).toEqual([shot.id]);
 });
 
 test("a neighbor whose preview fails to read does not stop the read-ahead of the next one", async () => {

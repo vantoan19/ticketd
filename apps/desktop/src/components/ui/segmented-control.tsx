@@ -5,6 +5,7 @@ import { RadioGroup } from "radix-ui";
 import { Count } from "./count";
 import { Glide } from "./motion";
 import { StatusDot } from "./status-dot";
+import "./density.css";
 
 export type SegmentedOption<T extends string> = {
   value: T;

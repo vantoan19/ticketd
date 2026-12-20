@@ -15,9 +15,11 @@ import {
   SEARCH_INPUT_ID,
   SEARCH_PAGE,
   SETTINGS_SECTIONS,
+  isSettingsSectionAvailable,
   sourceSection,
   type SettingsPageId,
 } from "@/features/settings/settings-sections";
+import { browserClient, useBrowserSupported } from "@/lib/api/browser";
 import {
   SETTINGS_ENTRIES,
   supportEntries,
@@ -60,15 +62,31 @@ function Highlighted({ text, query }: { text: string; query: string }) {
  * what it finds, one flat list, best match first.
  */
 export function SearchPage() {
-  const { query, openSetting } = useSettingsState();
+  const {
+    query,
+    openSetting,
+    browserSupported: contextBrowserSupported,
+  } = useSettingsState();
+  const detectedBrowserSupported = useBrowserSupported(
+    browserClient,
+    contextBrowserSupported === undefined,
+  );
+  const browserSupported = contextBrowserSupported ?? detectedBrowserSupported;
   const { entries: sources, github } = useSources();
   const resultId = useId();
 
   const { pages, entries } = useMemo(() => {
     const pages = new Map<SettingsPageId, PageInfo>(
-      SETTINGS_SECTIONS.map((section) => [section.id, section]),
+      SETTINGS_SECTIONS.filter((section) =>
+        isSettingsSectionAvailable(section.id, { browserSupported }),
+      ).map((section) => [section.id, section]),
     );
-    const entries: SettingsEntry[] = [...SETTINGS_ENTRIES, ...supportEntries()];
+    const entries: SettingsEntry[] = [
+      ...SETTINGS_ENTRIES.filter(
+        (entry) => entry.section !== "browser" || browserSupported,
+      ),
+      ...supportEntries(),
+    ];
     if (
       github ||
       sources.some(({ connector }) => connector.provider === "github")
@@ -97,7 +115,7 @@ export function SearchPage() {
       );
     }
     return { pages, entries };
-  }, [sources, github]);
+  }, [sources, github, browserSupported]);
 
   // Clearing the field sends the person back to their page, which takes a
   // moment to fade this one out: keep showing the last results until it has.

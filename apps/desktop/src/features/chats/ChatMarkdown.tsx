@@ -22,6 +22,7 @@ import {
   type MarkdownProofItem,
 } from "@/features/markdown/MarkdownDocument";
 import { TicketNavigation } from "@/features/tickets/navigation";
+import { WebLinkAgentContext } from "@/features/tabs/web-link-routing";
 import {
   useAvailability,
   type ThumbnailAvailability,
@@ -680,21 +681,21 @@ export function TranscriptMarkdown({
   chunkStarts?: readonly number[] | undefined;
 }) {
   const { chatId, folderPath, preview } = useContext(ChatFilesContext);
-  if (!chatId || !preview)
-    return (
+  const content =
+    !chatId || !preview ? (
       <MarkdownDocument
         source={source}
         chunkStarts={chunkStarts}
         titledCallouts
       />
+    ) : (
+      <ChatMarkdown
+        chatId={chatId}
+        folder={folderPath ?? ""}
+        source={source}
+        chunkStarts={chunkStarts}
+        onOpen={preview}
+      />
     );
-  return (
-    <ChatMarkdown
-      chatId={chatId}
-      folder={folderPath ?? ""}
-      source={source}
-      chunkStarts={chunkStarts}
-      onOpen={preview}
-    />
-  );
+  return <WebLinkAgentContext value={true}>{content}</WebLinkAgentContext>;
 }

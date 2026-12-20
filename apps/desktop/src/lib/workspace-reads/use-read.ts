@@ -24,7 +24,12 @@ import { useVisible } from "./visibility-context";
 export function useRead<A, V>(
   spec: ReadSpec<A, V>,
   args: A | Skip,
-  { active = true, defer = false, keepPreviousData = false }: ReadOptions = {},
+  {
+    active = true,
+    defer = false,
+    keepPreviousData = false,
+    discardWhenUnused = false,
+  }: ReadOptions & { discardWhenUnused?: boolean } = {},
 ): ReadState<V> {
   const reads = useReads("useRead");
   const visible = useVisible();
@@ -48,6 +53,7 @@ export function useRead<A, V>(
       queryFn: () => spec.call(args as A),
       enabled: (entry) => enabled && reads.mayRead(entry),
       placeholderData,
+      ...(discardWhenUnused && { gcTime: 0 }),
       meta: { visible: enabled, defer },
     },
     reads.client,

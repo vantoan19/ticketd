@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { useStatusLine } from "@/components/ui/use-status-line";
+import { useOwnerEndingGuard } from "@/features/tabs/owner-ending";
 import {
   client,
   type BulkChange,
@@ -108,6 +109,7 @@ export function BulkActions({
   const { selection } = bulk;
   const count = selection.length;
   const statusLine = useStatusLine();
+  const ownerEnding = useOwnerEndingGuard();
   const changed = useTicketChanged();
   const copyFromMenu = useCopyFromMenu();
   const details = useSelectionDetails(selection, listed);
@@ -186,9 +188,21 @@ export function BulkActions({
     const references = [...selection];
     const done: string[] = [];
     try {
+      // Each ticket with running terminals gets the same warning as moving one
+      // ticket to Trash; cancelling it keeps that ticket and its sessions.
       for (const reference of references) {
-        await changed(await client.setTrashed(reference, true));
-        done.push(reference);
+        await ownerEnding.guard(
+          {
+            owner: { kind: "ticket", id: reference },
+            name: listed.find((ticket) => ticket.reference === reference)
+              ?.title,
+            action: "trash",
+          },
+          async () => {
+            await changed(await client.setTrashed(reference, true));
+            done.push(reference);
+          },
+        );
       }
     } catch (reason) {
       bulk.clearSelection();
@@ -207,8 +221,9 @@ export function BulkActions({
       return;
     }
     bulk.clearSelection();
+    if (done.length === 0) return;
     statusLine.show({
-      message: `Moved ${ticketsLabel(references.length)} to Trash`,
+      message: `Moved ${ticketsLabel(done.length)} to Trash`,
       undo: () => restore(done),
     });
   }

@@ -1,0 +1,86 @@
+/* Plan Details content on the shell's primitives (tabs/main-object-details.css).
+   Design v4 style.css: `.pbar`, `.legend`, `.rr .meta.mono`, `.rsh .meta`. */
+.plan-details-meta {
+  /* `.rsh .meta`: weight 400, tabular, 16px from the column edge (the label row's own inset). */
+  margin-inline-end: 16px;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+/* Design v4 `.rail .rs .note2`: 13/20 with 4px 16px 10px. */
+.plan-details-note {
+  margin: 0;
+  padding: 4px 16px 10px;
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-variant-numeric: tabular-nums;
+}
+/* `.rail .rs .pbar`: 4px, 6px 16px 10px around it. */
+.plan-details-bar-wrap {
+  padding: 6px 16px 10px;
+}
+/* `.rail .rs .legend`: two columns, 6px 10px apart, 12px type on 20px lines. */
+.plan-details-legend {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 10px;
+  margin: 0;
+  padding: 2px 16px 9px;
+  list-style: none;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.plan-details-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.plan-details-bar {
+  display: flex;
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--track);
+}
+.plan-details-bar > span {
+  display: block;
+}
+.plan-details-bar > [data-tone="done"] {
+  background: var(--foreground);
+}
+.plan-details-bar > [data-tone="review"],
+.plan-details-dot[data-tone="review"] {
+  background: var(--violet);
+}
+.plan-details-bar > [data-tone="progress"],
+.plan-details-dot[data-tone="progress"] {
+  background: var(--teal);
+}
+.plan-details-bar > [data-tone="ready"],
+.plan-details-dot[data-tone="ready"] {
+  background: var(--status-ready);
+}
+.plan-details-bar > [data-tone="blocked"],
+.plan-details-dot[data-tone="blocked"] {
+  background: var(--status-blocked);
+}
+.plan-details-bar > [data-tone="held"],
+.plan-details-dot[data-tone="held"],
+.plan-details-bar > [data-tone="todo"],
+.plan-details-dot[data-tone="todo"] {
+  background: var(--faint);
+}
+.plan-details-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: var(--radius-pill);
+}
+.plan-details-mono {
+  font-family: var(--font-mono);
+}

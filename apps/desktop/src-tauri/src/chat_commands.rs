@@ -1267,13 +1267,19 @@ pub async fn restore_workspace(
 ) -> Result<Restored, String> {
     let chats = bridge.chats.clone();
     let scheduler = std::sync::Arc::clone(&sync.scheduler);
+    let desktop = app.clone();
     let restored = chats
         .restore(PathBuf::from(path), move |backup| {
             // Sync is held off while the Workspace file is replaced, and the desktop's
             // session lets go of it.
             let _no_run = scheduler.hold();
             let path = ticketd_core::default_workspace_path()?;
-            replace_workspace(&path, &backup, crate::workspace_session)
+            replace_workspace(
+                &path,
+                &backup,
+                &desktop.state::<crate::html_preview::PreviewHost>(),
+                crate::workspace_session,
+            )
         })
         .await;
     // Everything the background loops follow was replaced.
@@ -1287,12 +1293,15 @@ pub async fn restore_workspace(
 pub(crate) fn replace_workspace(
     workspace: &Path,
     backup: &Path,
+    previews: &crate::html_preview::PreviewHost,
     session: impl FnOnce() -> Result<Arc<ticketd_core::WorkspaceSession>, ticketd_core::Error>,
 ) -> Result<PathBuf, ticketd_core::Error> {
     let cutoff = ticketd_core::ChatJournalCutoff::capture(workspace)?.wait_for_settlement(|| {})?;
     crate::attachment_commands::without_content_undo(|| {
-        session()?
-            .exclusive(|path| ticketd_core::Workspace::restore_at_cutoff(path, backup, &cutoff))
+        session()?.exclusive(|path| {
+            previews.retire_for_restore();
+            ticketd_core::Workspace::restore_at_cutoff(path, backup, &cutoff)
+        })
     })
 }
 

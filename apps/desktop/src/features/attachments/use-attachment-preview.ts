@@ -30,7 +30,7 @@ import { purged } from "./file-words";
 import type { Size } from "./image-layout";
 
 export type PreviewTarget =
-  { uri: string } | { id: string; initial?: Attachment };
+  { uri: string } | { id: string; initial?: Attachment | undefined };
 
 const missingLink = describeFailure(
   new BridgeFailure(
@@ -101,6 +101,7 @@ export function usePreview(
   // nothing of the last one's state. A neighbor read ahead shows at once and is
   // still read again, so the state shown is never older than this open.
   const identity = `${id ?? ""}|${uri ?? ""}`;
+  const [lastLocator, setLastLocator] = useState(initial?.locator);
   const [shown, setShown] = useState({ identity, scope });
   // Counts the viewer's visits: stepping away and back to a file is a new visit, so an
   // action started on the first cannot settle the second's state.
@@ -112,7 +113,15 @@ export function usePreview(
     visit,
     fileId: undefined as string | undefined,
   });
-  if (shown.identity !== identity || shown.scope !== scope) {
+  const locatorChanged = lastLocator !== initial?.locator;
+  if (locatorChanged) setLastLocator(initial?.locator);
+  const replacedPayload =
+    locatorChanged &&
+    initial &&
+    file?.id === initial.id &&
+    file.locator !== initial.locator;
+  if (shown.identity !== identity || shown.scope !== scope || replacedPayload) {
+    if (replacedPayload) setAttempt((value) => value + 1);
     const replaced = shown.scope !== scope;
     setShown({ identity, scope });
     setVisit((value) => value + 1);
@@ -454,13 +463,11 @@ export function useReadAhead(
   ready: boolean,
   warm: Map<string, PreviewInfo>,
 ) {
-  const key = ids.join("\n");
-  const availability = useAvailability(ready ? ids : []);
-  const eligible = key
-    .split("\n")
+  const requested = ready ? ids : [];
+  const availability = useAvailability(requested);
+  const eligible = requested
     .filter(
-      (id) =>
-        ready && id && availability.hereFor(id) && availability.currentFor(id),
+      (id) => id && availability.hereFor(id) && availability.currentFor(id),
     )
     .join("\n");
   const scope = useWorkspaceScope();
