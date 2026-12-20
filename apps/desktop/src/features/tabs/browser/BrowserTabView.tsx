@@ -32,12 +32,13 @@ import {
   type BrowserOwner,
 } from "@/lib/api/browser";
 import { useLatestRef } from "../use-latest-ref";
-import { BrowserNoticeBar } from "./BrowserNoticeBar";
+import { BrowserNoticeBar, BrowserRequestBar } from "./BrowserNoticeBar";
 import {
   extractNoticeHost,
   formatAddressParts,
   permissionEventToNotice,
   type BrowserNotice,
+  type BrowserRequest,
 } from "./browser-helpers";
 import {
   createBrowserOverlayCoordinator,
@@ -215,12 +216,39 @@ export function BrowserTabView({
   const [loadError, setLoadError] = useState<LoadFailure | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [notice, setNotice] = useState<BrowserNotice | null>(null);
+  // Site requests wait in order; Rust holds each one until it is answered.
+  const [requests, setRequestsState] = useState<BrowserRequest[]>([]);
+  const requestsRef = useRef<BrowserRequest[]>([]);
+  const setRequests = useCallback(
+    (update: (current: BrowserRequest[]) => BrowserRequest[]) => {
+      requestsRef.current = update(requestsRef.current);
+      setRequestsState(requestsRef.current);
+    },
+    [],
+  );
+  const request = requests[0] ?? null;
   const loadDetailsId = useId();
   const [placeholder, setPlaceholder] =
     useState<BrowserOverlayPlaceholder | null>(null);
   const [signInWindowLabels, setSignInWindowLabels] = useState<string[]>([]);
 
   const activeRef = useLatestRef(active);
+  const clientRef = useLatestRef(client);
+  // Leaving the page must not leave a site waiting: deny what is still queued.
+  useEffect(() => {
+    const latestClient = clientRef;
+    return () => {
+      const pending = requestsRef.current;
+      requestsRef.current = [];
+      for (const item of pending) {
+        const answer =
+          item.kind === "permission"
+            ? latestClient.current.answerPermission(item.requestId, false)
+            : latestClient.current.answerExternalApp(item.requestId, "cancel");
+        void answer.catch(() => {});
+      }
+    };
+  }, [clientRef]);
   const initialUrlRef = useLatestRef(initialUrl);
   const openedRef = useLatestRef(opened);
   const loadErrorRef = useLatestRef(loadError);
@@ -359,7 +387,7 @@ export function BrowserTabView({
   useLayoutEffect(() => {
     if (!supported || !opened) return;
     syncBounds();
-  }, [supported, opened, active, notice, loadError, syncBounds]);
+  }, [supported, opened, active, notice, request, loadError, syncBounds]);
 
   useEffect(() => {
     if (!supported || !opened) return;
@@ -516,6 +544,41 @@ export function BrowserTabView({
           if (next) setNotice(next);
           return;
         }
+        case "permission-requested": {
+          if (event.tabId !== tabId) return;
+          setRequests((current) => [
+            ...current,
+            {
+              kind: "permission",
+              requestId: event.requestId,
+              origin: event.origin,
+              permissions: event.permissions,
+            },
+          ]);
+          return;
+        }
+        case "external-app-requested": {
+          if (event.tabId !== tabId) return;
+          // A newer link replaces the older one, which Rust has already ended.
+          setRequests((current) => [
+            ...current.filter((item) => item.kind !== "external-app"),
+            {
+              kind: "external-app",
+              requestId: event.requestId,
+              origin: event.origin,
+              scheme: event.scheme,
+            },
+          ]);
+          return;
+        }
+        case "permission-request-ended":
+        case "external-app-request-ended": {
+          if (event.tabId !== tabId) return;
+          setRequests((current) =>
+            current.filter((item) => item.requestId !== event.requestId),
+          );
+          return;
+        }
         case "notices-cleared": {
           if (event.tabId !== tabId) return;
           setNotice(null);
@@ -567,6 +630,7 @@ export function BrowserTabView({
   }, [
     supported,
     client,
+    setRequests,
     tabId,
     editingUrlRef,
     onOpenNewTabRef,
@@ -938,8 +1002,23 @@ export function BrowserTabView({
         )}
       </div>
 
+      <BrowserRequestBar
+        request={request}
+        onAllow={(requestId, allow) => {
+          setRequests((current) =>
+            current.filter((item) => item.requestId !== requestId),
+          );
+          void client.answerPermission(requestId, allow).catch(() => {});
+        }}
+        onExternalApp={(requestId, action) => {
+          setRequests((current) =>
+            current.filter((item) => item.requestId !== requestId),
+          );
+          void client.answerExternalApp(requestId, action).catch(() => {});
+        }}
+      />
       <BrowserNoticeBar
-        notice={notice}
+        notice={request ? null : notice}
         onDismiss={() => setNotice(null)}
         onOpenExternal={handleOpenExternal}
         onOpenBlockedPopup={handleOpenBlockedPopup}

@@ -141,9 +141,20 @@ function SettingsHarness({
   );
 }
 
+function clientWith(
+  overrides: Partial<Parameters<typeof BrowserPage>[0]["client"]> = {},
+) {
+  return {
+    clearBrowsingData: vi.fn(async () => {}),
+    listSiteDecisions: vi.fn(async () => []),
+    removeSiteDecision: vi.fn(async () => {}),
+    ...overrides,
+  };
+}
+
 test("Clear… asks once; Cancel and Escape preserve sessions without calling clearBrowsingData", async () => {
   const clearBrowsingData = vi.fn(async () => {});
-  render(<BrowserPage client={{ clearBrowsingData }} />);
+  render(<BrowserPage client={clientWith({ clearBrowsingData })} />);
 
   expect(
     screen.getByRole("heading", { level: 1, name: "Browser" }),
@@ -186,7 +197,7 @@ test("Confirm clears browsing data and reports concise status feedback", async (
         resolveClear = resolve;
       }),
   );
-  render(<BrowserPage client={{ clearBrowsingData }} />);
+  render(<BrowserPage client={clientWith({ clearBrowsingData })} />);
 
   fireEvent.click(screen.getByRole("button", { name: "Clear…" }));
   const dialog = await screen.findByRole("alertdialog", {
@@ -207,7 +218,7 @@ test("clear failure stays in the confirm popover with inline error and retry", a
     .fn<() => Promise<void>>()
     .mockRejectedValueOnce(new Error("store locked"))
     .mockResolvedValueOnce(undefined);
-  render(<BrowserPage client={{ clearBrowsingData }} />);
+  render(<BrowserPage client={clientWith({ clearBrowsingData })} />);
 
   fireEvent.click(screen.getByRole("button", { name: "Clear…" }));
   const dialog = await screen.findByRole("alertdialog", {
@@ -227,7 +238,9 @@ test("clear failure stays in the confirm popover with inline error and retry", a
 
 test("Open links radio group defaults to Ask each time and persists changes per computer", () => {
   const clearBrowsingData = vi.fn(async () => {});
-  const { unmount } = render(<BrowserPage client={{ clearBrowsingData }} />);
+  const { unmount } = render(
+    <BrowserPage client={clientWith({ clearBrowsingData })} />,
+  );
 
   const group = screen.getByRole("radiogroup", { name: "Open links" });
   const ask = within(group).getByRole("radio", { name: /Ask each time/ });
@@ -251,7 +264,7 @@ test("Open links radio group defaults to Ask each time and persists changes per 
 
   // Persisted across remount.
   unmount();
-  render(<BrowserPage client={{ clearBrowsingData }} isWindows />);
+  render(<BrowserPage client={clientWith({ clearBrowsingData })} isWindows />);
   expect(
     screen.getByText(
       "Links in Chats, tickets and Documents. Ctrl-click always opens your browser.",
@@ -319,4 +332,68 @@ test("Settings hides Browser from nav, search, and routing on Linux", async () =
   await waitFor(() => {
     expect(screen.queryByRole("link", { name: /Open links/i })).toBeNull();
   });
+});
+
+test("Site permissions: an empty list shows one quiet line", async () => {
+  render(<BrowserPage client={clientWith()} />);
+  expect(
+    await screen.findByText("Sites you allow or block appear here."),
+  ).toBeTruthy();
+});
+
+test("Site permissions: decisions are grouped by site and remove calls the command", async () => {
+  let list = [
+    {
+      origin: "https://meet.google.com",
+      kind: "camera" as const,
+      scheme: null,
+      allowed: true,
+    },
+    {
+      origin: "https://meet.google.com",
+      kind: "external-app" as const,
+      scheme: "zoommtg",
+      allowed: true,
+    },
+    {
+      origin: "https://example.com",
+      kind: "location" as const,
+      scheme: null,
+      allowed: false,
+    },
+  ];
+  const removeSiteDecision = vi.fn(async () => {
+    list = list.slice(1);
+  });
+  render(
+    <BrowserPage
+      client={clientWith({
+        listSiteDecisions: vi.fn(async () => list),
+        removeSiteDecision,
+      })}
+    />,
+  );
+
+  expect(await screen.findByText("Camera · Allowed")).toBeTruthy();
+  expect(screen.getByText("Opens zoommtg: links · Always")).toBeTruthy();
+  expect(screen.getByText("Location · Blocked")).toBeTruthy();
+  expect(
+    screen.getByRole("heading", { level: 3, name: "meet.google.com" }),
+  ).toBeTruthy();
+  expect(screen.getAllByRole("heading", { level: 3 })).toHaveLength(2);
+  expect(screen.getByText(/also clears these/)).toBeTruthy();
+
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Remove Camera · Allowed for meet.google.com",
+    }),
+  );
+  expect(removeSiteDecision).toHaveBeenCalledWith(
+    "https://meet.google.com",
+    "camera",
+    null,
+  );
+  await waitFor(() =>
+    expect(screen.queryByText("Camera · Allowed")).toBeNull(),
+  );
 });

@@ -1,9 +1,11 @@
 import type {
   BrowserPermissionKind,
+  BrowserSitePermission,
   DownloadNoticeStatus,
 } from "@/lib/api/browser";
 
-export type BrowserDevicePermission = "camera" | "microphone" | "geolocation";
+export type BrowserDevicePermission =
+  "camera" | "microphone" | "geolocation" | "display-capture";
 
 export type BrowserNotice =
   | {
@@ -25,7 +27,12 @@ export type BrowserNotice =
 export function isDevicePermissionKind(
   kind: BrowserPermissionKind,
 ): kind is BrowserDevicePermission {
-  return kind === "camera" || kind === "microphone" || kind === "geolocation";
+  return (
+    kind === "camera" ||
+    kind === "microphone" ||
+    kind === "geolocation" ||
+    kind === "display-capture"
+  );
 }
 
 /**
@@ -69,4 +76,49 @@ export function formatAddressParts(rawUrl: string): {
   } catch {
     return { host: rawUrl, path: "" };
   }
+}
+
+/** A site's question the person has not answered yet; one per tab. */
+export type BrowserRequest =
+  | {
+      kind: "permission";
+      requestId: string;
+      origin: string;
+      permissions: BrowserSitePermission[];
+    }
+  | {
+      kind: "external-app";
+      requestId: string;
+      origin: string;
+      scheme: string;
+    };
+
+/** The host of an origin such as `https://meet.google.com`. */
+export function originHost(origin: string): string {
+  try {
+    return new URL(origin).host || origin;
+  } catch {
+    return origin;
+  }
+}
+
+function joinWords(words: string[]): string {
+  if (words.length <= 1) return words.join("");
+  return `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+}
+
+/** What the site asks for, e.g. "use your camera and microphone". */
+export function describePermissionRequest(
+  permissions: BrowserSitePermission[],
+): string {
+  const uses: string[] = [];
+  if (permissions.includes("camera")) uses.push("camera");
+  if (permissions.includes("microphone")) uses.push("microphone");
+  if (permissions.includes("location")) uses.push("location");
+  const phrases: string[] = [];
+  if (uses.length > 0) phrases.push(`use your ${joinWords(uses)}`);
+  if (permissions.includes("clipboard-read")) {
+    phrases.push("read your clipboard");
+  }
+  return phrases.join(" and ");
 }

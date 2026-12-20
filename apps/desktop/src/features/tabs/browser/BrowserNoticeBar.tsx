@@ -3,19 +3,28 @@ import {
   AppWindow,
   CameraOff,
   Download,
+  ExternalLink,
   MapPinOff,
   MicOff,
+  ScreenShareOff,
+  ShieldQuestion,
   X,
 } from "lucide-react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
-import { isWindowsPlatform } from "@/lib/api/browser";
 import {
+  isWindowsPlatform,
+  type BrowserExternalAppAction,
+} from "@/lib/api/browser";
+import {
+  describePermissionRequest,
   extractNoticeHost,
+  originHost,
   type BrowserDevicePermission,
   type BrowserNotice,
+  type BrowserRequest,
 } from "./browser-helpers";
 
 export type { BrowserDevicePermission, BrowserNotice };
@@ -27,7 +36,113 @@ const PERMISSION_COPY: Record<
   camera: { label: "Camera blocked in ticketd", Icon: CameraOff },
   microphone: { label: "Microphone blocked in ticketd", Icon: MicOff },
   geolocation: { label: "Location blocked in ticketd", Icon: MapPinOff },
+  "display-capture": {
+    label: "Screen sharing isn’t available in ticketd",
+    Icon: ScreenShareOff,
+  },
 };
+
+export interface BrowserRequestBarProps {
+  request: BrowserRequest | null;
+  onAllow: (requestId: string, allow: boolean) => void;
+  onExternalApp: (requestId: string, action: BrowserExternalAppAction) => void;
+}
+
+/**
+ * A site's question, docked like a notice: camera, microphone, location or
+ * clipboard access, or opening a link in another app. The app remembers the
+ * answer, so there is nothing to tick.
+ */
+export function BrowserRequestBar({
+  request,
+  onAllow,
+  onExternalApp,
+}: BrowserRequestBarProps) {
+  if (!request) return null;
+  const host = originHost(request.origin);
+
+  if (request.kind === "permission") {
+    const what = describePermissionRequest(request.permissions);
+    return (
+      <div
+        className="bn"
+        data-slot="browser-notice"
+        data-notice-kind="permission-request"
+        role="group"
+        aria-label="Site permission request"
+      >
+        <span className="bn-icon" aria-hidden="true">
+          <ShieldQuestion size={16} />
+        </span>
+        <Tooltip content={`${host} wants to ${what}`} overflowOnly>
+          <span className="bn-text">
+            <span className="font-medium">{host}</span> wants to {what}
+          </span>
+        </Tooltip>
+        <Button
+          type="button"
+          variant="outline"
+          size="compact"
+          onClick={() => onAllow(request.requestId, false)}
+        >
+          Don’t allow
+        </Button>
+        <Button
+          type="button"
+          size="compact"
+          onClick={() => onAllow(request.requestId, true)}
+        >
+          Allow
+        </Button>
+      </div>
+    );
+  }
+
+  const label = `${host} wants to open a ${request.scheme}: link in another app`;
+  return (
+    <div
+      className="bn"
+      data-slot="browser-notice"
+      data-notice-kind="external-app-request"
+      role="group"
+      aria-label="Open in another app request"
+    >
+      <span className="bn-icon" aria-hidden="true">
+        <ExternalLink size={16} />
+      </span>
+      <Tooltip content={label} overflowOnly>
+        <span className="bn-text">
+          <span className="font-medium">{host}</span> wants to open a{" "}
+          <span className="font-medium">{request.scheme}:</span> link in another
+          app
+        </span>
+      </Tooltip>
+      <Button
+        type="button"
+        variant="outline"
+        size="compact"
+        onClick={() => onExternalApp(request.requestId, "cancel")}
+      >
+        Cancel
+      </Button>
+      <Button
+        type="button"
+        variant="outline"
+        size="compact"
+        onClick={() => onExternalApp(request.requestId, "always")}
+      >
+        Always for this site
+      </Button>
+      <Button
+        type="button"
+        size="compact"
+        onClick={() => onExternalApp(request.requestId, "open")}
+      >
+        Open
+      </Button>
+    </div>
+  );
+}
 
 export interface BrowserNoticeBarProps {
   notice: BrowserNotice | null;

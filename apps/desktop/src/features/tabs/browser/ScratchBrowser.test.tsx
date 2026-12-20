@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -19,6 +20,7 @@ import { TicketNavigation } from "@/features/tickets/navigation";
 import {
   BrowserClientContext,
   type BrowserClient,
+  type BrowserEvent,
   type BrowserTabInfo,
 } from "@/lib/api/browser";
 import {
@@ -100,6 +102,10 @@ function fakeBrowserClient(): BrowserClient {
     openUnsolicitedPopup: vi.fn(async () => null),
     clearBrowsingData: vi.fn(async () => {}),
     openExternalUrl: vi.fn(async () => {}),
+    answerPermission: vi.fn(async () => {}),
+    answerExternalApp: vi.fn(async () => {}),
+    listSiteDecisions: vi.fn(async () => []),
+    removeSiteDecision: vi.fn(async () => {}),
     listenEvents: vi.fn(async () => () => {}),
   };
 }
@@ -203,6 +209,44 @@ describe("scratch Browser window", () => {
       url: "https://example.org/spec",
       windowLabel: LABEL,
     });
+  });
+});
+
+describe("site requests in a scratch window", () => {
+  test("show the permission bar for the window's page and answer it", async () => {
+    const scratch = fakeScratchClient();
+    const browser = fakeBrowserClient();
+    let emit: ((event: BrowserEvent) => void) | undefined;
+    browser.listenEvents = vi.fn(async (handler) => {
+      emit = handler;
+      return () => {};
+    });
+    render(
+      <BrowserClientContext value={browser}>
+        <ScratchBrowserClientContext value={scratch.client}>
+          <ScratchBrowserApp
+            windowLabel={LABEL}
+            initialUrl="https://meet.google.com/"
+          />
+        </ScratchBrowserClientContext>
+      </BrowserClientContext>,
+    );
+    await waitFor(() => expect(emit).toBeDefined());
+    act(() =>
+      emit?.({
+        kind: "permission-requested",
+        tabId: LABEL,
+        owner: { kind: "scratch", id: LABEL },
+        requestId: "r1",
+        origin: "https://meet.google.com",
+        permissions: ["camera", "microphone"],
+      }),
+    );
+    expect(
+      screen.getByText(/wants to use your camera and microphone/),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Allow" }));
+    expect(browser.answerPermission).toHaveBeenCalledWith("r1", true);
   });
 });
 

@@ -1,7 +1,8 @@
-import { useCallback, useState } from "react";
-import { Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ChoiceTile, ChoiceTiles } from "@/components/ui/choice-tiles";
+import { IconButton } from "@/components/ui/icon-button";
 import { ConfirmPopover } from "@/components/ui/confirm-popover";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { StatusLabel } from "@/components/ui/status-label";
@@ -12,7 +13,11 @@ import {
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { sectionMeta } from "@/features/settings/settings-sections";
-import { browserClient, type BrowserClient } from "@/lib/api/browser";
+import {
+  browserClient,
+  type BrowserClient,
+  type BrowserSiteDecision,
+} from "@/lib/api/browser";
 import {
   describeFailure,
   type FailureDescription,
@@ -24,11 +29,37 @@ import {
   type BrowserOpenLinksPreference,
 } from "@/lib/preferences";
 
+const PERMISSION_LABEL = {
+  camera: "Camera",
+  microphone: "Microphone",
+  location: "Location",
+  "clipboard-read": "Clipboard",
+} as const;
+
+function decisionText(decision: BrowserSiteDecision): string {
+  if (decision.kind === "external-app") {
+    const scheme = decision.scheme ?? "";
+    return `Opens ${scheme}: links · ${decision.allowed ? "Always" : "Never"}`;
+  }
+  return `${PERMISSION_LABEL[decision.kind]} · ${decision.allowed ? "Allowed" : "Blocked"}`;
+}
+
+function decisionHost(origin: string): string {
+  try {
+    return new URL(origin).host || origin;
+  } catch {
+    return origin;
+  }
+}
+
 export function BrowserPage({
   client = browserClient,
   isWindows = isWindowsPlatform(),
 }: {
-  client?: Pick<BrowserClient, "clearBrowsingData">;
+  client?: Pick<
+    BrowserClient,
+    "clearBrowsingData" | "listSiteDecisions" | "removeSiteDecision"
+  >;
   isWindows?: boolean;
 }) {
   const { browserOpenLinks } = usePreferences();
@@ -37,6 +68,46 @@ export function BrowserPage({
   const [clearing, setClearing] = useState(false);
   const [cleared, setCleared] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
+
+  const [decisions, setDecisions] = useState<BrowserSiteDecision[]>([]);
+
+  const loadDecisions = useCallback(() => {
+    return client.listSiteDecisions().then(
+      (list) => setDecisions(list),
+      () => setDecisions([]),
+    );
+  }, [client]);
+
+  useEffect(() => {
+    let live = true;
+    void client.listSiteDecisions().then(
+      (list) => {
+        if (live) setDecisions(list);
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [client]);
+
+  const removeDecision = useCallback(
+    (decision: BrowserSiteDecision) => {
+      void client
+        .removeSiteDecision(decision.origin, decision.kind, decision.scheme)
+        .then(loadDecisions, loadDecisions);
+    },
+    [client, loadDecisions],
+  );
+
+  const sites = useMemo(() => {
+    const groups = new Map<string, BrowserSiteDecision[]>();
+    for (const decision of decisions) {
+      const host = decisionHost(decision.origin);
+      groups.set(host, [...(groups.get(host) ?? []), decision]);
+    }
+    return [...groups.entries()];
+  }, [decisions]);
 
   const handleClear = useCallback(() => {
     if (clearing) return;
@@ -47,6 +118,7 @@ export function BrowserPage({
       .clearBrowsingData()
       .then(() => {
         setCleared(true);
+        setDecisions([]);
         setConfirmOpen(false);
       })
       .catch((reason: unknown) => {
@@ -146,6 +218,41 @@ export function BrowserPage({
             }
           />
         </SettingsList>
+      </SettingsSection>
+      <SettingsSection
+        title="Site permissions"
+        caption="Clearing browsing data also clears these."
+      >
+        {sites.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            Sites you allow or block appear here.
+          </p>
+        ) : (
+          sites.map(([host, list]) => (
+            <SettingsSection key={host} title={host} level={3}>
+              <SettingsList>
+                {list.map((decision) => (
+                  <SettingsRow
+                    key={`${decision.origin}:${decision.kind}:${decision.scheme ?? ""}`}
+                    tight
+                    title={decisionText(decision)}
+                    trailing={
+                      <IconButton
+                        type="button"
+                        label={`Remove ${decisionText(decision)} for ${host}`}
+                        size="icon-compact"
+                        tooltipSide="top"
+                        onClick={() => removeDecision(decision)}
+                      >
+                        <X aria-hidden="true" />
+                      </IconButton>
+                    }
+                  />
+                ))}
+              </SettingsList>
+            </SettingsSection>
+          ))
+        )}
       </SettingsSection>
     </SettingsPage>
   );

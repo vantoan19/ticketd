@@ -104,6 +104,10 @@ function createMockBrowserClient() {
     openUnsolicitedPopup: vi.fn(async () => "https://pay.example.com/checkout"),
     clearBrowsingData: vi.fn(async () => {}),
     openExternalUrl: vi.fn(async () => {}),
+    answerPermission: vi.fn(async () => {}),
+    answerExternalApp: vi.fn(async () => {}),
+    listSiteDecisions: vi.fn(async () => []),
+    removeSiteDecision: vi.fn(async () => {}),
     listenEvents: vi.fn(async (handler) => {
       listeners.add(handler);
       return () => {
@@ -897,5 +901,275 @@ describe("BrowserTabView", () => {
         });
       }
     }
+  });
+
+  describe("site requests", () => {
+    async function setup(tabId = "browser-req") {
+      const { client, emit } = createMockBrowserClient();
+      render(
+        <TooltipProvider>
+          <BrowserTabView
+            tabId={tabId}
+            owner={OWNER}
+            initialUrl="https://meet.google.com/"
+            active
+            browserSupported
+            client={client}
+          />
+        </TooltipProvider>,
+      );
+      await waitFor(() => expect(client.openTab).toHaveBeenCalledTimes(1));
+      return { client, emit, tabId };
+    }
+
+    it.each([
+      [["camera"], "use your camera"],
+      [["microphone"], "use your microphone"],
+      [["camera", "microphone"], "use your camera and microphone"],
+      [["location"], "use your location"],
+      [["clipboard-read"], "read your clipboard"],
+    ] as const)("words %j as %s", async (permissions, words) => {
+      const { emit, tabId } = await setup();
+      emit({
+        kind: "permission-requested",
+        tabId,
+        owner: OWNER,
+        requestId: "r1",
+        origin: "https://meet.google.com",
+        permissions: [...permissions],
+      });
+      const bar = screen.getByRole("group", {
+        name: "Site permission request",
+      });
+      expect(bar.textContent).toContain(`meet.google.com wants to ${words}`);
+      expect(bar.textContent).not.toContain("https://");
+    });
+
+    it("answers a permission and removes the bar", async () => {
+      const { client, emit, tabId } = await setup();
+      const request = {
+        kind: "permission-requested" as const,
+        tabId,
+        owner: OWNER,
+        requestId: "r1",
+        origin: "https://meet.google.com",
+        permissions: ["camera" as const],
+      };
+      emit(request);
+      fireEvent.click(screen.getByRole("button", { name: "Don’t allow" }));
+      expect(client.answerPermission).toHaveBeenCalledWith("r1", false);
+      expect(screen.queryByRole("group")).toBeNull();
+
+      emit({ ...request, requestId: "r2" });
+      fireEvent.click(screen.getByRole("button", { name: "Allow" }));
+      expect(client.answerPermission).toHaveBeenLastCalledWith("r2", true);
+      expect(screen.queryByRole("group")).toBeNull();
+    });
+
+    it("removes a permission bar on request-ended, ignoring other requests and tabs", async () => {
+      const { emit, tabId } = await setup();
+      emit({
+        kind: "permission-requested",
+        tabId,
+        owner: OWNER,
+        requestId: "r1",
+        origin: "https://meet.google.com",
+        permissions: ["camera"],
+      });
+      emit({
+        kind: "permission-request-ended",
+        tabId,
+        owner: OWNER,
+        requestId: "other",
+      });
+      expect(screen.getByRole("group")).toBeTruthy();
+      emit({
+        kind: "permission-request-ended",
+        tabId: "elsewhere",
+        owner: OWNER,
+        requestId: "r1",
+      });
+      expect(screen.getByRole("group")).toBeTruthy();
+      emit({
+        kind: "permission-request-ended",
+        tabId,
+        owner: OWNER,
+        requestId: "r1",
+      });
+      expect(screen.queryByRole("group")).toBeNull();
+    });
+
+    it("ignores requests for another tab", async () => {
+      const { emit } = await setup();
+      emit({
+        kind: "permission-requested",
+        tabId: "elsewhere",
+        owner: OWNER,
+        requestId: "r1",
+        origin: "https://meet.google.com",
+        permissions: ["camera"],
+      });
+      expect(screen.queryByRole("group")).toBeNull();
+    });
+
+    it("asks to open another app, one bar per tab, and answers each action", async () => {
+      const { client, emit, tabId } = await setup();
+      const event = {
+        kind: "external-app-requested" as const,
+        tabId,
+        owner: OWNER,
+        origin: "https://meet.google.com",
+        scheme: "zoommtg",
+        url: "zoommtg://zoom.us/join?confno=1",
+      };
+      emit({ ...event, requestId: "e1" });
+      emit({ ...event, requestId: "e2" });
+      expect(screen.getAllByRole("group")).toHaveLength(1);
+      const bar = screen.getByRole("group");
+      expect(bar.textContent).toContain(
+        "meet.google.com wants to open a zoommtg: link in another app",
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "Open" }));
+      expect(client.answerExternalApp).toHaveBeenLastCalledWith("e2", "open");
+      expect(screen.queryByRole("group")).toBeNull();
+
+      emit({ ...event, requestId: "e3" });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Always for this site" }),
+      );
+      expect(client.answerExternalApp).toHaveBeenLastCalledWith("e3", "always");
+
+      emit({ ...event, requestId: "e4" });
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(client.answerExternalApp).toHaveBeenLastCalledWith("e4", "cancel");
+
+      emit({ ...event, requestId: "e5" });
+      emit({
+        kind: "external-app-request-ended",
+        tabId,
+        owner: OWNER,
+        requestId: "e5",
+      });
+      expect(screen.queryByRole("group")).toBeNull();
+    });
+
+    const permissionRequest = (
+      tabId: string,
+      requestId: string,
+    ): BrowserEvent =>
+      ({
+        kind: "permission-requested",
+        tabId,
+        owner: OWNER,
+        requestId,
+        origin: "https://meet.google.com",
+        permissions: ["camera"],
+      }) as BrowserEvent;
+    const externalRequest = (tabId: string, requestId: string): BrowserEvent =>
+      ({
+        kind: "external-app-requested",
+        tabId,
+        owner: OWNER,
+        requestId,
+        origin: "https://meet.google.com",
+        scheme: "zoommtg",
+        url: "zoommtg://zoom.us/join",
+      }) as BrowserEvent;
+
+    it("shows two permission requests one after the other", async () => {
+      const { client, emit, tabId } = await setup();
+      emit(permissionRequest(tabId, "p1"));
+      emit({
+        ...permissionRequest(tabId, "p2"),
+        permissions: ["microphone"],
+      } as BrowserEvent);
+      expect(screen.getByRole("group").textContent).toContain("your camera");
+      fireEvent.click(screen.getByRole("button", { name: "Allow" }));
+      expect(client.answerPermission).toHaveBeenLastCalledWith("p1", true);
+      expect(screen.getByRole("group").textContent).toContain(
+        "your microphone",
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Don’t allow" }));
+      expect(client.answerPermission).toHaveBeenLastCalledWith("p2", false);
+      expect(screen.queryByRole("group")).toBeNull();
+    });
+
+    it("answers a permission and an external-app request in order", async () => {
+      const { client, emit, tabId } = await setup();
+      emit(externalRequest(tabId, "e1"));
+      emit(permissionRequest(tabId, "p1"));
+      expect(screen.getByRole("group").textContent).toContain("zoommtg:");
+      fireEvent.click(screen.getByRole("button", { name: "Open" }));
+      expect(client.answerExternalApp).toHaveBeenCalledWith("e1", "open");
+      expect(screen.getByRole("group").textContent).toContain("your camera");
+      fireEvent.click(screen.getByRole("button", { name: "Allow" }));
+      expect(client.answerPermission).toHaveBeenCalledWith("p1", true);
+      expect(screen.queryByRole("group")).toBeNull();
+    });
+
+    it("drops a replaced external-app request on its ended event", async () => {
+      const { client, emit, tabId } = await setup();
+      emit(externalRequest(tabId, "e1"));
+      emit(permissionRequest(tabId, "p1"));
+      emit(externalRequest(tabId, "e2"));
+      emit({
+        kind: "external-app-request-ended",
+        tabId,
+        owner: OWNER,
+        requestId: "e1",
+      });
+      // The permission request is still first; e2 waits behind it.
+      expect(screen.getByRole("group").textContent).toContain("your camera");
+      fireEvent.click(screen.getByRole("button", { name: "Allow" }));
+      expect(screen.getByRole("group").textContent).toContain("zoommtg:");
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(client.answerExternalApp).toHaveBeenCalledTimes(1);
+      expect(client.answerExternalApp).toHaveBeenCalledWith("e2", "cancel");
+    });
+
+    it("denies and cancels every queued request on unmount, and nothing else", async () => {
+      const { client, emit, tabId } = await setup();
+      emit(permissionRequest(tabId, "p1"));
+      emit(permissionRequest(tabId, "p2"));
+      emit(externalRequest(tabId, "e1"));
+      fireEvent.click(screen.getByRole("button", { name: "Allow" }));
+      expect(client.answerPermission).toHaveBeenCalledTimes(1);
+      cleanup();
+      expect(client.answerPermission).toHaveBeenCalledTimes(2);
+      expect(client.answerPermission).toHaveBeenLastCalledWith("p2", false);
+      expect(client.answerExternalApp).toHaveBeenCalledTimes(1);
+      expect(client.answerExternalApp).toHaveBeenCalledWith("e1", "cancel");
+    });
+
+    it("does not answer anything when unmounting with no requests", async () => {
+      const { client } = await setup();
+      cleanup();
+      expect(client.answerPermission).not.toHaveBeenCalled();
+      expect(client.answerExternalApp).not.toHaveBeenCalled();
+    });
+
+    it("says screen sharing is not available and offers the browser", async () => {
+      const { client, emit, tabId } = await setup();
+      emit({
+        kind: "permission-denied",
+        tabId,
+        owner: OWNER,
+        permission: "display-capture",
+        offerExternal: true,
+        url: "https://meet.google.com/abc",
+      });
+      expect(
+        screen.getByText("Screen sharing isn’t available in ticketd"),
+      ).toBeTruthy();
+      fireEvent.click(
+        within(screen.getByRole("status")).getByRole("button", {
+          name: "Open in your browser",
+        }),
+      );
+      expect(client.openExternalUrl).toHaveBeenCalledWith(
+        "https://meet.google.com/abc",
+      );
+    });
   });
 });
