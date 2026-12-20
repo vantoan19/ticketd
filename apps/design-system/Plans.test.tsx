@@ -72,7 +72,12 @@ it("switches between the Plan and its members at a narrow width", async () => {
 it("shows each member in its own Plan Board column", async () => {
   open(1500);
   await screen.findByLabelText("Plan record");
-  fireEvent.click(await screen.findByRole("radio", { name: "Board" }));
+  // With Details open beside it, the Plan header folds its views into a menu.
+  fireEvent.keyDown(
+    await screen.findByRole("button", { name: /^(Overview|List|Board|Flow)$/ }),
+    { key: "Enter" },
+  );
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "Board" }));
   const review = within(
     await screen.findByRole("region", { name: "In review column" }),
   );
