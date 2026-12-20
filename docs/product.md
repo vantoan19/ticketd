@@ -39,6 +39,13 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
 - **Attachments and drafts:** Local Attachments are immutable workspace-managed snapshots protected from quarantine by live references, Trash, recoverable drafts, and Undo states. Quarantine is reversible; purge is explicit and leaves identity/references intact with unavailable status. External Drive references and uploaded copies never delete remote files on detachment or cancellation.
 - **Bounded context graph:** Explicit relationship tables power item-centered and workspace graphs with explicit node/edge bounds and explicit omission markers; tags never synthesize edges.
 
+### Artifact handoffs
+
+- **Finding an Artifact** starts with the person's selection or exact reference. When the person names a Ticket, Plan or Document and the intended outcome, an Agent can continue the single matching active Artifact directly linked there after checking the complete set. Count distinct identities. Multiple plausible matches or even one match from related work alone require a choice. A partial search cannot establish uniqueness or absence.
+- **Ordinary saves** work from the CLI or a Chat with zero saved Agents. Only deliberately saved Workspace outputs are discoverable across Chats. Chat attachments and transcripts remain private to their Chat.
+- **Revising from a discussion** takes one [explicit request](adr/0055-artifact-revision-requests.md) for one result from the designated Agent. Normal tool permissions still apply. If the starting version has changed, preserve the draft and ask whether to apply the feedback to current or create a separate alternative. Keep the original feedback pinned.
+- **Unchanged contents** close an ordinary revision request with a visible no-change result and no new version. An explicit restore has different intent. Restoring v2 over v5 creates an unapproved v6 and preserves the intervening history.
+
 ### Ticket sources
 
 - **Authority vs. provenance ([ADR 0006](adr/0006-external-ticket-authority.md)):** Externally owned tickets synchronize authoritative tracker fields inbound while keeping local status progress, Activities, Plan membership, dependencies, and tags in ticketd. Publishing a locally owned ticket is a one-time outward transfer that preserves its ticketd identity. Explicitly taking ownership stops sync while preserving external provenance; discovery never recreates or re-claims taken-over tickets.

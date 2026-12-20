@@ -114,6 +114,12 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Files**: Desktop view listing a Workspace's Attachments.
 
+**Artifact** is a deliverable in a **Workspace** with one identity and a history of handoffs. Separate alternatives have distinct identities even when their files share a name.
+
+**Artifact version** is one complete handoff of an **Artifact**, including the exact contents of each member file. A pin identifies the version someone reviewed even after a later handoff becomes current.
+
+**Artifact revision request** is a person's explicit instruction in a discussion for one designated Agent to revise one **Artifact** from a particular **Artifact version**. An advice request leaves the decision to revise open.
+
 **File home**: An Attachment's live owner by precedence: direct attachment → ticket description link → update/details link → Document link (ties go to earliest reference). Trash, drafts, and Undo confer no home; homeless files are unused.
 
 **Quarantined Attachment / Purged Attachment**: Reversible move of unused local Attachment bytes out of active storage (`Quarantined`, still occupies disk and included in backups) vs. explicitly confirmed permanent byte deletion (`Purged`, retaining identity/references as unavailable). Pending purge requires explicit retry.
