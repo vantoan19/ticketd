@@ -1,4 +1,4 @@
-import { compactFixture } from "@/test/ticket-row-fixtures";
+import { withTicketRowFixtures } from "@/test/ticket-row-fixtures";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { useEffect, useLayoutEffect } from "react";
@@ -42,49 +42,50 @@ function installTicketFixture(longDescription: boolean) {
       }),
     );
   mockWindows("main");
-  mockIPC((command, payload) => {
-    const { filter, reference, projection } = (payload ?? {}) as {
-      filter?: FindFilter;
-      reference?: string;
-      projection?: string;
-    };
-    if (command === "plugin:event|listen")
-      throw new Error("No native event stream in the catalog");
-    if (command === "show_ticket")
-      return tickets.find((ticket) => ticket.reference === reference);
-    if (
-      filter &&
-      (command === "find_tickets_with_updates" ||
-        command === "find_ticket_rows" ||
-        command === "count_tickets")
-    ) {
-      const matches = tickets.filter(
-        (ticket) =>
-          (!filter.status || ticket.status === filter.status) &&
-          ticket.title.toLowerCase().includes(filter.query.toLowerCase()),
-      );
-      if (command === "count_tickets") {
-        const todo = matches.filter(
-          (ticket) => ticket.status === "Todo",
-        ).length;
-        return {
-          total: matches.length,
-          todo,
-          done: 0,
-          in_progress: matches.length - todo,
-          in_review: 0,
-          canceled: 0,
-          duplicate: 0,
-        };
+  mockIPC(
+    withTicketRowFixtures((command, payload) => {
+      const { filter, reference, projection } = (payload ?? {}) as {
+        filter?: FindFilter;
+        reference?: string;
+        projection?: string;
+      };
+      if (command === "plugin:event|listen")
+        throw new Error("No native event stream in the catalog");
+      if (command === "show_ticket")
+        return tickets.find((ticket) => ticket.reference === reference);
+      if (
+        filter &&
+        (command === "find_tickets_with_updates" || command === "count_tickets")
+      ) {
+        const matches = tickets.filter(
+          (ticket) =>
+            (!filter.status || ticket.status === filter.status) &&
+            ticket.title.toLowerCase().includes(filter.query.toLowerCase()),
+        );
+        if (command === "count_tickets") {
+          const todo = matches.filter(
+            (ticket) => ticket.status === "Todo",
+          ).length;
+          return {
+            total: matches.length,
+            todo,
+            done: 0,
+            in_progress: matches.length - todo,
+            in_review: 0,
+            canceled: 0,
+            duplicate: 0,
+          };
+        }
+
+        return projection
+          ? { items: matches, omitted: false }
+          : matches
+              .slice(filter.offset, filter.offset + filter.limit)
+              .map((ticket) => ({ ticket, latest_update: null }));
       }
-      if (command === "find_ticket_rows")
-        return matches.map((ticket) => compactFixture(ticket));
-      return projection
-        ? { items: matches, omitted: false }
-        : matches.map((ticket) => ({ ticket, latest_update: null }));
-    }
-    return bridgeDefault(command, reference ? { reference } : {});
-  });
+      return bridgeDefault(command, reference ? { reference } : {});
+    }),
+  );
   const stop = installWidthQueries(document.body);
   return () => {
     stop();
