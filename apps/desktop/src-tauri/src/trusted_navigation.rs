@@ -2,7 +2,8 @@
 //!
 //! IPC is trusted by webview label (`command_dispatch::is_trusted_ipc_webview`), so a trusted
 //! window that ever showed an outside page would hand that page every command. Trusted windows
-//! therefore only navigate to ticketd's own pages; any web link goes to the system browser.
+//! therefore only navigate to ticketd's own pages. On Windows, where only main-frame navigations
+//! are reported, a refused web link goes to the system browser; elsewhere it is only refused.
 
 use tauri::{Manager, Runtime, Url, Webview};
 use tauri_plugin_opener::OpenerExt;
@@ -11,7 +12,7 @@ use tauri_plugin_opener::OpenerExt;
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum NavigationDecision {
     Allow,
-    /// Refuse it, and show the page in the system browser when it is an ordinary web link.
+    /// Refuse it (on Windows, an ordinary web link then opens in the system browser).
     Refuse,
 }
 
@@ -80,7 +81,11 @@ pub(crate) fn on_navigation<R: Runtime>(webview: &Webview<R>, url: &Url) -> bool
     match decide(url, dev_url, preview_origin, cfg!(target_os = "windows")) {
         NavigationDecision::Allow => true,
         NavigationDecision::Refuse => {
-            if matches!(url.scheme(), "http" | "https")
+            // Only WebView2 reports main-frame navigations alone. Elsewhere this callback also
+            // sees iframe loads, including HTML previews of untrusted attachments, which must
+            // not be able to open the system browser without a click.
+            if cfg!(target_os = "windows")
+                && matches!(url.scheme(), "http" | "https")
                 && crate::browser::policy::validate_browser_url(url.as_str()).is_ok()
             {
                 let _ = app.opener().open_url(url.as_str(), None::<&str>);
