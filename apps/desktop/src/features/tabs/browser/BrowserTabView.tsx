@@ -30,6 +30,7 @@ import {
   type BrowserEvent,
   type MainObjectOwner,
 } from "@/lib/api/browser";
+import { useLatestRef } from "../use-latest-ref";
 import { BrowserNoticeBar } from "./BrowserNoticeBar";
 import {
   extractNoticeHost,
@@ -215,51 +216,15 @@ export function BrowserTabView({
     useState<BrowserOverlayPlaceholder | null>(null);
   const [signInWindowLabels, setSignInWindowLabels] = useState<string[]>([]);
 
-  const activeRef = useRef(active);
-  const initialUrlRef = useRef(initialUrl);
-  const openedRef = useRef(opened);
-  const loadErrorRef = useRef(loadError);
-  const editingUrlRef = useRef(editingUrl);
-  const onOpenNewTabRef = useRef(onOpenNewTab);
-  const onTabChangeRef = useRef(onTabChange);
-  const onKeepPreviewRef = useRef(onKeepPreview);
-  const onSignInWindowChangeRef = useRef(onSignInWindowChange);
-
-  useEffect(() => {
-    activeRef.current = active;
-  }, [active]);
-
-  useEffect(() => {
-    initialUrlRef.current = initialUrl;
-  }, [initialUrl]);
-
-  useEffect(() => {
-    openedRef.current = opened;
-  }, [opened]);
-
-  useEffect(() => {
-    loadErrorRef.current = loadError;
-  }, [loadError]);
-
-  useEffect(() => {
-    editingUrlRef.current = editingUrl;
-  }, [editingUrl]);
-
-  useEffect(() => {
-    onOpenNewTabRef.current = onOpenNewTab;
-  }, [onOpenNewTab]);
-
-  useEffect(() => {
-    onTabChangeRef.current = onTabChange;
-  }, [onTabChange]);
-
-  useEffect(() => {
-    onKeepPreviewRef.current = onKeepPreview;
-  }, [onKeepPreview]);
-
-  useEffect(() => {
-    onSignInWindowChangeRef.current = onSignInWindowChange;
-  }, [onSignInWindowChange]);
+  const activeRef = useLatestRef(active);
+  const initialUrlRef = useLatestRef(initialUrl);
+  const openedRef = useLatestRef(opened);
+  const loadErrorRef = useLatestRef(loadError);
+  const editingUrlRef = useLatestRef(editingUrl);
+  const onOpenNewTabRef = useLatestRef(onOpenNewTab);
+  const onTabChangeRef = useLatestRef(onTabChange);
+  const onKeepPreviewRef = useLatestRef(onKeepPreview);
+  const onSignInWindowChangeRef = useLatestRef(onSignInWindowChange);
 
   const ownerKind = owner.kind;
   const ownerId = owner.id;
@@ -270,7 +235,7 @@ export function BrowserTabView({
     if (boundsEqual(lastBoundsRef.current, next)) return;
     lastBoundsRef.current = next;
     void client.setBounds(tabId, next).catch(() => {});
-  }, [supported, client, tabId]);
+  }, [supported, client, tabId, openedRef]);
 
   // Open the native child webview once per tabId when supported and an initial URL is present.
   // Subsequent navigations update parent `tab.url` without re-opening or hiding the live view.
@@ -357,7 +322,20 @@ export function BrowserTabView({
         void client.setVisible(tabId, false).catch(() => {});
       }
     };
-  }, [supported, client, tabId, ownerKind, ownerId, closeOnUnmount]);
+  }, [
+    supported,
+    client,
+    tabId,
+    ownerKind,
+    ownerId,
+    closeOnUnmount,
+    activeRef,
+    editingUrlRef,
+    initialUrlRef,
+    loadErrorRef,
+    onTabChangeRef,
+    openedRef,
+  ]);
 
   // Sync native visibility for tab switching and failed-load overlay without
   // fighting the overlay screenshot-swap coordinator.
@@ -430,7 +408,17 @@ export function BrowserTabView({
         coordinatorRef.current = null;
       }
     };
-  }, [supported, opened, client, tabId, scheduleFrame, cancelFrame]);
+  }, [
+    supported,
+    opened,
+    client,
+    tabId,
+    scheduleFrame,
+    cancelFrame,
+    activeRef,
+    loadErrorRef,
+    openedRef,
+  ]);
 
   // Re-evaluate overlay state when active/loadError flips.
   useEffect(() => {
@@ -572,7 +560,15 @@ export function BrowserTabView({
       live = false;
       unlisten?.();
     };
-  }, [supported, client, tabId]);
+  }, [
+    supported,
+    client,
+    tabId,
+    editingUrlRef,
+    onOpenNewTabRef,
+    onSignInWindowChangeRef,
+    onTabChangeRef,
+  ]);
 
   // Select the address bar contents when entering edit mode.
   useEffect(() => {
@@ -635,7 +631,16 @@ export function BrowserTabView({
         });
       }
     },
-    [client, ownerId, ownerKind, tabId, url],
+    [
+      client,
+      ownerId,
+      ownerKind,
+      tabId,
+      url,
+      activeRef,
+      onTabChangeRef,
+      openedRef,
+    ],
   );
 
   const handleAddressSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -707,7 +712,7 @@ export function BrowserTabView({
       }
       // Blocked pop-up already consumed or tab closed.
     }
-  }, [client, tabId]);
+  }, [client, tabId, onOpenNewTabRef]);
 
   if (!supported) {
     const hasFallbackUrl = Boolean(url.trim());

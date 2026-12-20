@@ -681,7 +681,10 @@ export function ChatArtifactInspector({
           target.id === stageTab.id
         );
       case "terminal":
-        return stageTab.kind === "terminal" && target.tabId === stageTab.tabId;
+        return (
+          stageTab.kind === "terminal" &&
+          target.terminalId === stageTab.terminalId
+        );
       case "browser":
         return (
           stageTab.kind === "browser" && target.browserId === stageTab.browserId

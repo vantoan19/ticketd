@@ -1,5 +1,20 @@
+import { z } from "zod";
 import type { PreviewTarget } from "@/features/attachments/use-attachment-preview";
 import { clearMainObjectViewMemory } from "./record-tab-navigation";
+import {
+  attachmentTabSchema,
+  browserTabSchema,
+  createBrowserTarget,
+  createTerminalTarget,
+  finiteNumber,
+  formatBrowserTabTitle,
+  parsePersistedTab,
+  recordTabSchema,
+  terminalTabSchema,
+  type BrowserTabTarget,
+  type RecordTabFields,
+  type TerminalTabTarget,
+} from "./tab-targets";
 import {
   MIN_TABS_PANEL_WIDTH,
   mainObjectKey,
@@ -13,6 +28,7 @@ import {
 } from "./tabs-storage";
 
 export type { MainObjectKind } from "./tabs-storage";
+export { formatBrowserTabTitle };
 
 export type MainObjectOwner = {
   kind: MainObjectKind;
@@ -36,25 +52,9 @@ export type MainObjectTabTarget = { title: string } & (
       line?: number | undefined;
       jumpId?: number | undefined;
     }
-  | {
-      kind: "record";
-      recordKind: MainObjectRecordKind;
-      id: string;
-      reference?: string | undefined;
-    }
-  | {
-      kind: "terminal";
-      /** Stable device-local tab identity (persisted across relaunches). */
-      terminalId: string;
-      /** Live backend PTY id for the current process lifetime (never persisted). */
-      liveTerminalId?: string | undefined;
-      /** Explicit folder override picked via `Terminal in…`. */
-      folderOverride?: string | undefined;
-      cwd?: string | undefined;
-      shellName?: string | undefined;
-      hiddenFromAgents?: boolean | undefined;
-    }
-  | { kind: "browser"; browserId: string; url: string }
+  | RecordTabFields
+  | TerminalTabTarget
+  | BrowserTabTarget
 );
 
 export type MainObjectTerminalTab = Extract<
@@ -63,65 +63,11 @@ export type MainObjectTerminalTab = Extract<
 >;
 export type MainObjectBrowserTab = Extract<MainObjectTab, { kind: "browser" }>;
 
-let nextFallbackTabId = 0;
-
-function generateTabId(prefix: string): string {
-  return typeof crypto !== "undefined" &&
-    typeof crypto.randomUUID === "function"
-    ? crypto.randomUUID()
-    : `${prefix}-${Date.now()}-${++nextFallbackTabId}`;
-}
-
-/** Derives a concise tab label from a web URL, falling back to `"Browser"`. */
-export function formatBrowserTabTitle(url?: string | null): string {
-  const trimmed = url?.trim() ?? "";
-  if (!trimmed) return "Browser";
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.host.replace(/^www\./i, "") || trimmed;
-  } catch {
-    return trimmed;
-  }
-}
-
 /** Creates a fresh kept terminal tab target for a Ticket or Plan main object. */
-export function createMainObjectTerminalTarget(options?: {
-  terminalId?: string | undefined;
-  liveTerminalId?: string | undefined;
-  folderOverride?: string | undefined;
-  cwd?: string | undefined;
-  title?: string | undefined;
-  shellName?: string | undefined;
-  hiddenFromAgents?: boolean | undefined;
-}): Extract<MainObjectTabTarget, { kind: "terminal" }> {
-  return {
-    kind: "terminal",
-    terminalId: options?.terminalId ?? generateTabId("term"),
-    title: options?.title ?? options?.shellName ?? "Terminal",
-    ...(options?.liveTerminalId && { liveTerminalId: options.liveTerminalId }),
-    ...(options?.folderOverride && { folderOverride: options.folderOverride }),
-    ...(options?.cwd && { cwd: options.cwd }),
-    ...(options?.shellName && { shellName: options.shellName }),
-    ...(options?.hiddenFromAgents !== undefined && {
-      hiddenFromAgents: options.hiddenFromAgents,
-    }),
-  };
-}
+export const createMainObjectTerminalTarget = createTerminalTarget;
 
 /** Creates a fresh kept Browser tab target for a Ticket or Plan main object. */
-export function createMainObjectBrowserTarget(options?: {
-  browserId?: string | undefined;
-  url?: string | undefined;
-  title?: string | undefined;
-}): Extract<MainObjectTabTarget, { kind: "browser" }> {
-  const url = options?.url?.trim() ?? "";
-  return {
-    kind: "browser",
-    browserId: options?.browserId ?? generateTabId("browser"),
-    url,
-    title: options?.title?.trim() || formatBrowserTabTitle(url),
-  };
-}
+export const createMainObjectBrowserTarget = createBrowserTarget;
 
 export type RestoredTerminalSyncEntry = {
   tabId: string;
@@ -198,118 +144,30 @@ function stripTabFields(tab: MainObjectTab): MainObjectTabTarget {
   return copy as MainObjectTabTarget;
 }
 
-function parsePreviewTarget(raw: unknown): PreviewTarget | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const candidate = raw as Record<string, unknown>;
-  if (typeof candidate.uri === "string" && candidate.uri.length > 0) {
-    return { uri: candidate.uri };
-  }
-  if (typeof candidate.id === "string" && candidate.id.length > 0) {
-    if (candidate.initial && typeof candidate.initial === "object") {
-      return {
-        id: candidate.id,
-        initial: candidate.initial as NonNullable<
-          Extract<PreviewTarget, { id: string }>["initial"]
-        >,
-      };
-    }
-    return { id: candidate.id };
-  }
-  return null;
-}
+const fileTabSchema = z.object({
+  kind: z.literal("file"),
+  title: z.string(),
+  path: z.string().min(1),
+  line: finiteNumber,
+  jumpId: finiteNumber,
+});
 
+const mainObjectTabTargetSchema = z.discriminatedUnion("kind", [
+  attachmentTabSchema,
+  fileTabSchema,
+  recordTabSchema,
+  terminalTabSchema,
+  browserTabSchema,
+]);
+
+/** Parses one persisted tab; unknown kinds and invalid entries return `null`. */
 export function parseMainObjectTabTarget(
   raw: unknown,
 ): MainObjectTabTarget | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const candidate = raw as Record<string, unknown>;
-  if (
-    typeof candidate.title !== "string" ||
-    typeof candidate.kind !== "string"
-  ) {
-    return null;
-  }
-  const title = candidate.title;
-  switch (candidate.kind) {
-    case "attachment": {
-      const target = parsePreviewTarget(candidate.target);
-      return target ? { kind: "attachment", title, target } : null;
-    }
-    case "file": {
-      if (typeof candidate.path !== "string" || candidate.path.length === 0) {
-        return null;
-      }
-      return {
-        kind: "file",
-        title,
-        path: candidate.path,
-        ...(typeof candidate.line === "number" &&
-          Number.isFinite(candidate.line) && { line: candidate.line }),
-        ...(typeof candidate.jumpId === "number" &&
-          Number.isFinite(candidate.jumpId) && { jumpId: candidate.jumpId }),
-      };
-    }
-    case "record": {
-      if (
-        (candidate.recordKind !== "ticket" &&
-          candidate.recordKind !== "plan" &&
-          candidate.recordKind !== "document") ||
-        typeof candidate.id !== "string" ||
-        candidate.id.length === 0
-      ) {
-        return null;
-      }
-      return {
-        kind: "record",
-        title,
-        recordKind: candidate.recordKind,
-        id: candidate.id,
-        ...(typeof candidate.reference === "string" && {
-          reference: candidate.reference,
-        }),
-      };
-    }
-    case "terminal": {
-      if (
-        typeof candidate.terminalId !== "string" ||
-        candidate.terminalId.length === 0
-      ) {
-        return null;
-      }
-      return {
-        kind: "terminal",
-        title,
-        terminalId: candidate.terminalId,
-        ...(typeof candidate.folderOverride === "string" && {
-          folderOverride: candidate.folderOverride,
-        }),
-        ...(typeof candidate.cwd === "string" && { cwd: candidate.cwd }),
-        ...(typeof candidate.shellName === "string" && {
-          shellName: candidate.shellName,
-        }),
-        ...(typeof candidate.hiddenFromAgents === "boolean" && {
-          hiddenFromAgents: candidate.hiddenFromAgents,
-        }),
-      };
-    }
-    case "browser": {
-      if (
-        typeof candidate.browserId !== "string" ||
-        candidate.browserId.length === 0 ||
-        typeof candidate.url !== "string"
-      ) {
-        return null;
-      }
-      return {
-        kind: "browser",
-        title,
-        browserId: candidate.browserId,
-        url: candidate.url,
-      };
-    }
-    default:
-      return null;
-  }
+  return parsePersistedTab<MainObjectTabTarget>(
+    mainObjectTabTargetSchema as z.ZodType<MainObjectTabTarget>,
+    raw,
+  );
 }
 
 function hydrateTabs(

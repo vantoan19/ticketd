@@ -235,6 +235,27 @@ describe("main-object-tabs registry & device-local persistence", () => {
       }),
     ).toBeNull();
     expect(
+      parseMainObjectTabTarget({
+        kind: "attachment",
+        title: "x",
+        target: { id: "att-1", initial: { nope: true } },
+      }),
+    ).toEqual({
+      kind: "attachment",
+      title: "x",
+      target: { id: "att-1" },
+    });
+    expect(
+      parseMainObjectTabTarget({
+        kind: "terminal",
+        title: "x",
+        terminalId: "",
+      }),
+    ).toBeNull();
+    expect(
+      parseMainObjectTabTarget({ kind: "file", title: "x", path: 4 }),
+    ).toBeNull();
+    expect(
       mainObjectTabKey({ kind: "file", title: "a.ts", path: "/a.ts" }),
     ).toBeTruthy();
 

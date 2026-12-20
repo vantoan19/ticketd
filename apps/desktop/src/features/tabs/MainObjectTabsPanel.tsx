@@ -41,19 +41,11 @@ import {
   type MainObjectTab,
   type MainObjectTabStore,
 } from "./main-object-tabs";
+import { isEditablePanelTarget } from "./tab-targets";
 import { useTabsShortcuts } from "./use-tabs-shortcuts";
 
 const ACTIVE_OVERLAY_SELECTOR =
   '[role="dialog"]:not([data-state="closed"]), [role="alertdialog"]:not([data-state="closed"]), [role="menu"]:not([data-state="closed"]), [role="listbox"]:not([data-state="closed"]), [data-slot="popover-content"]:not([data-state="closed"])';
-
-function isEditablePanelTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
-  return Boolean(
-    target.closest(
-      'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
-    ),
-  );
-}
 
 function LiveTicketTabIcon({
   reference,

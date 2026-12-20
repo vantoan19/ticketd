@@ -331,8 +331,8 @@ describe("ChatTabsPanel terminal lifecycle & Hide from agents", () => {
     const store = createChatFileTabs().forChat("chat-persist");
     const target = createChatTerminalTarget({
       folderOverride: "/tmp/work",
-      folder: "/tmp/work",
-      terminalId: "live-pty-99",
+      cwd: "/tmp/work",
+      liveTerminalId: "live-pty-99",
       title: "npm run dev",
       shellName: "zsh",
       hiddenFromAgents: true,
@@ -346,7 +346,7 @@ describe("ChatTabsPanel terminal lifecycle & Hide from agents", () => {
     if (restored?.kind === "terminal") {
       expect(restored.folderOverride).toBe("/tmp/work");
       expect(restored.hiddenFromAgents).toBe(true);
-      expect(restored.terminalId).toBeUndefined();
+      expect(restored.liveTerminalId).toBeUndefined();
     }
   });
 });

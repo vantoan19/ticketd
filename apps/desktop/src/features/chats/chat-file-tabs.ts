@@ -1,10 +1,22 @@
 import { createContext } from "react";
+import { z } from "zod";
 import type { PreviewTarget } from "@/features/attachments/use-attachment-preview";
 import type { ChatAttachment } from "@/features/chats/client";
+import type { RestoredTerminalSyncEntry } from "@/features/tabs/main-object-tabs";
 import {
+  attachmentTabSchema,
+  browserTabSchema,
+  createBrowserTarget,
+  createTerminalTarget,
+  finiteNumber,
   formatBrowserTabTitle,
-  type RestoredTerminalSyncEntry,
-} from "@/features/tabs/main-object-tabs";
+  parsePersistedTab,
+  recordTabSchema,
+  terminalTabSchema,
+  type BrowserTabTarget,
+  type RecordTabFields,
+  type TerminalTabTarget,
+} from "@/features/tabs/tab-targets";
 import {
   readMainObjectTabs,
   writeMainObjectTabs,
@@ -28,80 +40,20 @@ export type ChatFileTarget = { title: string } & (
   | { kind: "output"; id: string; output: ChatOutput; toolId?: string }
   | { kind: "background-task"; taskId: string }
   | { kind: "document"; id: string }
-  | {
-      kind: "record";
-      recordKind: "ticket" | "plan" | "document";
-      id: string;
-      reference?: string | undefined;
-    }
-  | {
-      kind: "terminal";
-      tabId: string;
-      terminalId?: string;
-      folderOverride?: string;
-      folder?: string;
-      shellName?: string;
-      hiddenFromAgents?: boolean;
-    }
-  | {
-      kind: "browser";
-      browserId: string;
-      url: string;
-    }
+  | RecordTabFields
+  | TerminalTabTarget
+  | BrowserTabTarget
 );
 
 export type ChatRecordTab = Extract<ChatFileTab, { kind: "record" }>;
 export type ChatTerminalTab = Extract<ChatFileTab, { kind: "terminal" }>;
 export type ChatBrowserTab = Extract<ChatFileTab, { kind: "browser" }>;
 
-let nextFallbackTerminalTabId = 0;
-
 /** Creates a fresh kept Browser tab target for a Chat. */
-export function createChatBrowserTarget(options?: {
-  browserId?: string | undefined;
-  url?: string | undefined;
-  title?: string | undefined;
-}): Extract<ChatFileTarget, { kind: "browser" }> {
-  const browserId =
-    options?.browserId ??
-    (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-      ? crypto.randomUUID()
-      : `browser-${Date.now()}-${++nextFallbackTerminalTabId}`);
-  const url = options?.url?.trim() ?? "";
-  return {
-    kind: "browser",
-    browserId,
-    url,
-    title: options?.title?.trim() || formatBrowserTabTitle(url),
-  };
-}
+export const createChatBrowserTarget = createBrowserTarget;
 
 /** Creates a fresh kept terminal tab target for a Chat. */
-export function createChatTerminalTarget(options?: {
-  folderOverride?: string | undefined;
-  folder?: string | undefined;
-  terminalId?: string | undefined;
-  title?: string | undefined;
-  shellName?: string | undefined;
-  hiddenFromAgents?: boolean | undefined;
-}): Extract<ChatFileTarget, { kind: "terminal" }> {
-  const tabId =
-    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-      ? crypto.randomUUID()
-      : `term-${Date.now()}-${++nextFallbackTerminalTabId}`;
-  return {
-    kind: "terminal",
-    tabId,
-    title: options?.title ?? options?.shellName ?? "Terminal",
-    ...(options?.terminalId && { terminalId: options.terminalId }),
-    ...(options?.folderOverride && { folderOverride: options.folderOverride }),
-    ...(options?.folder && { folder: options.folder }),
-    ...(options?.shellName && { shellName: options.shellName }),
-    ...(options?.hiddenFromAgents !== undefined && {
-      hiddenFromAgents: options.hiddenFromAgents,
-    }),
-  };
-}
+export const createChatTerminalTarget = createTerminalTarget;
 
 export type OpenChatFile = (
   file: ChatFileTarget,
@@ -190,7 +142,7 @@ function fileIdentity(file: ChatFileTarget) {
     case "record":
       return JSON.stringify([file.kind, file.recordKind, file.id]);
     case "terminal":
-      return JSON.stringify([file.kind, file.tabId]);
+      return JSON.stringify([file.kind, file.terminalId]);
     case "browser":
       return JSON.stringify([file.kind, file.browserId]);
   }
@@ -202,189 +154,90 @@ function stripTabFields(tab: ChatFileTab): ChatFileTarget {
   delete target.preview;
   // Terminal tabs reopen as fresh shells after app relaunch rather than reattaching dead PTY IDs.
   if (tab.kind === "terminal") {
-    delete target.terminalId;
+    delete target.liveTerminalId;
   }
   return target as ChatFileTarget;
 }
 
-function parsePreviewTarget(raw: unknown): PreviewTarget | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+const sentTabSchema = z.object({
+  kind: z.literal("sent"),
+  title: z.string(),
+  file: z.object({ id: z.string(), name: z.string(), media_type: z.string() }),
+});
+
+const imageTabSchema = z.object({
+  kind: z.literal("image"),
+  title: z.string(),
+  path: z.string(),
+  src: z.string().optional().catch(undefined),
+});
+
+const diffTabSchema = z.object({
+  kind: z.literal("diff"),
+  title: z.string(),
+  path: z.string(),
+  toolId: z.string().optional().catch(undefined),
+  line: finiteNumber,
+  jumpId: finiteNumber,
+});
+
+const outputTabSchema = z.object({
+  kind: z.literal("output"),
+  title: z.string(),
+  id: z.string(),
+  output: z.object({
+    command: z.string(),
+    text: z.string(),
+    wrap: z.boolean(),
+  }),
+  toolId: z.string().optional().catch(undefined),
+});
+
+const backgroundTaskTabSchema = z.object({
+  kind: z.literal("background-task"),
+  title: z.string(),
+  taskId: z.string(),
+});
+
+const documentTabSchema = z.object({
+  kind: z.literal("document"),
+  title: z.string(),
+  id: z.string().min(1),
+});
+
+const chatFileTargetSchema = z.discriminatedUnion("kind", [
+  attachmentTabSchema,
+  sentTabSchema,
+  imageTabSchema,
+  diffTabSchema,
+  outputTabSchema,
+  backgroundTaskTabSchema,
+  documentTabSchema,
+  recordTabSchema,
+  terminalTabSchema,
+  browserTabSchema,
+]);
+
+/**
+ * Terminal tabs saved before the Chat and main-object stores shared one
+ * vocabulary named the stable identity `tabId` and the folder `folder`. The
+ * old live PTY `terminalId` was never persisted, so a saved `tabId` means the
+ * old shape.
+ */
+function upgradeLegacyTerminal(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
   const candidate = raw as Record<string, unknown>;
-  if (typeof candidate.uri === "string" && candidate.uri.length > 0) {
-    return { uri: candidate.uri };
-  }
-  if (typeof candidate.id === "string" && candidate.id.length > 0) {
-    if (candidate.initial && typeof candidate.initial === "object") {
-      return {
-        id: candidate.id,
-        initial: candidate.initial as NonNullable<
-          Extract<PreviewTarget, { id: string }>["initial"]
-        >,
-      };
-    }
-    return { id: candidate.id };
-  }
-  return null;
+  if (candidate.kind !== "terminal" || !("tabId" in candidate)) return raw;
+  const { tabId, folder, ...rest } = candidate;
+  delete rest.terminalId;
+  return { ...rest, terminalId: tabId, cwd: folder };
 }
 
 function parseChatFileTarget(raw: unknown): ChatFileTarget | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const candidate = raw as Record<string, unknown>;
-  if (
-    typeof candidate.title !== "string" ||
-    typeof candidate.kind !== "string"
-  ) {
-    return null;
-  }
-  const title = candidate.title;
-  switch (candidate.kind) {
-    case "attachment": {
-      const target = parsePreviewTarget(candidate.target);
-      return target ? { kind: "attachment", title, target } : null;
-    }
-    case "sent": {
-      const file = candidate.file;
-      if (!file || typeof file !== "object" || Array.isArray(file)) return null;
-      const sent = file as Record<string, unknown>;
-      if (
-        typeof sent.id !== "string" ||
-        typeof sent.name !== "string" ||
-        typeof sent.media_type !== "string"
-      ) {
-        return null;
-      }
-      return {
-        kind: "sent",
-        title,
-        file: {
-          id: sent.id,
-          name: sent.name,
-          media_type: sent.media_type,
-        },
-      };
-    }
-    case "image": {
-      if (typeof candidate.path !== "string") return null;
-      return {
-        kind: "image",
-        title,
-        path: candidate.path,
-        ...(typeof candidate.src === "string" && { src: candidate.src }),
-      };
-    }
-    case "diff": {
-      if (typeof candidate.path !== "string") return null;
-      return {
-        kind: "diff",
-        title,
-        path: candidate.path,
-        ...(typeof candidate.toolId === "string" && {
-          toolId: candidate.toolId,
-        }),
-        ...(typeof candidate.line === "number" &&
-          Number.isFinite(candidate.line) && { line: candidate.line }),
-        ...(typeof candidate.jumpId === "number" &&
-          Number.isFinite(candidate.jumpId) && { jumpId: candidate.jumpId }),
-      };
-    }
-    case "output": {
-      const output = candidate.output;
-      if (
-        typeof candidate.id !== "string" ||
-        !output ||
-        typeof output !== "object" ||
-        Array.isArray(output)
-      ) {
-        return null;
-      }
-      const out = output as Record<string, unknown>;
-      if (
-        typeof out.command !== "string" ||
-        typeof out.text !== "string" ||
-        typeof out.wrap !== "boolean"
-      ) {
-        return null;
-      }
-      return {
-        kind: "output",
-        title,
-        id: candidate.id,
-        output: { command: out.command, text: out.text, wrap: out.wrap },
-        ...(typeof candidate.toolId === "string" && {
-          toolId: candidate.toolId,
-        }),
-      };
-    }
-    case "background-task": {
-      if (typeof candidate.taskId !== "string") return null;
-      return { kind: "background-task", title, taskId: candidate.taskId };
-    }
-    case "document": {
-      if (typeof candidate.id !== "string" || candidate.id.length === 0) {
-        return null;
-      }
-      return { kind: "document", title, id: candidate.id };
-    }
-    case "record": {
-      if (
-        (candidate.recordKind !== "ticket" &&
-          candidate.recordKind !== "plan" &&
-          candidate.recordKind !== "document") ||
-        typeof candidate.id !== "string" ||
-        candidate.id.length === 0
-      ) {
-        return null;
-      }
-      return {
-        kind: "record",
-        recordKind: candidate.recordKind,
-        id: candidate.id,
-        title,
-        ...(typeof candidate.reference === "string" && {
-          reference: candidate.reference,
-        }),
-      };
-    }
-    case "terminal": {
-      if (typeof candidate.tabId !== "string" || candidate.tabId.length === 0) {
-        return null;
-      }
-      return {
-        kind: "terminal",
-        tabId: candidate.tabId,
-        title,
-        ...(typeof candidate.folderOverride === "string" && {
-          folderOverride: candidate.folderOverride,
-        }),
-        ...(typeof candidate.folder === "string" && {
-          folder: candidate.folder,
-        }),
-        ...(typeof candidate.shellName === "string" && {
-          shellName: candidate.shellName,
-        }),
-        ...(typeof candidate.hiddenFromAgents === "boolean" && {
-          hiddenFromAgents: candidate.hiddenFromAgents,
-        }),
-      };
-    }
-    case "browser": {
-      if (
-        typeof candidate.browserId !== "string" ||
-        candidate.browserId.length === 0 ||
-        typeof candidate.url !== "string"
-      ) {
-        return null;
-      }
-      return {
-        kind: "browser",
-        browserId: candidate.browserId,
-        url: candidate.url,
-        title,
-      };
-    }
-    default:
-      return null;
-  }
+  return parsePersistedTab<ChatFileTarget>(
+    chatFileTargetSchema as z.ZodType<ChatFileTarget>,
+    upgradeLegacyTerminal(raw),
+  );
 }
 
 function hydrateChatState(
@@ -542,8 +395,8 @@ function createTabStore(objectKey: string, storage?: Storage) {
       key: string,
       patch: {
         title?: string | undefined;
-        terminalId?: string | undefined;
-        folder?: string | undefined;
+        liveTerminalId?: string | undefined;
+        cwd?: string | undefined;
         shellName?: string | undefined;
         hiddenFromAgents?: boolean | undefined;
       },
@@ -556,8 +409,10 @@ function createTabStore(objectKey: string, storage?: Storage) {
       const next: ChatTerminalTab = {
         ...current,
         ...(patch.title !== undefined && { title: patch.title }),
-        ...(patch.terminalId !== undefined && { terminalId: patch.terminalId }),
-        ...(patch.folder !== undefined && { folder: patch.folder }),
+        ...(patch.liveTerminalId !== undefined && {
+          liveTerminalId: patch.liveTerminalId,
+        }),
+        ...(patch.cwd !== undefined && { cwd: patch.cwd }),
         ...(patch.shellName !== undefined && { shellName: patch.shellName }),
         ...(patch.hiddenFromAgents !== undefined && {
           hiddenFromAgents: patch.hiddenFromAgents,
@@ -565,8 +420,8 @@ function createTabStore(objectKey: string, storage?: Storage) {
       };
       if (
         next.title === current.title &&
-        next.terminalId === current.terminalId &&
-        next.folder === current.folder &&
+        next.liveTerminalId === current.liveTerminalId &&
+        next.cwd === current.cwd &&
         next.shellName === current.shellName &&
         next.hiddenFromAgents === current.hiddenFromAgents
       ) {
@@ -620,17 +475,17 @@ function createTabStore(objectKey: string, storage?: Storage) {
       const updated: ChatFileTab[] = [];
       for (const tab of state.open) {
         if (tab.kind === "terminal") {
-          if (dropped.has(tab.tabId)) {
+          if (dropped.has(tab.terminalId)) {
             changed = true;
             continue;
           }
-          const match = byId.get(tab.tabId);
+          const match = byId.get(tab.terminalId);
           if (match) {
             seen.add(match.tabId);
             const nextTab: ChatTerminalTab = {
               ...tab,
-              terminalId: match.liveTerminalId,
-              folder: match.folder,
+              liveTerminalId: match.liveTerminalId,
+              cwd: match.folder,
               title: match.title,
               ...(match.shellName !== undefined && {
                 shellName: match.shellName,
@@ -640,8 +495,8 @@ function createTabStore(objectKey: string, storage?: Storage) {
               }),
             };
             if (
-              nextTab.terminalId !== tab.terminalId ||
-              nextTab.folder !== tab.folder ||
+              nextTab.liveTerminalId !== tab.liveTerminalId ||
+              nextTab.cwd !== tab.cwd ||
               nextTab.title !== tab.title ||
               nextTab.shellName !== tab.shellName ||
               nextTab.hiddenFromAgents !== tab.hiddenFromAgents
@@ -659,9 +514,9 @@ function createTabStore(objectKey: string, storage?: Storage) {
         if (seen.has(entry.tabId)) continue;
         const target: Extract<ChatFileTarget, { kind: "terminal" }> = {
           kind: "terminal",
-          tabId: entry.tabId,
-          terminalId: entry.liveTerminalId,
-          folder: entry.folder,
+          terminalId: entry.tabId,
+          liveTerminalId: entry.liveTerminalId,
+          cwd: entry.folder,
           title: entry.title,
           ...(entry.shellName !== undefined && { shellName: entry.shellName }),
           ...(entry.hiddenFromAgents !== undefined && {
