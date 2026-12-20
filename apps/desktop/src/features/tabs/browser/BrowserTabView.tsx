@@ -17,6 +17,7 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -28,7 +29,7 @@ import {
   type BrowserBounds,
   type BrowserClient,
   type BrowserEvent,
-  type MainObjectOwner,
+  type BrowserOwner,
 } from "@/lib/api/browser";
 import { useLatestRef } from "../use-latest-ref";
 import { BrowserNoticeBar } from "./BrowserNoticeBar";
@@ -56,8 +57,8 @@ export interface BrowserTabMetadataChange {
 export interface BrowserTabViewProps {
   /** Stable identifier for this Browser tab in the native host. */
   tabId: string;
-  /** Main object (Chat, Ticket, or Plan) that owns this Browser tab. */
-  owner: MainObjectOwner;
+  /** Main object (Chat, Ticket, or Plan) or scratch window that owns this Browser tab. */
+  owner: BrowserOwner;
   /** Initial web address to load when creating the native Browser view. */
   initialUrl: string;
   /** Whether this tab is currently the active visible tab inside TabsPanel. */
@@ -80,6 +81,8 @@ export interface BrowserTabViewProps {
   onKeepPreview?: () => void;
   /** Called when an isolated sign-in pop-up window opens or all sign-in windows for this tab close. */
   onSignInWindowChange?: (open: boolean) => void;
+  /** Extra toolbar action after “Open in your browser”; receives the current address. */
+  toolbarAction?: (url: string) => ReactNode;
   /** Injectable Browser API client (defaults to `browserClient`). */
   client?: BrowserClient;
   /** Injectable file-reveal callback for downloaded files (defaults to `revealItemInDir`). */
@@ -176,6 +179,7 @@ export function BrowserTabView({
   onTabChange,
   onKeepPreview,
   onSignInWindowChange,
+  toolbarAction,
   client: clientOverride,
   revealDownload,
   isWindows,
@@ -260,7 +264,7 @@ export function BrowserTabView({
 
     const initialBounds = readViewportBounds(viewportRef.current);
     lastBoundsRef.current = initialBounds;
-    const initialOwner: MainObjectOwner = { kind: ownerKind, id: ownerId };
+    const initialOwner: BrowserOwner = { kind: ownerKind, id: ownerId };
     const startVisible = activeRef.current && loadErrorRef.current === null;
 
     void client
@@ -863,6 +867,7 @@ export function BrowserTabView({
         >
           <ArrowUpRight aria-hidden="true" />
         </IconButton>
+        {toolbarAction?.(url)}
       </div>
 
       <div

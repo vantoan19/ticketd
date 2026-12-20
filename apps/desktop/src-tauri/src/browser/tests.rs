@@ -15,9 +15,9 @@ use tauri::{
 };
 
 use super::manager::{
-    BROWSER_DATA_STORE_ID, BROWSER_TAB_LABEL_PREFIX, BrowserBounds, BrowserOwnershipIndex,
-    BrowserScreenshotResult, BrowserTabMeta, MainObjectOwner, NavigationHistory, PageLoadOutcome,
-    USER_GESTURE_WINDOW, WINDOWS_BROWSER_DATA_DIR_NAME, WindowsDirClearOutcome,
+    BROWSER_DATA_STORE_ID, BROWSER_TAB_LABEL_PREFIX, BrowserBounds, BrowserOwner,
+    BrowserOwnershipIndex, BrowserScreenshotResult, BrowserTabMeta, NavigationHistory,
+    PageLoadOutcome, USER_GESTURE_WINDOW, WINDOWS_BROWSER_DATA_DIR_NAME, WindowsDirClearOutcome,
     classify_page_load_failure, clear_windows_browser_data_dir, is_popup_user_initiated,
     screenshot_from_png, tab_webview_label, validate_navigation_target, windows_browser_data_dir,
 };
@@ -71,7 +71,7 @@ fn capabilities_grant_zero_permissions_to_browser_webviews() {
         );
         for label in windows.iter().chain(webviews.iter()) {
             assert!(
-                matches!(*label, "main" | "quick-capture"),
+                matches!(*label, "main" | "quick-capture" | "scratch-browser-*"),
                 "{filename} must not grant permissions to {label}"
             );
             assert!(
@@ -92,6 +92,11 @@ fn capabilities_grant_zero_permissions_to_browser_webviews() {
         if filename == "quick-capture.json" {
             seen_quick_capture = true;
         }
+        if filename == "browser-scratch.json" {
+            // The window's own webview only: the tab webviews inside it stay at zero grants.
+            assert!(windows.is_empty());
+            assert_eq!(webviews, vec!["scratch-browser-*"]);
+        }
     }
 
     assert!(seen_default, "expected capabilities/default.json");
@@ -106,6 +111,7 @@ fn attachment_media_and_ipc_reject_browser_webview_labels() {
     assert!(attachment_media_allows_webview("main"));
     assert!(is_trusted_ipc_webview("main"));
     assert!(is_trusted_ipc_webview("quick-capture"));
+    assert!(is_trusted_ipc_webview("scratch-browser-3"));
 
     for isolated in [
         "browser-tab-1",
@@ -240,13 +246,13 @@ async fn preview_host_origins_are_recognized_for_browser_isolation() {
 #[test]
 fn ownership_index_closes_only_target_owner_tabs_and_signin_windows() {
     let mut index = BrowserOwnershipIndex::default();
-    let chat_a = MainObjectOwner::Chat {
+    let chat_a = BrowserOwner::Chat {
         id: "shared-id".into(),
     };
-    let ticket_a = MainObjectOwner::Ticket {
+    let ticket_a = BrowserOwner::Ticket {
         id: "shared-id".into(),
     };
-    let plan_b = MainObjectOwner::Plan {
+    let plan_b = BrowserOwner::Plan {
         id: "plan-1".into(),
     };
 
@@ -276,6 +282,43 @@ fn ownership_index_closes_only_target_owner_tabs_and_signin_windows() {
 }
 
 #[test]
+fn a_scratch_owner_is_hosted_by_its_own_window_and_closes_with_it() {
+    let scratch = BrowserOwner::Scratch {
+        id: "scratch-browser-4".into(),
+    };
+    let other = BrowserOwner::Scratch {
+        id: "scratch-browser-5".into(),
+    };
+    let chat = BrowserOwner::Chat { id: "c-1".into() };
+
+    assert!(scratch.validate().is_ok());
+    assert_eq!(scratch.host_window_label(), "scratch-browser-4");
+    assert_eq!(chat.host_window_label(), "main");
+    // A scratch owner must name a scratch window, so it cannot stand in for the main window.
+    for bad in ["main", "browser-tab-1", "", "  "] {
+        assert!(
+            BrowserOwner::Scratch { id: bad.into() }.validate().is_err(),
+            "expected err for {bad:?}"
+        );
+    }
+    assert_eq!(
+        serde_json::to_value(&scratch).unwrap(),
+        serde_json::json!({ "kind": "scratch", "id": "scratch-browser-4" })
+    );
+
+    let mut index = BrowserOwnershipIndex::default();
+    index.register_tab("t-scratch", scratch.clone());
+    index.register_signin("browser-signin-9", scratch.clone());
+    index.register_tab("t-other", other);
+    index.register_tab("t-chat", chat);
+    let (tabs, signins) = index.close_owner(&scratch);
+    assert_eq!(tabs, vec!["t-scratch".to_owned()]);
+    assert_eq!(signins, vec!["browser-signin-9".to_owned()]);
+    let (remaining, _) = index.clear_all();
+    assert_eq!(remaining.len(), 2);
+}
+
+#[test]
 fn tab_ids_bounds_and_owners_validate_input() {
     assert_eq!(
         tab_webview_label("tab_1-a").unwrap(),
@@ -285,17 +328,9 @@ fn tab_ids_bounds_and_owners_validate_input() {
         assert!(tab_webview_label(bad).is_err(), "expected err for {bad}");
     }
 
-    assert!(MainObjectOwner::Chat { id: "".into() }.validate().is_err());
-    assert!(
-        MainObjectOwner::Ticket { id: "  ".into() }
-            .validate()
-            .is_err()
-    );
-    assert!(
-        MainObjectOwner::Plan { id: "p-1".into() }
-            .validate()
-            .is_ok()
-    );
+    assert!(BrowserOwner::Chat { id: "".into() }.validate().is_err());
+    assert!(BrowserOwner::Ticket { id: "  ".into() }.validate().is_err());
+    assert!(BrowserOwner::Plan { id: "p-1".into() }.validate().is_ok());
 
     assert!(
         BrowserBounds {
@@ -561,7 +596,7 @@ async fn controlled_http_server_verifies_shared_store_persistence_isolation_canc
     let read_cookie = |path: &Path| fs::read_to_string(path).ok();
 
     // 1. Sign in from a Chat-owned Browser tab; cookie persists in the shared Browser store.
-    let _chat_owner = MainObjectOwner::Chat {
+    let _chat_owner = BrowserOwner::Chat {
         id: "chat-1".into(),
     };
     let (status, set_cookie, body) = send_local_http_request(addr, "POST", "/login", None).await;
@@ -573,10 +608,10 @@ async fn controlled_http_server_verifies_shared_store_persistence_isolation_canc
 
     // 2. Ticket and Plan Browser tabs share the same store and see the signed-in session.
     for _other_owner in [
-        MainObjectOwner::Ticket {
+        BrowserOwner::Ticket {
             id: "ticket-1".into(),
         },
-        MainObjectOwner::Plan {
+        BrowserOwner::Plan {
             id: "plan-1".into(),
         },
     ] {
@@ -663,7 +698,7 @@ async fn preview_host_origin_is_rejected_synchronously_without_mutating_tab_stat
     let mut tab = BrowserTabMeta::new(
         "tab-1".into(),
         "browser-tab-tab-1".into(),
-        MainObjectOwner::Chat {
+        BrowserOwner::Chat {
             id: "chat-1".into(),
         },
         "https://example.com/".into(),
@@ -701,7 +736,7 @@ fn popup_user_initiation_blocks_unsolicited_popups_on_visible_tabs_unless_gestur
     let mut tab = BrowserTabMeta::new(
         "tab-pop".into(),
         "browser-tab-tab-pop".into(),
-        MainObjectOwner::Ticket { id: "T-1".into() },
+        BrowserOwner::Ticket { id: "T-1".into() },
         "https://app.example.com/".into(),
         BrowserBounds {
             x: 0.0,
@@ -827,7 +862,7 @@ fn page_load_failure_detection_handles_windows_and_macos_error_urls() {
     let mut tab = BrowserTabMeta::new(
         "tab-err".into(),
         "browser-tab-tab-err".into(),
-        MainObjectOwner::Plan { id: "P-1".into() },
+        BrowserOwner::Plan { id: "P-1".into() },
         "https://unreachable.example.test/".into(),
         BrowserBounds {
             x: 0.0,

@@ -890,7 +890,7 @@ function ExternalLink({
   );
   // A link that cannot open (not http/https) has no menu either.
   if (!isWeb) return link;
-  if (webLink.hasMainObject && webLink.browserSupported) {
+  if (webLink.canOpenInApp && webLink.browserSupported) {
     return (
       <ExternalLinkMenu
         href={href}

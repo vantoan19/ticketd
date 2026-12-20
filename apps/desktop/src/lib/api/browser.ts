@@ -11,13 +11,14 @@ import type { BrowserPermissionKind as WireBrowserPermissionKind } from "@/lib/a
 import type { BrowserScreenshotResult as WireBrowserScreenshotResult } from "@/lib/api/bindings/BrowserScreenshotResult";
 import type { BrowserTabInfo as WireBrowserTabInfo } from "@/lib/api/bindings/BrowserTabInfo";
 import type { DownloadNoticeStatus as WireDownloadNoticeStatus } from "@/lib/api/bindings/DownloadNoticeStatus";
-import type { MainObjectOwner as WireMainObjectOwner } from "@/lib/api/bindings/MainObjectOwner";
+import type { BrowserOwner as WireBrowserOwner } from "@/lib/api/bindings/BrowserOwner";
 
-const mainObjectOwnerSchema = lazySchema(() =>
+const browserOwnerSchema = lazySchema(() =>
   z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("chat"), id: z.string() }),
     z.object({ kind: z.literal("ticket"), id: z.string() }),
     z.object({ kind: z.literal("plan"), id: z.string() }),
+    z.object({ kind: z.literal("scratch"), id: z.string() }),
   ]),
 );
 
@@ -34,7 +35,7 @@ const browserTabInfoSchema = lazySchema(() =>
   z.object({
     tabId: z.string(),
     webviewLabel: z.string(),
-    owner: mainObjectOwnerSchema,
+    owner: browserOwnerSchema,
     url: z.string(),
     title: z.string(),
     loading: z.boolean(),
@@ -87,7 +88,7 @@ const browserEventSchema = lazySchema(() =>
     z.object({
       kind: z.literal("navigation-state"),
       tabId: z.string(),
-      owner: mainObjectOwnerSchema,
+      owner: browserOwnerSchema,
       url: z.string(),
       loading: z.boolean(),
       canGoBack: z.boolean(),
@@ -96,45 +97,45 @@ const browserEventSchema = lazySchema(() =>
     z.object({
       kind: z.literal("title-changed"),
       tabId: z.string(),
-      owner: mainObjectOwnerSchema,
+      owner: browserOwnerSchema,
       title: z.string(),
     }),
     z.object({
       kind: z.literal("load-failed"),
       tabId: z.string(),
-      owner: mainObjectOwnerSchema,
+      owner: browserOwnerSchema,
       url: z.string(),
       message: z.string(),
     }),
     z.object({
       kind: z.literal("popup-tab-requested"),
       sourceTabId: z.string(),
-      owner: mainObjectOwnerSchema,
+      owner: browserOwnerSchema,
       url: z.string(),
     }),
     z.object({
       kind: z.literal("popup-blocked"),
       tabId: z.string(),
-      owner: mainObjectOwnerSchema,
+      owner: browserOwnerSchema,
       url: z.string(),
     }),
     z.object({
       kind: z.literal("sign-in-window-opened"),
       windowLabel: z.string(),
       sourceTabId: z.string(),
-      owner: mainObjectOwnerSchema,
+      owner: browserOwnerSchema,
       url: z.string(),
     }),
     z.object({
       kind: z.literal("sign-in-window-closed"),
       windowLabel: z.string(),
       sourceTabId: z.string(),
-      owner: mainObjectOwnerSchema,
+      owner: browserOwnerSchema,
     }),
     z.object({
       kind: z.literal("download-notice"),
       tabId: z.string(),
-      owner: mainObjectOwnerSchema,
+      owner: browserOwnerSchema,
       filename: z.string(),
       path: z.string(),
       status: downloadNoticeStatusSchema,
@@ -142,7 +143,7 @@ const browserEventSchema = lazySchema(() =>
     z.object({
       kind: z.literal("permission-denied"),
       tabId: z.string(),
-      owner: mainObjectOwnerSchema,
+      owner: browserOwnerSchema,
       permission: browserPermissionKindSchema,
       offerExternal: z.boolean(),
       url: z.string(),
@@ -150,7 +151,7 @@ const browserEventSchema = lazySchema(() =>
     z.object({
       kind: z.literal("notices-cleared"),
       tabId: z.string(),
-      owner: mainObjectOwnerSchema,
+      owner: browserOwnerSchema,
     }),
     z.object({ kind: z.literal("browsing-data-cleared") }),
   ]),
@@ -160,10 +161,13 @@ const supportedSchema = lazySchema(() => z.boolean());
 const closedTabsCountSchema = lazySchema(() => z.number().int().nonnegative());
 const unsolicitedPopupUrlSchema = lazySchema(() => z.string().nullable());
 
-export type MainObjectOwner = ValidatedWire<
-  typeof mainObjectOwnerSchema,
-  WireMainObjectOwner
+/** A Chat, ticket or Plan, or one scratch Browser window (its label). */
+export type BrowserOwner = ValidatedWire<
+  typeof browserOwnerSchema,
+  WireBrowserOwner
 >;
+/** A Chat, ticket or Plan: the owners Terminals and Browser tabs share. */
+export type MainObjectOwner = Exclude<BrowserOwner, { kind: "scratch" }>;
 export type BrowserBounds = ValidatedWire<
   typeof browserBoundsSchema,
   WireBrowserBounds
@@ -194,7 +198,7 @@ export const BROWSER_EVENT = "ticketd://browser-event";
 export type BrowserEventUnlisten = () => void;
 
 export interface OpenBrowserTabParams {
-  owner: MainObjectOwner;
+  owner: BrowserOwner;
   tabId: string;
   url: string;
   bounds: BrowserBounds;

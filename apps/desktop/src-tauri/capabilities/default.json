@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main webview can reveal a file in the file manager, open the GitHub and Linear homepages, ticketd's GitHub pages, linked GitHub issues, and the maintainer's Ko-fi profile, show native save and open dialogs, and follow the Light or Dark choice for the title bar and window color, draw its own title bar (drag, minimize, maximize, close), hold a close request open while pending uploads finish and then close, zoom its own page for accessible reflow, read its own size and scale and resize itself to redraw a webview that lost its display scale, and send system notifications for due reminders and Chats, with no filesystem or shell access. Child browser webviews inside the main window intentionally have no capability grants.",
+  "description": "The main webview can reveal a file in the file manager, open the GitHub and Linear homepages, ticketd's GitHub pages, linked GitHub issues, and the maintainer's Ko-fi profile, show native save and open dialogs, and follow the Light or Dark choice for the title bar and window color, draw its own title bar (drag, minimize, maximize, close), hold a close request open while pending uploads finish and then close, come to the front when a scratch Browser window asks where its page should go, zoom its own page for accessible reflow, read its own size and scale and resize itself to redraw a webview that lost its display scale, and send system notifications for due reminders and Chats, with no filesystem or shell access. Child browser webviews inside the main window intentionally have no capability grants.",
   "webviews": ["main"],
   "permissions": [
     "core:event:allow-emit-to",
@@ -9,6 +9,8 @@
     "core:event:allow-unlisten",
     "opener:allow-reveal-item-in-dir",
     "core:window:allow-show",
+    "core:window:allow-unminimize",
+    "core:window:allow-set-focus",
     "core:window:allow-set-theme",
     "core:window:allow-set-background-color",
     "core:webview:allow-set-webview-background-color",

@@ -129,7 +129,7 @@ pub(crate) fn attachment_media_allows_webview(label: &str) -> bool {
     label == "main"
 }
 
-/// Identifying owner for per-object desktop features (embedded Browser tabs and Terminals).
+/// Identifying owner for per-object desktop features (Terminals and the Chat, ticket and Plan owners of Browser tabs).
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -144,18 +144,6 @@ impl MainObjectOwner {
         match self {
             Self::Chat { id } | Self::Ticket { id } | Self::Plan { id } => id,
         }
-    }
-
-    pub(crate) fn kind_str(&self) -> &'static str {
-        match self {
-            Self::Chat { .. } => "chat",
-            Self::Ticket { .. } => "ticket",
-            Self::Plan { .. } => "plan",
-        }
-    }
-
-    pub(crate) fn key(&self) -> String {
-        format!("{}:{}", self.kind_str(), self.id())
     }
 
     pub(crate) fn validate(&self) -> Result<(), BridgeFailure> {

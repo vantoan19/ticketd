@@ -72,6 +72,7 @@ import { ViewRegion } from "@/components/layout/ViewRegion";
 import { launch } from "@/components/layout/launch";
 import { hadStaticLaunchFrame } from "@/lib/startup-frame";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ScratchMoveHost } from "@/features/tabs/browser/ScratchMoveHost";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
 import { UpdatesProvider } from "@/features/updates/UpdatesProvider";
 import { UpdatePrompt } from "@/features/updates/UpdatePrompt";
@@ -2333,6 +2334,7 @@ function AppContent() {
                       </SidebarProvider>
                     </SettingsStateProvider>
                   </SourceActivityContext.Provider>
+                  <ScratchMoveHost />
                 </DocumentNavigation.Provider>
               </ProjectNavigation.Provider>
             </PlanNavigation.Provider>

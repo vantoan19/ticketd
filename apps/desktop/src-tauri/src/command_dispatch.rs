@@ -18,6 +18,7 @@ macro_rules! command_family {
     };
 }
 
+use crate::browser::manager::is_scratch_window_label;
 use crate::{
     agent_skills, attachment_commands, automation_commands, browser_commands, chat_commands,
     chat_drop, cli_status, codex_install_commands, codex_sign_in_commands, diagnostics_commands,
@@ -89,7 +90,7 @@ pub(super) fn blocking<T: Send + 'static>(
 }
 
 pub(crate) fn is_trusted_ipc_webview(label: &str) -> bool {
-    matches!(label, "main" | "quick-capture")
+    matches!(label, "main" | "quick-capture") || is_scratch_window_label(label)
 }
 
 pub(crate) fn dispatch<R: tauri::Runtime>(

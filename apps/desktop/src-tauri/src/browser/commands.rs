@@ -5,7 +5,7 @@ use tauri::{AppHandle, State};
 use crate::BridgeFailure;
 
 use super::manager::{
-    BrowserBounds, BrowserManager, BrowserScreenshotResult, BrowserTabInfo, MainObjectOwner,
+    BrowserBounds, BrowserManager, BrowserOwner, BrowserScreenshotResult, BrowserTabInfo,
 };
 use super::policy::browser_supported;
 
@@ -13,10 +13,23 @@ pub(crate) fn is_supported() -> bool {
     browser_supported()
 }
 
+/// A page may only open tabs in the window that hosts them.
+pub(crate) fn require_host_window(
+    owner: &BrowserOwner,
+    calling_window: &str,
+) -> Result<(), BridgeFailure> {
+    if owner.host_window_label() == calling_window {
+        return Ok(());
+    }
+    Err(BridgeFailure::rejected(
+        "A Browser tab can only be opened from the window that shows it.",
+    ))
+}
+
 pub(crate) fn open_tab(
     app: &AppHandle,
     manager: &BrowserManager,
-    owner: MainObjectOwner,
+    owner: BrowserOwner,
     tab_id: String,
     url: String,
     bounds: BrowserBounds,
@@ -80,7 +93,7 @@ pub(crate) fn close_tab(manager: &BrowserManager, tab_id: &str) -> Result<(), Br
 pub(crate) fn close_owner_tabs(
     app: &AppHandle,
     manager: &BrowserManager,
-    owner: &MainObjectOwner,
+    owner: &BrowserOwner,
 ) -> Result<usize, BridgeFailure> {
     manager.close_owner_tabs(app, owner)
 }
@@ -107,4 +120,20 @@ pub(crate) fn open_external_url(
     url: &str,
 ) -> Result<(), BridgeFailure> {
     manager.open_external_url(app, url)
+}
+
+pub(crate) fn open_scratch_window(
+    app: &AppHandle,
+    manager: &BrowserManager,
+    url: &str,
+) -> Result<(), BridgeFailure> {
+    manager.open_scratch_window(app, url)
+}
+
+pub(crate) fn close_scratch_window(
+    app: &AppHandle,
+    manager: &BrowserManager,
+    label: &str,
+) -> Result<(), BridgeFailure> {
+    manager.close_scratch_window(app, label)
 }
