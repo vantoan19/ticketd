@@ -664,8 +664,19 @@ fn real_schema52_upgrade_preserves_unknown_dates_receipts_protections_and_comple
             ..
         }
     ));
+    // Migration replaces numeric references with device-qualified references.
+    let migrated = workspace
+        .list_tickets()
+        .unwrap()
+        .into_iter()
+        .find(|row| row.id == ticket["id"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(
+        workspace.ticket_attachments(&migrated.reference).unwrap()[0].id,
+        id
+    );
     workspace
-        .set_ticket_attachment(reference, id, false)
+        .set_ticket_attachment(&migrated.reference, id, false)
         .unwrap();
     workspace.release_draft("version52-undo", 1).unwrap();
     workspace.quarantine_attachment(id).unwrap();
