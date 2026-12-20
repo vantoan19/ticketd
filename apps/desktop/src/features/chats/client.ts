@@ -1,8 +1,15 @@
+import type { Call as WireCall } from "@/lib/api/bindings/Call";
+import type { ChatStep as WireStep } from "@/lib/api/bindings/ChatStep";
+import type { FileView as WireFile } from "@/lib/api/bindings/FileView";
+import type { TurnOriginView as WireOrigin } from "@/lib/api/bindings/TurnOriginView";
+import type { Word as WireWord } from "@/lib/api/bindings/Word";
 import { createContext, useContext } from "react";
 import { z } from "zod";
 import { guideSourceSchema } from "@/features/instructions/guide-source";
 import { attachmentSchema } from "@/lib/api/attachments";
 import type { ChatFailureCode } from "@/lib/api/bridge-failure";
+import type { ChatHistoryChange as WireChatHistoryChange } from "@/lib/api/bindings/ChatHistoryChange";
+import type { ValidatedWire } from "@/lib/api/validated-wire";
 import type { TicketAgent } from "@/features/chats/ticket-agents";
 import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
 import type { ChatOverview } from "./chat-overview";
@@ -1190,6 +1197,84 @@ export type ChatSnapshot = z.infer<typeof chatSnapshotSchema>;
  * One entry of a Chat's ordered change log. `seq` rises by one per change; a
  * subscriber that sees a gap, or a `resync`, reopens the Chat for a snapshot.
  */
+/** A page strictly before the view's previous history start. */
+const chatHistoryChangeSchema = z.object({
+  seq: z.number(),
+  kind: z.literal("history"),
+  history_start: z.number().int(),
+  earlier: z.boolean(),
+  items: z.array(transcriptItemSchema),
+});
+
+// These fields use documented string vocabularies in Rust, validated by the
+// renderer. Every other wire field still passes through the regular check.
+type NarrowFields<Wire, Fields> = {
+  [K in keyof Wire]: K extends keyof Fields ? Wire[K] & Fields[K] : Wire[K];
+};
+type HistoryCall = NarrowFields<
+  WireCall,
+  {
+    verb: TicketdCall["verb"];
+    words: NarrowFields<
+      WireWord,
+      { record: NonNullable<TicketdCall["words"][number]["record"]> | null }
+    >[];
+  }
+>;
+type HistoryStep = NarrowFields<
+  WireStep,
+  {
+    kind: Step["kind"];
+    variant: NonNullable<Step["variant"]> | null;
+    state: NonNullable<Step["state"]>;
+    ticketd: HistoryCall[] | null;
+  }
+>;
+type TranscriptInput = z.input<typeof transcriptItemSchema>;
+type HistoryVariant<K extends TranscriptInput["kind"]> = Extract<
+  TranscriptInput,
+  { kind: K }
+>;
+type HistoryFields = {
+  user: Pick<HistoryVariant<"user">, "delivery">;
+  response: Pick<HistoryVariant<"response">, "state">;
+  steps: { steps: HistoryStep[] };
+  records: {
+    gone: (z.infer<typeof goneSchema> | null)[];
+    net_gone: (z.infer<typeof goneSchema> | null)[];
+  };
+  turn: Pick<HistoryVariant<"turn">, "outcome"> & {
+    origin: NarrowFields<
+      WireOrigin,
+      Pick<NonNullable<HistoryVariant<"turn">["origin"]>, "by">
+    >;
+  };
+  request: Pick<HistoryVariant<"request">, "request" | "state"> & {
+    ticketd: HistoryCall[] | null;
+  };
+  marker: Pick<HistoryVariant<"marker">, "reason">;
+  session: Pick<HistoryVariant<"session">, "history">;
+  sub_agent: Pick<HistoryVariant<"sub_agent">, "status" | "stopped_by">;
+  reasoning: Pick<HistoryVariant<"reasoning">, "state">;
+  plan: Pick<HistoryVariant<"plan">, "state">;
+  files: Pick<HistoryVariant<"files">, "state"> & {
+    files: NarrowFields<WireFile, Pick<ChangedFile, "kind">>[];
+  };
+};
+type HistoryItem<Wire extends WireChatHistoryChange["items"][number]> =
+  Wire extends { kind: keyof HistoryFields }
+    ? NarrowFields<Wire, HistoryFields[Wire["kind"]]>
+    : Wire;
+type ChatHistoryChange = ValidatedWire<
+  typeof chatHistoryChangeSchema,
+  NarrowFields<
+    WireChatHistoryChange,
+    {
+      items: HistoryItem<WireChatHistoryChange["items"][number]>[];
+    }
+  >
+>;
+
 export const chatChangeSchema = z.discriminatedUnion("kind", [
   /** Adds the item, or replaces the one with the same id. */
   z.object({
@@ -1205,10 +1290,13 @@ export const chatChangeSchema = z.discriminatedUnion("kind", [
     text: z.string(),
   }),
   z.object({ seq: z.number(), kind: z.literal("chat"), chat: chatStateSchema }),
+  chatHistoryChangeSchema,
   /** The cursor is older than the kept log, or the subscriber fell behind. */
   z.object({ seq: z.number(), kind: z.literal("resync") }),
 ]);
-export type ChatChange = z.infer<typeof chatChangeSchema>;
+export type ChatChange =
+  | Exclude<z.infer<typeof chatChangeSchema>, { kind: "history" }>
+  | ChatHistoryChange;
 
 export type LinkRef = { kind: LinkedRecord["kind"]; id: string };
 
@@ -1401,8 +1489,10 @@ export interface ChatClient {
   openChat(
     id: string,
     signal?: AbortSignal,
-    history?: { start: number; loadEarlier?: boolean },
+    history?: { start: number },
   ): Promise<ChatSnapshot>;
+  /** Delivers one earlier page on the open view's feed. */
+  loadEarlier(id: string, before: number, signal: AbortSignal): Promise<void>;
   /** Changes after `cursor`, in order. Use the same signal as the open. */
   subscribe(
     id: string,

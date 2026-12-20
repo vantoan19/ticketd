@@ -38,6 +38,19 @@ export function applyChange(
     return "resync";
   const cursor = change.seq;
   if (change.kind === "chat") return { ...snapshot, chat: change.chat, cursor };
+  if (change.kind === "history") {
+    const earlierIds = new Set(change.items.map((item) => item.id));
+    return {
+      ...snapshot,
+      cursor,
+      history_start: change.history_start,
+      earlier: change.earlier,
+      items: [
+        ...change.items,
+        ...snapshot.items.filter((item) => !earlierIds.has(item.id)),
+      ],
+    };
+  }
   if (change.kind === "text")
     return {
       ...snapshot,

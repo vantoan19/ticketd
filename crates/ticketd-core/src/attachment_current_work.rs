@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Attachment, AttachmentBrowseType, AttachmentFamily, AttachmentHome, AttachmentHomePlan,
-    AttachmentState, Error, LibraryTagFilter, Status, TagCollection, Workspace,
+    AttachmentKind, AttachmentState, Error, LibraryTagFilter, Status, TagCollection, Workspace,
     attachment_home::{home_ctes, home_from_row},
     attachment_library::{ATTACHMENT_TAGS_COLUMN, USED_ATTACHMENTS, attachment_tags_from_row},
     attachments::{ATTACHMENT_COLUMNS, attachment_row},
@@ -34,6 +34,7 @@ use crate::{
     embedded_attachments::destinations_in_order,
 };
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentBrowseRow {
     pub attachment: Attachment,
@@ -62,6 +63,48 @@ pub struct AttachmentCurrentWork {
     pub finished: u32,
     pub unused: u32,
     pub unused_size_bytes: u64,
+}
+
+/// Current work for the navigator. A folded stack carries its three stills
+/// in `files` and enough metadata to keep its count, order and unread state.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Serialize)]
+pub struct AttachmentCurrentWorkNavigator {
+    pub groups: Vec<AttachmentNavigatorGroup>,
+    pub current: u32,
+    pub finished: u32,
+    pub unused: u32,
+    pub unused_size_bytes: u64,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Serialize)]
+pub struct AttachmentNavigatorGroup {
+    pub plan: Option<AttachmentHomePlan>,
+    pub files: Vec<AttachmentBrowseRow>,
+    #[cfg_attr(
+        feature = "desktop-bindings",
+        ts(as = "Option<Vec<AttachmentCurrentStack>>", optional)
+    )]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stacks: Vec<AttachmentCurrentStack>,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Serialize)]
+pub struct AttachmentCurrentStack {
+    pub source: AttachmentHome,
+    pub members: Vec<AttachmentStackMember>,
+    pub newest: Option<String>,
+    pub has_tags: bool,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Serialize)]
+pub struct AttachmentStackMember {
+    pub id: String,
+    pub unread: bool,
+    pub local: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -186,6 +229,100 @@ impl Workspace {
         file_type: AttachmentBrowseType,
         filter: &LibraryTagFilter,
     ) -> Result<AttachmentCurrentWork, Error> {
+        self.read_current_work(file_type, filter, Self::browse_row)
+    }
+
+    /// Send ordinary rows and stack stills in the same order as Current work.
+    /// Tag grouping renders individual rows, so it requests the complete view.
+    pub fn current_work_attachment_navigator(
+        &self,
+        file_type: AttachmentBrowseType,
+        filter: &LibraryTagFilter,
+        include_stack_members: bool,
+    ) -> Result<AttachmentCurrentWorkNavigator, Error> {
+        let read_row = if include_stack_members {
+            Self::browse_row
+        } else {
+            Self::browse_row_metadata
+        };
+        let work = self.read_current_work(file_type, filter, read_row)?;
+        let groups = work
+            .groups
+            .into_iter()
+            .map(|group| {
+                if include_stack_members {
+                    AttachmentNavigatorGroup {
+                        plan: group.plan,
+                        files: group.files,
+                        stacks: Vec::new(),
+                    }
+                } else {
+                    self.compact_work_group(group)
+                }
+            })
+            .collect();
+        Ok(AttachmentCurrentWorkNavigator {
+            groups,
+            current: work.current,
+            finished: work.finished,
+            unused: work.unused,
+            unused_size_bytes: work.unused_size_bytes,
+        })
+    }
+
+    fn compact_work_group(&self, group: AttachmentWorkGroup) -> AttachmentNavigatorGroup {
+        let mut files = Vec::new();
+        let mut stacks = Vec::new();
+        for home in group.files.chunk_by(|left, right| left.home == right.home) {
+            if let Some(source) = home[0].home.as_ref().filter(|_| home.len() >= 4) {
+                stacks.push(AttachmentCurrentStack {
+                    source: source.clone(),
+                    members: home
+                        .iter()
+                        .map(|row| AttachmentStackMember {
+                            id: row.attachment.id.clone(),
+                            unread: !row.opened,
+                            local: row.attachment.kind == AttachmentKind::LocalSnapshot,
+                        })
+                        .collect(),
+                    newest: home
+                        .iter()
+                        .filter_map(|row| row.attachment.added_at.as_ref())
+                        .max()
+                        .cloned(),
+                    has_tags: home.iter().any(|row| !row.tags.is_empty()),
+                });
+                // Keep the same image-first stills as the other Files views.
+                let thumbnails = home
+                    .iter()
+                    .filter(|row| row.family == AttachmentFamily::Image)
+                    .chain(
+                        home.iter()
+                            .filter(|row| row.family != AttachmentFamily::Image),
+                    )
+                    .take(3);
+                files.extend(thumbnails.cloned());
+            } else {
+                files.extend(home.iter().cloned());
+            }
+        }
+        // The metadata read skipped filesystem checks for all hidden members.
+        for row in &mut files {
+            row.missing = self.snapshot_missing(&row.attachment);
+        }
+        AttachmentNavigatorGroup {
+            plan: group.plan,
+            files,
+            stacks,
+        }
+    }
+
+    fn read_current_work(
+        &self,
+        file_type: AttachmentBrowseType,
+        filter: &LibraryTagFilter,
+        read_row: fn(&Self, &Row<'_>) -> rusqlite::Result<AttachmentBrowseRow>,
+    ) -> Result<AttachmentCurrentWork, Error> {
         self.recover_uploads()?;
         let mut values = vec![file_type.key().to_owned().into()];
         let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
@@ -233,7 +370,11 @@ impl Workspace {
             if work.current == 0 {
                 break;
             }
-            current.push(OrderedFile::read(self, row, &mut source_positions)?);
+            current.push(OrderedFile::read(
+                read_row(self, row)?,
+                row,
+                &mut source_positions,
+            )?);
         }
         work.groups = group_work(current, &source_positions);
         Ok(work)
@@ -362,7 +503,7 @@ impl Workspace {
                 Some(true) => results.names.push(self.browse_row(row)?),
                 Some(false) => {
                     let rank = row.get("entry_rank")?;
-                    let file = OrderedFile::read(self, row, &mut positions)?;
+                    let file = OrderedFile::read(self.browse_row(row)?, row, &mut positions)?;
                     if let Some((last, _, files)) = stacks.last_mut()
                         && *last == rank
                     {
@@ -483,7 +624,11 @@ impl Workspace {
         let mut files = Vec::new();
         let mut positions = HashMap::new();
         while let Some(row) = rows.next()? {
-            files.push(OrderedFile::read(self, row, &mut positions)?);
+            files.push(OrderedFile::read(
+                self.browse_row(row)?,
+                row,
+                &mut positions,
+            )?);
         }
         if matches!(
             set,
@@ -653,13 +798,19 @@ pub(crate) fn usage() -> String {
 
 impl Workspace {
     pub(crate) fn browse_row(&self, row: &Row<'_>) -> rusqlite::Result<AttachmentBrowseRow> {
+        let mut file = self.browse_row_metadata(row)?;
+        file.missing = self.snapshot_missing(&file.attachment);
+        Ok(file)
+    }
+
+    fn browse_row_metadata(&self, row: &Row<'_>) -> rusqlite::Result<AttachmentBrowseRow> {
         let has_home = row.get::<_, Option<String>>("ticket_id")?.is_some()
             || row.get::<_, Option<String>>("document_id")?.is_some();
         let attachment = attachment_row(row)?;
         let last_opened_at: Option<String> = row.get("last_opened_at")?;
         Ok(AttachmentBrowseRow {
             family: attachment.family(),
-            missing: self.snapshot_missing(&attachment),
+            missing: false,
             pdf_pages: row.get("pdf_pages")?,
             attachment,
             tags: attachment_tags_from_row(row)?,
@@ -684,7 +835,7 @@ struct OrderedFile {
 
 impl OrderedFile {
     fn read(
-        workspace: &Workspace,
+        file: AttachmentBrowseRow,
         row: &Row<'_>,
         source_positions: &mut SourcePositions,
     ) -> rusqlite::Result<Self> {
@@ -697,7 +848,7 @@ impl OrderedFile {
             source_positions.insert(source_id.clone(), positions);
         }
         Ok(Self {
-            row: workspace.browse_row(row)?,
+            row: file,
             added_order: row.get("added_order")?,
             priority: row.get("priority")?,
             source_order: row.get("source_order")?,

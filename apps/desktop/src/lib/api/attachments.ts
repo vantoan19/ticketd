@@ -6,6 +6,10 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { ticketStatuses } from "@/lib/statuses";
 import { z } from "zod";
+import type { AttachmentCurrentWorkNavigator as WireAttachmentCurrentWork } from "./bindings/AttachmentCurrentWorkNavigator";
+import type { AttachmentProtectionSummary as WireAttachmentProtectionSummary } from "./bindings/AttachmentProtectionSummary";
+import type { AttachmentSearchRow as WireAttachmentSearchResult } from "./bindings/AttachmentSearchRow";
+import type { ValidatedWire } from "./validated-wire";
 
 const htmlPreviewSessionSchema = lazySchema(() =>
   z
@@ -32,6 +36,19 @@ const htmlPreviewSessionSchema = lazySchema(() =>
     }, "Invalid HTML preview session URL"),
 );
 export type HtmlPreviewSession = z.infer<typeof htmlPreviewSessionSchema>;
+
+const htmlPreviewArchiveFallbackSchema = lazySchema(() =>
+  z.object({
+    archive_status: z.enum(["unsupported", "invalid_archive", "too_large"]),
+    message: z.string().nullable(),
+  }),
+);
+export type HtmlPreviewArchiveFallback = z.infer<
+  typeof htmlPreviewArchiveFallbackSchema
+>;
+const openHtmlPreviewSchema = lazySchema(() =>
+  z.union([htmlPreviewSessionSchema, htmlPreviewArchiveFallbackSchema]),
+);
 
 export const attachmentSchema = lazySchema(() =>
   z.object({
@@ -136,11 +153,10 @@ export type AttachmentContactSheetSource = {
   kind: AttachmentHome["kind"] | "plan";
   id: string;
 };
-export const attachmentUsageSchema = lazySchema(() =>
+const attachmentProtectionSummarySchema = lazySchema(() =>
   z.object({
     eligible: z.boolean(),
     legacy_drafts_pending: z.boolean(),
-    retained_revision_bytes: z.number().nonnegative().optional(),
     protections: z.array(
       z.object({
         kind: z.string(),
@@ -149,6 +165,15 @@ export const attachmentUsageSchema = lazySchema(() =>
         trashed: z.boolean(),
       }),
     ),
+  }),
+);
+export type AttachmentProtectionSummary = ValidatedWire<
+  typeof attachmentProtectionSummarySchema,
+  WireAttachmentProtectionSummary
+>;
+export const attachmentUsageSchema = lazySchema(() =>
+  attachmentProtectionSummarySchema.extend({
+    retained_revision_bytes: z.number().nonnegative().optional(),
   }),
 );
 export type AttachmentUsage = z.infer<typeof attachmentUsageSchema>;
@@ -169,7 +194,7 @@ const attachmentSearchResultSchema = lazySchema(() =>
     .object({
       attachment: attachmentSchema,
       tags: z.array(z.string()).optional(),
-      usage: attachmentUsageSchema,
+      usage: attachmentProtectionSummarySchema,
       related: z.boolean(),
       /** A kept local file whose stored copy is no longer on this computer. */
       missing: z.boolean().optional(),
@@ -178,8 +203,9 @@ const attachmentSearchResultSchema = lazySchema(() =>
     })
     .transform((row) => ({ ...row, opened: row.last_opened_at !== null })),
 );
-export type AttachmentSearchResult = z.infer<
-  typeof attachmentSearchResultSchema
+export type AttachmentSearchResult = ValidatedWire<
+  typeof attachmentSearchResultSchema,
+  WireAttachmentSearchResult
 >;
 const attachmentFamilySchema = lazySchema(() =>
   z.enum([
@@ -249,12 +275,31 @@ const attachmentFilesSearchSchema = lazySchema(() =>
   }),
 );
 export type AttachmentFilesSearch = z.infer<typeof attachmentFilesSearchSchema>;
+const attachmentCurrentStackSchema = lazySchema(() =>
+  z.object({
+    source: attachmentHomeSchema,
+    members: z.array(
+      z.object({
+        id: z.string(),
+        unread: z.boolean(),
+        local: z.boolean(),
+      }),
+    ),
+    newest: z.string().nullable(),
+    has_tags: z.boolean(),
+  }),
+);
+export type AttachmentCurrentStack = z.infer<
+  typeof attachmentCurrentStackSchema
+>;
+
 const attachmentCurrentWorkSchema = lazySchema(() =>
   z.object({
     groups: z.array(
       z.object({
         plan: attachmentHomePlanSchema.nullable(),
         files: z.array(attachmentBrowseRowSchema),
+        stacks: z.array(attachmentCurrentStackSchema).default([]),
       }),
     ),
     current: z.number().int().nonnegative(),
@@ -263,7 +308,10 @@ const attachmentCurrentWorkSchema = lazySchema(() =>
     unused_size_bytes: z.number().int().nonnegative(),
   }),
 );
-export type AttachmentCurrentWork = z.infer<typeof attachmentCurrentWorkSchema>;
+export type AttachmentCurrentWork = ValidatedWire<
+  typeof attachmentCurrentWorkSchema,
+  WireAttachmentCurrentWork
+>;
 
 const previewSchema = lazySchema(() =>
   z.object({
@@ -306,6 +354,7 @@ const previewSchema = lazySchema(() =>
       .optional(),
     /** A UTF-8 report eligible for the interactive HTML viewer. */
     html: z.boolean().optional(),
+    html_bundle_pending: z.boolean().optional(),
     html_bundle: z
       .object({
         default_entry: z.string().min(1),
@@ -708,7 +757,7 @@ export const attachments = {
     return z.string().parse(await invoke("attachment_html", { workspace, id }));
   },
   async openHtmlPreview(workspace: string, id: string) {
-    return htmlPreviewSessionSchema.parse(
+    return openHtmlPreviewSchema.parse(
       await invoke("open_html_preview", { workspace, id }),
     );
   },
@@ -815,13 +864,18 @@ export const attachments = {
   async currentWork(
     fileType: AttachmentBrowseType,
     tagFilter?: LibraryTagFilter,
+    includeStackMembers = false,
   ) {
     return attachmentCurrentWorkSchema.parse(
       await invoke(
         "current_work_attachments",
-        fileType === "all" && !tagFilter
+        fileType === "all" && !tagFilter && !includeStackMembers
           ? undefined
-          : { fileType, ...(tagFilter && { tagFilter }) },
+          : {
+              fileType,
+              ...(tagFilter && { tagFilter }),
+              ...(includeStackMembers && { includeStackMembers }),
+            },
       ),
     );
   },

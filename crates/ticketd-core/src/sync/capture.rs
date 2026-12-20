@@ -37,7 +37,7 @@ pub enum RecordKind {
 }
 
 impl RecordKind {
-    fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Ticket => "ticket",
             Self::TicketTagLayout => "ticket_tag_layout",

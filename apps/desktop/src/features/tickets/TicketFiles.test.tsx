@@ -72,7 +72,12 @@ test("TicketFiles provides a Grid | List toggle and opens AttachmentPreview from
     if (command === "ticket_attachments") return files;
     if (command === "document_context_links") return [[], []];
     if (command === "attachment_workspace_id") return "workspace-test";
-    if (command === "attachment_availability") return [];
+    if (command === "attachment_availability")
+      return (args as { ids: string[] }).ids.map((id) => ({
+        id,
+        state: "downloaded",
+        progress: null,
+      }));
     if (command === "attachment_preview") {
       const id = (args as { id: string }).id;
       return {
@@ -122,10 +127,15 @@ test("TicketFiles provides a Grid | List toggle and opens AttachmentPreview from
 });
 
 test("the populated Files header opens the attachment picker", async () => {
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "ticket_attachments") return [makeAttachment(1)];
     if (command === "document_context_links") return [[], []];
-    if (command === "attachment_availability") return [];
+    if (command === "attachment_availability")
+      return (args as { ids: string[] }).ids.map((id) => ({
+        id,
+        state: "downloaded",
+        progress: null,
+      }));
     return null;
   });
   render(
