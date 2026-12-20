@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
-import type { MainObjectTab, MainObjectTabStore } from "./main-object-tabs";
+import type { OwnerTab, OwnerTabs } from "./owner-tabs";
 import type { MainObjectTabsExtensions } from "./main-object-tabs-context";
 import type { RecordTabTarget } from "./record-tab-navigation";
 import { RecordTabStage } from "./RecordTabStage";
@@ -13,7 +13,7 @@ export type RecordTabExtensionOptions = {
 };
 
 function openRecordInMainStore(
-  store: MainObjectTabStore,
+  store: OwnerTabs,
   target: RecordTabTarget,
   options?: { keep?: boolean | undefined },
 ) {
@@ -79,7 +79,7 @@ export function createRecordTabExtension({
             }
             onPromoteRecord={onPromoteRecord}
             onUpdateTitle={(nextTitle) =>
-              store.update(tab.key, (current: MainObjectTab) =>
+              store.update(tab.key, (current: OwnerTab) =>
                 current.title === nextTitle
                   ? current
                   : { ...current, title: nextTitle },

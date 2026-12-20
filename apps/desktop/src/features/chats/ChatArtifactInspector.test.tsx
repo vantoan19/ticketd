@@ -23,10 +23,7 @@ import {
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
 import { ChatArtifactInspector } from "@/features/chats/ChatArtifactInspector";
-import {
-  createChatFileTabs,
-  type ChatFileTarget,
-} from "@/features/chats/chat-file-tabs";
+import { type TabTarget } from "@/features/tabs/owner-tabs";
 import { clearReviewComments } from "@/features/chats/diff-review-drafts";
 import { claudeTasks } from "@/features/chats/background-task-fixtures";
 import {
@@ -37,6 +34,7 @@ import {
 import { clearQuoteDrafts } from "@/features/chats/quotes";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { closeBackLayer } from "@/lib/back-layers";
+import { createOwnerTabsRegistry } from "@/features/tabs/owner-tabs";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => bridge);
@@ -236,18 +234,21 @@ test.each([false, true])(
       kind: "text",
       text: "Side-by-side attachment preview",
     });
-    const store = createChatFileTabs().forChat(chat.chat.id);
-    const notes: ChatFileTarget = {
+    const store = createOwnerTabsRegistry().forOwner({
+      kind: "chat",
+      id: chat.chat.id,
+    });
+    const notes: TabTarget = {
       kind: "sent",
       title: "notes.txt",
       file: { id: "notes", name: "notes.txt", media_type: "text/plain" },
     };
-    const appendix: ChatFileTarget = {
+    const appendix: TabTarget = {
       kind: "sent",
       title: "appendix.txt",
       file: { id: "appendix", name: "appendix.txt", media_type: "text/plain" },
     };
-    store.open(notes, [notes, appendix]);
+    store.open(notes, { messageFiles: [notes, appendix] });
     const snapshot = await client.openChat(chat.chat.id);
     const onClose = vi.fn();
     function DirectInspector() {
@@ -326,7 +327,10 @@ test.each([
       kind: "html",
       text: "<h1>Release report</h1><p>Checks passed.</p>",
     });
-    const store = createChatFileTabs().forChat(chat.chat.id);
+    const store = createOwnerTabsRegistry().forOwner({
+      kind: "chat",
+      id: chat.chat.id,
+    });
     store.open({
       kind: "sent",
       title: "notes.txt",
@@ -450,18 +454,21 @@ test("file stepping stays within the message and follows its order", async () =>
     kind: "text",
     text: "File contents",
   });
-  const store = createChatFileTabs().forChat(chat.chat.id);
-  const report: ChatFileTarget = {
+  const store = createOwnerTabsRegistry().forOwner({
+    kind: "chat",
+    id: chat.chat.id,
+  });
+  const report: TabTarget = {
     kind: "sent",
     title: "report.txt",
     file: { id: "report", name: "report.txt", media_type: "text/plain" },
   };
-  const notes: ChatFileTarget = {
+  const notes: TabTarget = {
     kind: "sent",
     title: "notes.txt",
     file: { id: "notes", name: "notes.txt", media_type: "text/plain" },
   };
-  store.open(report, [report, notes]);
+  store.open(report, { messageFiles: [report, notes] });
   const snapshot = await client.openChat(chat.chat.id);
   render(
     <ChatClientContext value={client}>

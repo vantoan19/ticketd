@@ -24,7 +24,7 @@ import {
   MainObjectTabsPanel,
   MainObjectTabsProvider,
   createMainObjectDocumentOpener,
-  createMainObjectTabsRegistry,
+  createOwnerTabsRegistry,
   useActiveTabDocumentId,
   useMainObjectPanelState,
   useMainObjectTabStore,
@@ -719,7 +719,7 @@ describe("T-UB775: Edit a Document beside the main object", () => {
 
     const outerOpenDocument = vi.fn();
     const outerOpenTicket = vi.fn();
-    const registry = createMainObjectTabsRegistry();
+    const registry = createOwnerTabsRegistry();
 
     render(
       <TooltipProvider>
@@ -784,7 +784,7 @@ describe("T-UB775: Edit a Document beside the main object", () => {
     });
 
     const outerOpenDocument = vi.fn();
-    const registry = createMainObjectTabsRegistry();
+    const registry = createOwnerTabsRegistry();
 
     render(
       <TooltipProvider>

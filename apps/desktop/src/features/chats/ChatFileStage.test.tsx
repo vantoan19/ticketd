@@ -17,7 +17,7 @@ import { ChatClientContext, type ChatClient } from "./client";
 import { clearReviewComments } from "./diff-review-drafts";
 import { createMockChatClient } from "./mock-client";
 import { clearQuoteDrafts, quoteDraft } from "./quotes";
-import type { ChatFileTab } from "./chat-file-tabs";
+import type { OwnerTab } from "@/features/tabs/owner-tabs";
 
 afterEach(() => {
   clearReviewComments("current-chat");
@@ -26,7 +26,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function show(tab: ChatFileTab, overrides: Partial<ChatClient>) {
+function show(tab: OwnerTab, overrides: Partial<ChatClient>) {
   render(
     <ChatClientContext value={{ ...createMockChatClient(), ...overrides }}>
       <ChatFileStage chatId="current-chat" tab={tab} />

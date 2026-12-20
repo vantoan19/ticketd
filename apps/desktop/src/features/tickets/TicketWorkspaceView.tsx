@@ -52,7 +52,7 @@ import {
   MainObjectTabsPanel,
   clampTabsPanelWidth,
   mainObjectKey,
-  openMainObjectBrowserTab,
+  openBrowserTab,
   openDocumentInMainObjectTab,
   useActiveTabDocumentId,
   useContainerWidth,
@@ -820,7 +820,9 @@ export function TicketWorkspaceView({
   const sharedPanel = useMainObjectPanelState(mainTabs);
   const planTabStore = useMemo(
     () =>
-      scopedPlan ? mainTabs.registry.forObject("plan", scopedPlan.id) : null,
+      scopedPlan
+        ? mainTabs.registry.forOwner({ kind: "plan", id: scopedPlan.id })
+        : null,
     [mainTabs.registry, scopedPlan],
   );
   const planTabsPanelOpen = planMainObjectActive && sharedPanel.open;
@@ -972,7 +974,7 @@ export function TicketWorkspaceView({
   const openPlanBrowserUrlInTabs = useCallback(
     (url: string) => {
       if (!planTabStore) return;
-      openMainObjectBrowserTab(planTabStore, url);
+      openBrowserTab(planTabStore, url);
     },
     [planTabStore],
   );

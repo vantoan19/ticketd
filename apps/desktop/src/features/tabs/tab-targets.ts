@@ -19,8 +19,14 @@ export type TerminalTabTarget = {
   kind: "terminal";
   /** Stable device-local tab identity (persisted across relaunches). */
   terminalId: string;
-  /** Live backend PTY id for the current process lifetime (never persisted). */
+  /** Live backend PTY id for the current process lifetime (never reattached from storage). */
   liveTerminalId?: string | undefined;
+  /**
+   * The PTY this tab last ran in, saved so a reloaded window reattaches to a
+   * shell that is still alive instead of spawning a duplicate. Restore checks
+   * it against the running terminals before trusting it.
+   */
+  lastTerminalId?: string | undefined;
   /** Explicit folder override picked via `Terminal in…`. */
   folderOverride?: string | undefined;
   cwd?: string | undefined;
@@ -124,6 +130,7 @@ export const terminalTabSchema = z.object({
   kind: z.literal("terminal"),
   title,
   terminalId: nonEmpty,
+  lastTerminalId: optional(z.string().min(1)),
   folderOverride: optional(z.string()),
   cwd: optional(z.string()),
   shellName: optional(z.string()),

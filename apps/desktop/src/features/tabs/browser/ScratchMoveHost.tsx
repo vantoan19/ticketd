@@ -1,7 +1,6 @@
 import { useContext, useEffect, useState } from "react";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { useChatClient } from "@/features/chats/client";
-import { createChatBrowserTarget } from "@/features/chats/chat-file-tabs";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { PlanNavigation } from "@/features/documents/navigation";
 import { TicketNavigation } from "@/features/tickets/navigation";
@@ -14,7 +13,7 @@ import {
 import { searchMatch } from "@/lib/search-match";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { useOptionalMainObjectTabs } from "../main-object-tabs-context";
-import { openMainObjectBrowserTab } from "../MainObjectRuntimeExtensions";
+import { openBrowserTab } from "../owner-tabs-runtime";
 
 type Target =
   | { kind: "chat"; id: string }
@@ -64,10 +63,13 @@ export function ScratchMoveHost() {
     setRequest(null);
     switch (target.kind) {
       case "chat":
-        chat.fileTabs
-          ?.forChat(target.id)
-          .open(createChatBrowserTarget({ url }), undefined, { keep: true });
-        mainTabs?.registry.setPanelOpen(true);
+        if (mainTabs) {
+          openBrowserTab(
+            mainTabs.registry.forOwner({ kind: "chat", id: target.id }),
+            url,
+            { keep: true },
+          );
+        }
         chat.requestChat({
           kind: "open",
           chatId: target.id,
@@ -76,8 +78,11 @@ export function ScratchMoveHost() {
         break;
       case "ticket":
         if (mainTabs) {
-          openMainObjectBrowserTab(
-            mainTabs.registry.forObject("ticket", target.reference),
+          openBrowserTab(
+            mainTabs.registry.forOwner({
+              kind: "ticket",
+              id: target.reference,
+            }),
             url,
             { keep: true },
           );
@@ -86,8 +91,8 @@ export function ScratchMoveHost() {
         break;
       case "plan":
         if (mainTabs) {
-          openMainObjectBrowserTab(
-            mainTabs.registry.forObject("plan", target.id),
+          openBrowserTab(
+            mainTabs.registry.forOwner({ kind: "plan", id: target.id }),
             url,
             { keep: true },
           );

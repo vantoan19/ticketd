@@ -11,10 +11,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { ChatTabsPanel } from "@/features/chats/ChatTabsPanel";
-import {
-  createChatFileTabs,
-  createChatTerminalTarget,
-} from "@/features/chats/chat-file-tabs";
+import { createTerminalTarget } from "@/features/tabs/tab-targets";
 import {
   ChatClientContext,
   type ChatClient,
@@ -28,6 +25,7 @@ import {
   type TerminalEventHandler,
   type TerminalInfo,
 } from "@/lib/api/terminal";
+import { createOwnerTabsRegistry } from "@/features/tabs/owner-tabs";
 
 afterEach(() => {
   cleanup();
@@ -217,7 +215,10 @@ describe("ChatTabsPanel terminal lifecycle & Hide from agents", () => {
   test("spawns from +, toggles Hide from agents, keeps PTY alive on panel close, and closes PTY on tab close", async () => {
     const user = userEvent.setup();
     const mock = createStatefulTerminalClient();
-    const store = createChatFileTabs().forChat("chat-term-1");
+    const store = createOwnerTabsRegistry().forOwner({
+      kind: "chat",
+      id: "chat-term-1",
+    });
     store.setPanelOpen(true);
 
     const { rerender } = render(
@@ -328,8 +329,11 @@ describe("ChatTabsPanel terminal lifecycle & Hide from agents", () => {
   });
 
   test("persists terminal tab metadata locally without stale PTY IDs across relaunch", () => {
-    const store = createChatFileTabs().forChat("chat-persist");
-    const target = createChatTerminalTarget({
+    const store = createOwnerTabsRegistry().forOwner({
+      kind: "chat",
+      id: "chat-persist",
+    });
+    const target = createTerminalTarget({
       folderOverride: "/tmp/work",
       cwd: "/tmp/work",
       liveTerminalId: "live-pty-99",
@@ -337,9 +341,11 @@ describe("ChatTabsPanel terminal lifecycle & Hide from agents", () => {
       shellName: "zsh",
       hiddenFromAgents: true,
     });
-    store.open(target, undefined, { keep: true });
+    store.open(target, { keep: true });
 
-    const reloaded = createChatFileTabs().forChat("chat-persist").snapshot();
+    const reloaded = createOwnerTabsRegistry()
+      .forOwner({ kind: "chat", id: "chat-persist" })
+      .snapshot();
     expect(reloaded.open).toHaveLength(1);
     const restored = reloaded.open[0];
     expect(restored?.kind).toBe("terminal");

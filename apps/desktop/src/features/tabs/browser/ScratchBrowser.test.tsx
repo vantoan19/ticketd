@@ -9,7 +9,6 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ChatClientContext } from "@/features/chats/client";
-import { createChatFileTabs } from "@/features/chats/chat-file-tabs";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import {
   ChatFeatureContext,
@@ -31,7 +30,7 @@ import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
 import { setPreference } from "@/lib/preferences";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { MainObjectTabsProvider } from "../MainObjectTabsProvider";
-import { createMainObjectTabsRegistry } from "../main-object-tabs";
+import { createOwnerTabsRegistry } from "../owner-tabs";
 import { AppWebLinkProvider } from "./AppWebLinkProvider";
 import { ScratchBrowserApp } from "./ScratchBrowserApp";
 import { ScratchMoveHost } from "./ScratchMoveHost";
@@ -210,8 +209,7 @@ describe("scratch Browser window", () => {
 describe("moving a scratch page", () => {
   function setup() {
     const scratch = fakeScratchClient();
-    const registry = createMainObjectTabsRegistry();
-    const fileTabs = createChatFileTabs();
+    const registry = createOwnerTabsRegistry();
     const requestChat = vi.fn();
     const openTicket = vi.fn();
     const openPlan = vi.fn();
@@ -240,7 +238,6 @@ describe("moving a scratch page", () => {
                 openRequest: null,
                 chatRequest: null,
                 requestChat,
-                fileTabs,
               }}
             >
               <MainObjectTabsProvider registry={registry}>
@@ -255,7 +252,7 @@ describe("moving a scratch page", () => {
         </ScratchBrowserClientContext>
       </TestReads>,
     );
-    return { scratch, registry, fileTabs, requestChat, openTicket, openPlan };
+    return { scratch, registry, requestChat, openTicket, openPlan };
   }
   const request = { url: "https://example.org/spec", windowLabel: LABEL };
 
@@ -281,7 +278,7 @@ describe("moving a scratch page", () => {
 
     fireEvent.click(await screen.findByRole("option", { name: /Slow search/ }));
 
-    const tabs = registry.forObject("ticket", "T-AB12").snapshot();
+    const tabs = registry.forOwner({ kind: "ticket", id: "T-AB12" }).snapshot();
     expect(tabs.open).toHaveLength(1);
     expect(tabs.open[0]).toMatchObject({
       kind: "browser",
@@ -295,36 +292,38 @@ describe("moving a scratch page", () => {
   });
 
   test("picking a Chat or a Plan opens the page in that object only", async () => {
-    const { scratch, registry, fileTabs, requestChat, openPlan } = setup();
+    const { scratch, registry, requestChat, openPlan } = setup();
     await waitFor(() => expect(scratch.listening()).toBe(true));
 
     scratch.ask(request);
     fireEvent.click(
       await screen.findByRole("option", { name: /Fix the cache/ }),
     );
-    expect(fileTabs.forChat("chat-1").snapshot().open).toMatchObject([
-      { kind: "browser", url: request.url },
-    ]);
+    expect(
+      registry.forOwner({ kind: "chat", id: "chat-1" }).snapshot().open,
+    ).toMatchObject([{ kind: "browser", url: request.url }]);
     expect(requestChat).toHaveBeenCalledWith({
       kind: "open",
       chatId: "chat-1",
       retention: "active",
     });
-    expect(registry.forObject("plan", "plan-1").snapshot().open).toHaveLength(
-      0,
-    );
+    expect(
+      registry.forOwner({ kind: "plan", id: "plan-1" }).snapshot().open,
+    ).toHaveLength(0);
 
     scratch.ask(request);
     fireEvent.click(await screen.findByRole("option", { name: /Q3 launch/ }));
-    expect(registry.forObject("plan", "plan-1").snapshot().open).toMatchObject([
-      { kind: "browser", url: request.url },
-    ]);
+    expect(
+      registry.forOwner({ kind: "plan", id: "plan-1" }).snapshot().open,
+    ).toMatchObject([{ kind: "browser", url: request.url }]);
     expect(openPlan).toHaveBeenCalledWith("plan-1");
-    expect(fileTabs.forChat("chat-1").snapshot().open).toHaveLength(1);
+    expect(
+      registry.forOwner({ kind: "chat", id: "chat-1" }).snapshot().open,
+    ).toHaveLength(1);
   });
 
   test("cancelling adds no tab anywhere and keeps the scratch window", async () => {
-    const { scratch, registry, fileTabs } = setup();
+    const { scratch, registry } = setup();
     await waitFor(() => expect(scratch.listening()).toBe(true));
     scratch.ask(request);
     const dialog = await screen.findByRole("dialog");
@@ -332,9 +331,11 @@ describe("moving a scratch page", () => {
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(scratch.client.close).not.toHaveBeenCalled();
-    expect(registry.forObject("ticket", "T-AB12").snapshot().open).toHaveLength(
-      0,
-    );
-    expect(fileTabs.forChat("chat-1").snapshot().open).toHaveLength(0);
+    expect(
+      registry.forOwner({ kind: "ticket", id: "T-AB12" }).snapshot().open,
+    ).toHaveLength(0);
+    expect(
+      registry.forOwner({ kind: "chat", id: "chat-1" }).snapshot().open,
+    ).toHaveLength(0);
   });
 });

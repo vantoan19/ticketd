@@ -40,7 +40,7 @@ import { BackgroundTaskStage } from "./BackgroundTaskStage";
 import { useChatGitCommitVersion } from "./chat-git";
 import { InlineDiffView } from "./InlineDiffView";
 import { OutputBox } from "./OutputBox";
-import type { ChatFileTab } from "./chat-file-tabs";
+import type { OwnerTab } from "@/features/tabs/owner-tabs";
 import {
   chatImageSource,
   useChatClient,
@@ -231,7 +231,7 @@ function WorkspaceStage({
   active,
   readingPosition,
 }: {
-  tab: Extract<ChatFileTab, { kind: "attachment" }>;
+  tab: Extract<OwnerTab, { kind: "attachment" }>;
   active: boolean;
   readingPosition?: Ref<QuickLookReadingPosition> | undefined;
 }) {
@@ -465,7 +465,7 @@ function SentStage({
   readingPosition,
 }: {
   chatId: string;
-  tab: Extract<ChatFileTab, { kind: "sent" }>;
+  tab: Extract<OwnerTab, { kind: "sent" }>;
   quickLook?: boolean | undefined;
   readingPosition?: Ref<QuickLookReadingPosition> | undefined;
 }) {
@@ -511,7 +511,7 @@ function DiffStage({
   canReview,
 }: {
   chatId: string;
-  tab: Extract<ChatFileTab, { kind: "diff" }>;
+  tab: Extract<OwnerTab, { kind: "diff" }>;
   canReview: boolean;
 }) {
   const client = useChatClient();
@@ -586,7 +586,7 @@ function LocalImageStage({
   tab,
 }: {
   chatId: string;
-  tab: Extract<ChatFileTab, { kind: "image" }>;
+  tab: Extract<OwnerTab, { kind: "image" }>;
 }) {
   const client = useChatClient();
   const read = useCallback(
@@ -618,7 +618,7 @@ function OutputStage({
   tab,
 }: {
   chatId: string;
-  tab: Extract<ChatFileTab, { kind: "output" }>;
+  tab: Extract<OwnerTab, { kind: "output" }>;
 }) {
   const client = useChatClient();
   const read = useCallback(async () => {
@@ -656,7 +656,7 @@ export const ChatFileStage = memo(function ChatFileStage({
   readingPosition,
 }: {
   chatId: string;
-  tab: ChatFileTab;
+  tab: OwnerTab;
   active?: boolean;
   canReview?: boolean;
   quickLook?: boolean | undefined;

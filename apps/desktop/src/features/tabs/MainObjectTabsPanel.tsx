@@ -1,4 +1,4 @@
-import { FileText, Globe, Layers, Terminal, Ticket } from "lucide-react";
+import { FileText, Layers, Ticket } from "lucide-react";
 import {
   useCallback,
   useContext,
@@ -35,12 +35,8 @@ import {
   useMainObjectTabs,
   type MainObjectTabsExtensions,
 } from "./main-object-tabs-context";
-import {
-  createMainObjectTerminalTarget,
-  type MainObjectOwner,
-  type MainObjectTab,
-  type MainObjectTabStore,
-} from "./main-object-tabs";
+import type { MainObjectOwner, OwnerTab, OwnerTabs } from "./owner-tabs";
+import { terminalShortcuts, useOwnerTabsRuntime } from "./owner-tabs-runtime";
 import { isEditablePanelTarget } from "./tab-targets";
 import { useTabsShortcuts } from "./use-tabs-shortcuts";
 
@@ -84,7 +80,7 @@ export function TicketTabIcon({
   return <Ticket size={15} aria-hidden="true" />;
 }
 
-function defaultTabIcon(tab: MainObjectTab): ReactNode {
+function defaultTabIcon(tab: OwnerTab): ReactNode {
   switch (tab.kind) {
     case "attachment":
     case "file":
@@ -95,31 +91,17 @@ function defaultTabIcon(tab: MainObjectTab): ReactNode {
       }
       if (tab.recordKind === "plan") return <Layers size={15} />;
       return <FileText size={15} />;
-    case "terminal":
-      return <Terminal size={15} />;
-    case "browser":
-      return <Globe size={15} />;
+    default:
+      return <FileText size={15} />;
   }
 }
 
 function defaultTabTooltip(
-  tab: MainObjectTab,
+  tab: OwnerTab,
 ): { content: string; always?: boolean } | undefined {
   switch (tab.kind) {
     case "file":
       return { content: tab.path };
-    case "browser": {
-      const content = [
-        tab.title,
-        tab.url && tab.url !== tab.title ? tab.url : "",
-        tab.preview ? "Preview" : "",
-      ]
-        .filter(Boolean)
-        .join(" · ");
-      return content ? { content, always: true } : undefined;
-    }
-    case "terminal":
-      return tab.cwd ? { content: tab.cwd } : undefined;
     default:
       return undefined;
   }
@@ -130,7 +112,7 @@ function AttachmentTabStage({
   tab,
   active,
 }: {
-  tab: Extract<MainObjectTab, { kind: "attachment" }>;
+  tab: Extract<OwnerTab, { kind: "attachment" }>;
   active: boolean;
 }) {
   const preview = usePreview(tab.target);
@@ -250,10 +232,11 @@ function AttachmentTabStage({
 
 function renderTabStage(
   owner: MainObjectOwner,
-  tab: MainObjectTab,
+  tab: OwnerTab,
   active: boolean,
-  store: MainObjectTabStore,
+  store: OwnerTabs,
   extensions: MainObjectTabsExtensions,
+  runtimeStage: (tab: OwnerTab, active: boolean) => ReactNode,
 ): ReactNode {
   if (tab.kind === "record" && tab.recordKind === "document") {
     return (
@@ -287,6 +270,8 @@ function renderTabStage(
   if (custom) {
     return custom({ owner, tab, active, store });
   }
+  const runtime = runtimeStage(tab, active);
+  if (runtime) return runtime;
   if (tab.kind === "attachment") {
     return <AttachmentTabStage tab={tab} active={active} />;
   }
@@ -315,7 +300,7 @@ export function MainObjectTabsPanel({
   onOpenPanel,
 }: {
   owner: MainObjectOwner;
-  store: MainObjectTabStore;
+  store: OwnerTabs;
   open: boolean;
   width: number;
   canvasWidth: number;
@@ -331,105 +316,18 @@ export function MainObjectTabsPanel({
   const stageRef = useRef<HTMLDivElement>(null);
   const scrollPositions = useRef(new Map<string, number>());
 
-  const ownerKind = owner.kind;
-  const ownerId = owner.id;
-  const ownerLabel = owner.label;
-  const onRestoreOwner = extensions.onRestoreOwner;
-  useEffect(() => {
-    onRestoreOwner?.({
-      owner: {
-        kind: ownerKind,
-        id: ownerId,
-        ...(ownerLabel && { label: ownerLabel }),
-      },
-      store,
-    });
-  }, [onRestoreOwner, ownerKind, ownerId, ownerLabel, store]);
-
-  const closedBrowserKeysRef = useRef(new Set<string>());
-  const prevBrowserTabsRef = useRef<readonly MainObjectTab[]>([]);
-
-  const closeTabsWithCleanup = useCallback(
-    (closing: readonly MainObjectTab[]) => {
-      if (closing.length === 0) return;
-      for (const tab of closing) {
-        if (tab.kind === "browser") {
-          closedBrowserKeysRef.current.add(tab.key);
-        }
-      }
-      extensions.onTabsClosed?.({ owner, tabs: closing, store });
-    },
-    [extensions, owner, store],
-  );
-
-  // Close native child webviews for preview Browser tabs replaced by another clicked reference.
-  useEffect(() => {
-    const currentBrowserKeys = new Set(
-      tabState.open
-        .filter((tab) => tab.kind === "browser")
-        .map((tab) => tab.key),
-    );
-    const evicted = prevBrowserTabsRef.current.filter(
-      (tab) =>
-        !currentBrowserKeys.has(tab.key) &&
-        !closedBrowserKeysRef.current.has(tab.key),
-    );
-    for (const key of closedBrowserKeysRef.current) {
-      if (!currentBrowserKeys.has(key)) {
-        closedBrowserKeysRef.current.delete(key);
-      }
-    }
-    prevBrowserTabsRef.current = tabState.open.filter(
-      (tab) => tab.kind === "browser",
-    );
-    if (evicted.length > 0) {
-      extensions.onTabsClosed?.({ owner, tabs: evicted, store });
-    }
-  }, [extensions, owner, store, tabState.open]);
+  const runtime = useOwnerTabsRuntime({ owner, store });
 
   useTabsShortcuts({
     enabled: true,
     panelOpen: open,
     hasActiveTab: tabState.open.length > 0,
     tabCount: tabState.open.length,
-    onOpenTerminal: () => {
-      const current = store.snapshot();
-      const activeTerminal = current.open.find(
-        (tab) => tab.key === current.active && tab.kind === "terminal",
-      );
-      const lastTerminal = [...current.open]
-        .reverse()
-        .find((tab) => tab.kind === "terminal");
-      const target = activeTerminal ?? lastTerminal;
-      if (target) {
-        store.select(target.key);
-        onOpenPanel();
-        return;
-      }
-      if (extensions.onOpenTerminal) {
-        extensions.onOpenTerminal({ owner, store });
-      } else {
-        store.open(createMainObjectTerminalTarget(), { keep: true });
-      }
-      onOpenPanel();
-    },
-    onNewTerminal: () => {
-      if (extensions.onOpenTerminal) {
-        extensions.onOpenTerminal({ owner, store });
-      } else {
-        store.open(createMainObjectTerminalTarget(), { keep: true });
-      }
-      onOpenPanel();
-    },
+    ...terminalShortcuts(store, { openPanel: onOpenPanel }),
     onCloseActiveTab: () => {
       const current = store.snapshot();
       const currentActiveKey = current.active ?? current.open[0]?.key ?? null;
-      if (!currentActiveKey) return;
-      const closing = current.open.filter(
-        (tab) => tab.key === currentActiveKey,
-      );
-      closeTabsWithCleanup(closing);
-      store.close(currentActiveKey);
+      if (currentActiveKey) store.close(currentActiveKey);
     },
     onSelectTabIndex: (index) => {
       const target = store.snapshot().open[index];
@@ -439,34 +337,25 @@ export function MainObjectTabsPanel({
     },
   });
 
-  const items = useMemo<TabsPanelItem[]>(() => {
-    return tabState.open.map((tab) => {
-      const customTooltip = extensions.tabTooltip?.(tab);
-      const fallbackTooltip = customTooltip
-        ? undefined
-        : defaultTabTooltip(tab);
-      const tooltip = customTooltip?.content ?? fallbackTooltip?.content;
-      const tooltipAlways = customTooltip?.always ?? fallbackTooltip?.always;
-      const leadingMenu = extensions.tabLeadingContextMenu?.({
-        owner,
-        tab,
-        store,
-      });
-      const extraMenu = extensions.tabContextMenu;
-      return {
-        key: tab.key,
-        title: tab.title,
-        preview: tab.preview,
-        icon: extensions.tabIcon?.(tab) ?? defaultTabIcon(tab),
-        ...(tooltip && { tooltip }),
-        ...(tooltipAlways && { tooltipAlways }),
-        ...(leadingMenu && { leadingContextMenu: leadingMenu }),
-        ...(extraMenu && {
-          extraContextMenu: () => extraMenu({ owner, tab, store }),
-        }),
-      };
-    });
-  }, [tabState.open, extensions, owner, store]);
+  const { tabItem } = runtime;
+  const items = useMemo<TabsPanelItem[]>(
+    () =>
+      tabState.open.map((tab) => {
+        const tooltip = defaultTabTooltip(tab);
+        return {
+          key: tab.key,
+          title: tab.title,
+          preview: tab.preview,
+          icon: defaultTabIcon(tab),
+          ...(tooltip && {
+            tooltip: tooltip.content,
+            ...(tooltip.always && { tooltipAlways: true }),
+          }),
+          ...tabItem(tab),
+        };
+      }),
+    [tabState.open, tabItem],
+  );
 
   const activeKey = tabState.active ?? items[0]?.key ?? null;
   const activeTab =
@@ -537,11 +426,12 @@ export function MainObjectTabsPanel({
     return () => window.removeEventListener("keydown", onWindowKeyDown);
   }, [open, expanded, onRestoreExpanded, onToggleExpand]);
 
-  const newTabControl = extensions.renderNewTabControl?.({
-    owner,
-    store,
-    openPanel: onOpenPanel,
-  });
+  const newTabControl =
+    extensions.renderNewTabControl?.({
+      owner,
+      store,
+      openPanel: onOpenPanel,
+    }) ?? runtime.newTabControl;
 
   return (
     <TooltipLayer container={expanded ? panelEl : null}>
@@ -557,29 +447,15 @@ export function MainObjectTabsPanel({
         onToggleExpand={onToggleExpand}
         onResizeWidth={onWidthChange}
         newTabControl={newTabControl}
-        emptyState={extensions.emptyState}
+        emptyState={extensions.emptyState ?? runtime.emptyState}
         onSelectTab={(key) => {
           saveCurrentScroll();
           store.select(key);
         }}
         onKeepTab={(key) => store.keep(key)}
-        onCloseTab={(key) => {
-          const closing = tabState.open.filter((tab) => tab.key === key);
-          closeTabsWithCleanup(closing);
-          store.close(key);
-        }}
-        onCloseOtherTabs={(key) => {
-          const closing = tabState.open.filter((tab) => tab.key !== key);
-          closeTabsWithCleanup(closing);
-          store.closeOthers(key);
-        }}
-        onCloseTabsToRight={(key) => {
-          const index = tabState.open.findIndex((tab) => tab.key === key);
-          if (index >= 0) {
-            closeTabsWithCleanup(tabState.open.slice(index + 1));
-          }
-          store.closeToRight(key);
-        }}
+        onCloseTab={(key) => store.close(key)}
+        onCloseOtherTabs={(key) => store.closeOthers(key)}
+        onCloseTabsToRight={(key) => store.closeToRight(key)}
       >
         <div
           ref={stageRef}
@@ -602,7 +478,14 @@ export function MainObjectTabsPanel({
                   role="region"
                   aria-label={tab.title}
                 >
-                  {renderTabStage(owner, tab, isTabActive, store, extensions)}
+                  {renderTabStage(
+                    owner,
+                    tab,
+                    isTabActive,
+                    store,
+                    extensions,
+                    runtime.renderStage,
+                  )}
                 </div>
               );
             })}

@@ -19,21 +19,49 @@ import type { MainObjectOwner } from "@/lib/api/bindings/MainObjectOwner";
 import type { TerminalInfo } from "@/lib/api/bindings/TerminalInfo";
 import { client as ticketClient, type Ticket } from "@/lib/api/client";
 import { plansClient, type Plan } from "@/lib/api/plans";
-import { writeMainObjectTabs } from "@/features/tabs/tabs-storage";
+import {
+  mainObjectKey,
+  readMainObjectTabs,
+  writeMainObjectTabs,
+} from "@/features/tabs/tabs-storage";
+import { parseTabTarget, tabKey } from "./owner-tabs";
 import {
   OwnerEndingProvider,
   useOwnerEndingGuard,
   type OwnerEndingSessionClient,
 } from "./owner-ending";
 import {
-  ownerStorageKey,
-  readPersistedTerminalTabs,
-  writePersistedTerminalTabs,
-} from "./terminal-restore";
-import {
   usePlanArchive,
   type PlanViewState,
 } from "@/features/plans/usePlanView";
+
+/** Saves one Terminal tab for `owner` the way the tab store persists it. */
+function saveTerminalTab(
+  owner: MainObjectOwner,
+  tab: { terminalId: string; cwd: string; title: string },
+) {
+  writeMainObjectTabs(mainObjectKey(owner.kind, owner.id), {
+    open: true,
+    active: tab.terminalId,
+    tabs: [
+      {
+        key: tab.terminalId,
+        preview: false,
+        target: { kind: "terminal", ...tab },
+      },
+    ],
+  });
+}
+
+function savedTerminalTabs(owner: MainObjectOwner) {
+  return (
+    readMainObjectTabs(
+      mainObjectKey(owner.kind, owner.id),
+      parseTabTarget,
+      tabKey,
+    )?.tabs ?? []
+  );
+}
 
 const statusLine = {
   show: vi.fn(),
@@ -155,24 +183,16 @@ describe("OwnerEndingDialog & useOwnerEndingGuard", () => {
     const chatA: MainObjectOwner = { kind: "chat", id: "chat-a" };
     const chatB: MainObjectOwner = { kind: "chat", id: "chat-b" };
 
-    writePersistedTerminalTabs(chatA, [
-      {
-        owner: chatA,
-        tabId: "tab-a1",
-        order: 1,
-        folder: "/repo/a",
-        title: "npm run dev",
-      },
-    ]);
-    writePersistedTerminalTabs(chatB, [
-      {
-        owner: chatB,
-        tabId: "tab-b1",
-        order: 1,
-        folder: "/repo/b",
-        title: "cargo watch",
-      },
-    ]);
+    saveTerminalTab(chatA, {
+      terminalId: "tab-a1",
+      cwd: "/repo/a",
+      title: "npm run dev",
+    });
+    saveTerminalTab(chatB, {
+      terminalId: "tab-b1",
+      cwd: "/repo/b",
+      title: "cargo watch",
+    });
 
     const fake = createFakeSessionClient([
       makeRunningTerminal(chatA, "term-a1", "npm run dev"),
@@ -211,7 +231,7 @@ describe("OwnerEndingDialog & useOwnerEndingGuard", () => {
     expect(fake.closedOwners).toEqual([]);
     expect(fake.closedBrowserOwners).toEqual([]);
     expect(fake.terminals).toHaveLength(2);
-    expect(readPersistedTerminalTabs(chatA)).toHaveLength(1);
+    expect(savedTerminalTabs(chatA)).toHaveLength(1);
 
     // Re-open and Confirm: closes ONLY chatA terminals + Browser tabs, clears chatA persisted tabs, proceeds.
     fireEvent.click(screen.getByRole("button", { name: "Trigger" }));
@@ -225,15 +245,15 @@ describe("OwnerEndingDialog & useOwnerEndingGuard", () => {
     });
     expect(fake.closedOwners).toEqual([chatA]);
     expect(fake.closedBrowserOwners).toEqual([chatA]);
-    expect(readPersistedTerminalTabs(chatA)).toEqual([]);
+    expect(savedTerminalTabs(chatA)).toEqual([]);
     // chatB is completely untouched.
     expect(fake.terminals.map((t) => t.id)).toEqual(["term-b1"]);
-    expect(readPersistedTerminalTabs(chatB)).toHaveLength(1);
+    expect(savedTerminalTabs(chatB)).toHaveLength(1);
   });
 
   it("formats multiple running terminals and persisted Browser tab counts, and catches Linux unsupported cleanly", async () => {
     const owner: MainObjectOwner = { kind: "plan", id: "plan-1" };
-    writeMainObjectTabs(ownerStorageKey(owner), {
+    writeMainObjectTabs(mainObjectKey(owner.kind, owner.id), {
       open: true,
       active: "b1",
       tabs: [
@@ -284,7 +304,7 @@ describe("OwnerEndingDialog & useOwnerEndingGuard", () => {
 
   it("silently closes Browser tabs and clears persisted tabs when zero terminals are running", async () => {
     const owner: MainObjectOwner = { kind: "ticket", id: "T-UB900" };
-    writeMainObjectTabs(ownerStorageKey(owner), {
+    writeMainObjectTabs(mainObjectKey(owner.kind, owner.id), {
       open: true,
       active: "b1",
       tabs: [
@@ -322,15 +342,11 @@ describe("OwnerEndingDialog & useOwnerEndingGuard", () => {
 
   it("protects Ticket Move to Trash via useTicketTrash and leaves Restore and status Done untouched", async () => {
     const ticketOwner: MainObjectOwner = { kind: "ticket", id: "T-UB412" };
-    writePersistedTerminalTabs(ticketOwner, [
-      {
-        owner: ticketOwner,
-        tabId: "ticket-term-1",
-        order: 1,
-        folder: "/repo/ticketd",
-        title: "vitest",
-      },
-    ]);
+    saveTerminalTab(ticketOwner, {
+      terminalId: "ticket-term-1",
+      cwd: "/repo/ticketd",
+      title: "vitest",
+    });
     const fake = createFakeSessionClient([
       makeRunningTerminal(ticketOwner, "pty-t1", "vitest"),
     ]);
@@ -400,7 +416,7 @@ describe("OwnerEndingDialog & useOwnerEndingGuard", () => {
     });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(fake.terminals).toHaveLength(1);
-    expect(readPersistedTerminalTabs(ticketOwner)).toHaveLength(1);
+    expect(savedTerminalTabs(ticketOwner)).toHaveLength(1);
 
     // Restore NEVER triggers owner-ending.
     fireEvent.click(screen.getByRole("button", { name: "Restore ticket" }));
@@ -431,7 +447,7 @@ describe("OwnerEndingDialog & useOwnerEndingGuard", () => {
     });
     expect(fake.closedOwners).toEqual([ticketOwner]);
     expect(fake.closedBrowserOwners).toEqual([ticketOwner]);
-    expect(readPersistedTerminalTabs(ticketOwner)).toEqual([]);
+    expect(savedTerminalTabs(ticketOwner)).toEqual([]);
   });
 
   it("protects Chat Archive and Trash through useChatActions", async () => {

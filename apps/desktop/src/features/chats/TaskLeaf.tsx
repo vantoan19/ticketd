@@ -11,9 +11,9 @@ import {
 import { outcomeWord, taskClock } from "@/features/chats/activity-tree";
 import {
   ActiveChatTabContext,
-  chatFileKey,
   type OpenChatFile,
 } from "@/features/chats/chat-file-tabs";
+import { tabKey } from "@/features/tabs/owner-tabs";
 import {
   describeFailure,
   type FailureDescription,
@@ -43,7 +43,7 @@ export function TaskLeaf({
     taskId: task.id,
     title: task.title,
   };
-  const isSelected = activeTabKey === chatFileKey(taskTarget);
+  const isSelected = activeTabKey === tabKey(taskTarget);
   const [stopping, setStopping] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const running = task.state === "running";

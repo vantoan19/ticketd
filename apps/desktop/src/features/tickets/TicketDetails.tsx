@@ -23,7 +23,7 @@ import {
   MainObjectTabsPanel,
   clampTabsPanelWidth,
   mainObjectKey,
-  openMainObjectBrowserTab,
+  openBrowserTab,
   openDocumentInMainObjectTab,
   useActiveTabDocumentId,
   useContainerWidth,
@@ -184,7 +184,10 @@ export function TicketDetails({
   const mainTabs = useMainObjectTabs();
   const panelState = useMainObjectPanelState(mainTabs);
   const ticketTabStore = useMemo(
-    () => (selected ? mainTabs.registry.forObject("ticket", selected) : null),
+    () =>
+      selected
+        ? mainTabs.registry.forOwner({ kind: "ticket", id: selected })
+        : null,
     [mainTabs.registry, selected],
   );
   const tabsPanelOpen = ticketMainActive && panelState.open;
@@ -224,7 +227,7 @@ export function TicketDetails({
   const openBrowserUrlInTabs = useCallback(
     (url: string) => {
       if (!ticketTabStore) return;
-      openMainObjectBrowserTab(ticketTabStore, url);
+      openBrowserTab(ticketTabStore, url);
     },
     [ticketTabStore],
   );

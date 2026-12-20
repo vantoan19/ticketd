@@ -101,15 +101,17 @@ import {
 import { mainObjectKey } from "@/features/tabs/tabs-storage";
 import {
   ActiveChatTabContext,
-  chatFileKey,
   fileTabTitle,
   focusChatFilePreview,
   modeOfTab,
-  type ChatFileTabStore,
-  type ChatFileTarget,
   type InspectMode,
   type OpenChatFile,
 } from "./chat-file-tabs";
+import {
+  tabKey,
+  type OwnerTabs,
+  type TabTarget,
+} from "@/features/tabs/owner-tabs";
 import { conversationFiles, filterLinkedFiles } from "./files";
 
 /** Design v4 names the folder by its last two path parts: "ticketd-wt/cache-fix". */
@@ -273,12 +275,12 @@ function RailRecordRow({
     record.kind === "document" &&
     (activeDocumentId === record.id ||
       activeChatTabKey ===
-        chatFileKey({ kind: "document", id: record.id, title: record.title }));
+        tabKey({ kind: "document", id: record.id, title: record.title }));
   const isSelectedTicket =
     record.kind === "ticket" &&
     (record.reference === beside ||
       activeChatTabKey ===
-        chatFileKey({
+        tabKey({
           kind: "record",
           recordKind: "ticket",
           id: record.reference,
@@ -288,7 +290,7 @@ function RailRecordRow({
   const isSelectedPlan =
     record.kind === "plan" &&
     activeChatTabKey ===
-      chatFileKey({
+      tabKey({
         kind: "record",
         recordKind: "plan",
         id: record.id,
@@ -390,7 +392,7 @@ export function RightChatSidebar({
   maximized: boolean;
   drawerHost: HTMLDivElement | null;
   returnFocus: RefObject<HTMLButtonElement | null>;
-  tabStore: ChatFileTabStore;
+  tabStore: OwnerTabs;
   besideTicket?: BesideTicketProps | undefined;
   allowFloatingComposer?: boolean | undefined;
   canReview?: boolean | undefined;
@@ -558,7 +560,7 @@ export function RightChatSidebar({
   const fileCount =
     files.length + attachments.length + images.length + linkedFiles.length;
   const previewFromDrawer = useRef(false);
-  const openPreview = (file: ChatFileTarget, opener?: HTMLElement) => {
+  const openPreview = (file: TabTarget, opener?: HTMLElement) => {
     previewFromDrawer.current = drawerHost !== null;
     onPreview(file, opener);
   };
@@ -814,14 +816,14 @@ export function RightChatSidebar({
               {filesOpen && (
                 <ul id={filesListId} className="rail-list">
                   {files.map(({ file, reportId }) => {
-                    const diffTarget: ChatFileTarget = {
+                    const diffTarget: TabTarget = {
                       kind: "diff",
                       path: file.open_path,
                       title: fileTabTitle(file.path),
                       ...(reportId && { toolId: reportId }),
                     };
                     const isActiveRow =
-                      highlightedTabKey === chatFileKey(diffTarget);
+                      highlightedTabKey === tabKey(diffTarget);
                     const counts =
                       file.added_lines != null && file.removed_lines != null
                         ? fileCounts(file)
@@ -891,13 +893,13 @@ export function RightChatSidebar({
                     );
                   })}
                   {attachments.map((file) => {
-                    const sentTarget: ChatFileTarget = {
+                    const sentTarget: TabTarget = {
                       kind: "sent",
                       title: file.name,
                       file,
                     };
                     const isActiveRow =
-                      highlightedTabKey === chatFileKey(sentTarget);
+                      highlightedTabKey === tabKey(sentTarget);
                     return (
                       <li key={file.id}>
                         <button
@@ -919,13 +921,12 @@ export function RightChatSidebar({
                     );
                   })}
                   {images.map((file) => {
-                    const attTarget: ChatFileTarget = {
+                    const attTarget: TabTarget = {
                       kind: "attachment",
                       title: file.display_name,
                       target: { id: file.id, initial: file },
                     };
-                    const isActiveRow =
-                      highlightedTabKey === chatFileKey(attTarget);
+                    const isActiveRow = highlightedTabKey === tabKey(attTarget);
                     return (
                       <li key={file.id}>
                         <button
@@ -947,7 +948,7 @@ export function RightChatSidebar({
                     );
                   })}
                   {linkedFiles.map(([key, file]) => {
-                    const isActiveRow = highlightedTabKey === chatFileKey(file);
+                    const isActiveRow = highlightedTabKey === tabKey(file);
                     return (
                       <li key={key}>
                         <button

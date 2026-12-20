@@ -9,10 +9,10 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useMemo } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ChatTabsPanel } from "@/features/chats/ChatTabsPanel";
-import { createChatFileTabs } from "@/features/chats/chat-file-tabs";
 import {
   ChatClientContext,
   type ChatClient,
@@ -22,20 +22,22 @@ import {
   MainObjectHeaderControls,
   MainObjectTabsPanel,
   MainObjectTabsProvider,
-  createMainObjectTabsRegistry,
-  openMainObjectBrowserTab,
+  createOwnerTabsRegistry,
+  openBrowserTab,
+  useRunningTerminalOwners,
   useMainObjectPanelState,
-  useMainObjectRuntimeExtensions,
   useMainObjectTabStore,
   useMainObjectTabs,
   type MainObjectOwner,
-  type MainObjectTabsRegistry,
+  type OwnerTabsRegistry,
 } from "@/features/tabs";
+import { parseTabTarget, tabKey } from "@/features/tabs/owner-tabs";
 import type { XtermHandle, XtermHandleFactory } from "@/features/tabs/terminal";
 import {
-  readPersistedTerminalTabs,
-  upsertPersistedTerminalTab,
-} from "@/features/tabs/terminal-restore";
+  mainObjectKey,
+  readMainObjectTabs,
+  writeMainObjectTabs,
+} from "@/features/tabs/tabs-storage";
 import {
   WebLinkAgentContext,
   WebLinkNavigationProvider,
@@ -305,18 +307,30 @@ function RuntimeHarness({
   chooseTerminalFolder,
   children,
 }: {
-  registry: MainObjectTabsRegistry;
+  registry: OwnerTabsRegistry;
   browserSupported?: boolean | undefined;
   chooseTerminalFolder?: (() => Promise<string | null>) | undefined;
   children: React.ReactNode;
 }) {
-  const extensions = useMainObjectRuntimeExtensions({
-    browserSupported,
-    chooseTerminalFolder,
-    createTerminalHandle: stubXtermFactory,
-  });
+  const hasRunningTerminal = useRunningTerminalOwners();
+  const extensions = useMemo(
+    () => ({ hasRunningTerminal }),
+    [hasRunningTerminal],
+  );
+  const runtime = useMemo(
+    () => ({
+      browserSupported,
+      chooseTerminalFolder,
+      createTerminalHandle: stubXtermFactory,
+    }),
+    [browserSupported, chooseTerminalFolder],
+  );
   return (
-    <MainObjectTabsProvider registry={registry} extensions={extensions}>
+    <MainObjectTabsProvider
+      registry={registry}
+      extensions={extensions}
+      runtime={runtime}
+    >
       {children}
     </MainObjectTabsProvider>
   );
@@ -372,7 +386,7 @@ function MainObjectHost({
   return (
     <WebLinkNavigationProvider
       onOpenInApp={(url) => {
-        openMainObjectBrowserTab(store, url);
+        openBrowserTab(store, url);
       }}
       {...(browserSupported !== undefined && { browserSupported })}
     >
@@ -416,7 +430,7 @@ describe("Multi-owner Terminals and Browser wiring", () => {
     const user = userEvent.setup();
     const terminal = createMockTerminalClient(() => "/Users/dev/shared-repo");
     const browser = createMockBrowserClient(true);
-    const registry = createMainObjectTabsRegistry();
+    const registry = createOwnerTabsRegistry();
     registry.setPanelOpen(true);
 
     const chooseFolder = vi.fn(async () => "/Users/dev/custom-folder");
@@ -542,7 +556,7 @@ describe("Multi-owner Terminals and Browser wiring", () => {
     const user = userEvent.setup();
     const terminal = createMockTerminalClient();
     const browser = createMockBrowserClient(true);
-    const registry = createMainObjectTabsRegistry();
+    const registry = createOwnerTabsRegistry();
     registry.setPanelOpen(true);
 
     // 1. Ticket main object: + -> Browser + address submission + agent localhost link + closeTab
@@ -596,8 +610,9 @@ describe("Multi-owner Terminals and Browser wiring", () => {
     // Closing the active Browser tab calls browserClient.closeTab
     const tabs = screen.getAllByRole("tab");
     expect(tabs).toHaveLength(2);
-    const activeTabId = registry.forObject("ticket", "T-BR1").snapshot()
-      .open[1];
+    const activeTabId = registry
+      .forOwner({ kind: "ticket", id: "T-BR1" })
+      .snapshot().open[1];
     expect(activeTabId?.kind).toBe("browser");
     const closeButton = screen.getByRole("button", {
       name: `Close ${activeTabId!.title}`,
@@ -613,7 +628,10 @@ describe("Multi-owner Terminals and Browser wiring", () => {
     unmount();
 
     // 2. ChatTabsPanel: + -> Browser + closeTab
-    const chatTabs = createChatFileTabs().forChat(chatSnapshot.chat.id);
+    const chatTabs = createOwnerTabsRegistry().forOwner({
+      kind: "chat",
+      id: chatSnapshot.chat.id,
+    });
     chatTabs.setPanelOpen(true);
 
     render(
@@ -670,7 +688,7 @@ describe("Multi-owner Terminals and Browser wiring", () => {
     const user = userEvent.setup();
     const terminal = createMockTerminalClient();
     const browser = createMockBrowserClient(false);
-    const registry = createMainObjectTabsRegistry();
+    const registry = createOwnerTabsRegistry();
     registry.setPanelOpen(true);
 
     render(
@@ -717,26 +735,38 @@ describe("Multi-owner Terminals and Browser wiring", () => {
     const browser = createMockBrowserClient(true);
     const owner = { kind: "ticket" as const, id: "T-RELAUNCH" };
 
-    // Seed persisted terminal tabs from a previous session (with dead lastTerminalId)
-    upsertPersistedTerminalTab({
-      owner,
-      tabId: "saved-term-1",
-      order: 0,
-      folder: "/Users/dev/saved-folder-a",
-      title: "zsh",
-      lastTerminalId: "dead-pty-1",
-    });
-    upsertPersistedTerminalTab({
-      owner,
-      tabId: "saved-term-2",
-      order: 1,
-      folder: "/Users/dev/saved-folder-b",
-      title: "zsh",
-      lastTerminalId: "dead-pty-2",
-      hiddenFromAgents: true,
+    // Seed Terminal tabs saved by a previous session (with dead last PTY ids)
+    writeMainObjectTabs(mainObjectKey(owner.kind, owner.id), {
+      open: true,
+      active: "saved-term-1",
+      tabs: [
+        {
+          key: "saved-term-1",
+          preview: false,
+          target: {
+            kind: "terminal",
+            terminalId: "saved-term-1",
+            title: "zsh",
+            cwd: "/Users/dev/saved-folder-a",
+            lastTerminalId: "dead-pty-1",
+          },
+        },
+        {
+          key: "saved-term-2",
+          preview: false,
+          target: {
+            kind: "terminal",
+            terminalId: "saved-term-2",
+            title: "zsh",
+            cwd: "/Users/dev/saved-folder-b",
+            lastTerminalId: "dead-pty-2",
+            hiddenFromAgents: true,
+          },
+        },
+      ],
     });
 
-    const registry = createMainObjectTabsRegistry();
+    const registry = createOwnerTabsRegistry();
     registry.setPanelOpen(true);
 
     render(
@@ -773,22 +803,27 @@ describe("Multi-owner Terminals and Browser wiring", () => {
     await waitFor(() => {
       expect(screen.getAllByRole("tab")).toHaveLength(2);
     });
-    const persisted = readPersistedTerminalTabs(owner);
-    expect(persisted.map((entry) => entry.lastTerminalId)).toEqual([
-      "pty-1",
-      "pty-2",
-    ]);
+    const persisted = readMainObjectTabs(
+      mainObjectKey(owner.kind, owner.id),
+      parseTabTarget,
+      tabKey,
+    );
+    expect(
+      persisted?.tabs.map((entry) =>
+        entry.target.kind === "terminal" ? entry.target.lastTerminalId : null,
+      ),
+    ).toEqual(["pty-1", "pty-2"]);
   });
 
   test("Clicked web links open in the shared italic preview tab, replace on next click, keep on double-click or address navigation, and + -> Browser opens kept", async () => {
     const user = userEvent.setup();
     const terminal = createMockTerminalClient();
     const browser = createMockBrowserClient(true);
-    const registry = createMainObjectTabsRegistry();
+    const registry = createOwnerTabsRegistry();
     registry.setPanelOpen(true);
 
     const owner = { kind: "ticket" as const, id: "T-PREVIEW-BROWSER" };
-    const store = registry.forObject(owner.kind, owner.id);
+    const store = registry.forOwner(owner);
 
     render(
       <TooltipProvider>
@@ -822,7 +857,7 @@ describe("Multi-owner Terminals and Browser wiring", () => {
 
     // 2. Opening another clicked reference replaces the preview Browser tab and closes its webview.
     act(() => {
-      openMainObjectBrowserTab(store, "http://localhost:3000/second");
+      openBrowserTab(store, "http://localhost:3000/second");
     });
     await waitFor(() => {
       expect(store.snapshot().open).toHaveLength(1);
@@ -845,7 +880,7 @@ describe("Multi-owner Terminals and Browser wiring", () => {
     // 4. Another clicked web link opens a fresh preview tab beside the kept one,
     // and navigating via its address bar keeps it too.
     act(() => {
-      openMainObjectBrowserTab(store, "http://localhost:3000/third");
+      openBrowserTab(store, "http://localhost:3000/third");
     });
     await waitFor(() => {
       expect(store.snapshot().open).toHaveLength(2);
