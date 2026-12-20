@@ -147,6 +147,40 @@ describe("browserClient", () => {
     });
   });
 
+  it("answers requests and manages remembered site decisions", async () => {
+    await browserClient.answerPermission("r1", true);
+    expect(invoke).toHaveBeenLastCalledWith("browser_answer_permission", {
+      requestId: "r1",
+      allow: true,
+    });
+    await browserClient.answerExternalApp("r2", "always");
+    expect(invoke).toHaveBeenLastCalledWith("browser_answer_external_app", {
+      requestId: "r2",
+      action: "always",
+    });
+    const decisions = [
+      {
+        origin: "https://meet.google.com",
+        kind: "external-app",
+        scheme: "zoommtg",
+        allowed: true,
+      },
+    ];
+    vi.mocked(invoke).mockResolvedValueOnce(decisions);
+    await expect(browserClient.listSiteDecisions()).resolves.toEqual(decisions);
+    expect(invoke).toHaveBeenLastCalledWith("browser_site_decisions_list");
+    await browserClient.removeSiteDecision(
+      "https://meet.google.com",
+      "external-app",
+      "zoommtg",
+    );
+    expect(invoke).toHaveBeenLastCalledWith("browser_site_decision_remove", {
+      origin: "https://meet.google.com",
+      kind: "external-app",
+      scheme: "zoommtg",
+    });
+  });
+
   it("subscribes to ticketd://browser-event and unwraps payloads", async () => {
     const unlisten = vi.fn();
     const capturedCallbacks: Array<(ev: { payload: BrowserEvent }) => void> =

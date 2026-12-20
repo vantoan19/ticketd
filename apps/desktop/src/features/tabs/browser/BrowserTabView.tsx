@@ -32,12 +32,13 @@ import {
   type BrowserOwner,
 } from "@/lib/api/browser";
 import { useLatestRef } from "../use-latest-ref";
-import { BrowserNoticeBar } from "./BrowserNoticeBar";
+import { BrowserNoticeBar, BrowserRequestBar } from "./BrowserNoticeBar";
 import {
   extractNoticeHost,
   formatAddressParts,
   permissionEventToNotice,
   type BrowserNotice,
+  type BrowserRequest,
 } from "./browser-helpers";
 import {
   createBrowserOverlayCoordinator,
@@ -215,6 +216,7 @@ export function BrowserTabView({
   const [loadError, setLoadError] = useState<LoadFailure | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [notice, setNotice] = useState<BrowserNotice | null>(null);
+  const [request, setRequest] = useState<BrowserRequest | null>(null);
   const loadDetailsId = useId();
   const [placeholder, setPlaceholder] =
     useState<BrowserOverlayPlaceholder | null>(null);
@@ -359,7 +361,7 @@ export function BrowserTabView({
   useLayoutEffect(() => {
     if (!supported || !opened) return;
     syncBounds();
-  }, [supported, opened, active, notice, loadError, syncBounds]);
+  }, [supported, opened, active, notice, request, loadError, syncBounds]);
 
   useEffect(() => {
     if (!supported || !opened) return;
@@ -514,6 +516,34 @@ export function BrowserTabView({
           if (event.tabId !== tabId) return;
           const next = permissionEventToNotice(event);
           if (next) setNotice(next);
+          return;
+        }
+        case "permission-requested": {
+          if (event.tabId !== tabId) return;
+          setRequest({
+            kind: "permission",
+            requestId: event.requestId,
+            origin: event.origin,
+            permissions: event.permissions,
+          });
+          return;
+        }
+        case "external-app-requested": {
+          if (event.tabId !== tabId) return;
+          setRequest({
+            kind: "external-app",
+            requestId: event.requestId,
+            origin: event.origin,
+            scheme: event.scheme,
+          });
+          return;
+        }
+        case "permission-request-ended":
+        case "external-app-request-ended": {
+          if (event.tabId !== tabId) return;
+          setRequest((current) =>
+            current?.requestId === event.requestId ? null : current,
+          );
           return;
         }
         case "notices-cleared": {
@@ -938,8 +968,19 @@ export function BrowserTabView({
         )}
       </div>
 
+      <BrowserRequestBar
+        request={request}
+        onAllow={(requestId, allow) => {
+          setRequest(null);
+          void client.answerPermission(requestId, allow).catch(() => {});
+        }}
+        onExternalApp={(requestId, action) => {
+          setRequest(null);
+          void client.answerExternalApp(requestId, action).catch(() => {});
+        }}
+      />
       <BrowserNoticeBar
-        notice={notice}
+        notice={request ? null : notice}
         onDismiss={() => setNotice(null)}
         onOpenExternal={handleOpenExternal}
         onOpenBlockedPopup={handleOpenBlockedPopup}

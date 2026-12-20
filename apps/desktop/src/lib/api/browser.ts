@@ -8,6 +8,8 @@ import { workspaceClient } from "@/lib/api/workspace";
 import type { BrowserBounds as WireBrowserBounds } from "@/lib/api/bindings/BrowserBounds";
 import type { BrowserEvent as WireBrowserEvent } from "@/lib/api/bindings/BrowserEvent";
 import type { BrowserPermissionKind as WireBrowserPermissionKind } from "@/lib/api/bindings/BrowserPermissionKind";
+import type { BrowserSiteDecision as WireBrowserSiteDecision } from "@/lib/api/bindings/BrowserSiteDecision";
+import type { BrowserSitePermission as WireBrowserSitePermission } from "@/lib/api/bindings/BrowserSitePermission";
 import type { BrowserScreenshotResult as WireBrowserScreenshotResult } from "@/lib/api/bindings/BrowserScreenshotResult";
 import type { BrowserTabInfo as WireBrowserTabInfo } from "@/lib/api/bindings/BrowserTabInfo";
 import type { DownloadNoticeStatus as WireDownloadNoticeStatus } from "@/lib/api/bindings/DownloadNoticeStatus";
@@ -83,6 +85,23 @@ const browserPermissionKindSchema = lazySchema(() =>
   ]),
 );
 
+const browserSitePermissionSchema = lazySchema(() =>
+  z.enum(["camera", "microphone", "location", "clipboard-read"]),
+);
+
+const browserSiteDecisionSchema = lazySchema(() =>
+  z.object({
+    origin: z.string(),
+    kind: z.union([browserSitePermissionSchema, z.literal("external-app")]),
+    scheme: z.string().nullable(),
+    allowed: z.boolean(),
+  }),
+);
+
+const browserSiteDecisionsSchema = lazySchema(() =>
+  z.array(browserSiteDecisionSchema),
+);
+
 const browserEventSchema = lazySchema(() =>
   z.discriminatedUnion("kind", [
     z.object({
@@ -149,6 +168,35 @@ const browserEventSchema = lazySchema(() =>
       url: z.string(),
     }),
     z.object({
+      kind: z.literal("permission-requested"),
+      tabId: z.string(),
+      owner: browserOwnerSchema,
+      requestId: z.string(),
+      origin: z.string(),
+      permissions: z.array(browserSitePermissionSchema),
+    }),
+    z.object({
+      kind: z.literal("permission-request-ended"),
+      tabId: z.string(),
+      owner: browserOwnerSchema,
+      requestId: z.string(),
+    }),
+    z.object({
+      kind: z.literal("external-app-requested"),
+      tabId: z.string(),
+      owner: browserOwnerSchema,
+      requestId: z.string(),
+      origin: z.string(),
+      scheme: z.string(),
+      url: z.string(),
+    }),
+    z.object({
+      kind: z.literal("external-app-request-ended"),
+      tabId: z.string(),
+      owner: browserOwnerSchema,
+      requestId: z.string(),
+    }),
+    z.object({
       kind: z.literal("notices-cleared"),
       tabId: z.string(),
       owner: browserOwnerSchema,
@@ -188,6 +236,16 @@ export type BrowserPermissionKind = ValidatedWire<
   typeof browserPermissionKindSchema,
   WireBrowserPermissionKind
 >;
+export type BrowserSitePermission = ValidatedWire<
+  typeof browserSitePermissionSchema,
+  WireBrowserSitePermission
+>;
+/** One remembered answer: a permission, or opening a kind of link in another app. */
+export type BrowserSiteDecision = ValidatedWire<
+  typeof browserSiteDecisionSchema,
+  WireBrowserSiteDecision
+>;
+export type ExternalAppAnswer = "open" | "always" | "cancel";
 export type BrowserEvent = ValidatedWire<
   typeof browserEventSchema,
   WireBrowserEvent
@@ -221,6 +279,19 @@ export interface BrowserClient {
   openUnsolicitedPopup: (tabId: string) => Promise<string | null>;
   clearBrowsingData: () => Promise<void>;
   openExternalUrl: (url: string) => Promise<void>;
+  /** Answers a site's camera, microphone, location or clipboard request. */
+  answerPermission: (requestId: string, allow: boolean) => Promise<void>;
+  /** Answers a site's request to open a link in another app. */
+  answerExternalApp: (
+    requestId: string,
+    action: ExternalAppAnswer,
+  ) => Promise<void>;
+  listSiteDecisions: () => Promise<BrowserSiteDecision[]>;
+  removeSiteDecision: (
+    origin: string,
+    kind: BrowserSiteDecision["kind"],
+    scheme: string | null,
+  ) => Promise<void>;
   listenEvents: (
     handler: (event: BrowserEvent) => void,
   ) => Promise<BrowserEventUnlisten>;
@@ -245,6 +316,36 @@ export function isWindowsPlatform(): boolean {
   const platform =
     typeof navigator === "undefined" ? "" : navigator.platform || "";
   return /win/i.test(platform);
+}
+
+export async function answerBrowserPermission(
+  requestId: string,
+  allow: boolean,
+): Promise<void> {
+  await invoke("browser_answer_permission", { requestId, allow });
+}
+
+export async function answerBrowserExternalApp(
+  requestId: string,
+  action: ExternalAppAnswer,
+): Promise<void> {
+  await invoke("browser_answer_external_app", { requestId, action });
+}
+
+export async function listBrowserSiteDecisions(): Promise<
+  BrowserSiteDecision[]
+> {
+  return browserSiteDecisionsSchema.parse(
+    await invoke("browser_site_decisions_list"),
+  );
+}
+
+export async function removeBrowserSiteDecision(
+  origin: string,
+  kind: BrowserSiteDecision["kind"],
+  scheme: string | null,
+): Promise<void> {
+  await invoke("browser_site_decision_remove", { origin, kind, scheme });
 }
 
 export const browserClient: BrowserClient = {
@@ -328,6 +429,10 @@ export const browserClient: BrowserClient = {
       throw reason;
     }
   },
+  answerPermission: answerBrowserPermission,
+  answerExternalApp: answerBrowserExternalApp,
+  listSiteDecisions: listBrowserSiteDecisions,
+  removeSiteDecision: removeBrowserSiteDecision,
   async listenEvents(
     handler: (event: BrowserEvent) => void,
   ): Promise<BrowserEventUnlisten> {

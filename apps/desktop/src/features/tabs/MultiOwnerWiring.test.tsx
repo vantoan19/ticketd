@@ -285,6 +285,10 @@ function createMockBrowserClient(supported = true) {
     openUnsolicitedPopup: vi.fn(async () => null),
     clearBrowsingData: vi.fn(async () => {}),
     openExternalUrl: vi.fn(async () => {}),
+    answerPermission: vi.fn(async () => {}),
+    answerExternalApp: vi.fn(async () => {}),
+    listSiteDecisions: vi.fn(async () => []),
+    removeSiteDecision: vi.fn(async () => {}),
     listenEvents: vi.fn(async (handler) => {
       listeners.add(handler);
       return () => {
