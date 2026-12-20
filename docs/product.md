@@ -63,7 +63,7 @@ The [accepted design for optional participation](adr/0056-optional-agent-partici
 - **Ordinary Chat** starts, queues, steers where supported and resumes with no saved Agent. Inviting an Agent preserves the original conversation.
 - **Discussions** can begin with a comment alone. Only an explicit local send to an Agent starts work there. The source and its expanded Chat share one conversation. Each invited Agent uses its own session and permissions. A direct answer appears at the source. Private advice stays in Chat.
 - **Context** starts with the question and material the person chooses to include. All personal Agents can look up readable Workspace records on demand. A quote grants no additional access.
-- **Memory** belongs to one Agent on this desktop, within a Project or across Projects. Save explicit requests immediately and ask before saving suggestions. The person can inspect, correct and forget facts. Forgetting prevents future retrieval through memory and preserves prior transcripts.
+- **Memory** belongs to one Agent, within a Project or across Projects. Save explicit requests immediately and ask before saving suggestions. With [Workspace sync](adr/0057-sync-agent-memory.md) enabled, saved memories, corrections, scope changes and forget actions follow that Agent across the person's desktops. Only the owning Agent can recall a memory within its scope. The person can inspect, correct and forget it. Forgetting stops future recall on each desktop once applied there. Earlier transcripts stay intact.
 - **Continuity** keeps the same identity and Home entry across compatible Harness changes. A change affecting Automations is reviewable before it applies to future runs. Unattended permissions remain independent.
 
 ### Native Chats
