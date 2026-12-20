@@ -61,6 +61,7 @@ pub use codex::{
 };
 pub use contract::*;
 pub use host::*;
+pub use preview::overlay_live_item;
 #[cfg(all(debug_assertions, unix))]
 pub use recording::prepare_harness_recording;
 pub use registry::{HostResources, REGISTRATIONS, Registration, registration};

@@ -40,6 +40,8 @@ import {
 import { expect, test } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/app/App";
+import * as changeSignals from "@/lib/workspace-reads/change-signal";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { MotionProvider } from "@/components/ui/motion";
 import { attachmentBrowseFixture, bridgeDefault } from "@/test/bridge-defaults";
 import { freezeMotionClock } from "@/test/motion-clock";
@@ -338,24 +340,293 @@ test("Documents keeps pin grouping under keyboard focus, exposes exact times and
   ).toBeTruthy();
 });
 
-test("Chats distinguishes an unknown list from empty and keeps known rows after a failed refresh", async () => {
+test("Inbox and Chats share one fresh summary pass across Files visits", async ({
+  onTestFinished,
+}) => {
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const ids = Array.from({ length: 100 }, (_, index) => `sample-${index}`);
+  const client = createMockChatClient({
+    chats: ids.map((id, index) => {
+      const at = new Date(
+        Date.UTC(2026, 11, 1, 0, 0, 99 - index),
+      ).toISOString();
+      const approval = index === 10;
+      return {
+        chat: chatState({
+          id,
+          title: index === 0 ? "First title" : `Chat ${index}`,
+          retention: index < 10 ? "active" : "archived",
+          ...(approval && { activity: "waiting" }),
+          links: [
+            {
+              kind: "ticket",
+              id: `ticket-${index}`,
+              reference: `T-C${index}`,
+              title: `Ticket ${index}`,
+              status: "Todo",
+            },
+          ],
+        }),
+        created_at: at,
+        updated_at: at,
+        items: [
+          ...Array.from({ length: approval ? 49 : 50 }, (_, turn) => ({
+            id: `reply-${turn}`,
+            at,
+            kind: "response" as const,
+            text: `Reply ${turn}`,
+            state: "complete" as const,
+          })),
+          ...(approval
+            ? [
+                {
+                  id: "approval",
+                  at,
+                  kind: "request" as const,
+                  request: "approval" as const,
+                  title: "Run check",
+                  state: "pending" as const,
+                  options: [{ id: "allow", label: "Allow" }],
+                  free_text: false,
+                },
+              ]
+            : []),
+        ],
+      };
+    }),
+  });
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(1);
+  onTestFinished(() => {
+    token.mockRestore();
+  });
+  bridge.invoke.mockImplementation(bridgeDefault);
+  const readFresh = client.listAttentionChats.bind(client);
+  const attention = vi.spyOn(client, "listAttentionChats");
+  const list = vi.spyOn(client, "listChats");
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Chats(?:,|$)/ }));
+  const original = await screen.findByRole("button", { name: /^First title,/ });
+  const pane = screen.getByRole("region", { name: "Chat list" });
+  const rowIds = () =>
+    Array.from(pane.querySelectorAll("[data-chat-id]"), (row) =>
+      row.getAttribute("data-chat-id"),
+    );
+  expect(rowIds()).toEqual([ids[10], ...ids.slice(0, 10)]);
+  expect(
+    screen.getByRole("button", { name: "Inbox, 1 needs you" }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Files" }));
+  await screen.findByRole("region", { name: "Files" });
+  expect(original.closest("[hidden]")).toBeTruthy();
+
+  async function changeTitle(title: string) {
+    attention.mockClear();
+    list.mockClear();
+    bridge.invoke.mockClear();
+    await act(async () => client.patch(ids[0]!, { title }));
+    expect(attention).toHaveBeenCalledTimes(1);
+    expect(list).not.toHaveBeenCalled();
+    const commands = bridge.invoke.mock.calls.map(([command]) => command);
+    expect(commands).not.toContain("inbox_attention");
+    expect(commands).not.toContain("current_work_attachments");
+  }
+
+  await changeTitle("Second title");
+  type Summaries = Awaited<ReturnType<typeof readFresh>>;
+  let finish!: (rows: Summaries) => void;
+  const pending = new Promise<Summaries>((resolve) => {
+    finish = resolve;
+  });
+  attention.mockReturnValueOnce(pending);
+  await changeTitle("Latest title");
+  fireEvent.click(screen.getByRole("button", { name: /^Chats(?:,|$)/ }));
+  expect(screen.getByRole("button", { name: /^Second title,/ })).toBeTruthy();
+  expect(attention).toHaveBeenCalledTimes(1);
+  await act(async () => finish(await readFresh()));
+  await screen.findByRole("button", { name: /^Latest title,/ });
+  expect(attention).toHaveBeenCalledTimes(1);
+  expect(list).not.toHaveBeenCalled();
+  expect(rowIds()).toEqual([ids[10], ...ids.slice(0, 10)]);
+  await changeTitle("Visible update");
+  await screen.findByRole("button", { name: /^Visible update,/ });
+
+  fireEvent.click(within(pane).getByRole("button", { name: /^Chat 1,/ }));
+  await screen.findByRole("heading", { name: "Chat 1" });
+  await act(async () =>
+    client.patch(ids[1]!, { title: "Second Chat updated" }),
+  );
+  await screen.findByRole("heading", { name: "Second Chat updated" });
+
+  attention.mockClear();
+  list.mockClear();
+  fireEvent.keyDown(within(pane).getByRole("button", { name: "Chats" }), {
+    key: "ArrowDown",
+  });
+  fireEvent.click(
+    await screen.findByRole("menuitemradio", { name: "Archived Chats" }),
+  );
+  expect(rowIds()).toEqual(ids.slice(10));
+  expect(attention).not.toHaveBeenCalled();
+  expect(list).not.toHaveBeenCalled();
+});
+
+test("returning to a minimized window refreshes dirty Chat summaries once", async ({
+  onTestFinished,
+}) => {
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({ id: "minimized", title: "Before minimize" }),
+        items: [],
+      },
+    ],
+  });
+  const signal = vi
+    .spyOn(changeSignals, "pollWorkspaceChanges")
+    .mockReturnValue(fakeChangeSignal());
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("visible");
+  onTestFinished(() => {
+    signal.mockRestore();
+    visibility.mockRestore();
+  });
+  const summaries = vi.spyOn(client, "listAttentionChats");
+  bridge.invoke.mockImplementation(bridgeDefault);
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Chats(?:,|$)/ }));
+  await screen.findByRole("button", { name: /^Before minimize,/ });
+  summaries.mockClear();
+  function setVisibility(state: DocumentVisibilityState) {
+    visibility.mockReturnValue(state);
+    fireEvent(document, new Event("visibilitychange"));
+  }
+  setVisibility("hidden");
+  await act(async () =>
+    client.patch("minimized", { title: "While minimized" }),
+  );
+  await act(async () => client.patch("minimized", { title: "Latest title" }));
+  expect(summaries).not.toHaveBeenCalled();
+  setVisibility("visible");
+  await screen.findByRole("button", { name: /^Latest title,/ });
+  expect(summaries).toHaveBeenCalledTimes(1);
+  setVisibility("hidden");
+  setVisibility("visible");
+  expect(summaries).toHaveBeenCalledTimes(1);
+});
+
+test("a linked Ticket refresh supersedes an in-flight Chat overview read", async ({
+  onTestFinished,
+}) => {
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "linked",
+          title: "Linked Chat",
+          links: [
+            {
+              kind: "ticket",
+              id: "1",
+              reference: "T-KQ1",
+              title: "Linked Ticket",
+              status: "Todo",
+            },
+          ],
+        }),
+      },
+    ],
+  });
+  const original = await client.listAttentionChats();
+  let finish!: (rows: typeof original) => void;
+  const pending = new Promise<typeof original>((resolve) => {
+    finish = resolve;
+  });
+  const read = vi.spyOn(client, "listAttentionChats");
+  const list = vi.spyOn(client, "listChats");
+  const signal = fakeChangeSignal();
+  const poll = vi
+    .spyOn(changeSignals, "pollWorkspaceChanges")
+    .mockReturnValue(signal);
+  onTestFinished(() => {
+    poll.mockRestore();
+  });
+  bridge.invoke.mockImplementation(bridgeDefault);
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Chats" }));
+  const row = await screen.findByRole("button", { name: /^Linked Chat,/ });
+  const ticketStatus = () =>
+    row.querySelector("[data-status]")?.getAttribute("data-status");
+  expect(ticketStatus()).toBe("Todo");
+
+  read.mockClear();
+  read.mockReturnValueOnce(pending);
+  await act(async () => client.patch("linked", { title: "Linked Chat" }));
+  expect(read).toHaveBeenCalledTimes(1);
+
+  read.mockResolvedValue({
+    ...original,
+    active: original.active.map((chat) => ({
+      ...chat,
+      tickets: [{ reference: "T-KQ1", status: "In review" }],
+    })),
+  });
+  // The linked Ticket moves behind the desktop without a Chat overview event.
+  await act(async () => signal.change());
+  expect(ticketStatus()).toBe("In review");
+  expect(read).toHaveBeenCalledTimes(2);
+  await act(async () => finish(original));
+  expect(ticketStatus()).toBe("In review");
+  expect(list).not.toHaveBeenCalled();
+});
+
+test("Chats distinguishes an unknown list from empty and keeps known rows after a failed refresh", async ({
+  onTestFinished,
+}) => {
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient, chatState } =
     await import("@/features/chats/mock-client");
   const client = createMockChatClient({
     chats: [{ chat: chatState({ id: "known", title: "Known Chat" }) }],
   });
-  const read = client.listChats.bind(client);
+  const read = client.listAttentionChats.bind(client);
   let release!: () => void;
   const waiting = new Promise<void>((resolve) => {
     release = resolve;
   });
   const list = vi
-    .spyOn(client, "listChats")
-    .mockImplementation(async (scope) => {
+    .spyOn(client, "listAttentionChats")
+    .mockImplementation(async () => {
       await waiting;
-      throw new Error(`Synthetic initial ${scope} read failure`);
+      throw new Error("Synthetic initial Chat read failure");
     });
+  // Keep the shared Workspace poll from consuming the one-shot refresh failure.
+  const poll = vi
+    .spyOn(changeSignals, "pollWorkspaceChanges")
+    .mockReturnValue(fakeChangeSignal());
+  onTestFinished(() => {
+    poll.mockRestore();
+  });
   bridge.invoke.mockImplementation(bridgeDefault);
   render(
     <ChatClientContext value={client}>
@@ -490,7 +761,7 @@ test("Files folds search in its header and shares the Documents navigator keys a
   bridge.invoke.mockImplementation(
     (
       command: string,
-      args: { id?: string; query?: { search: string } } = {},
+      args: { id?: string; ids?: string[]; query?: { search: string } } = {},
     ) => {
       if (command === "browse_attachments")
         return files.map((file) => attachmentBrowseFixture(file, "file"));
@@ -510,6 +781,10 @@ test("Files folds search in its header and shares the Documents navigator keys a
           .map((file) => attachmentBrowseFixture(file, "text"));
         return { names, homes: [], names_count: names.length, work_count: 0 };
       }
+      if (command === "attachment_availability")
+        return files
+          .filter(({ id }) => args.ids?.includes(id))
+          .map(({ id }) => ({ id, state: "downloaded", progress: null }));
       if (command === "attachment_preview")
         return {
           attachment: files.find((file) => file.id === args.id),
@@ -617,7 +892,12 @@ test.each(["missing", "quarantined", "unavailable"])(
     bridge.invoke.mockImplementation(
       (
         command: string,
-        args: { id?: string; reference?: string; quarantined?: boolean } = {},
+        args: {
+          id?: string;
+          ids?: string[];
+          reference?: string;
+          quarantined?: boolean;
+        } = {},
       ) => {
         if (command === "find_tickets") return [owner];
         if (command === "show_ticket") return owner;
@@ -629,6 +909,10 @@ test.each(["missing", "quarantined", "unavailable"])(
         if (command === "browse_attachments")
           return Boolean(args.quarantined) === file().quarantined
             ? [attachmentBrowseFixture(file(), "text")]
+            : [];
+        if (command === "attachment_availability")
+          return args.ids?.includes(file().id)
+            ? [{ id: file().id, state: "downloaded", progress: null }]
             : [];
         if (command === "attachment_preview")
           return {

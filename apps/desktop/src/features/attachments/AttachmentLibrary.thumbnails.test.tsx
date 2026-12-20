@@ -10,9 +10,11 @@ import {
 } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
+import { pdfDocument } from "@/test/pdf-document";
 import type { Attachment } from "@/lib/api/attachments";
 import { bridgeDefault } from "@/test/bridge-defaults";
-import { WorkspaceChangeProvider } from "@/lib/workspace-change";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { pollWorkspaceChanges } from "@/lib/workspace-reads";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 
@@ -25,20 +27,11 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
 
 // Let the real adapter parse and render through the PDF.js boundary in jsdom.
+const { getDocument } = vi.hoisted(() => ({ getDocument: vi.fn() }));
 vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
   GlobalWorkerOptions: {},
   VerbosityLevel: { ERRORS: 0 },
-  getDocument: () => ({
-    promise: Promise.resolve({
-      numPages: 25,
-      getPage: () => ({
-        getViewport: () => ({ width: 612, height: 792 }),
-        cleanup: () => {},
-        render: () => ({ promise: Promise.resolve() }),
-      }),
-    }),
-    destroy: () => {},
-  }),
+  getDocument,
 }));
 
 afterEach(() => {
@@ -61,20 +54,26 @@ function screenshot(id: string, name = id, size = 4096): Attachment {
 function library(
   files: Attachment[],
   {
-    availability = () => [],
+    availability = (ids) =>
+      ids.map((id) => ({ id, state: "downloaded", progress: null })),
+    home,
     status = () => "available",
   }: {
-    availability?: () => {
+    availability?: (ids: string[]) => {
       id: string;
       state: string;
       progress: number | null;
     }[];
+    home?: { id: string; title: string };
     status?: (id: string) => string;
   } = {},
 ) {
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "attachment_workspace_id") return "workspace";
-    if (command === "attachment_availability") return availability();
+    if (command === "workspace_change_token") return 1;
+    if (command === "attachment_browse_counts") return bridgeDefault(command);
+    if (command === "attachment_availability")
+      return availability((args as { ids: string[] }).ids);
     if (command === "current_work_attachments")
       return {
         groups: [
@@ -85,9 +84,9 @@ function library(
               family: "image",
               home: {
                 kind: "ticket",
-                id: attachment.id,
-                reference: `T-${attachment.id}`,
-                title: attachment.display_name,
+                id: home?.id ?? attachment.id,
+                reference: `T-${home?.id ?? attachment.id}`,
+                title: home?.title ?? attachment.display_name,
                 status: "Todo",
                 plan: null,
               },
@@ -164,7 +163,7 @@ test("all 50 picture rows recover after the media protocol is busy", async () =>
   }
 });
 
-test("pictures wait for the viewport and update when a visible file finishes downloading", async () => {
+function watchViewport() {
   const near = new Map<string, () => void>();
   vi.stubGlobal(
     "IntersectionObserver",
@@ -184,6 +183,11 @@ test("pictures wait for the viewport and update when a visible file finishes dow
     },
   );
 
+  return near;
+}
+
+test("pictures wait for the viewport and update when a visible file finishes downloading", async () => {
+  const near = watchViewport();
   let downloaded = false;
   library(
     [
@@ -197,16 +201,17 @@ test("pictures wait for the viewport and update when a visible file finishes dow
           state: downloaded ? "downloaded" : "downloading",
           progress: downloaded ? null : 40,
         },
+        { id: "far", state: "downloaded", progress: null },
       ],
       status: (id) =>
         id === "shot" && !downloaded ? "incomplete" : "available",
     },
   );
-  const view = render(
-    <WorkspaceChangeProvider value={0}>
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
       <AttachmentLibrary />
-    </WorkspaceChangeProvider>,
-    { wrapper: TestReads },
+    </TestReads>,
   );
   const row = await screen.findByRole("button", { name: "Screenshot" });
   const offscreen = screen.getByRole("button", {
@@ -217,11 +222,7 @@ test("pictures wait for the viewport and update when a visible file finishes dow
   expect(within(row).queryByRole("presentation", { hidden: true })).toBeNull();
 
   downloaded = true;
-  view.rerender(
-    <WorkspaceChangeProvider value={1}>
-      <AttachmentLibrary />
-    </WorkspaceChangeProvider>,
-  );
+  await act(async () => signal.change());
   const loaded = await within(row).findByRole("presentation", { hidden: true });
   fireEvent.load(loaded);
   expect(loaded.hidden).toBe(false);
@@ -236,6 +237,151 @@ test("pictures wait for the viewport and update when a visible file finishes dow
   });
   fireEvent.load(next);
   expect(next.hidden).toBe(false);
+});
+
+test("a failed Files storage check keeps the visible thumbnail and leaves a newly visible row unread", async () => {
+  const near = watchViewport();
+  const files = [
+    screenshot("shown", "Visible screenshot"),
+    screenshot("later", "New screenshot"),
+  ];
+  let available = true;
+  library(files, {
+    availability: () => {
+      if (!available) throw new Error("Storage lookup unavailable");
+      return files.map(({ id }) => ({
+        id,
+        state: "downloaded",
+        progress: null,
+      }));
+    },
+  });
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
+      <AttachmentLibrary />
+    </TestReads>,
+  );
+  const first = await screen.findByRole("button", {
+    name: "Visible screenshot",
+  });
+  const next = screen.getByRole("button", { name: "New screenshot" });
+  act(() => near.get("Visible screenshot")?.());
+  const rendered = await within(first).findByRole("presentation", {
+    hidden: true,
+  });
+  fireEvent.load(rendered);
+
+  available = false;
+  await act(async () => signal.change());
+  await waitFor(() =>
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(
+          ([command]) => command === "attachment_availability",
+        ),
+    ).toHaveLength(2),
+  );
+  await act(async () => near.get("New screenshot")?.());
+  expect(first.querySelector("img")).toBe(rendered);
+  expect(rendered.hidden).toBe(false);
+  expect(next.querySelector("img")).toBeNull();
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "attachment_preview"),
+  ).toEqual([
+    [
+      "attachment_preview",
+      { workspace: "workspace", id: "shown", staticOnly: true },
+    ],
+  ]);
+
+  const failure = screen.getByRole("alert");
+  expect(failure.textContent).toContain("check where the file is stored");
+  available = true;
+  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  const recovered = await within(next).findByRole("presentation", {
+    hidden: true,
+  });
+  fireEvent.load(recovered);
+  expect(recovered.hidden).toBe(false);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("Retry resumes visible download progress after a failed shared poll", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  let progress = 10;
+  let failed = false;
+  library(
+    [
+      screenshot("north"),
+      screenshot("south"),
+      screenshot("west"),
+      screenshot("download", "Survey image"),
+    ],
+    {
+      home: { id: "survey", title: "Survey evidence" },
+      availability: (ids) => {
+        if (failed && ids.includes("download"))
+          throw new Error("Storage lookup unavailable");
+        return ids.map((id) =>
+          id === "download"
+            ? { id, state: "downloading", progress }
+            : { id, state: "downloaded", progress: null },
+        );
+      },
+    },
+  );
+  render(
+    <TestReads signal={pollWorkspaceChanges()}>
+      <AttachmentLibrary />
+    </TestReads>,
+  );
+  const tick = async (ms = 2000) => {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  };
+  const percent = () =>
+    screen
+      .getByRole("progressbar", { name: "Downloading Survey image" })
+      .getAttribute("aria-valuenow");
+  await tick(0);
+  const stack = screen.getByRole("button", {
+    name: "Survey evidence, 4 files",
+  });
+  fireEvent.keyDown(stack, { key: "ArrowRight" });
+  await tick(0);
+  expect(percent()).toBe("10");
+  failed = true;
+  await tick();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(percent()).toBe("10");
+  fireEvent.keyDown(stack, { key: "ArrowLeft" });
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  fireEvent.keyDown(stack, { key: "ArrowRight" });
+  const retry = screen.getByRole("button", { name: "Retry" });
+  expect(percent()).toBe("10");
+
+  failed = false;
+  progress = 45;
+  await tick();
+  expect(percent()).toBe("10");
+  fireEvent.click(retry);
+  await tick(0);
+  expect(percent()).toBe("45");
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+
+  progress = 80;
+  await tick();
+  expect(percent()).toBe("80");
 });
 
 test("oversized and unreadable pictures keep their family glyph", async () => {
@@ -271,66 +417,73 @@ test("oversized and unreadable pictures keep their family glyph", async () => {
   }
 });
 
-test("a PDF row shows the page count as soon as the first page is available", async () => {
-  const file = {
-    ...screenshot("release-pdf", "Release report"),
-    original_filename: "report.pdf",
-  };
-  vi.mocked(invoke).mockImplementation(async (command) => {
-    if (command === "attachment_workspace_id") return "workspace";
-    if (command === "attachment_pdf") return new Uint8Array([37, 80, 68, 70]);
-    if (command === "current_work_attachments") {
-      return {
-        groups: [
-          {
-            plan: null,
-            files: [
-              {
-                attachment: file,
-                family: "pdf",
-                home: {
-                  kind: "ticket",
-                  id: "release",
-                  reference: "T-RELEASE",
-                  title: "Release",
-                  status: "Todo",
-                  plan: null,
+test.each([1, 25, 100, 1000])(
+  "a %i-page PDF row loads only page one and shows the full page count",
+  async (pages) => {
+    const { getPage } = pdfDocument(getDocument, pages);
+    const file = {
+      ...screenshot(`release-pdf-${pages}`, "Release report"),
+      original_filename: "report.pdf",
+    };
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "attachment_workspace_id") return "workspace";
+      if (command === "attachment_pdf") return new Uint8Array([37, 80, 68, 70]);
+      if (command === "attachment_availability")
+        return [{ id: file.id, state: "downloaded", progress: null }];
+      if (command === "current_work_attachments") {
+        return {
+          groups: [
+            {
+              plan: null,
+              files: [
+                {
+                  attachment: file,
+                  family: "pdf",
+                  home: {
+                    kind: "ticket",
+                    id: "release",
+                    reference: "T-RELEASE",
+                    title: "Release",
+                    status: "Todo",
+                    plan: null,
+                  },
+                  used_in: 1,
+                  legacy_drafts_pending: false,
+                  pdf_pages: null,
+                  missing: false,
+                  opened: true,
+                  last_opened_at: "2026-11-28T00:00:00.000Z",
                 },
-                used_in: 1,
-                legacy_drafts_pending: false,
-                pdf_pages: null,
-                missing: false,
-                opened: true,
-                last_opened_at: "2026-11-28T00:00:00.000Z",
-              },
-            ],
-          },
-        ],
-        current: 1,
-        finished: 0,
-        unused: 0,
-        unused_size_bytes: 0,
-      };
+              ],
+            },
+          ],
+          current: 1,
+          finished: 0,
+          unused: 0,
+          unused_size_bytes: 0,
+        };
+      }
+      return bridgeDefault(command);
+    });
+    const canvas = vi
+      .spyOn(HTMLCanvasElement.prototype, "toDataURL")
+      .mockReturnValue("data:image/png;base64,AAAA");
+    try {
+      render(<AttachmentLibrary />, { wrapper: TestReads });
+      const row = await screen.findByRole("button", {
+        name: "Release report",
+        description: `PDF · ${pages} ${pages === 1 ? "page" : "pages"} · T-RELEASE`,
+      });
+      expect(
+        within(row).getByRole("presentation", { hidden: true }),
+      ).toBeTruthy();
+      expect(invoke).toHaveBeenCalledWith("attachment_pdf", {
+        workspace: "workspace",
+        id: file.id,
+      });
+      expect(getPage.mock.calls).toEqual([[1]]);
+    } finally {
+      canvas.mockRestore();
     }
-    return bridgeDefault(command);
-  });
-  const canvas = vi
-    .spyOn(HTMLCanvasElement.prototype, "toDataURL")
-    .mockReturnValue("data:image/png;base64,AAAA");
-  try {
-    render(<AttachmentLibrary />, { wrapper: TestReads });
-    const row = await screen.findByRole("button", {
-      name: "Release report",
-      description: "PDF · 25 pages · T-RELEASE",
-    });
-    expect(
-      within(row).getByRole("presentation", { hidden: true }),
-    ).toBeTruthy();
-    expect(invoke).toHaveBeenCalledWith("attachment_pdf", {
-      workspace: "workspace",
-      id: file.id,
-    });
-  } finally {
-    canvas.mockRestore();
-  }
-});
+  },
+);

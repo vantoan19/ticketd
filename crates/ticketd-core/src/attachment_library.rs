@@ -1,9 +1,9 @@
-use rusqlite::{Row, params, params_from_iter, types::Value};
+use rusqlite::{Connection, Row, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Attachment, AttachmentBrowseType, AttachmentUsage, Error, LibraryTagFilter, TagCollection,
-    Workspace, attachment_retention, attachments, relationships,
+    Attachment, AttachmentBrowseType, AttachmentProtectionSummary, AttachmentUsage, Error,
+    LibraryTagFilter, TagCollection, Workspace, attachment_retention, attachments, relationships,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,12 +39,16 @@ impl Default for AttachmentQuery {
     }
 }
 
+/// The core's search API defaults to the full usage report.
+pub type AttachmentSearchResult<Usage = AttachmentUsage> = AttachmentSearchMatch<Usage>;
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AttachmentSearchResult {
+pub struct AttachmentSearchMatch<Usage> {
     pub attachment: Attachment,
     #[serde(default)]
     pub tags: Vec<String>,
-    pub usage: AttachmentUsage,
+    pub usage: Usage,
     pub related: bool,
     /// The last visit recorded on this computer.
     pub last_opened_at: Option<String>,
@@ -111,6 +115,37 @@ impl Workspace {
         file_type: AttachmentBrowseType,
         filter: &LibraryTagFilter,
     ) -> Result<Vec<AttachmentSearchResult>, Error> {
+        self.search_attachment_rows(
+            query,
+            file_type,
+            filter,
+            attachment_retention::read_usage_for,
+        )
+    }
+
+    /// Desktop results include the protection reasons and active File state without
+    /// calculating disk usage for historical payloads.
+    pub fn search_attachments_with_protections(
+        &self,
+        query: &AttachmentQuery,
+        file_type: AttachmentBrowseType,
+        filter: &LibraryTagFilter,
+    ) -> Result<Vec<AttachmentSearchResult<AttachmentProtectionSummary>>, Error> {
+        self.search_attachment_rows(
+            query,
+            file_type,
+            filter,
+            attachment_retention::read_protection_summary,
+        )
+    }
+
+    fn search_attachment_rows<Usage>(
+        &self,
+        query: &AttachmentQuery,
+        file_type: AttachmentBrowseType,
+        filter: &LibraryTagFilter,
+        read_usage: impl Fn(&Connection, &Attachment) -> Result<Usage, Error>,
+    ) -> Result<Vec<AttachmentSearchResult<Usage>>, Error> {
         self.prepare_discovery()?;
         // `run` joins an enclosing read snapshot instead of opening a second transaction.
         crate::read_scope::run(&self.connection, |tx| {
@@ -177,7 +212,7 @@ impl Workspace {
                     let attachment = attachments::read_attachment(tx, &id)?;
                     Ok(AttachmentSearchResult {
                         missing: self.snapshot_missing(&attachment),
-                        usage: attachment_retention::read_usage(tx, &id)?,
+                        usage: read_usage(tx, &attachment)?,
                         attachment,
                         tags,
                         related,

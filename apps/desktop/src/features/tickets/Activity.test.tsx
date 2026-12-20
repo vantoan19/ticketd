@@ -1235,7 +1235,8 @@ test("a saved update shows an attachment link alone on its line as a card", asyn
       return [{ type: "authored", activity: note }];
     if (command === "ticket_history") return [];
     if (command === "resolve_attachment_uri") return log;
-    if (command === "attachment_availability") return [];
+    if (command === "attachment_availability")
+      return [{ id: log.id, state: "downloaded", progress: null }];
     throw new Error(`Unexpected command: ${command}`);
   });
   render(

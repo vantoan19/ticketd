@@ -1,123 +1,117 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { type BatchedRead, useReadMany } from "@/lib/workspace-reads";
 import { syncReview, type Availability } from "@/lib/sync-review-api";
-import { useWorkspaceChange } from "@/lib/workspace-change";
+import { useWorkspaceScope } from "@/lib/workspace-change";
 
-const POLL_MS = 2000;
-
-type Waiting = {
-  ids: string[];
-  resolve: (items: Availability[]) => void;
-  reject: (reason: unknown) => void;
+const availabilityRead: BatchedRead<Availability> = {
+  kind: "read",
+  key: "file-availability",
+  limit: 1000, // The native attachment_availability limit.
+  call: async (ids) =>
+    new Map(
+      (await syncReview.availability(ids)).map((item) => [item.id, item]),
+    ),
+  failure: "check where the file is stored",
+  pollWhile: (value) =>
+    typeof value === "object" &&
+    value !== null &&
+    "state" in value &&
+    value.state === "downloading",
 };
-let batch: Waiting[] | null = null;
 
-/**
- * Reads availability for `ids`, joined with every other read asked for in the same turn
- * (each saved update's card asks on a Workspace change, all at once): one call to the
- * host answers them all, and each asker gets only the files it named.
- */
-function readAvailability(ids: string[]): Promise<Availability[]> {
-  return new Promise((resolve, reject) => {
-    if (!batch) {
-      const waiting: Waiting[] = (batch = []);
-      void Promise.resolve().then(() => {
-        batch = null;
-        const all = [...new Set(waiting.flatMap((item) => item.ids))];
-        syncReview.availability(all).then(
-          (items) => {
-            for (const item of waiting)
-              item.resolve(
-                items.filter((entry) => item.ids.includes(entry.id)),
-              );
-          },
-          (reason: unknown) => {
-            for (const item of waiting) item.reject(reason);
-          },
-        );
-      });
-    }
-    batch.push({ ids, resolve, reject });
-  });
-}
+/** Whether to keep a preview and whether a new read of its bytes may start. */
+export type ThumbnailAvailability = {
+  available: boolean;
+  current: boolean;
+};
 
-/**
- * Where a managed Attachment's file is, in the app's storage words (set
- * CO-16): "On this computer", or "Not downloaded" while its bytes are only in
- * Google Drive, so it never reads like a Drive reference ("Google Drive").
- * Without sync every file is local.
- */
 export function storageWord(availability: Availability | undefined): string {
   if (availability?.state === "downloading") return "Downloading…";
   if (availability?.state === "not_downloaded") return "Not downloaded";
   return "On this computer";
 }
 
-/**
- * Whether the bytes of the named managed Attachments are on this desktop,
- * keyed by id, and the action that fetches one. It follows Workspace changes
- * and, while a file is downloading, asks again every two seconds.
- */
-export function useAvailability(ids: string[]): {
-  of: (id: string) => Availability | undefined;
-  download: (id: string) => Promise<void>;
-  /** The first read for these files has answered (or failed), so `of` can be trusted. */
-  known: boolean;
-} {
-  const key = ids.join("\n");
-  const [found, setFound] = useState<Availability[]>([]);
-  const [answered, setAnswered] = useState<string | null>(null);
-  // Downloads this view asked for that have not answered yet.
-  const [requested, setRequested] = useState<string[]>([]);
-  const [tick, setTick] = useState(0);
-  const change = useWorkspaceChange();
-  const waiting = requested.length > 0;
-  useEffect(() => {
-    if (!key) return;
-    let active = true;
-    let timer: number | undefined;
-    const again = () => {
-      timer = window.setTimeout(() => setTick((v) => v + 1), POLL_MS);
-    };
-    readAvailability(key.split("\n")).then(
-      (next) => {
-        if (!active) return;
-        setFound(next);
-        setAnswered(key);
-        if (waiting || next.some((item) => item.state === "downloading"))
-          again();
-      },
-      // A failed read says nothing about the files: what was last known stays.
-      // (A Workspace without sync answers with no entries, not a failure.)
-      () => {
-        if (!active) return;
-        setAnswered(key);
-        if (waiting) again();
-      },
-    );
+/** The shared storage answer for each current File. Null means the Workspace
+ * no longer lists that ID. Kept revisions have their own preview and download. */
+export function useAvailability(ids: string[], enabled = true) {
+  const requested = new Set(ids);
+  const result = useReadMany(availabilityRead, ids, enabled);
+  const scope = useWorkspaceScope();
+  const [pending, setPending] = useState<{ scope: symbol; ids: string[] }>();
+  const currentScope = useRef<symbol | undefined>(scope);
+  useLayoutEffect(() => {
+    currentScope.current = scope;
     return () => {
-      active = false;
-      window.clearTimeout(timer);
+      currentScope.current = undefined;
     };
-  }, [key, change, tick, waiting]);
-  const download = useCallback(async (id: string) => {
-    setRequested((ids) => [...ids, id]);
-    try {
-      // Answers when the file is here; progress is read meanwhile.
-      await syncReview.download(id);
-    } finally {
-      setRequested((ids) => ids.filter((other) => other !== id));
-      setTick((value) => value + 1);
-    }
-  }, []);
-  return {
-    of: (id) => {
-      const item = found.find((item) => item.id === id);
-      // The host marks the file as downloading a moment after it was asked to.
-      return item?.state === "not_downloaded" && requested.includes(id)
-        ? { ...item, state: "downloading" }
-        : item;
+  }, [scope]);
+  const { retry } = result;
+  const download = useCallback(
+    async (id: string) => {
+      if (currentScope.current !== scope) return;
+      setPending((previous) => ({
+        scope,
+        ids: [...(previous?.scope === scope ? previous.ids : []), id],
+      }));
+      try {
+        await syncReview.download(id);
+      } finally {
+        if (currentScope.current === scope) {
+          setPending((previous) => {
+            if (previous?.scope !== scope) return previous;
+            const ids = [...previous.ids];
+            ids.splice(ids.indexOf(id), 1);
+            return { scope, ids };
+          });
+          void retry(id);
+        }
+      }
     },
+    [retry, scope],
+  );
+  const hereFor = (id: string) =>
+    !requested.has(id) || result.value(id)?.state === "downloaded";
+  const currentFor = (id: string) => !requested.has(id) || result.current(id);
+  function failedRead(ids: Iterable<string> = requested) {
+    if (!result.shown) return;
+    const failures = [...new Set(ids)].flatMap((id) => {
+      const failure = result.failure(id);
+      return failure ? [{ id, failure }] : [];
+    });
+    const retryable = failures.filter(
+      ({ failure }) => failure.action === "retry",
+    );
+    const first = retryable[0] ?? failures[0];
+    return (
+      first && {
+        failure: first.failure,
+        onRetry: () => void Promise.all(retryable.map(({ id }) => retry(id))),
+      }
+    );
+  }
+  return {
+    of: (id: string) => {
+      const item = result.value(id);
+      return item?.state === "not_downloaded" &&
+        pending?.scope === scope &&
+        pending.ids.includes(id)
+        ? { ...item, state: "downloading" as const }
+        : (item ?? undefined);
+    },
+    // Callers that did not ask about this ID have their own route to its bytes.
+    knownFor: (id: string) =>
+      !requested.has(id) || result.value(id) !== undefined,
+    hereFor,
+    currentFor,
+    thumbnailFor: (id: string): ThumbnailAvailability => ({
+      available: hereFor(id),
+      current: currentFor(id),
+    }),
+    failedRead,
+    omittedFor: (id: string) => result.value(id) === null,
+    failureFor: result.failure,
     download,
-    known: !key || answered === key,
+    retry: () => retry(),
+    retryFor: retry,
   };
 }
