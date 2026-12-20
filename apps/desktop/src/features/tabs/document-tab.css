@@ -17,25 +17,7 @@
 }
 
 .document-reader-bar {
-  position: sticky;
-  top: 0;
   z-index: 2;
-  flex: none;
-  min-height: 40px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 12px 0 20px;
-  background: var(--surface);
-  color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
-  box-shadow: inset 0 -1px 0 var(--group-hairline);
-}
-
-.document-reader-bar .ui-button[data-size="compact"] {
-  gap: 5px;
-  padding-inline: 8px;
 }
 
 .document-reader-bar-identity {
@@ -49,15 +31,6 @@
 
 .document-reader-bar-identity > svg {
   flex: none;
-}
-
-.document-reader-bar-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted-foreground);
-  font-weight: 400;
 }
 
 .document-reader-bar-actions {
@@ -200,19 +173,6 @@
 
 .document-compact-toolbar .editor-controls {
   gap: 3px;
-}
-
-/* `.ui-button` too: the Link button is a popover trigger, so its data-slot differs. */
-.document-compact-toolbar :is([data-slot="button"], .ui-button) {
-  width: var(--header-control-height);
-  height: var(--header-control-height);
-  padding: 0;
-}
-
-/* Design v4 `.stepsbar.tools .ib`: 28px buttons with 16px glyphs. */
-.document-compact-toolbar [data-slot="button"] > svg {
-  width: 16px;
-  height: 16px;
 }
 
 .document-tab-loading {

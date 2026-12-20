@@ -10,25 +10,7 @@
 }
 
 .reader-bar {
-  position: sticky;
-  top: 0;
   z-index: 10;
-  flex: none;
-  min-height: 40px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 12px 0 20px;
-  background: var(--surface);
-  color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
-  box-shadow: inset 0 -1px 0 var(--group-hairline);
-}
-
-.reader-bar .ui-button[data-size="compact"] {
-  gap: 5px;
-  padding-inline: 8px;
 }
 
 .reader-bar-icon {
@@ -43,15 +25,6 @@
   color: var(--muted-foreground);
   font-weight: 400;
   white-space: nowrap;
-}
-
-.reader-bar-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted-foreground);
-  font-weight: 400;
 }
 
 .reader-bar-spacer {
@@ -298,11 +271,6 @@
   min-height: 20px;
   padding: 1px 6px;
   gap: 5px;
-  border-radius: var(--radius);
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--border);
-  color: var(--muted-foreground);
-  font-weight: 400;
 }
 /* The reminder is a Details row in the design, not a chip in the Tab. */
 .record-tab-ticket-body
@@ -400,24 +368,6 @@
   gap: 6px;
 }
 :is(.record-tab-ticket-body, .record-tab-plan-body)
-  :is(.ticket-files, .activity)
-  > [data-slot="section-header"]
-  h2 {
-  font-size: var(--text-ui);
-  line-height: var(--text-doc-line);
-  font-weight: 500;
-}
-:is(.record-tab-ticket-body, .record-tab-plan-body)
-  :is(.ticket-files, .activity)
-  > [data-slot="section-header"]
-  .ui-count {
-  padding: 0;
-  color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
-  font-weight: 400;
-}
-:is(.record-tab-ticket-body, .record-tab-plan-body)
   :is(.ticket-files, .activity) {
   gap: 0;
   margin-block-start: 22px;
@@ -480,12 +430,6 @@
 }
 :is(.record-tab-ticket-body, .record-tab-plan-body)
   .activity
-  > [data-slot="section-header"]
-  .ui-count {
-  display: none;
-}
-:is(.record-tab-ticket-body, .record-tab-plan-body)
-  .activity
   .ui-segmented
   > button:nth-child(2) {
   order: -1;
@@ -531,18 +475,6 @@
 }
 :is(.record-tab-ticket-body, .record-tab-plan-body)
   .activity
-  .ui-timeline::before {
-  display: none;
-}
-:is(.record-tab-ticket-body, .record-tab-plan-body)
-  .activity
-  .ui-comment-row
-  > .ui-event-row-badge {
-  background: transparent;
-  box-shadow: none;
-}
-:is(.record-tab-ticket-body, .record-tab-plan-body)
-  .activity
   .ui-comment-row-main {
   gap: 0;
 }
@@ -555,7 +487,6 @@
   .activity
   .ui-comment-row-time {
   margin-inline-start: 0;
-  color: var(--muted-foreground);
 }
 :is(.record-tab-ticket-body, .record-tab-plan-body)
   .activity
@@ -609,11 +540,6 @@
 }
 :is(.record-tab-ticket-body, .record-tab-plan-body)
   .activity
-  .ui-comment-row-time {
-  font-size: var(--text-meta);
-}
-:is(.record-tab-ticket-body, .record-tab-plan-body)
-  .activity
   .ui-comment-row-actions {
   margin-inline-start: auto;
 }
@@ -632,21 +558,6 @@
 }
 .record-tab-plan-body .plan-overview-switch {
   margin-block-end: -8px;
-}
-.record-tab-plan-body .plan-overview-switch .ui-segmented {
-  height: 26px;
-  padding: 2px;
-  border-radius: var(--radius);
-}
-.record-tab-plan-body .plan-overview-switch .ui-segmented > button {
-  height: 22px;
-  padding-inline: 10px;
-  font-size: var(--text-caption);
-  line-height: 22px;
-  font-weight: 500;
-}
-.record-tab-plan-body .plan-overview-switch .ui-count {
-  display: none;
 }
 
 /* Title 14px above the purpose; the purpose is a 15/24 `.desc` paragraph. */
@@ -707,47 +618,10 @@
   outline-offset: 2px;
 }
 
-/* Quiet "Add" text buttons read as the design's 28px + icon. */
-.record-tab-plan-body
-  .plan-record-section
-  > [data-slot="section-header"]
-  [data-slot="section-header-actions"]
-  .ui-button {
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  justify-content: center;
-  font-size: 0;
-}
-.record-tab-plan-body
-  .plan-record-section
-  > [data-slot="section-header"]
-  [data-slot="section-header-actions"]
-  .ui-button
-  svg {
-  width: 16px;
-  height: 16px;
-}
-
 .record-tab-plan-body .plan-record-section > [data-slot="section-header"] {
   min-height: 28px;
   margin-block-end: 6px;
   gap: 6px;
-}
-.record-tab-plan-body .plan-record-section > [data-slot="section-header"] h2 {
-  font-size: var(--text-ui);
-  line-height: var(--text-doc-line);
-  font-weight: 500;
-}
-.record-tab-plan-body
-  .plan-record-section
-  > [data-slot="section-header"]
-  .ui-count {
-  padding: 0;
-  color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
-  font-weight: 400;
 }
 .record-tab-plan-body .plan-record-section {
   gap: 0;
@@ -915,24 +789,6 @@
 .record-tab-plan-body .plan-record-column .evidence-item {
   padding-block: 4px;
 }
-/* The count sits 5px after the title (`.sectionline .count`). */
-:is(.record-tab-plan-body, .record-tab-ticket-body)
-  .ui-section-header
-  .ui-count {
-  margin-inline-start: 5px;
-}
-/* Design v4 counts are plain caption numbers (`.sectionline .count`), not the well-tray chip. */
-:is(.record-tab-plan-body, .record-tab-ticket-body)
-  .ui-section-header[data-variant="compact"]
-  > :is(h1, h2, h3, h4)
-  > [data-slot="count"] {
-  height: auto;
-  padding: 0;
-  background: none;
-  box-shadow: none;
-  font-weight: 400;
-}
-
 /* Ticket tab Activity: the spine variant's 24px badge pushes the text 9px right of `.activityline`; the
    badge is the generic message-circle (not the agent's mark) and Reply stays in the row's menu. */
 .record-tab-ticket-body
@@ -948,28 +804,6 @@
   .ui-comment-row
   > .ui-event-row-badge:has(.harness-mark) {
   position: relative;
-}
-.record-tab-ticket-body
-  .activity
-  .ui-comment-row
-  > .ui-event-row-badge
-  .harness-mark {
-  visibility: hidden;
-}
-.record-tab-ticket-body
-  .activity
-  .ui-comment-row
-  > .ui-event-row-badge:has(.harness-mark)::before {
-  content: "";
-  position: absolute;
-  inset-block-start: 4.5px;
-  inset-inline-start: 0;
-  width: 15px;
-  height: 15px;
-  background: var(--muted-foreground);
-  /* Lucide `message-circle`, as the design's `.activityline` icon. */
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.9 20A9 9 0 1 0 4 16.1L2 22Z'/%3E%3C/svg%3E")
-    center / contain no-repeat;
 }
 .record-tab-ticket-body
   .activity

@@ -209,10 +209,15 @@ export function DocumentTabStage({
         />
       ) : (
         <>
-          <header className="document-reader-bar" data-document-reader-bar="">
+          <header
+            className="ui-reader-bar document-reader-bar"
+            data-document-reader-bar=""
+          >
             <span className="document-reader-bar-identity">
               <FileText size={15} aria-hidden="true" />
-              <span className="document-reader-bar-title">Document</span>
+              <span className="ui-reader-bar-title document-reader-bar-title">
+                Document
+              </span>
             </span>
           </header>
           {currentError ? (

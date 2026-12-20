@@ -406,14 +406,6 @@
   line-height: var(--text-caption-line);
 }
 
-.tabs-alive-dot {
-  width: 6px;
-  height: 6px;
-  flex: none;
-  border-radius: var(--radius-pill);
-  background: var(--teal);
-}
-
 .main-object-workspace {
   position: relative;
   display: flex;

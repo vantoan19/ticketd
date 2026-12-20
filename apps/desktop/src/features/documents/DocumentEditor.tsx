@@ -2030,10 +2030,15 @@ function RecoveredDocumentEditor({
       }
     >
       {reader && compact && (
-        <header className="document-reader-bar" data-document-reader-bar="">
+        <header
+          className="ui-reader-bar document-reader-bar"
+          data-document-reader-bar=""
+        >
           <span className="document-reader-bar-identity">
             <FileText size={15} aria-hidden="true" />
-            <span className="document-reader-bar-title">Document</span>
+            <span className="ui-reader-bar-title document-reader-bar-title">
+              Document
+            </span>
           </span>
           <div className="document-reader-bar-actions">
             {compactStatus}
@@ -2320,6 +2325,7 @@ function RecoveredDocumentEditor({
             role="group"
             aria-label="Edit controls"
             className="document-compact-toolbar"
+            data-density="tools"
           >
             <span ref={setSessionHost} className="floating-edit-tools" />
           </div>

@@ -486,7 +486,11 @@ describe("Multi-owner Terminals and Browser wiring", () => {
     act(() => registry.setPanelOpen(false));
     await waitFor(() => {
       const toggle = document.querySelector("[data-tabs-toggle]");
-      expect(toggle?.querySelector(".tabs-alive-dot")).not.toBeNull();
+      expect(
+        toggle?.querySelector(
+          '[data-slot="status-dot"][data-tone="monitoring"]',
+        ),
+      ).not.toBeNull();
     });
 
     // Switch to Plan P-1 sharing the exact same folder: NO dot and empty tab list
@@ -512,7 +516,7 @@ describe("Multi-owner Terminals and Browser wiring", () => {
     expect(
       document
         .querySelector("[data-tabs-toggle]")
-        ?.querySelector(".tabs-alive-dot"),
+        ?.querySelector('[data-slot="status-dot"][data-tone="monitoring"]'),
     ).toBeNull();
 
     // Pressing Ctrl+` on Plan P-1 opens its own terminal tab and lights Plan P-1's dot
@@ -529,7 +533,7 @@ describe("Multi-owner Terminals and Browser wiring", () => {
       expect(
         document
           .querySelector("[data-tabs-toggle]")
-          ?.querySelector(".tabs-alive-dot"),
+          ?.querySelector('[data-slot="status-dot"][data-tone="monitoring"]'),
       ).not.toBeNull();
     });
   });

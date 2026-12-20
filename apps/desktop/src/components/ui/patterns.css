@@ -1037,3 +1037,55 @@
   box-shadow: inset 0 -1.5px 0 var(--foreground);
   color: inherit;
 }
+
+/* A header icon button that carries a 6px status dot in its corner (the Details and Tabs
+   toggles): the dot rides a surface ring that follows the button's hover and pressed fill. */
+[data-badged] {
+  position: relative;
+}
+[data-badged] > [data-slot="status-dot"] {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  box-shadow: 0 0 0 2px var(--surface);
+  pointer-events: none;
+}
+[data-badged]:not([aria-pressed="true"]):hover > [data-slot="status-dot"] {
+  box-shadow: 0 0 0 2px var(--hover);
+}
+[data-badged][aria-pressed="true"] > [data-slot="status-dot"] {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* Reader bar: the 40px sticky bar over a record or Document in a tab, with a hairline under it.
+   Features add the stacking order and the bar's own contents. */
+.ui-reader-bar {
+  position: sticky;
+  top: 0;
+  flex: none;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px 0 20px;
+  background: var(--surface);
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  box-shadow: inset 0 -1px 0 var(--group-hairline);
+}
+.ui-reader-bar .ui-button[data-size="compact"] {
+  gap: 5px;
+  padding-inline: 8px;
+}
+.ui-reader-bar-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+  font-weight: 400;
+}

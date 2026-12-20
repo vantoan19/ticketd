@@ -612,14 +612,12 @@ test("chats CSS preserves StatusDot fills, native Button roles, 28px worktree ch
   expect(rolesCss).not.toMatch(/\.chat-pane \[data-header-context\]\s*\{/);
   expect(rolesCss).not.toContain("padding: 0 6px;");
 
-  const detailsCss = readFileSync(
-    join(__dirname, "../tabs/main-object-details.css"),
+  const patternsCss = readFileSync(
+    join(__dirname, "../../components/ui/patterns.css"),
     "utf8",
   );
   // The corner dot on the icon-only Details and Tabs toggles is shared by every main object.
-  expect(detailsCss).toContain(
-    '[data-details-toggle] > [data-slot="status-dot"]',
-  );
+  expect(patternsCss).toContain('[data-badged] > [data-slot="status-dot"]');
   expect(chatsCss).not.toMatch(
     /\[data-details-toggle\] > \[data-slot="status-dot"\]\[data-tone="attention"\]/,
   );
