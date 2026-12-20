@@ -511,7 +511,7 @@ export function TicketBoard({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => void workspace.board.retryCounts()}
+            onClick={() => void workspace.board.retryFailed()}
           >
             Retry
           </Button>

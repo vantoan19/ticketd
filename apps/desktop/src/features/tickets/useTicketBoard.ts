@@ -798,7 +798,6 @@ export function useTicketBoard(
     columns: displayed,
     countsFailed: countsState.failure !== null,
     countsCurrent: countsState.current,
-    retryCounts,
     /** Ids of tickets the last refresh added to a board already showing. */
     fresh: advancedTracker.key === key ? advancedTracker.fresh : NO_FRESH,
     refresh,
