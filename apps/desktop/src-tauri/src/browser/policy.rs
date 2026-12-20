@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::site_decisions::BrowserSitePermission;
+
 /// Returns whether the embedded Browser child-webview host is supported on this OS.
 pub(crate) fn browser_supported() -> bool {
     cfg!(any(target_os = "macos", target_os = "windows"))
@@ -378,25 +380,36 @@ impl From<tauri::webview::PermissionKind> for BrowserPermissionKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PermissionDecision {
+    /// Waits for a person's answer, remembered per site.
+    Ask(BrowserSitePermission),
+    /// Granted without asking: it carries no risk a person could weigh.
+    AllowQuietly,
+    /// Refused, with an offer to open the page in the system browser.
     DenyWithExternalOffer,
     DenySilently,
 }
 
-/// Classifies a Browser permission request (always denied inside embedded Browser views).
+/// Classifies a Browser permission request.
 pub(crate) fn classify_permission(kind: BrowserPermissionKind) -> PermissionDecision {
     match kind {
-        BrowserPermissionKind::Camera
-        | BrowserPermissionKind::Microphone
-        | BrowserPermissionKind::Geolocation => PermissionDecision::DenyWithExternalOffer,
+        BrowserPermissionKind::Camera => PermissionDecision::Ask(BrowserSitePermission::Camera),
+        BrowserPermissionKind::Microphone => {
+            PermissionDecision::Ask(BrowserSitePermission::Microphone)
+        }
+        BrowserPermissionKind::Geolocation => {
+            PermissionDecision::Ask(BrowserSitePermission::Location)
+        }
+        BrowserPermissionKind::ClipboardRead => {
+            PermissionDecision::Ask(BrowserSitePermission::ClipboardRead)
+        }
+        BrowserPermissionKind::PointerLock => PermissionDecision::AllowQuietly,
+        BrowserPermissionKind::DisplayCapture => PermissionDecision::DenyWithExternalOffer,
         BrowserPermissionKind::Notifications
-        | BrowserPermissionKind::ClipboardRead
-        | BrowserPermissionKind::DisplayCapture
         | BrowserPermissionKind::Midi
         | BrowserPermissionKind::Sensors
         | BrowserPermissionKind::MediaKeySystemAccess
         | BrowserPermissionKind::LocalFonts
         | BrowserPermissionKind::WindowManagement
-        | BrowserPermissionKind::PointerLock
         | BrowserPermissionKind::AutomaticDownloads
         | BrowserPermissionKind::FileSystemAccess
         | BrowserPermissionKind::Autoplay
@@ -748,29 +761,38 @@ mod tests {
     }
 
     #[test]
-    fn permission_policy_offers_external_for_device_permissions_and_denies_others_silently() {
+    fn permission_policy_asks_allows_quietly_or_denies() {
         assert_eq!(
             classify_permission(BrowserPermissionKind::Camera),
-            PermissionDecision::DenyWithExternalOffer
+            PermissionDecision::Ask(BrowserSitePermission::Camera)
         );
         assert_eq!(
             classify_permission(BrowserPermissionKind::Microphone),
-            PermissionDecision::DenyWithExternalOffer
+            PermissionDecision::Ask(BrowserSitePermission::Microphone)
         );
         assert_eq!(
             classify_permission(BrowserPermissionKind::Geolocation),
+            PermissionDecision::Ask(BrowserSitePermission::Location)
+        );
+        assert_eq!(
+            classify_permission(BrowserPermissionKind::ClipboardRead),
+            PermissionDecision::Ask(BrowserSitePermission::ClipboardRead)
+        );
+        assert_eq!(
+            classify_permission(BrowserPermissionKind::PointerLock),
+            PermissionDecision::AllowQuietly
+        );
+        assert_eq!(
+            classify_permission(BrowserPermissionKind::DisplayCapture),
             PermissionDecision::DenyWithExternalOffer
         );
         for silent in [
             BrowserPermissionKind::Notifications,
-            BrowserPermissionKind::ClipboardRead,
-            BrowserPermissionKind::DisplayCapture,
             BrowserPermissionKind::Midi,
             BrowserPermissionKind::Sensors,
             BrowserPermissionKind::MediaKeySystemAccess,
             BrowserPermissionKind::LocalFonts,
             BrowserPermissionKind::WindowManagement,
-            BrowserPermissionKind::PointerLock,
             BrowserPermissionKind::AutomaticDownloads,
             BrowserPermissionKind::FileSystemAccess,
             BrowserPermissionKind::Autoplay,

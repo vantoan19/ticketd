@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use tauri::{AppHandle, Manager, Webview, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
@@ -18,11 +18,16 @@ pub(crate) mod events;
 pub(crate) mod model;
 pub(crate) mod navigation;
 pub(crate) mod ownership;
+pub(crate) mod requests;
 mod scratch;
 mod signin;
 pub(crate) mod tabs;
 pub(crate) mod website_data;
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod permission_hook;
+
+use super::site_decisions::SiteDecisionStore;
 pub(crate) use events::BrowserEvent;
 use events::emit_browser_event;
 pub(crate) use model::{
@@ -30,6 +35,7 @@ pub(crate) use model::{
 };
 use navigation::BrowserTabMeta;
 use ownership::BrowserOwnershipIndex;
+use requests::PendingRequests;
 
 pub(crate) const BROWSER_EVENT: &str = "ticketd://browser-event";
 pub(crate) const BROWSER_TAB_LABEL_PREFIX: &str = "browser-tab-";
@@ -61,6 +67,8 @@ struct BrowserState {
     owner_close_epoch: HashMap<String, u64>,
     /// Tab IDs currently being created to prevent duplicate concurrent `open_tab`.
     pending_tabs: HashSet<String>,
+    /// Questions waiting for a person: permission requests and links to other apps.
+    pending: PendingRequests,
     closed: bool,
 }
 
@@ -71,6 +79,10 @@ pub(crate) struct BrowserManager {
 
 struct BrowserManagerInner {
     state: Mutex<BrowserState>,
+    /// Remembered site answers, loaded from the local data folder on first use.
+    site_decisions: Mutex<Option<SiteDecisionStore>>,
+    /// Set when the first tab opens; closing tabs announce ended questions through it.
+    app: OnceLock<AppHandle>,
     next_id: AtomicU64,
 }
 
@@ -78,6 +90,8 @@ impl Default for BrowserManagerInner {
     fn default() -> Self {
         Self {
             state: Mutex::new(BrowserState::default()),
+            site_decisions: Mutex::new(None),
+            app: OnceLock::new(),
             next_id: AtomicU64::new(1),
         }
     }
@@ -201,6 +215,11 @@ impl BrowserManager {
             state.signin_windows.clear();
             (records, labels)
         };
+        let closed_ids: Vec<String> = tab_records
+            .iter()
+            .map(|tab| tab.meta.tab_id.clone())
+            .collect();
+        self.end_tab_requests(&closed_ids);
         for tab in tab_records {
             let _ = tab.webview.close();
         }

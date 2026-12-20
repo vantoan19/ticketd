@@ -8,16 +8,19 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Webview, WebviewUr
 use crate::BridgeFailure;
 use crate::html_preview::PreviewHost;
 
+use super::super::external_apps::external_app_url;
 use super::super::policy::{
     BrowserPermissionKind, DownloadDecision, DownloadNoticeState, DownloadNoticeStatus,
     PermissionDecision, PopupDecision, browser_supported, classify_permission, decide_download,
     release_download_destination, sanitize_url_for_log, validate_browser_url,
 };
+use super::super::site_decisions::site_origin;
 use super::events::{BrowserEvent, emit_browser_event};
 use super::model::{
     BrowserBounds, BrowserOwner, BrowserScreenshotResult, BrowserTabInfo, tab_webview_label,
 };
 use super::navigation::{BrowserTabMeta, PageLoadOutcome, validate_navigation_target};
+use super::requests::{PermissionContext, note_permission_context};
 use super::website_data::configure_browser_data_store;
 use super::{BrowserManager, BrowserTabRecord, ensure_supported, is_browser_navigation_allowed};
 
@@ -92,6 +95,12 @@ impl BrowserManager {
         owner.validate()?;
         let bounds = bounds.validate()?;
         let label = tab_webview_label(&tab_id)?;
+        self.inner.app.get_or_init(|| {
+            // Before the first tab exists, so no permission request can miss the hook.
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            super::permission_hook::install(app);
+            app.clone()
+        });
         let parsed_url = validate_navigation_target(&raw_url, app.state::<PreviewHost>().inner())?;
         let owner_key = owner.key();
 
@@ -239,6 +248,15 @@ impl BrowserManager {
                         scheme = url.scheme(),
                         "blocked disallowed browser navigation"
                     );
+                    // A link another app should open asks the person instead of failing.
+                    if external_app_url(url).is_some() {
+                        nav_app.state::<BrowserManager>().request_external_app(
+                            &nav_app,
+                            &nav_tab_id,
+                            url,
+                        );
+                        return false;
+                    }
                     emit_browser_event(
                         &nav_app,
                         BrowserEvent::LoadFailed {
@@ -254,6 +272,10 @@ impl BrowserManager {
             })
             .on_page_load(move |_webview, payload| {
                 let manager = load_app.state::<BrowserManager>();
+                if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                    // Questions asked by the old page are refused.
+                    manager.end_tab_requests(std::slice::from_ref(&load_tab_id));
+                }
                 let outcome = {
                     let mut state = manager.lock_state();
                     let Some(tab) = state.tabs.get_mut(&load_tab_id) else {
@@ -322,6 +344,10 @@ impl BrowserManager {
             })
             .on_new_window(move |url, features| {
                 let manager = popup_app.state::<BrowserManager>();
+                if external_app_url(&url).is_some() {
+                    manager.request_external_app(&popup_app, &popup_tab_id, &url);
+                    return tauri::webview::NewWindowResponse::Deny;
+                }
                 let window_focused = popup_app
                     .get_window(&popup_window)
                     .and_then(|win| win.is_focused().ok())
@@ -483,33 +509,47 @@ impl BrowserManager {
             })
             .on_permission_request(move |webview, kind| {
                 let kind = BrowserPermissionKind::from(kind);
-                let decision = classify_permission(kind);
-                let current_url = webview
-                    .url()
-                    .ok()
-                    .and_then(|u| validate_browser_url(u.as_str()).ok());
-                if decision == PermissionDecision::DenyWithExternalOffer
-                    && let Some(url) = current_url
-                {
-                    let manager = perm_app.state::<BrowserManager>();
-                    {
-                        let mut state = manager.lock_state();
-                        if let Some(tab) = state.tabs.get_mut(&perm_tab_id) {
-                            tab.meta.notices.record_permission_offer(kind, url.clone());
+                let current_url = webview.url().ok();
+                match classify_permission(kind) {
+                    PermissionDecision::Ask(_) => {
+                        // Left undecided: the engine keeps the request open and its
+                        // deferral hook, on this thread right after, finds this note.
+                        if !browser_supported() {
+                            return tauri::webview::PermissionResponse::Deny;
                         }
-                    }
-                    emit_browser_event(
-                        &perm_app,
-                        BrowserEvent::PermissionDenied {
+                        note_permission_context(PermissionContext {
                             tab_id: perm_tab_id.clone(),
-                            owner: perm_owner.clone(),
-                            permission: kind,
-                            offer_external: true,
-                            url: url.to_string(),
-                        },
-                    );
+                            page_origin: current_url.as_ref().and_then(|u| site_origin(u.as_str())),
+                        });
+                        tauri::webview::PermissionResponse::Default
+                    }
+                    PermissionDecision::AllowQuietly => tauri::webview::PermissionResponse::Allow,
+                    PermissionDecision::DenySilently => tauri::webview::PermissionResponse::Deny,
+                    PermissionDecision::DenyWithExternalOffer => {
+                        let current_url =
+                            current_url.and_then(|u| validate_browser_url(u.as_str()).ok());
+                        if let Some(url) = current_url {
+                            let manager = perm_app.state::<BrowserManager>();
+                            {
+                                let mut state = manager.lock_state();
+                                if let Some(tab) = state.tabs.get_mut(&perm_tab_id) {
+                                    tab.meta.notices.record_permission_offer(kind, url.clone());
+                                }
+                            }
+                            emit_browser_event(
+                                &perm_app,
+                                BrowserEvent::PermissionDenied {
+                                    tab_id: perm_tab_id.clone(),
+                                    owner: perm_owner.clone(),
+                                    permission: kind,
+                                    offer_external: true,
+                                    url: url.to_string(),
+                                },
+                            );
+                        }
+                        tauri::webview::PermissionResponse::Deny
+                    }
                 }
-                tauri::webview::PermissionResponse::Deny
             })
     }
 
@@ -674,6 +714,7 @@ impl BrowserManager {
             state.ownership.remove_tab(tab_id);
             state.tabs.remove(tab_id)
         };
+        self.end_tab_requests(&[tab_id.to_owned()]);
         let Some(tab) = removed else {
             return Ok(());
         };
@@ -711,6 +752,11 @@ impl BrowserManager {
             (closed_count, tab_records, signin_labels)
         };
 
+        let closed_ids: Vec<String> = tab_records
+            .iter()
+            .map(|tab| tab.meta.tab_id.clone())
+            .collect();
+        self.end_tab_requests(&closed_ids);
         for tab in tab_records {
             if let Err(error) = tab.webview.close() {
                 tracing::warn!(tab_id = %tab.meta.tab_id, %error, "could not close owner browser tab");

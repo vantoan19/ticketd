@@ -1,7 +1,9 @@
 //! Embedded Browser host, security policies, and isolation boundaries.
 
+pub mod external_apps;
 pub mod manager;
 pub mod policy;
+pub mod site_decisions;
 
 #[cfg(test)]
 mod tests;

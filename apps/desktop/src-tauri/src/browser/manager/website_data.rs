@@ -100,6 +100,8 @@ pub(super) fn configure_signin_window_data_dir<'a>(
 impl BrowserManager {
     pub(crate) async fn clear_browsing_data(&self, app: &AppHandle) -> Result<(), BridgeFailure> {
         ensure_supported()?;
+        // Remembered permissions and app links are website data too.
+        self.clear_site_decisions(app);
 
         let (live_tabs, open_signins) = {
             let mut state = self.lock_state();

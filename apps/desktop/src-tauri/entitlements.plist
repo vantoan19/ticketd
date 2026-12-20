@@ -7,5 +7,13 @@
        crashes at its first command ("SharedArrayBuffer is not defined"). -->
   <key>com.apple.security.cs.allow-jit</key>
   <true/>
+  <!-- Web pages in the Browser can ask to use the camera, the microphone and the
+       location. The hardened runtime needs these to let macOS ask the person. -->
+  <key>com.apple.security.device.camera</key>
+  <true/>
+  <key>com.apple.security.device.audio-input</key>
+  <true/>
+  <key>com.apple.security.personal-information.location</key>
+  <true/>
 </dict>
 </plist>

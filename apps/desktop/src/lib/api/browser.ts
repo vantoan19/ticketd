@@ -8,6 +8,9 @@ import { workspaceClient } from "@/lib/api/workspace";
 import type { BrowserBounds as WireBrowserBounds } from "@/lib/api/bindings/BrowserBounds";
 import type { BrowserEvent as WireBrowserEvent } from "@/lib/api/bindings/BrowserEvent";
 import type { BrowserPermissionKind as WireBrowserPermissionKind } from "@/lib/api/bindings/BrowserPermissionKind";
+import type { BrowserSiteDecision as WireBrowserSiteDecision } from "@/lib/api/bindings/BrowserSiteDecision";
+import type { BrowserSiteDecisionKind as WireBrowserSiteDecisionKind } from "@/lib/api/bindings/BrowserSiteDecisionKind";
+import type { BrowserSitePermission as WireBrowserSitePermission } from "@/lib/api/bindings/BrowserSitePermission";
 import type { BrowserScreenshotResult as WireBrowserScreenshotResult } from "@/lib/api/bindings/BrowserScreenshotResult";
 import type { BrowserTabInfo as WireBrowserTabInfo } from "@/lib/api/bindings/BrowserTabInfo";
 import type { DownloadNoticeStatus as WireDownloadNoticeStatus } from "@/lib/api/bindings/DownloadNoticeStatus";
@@ -83,6 +86,33 @@ const browserPermissionKindSchema = lazySchema(() =>
   ]),
 );
 
+const browserSitePermissionSchema = lazySchema(() =>
+  z.enum(["camera", "microphone", "location", "clipboard-read"]),
+);
+
+const browserSiteDecisionKindSchema = lazySchema(() =>
+  z.enum([
+    "camera",
+    "microphone",
+    "location",
+    "clipboard-read",
+    "external-app",
+  ]),
+);
+
+const browserSiteDecisionSchema = lazySchema(() =>
+  z.object({
+    origin: z.string(),
+    kind: browserSiteDecisionKindSchema,
+    scheme: z.string().nullable(),
+    allowed: z.boolean(),
+  }),
+);
+
+const browserSiteDecisionsSchema = lazySchema(() =>
+  z.array(browserSiteDecisionSchema),
+);
+
 const browserEventSchema = lazySchema(() =>
   z.discriminatedUnion("kind", [
     z.object({
@@ -149,6 +179,35 @@ const browserEventSchema = lazySchema(() =>
       url: z.string(),
     }),
     z.object({
+      kind: z.literal("permission-requested"),
+      tabId: z.string(),
+      owner: browserOwnerSchema,
+      requestId: z.string(),
+      origin: z.string(),
+      permissions: z.array(browserSitePermissionSchema),
+    }),
+    z.object({
+      kind: z.literal("permission-request-ended"),
+      tabId: z.string(),
+      owner: browserOwnerSchema,
+      requestId: z.string(),
+    }),
+    z.object({
+      kind: z.literal("external-app-requested"),
+      tabId: z.string(),
+      owner: browserOwnerSchema,
+      requestId: z.string(),
+      origin: z.string(),
+      scheme: z.string(),
+      url: z.string(),
+    }),
+    z.object({
+      kind: z.literal("external-app-request-ended"),
+      tabId: z.string(),
+      owner: browserOwnerSchema,
+      requestId: z.string(),
+    }),
+    z.object({
       kind: z.literal("notices-cleared"),
       tabId: z.string(),
       owner: browserOwnerSchema,
@@ -188,6 +247,20 @@ export type BrowserPermissionKind = ValidatedWire<
   typeof browserPermissionKindSchema,
   WireBrowserPermissionKind
 >;
+export type BrowserSitePermission = ValidatedWire<
+  typeof browserSitePermissionSchema,
+  WireBrowserSitePermission
+>;
+export type BrowserSiteDecisionKind = ValidatedWire<
+  typeof browserSiteDecisionKindSchema,
+  WireBrowserSiteDecisionKind
+>;
+export type BrowserSiteDecision = ValidatedWire<
+  typeof browserSiteDecisionSchema,
+  WireBrowserSiteDecision
+>;
+/** What a person chose when a tab asked to open another app. */
+export type BrowserExternalAppAction = "open" | "always" | "cancel";
 export type BrowserEvent = ValidatedWire<
   typeof browserEventSchema,
   WireBrowserEvent
@@ -221,6 +294,20 @@ export interface BrowserClient {
   openUnsolicitedPopup: (tabId: string) => Promise<string | null>;
   clearBrowsingData: () => Promise<void>;
   openExternalUrl: (url: string) => Promise<void>;
+  /** Answers a `permission-requested` event; the answer is remembered per site. */
+  answerPermission: (requestId: string, allow: boolean) => Promise<void>;
+  /** Answers an `external-app-requested` event. */
+  answerExternalApp: (
+    requestId: string,
+    action: BrowserExternalAppAction,
+  ) => Promise<void>;
+  /** The remembered site answers: permissions and apps a site may open. */
+  listSiteDecisions: () => Promise<BrowserSiteDecision[]>;
+  removeSiteDecision: (
+    origin: string,
+    kind: BrowserSiteDecisionKind,
+    scheme: string | null,
+  ) => Promise<void>;
   listenEvents: (
     handler: (event: BrowserEvent) => void,
   ) => Promise<BrowserEventUnlisten>;
@@ -327,6 +414,27 @@ export const browserClient: BrowserClient = {
       }
       throw reason;
     }
+  },
+  async answerPermission(requestId: string, allow: boolean): Promise<void> {
+    await invoke("browser_answer_permission", { requestId, allow });
+  },
+  async answerExternalApp(
+    requestId: string,
+    action: BrowserExternalAppAction,
+  ): Promise<void> {
+    await invoke("browser_answer_external_app", { requestId, action });
+  },
+  async listSiteDecisions(): Promise<BrowserSiteDecision[]> {
+    return browserSiteDecisionsSchema.parse(
+      await invoke("browser_site_decisions_list"),
+    );
+  },
+  async removeSiteDecision(
+    origin: string,
+    kind: BrowserSiteDecisionKind,
+    scheme: string | null,
+  ): Promise<void> {
+    await invoke("browser_site_decision_remove", { origin, kind, scheme });
   },
   async listenEvents(
     handler: (event: BrowserEvent) => void,

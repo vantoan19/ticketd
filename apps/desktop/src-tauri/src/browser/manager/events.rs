@@ -4,6 +4,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::super::policy::{BrowserPermissionKind, DownloadNoticeStatus};
+use super::super::site_decisions::BrowserSitePermission;
 use super::model::{BrowserOwner, is_scratch_window_label};
 use super::{BROWSER_EVENT, MAIN_WINDOW_LABEL};
 
@@ -74,6 +75,38 @@ pub enum BrowserEvent {
         offer_external: bool,
         url: String,
     },
+    /// A site asks to use `permissions`; the request waits for `browser_answer_permission`.
+    #[serde(rename_all = "camelCase")]
+    PermissionRequested {
+        tab_id: String,
+        owner: BrowserOwner,
+        request_id: String,
+        origin: String,
+        permissions: Vec<BrowserSitePermission>,
+    },
+    /// The request was answered, or the tab navigated or closed and it was refused.
+    #[serde(rename_all = "camelCase")]
+    PermissionRequestEnded {
+        tab_id: String,
+        owner: BrowserOwner,
+        request_id: String,
+    },
+    /// A link wants another app; waits for `browser_answer_external_app`. One per tab.
+    #[serde(rename_all = "camelCase")]
+    ExternalAppRequested {
+        tab_id: String,
+        owner: BrowserOwner,
+        request_id: String,
+        origin: String,
+        scheme: String,
+        url: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    ExternalAppRequestEnded {
+        tab_id: String,
+        owner: BrowserOwner,
+        request_id: String,
+    },
     #[serde(rename_all = "camelCase")]
     NoticesCleared {
         tab_id: String,
@@ -95,6 +128,10 @@ impl BrowserEvent {
             | Self::SignInWindowClosed { owner, .. }
             | Self::DownloadNotice { owner, .. }
             | Self::PermissionDenied { owner, .. }
+            | Self::PermissionRequested { owner, .. }
+            | Self::PermissionRequestEnded { owner, .. }
+            | Self::ExternalAppRequested { owner, .. }
+            | Self::ExternalAppRequestEnded { owner, .. }
             | Self::NoticesCleared { owner, .. } => Some(owner),
             Self::BrowsingDataCleared => None,
         }
