@@ -116,7 +116,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Artifact** is a deliverable in a **Workspace** with one identity and a history of handoffs. Separate alternatives have distinct identities even when their files share a name.
 
-**Artifact version** is one complete handoff of an **Artifact**, including the exact contents of each member **File**. A pin identifies the version someone reviewed even after a later handoff becomes current.
+**Artifact version** is one complete handoff of an **Artifact**. It fixes the set of member **Files**, each member's contents and role, and the choice of primary preview. A pin identifies the version someone reviewed even after a later handoff becomes current.
 
 **Artifact revision request** is a person's explicit instruction in a discussion for one designated Agent to revise one **Artifact** from a particular **Artifact version**. An advice request leaves the decision to revise open.
 
