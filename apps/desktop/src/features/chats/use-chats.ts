@@ -24,7 +24,6 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { useVisible } from "@/lib/workspace-reads";
-import type { createChatFileTabs } from "./chat-file-tabs";
 import type { ChatRequest } from "@/features/chats/ticket-chat";
 
 export type ChatFeature = {
@@ -33,7 +32,6 @@ export type ChatFeature = {
   revision: number;
   /** Changes when the Workspace is replaced, invalidating saved Chat reads. */
   workspaceGeneration?: number;
-  fileTabs?: ReturnType<typeof createChatFileTabs>;
   /** The last clicked Chat notification; `n` rises with each click. */
   openRequest: { request: OpenRequest; n: number } | null;
   /** The last Chat asked for from another view; `n` rises with each request. */

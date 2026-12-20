@@ -1,8 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
-import {
-  createMainObjectTabsRegistry,
-  type MainObjectTabsRegistry,
-} from "./main-object-tabs";
+import { createOwnerTabsRegistry, type OwnerTabsRegistry } from "./owner-tabs";
+import type { OwnerTabsRuntimeOptions } from "./owner-tabs-runtime";
 import {
   EMPTY_EXTENSIONS,
   MainObjectTabsContext,
@@ -20,19 +18,22 @@ export function MainObjectTabsProvider({
   registry: externalRegistry,
   storage,
   extensions = EMPTY_EXTENSIONS,
+  runtime,
 }: {
   children: ReactNode;
-  registry?: MainObjectTabsRegistry | undefined;
+  registry?: OwnerTabsRegistry | undefined;
   storage?: Storage | undefined;
   extensions?: MainObjectTabsExtensions | undefined;
+  /** Test seams for the Terminal and Browser runtime. */
+  runtime?: OwnerTabsRuntimeOptions | undefined;
 }) {
   const [internalRegistry] = useState(() =>
-    createMainObjectTabsRegistry(storage ? { storage } : undefined),
+    createOwnerTabsRegistry(storage ? { storage } : undefined),
   );
   const registry = externalRegistry ?? internalRegistry;
   const value = useMemo<MainObjectTabsContextValue>(
-    () => ({ registry, extensions }),
-    [registry, extensions],
+    () => ({ registry, extensions, runtime }),
+    [registry, extensions, runtime],
   );
   return (
     <MainObjectTabsContext.Provider value={value}>

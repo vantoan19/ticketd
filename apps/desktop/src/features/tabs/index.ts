@@ -24,31 +24,39 @@ export {
 } from "./tabs-storage";
 
 export {
-  createMainObjectBrowserTarget,
-  createMainObjectTabsRegistry,
-  createMainObjectTerminalTarget,
-  formatBrowserTabTitle,
-  mainObjectTabKey,
-  parseMainObjectTabTarget,
-  type MainObjectBrowserTab,
+  clearPersistedOwnerTabs,
+  countPersistedBrowserTabs,
+  createOwnerTabsRegistry,
+  parseTabTarget,
+  retitled,
+  tabKey,
+  type BrowserOwnerTab,
   type MainObjectOwner,
   type MainObjectPanelSnapshot,
   type MainObjectRecordKind,
-  type MainObjectTab,
-  type MainObjectTabSnapshot,
-  type MainObjectTabStore,
-  type MainObjectTabTarget,
-  type MainObjectTabsRegistry,
-  type MainObjectTerminalTab,
+  type OwnerTab,
+  type OwnerTabs,
+  type OwnerTabsRegistry,
+  type OwnerTabsSnapshot,
   type RestoredTerminalSyncEntry,
-} from "./main-object-tabs";
+  type SavedTerminal,
+  type TabTarget,
+  type TerminalOwnerTab,
+} from "./owner-tabs";
+export {
+  createBrowserTarget,
+  createTerminalTarget,
+  formatBrowserTabTitle,
+} from "./tab-targets";
 
 export { MainObjectTabsProvider } from "./MainObjectTabsProvider";
 export {
-  openMainObjectBrowserTab,
-  useMainObjectRuntimeExtensions,
-  type MainObjectRuntimeExtensionsOptions,
-} from "./MainObjectRuntimeExtensions";
+  openBrowserTab,
+  terminalShortcuts,
+  useOwnerTabsRuntime,
+  useRunningTerminalOwners,
+  type OwnerTabsRuntimeOptions,
+} from "./owner-tabs-runtime";
 
 export {
   MainObjectAttachmentOpenerContext,
@@ -61,8 +69,6 @@ export {
   type MainObjectNewTabControlRenderer,
   type MainObjectNewTabSlotProps,
   type MainObjectRecordTabContext,
-  type MainObjectTabContextMenuRenderer,
-  type MainObjectTabIconResolver,
   type MainObjectTabStageProps,
   type MainObjectTabStageRenderer,
   type MainObjectTabsContextValue,

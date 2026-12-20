@@ -36,7 +36,7 @@ import {
   MainObjectTabsProvider,
   clampTabsPanelWidth,
   clearMainObjectViewMemory,
-  createMainObjectTabsRegistry,
+  createOwnerTabsRegistry,
   createRecordTabExtension,
   mainObjectKey,
   useContainerWidth,
@@ -588,7 +588,7 @@ function ThreeMainObjectsShell({
     | { kind: "plan"; id: string };
   chatClient: ReturnType<typeof createMockChatClient>;
 }) {
-  const [registry] = useState(() => createMainObjectTabsRegistry());
+  const [registry] = useState(() => createOwnerTabsRegistry());
   const readingScroll = useRef(new Map<string, number>());
   const readingPlace = useMemo(
     () => ({

@@ -28,7 +28,7 @@ export type PersistedMainObjectTabs<T> = {
   tabs: readonly PersistedTabEntry<T>[];
 };
 
-function resolveStorage(storage?: Storage): Storage | null {
+export function resolveStorage(storage?: Storage): Storage | null {
   if (storage) return storage;
   try {
     if (typeof window !== "undefined" && window.localStorage) {

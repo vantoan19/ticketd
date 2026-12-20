@@ -7,10 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { DocumentNavigation } from "@/features/documents/navigation";
-import type {
-  MainObjectTabSnapshot,
-  MainObjectTabStore,
-} from "./main-object-tabs";
+import type { OwnerTabsSnapshot, OwnerTabs } from "./owner-tabs";
 
 export type MainObjectDocumentOpenOptions = {
   title?: string | undefined;
@@ -49,11 +46,11 @@ export function useActiveMainObjectDocumentId(): string | null {
 }
 
 /**
- * Opens a Document in a `MainObjectTabStore`'s shared preview slot (the same
+ * Opens a Document in a `OwnerTabs`'s shared preview slot (the same
  * single preview slot shared with files, attachments, and other records).
  */
 export function openDocumentInMainObjectTab(
-  store: MainObjectTabStore,
+  store: OwnerTabs,
   documentId: string,
   options?: MainObjectDocumentOpenOptions,
 ): string {
@@ -70,7 +67,7 @@ export function openDocumentInMainObjectTab(
 }
 
 export function createMainObjectDocumentOpener(
-  store: MainObjectTabStore,
+  store: OwnerTabs,
   options?: {
     resolveTitle?: ((id: string) => string | undefined) | undefined;
     onOpened?: (() => void) | undefined;
@@ -90,7 +87,7 @@ export function createMainObjectDocumentOpener(
 }
 
 export function activeDocumentIdFromMainObjectTabs(
-  snapshot: MainObjectTabSnapshot,
+  snapshot: OwnerTabsSnapshot,
   panelOpen: boolean,
 ): string | null {
   if (!panelOpen || !snapshot.active) return null;
@@ -101,15 +98,18 @@ export function activeDocumentIdFromMainObjectTabs(
   return null;
 }
 
-const EMPTY_TAB_SNAPSHOT: MainObjectTabSnapshot = {
+const EMPTY_TAB_SNAPSHOT: OwnerTabsSnapshot = {
   open: [],
   active: null,
+  panelOpen: false,
   selectionVersion: 0,
+  messageFiles: [],
+  restoring: [],
 };
 const noopSubscribe = () => () => {};
 
 export function useActiveTabDocumentId(
-  store: MainObjectTabStore | null,
+  store: OwnerTabs | null,
   panelOpen: boolean,
 ): string | null {
   const snapshot = useSyncExternalStore(

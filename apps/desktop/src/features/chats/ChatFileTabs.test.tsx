@@ -11,8 +11,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import { attachments, type HtmlPreviewSession } from "@/lib/api/attachments";
 import { syncReview } from "@/lib/sync-review-api";
 import { ChatFileTabs } from "./ChatFileTabs";
-import { createChatFileTabs } from "./chat-file-tabs";
 import { backKey } from "./sub-agent-words";
+import { createOwnerTabsRegistry } from "@/features/tabs/owner-tabs";
 
 afterEach(() => {
   cleanup();
@@ -20,7 +20,7 @@ afterEach(() => {
 });
 
 test("the file tab bar appears around the conversation only while files are open", () => {
-  const store = createChatFileTabs().forChat("c1");
+  const store = createOwnerTabsRegistry().forOwner({ kind: "chat", id: "c1" });
   render(
     <ChatFileTabs
       chatId="c1"
@@ -61,7 +61,10 @@ test("the file tab bar appears around the conversation only while files are open
 test.each(["report.html", "bundle.zip"])(
   "%s uses the Workspace preview session and releases it when Escape returns to Chat",
   async (filename) => {
-    const store = createChatFileTabs().forChat("c1");
+    const store = createOwnerTabsRegistry().forOwner({
+      kind: "chat",
+      id: "c1",
+    });
     const file = {
       id: "attachment-1",
       display_name: filename,

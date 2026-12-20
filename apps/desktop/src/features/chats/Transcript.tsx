@@ -84,11 +84,8 @@ import {
 } from "./ChatTranscriptMedia";
 import { ChatGitCommitCards } from "./ChatGitCommitCard";
 import { draftOf } from "./drafts";
-import {
-  openFileLineTarget,
-  type ChatFileTarget,
-  type OpenChatFile,
-} from "./chat-file-tabs";
+import { openFileLineTarget, type OpenChatFile } from "./chat-file-tabs";
+import { type TabTarget } from "@/features/tabs/owner-tabs";
 import {
   DocumentNavigation,
   PlanNavigation,
@@ -415,7 +412,7 @@ function UserMessage({
   const { opening, waiting, harness, interruptsTools } =
     useContext(UserMessageContext);
   const { chatId, preview } = useContext(ChatFilesContext);
-  const messageFiles: ChatFileTarget[] = [
+  const messageFiles: TabTarget[] = [
     ...(item.images ?? []).map(
       (image) =>
         ({

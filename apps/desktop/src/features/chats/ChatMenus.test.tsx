@@ -21,7 +21,6 @@ import { ChatMoreMenu } from "./ChatActionsMenu";
 import { ChatQueueSection } from "./ActivityDock";
 import { FolderGroup } from "./ChatContext";
 import { ChatFileTabs } from "./ChatFileTabs";
-import { createChatFileTabs } from "./chat-file-tabs";
 import { QueuedRows } from "./chat-menus";
 import { RecordChip } from "./LinkPicker";
 import { RightChatSidebar } from "./RightChatSidebar";
@@ -35,6 +34,7 @@ import {
 import { chatState, createMockChatClient } from "./mock-client";
 import { agentBranches } from "./sub-agents";
 import { deepApprovalChat } from "./sub-agent-part-fixtures";
+import { createOwnerTabsRegistry } from "@/features/tabs/owner-tabs";
 
 const written: string[] = [];
 const shown: { message: string; undo?: unknown; tone?: string }[] = [];
@@ -82,21 +82,15 @@ const rows = (name: string) =>
     .map((item) => item.textContent);
 
 function tabsFixture() {
-  const store = createChatFileTabs().forChat("c1");
+  const store = createOwnerTabsRegistry().forOwner({ kind: "chat", id: "c1" });
   act(() => {
     store.open(
       { kind: "diff", path: "/repo/src/a.ts", title: "a.ts" },
-      undefined,
-      {
-        keep: true,
-      },
+      { keep: true },
     );
     store.open(
       { kind: "image", path: "pic.png", title: "pic.png" },
-      undefined,
-      {
-        keep: true,
-      },
+      { keep: true },
     );
     store.open(
       {
@@ -105,7 +99,6 @@ function tabsFixture() {
         title: "Build",
         output: { command: "npm run build", text: "ok", wrap: true },
       },
-      undefined,
       { keep: true },
     );
   });
@@ -618,7 +611,10 @@ test("RightChatSidebar offers right-click menus on changed files, folder and lin
                 maximized={false}
                 drawerHost={null}
                 returnFocus={{ current: null }}
-                tabStore={createChatFileTabs().forChat("c1")}
+                tabStore={createOwnerTabsRegistry().forOwner({
+                  kind: "chat",
+                  id: "c1",
+                })}
                 onPreview={onPreview}
                 onBackToDetails={() => {}}
                 onToggleMaximize={() => {}}

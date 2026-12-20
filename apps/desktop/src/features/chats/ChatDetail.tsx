@@ -54,23 +54,18 @@ import {
   isDetailsDockedPopover,
   readTabsPanelWidth,
   useMainObjectPanelState,
+  useMainObjectTabs,
   useOptionalMainObjectTabs,
   type MainObjectDocumentOpener,
 } from "@/features/tabs";
 import {
-  notifyOwnerTerminalsChanged,
-  useOwnerTerminals,
-} from "@/features/tabs/terminal";
-import {
-  readPersistedTerminalTabs,
-  removePersistedTerminalTab,
-  restoreOwnerTerminals,
-  type TerminalRestoreClient,
-} from "@/features/tabs/terminal-restore";
+  openBrowserTab,
+  terminalShortcuts,
+} from "@/features/tabs/owner-tabs-runtime";
+import { useOwnerTerminals } from "@/features/tabs/terminal";
 import { useTabsShortcuts } from "@/features/tabs/use-tabs-shortcuts";
 import { WebLinkNavigationProvider } from "@/features/tabs/web-link-routing";
-import { useBrowserClient } from "@/lib/api/browser";
-import { useTerminalClient, type MainObjectOwner } from "@/lib/api/terminal";
+import type { MainObjectOwner } from "@/lib/api/terminal";
 import { ChatOutlineRail } from "@/features/chats/ChatOutlineRail";
 import { ChatSearchBar } from "@/features/chats/ChatSearchBar";
 import { useWaitingDelay } from "@/lib/waiting";
@@ -137,13 +132,7 @@ import {
   BackgroundTasksContext,
   type BackgroundTasks,
 } from "./background-task-context";
-import {
-  createChatBrowserTarget,
-  createChatFileTabs,
-  createChatTerminalTarget,
-  focusChatFilePreview,
-  type OpenChatFile,
-} from "./chat-file-tabs";
+import { focusChatFilePreview, type OpenChatFile } from "./chat-file-tabs";
 import { ChatBreadcrumbs } from "@/features/chats/ChatBreadcrumbs";
 import {
   ChatActionsMenu,
@@ -2096,11 +2085,11 @@ export function ChatDetail({
   onNewChat?: () => void;
 }) {
   const client = useChatClient();
-  const { fileTabs, requestChat } = useChatFeature();
-  const [localFileTabs] = useState(createChatFileTabs);
+  const { requestChat } = useChatFeature();
+  const { registry: tabsRegistry } = useMainObjectTabs();
   const tabs = useMemo(
-    () => (fileTabs ?? localFileTabs).forChat(id),
-    [fileTabs, localFileTabs, id],
+    () => tabsRegistry.forOwner({ kind: "chat", id }),
+    [tabsRegistry, id],
   );
   const tabsSnapshot = useSyncExternalStore(tabs.subscribe, tabs.snapshot);
   const mainTabs = useOptionalMainObjectTabs();
@@ -2123,8 +2112,6 @@ export function ChatDetail({
 
   const besideContext = useContext(BesideTicket) !== null;
   const beside = besideContext && !besideTicket;
-  const terminalClient = useTerminalClient();
-  const browserClient = useBrowserClient();
   const terminalOwner = useMemo<MainObjectOwner>(
     () => ({ kind: "chat", id }),
     [id],
@@ -2133,65 +2120,10 @@ export function ChatDetail({
     terminalOwner,
     visible && !beside,
   );
-  const restoreClient = useMemo<TerminalRestoreClient>(
-    () => ({
-      list: (owner) => terminalClient.list(owner),
-      spawn: (request) =>
-        terminalClient.spawn(
-          request.owner,
-          {
-            folderOverride: request.folderOverride,
-            cols: request.cols,
-            rows: request.rows,
-          },
-          request.onEvent ?? (() => {}),
-        ),
-      setHidden: (terminalId, hidden) =>
-        terminalClient.setHidden(terminalId, hidden),
-    }),
-    [terminalClient],
-  );
-  const [settledRestoreId, setSettledRestoreId] = useState<string | null>(null);
-  const restoredChatIdRef = useRef<string | null>(null);
-  const hasPersistedTerminals =
-    !beside && readPersistedTerminalTabs(terminalOwner).length > 0;
-  const restoringTerminals = hasPersistedTerminals && settledRestoreId !== id;
-  useEffect(() => {
-    if (!hasPersistedTerminals) return;
-    if (restoredChatIdRef.current === id) return;
-    restoredChatIdRef.current = id;
-    const owner: MainObjectOwner = { kind: "chat", id };
-    let live = true;
-    void restoreOwnerTerminals(owner, { client: restoreClient })
-      .then((result) => {
-        if (!live) return;
-        tabs.restoreTerminals(
-          result.restored.map((entry) => ({
-            tabId: entry.tabId,
-            liveTerminalId: entry.terminal.id,
-            folder: entry.folder,
-            title: entry.title,
-            shellName: entry.terminal.shell_name,
-            hiddenFromAgents: entry.terminal.hidden_from_agents,
-          })),
-          result.dropped.map((entry) => entry.tabId),
-        );
-        notifyOwnerTerminalsChanged(owner);
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (live) {
-          setSettledRestoreId(id);
-        }
-      });
-    return () => {
-      live = false;
-    };
-  }, [hasPersistedTerminals, id, restoreClient, tabs]);
 
   const openBrowserTabForChat = useCallback(
     (url: string) => {
-      tabs.open(createChatBrowserTarget({ url }));
+      openBrowserTab(tabs, url);
       mainTabs?.registry.setPanelOpen(true);
     },
     [mainTabs, tabs],
@@ -2206,35 +2138,10 @@ export function ChatDetail({
     hasActiveTab:
       tabsSnapshot.open.length > 0 || Boolean(besideTicket?.reference),
     tabCount: tabsSnapshot.open.length + (besideTicket?.reference ? 1 : 0),
-    onOpenTerminal: () => {
-      const current = tabs.snapshot();
-      const activeTerminal = current.open.find(
-        (tab) => tab.key === current.active && tab.kind === "terminal",
-      );
-      const lastTerminal = [...current.open]
-        .reverse()
-        .find((tab) => tab.kind === "terminal");
-      const target = activeTerminal ?? lastTerminal;
-      if (target) {
-        tabs.select(target.key);
-        mainTabs?.registry.setPanelOpen(true);
-        return;
-      }
-      tabs.open(
-        createChatTerminalTarget({ cwd: snapshot?.chat.folder.path }),
-        undefined,
-        { keep: true },
-      );
-      mainTabs?.registry.setPanelOpen(true);
-    },
-    onNewTerminal: () => {
-      tabs.open(
-        createChatTerminalTarget({ cwd: snapshot?.chat.folder.path }),
-        undefined,
-        { keep: true },
-      );
-      mainTabs?.registry.setPanelOpen(true);
-    },
+    ...terminalShortcuts(tabs, {
+      folder: snapshot?.chat.folder.path,
+      openPanel: () => mainTabs?.registry.setPanelOpen(true),
+    }),
     onCloseActiveTab: () => {
       const current = tabs.snapshot();
       const activeKey = current.active ?? current.open[0]?.key ?? null;
@@ -2243,18 +2150,6 @@ export function ChatDetail({
           besideTicket.onClose("dismiss");
         }
         return;
-      }
-      const closing = current.open.find((tab) => tab.key === activeKey);
-      if (closing?.kind === "terminal") {
-        removePersistedTerminalTab(terminalOwner, closing.terminalId);
-        if (closing.liveTerminalId) {
-          void terminalClient
-            .close(closing.liveTerminalId)
-            .then(() => notifyOwnerTerminalsChanged(terminalOwner))
-            .catch(() => {});
-        }
-      } else if (closing?.kind === "browser") {
-        void browserClient.closeTab(closing.browserId).catch(() => {});
       }
       tabs.close(activeKey);
     },
@@ -2447,7 +2342,6 @@ export function ChatDetail({
             reference,
             title: options?.title ?? reference,
           },
-          undefined,
           options?.keep ? { keep: true } : undefined,
         );
         mainTabs?.registry.setPanelOpen(true);
@@ -2485,7 +2379,6 @@ export function ChatDetail({
             id: planId,
             title: planTitle,
           },
-          undefined,
           options?.keep ? { keep: true } : undefined,
         );
         mainTabs?.registry.setPanelOpen(true);
@@ -2533,7 +2426,7 @@ export function ChatDetail({
       if (!opener?.closest(".chat-inspector")) {
         setOpenedByDetails(fromDetails);
       }
-      tabs.open(file, messageFiles);
+      tabs.open(file, { messageFiles });
       mainTabs?.registry.setPanelOpen(true);
       if (
         fromDetails &&
@@ -2570,8 +2463,10 @@ export function ChatDetail({
         options?.title?.trim() || linked?.title?.trim() || "Document";
       tabs.open(
         { kind: "document", id: documentId, title },
-        [],
-        options?.keep !== undefined ? { keep: options.keep } : undefined,
+        {
+          messageFiles: [],
+          ...(options?.keep !== undefined && { keep: options.keep }),
+        },
       );
       mainTabs?.registry.setPanelOpen(true);
     },
@@ -3406,7 +3301,6 @@ export function ChatDetail({
             chat?.retention !== "trashed"
           }
           composerBridge={composerBridge.store}
-          restoringTerminals={restoringTerminals}
           newTabControl={mainTabs?.extensions.renderNewTabControl?.({
             owner: {
               kind: "chat",

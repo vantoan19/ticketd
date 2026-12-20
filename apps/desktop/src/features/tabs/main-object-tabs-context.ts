@@ -10,28 +10,29 @@ import type { Attachment } from "@/lib/api/attachments";
 import type { Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
 import {
-  createMainObjectTabsRegistry,
+  createOwnerTabsRegistry,
   type MainObjectKind,
   type MainObjectOwner,
   type MainObjectPanelSnapshot,
-  type MainObjectTab,
-  type MainObjectTabStore,
-  type MainObjectTabTarget,
-  type MainObjectTabsRegistry,
-} from "./main-object-tabs";
+  type OwnerTab,
+  type OwnerTabs,
+  type TabTarget,
+  type OwnerTabsRegistry,
+} from "./owner-tabs";
+import type { OwnerTabsRuntimeOptions } from "./owner-tabs-runtime";
 import type { RecordTabTarget } from "./record-tab-navigation";
 import { DEFAULT_TABS_PANEL_WIDTH } from "./tabs-storage";
 
 export type MainObjectTabStageProps = {
   owner: MainObjectOwner;
-  tab: MainObjectTab;
+  tab: OwnerTab;
   active: boolean;
-  store: MainObjectTabStore;
+  store: OwnerTabs;
 };
 
 export type MainObjectNewTabSlotProps = {
   owner: MainObjectOwner;
-  store?: MainObjectTabStore | undefined;
+  store?: OwnerTabs | undefined;
   openPanel: () => void;
 };
 
@@ -43,73 +44,30 @@ export type MainObjectNewTabControlRenderer = (
   props: MainObjectNewTabSlotProps,
 ) => ReactNode;
 
-export type MainObjectTabIconResolver = (tab: MainObjectTab) => ReactNode;
-
-export type MainObjectTabContextMenuRenderer = (props: {
-  owner: MainObjectOwner;
-  tab: MainObjectTab;
-  store: MainObjectTabStore;
-}) => ReactNode;
-
-export type MainObjectTabLeadingContextMenuResolver = (props: {
-  owner: MainObjectOwner;
-  tab: MainObjectTab;
-  store: MainObjectTabStore;
-}) => (() => ReactNode) | undefined;
-
-export type MainObjectTabTooltipInfo = {
-  content: string;
-  always?: boolean | undefined;
-};
-
-export type MainObjectTabTooltipResolver = (
-  tab: MainObjectTab,
-) => MainObjectTabTooltipInfo | undefined;
-
 export type MainObjectRecordTabContext = {
   projects: Project[];
   plans: Plan[];
   onPromoteRecord: (target: RecordTabTarget) => void;
 };
+
 /**
- * Pluggable extension slots on `MainObjectTabsProvider` so downstream slices
- * (T-UB772 record tabs, T-UB775/T-UB776 Terminal, T-UB767 Browser) attach
- * without modifying Chat, Ticket, or Plan shells.
+ * Pluggable extension slots on `MainObjectTabsProvider`. Terminal and Browser
+ * tabs are built in (`useOwnerTabsRuntime`); these let a host add or replace
+ * the stage of any tab kind and the new-tab control.
  */
 export type MainObjectTabsExtensions = {
   renderNewTabControl?: MainObjectNewTabControlRenderer | undefined;
   stageRenderers?:
-    | Partial<Record<MainObjectTabTarget["kind"], MainObjectTabStageRenderer>>
-    | undefined;
+    Partial<Record<TabTarget["kind"], MainObjectTabStageRenderer>> | undefined;
   recordContext?: MainObjectRecordTabContext | undefined;
-  tabIcon?: MainObjectTabIconResolver | undefined;
-  tabTooltip?: MainObjectTabTooltipResolver | undefined;
-  tabLeadingContextMenu?: MainObjectTabLeadingContextMenuResolver | undefined;
-  tabContextMenu?: MainObjectTabContextMenuRenderer | undefined;
-  onTabsClosed?:
-    | ((props: {
-        owner: MainObjectOwner;
-        tabs: readonly MainObjectTab[];
-        store: MainObjectTabStore;
-      }) => void)
-    | undefined;
-  onOpenTerminal?:
-    | ((props: {
-        owner: MainObjectOwner;
-        store: MainObjectTabStore;
-        folderOverride?: string | undefined;
-      }) => void)
-    | undefined;
-  onRestoreOwner?:
-    | ((props: { owner: MainObjectOwner; store: MainObjectTabStore }) => void)
-    | undefined;
   hasRunningTerminal?: ((owner: MainObjectOwner) => boolean) | undefined;
   emptyState?: ReactNode | undefined;
 };
 
 export type MainObjectTabsContextValue = {
-  registry: MainObjectTabsRegistry;
+  registry: OwnerTabsRegistry;
   extensions: MainObjectTabsExtensions;
+  runtime?: OwnerTabsRuntimeOptions | undefined;
 };
 
 export const EMPTY_EXTENSIONS: MainObjectTabsExtensions = {};
@@ -133,7 +91,7 @@ export function useOptionalMainObjectTabs(): MainObjectTabsContextValue | null {
  */
 export function useMainObjectTabs(): MainObjectTabsContextValue {
   const ctx = useContext(MainObjectTabsContext);
-  const [fallbackRegistry] = useState(() => createMainObjectTabsRegistry());
+  const [fallbackRegistry] = useState(() => createOwnerTabsRegistry());
   return useMemo(
     () => ctx ?? { registry: fallbackRegistry, extensions: EMPTY_EXTENSIONS },
     [ctx, fallbackRegistry],
@@ -154,9 +112,9 @@ export function useMainObjectPanelState(
 export function useMainObjectTabStore(
   kind: MainObjectKind,
   id: string,
-): MainObjectTabStore {
+): OwnerTabs {
   const { registry } = useMainObjectTabs();
-  return useMemo(() => registry.forObject(kind, id), [registry, kind, id]);
+  return useMemo(() => registry.forOwner({ kind, id }), [registry, kind, id]);
 }
 
 export type MainObjectAttachmentOpener = (

@@ -132,7 +132,7 @@ import { ChatProvider } from "@/features/chats/ChatProvider";
 import {
   MainObjectTabsProvider,
   createRecordTabExtension,
-  useMainObjectRuntimeExtensions,
+  useRunningTerminalOwners,
   useMainObjectTabs,
   type RecordTabTarget,
 } from "@/features/tabs";
@@ -241,7 +241,11 @@ function useVisited(value: boolean) {
 }
 
 function MainObjectRuntimeTabsProvider({ children }: { children: ReactNode }) {
-  const extensions = useMainObjectRuntimeExtensions();
+  const hasRunningTerminal = useRunningTerminalOwners();
+  const extensions = useMemo(
+    () => ({ hasRunningTerminal }),
+    [hasRunningTerminal],
+  );
   return (
     <MainObjectTabsProvider extensions={extensions}>
       {children}

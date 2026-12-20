@@ -24,11 +24,8 @@ import { absolutePath, useChatMenuActions } from "./chat-menu-actions";
 import { ChatFileStage } from "./ChatFileStage";
 import { BackgroundTasksContext } from "./background-task-context";
 import { isPersistent, KIND_ICONS } from "./background-task-words";
-import {
-  focusChatFilePreview,
-  type ChatFileTabStore,
-  type ChatFileTarget,
-} from "./chat-file-tabs";
+import { focusChatFilePreview } from "./chat-file-tabs";
+import { type OwnerTabs, type TabTarget } from "@/features/tabs/owner-tabs";
 
 const CONVERSATION = "conversation";
 const icons = {
@@ -42,7 +39,8 @@ const icons = {
   record: File,
   terminal: Terminal,
   browser: Globe,
-} satisfies Record<ChatFileTarget["kind"], typeof File>;
+  file: File,
+} satisfies Record<TabTarget["kind"], typeof File>;
 // The tab bar is 40px with a 2px underline under the current tab (T-UB609 r2).
 const tabClass =
   "inline-flex h-full min-w-0 items-center gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground data-[state=active]:font-medium data-[state=active]:text-foreground focus-visible:outline-2 focus-visible:outline-(--ring)";
@@ -62,7 +60,7 @@ export function ChatFileTabs({
   conversation: string;
   /** The Chat's folder, which a relative tab path is read against. */
   folder?: string;
-  store: ChatFileTabStore;
+  store: OwnerTabs;
   onReturn: () => void;
   visible?: boolean;
   belowTabs?: ReactNode;

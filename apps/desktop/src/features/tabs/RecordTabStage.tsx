@@ -33,7 +33,7 @@ import { TicketPage } from "@/features/tickets/TicketPage";
 import type { Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
 import { ticketExportMarkdown } from "@/lib/api/portable-export";
-import type { MainObjectRecordKind } from "./main-object-tabs";
+import type { MainObjectRecordKind } from "./owner-tabs";
 import { RecordTabContext } from "./record-tab-context";
 import type {
   RecordClickOptions,

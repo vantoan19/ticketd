@@ -21,7 +21,7 @@ import { useReplaced, Visibility } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { ChatFileStage } from "./ChatFileStage";
-import type { ChatFileTarget } from "./chat-file-tabs";
+import type { TabTarget } from "@/features/tabs/owner-tabs";
 import { ChatMarkdown, ChatSendToChatProvider } from "./ChatMarkdown";
 import { ChatFilesContext, SentLinksContext } from "./files";
 import { ChatClientContext, type ChatClient } from "./client";
@@ -761,7 +761,7 @@ test("rich-blocks CSS keeps paper backdrop for visual frames/PDF stills, footer 
 });
 
 function OpenableProof({ uri }: { uri: string }) {
-  const [opened, setOpened] = useState<ChatFileTarget>();
+  const [opened, setOpened] = useState<TabTarget>();
   const replace = useReplaced();
   return (
     <>

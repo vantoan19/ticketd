@@ -18,7 +18,7 @@ import type { OwnerEndingAction } from "@/features/tabs/owner-ending-copy";
 import {
   clearPersistedOwnerTabs,
   countPersistedBrowserTabs,
-} from "@/features/tabs/terminal-restore";
+} from "@/features/tabs/owner-tabs";
 import { notifyOwnerTerminalsChanged } from "@/features/tabs/terminal/use-owner-terminals";
 
 export type { OwnerEndingAction } from "@/features/tabs/owner-ending-copy";
