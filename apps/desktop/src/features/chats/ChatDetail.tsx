@@ -183,7 +183,8 @@ import {
 } from "@/features/chats/quotes";
 import { ResumeDialog, SaveDocumentDialog } from "@/features/chats/dialogs";
 import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
-import { lastAsk } from "@/features/chats/reports";
+import { lastAsk, runningPlan } from "@/features/chats/reports";
+import { PlanPill } from "@/features/chats/TurnReports";
 import { LinkPicker, RecordChip } from "@/features/chats/LinkPicker";
 import {
   canPickHistoryMessage,
@@ -197,6 +198,7 @@ import {
   requestAskerTitle,
   isDenyOption,
   isLive,
+  runningAgents,
   stopWords,
   turnRuns,
   problemNotice,
@@ -223,10 +225,20 @@ import {
 import { useChat, useChatFeature } from "@/features/chats/use-chats";
 import { SubAgentView } from "@/features/chats/SubAgentView";
 import { RestartNotice } from "@/features/chats/SubAgentNotices";
-import { detailsSignal, liveTasks } from "@/features/chats/background-tasks";
+import { SubAgentStrip, type StripFocus } from "@/features/chats/SubAgentStrip";
+import { BackgroundTaskPill } from "@/features/chats/BackgroundTaskPill";
+import {
+  detailsSignal,
+  liveTasks,
+  taskTitle,
+} from "@/features/chats/background-tasks";
 import { backKey } from "@/features/chats/sub-agent-words";
 import { useBackLayer } from "@/lib/back-layers";
-import { agentBranches, subAgentView } from "@/features/chats/sub-agents";
+import {
+  STRIP_OPENER,
+  agentBranches,
+  subAgentView,
+} from "@/features/chats/sub-agents";
 import { ReturnCrumb } from "@/components/ui/list-header";
 import { BesideTicket } from "@/features/tickets/navigation";
 import { useNarrowPane } from "@/features/tickets/useNarrowPane";
@@ -774,6 +786,7 @@ function Conversation({
   const problem = visibleChatProblem(chat.problem, parts);
   /** Running only in this view so far: Stop waits for the host to know of the turn. */
   const unconfirmedStart = chat !== reported;
+  const plan = runningPlan(items);
   const turnStartedAt = lastAsk(items);
   const messageBox = useRef<HTMLTextAreaElement>(null);
   const activeAccount =
@@ -902,6 +915,14 @@ function Conversation({
   useEffect(() => {
     if (document.activeElement === document.body) messageBox.current?.focus();
   }, []);
+  // Focus was in the strip when its last part left: the message box takes it.
+  const stripFocus = useRef<StripFocus>(null);
+  useLayoutEffect(() => {
+    if (stripFocus.current === null || runningAgents(chat) > 0) return;
+    stripFocus.current = null;
+    if (!document.activeElement || document.activeElement === document.body)
+      messageBox.current?.focus();
+  });
   const [freshStarts, setFreshStarts] = useState(0);
   const handledFreshStart = useRef(0);
   const composerShown =
@@ -1657,6 +1678,62 @@ function Conversation({
             // sections split by hairlines on one 16px inner edge. The top part
             // glides as one block when something arrives or leaves.
             <div className="chat-tray" ref={setTray}>
+              {(() => {
+                // T-UB837 (variant B): what still runs floats as one pill per
+                // kind just above the composer, so the composer never moves.
+                const running: ReactNode[] = [];
+                if (runningAgents(chat) > 0) {
+                  running.push(
+                    <SubAgentStrip
+                      key="strip"
+                      agents={chat.sub_agents}
+                      heldRef={stripFocus}
+                      onOpen={(agent) => showSubAgent(agent.id, STRIP_OPENER)}
+                      onStop={(agent) =>
+                        quietly(
+                          client.stopSubAgent(id, agent.id),
+                          `stop ${agent.title}`,
+                        )
+                      }
+                    />,
+                  );
+                }
+                if (liveTasks(chat).length > 0) {
+                  running.push(
+                    <BackgroundTaskPill
+                      key="tasks"
+                      chat={chat}
+                      onOpen={(task, opener) =>
+                        openPreview(
+                          {
+                            kind: "background-task",
+                            taskId: task.id,
+                            title: taskTitle(task),
+                          },
+                          opener,
+                        )
+                      }
+                      onStop={(task) =>
+                        quietly(
+                          client.stopBackgroundTask(id, task.id),
+                          `stop ${taskTitle(task)}`,
+                        )
+                      }
+                    />,
+                  );
+                }
+                if (plan) running.push(<PlanPill key="plan" item={plan} />);
+                if (running.length === 0) return null;
+                return (
+                  <div
+                    className="chat-tray-whisper chat-running"
+                    role="group"
+                    aria-label="Running in this Chat"
+                  >
+                    {running}
+                  </div>
+                );
+              })()}
               <DockSlot className="chat-tray-top">
                 {!problem && !recoverAccount && (
                   <ChatUsageProblem
@@ -1903,8 +1980,6 @@ function Conversation({
                     </span>,
                   );
                 }
-                // Design v4: Plan, sub-agents and background tasks live in
-                // Details (Activity and Plan), not under the composer.
                 if (whisper.length === 0) return null;
                 return (
                   <div className="chat-tray-whisper">

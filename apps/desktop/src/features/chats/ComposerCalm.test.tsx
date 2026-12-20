@@ -236,7 +236,7 @@ test("bottom tray uses pure --surface with a 28px scroll fade on .chat-reading a
   expect(trayRoles).toContain("box-shadow: none");
 });
 
-test("nothing about the Plan, sub-agents or background tasks sits under the composer", async () => {
+test("sub-agents, background tasks and the Plan float as one pill each above the composer (T-UB837)", async () => {
   const base = subAgentPartFixtures().plan;
   const monitor = backgroundTaskSchema.parse({
     id: "watch",
@@ -260,18 +260,27 @@ test("nothing about the Plan, sub-agents or background tasks sits under the comp
   if (hideDetails?.getAttribute("aria-pressed") === "true") {
     fireEvent.click(hideDetails);
   }
-  // Design v4: they live in Details (Activity and Plan), so the composer
-  // stays at the bottom of the Chat.
   const tray = document.querySelector<HTMLElement>(".chat-tray")!;
+  const form = tray.querySelector<HTMLFormElement>("form.chat-composer")!;
+  const running = within(tray).getByRole("group", {
+    name: "Running in this Chat",
+  });
+  // Above the composer, and out of flow so the composer never moves.
   expect(
-    within(tray).queryByRole("button", { name: /2 of 4 done/ }),
-  ).toBeNull();
-  expect(
-    within(tray).queryByRole("button", { name: /sub-agents running/ }),
-  ).toBeNull();
-  expect(
-    within(tray).queryByRole("button", { name: /Watch the deploy log/ }),
-  ).toBeNull();
+    form.compareDocumentPosition(running) & Node.DOCUMENT_POSITION_PRECEDING,
+  ).toBeTruthy();
+  expect(running.classList.contains("chat-running")).toBe(true);
+  const strip = within(running).getByRole("button", {
+    name: "2 sub-agents running",
+  });
+  const taskPill = within(running).getByRole("button", {
+    name: /Watch the deploy log/,
+  });
+  const plan = within(running).getByRole("button", { name: /2 of 4 done/ });
+  // One pill per kind, in this order, with no separators between them.
+  expect([...running.children]).toEqual([strip, taskPill, plan]);
+  expect(running.querySelectorAll(".chat-whisper-sep")).toHaveLength(0);
+  expect(running.textContent).not.toMatch(/\bworkers?\b/i);
 });
 
 test("queued items embed transparently inside form.chat-composer above the field, collapsing 1 item to a single row", async () => {

@@ -21,6 +21,11 @@ import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
 import { ChangedFileRows } from "./chat-menus";
 import { useChatMenuActions } from "./chat-menu-actions";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useCopy } from "@/components/ui/use-copy";
 import { TranscriptMarkdown } from "./ChatMarkdown";
@@ -30,6 +35,7 @@ import { duration } from "@/features/chats/model";
 import { useTranscriptDetail } from "@/features/chats/transcript-detail";
 import { PathText } from "@/features/chats/FileName";
 import {
+  currentStep,
   fileCounts,
   fileKind,
   fileLabel,
@@ -229,6 +235,57 @@ export function PlanCard({
         )}
       </section>
     </Card>
+  );
+}
+
+/**
+ * The plan's only home while its turn runs: one line in the activity dock,
+ * opening the steps. It never takes focus from the message box.
+ */
+export function PlanPill({ item }: { item: ItemOf<"plan"> }) {
+  const [open, setOpen] = useState(false);
+  const count = planCount(item.steps);
+  const now = currentStep(item.steps);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        {/* An intrinsic-width summary in the dock (DESIGN: plan pill). */}
+        <button
+          type="button"
+          className="chat-plan-pill"
+          aria-expanded={open}
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          <span className="chat-plan-pill-icon" aria-hidden="true">
+            <ListTodo className="chat-plan-pill-mark" />
+            <Chevron open={open} />
+          </span>
+          <span className="chat-plan-pill-count" aria-live="polite">
+            Plan {count.text}
+          </span>
+          {now && (
+            <>
+              <span className="chat-plan-pill-separator" aria-hidden="true">
+                ·
+              </span>
+              <span className="chat-plan-pill-now">{now}</span>
+            </>
+          )}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        side="top"
+        sideOffset={8}
+        align="start"
+        aria-label={`Plan, ${count.text}`}
+        onOpenAutoFocus={(event) => event.preventDefault()}
+      >
+        {item.explanation && (
+          <p className="chat-plan-note">{item.explanation}</p>
+        )}
+        <PlanSteps steps={item.steps} />
+      </PopoverContent>
+    </Popover>
   );
 }
 

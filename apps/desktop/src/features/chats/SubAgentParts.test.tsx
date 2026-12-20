@@ -72,6 +72,124 @@ const chatsRoles = readFileSync(
 );
 const fixtures = () => subAgentPartFixtures();
 
+test("while sub-agents run after the reply, one pill counts them in the tray", async () => {
+  await open(fixtures().reply);
+  const pill = screen.getByRole("button", { name: "2 sub-agents running" });
+  expect(pill.getAttribute("aria-haspopup")).toBe("dialog");
+  expect(pill.getAttribute("aria-expanded")).toBe("false");
+  // The strip is the only live signal: no working line, and the box offers a plain message.
+  expect(screen.queryByText("Working…")).toBeNull();
+  expect(screen.getByPlaceholderText("Message Claude Code")).toBeTruthy();
+});
+
+test("the pill opens a list of what runs, and Esc closes it", async () => {
+  await open(fixtures().reply);
+  const pill = screen.getByRole("button", { name: "2 sub-agents running" });
+  fireEvent.click(pill);
+  const list = await screen.findByRole("dialog", {
+    name: "Running sub-agents",
+  });
+  expect(pill.getAttribute("aria-expanded")).toBe("true");
+  expect(
+    within(list)
+      .getAllByRole("button", { name: /^(?!Stop)/ })
+      .map((one) => one.textContent),
+  ).toEqual([
+    expect.stringMatching(/^Find limiter bypasses2m \d+s$/),
+    expect.stringMatching(/^Check limiter test coverage2m \d+s$/),
+  ]);
+  fireEvent.keyDown(list, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+test("one running sub-agent: the pill names it and opens its view", async () => {
+  await open(fixtures().one);
+  const pill = screen.getByRole("button", {
+    name: /^Find limiter bypasses, working, 2m \d+s$/,
+  });
+  expect(pill.getAttribute("aria-haspopup")).toBeNull();
+  fireEvent.click(pill);
+  expect(
+    await screen.findByRole("heading", { name: "Find limiter bypasses" }),
+  ).toBeTruthy();
+});
+
+test("in the list, arrows move between rows, Enter opens one, Tab reaches Stop", async () => {
+  await open(fixtures().reply);
+  fireEvent.click(screen.getByRole("button", { name: "2 sub-agents running" }));
+  const list = await screen.findByRole("dialog", {
+    name: "Running sub-agents",
+  });
+  const items = within(list).getAllByRole("button", { name: /^(?!Stop)/ });
+  items[0]?.focus();
+  fireEvent.keyDown(items[0] as HTMLElement, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(items[1]);
+  fireEvent.keyDown(items[1] as HTMLElement, { key: "ArrowUp" });
+  expect(document.activeElement).toBe(items[0]);
+  expect(
+    within(list).getByRole("button", { name: "Stop Find limiter bypasses" }),
+  ).toBeTruthy();
+  fireEvent.click(items[1] as HTMLElement);
+  expect(
+    await screen.findByRole("heading", { name: "Check limiter test coverage" }),
+  ).toBeTruthy();
+});
+
+test("nested sub-agents sit one level in under their parent", async () => {
+  await open(fixtures().codexNested);
+  fireEvent.click(screen.getByRole("button", { name: "3 sub-agents running" }));
+  const list = await screen.findByRole("dialog", {
+    name: "Running sub-agents",
+  });
+  const nested = within(list)
+    .getByRole("button", { name: /^Run the payment tests/ })
+    .closest("li");
+  expect(nested?.getAttribute("data-depth")).toBe("1");
+  expect(
+    within(list)
+      .getAllByRole("listitem")
+      .map((li) => li.getAttribute("data-depth")),
+  ).toEqual([null, "1", null]);
+});
+
+test("the plan pill and the strip share one line", async () => {
+  await open(fixtures().plan);
+  const plan = screen.getByRole("button", { name: /2 of 4 done/ });
+  const strip = screen.getByRole("button", { name: "2 sub-agents running" });
+  expect(plan.parentElement).toBe(strip.parentElement);
+});
+
+test("Stop in a list row stops that sub-agent alone, with no confirmation", async () => {
+  const client = await open(fixtures().reply);
+  const stop = vi.spyOn(client, "stopSubAgent");
+  fireEvent.click(screen.getByRole("button", { name: "2 sub-agents running" }));
+  const list = await screen.findByRole("dialog", {
+    name: "Running sub-agents",
+  });
+  fireEvent.click(
+    within(list).getByRole("button", { name: "Stop Find limiter bypasses" }),
+  );
+  expect(stop).toHaveBeenCalledWith("c-limiter", "sa-bypass");
+  // Its row says so, and the strip now names the one that is left.
+  expect(
+    (
+      await screen.findByRole("button", {
+        name: /^Sub-agent Find limiter bypasses, stopped/,
+      })
+    ).textContent,
+  ).toMatch(/Find limiter bypasses.* · Stopped/);
+  expect(
+    screen.getByRole("button", {
+      name: /^Check limiter test coverage, working, 2m/,
+    }),
+  ).toBeTruthy();
+});
+
+test("no strip without a running sub-agent, and none in a Chat without any", async () => {
+  await open(fixtures().stoppedAll);
+  expect(screen.queryByText(/sub-agents? running/)).toBeNull();
+});
+
 test("Stop all says what it stops: the sub-agents alone, or the turn and the sub-agents", async () => {
   await open(fixtures().reply);
   expect(
@@ -505,6 +623,79 @@ test("Esc stops a running turn, but with only sub-agents running it does nothing
   expect(stopTurn).toHaveBeenCalledTimes(1);
 });
 
+async function openList(chat: MockChat) {
+  const client = await open(chat);
+  const count = chat.chat.sub_agents.filter(
+    (agent) => agent.status === "running",
+  ).length;
+  fireEvent.click(
+    screen.getByRole("button", { name: `${count} sub-agents running` }),
+  );
+  const list = await screen.findByRole("dialog", {
+    name: "Running sub-agents",
+  });
+  const rows = within(list).getAllByRole("button", { name: /^(?!Stop)/ });
+  return { client, rows };
+}
+
+test("a row that ends under focus hands focus to the next row in the open list", async () => {
+  const chat = fixtures().codexNested;
+  const { client, rows } = await openList(chat);
+  (rows[1] as HTMLElement).focus();
+  await act(() => client.stopSubAgent(chat.chat.id, "sa-pay-tests"));
+  await waitFor(() => {
+    const left = within(
+      screen.getByRole("dialog", { name: "Running sub-agents" }),
+    ).getAllByRole("button", { name: /^(?!Stop)/ });
+    expect(left).toHaveLength(2);
+    expect(document.activeElement).toBe(left[1]);
+  });
+});
+
+test("when the list closes itself with one left, focus lands on the pill", async () => {
+  const chat = fixtures().reply;
+  const { client, rows } = await openList(chat);
+  (rows[1] as HTMLElement).focus();
+  await act(() => client.stopSubAgent(chat.chat.id, "sa-tests"));
+  const pill = await screen.findByRole("button", {
+    name: /^Find limiter bypasses, working/,
+  });
+  expect(document.activeElement).toBe(pill);
+});
+
+test("when the strip leaves, focus goes to the message box", async () => {
+  const chat = fixtures().reply;
+  const { client, rows } = await openList(chat);
+  (rows[0] as HTMLElement).focus();
+  await act(async () => {
+    await client.stopSubAgent(chat.chat.id, "sa-bypass");
+    await client.stopSubAgent(chat.chat.id, "sa-tests");
+  });
+  await waitFor(() =>
+    expect(screen.queryByText(/sub-agents? running/)).toBeNull(),
+  );
+  expect(document.activeElement).toBe(
+    screen.getByPlaceholderText("Message Claude Code"),
+  );
+});
+
+test("a pill that leaves under focus hands focus to the message box", async () => {
+  const chat = fixtures().one;
+  const client = await open(chat);
+  const pill = within(
+    screen.getByRole("region", { name: chat.chat.title }),
+  ).getByRole("button", {
+    name: /^Check limiter test coverage|^Find limiter bypasses/,
+  });
+  pill.focus();
+  const running = chat.chat.sub_agents.find((a) => a.status === "running");
+  await act(() => client.stopSubAgent(chat.chat.id, running?.id ?? ""));
+  await waitFor(() => expect(pill.isConnected).toBe(false));
+  expect(document.activeElement).toBe(
+    screen.getByPlaceholderText("Message Claude Code"),
+  );
+});
+
 test("Stop one in the strip list shows on hover or while anything in its row has focus", () => {
   // visibility:hidden ignores a focus that arrives in the same instant, so Tab
   // never reached it (FL-P2-3): the row must show it for :focus-within.
@@ -722,4 +913,114 @@ test("a refused direct draft belongs to its Codex sub-agent through a capability
       })) as HTMLTextAreaElement
     ).value,
   ).toBe("Try refunds after a timeout");
+});
+
+test("the multi-agent strip popover shows sibling Ticket anchors that open the Ticket and close the popover", async () => {
+  const base = fixtures().reply;
+  const chat: MockChat = {
+    ...base,
+    chat: {
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent) =>
+        agent.id === "sa-bypass"
+          ? {
+              ...agent,
+              linked_tickets: [
+                {
+                  id: "t-1",
+                  reference: "T-UB471",
+                  title: "Add OAuth PKCE callback",
+                  status: "In progress",
+                  trashed: false,
+                },
+                {
+                  id: "t-2",
+                  reference: "T-UB472",
+                  title: "Persist named credentials",
+                  status: "Todo",
+                  trashed: false,
+                },
+                {
+                  id: "t-3",
+                  reference: "T-UB473",
+                  title: "Show account switcher",
+                  status: "Done",
+                  trashed: false,
+                },
+              ],
+            }
+          : agent,
+      ),
+    },
+  };
+  const opened: string[] = [];
+  await open(chat, (reference) => opened.push(reference));
+  fireEvent.click(screen.getByRole("button", { name: "2 sub-agents running" }));
+  const list = await screen.findByRole("dialog", {
+    name: "Running sub-agents",
+  });
+  const firstRowButton = within(list).getByRole("button", {
+    name: /^Find limiter bypasses/,
+  });
+  expect(firstRowButton.querySelector("button")).toBeNull();
+  const rowLi = firstRowButton.closest("li") as HTMLElement;
+  const ticketRef = within(rowLi).getByRole("button", {
+    name: "Open T-UB471 Add OAuth PKCE callback, In progress",
+  });
+  expect(
+    within(rowLi).getByRole("button", {
+      name: "Show 1 more linked ticket",
+    }).textContent,
+  ).toBe("+1");
+
+  // ArrowDown still moves between the primary .chat-subagent-item buttons.
+  firstRowButton.focus();
+  fireEvent.keyDown(firstRowButton, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(
+    within(list).getByRole("button", { name: /^Check limiter test coverage/ }),
+  );
+
+  // Clicking a sibling Ticket anchor opens the Ticket and closes the strip popover.
+  fireEvent.click(ticketRef);
+  expect(opened).toEqual(["T-UB471"]);
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("dialog", { name: "Running sub-agents" }),
+    ).toBeNull(),
+  );
+});
+
+test("one running sub-agent pill displays its primary Ticket reference without nested buttons and hides below 460px", async () => {
+  const base = fixtures().one;
+  const chat: MockChat = {
+    ...base,
+    chat: {
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent) =>
+        agent.id === "sa-bypass"
+          ? {
+              ...agent,
+              linked_tickets: [
+                {
+                  id: "t-1",
+                  reference: "T-UB471",
+                  title: "Add OAuth PKCE callback",
+                  status: "In progress",
+                  trashed: false,
+                },
+              ],
+            }
+          : agent,
+      ),
+    },
+  };
+  await open(chat);
+  const pill = screen.getByRole("button", {
+    name: /^Find limiter bypasses, working, 2m \d+s, T-UB471 In progress$/,
+  });
+  expect(pill.querySelector("button")).toBeNull();
+  expect(within(pill).getByText("T-UB471")).toBeTruthy();
+  expect(chatsCss).toMatch(
+    /:where\(\.chat-pane\[data-width~="max-460"\]\)\s*\.chat-subagent-pill-ref\s*\{[^}]*display:\s*none/,
+  );
 });

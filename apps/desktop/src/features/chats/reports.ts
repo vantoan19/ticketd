@@ -63,6 +63,12 @@ export function planCount(steps: PlanStep[]) {
   return { done, total: steps.length, text: `${done} of ${steps.length} done` };
 }
 
+/** The step running now, in the harness's words for it. */
+export function currentStep(steps: PlanStep[]): string | undefined {
+  const now = steps.find((step) => step.status === "in_progress");
+  return now ? (now.active_label ?? now.text) : undefined;
+}
+
 /** "3 files changed · +53 −7 · 1 not confirmed". Unconfirmed edits stay out of the totals. */
 export function filesSummary(files: ChangedFile[]) {
   const confirmed = files.filter((file) => file.confirmed);

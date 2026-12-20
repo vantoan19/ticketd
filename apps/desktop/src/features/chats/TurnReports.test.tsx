@@ -142,12 +142,21 @@ test("reasoning reads how long it took and opens its text; one without text leav
   expect(screen.getAllByText(/^Thought for/)).toHaveLength(2);
 });
 
-test("a running plan stays out of the transcript; an unfinished one becomes a card that saves as a checklist", async () => {
+test("a running plan lives in the dock; an unfinished one becomes a card that saves as a checklist", async () => {
   const client = await open({
     chat: chatState({ id: "c1", title: "Limiter", activity: "working" }),
     items: [you, plan("running")],
   });
-  // While it runs, the Plan lives in Details, not under the composer.
+  const pill = screen.getByRole("button", { name: /1 of 2 done/ });
+  expect(pill.textContent).toContain("Plan 1 of 2 done");
+  expect(pill.textContent).toContain("Adding the limiter");
+  fireEvent.click(pill);
+  expect(
+    document
+      .querySelector('[data-slot="popover-content"]')
+      ?.getAttribute("data-side"),
+  ).toBe("top");
+  fireEvent.click(pill);
   expect(screen.queryByRole("region", { name: /^Plan/ })).toBeNull();
 
   client.push("c1", plan("ended"));
@@ -158,6 +167,10 @@ test("a running plan stays out of the transcript; an unfinished one becomes a ca
   const doneIcon = within(card).getByRole("img", { name: "Done" });
   expect(doneIcon.getAttribute("width")).toBe("14");
   expect(doneIcon.getAttribute("height")).toBe("14");
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: /1 of 2 done/ })).toBeNull(),
+  );
+
   const save = vi.spyOn(client, "saveAsDocument");
   const saveButton = within(card).getByRole("button", {
     name: "Save as Document",
