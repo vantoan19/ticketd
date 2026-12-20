@@ -1003,6 +1003,10 @@ pub(crate) fn has_pdf_marker(bytes: &[u8]) -> bool {
     })
 }
 
+pub(crate) fn is_live_html_name(name: &str) -> bool {
+    is_html_name(name) || is_zip_name(name)
+}
+
 pub(crate) fn is_html_name(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, extension)| {
         extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm")

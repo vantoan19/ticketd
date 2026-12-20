@@ -182,7 +182,7 @@ impl Revision {
         )?;
         if updated > 0
             && entry.expired_at.is_some()
-            && crate::attachment_previews::is_zip_name(&entry.filename)
+            && crate::attachment_previews::is_live_html_name(&entry.filename)
         {
             crate::attachment_previews::authorization::drain_delivery(tx)?;
         }
@@ -920,7 +920,7 @@ fn set_current_at(tx: &Connection, snapshot: &Attachment, now: DateTime<Utc>) ->
         retention::record_replacement(tx, &snapshot.id, &displaced.entry.id, at)?;
     }
     if previous.locator != snapshot.locator
-        && crate::attachment_previews::is_zip_name(&previous.original_filename)
+        && crate::attachment_previews::is_live_html_name(&previous.original_filename)
     {
         crate::attachment_previews::authorization::revoke(tx, &snapshot.id, false)?;
     }
