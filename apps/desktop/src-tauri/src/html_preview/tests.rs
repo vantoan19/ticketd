@@ -540,6 +540,59 @@ async fn ordinary_and_rejected_zips_return_file_fallbacks_without_opening_a_sess
 }
 
 #[tokio::test]
+async fn restoring_while_a_report_is_open_releases_the_snapshot_and_retires_the_url() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("workspace.sqlite3");
+    let backup = dir.path().join("other.backup");
+    let mut workspace = Workspace::open(&db).unwrap();
+    let identity = workspace.attachment_workspace_id().unwrap();
+    let file = workspace
+        .import_attachment_bytes("original", "report.html", FIRST, |_, _| true)
+        .unwrap();
+    drop(workspace);
+    let mut other = Workspace::open(dir.path().join("other.sqlite3")).unwrap();
+    let next = other
+        .import_attachment_bytes("next", "report.html", SECOND, |_, _| true)
+        .unwrap();
+    other.backup(&backup).unwrap();
+    drop(other);
+
+    let host = PreviewHost::default();
+    let report = open_attachment(&host, &db, &identity, file.id)
+        .await
+        .unwrap();
+    assert!(
+        fetch(&report, "GET", &path(&report.token), "")
+            .await
+            .0
+            .starts_with("HTTP/1.1 200")
+    );
+    crate::chat_commands::replace_workspace(&db, &backup, &host, || {
+        ticketd_core::WorkspaceSession::for_file(&db)
+    })
+    .unwrap();
+    assert!(
+        fetch(&report, "GET", &path(&report.token), "")
+            .await
+            .0
+            .starts_with("HTTP/1.1 404")
+    );
+    let restored = Workspace::open(&db)
+        .unwrap()
+        .attachment_workspace_id()
+        .unwrap();
+    let fresh = open_attachment(&host, &db, &restored, next.id)
+        .await
+        .unwrap();
+    assert!(
+        fetch(&fresh, "GET", &path(&fresh.token), "")
+            .await
+            .0
+            .starts_with("HTTP/1.1 200")
+    );
+}
+
+#[tokio::test]
 async fn a_live_zip_cannot_serve_a_replacement() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("workspace.sqlite3");
