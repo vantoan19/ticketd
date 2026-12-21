@@ -22,7 +22,7 @@ const initialReport = {
   totals: false,
 };
 const saveFailure = describeFailure(
-  { kind: "unavailable", message: "Synthetic report store timed out" },
+  { code: "unavailable", message: "Synthetic report store timed out" },
   "save the report",
 );
 

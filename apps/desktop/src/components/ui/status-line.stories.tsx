@@ -19,7 +19,7 @@ function Report({ fail }: { fail: boolean }) {
       message: "Removed Weekly review",
       undo: () => {
         if (fail && failedUndo.current++ < 2) {
-          throw { kind: "workspace_locked", message: "Synthetic write lock" };
+          throw { code: "workspace_locked", message: "Synthetic write lock" };
         }
         restore();
       },
