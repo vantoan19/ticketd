@@ -59,35 +59,38 @@
 [data-theme-preview] {
   color: var(--foreground);
   /* The type scale (DESIGN.md section 3). Every font-size uses one of these. */
-  --text-wordmark: 15px;
+  --text-wordmark: 17px;
+  --text-wordmark-line: 20px;
+  --text-wordmark-tracking: -0.035em;
   --text-caption: 12px;
   --text-caption-line: 16px;
-  --text-meta: 13px;
-  --text-meta-line: 20px;
-  --text-ui: 14px;
-  --text-ui-line: 20px;
+  --text-meta: var(--text-caption);
+  --text-meta-line: var(--text-caption-line);
+  --text-ui: 13px;
+  --text-ui-line: 18px;
   --text-code: 13px;
+  --text-code-line: 20px;
   --text-preview: var(--text-code);
   --text-preview-line: 18px;
   --text-reading: 16px;
-  --text-reading-line: 26px;
+  --text-reading-line: 24px;
   --text-reading-heading: 18px;
-  --text-reading-heading-line: 28px;
+  --text-reading-heading-line: 26px;
   --text-reading-heading-tracking: -0.2px;
   /* The Document reader's heading ladder (DESIGN.md section 3): sections,
      subsections, and a body-size bold for lower levels. */
   --text-reading-section: 22px;
   --text-reading-section-line: 30px;
-  --text-reading-section-tracking: -0.44px;
+  --text-reading-section-tracking: -0.014em;
   --text-reading-subsection: 17px;
   --text-reading-subsection-line: 26px;
   --text-reading-subsection-tracking: -0.2px;
-  --reading-space-section: 44px;
+  --reading-space-section: var(--reading-space-subsection);
   --reading-space-subsection: 28px;
   --reading-space-minor: 20px;
   --reading-space-after-heading: 8px;
   --reading-space-item: 6px;
-  --reading-column: 600px;
+  --reading-column: 656px;
   /* The Document outline's ticks (DESIGN.md section 8). */
   --outline-tick-section: 16px;
   --outline-tick-subsection: 10px;
@@ -111,16 +114,16 @@
   );
   --text-doc: 15px;
   --text-doc-line: 24px;
-  --text-ticket-title: 25px;
-  --text-ticket-title-line: 32px;
-  --text-ticket-title-tracking: -0.024em;
-  --text-ticket-title-compact: 21px;
+  --text-ticket-title: var(--text-title);
+  --text-ticket-title-line: var(--text-title-line);
+  --text-ticket-title-tracking: -0.032em;
+  --text-ticket-title-compact: 20px;
   --text-ticket-title-compact-line: 28px;
-  --text-ticket-report: 14.5px;
-  --text-ticket-report-line: 23px;
-  --text-doc-title: 28px;
-  --text-doc-title-line: 36px;
-  --text-doc-title-tracking: -0.84px;
+  --text-ticket-report: var(--text-doc);
+  --text-ticket-report-line: var(--text-doc-line);
+  --text-doc-title: var(--text-title);
+  --text-doc-title-line: var(--text-title-line);
+  --text-doc-title-tracking: -0.03em;
   --text-section-line: 40px;
   --text-section-tracking: -1.1px;
   --text-title: 24px;
@@ -128,16 +131,17 @@
   --text-section: 32px;
   background: var(--background);
   color-scheme: light;
-  --background: #fafafa;
-  --stage-background: #f1f1f2;
+  --background: #ffffff;
+  --stage-background: var(--background);
   --card: #ffffff;
   --card-hover: #fbfbfb;
   --well: #f5f5f5;
-  --well-tray: #f5f5f5;
+  --well-tray: var(--well);
   --well-ring: #0000000f;
-  --sheet: #ffffff;
+  --sheet: var(--popover);
   --sheet-ring: #00000012;
   --track: #e8e8e8;
+  --placeholder: #686868;
   --faint: #8f8f8f;
   /* Workspace ticket tag markers, tinted fills and shared solid fills. */
   --tag-red-mark: #e5484d;
@@ -162,71 +166,77 @@
   --seg-done: #171717;
   --seg-review: #707070;
   --seg-progress: #b8b8b8;
-  --shadow-panel: 0 0 0 1px #00000012, 0 1px 3px #0000000a;
-  --shadow-card: 0 0 0 1px #0000000f, 0 1px 2px #0000000d;
+  --shadow-panel: none;
+  --shadow-card: 0 0 0 1px var(--input);
   --shadow-card-lift:
     0 0 0 1px #00000014, 0 12px 28px -8px #00000033, 0 4px 8px -4px #0000001a;
   --shadow-tray: inset 0 0 0 1px var(--well-ring);
-  --shadow-sheet: 0 0 0 1px var(--sheet-ring), 0 1px 2px #00000007;
+  --shadow-sheet: var(--shadow-menu);
   --shadow-sheet-hover: 0 0 0 1px #00000020, 0 4px 12px -4px #00000012;
   --shadow-paper-button: 0 0 0 1px #0000001b, 0 1px 2px #0000000a;
-  --hairline: #0000000e;
-  --spine: #00000016;
+  --hairline: #ededed;
+  --spine: var(--border);
   --chip-well: #0000000b;
-  --surface: #fff;
-  --recessed: #f2f2f2;
+  --surface: var(--background);
+  --recessed: var(--well);
   --segmented-track: var(--recessed);
   --segmented-thumb: var(--surface);
   --footer-band: var(--recessed);
-  --shadow-segmented-thumb: 0 0 0 1px #0000000f, 0 1px 2px #00000014;
-  --workspace-band: var(--recessed);
-  --foreground: #171717;
-  --muted-foreground: #4d4d4d;
+  --shadow-segmented-thumb:
+    0 0 0 1px #0000000c, 0 1px 2px #0000000d, 0 2px 6px #0000000d;
+  --workspace-band: var(--surface);
+  --foreground: #131313;
+  --muted-foreground: #656565;
   --disabled-foreground: #6b6b6b;
   --primary: #171717;
   --primary-foreground: #fff;
-  --primary-hover: #383838;
-  --secondary: #f2f2f2;
-  --secondary-foreground: #4d4d4d;
+  --primary-hover: #343434;
+  --secondary: var(--recessed);
+  --secondary-foreground: var(--foreground);
   --accent: #ebebeb;
-  --accent-foreground: #171717;
-  --muted: #f2f2f2;
-  --border: #00000014;
-  --group-hairline: #0000000d;
-  --input: #00000014;
-  --header-boundary: #0000001a;
+  --accent-foreground: var(--foreground);
+  --muted: var(--recessed);
+  --border: #e2e2e2;
+  --group-hairline: var(--hairline);
+  --input: #dedede;
+  --header-boundary: var(--border);
   /* Outlines and empty tracks of controls (switch, progress): 3:1 on the page. */
-  --control-boundary: #8f8f8f;
-  --ring: #0072f5;
+  --control-boundary: #818181;
+  --ring: #3368c6;
   /* The tint under the Context Ring: the record a right-click menu acts on (context-menu.css). */
   --ctx-target: #0072f512;
-  --input-focus: #005fcc;
+  --input-focus: var(--ring);
   --interactive: #0072f5;
   --link-foreground: #005fcc;
-  --destructive: #991b1b;
+  --destructive: #b52729;
   /* The red of the Windows close button, which the in-app title bar repeats. */
   --window-close: #c42b1c;
   --window-close-foreground: #ffffff;
-  --error-surface: #fef2f2;
-  --error-foreground: #991b1b;
-  /* Menus, popovers, selects and command lists. Dialogs and sheets stay on
-     --surface (they sit over a scrim); in dark, floating overlays lift one
-     step above the panel so they never share its fill. */
+  --error-surface: #fff0ee;
+  --error-foreground: var(--destructive);
+  /* Menus and pickers float over the shared docked surface. */
   --popover: var(--surface);
-  --scrim-soft: #17171714;
-  --scrim-blur: 8px;
+  --scrim-soft: rgb(17 17 17 / 14%);
+  --scrim-blur: 0px;
   --popover-foreground: var(--foreground);
   /* Hover on selectable rows and cards: quieter than the --accent selection. */
-  --hover: #f7f7f7;
+  --hover: #f5f5f5;
   /* The tooltip chip: dark in both themes. */
   --tooltip: #171717;
   --tooltip-foreground: #fff;
-  --radius: 6px;
-  --radius-card: 8px;
-  --header-control-height: 28px;
+  --radius: 7px;
+  --radius-card: 9px;
+  --control-height: 28px;
+  --pane-header-height: 48px;
+  --target-coarse: 44px;
+  --focus-outline-width: 2px;
+  --focus-outline-offset: 2px;
+  --focus-outline-inset: -2px;
+  --focus-field-outline-width: 2px;
+  --header-control-height: var(--control-height);
   --icon-stroke: 1.75;
-  --radius-segment: 4px;
-  --radius-sheet: 10px;
+  --radius-segment: 5px;
+  --radius-sheet: var(--radius-panel);
   --radius-panel: 12px;
   --radius-tray: 14px;
   --radius-pill: 9999px;
@@ -241,21 +251,15 @@
   --shadow-medium:
     var(--shadow-border-base), 0 2px 2px #0000000a, 0 8px 8px -8px #0000000a,
     var(--shadow-background-border);
-  --shadow-large:
-    var(--shadow-border-base), 0 2px 2px #0000000a, 0 8px 16px -4px #0000000a,
-    var(--shadow-background-border);
+  --shadow-large: var(--shadow-menu);
   --shadow-tooltip:
     var(--shadow-border-base), 0 1px 1px #00000005, 0 4px 8px #0000000a,
     var(--shadow-background-border);
-  --shadow-menu:
-    var(--shadow-border-base), 0 1px 1px #00000005, 0 4px 8px -4px #0000000a,
-    0 16px 24px -8px #0000000f, var(--shadow-background-border);
-  --shadow-modal:
-    var(--shadow-border-base), 0 1px 1px #00000005, 0 8px 16px -4px #0000000a,
-    0 24px 32px -8px #0000000f, var(--shadow-background-border);
-  --status-ready: #45a557;
+  --shadow-menu: 0 0 0 1px #00000012, 0 1px 4px #0000000d, 0 5px 18px #00000012;
+  --shadow-modal: 0 0 0 1px #0000000e, 0 2px 6px #0000000a, 0 12px 48px #0002;
+  --status-ready: #188864;
   --status-checked: #45a557;
-  --status-blocked: #ff990a;
+  --status-blocked: #c96500;
   --status-unread: #0062d1;
   --status-neutral: var(--disabled-foreground);
   /* WCAG-safe semantic icon ink roles (Paper & Dot, DESIGN.md section 2).
@@ -267,6 +271,7 @@
   --violet: #7820bc;
   --teal: #067a6e;
   --pink: #ea3e83;
+  /* Compatibility for code that still reads the legacy shadow role. */
   --focus-ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--ring);
   --dur-1: 80ms;
   --dur-2: 140ms;
@@ -502,35 +507,33 @@
 :root[data-theme="dark"],
 [data-theme-preview="dark"] {
   color-scheme: dark;
-  --background: #111111;
-  --stage-background: #0c0c0c;
-  --card: #252525;
+  --background: #101010;
+  --stage-background: var(--background);
+  --card: #222222;
   --card-hover: #2c2c2c;
-  --well: #1e1e1e;
-  --well-tray: #1c1c1c;
+  --well: #232323;
+  --well-tray: var(--well);
   --well-ring: #ffffff1d;
-  --sheet: #252525;
+  --sheet: var(--popover);
   --sheet-ring: #ffffff25;
   --track: #343434;
+  --placeholder: #aaaaaa;
   --faint: #8e8e8e;
   --seg-done: #f5f5f5;
   --seg-review: #a3a3a3;
   --seg-progress: #595959;
   --ctx-target: #0072f52e;
-  --shadow-panel: 0 0 0 1px #ffffff1f;
-  --shadow-card:
-    0 0 0 1px #ffffff1c, inset 0 1px 0 #ffffff12, 0 2px 6px -2px #00000066;
+  --shadow-panel: none;
+  --shadow-card: 0 0 0 1px var(--input);
   --shadow-card-lift:
     0 0 0 1px #ffffff2e, 0 16px 32px -8px #000000b3, 0 4px 10px -4px #00000080;
   --shadow-tray: inset 0 0 0 1px var(--well-ring);
-  --shadow-sheet:
-    0 0 0 1px var(--sheet-ring), inset 0 1px 0 #ffffff14,
-    0 2px 8px -2px #00000073;
+  --shadow-sheet: var(--shadow-menu);
   --shadow-sheet-hover:
     0 0 0 1px #ffffff38, inset 0 1px 0 #ffffff1a, 0 6px 16px -4px #0000008c;
   --shadow-paper-button: 0 0 0 1px #ffffff2e, inset 0 1px 0 #ffffff14;
-  --hairline: #ffffff1c;
-  --spine: #ffffff2e;
+  --hairline: #262626;
+  --spine: var(--border);
   --chip-well: #ffffff16;
   --tag-red-mark: #ff6166;
   --tag-red-tint: #472020;
@@ -544,60 +547,49 @@
   --tag-teal-tint: #03362f;
   --tag-purple-mark: #bf89ec;
   --tag-purple-tint: #362545;
-  --surface: #151515;
-  --popover: #2f2f2f;
-  --scrim-soft: #00000066;
-  --scrim-blur: 8px;
-  --hover: #2d2d2d;
+  --surface: var(--background);
+  --popover: #191919;
+  --scrim-soft: rgb(0 0 0 / 43%);
+  --scrim-blur: 0px;
+  --hover: #232323;
   --tooltip: #2e2e2e;
   --tooltip-foreground: #f5f5f5;
   --link-foreground: #58b4ff;
-  --recessed: #1c1c1c;
-  --segmented-track: #1c1c1c;
-  --segmented-thumb: #2f2f2f;
-  --footer-band: #1e1e1e;
-  --shadow-segmented-thumb: 0 0 0 1px #ffffff1c, inset 0 1px 0 #ffffff14;
-  --workspace-band: #1e1e1e;
-  --foreground: #f5f5f5;
-  --muted-foreground: #c6c6c6;
+  --recessed: var(--well);
+  --segmented-track: var(--recessed);
+  --segmented-thumb: #424242;
+  --footer-band: var(--recessed);
+  --shadow-segmented-thumb: inset 0 0 0 1px #ffffff12, 0 1px 3px #0003;
+  --workspace-band: var(--surface);
+  --foreground: #f4f4f4;
+  --muted-foreground: #b2b2b2;
   --disabled-foreground: #a3a3a3;
-  --primary: #f5f5f5;
-  --primary-foreground: #151515;
-  --primary-hover: #dcdcdc;
-  --secondary: #222222;
-  --secondary-foreground: #c6c6c6;
-  --accent: #2d2d2d;
-  --accent-foreground: #f5f5f5;
-  --muted: #222222;
-  /* Calm elevation ladder (#151515 -> #1a1a1a -> #1c1c1c -> #252525 -> #2f2f2f)
-     with WCAG AA/AAA ink contrast and crisp hairline/input boundaries. */
-  --border: #ffffff24;
-  --group-hairline: #ffffff1c;
-  --input: #ffffff29;
-  --header-boundary: #ffffff24;
-  --control-boundary: #8e8e8e;
-  --error-surface: #36191b;
-  --error-foreground: #ffd4d6;
-  /* Destructive labels on neutral surfaces: 6.91:1 on #1a1a1a, 5.32:1 on the
-     #2f2f2f popover. Text on --error-surface keeps --error-foreground. */
-  --destructive: #ff7a7f;
+  --primary: var(--foreground);
+  --primary-foreground: #141414;
+  --primary-hover: #dddddd;
+  --secondary: var(--recessed);
+  --secondary-foreground: var(--foreground);
+  --accent: #303030;
+  --accent-foreground: var(--foreground);
+  --muted: var(--recessed);
+  --border: #303030;
+  --group-hairline: var(--hairline);
+  --input: #363636;
+  --header-boundary: var(--border);
+  --ring: #83b3ff;
+  --control-boundary: #898989;
+  --error-surface: #391d20;
+  --error-foreground: var(--destructive);
+  --destructive: #ff9087;
   --shadow-border-base: 0 0 0 1px #ffffff24;
-  /* The reference's black-alpha drop layers vanish on #151515 and #1a1a1a, so
-     dark overlays carry deeper ones. The 14% ring comes from
-     --shadow-border-base (and gives the dark tooltip chip its edge). */
+  /* Dark tooltip elevation keeps a ring visible against the workspace. */
   --shadow-tooltip:
     var(--shadow-border-base), 0 1px 2px #0000004d, 0 8px 24px -6px #00000080,
     var(--shadow-background-border);
-  --shadow-menu:
-    var(--shadow-border-base), 0 1px 2px #0000004d, 0 8px 24px -6px #00000080,
-    var(--shadow-background-border);
-  --shadow-large:
-    var(--shadow-border-base), 0 1px 2px #0000004d, 0 8px 24px -6px #00000080,
-    var(--shadow-background-border);
-  --shadow-modal:
-    var(--shadow-border-base), 0 1px 2px #0000004d, 0 8px 24px -6px #00000080,
-    0 24px 48px -12px #000000a6, var(--shadow-background-border);
-  --status-ready: #45a557;
+  --shadow-menu: 0 0 0 1px #ffffff18, 0 2px 4px #0003, 0 6px 18px #0005;
+  --shadow-large: var(--shadow-menu);
+  --shadow-modal: 0 0 0 1px #ffffff1c, 0 4px 12px #0004, 0 16px 48px #0006;
+  --status-ready: #68cfaa;
   --status-checked: #45a557;
   --status-blocked: #ff990a;
   --status-unread: #58b4ff;
@@ -660,7 +652,7 @@
     border-color: var(--border);
   }
   /* The base text role. The 16px root stays for rem maths; text that no
-     class sizes reads at the 14/20 working size, never at 16px. Portalled
+     class sizes reads at the 13/18 working size, never at 16px. Portalled
      overlays are outside body's flow of classes, so they set it too.
      --text-reading stays opt-in. */
   body,
@@ -738,8 +730,8 @@
      so it cannot erase a control's edge or an overlay's elevation. Rows inside
      scrollers draw it inset; text fields draw the 1px input focus below. */
   :focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
+    outline: var(--focus-outline-width) solid var(--ring);
+    outline-offset: var(--focus-outline-offset);
   }
   input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]),
   select,
@@ -766,8 +758,8 @@
     ):focus-visible,
   textarea:focus-visible,
   select:focus-visible {
-    outline: 1px solid var(--input-focus);
-    outline-offset: 2px;
+    outline: var(--focus-field-outline-width) solid var(--input-focus);
+    outline-offset: var(--focus-outline-offset);
   }
   input:disabled,
   textarea:disabled,
@@ -780,7 +772,7 @@
   }
   /* A placeholder is an example, not content (T6). */
   ::placeholder {
-    color: var(--disabled-foreground);
+    color: var(--placeholder);
   }
 }
 
@@ -808,13 +800,13 @@
   font-weight: 500;
 }
 .ui-button:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-offset);
 }
 .ui-navigation-button:focus-visible {
   /* Navigation rows touch their scroll container's edges and each other.
      Keep focus inside the row so clipping and selected neighbors cannot hide it. */
-  outline-offset: -2px;
+  outline-offset: var(--focus-outline-inset);
 }
 .ui-button.ui-button-compact-caption {
   font-size: var(--text-caption);
@@ -840,7 +832,7 @@
 }
 @media (pointer: coarse) {
   .ui-button.ui-button-quiet-disclosure {
-    min-height: 44px;
+    min-height: var(--target-coarse);
   }
 }
 .ui-button-icon-quiet {
@@ -962,8 +954,8 @@
 @media (pointer: coarse) {
   /* Paper actions may also be anchors via asChild. */
   a.ui-button-paper {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--target-coarse);
+    min-height: var(--target-coarse);
   }
 }
 .ui-button[data-readonly]:disabled,
@@ -1014,7 +1006,7 @@
 .ui-input:focus-visible,
 .ui-card-composer:focus-within {
   box-shadow: none;
-  outline: 1px solid var(--input-focus);
+  outline: var(--focus-field-outline-width) solid var(--input-focus);
   outline-offset: 0;
 }
 /* Every Picker wears the same outline wherever it sits (board D, drawn with
@@ -1156,13 +1148,13 @@
   box-shadow: inset 0 0 0 1px var(--border);
 }
 .ui-select:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-offset);
 }
 /* A placeholder is an example, not content (T6): it reads quieter than any
    value. */
 .ui-input::placeholder {
-  color: var(--disabled-foreground);
+  color: var(--placeholder);
 }
 .ui-input[aria-invalid="true"],
 .ui-select[aria-invalid="true"] {
@@ -1212,14 +1204,6 @@
   [data-variant="compact-list"]
 ) {
   box-shadow: var(--shadow-menu);
-}
-/* Dark: the menu's ring falls on the black under-ring and vanishes against a
-   panel of the menu's own colour, so menus wear an edge of their own. */
-:root[data-theme="dark"] .ui-menu,
-[data-theme-preview="dark"] .ui-menu,
-:root[data-theme="dark"] .ui-popover:has(> [role="menu"]),
-[data-theme-preview="dark"] .ui-popover:has(> [role="menu"]) {
-  border: 1px solid var(--border);
 }
 .ui-dialog,
 .ui-sheet {
@@ -1781,8 +1765,8 @@ body:has([data-slot="dialog-overlay"])
 .recovery-wordmark {
   font-size: var(--text-wordmark);
   font-weight: 600;
-  line-height: 20px;
-  letter-spacing: -0.3px;
+  line-height: var(--text-wordmark-line);
+  letter-spacing: var(--text-wordmark-tracking);
 }
 .recovery-screen-body > [data-slot="icon-tile"] {
   margin-top: 24px;
@@ -2068,8 +2052,8 @@ body:has([data-slot="dialog-overlay"])
   background: var(--hover);
 }
 .ui-event-group-toggle:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-inset);
 }
 .ui-event-group-summary {
   overflow: hidden;
@@ -2166,8 +2150,8 @@ body:has([data-slot="dialog-overlay"])
   align-items: center;
 }
 .ui-badge:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-offset);
 }
 .ui-badge svg {
   width: 12px;
@@ -2311,8 +2295,8 @@ body:has([data-slot="dialog-overlay"])
   .ui-section-header[data-variant="compact"]
     > [data-slot="section-header-actions"]
     :is(.ui-button, button) {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--target-coarse);
+    min-height: var(--target-coarse);
   }
   .ui-section-header[data-variant="compact"]
     > [data-slot="section-header-actions"]
@@ -2460,8 +2444,8 @@ html[data-window-bar] {
   color: var(--window-close-foreground);
 }
 .window-controls button:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-inset);
 }
 .window-controls svg {
   width: 14px;
@@ -2496,8 +2480,8 @@ html[data-window-bar] {
 }
 .skip-link:focus {
   transform: none;
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-offset);
 }
 .sidebar {
   width: 232px;
@@ -2590,9 +2574,9 @@ html[data-window-bar] {
   top: 14px;
   left: 12px;
   font-size: var(--text-wordmark);
-  line-height: 20px;
+  line-height: var(--text-wordmark-line);
   font-weight: 600;
-  letter-spacing: -0.3px;
+  letter-spacing: var(--text-wordmark-tracking);
 }
 .sidebar-wordmark-cursor {
   color: var(--muted-foreground);
@@ -2601,7 +2585,7 @@ html[data-window-bar] {
   margin-bottom: 6px;
 }
 .sidebar-jump button:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: var(--focus-outline-width) solid var(--ring);
 }
 .sidebar-jump kbd {
   flex: none;
@@ -3046,8 +3030,8 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   outline: none;
 }
 .search:focus-within {
-  outline: 1px solid var(--input-focus);
-  outline-offset: 2px;
+  outline: var(--focus-field-outline-width) solid var(--input-focus);
+  outline-offset: var(--focus-outline-offset);
 }
 .search input:focus-visible {
   outline: none;
@@ -3105,14 +3089,14 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .detail-header h1 {
   font-size: var(--text-ui);
   font-weight: 400;
-  line-height: 20px;
+  line-height: var(--text-ui-line);
 }
 .detail-header .detail-reference {
   color: var(--muted-foreground);
   font-family: var(--font-mono);
   font-size: var(--text-code);
   font-weight: 400;
-  line-height: 20px;
+  line-height: var(--text-code-line);
 }
 .detail-actions {
   display: flex;
@@ -3166,7 +3150,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   text-wrap: pretty;
 }
 .editor-title textarea:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: 4px;
   border-radius: var(--radius-segment);
 }
@@ -3193,7 +3177,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   cursor: col-resize;
 }
 .split-handle:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: 0;
   z-index: 1;
 }
@@ -3280,8 +3264,8 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 @media (pointer: coarse) {
   .chat-you-actions .ui-button,
   .chat-turnpart .chat-fold {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--target-coarse);
+    min-height: var(--target-coarse);
   }
 }
 /* Chat replies use the same document role as descriptions, including their
@@ -3416,7 +3400,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   font-variant-ligatures: none;
   font-size: var(--text-code);
   font-weight: 400;
-  line-height: var(--text-ui-line);
+  line-height: var(--text-code-line);
 }
 :is(.markdown-document, .rich-document) :not(pre) > code {
   background: var(--recessed);
@@ -3437,7 +3421,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   font-variant-ligatures: none;
   font-size: var(--text-code);
   font-weight: 400;
-  line-height: var(--text-ui-line);
+  line-height: var(--text-code-line);
 }
 .markdown-document input {
   margin-right: 8px;
@@ -3560,8 +3544,8 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   cursor: default;
 }
 .rich-document li > input[type="checkbox"]:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-offset);
 }
 .rich-document li > input[type="checkbox"]:checked {
   background: var(--recessed);
@@ -3779,8 +3763,8 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
     :is(.mermaid-block, .markdown-code-block)
     > .markdown-block-toolbar
     .ui-button {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--target-coarse);
+    min-height: var(--target-coarse);
   }
 }
 .mermaid-canvas {
@@ -4279,8 +4263,8 @@ kbd,
 @media (pointer: coarse) {
   :is(.detail-header, .ui-pane-header, .ui-section-header[data-bar])
     .ui-button {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--target-coarse);
+    min-height: var(--target-coarse);
   }
 }
 
@@ -4346,7 +4330,7 @@ kbd,
 
 [data-slot="choice-tiles"][data-variant="rows"]
   [data-slot="choice-tile"]:focus-visible {
-  outline-offset: -2px;
+  outline-offset: var(--focus-outline-inset);
 }
 
 /* Command palette: the shared command/dialog recipe (DESIGN section 4). */
@@ -4445,7 +4429,7 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 }
 @media (pointer: coarse) {
   [data-variant="palette"] [data-slot="command-item"] {
-    min-height: 44px;
+    min-height: var(--target-coarse);
   }
 }
 
@@ -4643,7 +4627,7 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   border-radius: var(--radius-card);
 }
 .markdown-editor[data-chrome="floating"]:focus-within {
-  outline: 1px solid var(--input-focus);
+  outline: var(--focus-field-outline-width) solid var(--input-focus);
   outline-offset: 0;
 }
 
@@ -4674,8 +4658,8 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   cursor: auto;
 }
 .markdown-check:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-offset);
 }
 
 .markdown-editor[data-chrome="floating"] .markdown-document,
@@ -4798,8 +4782,8 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   background: var(--accent);
 }
 .ui-item-navigator:has(.document-list-open:focus-visible) {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-inset);
 }
 .document-list-open:focus-visible {
   outline: none;
@@ -4815,8 +4799,8 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 }
 /* [tabindex] outranks the rule that clears a scripted focus ring: the time is reached by key. */
 .document-list time[tabindex]:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-inset);
   border-radius: var(--radius-segment);
 }
 .document-bar {
@@ -5055,7 +5039,7 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   color: var(--foreground);
   font-family: var(--font-mono);
   font-size: var(--text-code);
-  line-height: 20px;
+  line-height: var(--text-code-line);
 }
 .attachment-preview-text-note {
   color: var(--muted-foreground);
@@ -5121,8 +5105,8 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   border-radius: var(--radius-card);
 }
 .attachment-mrow-main:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-inset);
 }
 .attachment-mrow-name {
   font-size: var(--text-ui);
@@ -5176,7 +5160,7 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   background: var(--hover);
 }
 .ui-comment-row-meta time:focus-visible {
-  outline-offset: -2px;
+  outline-offset: var(--focus-outline-inset);
 }
 .ticket-header-title {
   color: var(--muted-foreground);
@@ -5336,7 +5320,7 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   box-shadow: inset var(--shadow-border-base);
 }
 .create-description:focus-within {
-  outline: 1px solid var(--input-focus);
+  outline: var(--focus-field-outline-width) solid var(--input-focus);
 }
 .create-description .markdown-editor {
   --text-editor: var(--text-meta);
@@ -5435,7 +5419,7 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 .ui-dialog[data-surface="modal-capture"]
   .document-body:has(.rich-document:focus-visible) {
   outline: 2px solid var(--input-focus);
-  outline-offset: -2px;
+  outline-offset: var(--focus-outline-inset);
 }
 .ui-dialog[data-surface="modal-capture"]
   .markdown-editor:has(.rich-document:focus-visible) {
@@ -5581,8 +5565,8 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 /* A row action keeps its compact mouse geometry and a real touch target. */
 @media (pointer: coarse) {
   .ui-button-icon-row-action {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--target-coarse);
+    min-height: var(--target-coarse);
   }
 }
 

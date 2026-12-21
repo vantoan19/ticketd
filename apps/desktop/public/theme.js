@@ -45,7 +45,7 @@
     root.dataset.startupFrame = "none";
     globalThis.ticketdStartupMode = "none";
     if (native?.invoke) {
-      const background = dark ? "#111111" : "#FAFAFA";
+      const background = dark ? "#101010" : "#FFFFFF";
       globalThis.ticketdThemePainted = Promise.allSettled([
         native.invoke("plugin:window|set_theme", {
           label,
@@ -66,7 +66,7 @@
   root.dataset.startupFrame = "launch";
   globalThis.ticketdStartupMode = "launch";
   if (native?.invoke && label) {
-    const background = dark ? "#111111" : "#FAFAFA";
+    const background = dark ? "#101010" : "#FFFFFF";
     const calls = [
       native.invoke("plugin:window|set_theme", {
         label,

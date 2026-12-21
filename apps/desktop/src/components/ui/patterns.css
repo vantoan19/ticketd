@@ -191,7 +191,7 @@
   flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
-  height: 48px;
+  height: var(--pane-header-height);
   min-width: 0;
   padding: 0 10px 0 20px;
   /* The line is inside the box, so the row below cannot paint over it

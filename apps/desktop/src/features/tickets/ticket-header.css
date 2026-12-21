@@ -6,15 +6,6 @@
     gap: 10px;
     padding-inline: 20px 12px;
   }
-  /* Adjacent headers use the shared 48px lane; a standalone Ticket uses v11. */
-  .detail-header.ui-pane-header:has(> [data-ticket-standalone]),
-  :where(
-      .ticket-workspace[data-narrow].narrow-detail,
-      .chat-beside[data-beside="stacked"]
-    )
-    .detail-header.ui-pane-header {
-    height: 46px;
-  }
   :where(.ticket-detail[data-width~="max-480"])
     .detail-header.ui-pane-header[data-slot="pane-header"] {
     gap: 6px;
@@ -35,7 +26,7 @@
   height: var(--text-code);
 }
 .detail-header.ui-pane-header .list-position {
-  height: 28px;
+  height: var(--header-control-height);
   padding-inline: 9px 3px;
   gap: 1px;
 }
@@ -69,7 +60,7 @@
   .detail-header.ui-pane-header[data-slot="pane-header"] {
   flex-wrap: wrap;
   height: auto;
-  min-height: 46px;
+  min-height: var(--pane-header-height);
   padding-block: 6px;
 
   & > .detail-title-group {

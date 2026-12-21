@@ -1,0 +1,24 @@
+/* The ticket tab's property row reads as plain muted text, brightening on hover or while open. */
+[data-density~="ticket"]
+  .ticket-context-line
+  .rail-row:not(:has(.ticket-context-tags)),
+[data-density~="ticket"]
+  .ticket-context-add
+  [data-slot="dropdown-menu-trigger"] {
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-weight: 400;
+}
+[data-density~="ticket"]
+  .ticket-context-line
+  .rail-row:not(:has(.ticket-context-tags)):is(:hover, [data-state="open"]),
+[data-density~="ticket"]
+  .ticket-context-add
+  [data-slot="dropdown-menu-trigger"]:is(:hover, [data-state="open"]) {
+  background: transparent;
+  box-shadow: none;
+  color: var(--foreground);
+}

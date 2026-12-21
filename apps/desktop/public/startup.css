@@ -5,32 +5,32 @@
   html:not([data-startup-frame="none"]):not(.qc-window) body
 ) {
   margin: 0;
-  background: #fafafa;
-  color: #171717;
+  background: #ffffff;
+  color: #131313;
 }
 :where(
   html[data-theme="dark"]:not([data-startup-frame="none"]):not(.qc-window)
 ),
 :where(html[data-theme="dark"]:not([data-startup-frame="none"]):not(.qc-window))
   :where(body) {
-  background: #111111;
-  color: #f5f5f5;
+  background: #101010;
+  color: #f4f4f4;
 }
 
 #startup-frame {
-  --sf-background: #fafafa;
+  --sf-background: #ffffff;
   --sf-surface: #ffffff;
-  --sf-recessed: #f2f2f2;
-  --sf-foreground: #171717;
-  --sf-muted-fg: #4d4d4d;
+  --sf-recessed: #f5f5f5;
+  --sf-foreground: #131313;
+  --sf-muted-fg: #656565;
   --sf-primary: #171717;
-  --sf-primary-fg: #ffffff;
+  --sf-primary-fg: #fff;
   --sf-accent: #ebebeb;
-  --sf-hover: #f7f7f7;
-  --sf-border: #00000014;
-  --sf-group-hairline: #0000000d;
-  --sf-header-boundary: #0000001a;
-  --sf-shadow-panel: 0 0 0 1px #00000012, 0 1px 3px #0000000a;
+  --sf-hover: #f5f5f5;
+  --sf-border: #e2e2e2;
+  --sf-group-hairline: #ededed;
+  --sf-header-boundary: #e2e2e2;
+  --sf-shadow-panel: none;
   --sf-shadow-border-base: 0 0 0 1px #00000014;
   --sf-window-bar: 0px;
 
@@ -40,27 +40,27 @@
   background: var(--sf-background);
   color: var(--sf-foreground);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  font-size: 14px;
-  line-height: 20px;
+  font-size: 13px;
+  line-height: 18px;
   text-align: left;
   user-select: none;
   -webkit-user-select: none;
   -webkit-font-smoothing: antialiased;
 }
 html[data-theme="dark"] #startup-frame {
-  --sf-background: #111111;
-  --sf-surface: #151515;
-  --sf-recessed: #1c1c1c;
-  --sf-foreground: #f5f5f5;
-  --sf-muted-fg: #c6c6c6;
-  --sf-primary: #f5f5f5;
-  --sf-primary-fg: #151515;
-  --sf-accent: #2d2d2d;
-  --sf-hover: #2d2d2d;
-  --sf-border: #ffffff24;
-  --sf-group-hairline: #ffffff1c;
-  --sf-header-boundary: #ffffff24;
-  --sf-shadow-panel: 0 0 0 1px #ffffff1f;
+  --sf-background: #101010;
+  --sf-surface: #101010;
+  --sf-recessed: #232323;
+  --sf-foreground: #f4f4f4;
+  --sf-muted-fg: #b2b2b2;
+  --sf-primary: #f4f4f4;
+  --sf-primary-fg: #141414;
+  --sf-accent: #303030;
+  --sf-hover: #232323;
+  --sf-border: #303030;
+  --sf-group-hairline: #262626;
+  --sf-header-boundary: #303030;
+  --sf-shadow-panel: none;
   --sf-shadow-border-base: 0 0 0 1px #ffffff24;
 }
 html[data-window-bar] #startup-frame {
