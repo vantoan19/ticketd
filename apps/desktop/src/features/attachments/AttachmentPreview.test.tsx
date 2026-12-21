@@ -2992,7 +2992,7 @@ const runLog: Attachment = {
 const runText = Array.from({ length: 90 }, (_, line) =>
   line % 30 === 4 ? `line ${line} FAIL checkout` : `line ${line} ok`,
 ).join("\n");
-function serveLog() {
+function serveLog(readText = () => new TextEncoder().encode(runText)) {
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "attachment_workspace_id") return "workspace";
     if (command === "attachment_preview")
@@ -3012,11 +3012,31 @@ function serveLog() {
             usage: { total: 0, entries: [], legacy_drafts_pending: false },
           }
         : previews[(args as { id: string }).id];
-    if (command === "attachment_text") return new TextEncoder().encode(runText);
+    if (command === "attachment_text") return readText();
     if (command === "attachment_text_first_line") return 1;
     return null;
   });
 }
+
+test("retrying a failed text preview keeps keyboard focus in the same file", async () => {
+  const user = userEvent.setup();
+  const readText = vi.fn(() => new TextEncoder().encode(runText));
+  readText.mockImplementationOnce(() => {
+    throw new Error("Synthetic preview read interrupted");
+  });
+  serveLog(readText);
+  render(<AttachmentPreview target={{ id: runLog.id }} onClose={() => {}} />);
+
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(screen.queryByText("Synthetic preview read interrupted")).toBeNull();
+  retry.focus();
+  await user.keyboard("{Enter}");
+  await screen.findByRole("document", { name: "Text of e2e-run.log" });
+  expect(readText).toHaveBeenCalledTimes(2);
+  expect(document.activeElement).toBe(
+    screen.getByRole("group", { name: "e2e-run.log, Log" }),
+  );
+});
 
 test("a long log shows its scope and keeps Open and Export, and Find leaves browsing and Esc alone", async () => {
   const user = userEvent.setup();

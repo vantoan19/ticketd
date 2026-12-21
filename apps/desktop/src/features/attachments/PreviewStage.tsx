@@ -159,6 +159,11 @@ export function PreviewStage({
     },
     [stageRef],
   );
+  function retryPreview() {
+    // Retry replaces the failed canvas. Leave keyboard focus in the file.
+    scroller.current?.focus({ preventScroll: true });
+    preview.retry();
+  }
   const type = fileType(file?.original_filename ?? "", info?.media_type);
   const provider = syncStatus?.provider;
   const storage = storageName(provider);
@@ -512,7 +517,7 @@ export function PreviewStage({
         dismissFind={dismissTextFind}
         scope={info.text}
         attempt={preview.attempt}
-        onRetry={preview.retry}
+        onRetry={retryPreview}
         scrollerRef={scroller}
         keysRef={stageKeys}
         reachable={!stageRef}
@@ -555,7 +560,7 @@ export function PreviewStage({
         : "ticketd can't preview this file.",
     );
   else if (error)
-    body = <FailureState failure={error} onRetry={preview.retry} />;
+    body = <FailureState failure={error} onRetry={retryPreview} />;
   else
     body = <PreviewLoading shape={type.family === "pdf" ? "page" : "block"} />;
   return (
@@ -564,8 +569,8 @@ export function PreviewStage({
       className="attachment-preview-stage"
       // The format showing in the stage (a PDF's or picture's zoom keys) hears the keys first.
       onKeyDown={(event) => stageKeys.current?.(event)}
+      tabIndex={stageRef ? (stageTabIndex ?? (textShown ? 0 : -1)) : -1}
       {...(stageRef && {
-        tabIndex: stageTabIndex ?? (textShown ? 0 : -1),
         role: "group",
         "aria-label": [file?.display_name ?? "File", type.word, place]
           .filter(Boolean)

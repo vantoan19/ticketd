@@ -145,3 +145,35 @@ test("a line over an element sits 8px above its top edge, centred on it", () => 
   expect(slot?.style.bottom).toBe(`${window.innerHeight - 700 + 8}px`);
   tray.remove();
 });
+
+test("keyboard Undo keeps a return target through a retry failure and dismissal", async () => {
+  render(
+    <div>
+      <button type="button">Edit ticket</button>
+      <StatusLineRegion>
+        <Poster targetRef={postRef} />
+      </StatusLineRegion>
+    </div>,
+  );
+  const edit = screen.getByRole("button", { name: "Edit ticket" });
+  edit.focus();
+  const undo = vi.fn().mockRejectedValue(new Error("interrupted"));
+  act(() => post({ message: "Removed the link to T-2", undo }));
+  const undoButton = screen.getByRole("button", { name: "Undo" });
+  undoButton.focus();
+  await act(async () => fireEvent.click(undoButton));
+  const retry = screen.getByRole("button", { name: "Retry" });
+  expect(document.activeElement).toBe(retry);
+
+  await act(async () => fireEvent.click(retry));
+  expect(undo).toHaveBeenCalledTimes(2);
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(screen.getByRole("alert").textContent).toContain("Couldn't undo");
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Retry" }),
+  );
+
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(document.activeElement).toBe(edit);
+});
