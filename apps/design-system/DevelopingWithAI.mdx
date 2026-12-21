@@ -22,7 +22,8 @@ or `agent approval`. If no result fits, check the design rules and report the ga
 
 ## Review a change
 
-Pass changed repository paths to find the stories and tests that import them.
+Pass changed repository paths to find the desktop consumers, stories and tests
+that import them directly or through another module.
 For example, to review the impact of a change to DialogShell, run
 
 ```sh
@@ -43,6 +44,40 @@ Open the affected stories, compare themes and widths, verify interactions in the
 desktop app with synthetic data and record results in ticketd. Variants marked
 **review only** appear here to check for regressions. Use approved search for
 recommendations.
+
+## Reproduce visual and keyboard regressions
+
+Run `npm run coverage -w @ticketd/design-system` to generate
+`target/catalog-coverage.json`. The inventory lists the coverage rows with
+their family states and all indexed stories with their approval status. The
+Desktop 70 baseline has 122 coverage entries, 81 approved references and 134
+stories at `f0cfd3ca1`. Counts can grow as approved examples land.
+
+In a disposable worktree, use [Compare → Alternatives](?path=/story/scenario-patterns-compare--alternatives)
+to check the same synthetic queue in two panes. Focus Reset comparison, Tab to
+the first ticket and press Enter. The same ticket is selected in both panes and
+focus stays on the ticket you operated. Repeat with the other theme and at a
+width where the panes stack.
+
+1. Add `comparison-regression.css` next to `Comparison.tsx` and import it there.
+   Give it the rule `section[data-theme-preview] button[aria-pressed="true"] { color: #b00020; }`.
+   The desktop token guard should name the fixture and its literal color.
+2. Change the row key in `Comparison.tsx` from `key={reference}` to
+   ``key={`${reference}-${current}`}``. The row remounts on selection. The
+   Compare test should fail when it checks that the selected row retains focus.
+3. Run both checks against the changes, then again after removing the CSS file,
+   its import and the row key change. The same checks should pass after cleanup.
+
+```sh
+npm test -w @ticketd/desktop -- src/test/design-tokens.test.ts -t "stylesheets take colors and radii"
+npm test -w @ticketd/design-system -- Comparison.test.tsx -t "keeps keyboard focus"
+npm run --silent find -w @ticketd/design-system -- --affected apps/design-system/Comparison.tsx
+```
+
+Use the affected report to find the Compare stories and their tests. The
+stylesheet guard reads files from disk and runs separately. Keep both reports
+in the ignored `target/` directory. Inspect the rendered focus indicator and
+computed styles as part of runtime review.
 
 ## Optional local MCP
 
