@@ -145,7 +145,7 @@ test("TagPicker stays open while toggling checks, offers Create for unmatched qu
         label="Tags"
         values={values}
         onChange={setValues}
-        suggestions={["ui", "backend"]}
+        suggestions={["UI", "ui", "backend", "BACKEND", "backend"]}
       />
     );
   }

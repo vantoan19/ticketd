@@ -170,7 +170,7 @@ export function ChoiceList({
         <DesktopIcon
           name="Check"
           size={14}
-          className={chosen(choice.value) ? "text-foreground" : "invisible"}
+          className={chosen(choice.value) ? "choice-check" : "invisible"}
         />
       )}
     </CommandItem>

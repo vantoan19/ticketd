@@ -45,17 +45,14 @@ export function TagPicker({
         ? values.filter((value) => value.toLowerCase() !== tag.toLowerCase())
         : [...values, tag],
     );
-  const offered = [
-    ...suggestions,
-    ...values.filter(
-      (value) =>
-        !suggestions.some((tag) => tag.toLowerCase() === value.toLowerCase()),
-    ),
-  ];
+  // Keep suggestions in place while using the spelling of any selected tag.
+  const offered = new Map(
+    [...suggestions, ...values].map((tag) => [tag.toLowerCase(), tag]),
+  );
   const needle = query.trim().toLowerCase();
-  const visible = needle
-    ? offered.filter((tag) => tag.toLowerCase().includes(needle))
-    : offered;
+  const visible = [...offered]
+    .filter(([key]) => key.includes(needle))
+    .map(([, tag]) => tag);
   return (
     <Popover
       open={open}
@@ -68,20 +65,16 @@ export function TagPicker({
         <Button
           type="button"
           variant="outline"
-          size={size === "field" ? "default" : "sm"}
-          className={
-            size === "field"
-              ? "h-auto min-h-10 max-w-full py-1.5"
-              : "h-auto min-h-(--control-height) max-w-full py-1"
-          }
+          size="compact-wrap"
+          className={size === "field" ? "min-h-10" : undefined}
           disabled={disabled}
           aria-label={`${label}: ${values.length ? values.join(", ") : placeholder}`}
         >
           <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
             {values.length ? (
               values.map((tag) => (
-                <Badge key={tag} variant="tag" className="max-w-full truncate">
-                  {tag}
+                <Badge key={tag} variant="tag" className="max-w-full">
+                  <span className="truncate">{tag}</span>
                 </Badge>
               ))
             ) : (
@@ -103,13 +96,10 @@ export function TagPicker({
           onQueryChange={setQuery}
           groups={visible.map((tag) => ({
             value: tag,
-            label:
-              values.find(
-                (value) => value.toLowerCase() === tag.toLowerCase(),
-              ) ?? tag,
+            label: tag,
             icon: <DesktopIcon name="Tag" size={14} />,
           }))}
-          selected={visible.filter(has)}
+          selected={values}
           onSelect={toggle}
           create={(tag) => {
             if (!has(tag)) onChange([...values, tag]);

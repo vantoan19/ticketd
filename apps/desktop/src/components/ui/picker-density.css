@@ -26,6 +26,10 @@
   --choice-tall-height: 36px;
 }
 
+.choice-check {
+  color: var(--foreground);
+}
+
 /* Compact lists share the field inset and keep search outside the scroll region. */
 [data-choice-size="default"] > [data-slot="command-input-wrapper"] {
   height: var(--control-height);
