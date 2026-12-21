@@ -121,11 +121,9 @@ function EventGroup({
           </span>
           <span className="ui-event-group-summary">{summary}</span>
           {chevron && (
-            <DesktopIcon
-              name="ChevronRight"
-              size={14}
-              className="ui-event-group-chevron"
-            />
+            <span className="ui-event-group-chevron">
+              <DesktopIcon name="ChevronRight" size={14} />
+            </span>
           )}
         </button>
         <span className="ui-event-row-time">{time}</span>
