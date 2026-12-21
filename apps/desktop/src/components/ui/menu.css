@@ -33,3 +33,7 @@
     min-height: var(--target-coarse);
   }
 }
+
+.ui-menu [data-slot="dropdown-menu-check"] > svg {
+  color: var(--foreground);
+}

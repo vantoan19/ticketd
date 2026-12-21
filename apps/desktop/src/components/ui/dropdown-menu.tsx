@@ -188,7 +188,7 @@ function DropdownMenuCheckboxItem({
         className="pointer-events-none absolute right-2 flex size-3.5 items-center justify-center"
       >
         <DropdownMenuPrimitive.ItemIndicator>
-          <DesktopIcon name="Check" size={14} className="text-foreground" />
+          <DesktopIcon name="Check" size={14} />
         </DropdownMenuPrimitive.ItemIndicator>
       </span>
       <RowHighlight />
@@ -236,9 +236,12 @@ function DropdownMenuRadioItem({
         </Count>
       )}
       {/* The current value wears a trailing check, as in every choice list (P3). */}
-      <span className="pointer-events-none absolute right-2 flex size-3.5 items-center justify-center">
+      <span
+        data-slot="dropdown-menu-check"
+        className="pointer-events-none absolute right-2 flex size-3.5 items-center justify-center"
+      >
         <DropdownMenuPrimitive.ItemIndicator>
-          <DesktopIcon name="Check" size={14} className="text-foreground" />
+          <DesktopIcon name="Check" size={14} />
         </DropdownMenuPrimitive.ItemIndicator>
       </span>
       <RowHighlight />
@@ -371,7 +374,10 @@ function DropdownMenuSubTrigger({
 }) {
   const reserved = React.use(IndicatorColumn);
   const trigger = React.use(Submenu)?.trigger;
-  React.useImperativeHandle(ref, () => trigger?.current ?? null);
+  React.useImperativeHandle<HTMLDivElement | null, HTMLDivElement | null>(
+    ref,
+    () => trigger?.current ?? null,
+  );
   return (
     <DropdownMenuPrimitive.SubTrigger
       ref={trigger}

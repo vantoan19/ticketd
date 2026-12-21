@@ -245,7 +245,7 @@ function ContextMenuCheckboxItem({
       {children}
       <span data-slot="dropdown-menu-check" className={indicator}>
         <ContextMenuPrimitive.ItemIndicator>
-          <DesktopIcon name="Check" size={14} className="text-foreground" />
+          <DesktopIcon name="Check" size={14} />
         </ContextMenuPrimitive.ItemIndicator>
       </span>
       <RowHighlight />
@@ -274,7 +274,7 @@ function ContextMenuRadioItem({
       {children}
       <span data-slot="dropdown-menu-check" className={indicator}>
         <ContextMenuPrimitive.ItemIndicator>
-          <DesktopIcon name="Check" size={14} className="text-foreground" />
+          <DesktopIcon name="Check" size={14} />
         </ContextMenuPrimitive.ItemIndicator>
       </span>
       <RowHighlight />
