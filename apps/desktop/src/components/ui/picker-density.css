@@ -22,3 +22,42 @@
   box-shadow: none;
   color: var(--foreground);
 }
+[data-choice-size="tall"] {
+  --choice-tall-height: 36px;
+}
+
+/* Compact lists share the field inset and keep search outside the scroll region. */
+[data-choice-size="default"] > [data-slot="command-input-wrapper"] {
+  height: var(--control-height);
+  margin: 4px 4px 0;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: none;
+}
+
+[data-choice-size="default"]
+  > [data-slot="command-input-wrapper"]:focus-within {
+  outline: var(--focus-field-outline-width) solid var(--input-focus);
+  outline-offset: var(--focus-outline-inset);
+}
+
+[data-choice-size="default"] [data-slot="command-input"] {
+  height: 100%;
+  padding-block: 0;
+  line-height: var(--text-ui-line);
+}
+
+[data-choice-size="default"]
+  :is([data-slot="command-item"], [data-slot="command-empty"]),
+[data-slot="select-content"] [data-slot="select-item"] {
+  min-height: var(--choice-row-height, var(--control-height));
+  padding-block: 4px;
+  line-height: var(--text-ui-line);
+}
+
+@media (pointer: coarse) {
+  [data-choice-size="default"] > [data-slot="command-input-wrapper"],
+  [data-slot="select-content"] [data-slot="select-item"] {
+    min-height: var(--target-coarse);
+  }
+}

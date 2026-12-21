@@ -172,6 +172,13 @@ test("TagPicker stays open while toggling checks, offers Create for unmatched qu
       .getAttribute("aria-checked"),
   ).toBe("true");
 
+  // Selecting another tag keeps its position in the list for keyboard follow-up.
+  fireEvent.click(uiOption);
+  expect(
+    within(dialog)
+      .getAllByRole("option")
+      .map((option) => option.textContent),
+  ).toEqual(["ui", "backend"]);
   // Unmatched query filters existing choices, offers Create "…" at the bottom, and clears query on create.
   const search = within(dialog).getByRole("combobox", {
     name: "Tags choices",

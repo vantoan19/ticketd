@@ -51,6 +51,25 @@ function ThemeMini({ theme }: { theme: "system" | Resolved }) {
   );
 }
 
+function LayoutMini({ split = false }: { split?: boolean }) {
+  return (
+    <span className="mini-screen layout-mini" aria-hidden="true">
+      {split && (
+        <span className="mini-side">
+          <i />
+          <i data-on="" />
+          <i />
+        </span>
+      )}
+      <span className="mini-pane">
+        <b data-head="" />
+        <b />
+        <b />
+      </span>
+    </span>
+  );
+}
+
 export function AppearancePage() {
   const { theme, openTickets } = usePreferences();
   const systemDark = useSystemDark();
@@ -132,11 +151,13 @@ export function AppearancePage() {
             value="split"
             title="Beside the list"
             description="The list narrows so you can move with J and K while you read."
+            preview={<LayoutMini split />}
           />
           <ChoiceTile
             value="expanded"
             title="Full width"
             description="The ticket takes the whole panel; Esc returns to the list."
+            preview={<LayoutMini />}
           />
         </ChoiceTiles>
         {failed("open")}

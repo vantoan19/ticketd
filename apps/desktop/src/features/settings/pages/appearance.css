@@ -13,6 +13,15 @@
   gap: 5px;
   padding: 8px;
 }
+.layout-mini {
+  min-height: 52px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: var(--shadow-border-base);
+}
+.layout-mini .mini-pane {
+  padding: 4px;
+}
 .mini-side {
   display: flex;
   flex: 0 0 22px;

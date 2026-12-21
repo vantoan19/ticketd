@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { ChevronDown, Tag } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ChoiceList } from "@/components/ui/choice-list";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   Popover,
   PopoverContent,
@@ -14,7 +14,7 @@ import {
  * chosen tags as badges and opens a ChoiceList below it. Rows toggle with a
  * trailing check and the list stays open; typing filters, and a new word is
  * offered as "Create “x”" (matching ignores case, so no duplicate by case).
- * `size="field"` is the 40px dialog control; `sm` is a 32px toolbar control.
+ * `size="field"` uses a 40px minimum for dialogs; `sm` uses 28px for toolbars.
  */
 export function TagPicker({
   label,
@@ -46,8 +46,11 @@ export function TagPicker({
         : [...values, tag],
     );
   const offered = [
-    ...values,
-    ...suggestions.filter((tag) => !values.includes(tag) && !has(tag)),
+    ...suggestions,
+    ...values.filter(
+      (value) =>
+        !suggestions.some((tag) => tag.toLowerCase() === value.toLowerCase()),
+    ),
   ];
   const needle = query.trim().toLowerCase();
   const visible = needle
@@ -66,13 +69,18 @@ export function TagPicker({
           type="button"
           variant="outline"
           size={size === "field" ? "default" : "sm"}
+          className={
+            size === "field"
+              ? "h-auto min-h-10 max-w-full py-1.5"
+              : "h-auto min-h-(--control-height) max-w-full py-1"
+          }
           disabled={disabled}
           aria-label={`${label}: ${values.length ? values.join(", ") : placeholder}`}
         >
           <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
             {values.length ? (
               values.map((tag) => (
-                <Badge key={tag} variant="tag">
+                <Badge key={tag} variant="tag" className="max-w-full truncate">
                   {tag}
                 </Badge>
               ))
@@ -80,7 +88,7 @@ export function TagPicker({
               <span className="text-muted-foreground">{placeholder}</span>
             )}
           </span>
-          <ChevronDown aria-hidden="true" />
+          <DesktopIcon name="ChevronDown" size={14} />
         </Button>
       </PopoverTrigger>
       <PopoverContent
@@ -95,10 +103,13 @@ export function TagPicker({
           onQueryChange={setQuery}
           groups={visible.map((tag) => ({
             value: tag,
-            label: tag,
-            icon: <Tag aria-hidden="true" />,
+            label:
+              values.find(
+                (value) => value.toLowerCase() === tag.toLowerCase(),
+              ) ?? tag,
+            icon: <DesktopIcon name="Tag" size={14} />,
           }))}
-          selected={values}
+          selected={visible.filter(has)}
           onSelect={toggle}
           create={(tag) => {
             if (!has(tag)) onChange([...values, tag]);

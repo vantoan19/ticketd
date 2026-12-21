@@ -1,0 +1,63 @@
+.ui-input:is([readonly], [aria-readonly="true"]):not(:disabled) {
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-slot="switch"]:disabled [data-slot="switch-track"] {
+  background: var(--recessed);
+}
+
+[data-slot="switch"]:disabled [data-slot="switch-thumb"] {
+  background: var(--disabled-foreground);
+}
+
+[data-slot="choice-tiles"][data-variant="rows"]
+  [data-slot="choice-tile"]:has(> [data-slot="choice-tile-preview"]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, min(32%, 128px));
+  align-items: center;
+  gap: 16px;
+}
+
+[data-slot="choice-tiles"][data-variant="rows"]
+  [data-slot="choice-tile-preview"] {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+[data-slot="choice-tiles"][data-variant="rows"]
+  [data-slot="choice-tile-preview"]
+  + span {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+[data-slot="choice-tiles"][data-variant]
+  [data-slot="choice-tile"]:disabled
+  [data-slot="choice-tile-radio"] {
+  box-shadow: inset 0 0 0 1px var(--disabled-foreground);
+}
+
+[data-slot="choice-tiles"][data-variant]
+  [data-slot="choice-tile"]:disabled[data-state="checked"]
+  [data-slot="choice-tile-radio"] {
+  box-shadow: inset 0 0 0 5px var(--disabled-foreground);
+}
+
+@media (forced-colors: active) {
+  [data-slot="switch-track"],
+  [data-slot="choice-tile-radio"] {
+    border: 1px solid ButtonText;
+  }
+
+  [data-slot="switch-thumb"],
+  [data-slot="choice-tile"][data-state="checked"]
+    [data-slot="choice-tile-radio"] {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+
+  [data-slot="switch"]:disabled [data-slot="switch-thumb"] {
+    background: GrayText;
+  }
+}

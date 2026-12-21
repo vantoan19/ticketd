@@ -2,12 +2,13 @@ import * as React from "react";
 import { preserveNewerFocus } from "@/components/ui/use-focus-return";
 import { useClosingOverlayRef } from "@/components/ui/use-closing-overlay-ref";
 import { cn } from "cn";
-import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { Select as SelectPrimitive } from "radix-ui";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useOverlayBoundary } from "@/components/ui/overlay-boundary";
 import { scrollHost } from "@/components/ui/scroll-host";
 import { HighlightGroup } from "@/components/ui/highlight-group";
 import { RowHighlight } from "@/components/ui/row-highlight";
+import "./picker-density.css";
 
 // Select scrolls in its content and its viewport; both are `layoutScroll` hosts
 // so the highlight Glide measures its old row against the scroll.
@@ -41,7 +42,7 @@ function SelectTrigger({
   onKeyDown,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Trigger> & {
-  size?: "sm" | "default";
+  size?: "compact" | "sm" | "default";
   variant?: "default" | "ghost";
   /** Shows a disabled control at full strength, for content that is viewable but locked. */
   readOnly?: boolean;
@@ -68,13 +69,14 @@ function SelectTrigger({
       }}
       className={cn(
         "ui-select flex w-fit max-w-full items-center justify-between gap-2 px-3 py-2 whitespace-nowrap disabled:cursor-not-allowed data-[placeholder]:text-muted-foreground data-[size=default]:h-10 data-[size=sm]:h-8 *:data-[slot=select-value]:truncate *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-2 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:size-4 data-[size=sm]:[&_svg]:size-3.5 [&_svg]:text-muted-foreground",
+        size === "compact" && "h-(--control-height) px-2 py-0",
         className,
       )}
       {...props}
     >
       {children}
       <SelectPrimitive.Icon asChild>
-        <ChevronDownIcon className="size-4 opacity-50" />
+        <DesktopIcon name="ChevronDown" size={size === "default" ? 16 : 14} />
       </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
   );
@@ -174,7 +176,7 @@ function SelectItem({
         className="absolute right-2 flex size-3.5 items-center justify-center"
       >
         <SelectPrimitive.ItemIndicator>
-          <CheckIcon className="size-3.5 text-foreground" />
+          <DesktopIcon name="Check" size={14} className="text-foreground" />
         </SelectPrimitive.ItemIndicator>
       </span>
       <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
@@ -211,7 +213,7 @@ function SelectScrollUpButton({
       )}
       {...props}
     >
-      <ChevronUpIcon className="size-4" />
+      <DesktopIcon name="ChevronUp" />
     </SelectPrimitive.ScrollUpButton>
   );
 }
@@ -229,7 +231,7 @@ function SelectScrollDownButton({
       )}
       {...props}
     >
-      <ChevronDownIcon className="size-4" />
+      <DesktopIcon name="ChevronDown" />
     </SelectPrimitive.ScrollDownButton>
   );
 }

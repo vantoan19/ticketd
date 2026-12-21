@@ -1117,14 +1117,6 @@
   padding-inline: 0;
   font-size: var(--text-ui);
 }
-/* A disabled switch keeps its shape at full strength: a recessed track and a
-   disabled-foreground thumb, no opacity. */
-[data-slot="switch"]:disabled {
-  background: var(--recessed);
-}
-[data-slot="switch"]:disabled > [data-slot="switch-thumb"] {
-  background: var(--disabled-foreground);
-}
 [data-slot="command-block"] {
   box-shadow: inset 0 0 0 1px var(--border);
 }

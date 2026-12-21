@@ -1,8 +1,8 @@
 import * as React from "react";
-import { Search, X } from "lucide-react";
 import { cn } from "cn";
 import { IconButton } from "@/components/ui/icon-button";
 import { Count } from "@/components/ui/count";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Input } from "@/components/ui/input";
 import "./patterns.css";
 
@@ -42,7 +42,7 @@ function SearchInput({
       data-fill={fill || undefined}
       className={cn("ui-search-input", className)}
     >
-      <Search aria-hidden="true" />
+      <DesktopIcon name="Search" />
       <Input
         ref={input}
         type="search"
@@ -76,7 +76,7 @@ function SearchInput({
             input.current?.focus();
           }}
         >
-          <X />
+          <DesktopIcon name="X" size={14} />
         </IconButton>
       )}
     </span>

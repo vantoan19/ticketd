@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { cn } from "cn";
 import { RadioGroup } from "radix-ui";
+import "./fields.css";
 
 /**
  * A group of tiles of which exactly one is chosen, for choices that deserve a
@@ -112,7 +113,7 @@ export function ChoiceTile({
         className,
       )}
     >
-      {preview}
+      {preview && <span data-slot="choice-tile-preview">{preview}</span>}
       {icon && (
         <span
           aria-hidden="true"
