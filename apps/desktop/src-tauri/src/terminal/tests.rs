@@ -290,6 +290,7 @@ async fn wait_for_output_contains(
     collected
 }
 
+#[cfg(unix)]
 async fn wait_for_title(
     rx: &mut mpsc::UnboundedReceiver<TerminalStreamEvent>,
     expected: &str,
