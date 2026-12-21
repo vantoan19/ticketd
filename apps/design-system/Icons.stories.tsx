@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
-import { Icon } from "@/components/ui/icon";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   Popover,
@@ -24,8 +24,8 @@ function IconSamples() {
               {size} px · {context}
             </dt>
             <dd className="flex items-center gap-3">
-              <Icon name="Search" size={size} label="Search" />
-              <Icon name="File" size={size} label="File" />
+              <DesktopIcon name="Search" size={size} label="Search" />
+              <DesktopIcon name="File" size={size} label="File" />
             </dd>
           </div>
         ))}
@@ -37,7 +37,7 @@ function IconSamples() {
             size="icon"
             className="justify-self-start pointer-coarse:min-h-11 pointer-coarse:min-w-11"
           >
-            <Icon name="FileText" size={20} />
+            <DesktopIcon name="FileText" size={20} />
           </IconButton>
         </PopoverTrigger>
         <PopoverContent aria-label="File details">
@@ -56,7 +56,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Use the 16 px default for navigation, 14 px for compact metadata and 20 px for standalone actions. Leave the icon decorative when its control already has an accessible name. Tab to File details and press Enter to open it. Escape returns focus. [Icon source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/icon.tsx) · [Icon guidance](https://github.com/vantoan19/ticketd/blob/main/docs/design/foundations.md#spacing-sizing-icons-and-tooltips)",
+          "Use the 16 px default for navigation, 14 px for compact metadata and 20 px for standalone actions. Leave the icon decorative when its control already has an accessible name. Tab to File details and press Enter to open it. Escape returns focus. [Icon source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/desktop-icon.tsx) · [Icon guidance](https://github.com/vantoan19/ticketd/blob/main/docs/design/foundations.md#spacing-sizing-icons-and-tooltips)",
       },
     },
   },

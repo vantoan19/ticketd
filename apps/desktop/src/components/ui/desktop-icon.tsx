@@ -6,15 +6,15 @@ const drawings = import.meta.glob<string>("../../assets/icons/svg/*.svg", {
   import: "default",
 });
 
-export type IconName = keyof typeof names;
+export type DesktopIconName = keyof typeof names;
 
-export function Icon({
+export function DesktopIcon({
   name,
   size = 16,
   label,
   className,
 }: {
-  name: IconName;
+  name: DesktopIconName;
   size?: 14 | 16 | 20;
   label?: string;
   className?: string;
