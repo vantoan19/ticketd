@@ -6,7 +6,7 @@ import { shortcut, spokenKeys, type ShortcutId } from "@/lib/shortcuts";
 import * as React from "react";
 import { Command as CommandPrimitive, useCommandState } from "cmdk";
 import { cn } from "cn";
-import { SearchIcon } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { scrollHost } from "@/components/ui/scroll-host";
 import { Kbd } from "@/components/ui/kbd";
 import { HighlightGroup } from "@/components/ui/highlight-group";
@@ -76,16 +76,16 @@ function CommandDialog({
   return (
     <Dialog {...props}>
       <DialogContent
-        className={cn("overflow-hidden p-0", className)}
+        size="palette"
+        variant="flush"
+        className={className}
         showCloseButton={showCloseButton}
       >
         <DialogHeader className="sr-only">
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
-        <Command className="**:data-[slot=command-input-wrapper]:h-12 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group]]:px-2 [&_[cmdk-group]:not([hidden])_~[cmdk-group]]:pt-0 [&_[cmdk-input-wrapper]_svg]:h-5 [&_[cmdk-input-wrapper]_svg]:w-5 [&_[cmdk-input]]:h-12 [&_[cmdk-item]]:px-2 [&_[cmdk-item]]:py-3 [&_[cmdk-item]_svg]:h-5 [&_[cmdk-item]_svg]:w-5">
-          {children}
-        </Command>
+        <Command variant="palette">{children}</Command>
       </DialogContent>
     </Dialog>
   );
@@ -107,7 +107,13 @@ function CommandInput({
       data-slot="command-input-wrapper"
       className="flex h-9 items-center gap-2 border-b px-3"
     >
-      {!scope && <SearchIcon className="size-3.5 shrink-0 opacity-50" />}
+      {!scope && (
+        <DesktopIcon
+          name="Search"
+          size={14}
+          className="text-muted-foreground"
+        />
+      )}
       {scope}
       <CommandPrimitive.Input
         data-slot="command-input"
