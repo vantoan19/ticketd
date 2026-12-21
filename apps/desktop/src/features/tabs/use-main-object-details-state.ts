@@ -3,15 +3,14 @@ import {
   readDetailsPreference,
   writeDetailsPreference,
 } from "./record-tab-navigation";
-import { isDetailsDockedPopover } from "./tabs-storage";
+import { RECORD_INSPECTOR_MIN_WIDTH, remainingMainWidth } from "./tabs-storage";
 
 /**
- * Shared state machine for main-object Details column vs docked popover under
- * the 480px remaining-main-width rule (`canvas - panelWidth - 260 >= 480`).
+ * The record inspector takes a column when the workspace beside Tabs is wide enough.
  *
  * Crossing into docked mode (`false -> true`, via resize or opening Tabs)
  * steps Details aside quietly instead of ambushing the user with an open
- * popover; widening back above 480px restores the remembered column preference.
+ * popover; widening restores the remembered column preference.
  */
 export function useMainObjectDetailsState({
   canvasWidth,
@@ -28,11 +27,9 @@ export function useMainObjectDetailsState({
   enabled?: boolean | undefined;
   ownerKey?: string | null | undefined;
 }) {
-  const detailsDocked = isDetailsDockedPopover(
-    canvasWidth,
-    tabsPanelOpen,
-    panelWidth,
-  );
+  const detailsDocked =
+    remainingMainWidth(canvasWidth, tabsPanelOpen, panelWidth, 0) <
+    RECORD_INSPECTOR_MIN_WIDTH;
   const [columnState, setColumnState] = useState<{
     ownerKey: string | null;
     value: boolean | undefined;

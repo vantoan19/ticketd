@@ -577,7 +577,7 @@ describe("Main objects: Ticket, Plan, and Chat Details + Tabs", () => {
       .map((b) => b.getAttribute("aria-label") || b.textContent);
     expect(tail).toEqual(["Plan actions", "Details", "Tabs"]);
 
-    // Open Plan Details on wide canvas -> 260px inline column with Progress, Spec, Recent changes.
+    // A wide canvas keeps Progress, Spec and member changes alongside the Plan.
     await user.click(
       within(planHeader).getByRole("button", { name: "Details" }),
     );
@@ -617,6 +617,21 @@ describe("Main objects: Ticket, Plan, and Chat Details + Tabs", () => {
     expect(within(detailsColumn).getAllByText("ticket-spec.md")).toHaveLength(
       1,
     );
+
+    setElementWidth(workspaceEl, 919);
+    expect(
+      screen.queryByRole("complementary", { name: "Plan details" }),
+    ).toBeNull();
+    expect(
+      within(planHeader)
+        .getByRole("button", { name: "Details" })
+        .getAttribute("aria-expanded"),
+    ).toBe("false");
+    setElementWidth(workspaceEl, 920);
+    expect(
+      await screen.findByRole("complementary", { name: "Plan details" }),
+    ).toBeTruthy();
+    setElementWidth(workspaceEl, 1300);
 
     // The Plan's record is the Plan segment.
     await user.click(screen.getByRole("radio", { name: "Plan" }));

@@ -4,6 +4,7 @@ export const NARROW_TABS_PANEL_WIDTH = 480;
 export const MIN_TABS_PANEL_WIDTH = 410;
 export const MIN_MAIN_WIDTH = 480;
 export const DETAILS_COLUMN_WIDTH = 260;
+export const RECORD_INSPECTOR_MIN_WIDTH = 920;
 
 export const TABS_PANEL_WIDTH_STORAGE_KEY = "ticketd.tabs-panel.width.v1";
 export const TABS_PANEL_OPEN_STORAGE_KEY = "ticketd.tabs-panel.open.v1";

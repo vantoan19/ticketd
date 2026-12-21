@@ -1,4 +1,4 @@
-import { Check } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import "./patterns.css";
 import {
   Children,
@@ -123,7 +123,7 @@ export function Step({
             <DrawnPath d="M20 6 9 17l-5-5" />
           </svg>
         ) : (
-          <Check aria-hidden="true" />
+          <DesktopIcon name="Check" size={14} />
         )}
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5 pt-0.5 text-sm">

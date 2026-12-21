@@ -232,15 +232,29 @@ export function TicketPage({
   const linkedFocus = useRef<
     (LinkedWorkRowFocus & { element: HTMLElement }) | null
   >(null);
+  const propertyFocus = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
+    if (!active || leaving || !page.current) return;
+    const property = propertyFocus.current;
+    if (property && !property.isConnected) {
+      propertyFocus.current = null;
+      if (document.activeElement === document.body) {
+        const buttons = Array.from(
+          page.current.querySelectorAll<HTMLButtonElement>(
+            '[aria-label="Ticket properties"] button:not([disabled])',
+          ),
+        );
+        const label = property.getAttribute("aria-label");
+        const match = buttons.find((button) =>
+          label
+            ? button.getAttribute("aria-label") === label
+            : button.textContent === property.textContent,
+        );
+        (match ?? buttons[0])?.focus({ preventScroll: true });
+      }
+    }
     const focus = linkedFocus.current;
-    if (
-      focus &&
-      !focus.element.isConnected &&
-      active &&
-      !leaving &&
-      page.current
-    ) {
+    if (focus && !focus.element.isConnected) {
       linkedFocus.current = null;
       linkedWork.current?.restoreRowFocus(focus, page.current);
     }
@@ -543,6 +557,11 @@ export function TicketPage({
       data-rail={(!peeking && rail) || undefined}
       onFocusCapture={(event) => {
         const element = event.target;
+        propertyFocus.current = element.closest(
+          '[aria-label="Ticket properties"]',
+        )
+          ? element
+          : null;
         const row = element.closest<HTMLElement>(".reference-row");
         const { kind, reference } = row?.dataset ?? {};
         linkedFocus.current =
@@ -559,8 +578,10 @@ export function TicketPage({
         if (
           event.relatedTarget &&
           !event.currentTarget.contains(event.relatedTarget)
-        )
+        ) {
           linkedFocus.current = null;
+          propertyFocus.current = null;
+        }
       }}
     >
       {/* Mounted here, not inside the rail or the narrow layout, so crossing

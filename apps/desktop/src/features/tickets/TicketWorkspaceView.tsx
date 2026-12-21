@@ -196,6 +196,14 @@ export function TicketWorkspaceView({
     useContainerWidth<HTMLDivElement>();
   const planDetailsId = useId();
   const planDetailsToggleRef = useRef<HTMLButtonElement>(null);
+  const connectPlanDetails = useCallback((column: HTMLElement | null) => {
+    if (!column) return;
+    return () => {
+      if (column.contains(document.activeElement)) {
+        planDetailsToggleRef.current?.focus({ preventScroll: true });
+      }
+    };
+  }, []);
   // The content panel’s width, not the window’s: collapsing the sidebar gives it back.
   const narrow = useNarrowPane(workspaceRef, STACK_MIN_WIDTH);
   const roomForThree = !useNarrowPane(workspaceRef, BESIDE_THREE_MIN_WIDTH);
@@ -1470,6 +1478,7 @@ export function TicketWorkspaceView({
               <PlanDetailsSidebar
                 plan={scopedPlan}
                 view={planState.view}
+                showLatestUpdate={!overviewPlan}
                 onNavigate={closePlanDetails}
                 onOpenFile={openPlanAttachmentInTabs}
                 onOpenTicket={openTicketFromPlan}
@@ -1482,6 +1491,7 @@ export function TicketWorkspaceView({
         planDetailsOpen &&
         !planDetailsDocked && (
           <aside
+            ref={connectPlanDetails}
             id={planDetailsId}
             className="main-details-column"
             data-details-column=""
@@ -1491,6 +1501,7 @@ export function TicketWorkspaceView({
             <PlanDetailsSidebar
               plan={scopedPlan}
               view={planState.view}
+              showLatestUpdate={!overviewPlan}
               onOpenFile={openPlanAttachmentInTabs}
               onOpenTicket={openTicketFromPlan}
             />

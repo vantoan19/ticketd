@@ -53,12 +53,15 @@ function changeText(event: PlanActivity) {
 export function PlanDetailsSidebar({
   plan,
   view,
+  showLatestUpdate = true,
   onNavigate,
   onOpenFile,
   onOpenTicket,
 }: {
   plan: Plan;
   view: View | null;
+  /** Overview already shows the Plan's latest update in the record. */
+  showLatestUpdate?: boolean;
   /** Called after navigating from a docked popover so it closes cleanly. */
   onNavigate?: (() => void) | undefined;
   /** Opens a member ticket's file in the Plan's Tabs panel. */
@@ -69,7 +72,7 @@ export function PlanDetailsSidebar({
   const openDocumentInTabs = useMainObjectDocumentOpener();
   const activeDocumentId = useActiveMainObjectDocumentId();
   const now = useNow();
-  const feed = usePlanFeed(plan.id, false);
+  const feed = usePlanFeed(plan.id, false, showLatestUpdate);
   const activity = useRead(
     planActivityRead,
     plan.archived || !view?.members.length ? skip : plan.id,
@@ -215,7 +218,7 @@ export function PlanDetailsSidebar({
         )}
       </MainObjectDetailsSection>
 
-      {latest?.type === "authored" && (
+      {showLatestUpdate && latest?.type === "authored" && (
         <MainObjectDetailsSection
           title="Latest update"
           actions={<Meta>{ago(latest.update.reported_at, now)}</Meta>}

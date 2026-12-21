@@ -228,6 +228,10 @@
   --radius-card: 9px;
   --control-height: 28px;
   --pane-header-height: 48px;
+  --workspace-navigation-width: 244px;
+  --workspace-navigation-rail-width: 48px;
+  --record-inspector-width: 280px;
+  --ticket-prose-measure: 712px;
   --target-coarse: 44px;
   --focus-outline-width: 2px;
   --focus-outline-offset: 2px;
@@ -2476,11 +2480,11 @@ html[data-window-bar] {
   outline-offset: var(--focus-outline-offset);
 }
 .sidebar {
-  width: 232px;
+  width: var(--workspace-navigation-width);
   flex: none;
   display: flex;
   flex-direction: column;
-  /* 208px rows inside the 232px navigation column (C-Sidebar). */
+  /* Give the destination rows matching insets on both sides. */
   padding: 0 12px;
   /* Labels clip as the sidebar narrows to the rail. */
   overflow-x: clip;
@@ -2717,7 +2721,7 @@ html[data-window-bar] {
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 32px;
+  height: var(--control-height);
   padding: 0 8px 0 10px;
   border-radius: var(--radius);
   text-align: left;
@@ -2728,6 +2732,9 @@ html[data-window-bar] {
 }
 .sidebar-nav button svg {
   flex: none;
+}
+.sidebar-project-unlinked {
+  stroke-dasharray: 2.5;
 }
 /* A long name gives way, never the count beside it (a Plan's "1/7"). */
 .sidebar-nav .sidebar-label {
@@ -2823,11 +2830,11 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .sidebar-heading + .sidebar-nav {
   margin-top: 0;
 }
-/* Collapsed: a 56px icon column. Names stay on the buttons as tooltips and
+/* Collapsed: a 48px icon column. Names stay on the buttons as tooltips and
    accessible names; counts give way to the unread dot at the icon's corner. */
 .sidebar[data-collapsed] {
-  width: 56px;
-  padding-inline: 10px;
+  width: var(--workspace-navigation-rail-width);
+  padding-inline: 6px;
 }
 /* The folded rail holds a few fixed destinations (Projects and Plans fold into
    one menu each) and does not scroll; the window's minimum height fits it. */
@@ -2898,7 +2905,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   min-width: 0;
   min-height: 0;
   flex-direction: column;
-  margin: 8px 8px 8px 0;
+  margin-block: 8px;
   border-radius: var(--radius-panel);
   position: relative;
   overflow: clip;
@@ -3064,7 +3071,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   align-items: center;
   flex-wrap: nowrap;
   gap: 0 4px;
-  height: 48px;
+  height: var(--pane-header-height);
   /* The reference starts on the document's 32px gutter; the header never
      wraps and never grows a row (feedback goes to the status line). */
   padding: 0 10px 0 20px;
@@ -3109,7 +3116,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   min-width: 0;
   padding: 26px 32px 84px;
   width: 100%;
-  max-width: 704px;
+  max-width: calc(var(--ticket-prose-measure) + 64px);
   margin-inline: auto;
 }
 
@@ -5565,6 +5572,12 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 
 /* Coarse controls keep their parent's row and clipping boundary with them. */
 @media (pointer: coarse) {
+  .sidebar[data-collapsed] {
+    padding-inline: 2px;
+  }
+  .sidebar-nav button {
+    min-height: var(--target-coarse);
+  }
   .sidebar-heading:has(.sidebar-heading-link) {
     height: 44px;
     flex: none;
