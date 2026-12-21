@@ -1,4 +1,5 @@
 import { composeStories } from "@storybook/react-vite";
+import { userEvent } from "storybook/test";
 import {
   cleanup,
   fireEvent,
@@ -73,16 +74,17 @@ it("identifies the alternatives and labels the counterexample", () => {
   expect(screen.getByRole("region", { name: "Counterexample" })).toBeTruthy();
 });
 
-it("moves both panes together and resets an opposite theme", () => {
+it("moves both panes together, keeps keyboard focus on selection and resets", async () => {
+  const user = userEvent.setup();
   function Session() {
     const [args, setArgs] = useState<ComparisonSettings>(
-      CurrentAndProposed.args as ComparisonSettings,
+      Alternatives.args as ComparisonSettings,
     );
     return (
       <Comparison
         {...args}
         change={(next) => setArgs({ ...args, ...next })}
-        reset={() => setArgs(CurrentAndProposed.args as ComparisonSettings)}
+        reset={() => setArgs(Alternatives.args as ComparisonSettings)}
       />
     );
   }
@@ -94,10 +96,18 @@ it("moves both panes together and resets an opposite theme", () => {
   for (const pane of screen.getAllByRole("region"))
     expect(pane.style.width).toBe("320px");
   expect(
-    screen.getByRole("region", { name: "Proposed" }).dataset.themePreview,
+    screen.getByRole("region", { name: "Two lines" }).dataset.themePreview,
   ).toBe("dark");
   const panes = screen.getAllByRole("region");
-  fireEvent.click(within(panes[0]!).getAllByRole("button")[0]!);
+  screen.getByRole("button", { name: "Reset comparison" }).focus();
+  await user.tab();
+  expect(document.activeElement).toBe(
+    within(panes[0]!).getAllByRole("button")[0],
+  );
+  await user.keyboard("{Enter}");
+  expect(document.activeElement).toBe(
+    within(panes[0]!).getByRole("button", { pressed: true }),
+  );
   for (const pane of panes) {
     expect(
       within(pane).getByRole("button", { pressed: true }).textContent,
@@ -106,9 +116,9 @@ it("moves both panes together and resets an opposite theme", () => {
   fireEvent.click(screen.getByRole("button", { name: "Reset comparison" }));
   expect(screen.queryByRole("button", { pressed: true })).toBeNull();
   expect(
-    screen.getByRole("region", { name: "Proposed" }).dataset.themePreview,
+    screen.getByRole("region", { name: "Two lines" }).dataset.themePreview,
   ).toBe("light");
-  expect(screen.getByRole("region", { name: "Current" }).style.width).toBe(
+  expect(screen.getByRole("region", { name: "One line" }).style.width).toBe(
     "390px",
   );
 });

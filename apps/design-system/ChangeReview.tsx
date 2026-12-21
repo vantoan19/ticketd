@@ -26,6 +26,7 @@ function parseReport(text: string) {
     if (
       !object(change) ||
       typeof change.source !== "string" ||
+      (change.consumers !== undefined && !list(change.consumers)) ||
       !list(change.tests) ||
       !Array.isArray(change.stories)
     )
@@ -47,7 +48,12 @@ function parseReport(text: string) {
         status: story.status,
       };
     });
-    return { source: change.source, tests: change.tests, stories };
+    return {
+      source: change.source,
+      consumers: change.consumers ?? [],
+      tests: change.tests,
+      stories,
+    };
   });
   return {
     revision: report.revision,
@@ -121,6 +127,18 @@ export function ChangeReview() {
                 </summary>
                 {change.tests.length > 0 && (
                   <p>Related tests — {change.tests.join(", ")}</p>
+                )}
+                {change.consumers.length > 0 && (
+                  <details>
+                    <summary>
+                      Desktop consumers ({change.consumers.length})
+                    </summary>
+                    <ul>
+                      {change.consumers.map((path) => (
+                        <li key={path}>{path}</li>
+                      ))}
+                    </ul>
+                  </details>
                 )}
                 {change.stories.length ? (
                   <ul>
