@@ -1,43 +1,10 @@
-/* Activity is a plain list: no spine, the badge without its ring, quiet times. */
-[data-density~="tab"] .activity .ui-timeline::before {
-  display: none;
+.ui-timeline .ui-comment-row-time,
+.ui-timeline .ui-event-row-time {
+  font-variant-numeric: tabular-nums;
 }
-/* The extra class outranks the Activity spine's own badge ring, which loads later. */
-[data-density~="tab"]
-  .activity
-  .ui-timeline
-  .ui-comment-row
-  > .ui-event-row-badge {
-  background: transparent;
-  box-shadow: none;
-}
-[data-density~="tab"] .activity .ui-comment-row-time {
-  color: var(--muted-foreground);
-  font-size: var(--text-meta);
-}
-
-/* A comment's badge is the generic message-circle, not the agent's mark. */
-[data-density~="ticket"]
-  .activity
-  .ui-comment-row
-  > .ui-event-row-badge
-  .harness-mark {
-  visibility: hidden;
-}
-[data-density~="ticket"]
-  .activity
-  .ui-comment-row
-  > .ui-event-row-badge:has(.harness-mark)::before {
-  content: "";
-  position: absolute;
-  inset-block-start: 4.5px;
-  inset-inline-start: 0;
-  width: 15px;
-  height: 15px;
-  background: var(--muted-foreground);
-  /* Lucide `message-circle`, as the design's `.activityline` icon. */
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.9 20A9 9 0 1 0 4 16.1L2 22Z'/%3E%3C/svg%3E")
-    center / contain no-repeat;
+.ui-timeline .ui-spine-row[data-latest-update] .ui-spine-action {
+  color: var(--foreground);
+  font-weight: 500;
 }
 
 /* The idle Activity composer in a tab is a quiet one-line prompt. */

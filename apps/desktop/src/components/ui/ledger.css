@@ -4,9 +4,25 @@
 [data-slot="item"][data-variant="ledger-group"] {
   border-radius: var(--radius-card);
 }
-.ui-item-ledger:hover,
 .ui-item-ledger:focus-within {
+  background: transparent;
+}
+.ui-item-ledger:hover {
   background: var(--hover);
+}
+.ui-item-ledger {
+  position: relative;
+}
+.ui-item-ledger + .ui-item-ledger::before {
+  position: absolute;
+  inset: 0 10px auto;
+  border-block-start: 1px solid var(--group-hairline);
+  content: "";
+  pointer-events: none;
+}
+.ui-item-ledger:has(.ticket-row[aria-pressed="true"]),
+.ui-item-navigator:has(.ticket-row[aria-pressed="true"]) {
+  background: var(--accent);
 }
 .ticket-list .ticket-row {
   background: transparent;
@@ -76,8 +92,8 @@
   outline: none;
 }
 .ui-item-ledger:has(.ticket-row:focus-visible) {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-inset);
 }
 .ui-item-ledger-group,
 .ui-item-ledger-group:hover {

@@ -17,10 +17,13 @@ import { useNow } from "@/lib/use-now";
 export function Time({
   value,
   format = "sentence",
+  focusable = true,
   className,
 }: {
   value: string;
   format?: "sentence" | "compact" | "ago";
+  /** Use false for metadata on a row that already provides a keyboard stop. */
+  focusable?: boolean;
   className?: string;
 }) {
   const now = useNow();
@@ -34,7 +37,7 @@ export function Time({
   if (exact === value) return <span className={className}>{value}</span>;
   return (
     <Tooltip content={exact}>
-      <time dateTime={value} tabIndex={0} {...(className && { className })}>
+      <time dateTime={value} tabIndex={focusable ? 0 : -1} className={className}>
         {text}
       </time>
     </Tooltip>
