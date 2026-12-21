@@ -191,6 +191,36 @@ test("opens on the newest three updates and remembers All for the next ticket", 
   ).toBeTruthy();
 });
 
+test("keeps focus on a linked update when the first page moves it below Earlier", async () => {
+  const newer = [1, 2, 3].map((index) => ({
+    type: "authored",
+    activity: {
+      ...note,
+      id: `new-${index}`,
+      brief: `Newer update ${index}`,
+      reported_at: `2026-10-31T1${index}:00:00Z`,
+      updated_at: `2026-10-31T1${index}:00:00Z`,
+    },
+  }));
+  const page = deferred<typeof newer>();
+  bridge.invoke.mockImplementation(async (command: string) => {
+    if (command === "get_activity") return note;
+    if (command === "activity_feed") return page.promise;
+    if (command === "activity_update_count") return 4;
+    throw new Error(`Unexpected ${command}`);
+  });
+
+  render(
+    <Activity {...props} reference="T-KQ20" target={{ id: note.id, key: 1 }} />,
+  );
+  const linked = await screen.findByLabelText("Selected update");
+  expect(document.activeElement).toBe(linked);
+
+  await act(async () => page.resolve(newer));
+  expect(await screen.findByText("Newer update 3")).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByLabelText("Selected update"));
+});
+
 test("counts earlier authored updates even when recorded changes fill the All feed", async () => {
   const authored = Array.from({ length: 52 }, (_, index) => ({
     type: "authored",
