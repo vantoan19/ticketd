@@ -644,12 +644,13 @@ test("a one line row names blockers without repeating Ready", () => {
 test("the list is one Tab stop and arrows, J/K, Home and End move within it", () => {
   // list R-08: every row used to be its own Tab stop.
   const onOpen = vi.fn();
+  const onToggle = vi.fn();
   const onSelectMany = vi.fn();
   renderList(
     [1, 2, 3].map((n) =>
       ticket({ id: String(n), reference: `T-KQ${n}`, title: `Ticket ${n}` }),
     ),
-    { selected: "T-KQ2", onOpen, onSelectMany },
+    { selected: "T-KQ2", onOpen, onToggle, onSelectMany },
   );
   const rows = () =>
     Array.from(document.querySelectorAll<HTMLButtonElement>(".ticket-row"));
@@ -660,6 +661,10 @@ test("the list is one Tab stop and arrows, J/K, Home and End move within it", ()
   fireEvent.keyDown(rows()[1]!, { key: "ArrowDown" });
   expect(document.activeElement).toBe(rows()[2]);
   expect(stops()).toEqual([rows()[2]]);
+  fireEvent.keyDown(rows()[2]!, { key: " " });
+  expect(onToggle).toHaveBeenCalledExactlyOnceWith("T-KQ3");
+  expect(rows()[2]?.getAttribute("aria-pressed")).toBe("false");
+  expect(rows()[1]?.getAttribute("aria-pressed")).toBe("true");
   fireEvent.keyDown(rows()[2]!, { key: "k" });
   expect(document.activeElement).toBe(rows()[1]);
   fireEvent.keyDown(rows()[1]!, { key: "Home" });
@@ -671,7 +676,9 @@ test("the list is one Tab stop and arrows, J/K, Home and End move within it", ()
   expect(document.activeElement).toBe(rows()[1]);
   expect(stops()).toEqual([rows()[1]]);
   expect(onSelectMany).toHaveBeenCalledExactlyOnceWith(["T-KQ2", "T-KQ3"]);
-  expect(onOpen.mock.calls).toEqual([["T-KQ3"], ["T-KQ2"]]);
+  expect(onOpen).not.toHaveBeenCalled();
+  fireEvent.keyDown(rows()[1]!, { key: "Enter" });
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith("T-KQ2");
 });
 
 test("focus-only arrows move the Tab stop without rebuilding the list", async () => {

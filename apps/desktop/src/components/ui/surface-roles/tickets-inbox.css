@@ -19,6 +19,13 @@
 .inbox-entry {
   border-radius: var(--radius-card);
 }
+.inbox-entries > li + li > .inbox-entry::before {
+  position: absolute;
+  inset: 0 10px auto;
+  border-block-start: 1px solid var(--group-hairline);
+  content: "";
+  pointer-events: none;
+}
 .inbox-entry:hover {
   background: var(--hover);
 }
@@ -51,14 +58,15 @@
 }
 .inbox-summary {
   color: var(--muted-foreground);
-  font-size: var(--text-preview);
-  line-height: var(--text-preview-line);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
   white-space: nowrap;
 }
 .inbox-trailing time {
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 @media (hover: hover) and (pointer: fine) {

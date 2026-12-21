@@ -4,7 +4,7 @@ import "./patterns.css";
 
 /**
  * The one paging pattern: a centred outline "Show 50 more" under the content,
- * never Previous and Next. While loading it keeps its width, is disabled and
+ * never Previous and Next. While loading it keeps its width and focus, and
  * spins; totals belong in the header, never here. `more` is how many the next
  * page holds (or what is left, when fewer); leave it out when the source
  * cannot say ("Show more"). `noun` completes the accessible name ("Show 50
@@ -29,9 +29,8 @@ export function Pager({
         type="button"
         variant="outline"
         size="sm"
-        disabled={loading}
-        aria-busy={loading || undefined}
-        aria-label={noun ? `${label} ${noun}` : undefined}
+        busy={loading}
+        aria-label={noun ? `${label} ${noun}` : label}
         className="relative"
         onClick={onMore}
       >

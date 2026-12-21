@@ -21,7 +21,7 @@ function TicketMention({
           gone={gone}
           onClick={() => setOpened(true)}
         >
-          Review release checklist
+          {gone ? "(unavailable)" : "Review release checklist"}
         </RecordLink>
         .
       </p>

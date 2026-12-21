@@ -68,7 +68,8 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { RunNavigation } from "@/features/automations/navigation";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
-import { compactAgo, formatDateTime, formatTime } from "@/lib/format";
+import { Time } from "@/components/ui/time";
+import { formatTime } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { inboxClient } from "@/lib/api/inbox";
 import { StatusIcon } from "./StatusIcon";
@@ -408,7 +409,6 @@ function InboxRow({
   /** The summary wraps instead of being cut, for one naming a file path. */
   wrap?: boolean;
 }) {
-  const now = useNow();
   const [snoozeRequest, setSnoozeRequest] = useState(0);
   return (
     <EntrySlot arriving={arriving}>
@@ -497,11 +497,7 @@ function InboxRow({
             <span className="inbox-summary">{summary}</span>
           </button>
           <span className="inbox-trailing">
-            <Tooltip content={formatDateTime(timestamp)} side="top">
-              <time dateTime={timestamp} tabIndex={-1}>
-                {compactAgo(timestamp, now) ?? timestamp}
-              </time>
-            </Tooltip>
+            <Time value={timestamp} format="compact" focusable={false} />
             <span className="inbox-actions">
               {snooze?.(snoozeRequest)}
               <IconButton

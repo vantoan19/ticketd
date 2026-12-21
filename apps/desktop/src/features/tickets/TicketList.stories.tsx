@@ -13,10 +13,11 @@ const tickets = [
     status: "In progress",
   }),
   ticketFor("T-DS13", {
-    title: "Publish release notes",
+    title:
+      "Publish release notes for the desktop client and review the upgrade procedure",
     availability: "Ready",
   }),
-  ticketFor("T-DS14", { title: "Prepare desktop build", status: "Done" }),
+  ticketFor("T-DS1402", { title: "Prepare desktop build", status: "Done" }),
 ];
 
 function installRows() {
