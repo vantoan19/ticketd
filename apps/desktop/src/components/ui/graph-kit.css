@@ -178,6 +178,14 @@
   white-space: nowrap;
 }
 
+@media (pointer: coarse) {
+  .ui-graph-zoom [data-slot="button"],
+  .ui-graph-zoom-percent {
+    width: 44px;
+    height: 44px;
+  }
+}
+
 /* Node card: 224 by 64, two lines that never wrap. */
 .ui-graph-node {
   display: flex;
@@ -479,12 +487,13 @@
   background: var(--card);
   box-shadow: var(--shadow-card);
 }
-.ui-graph-node[data-variant="flow"]:hover {
+.ui-graph-node[data-variant="flow"]:not([data-selected]):hover {
   background: var(--hover);
 }
 .ui-graph-node[data-variant="flow"][data-selected] {
+  background: var(--accent);
   box-shadow:
-    0 0 0 1.5px var(--ring),
+    0 0 0 1.5px var(--interactive),
     var(--shadow-card);
 }
 .ui-graph-node[data-variant="flow"] .ui-graph-node-line {
@@ -576,14 +585,15 @@
 .ui-graph-node[data-variant="chip"] .ui-graph-node-title {
   flex: 1;
 }
-.ui-graph-node[data-variant="workspace"]:hover,
-.ui-graph-node[data-variant="chip"]:hover {
+.ui-graph-node[data-variant="workspace"]:not([data-selected]):hover,
+.ui-graph-node[data-variant="chip"]:not([data-selected]):hover {
   background: var(--hover);
 }
 .ui-graph-node[data-variant="workspace"][data-selected],
 .ui-graph-node[data-variant="chip"][data-selected] {
+  background: var(--accent);
   box-shadow:
-    0 0 0 1.5px var(--ring),
+    0 0 0 1.5px var(--interactive),
     var(--shadow-card);
 }
 /* In the foot row (legendInFoot) the legend is a row item, pushed to the end. */
@@ -630,4 +640,10 @@
 
 .ui-graph-island-label {
   cursor: default;
+}
+
+@media (forced-colors: active) {
+  .ui-graph-node[data-selected] {
+    border: 2px solid Highlight;
+  }
 }
