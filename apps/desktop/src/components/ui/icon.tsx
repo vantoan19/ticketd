@@ -1,0 +1,44 @@
+import names from "@/assets/icons/icons.json";
+
+const drawings = import.meta.glob<string>("../../assets/icons/svg/*.svg", {
+  eager: true,
+  query: "?raw",
+  import: "default",
+});
+
+export type IconName = keyof typeof names;
+
+export function Icon({
+  name,
+  size = 16,
+  label,
+  className,
+}: {
+  name: IconName;
+  size?: 14 | 16 | 20;
+  label?: string;
+  className?: string;
+}) {
+  const svg = drawings[`../../assets/icons/${names[name]}`];
+  if (!svg) return null;
+
+  // Inline the checked-in artwork so currentColor and the optical strokes stay intact.
+  const artwork = svg.slice(svg.indexOf(">") + 1, svg.lastIndexOf("</svg>"));
+  return (
+    <svg
+      className={className}
+      style={{ width: size, height: size, flexShrink: 0 }}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      focusable="false"
+      role={label ? "img" : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
+      dangerouslySetInnerHTML={{ __html: artwork }}
+    />
+  );
+}

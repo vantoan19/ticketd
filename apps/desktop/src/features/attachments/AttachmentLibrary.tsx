@@ -15,11 +15,11 @@ import {
   Paperclip,
   Plus,
   RotateCcw,
-  Search,
   SearchX,
   Trash2,
   Unlink,
 } from "lucide-react";
+import { Icon } from "@/components/ui/icon";
 import {
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -930,7 +930,7 @@ function Library({
               aria-keyshortcuts={ariaKeyShortcuts("attachments-search")}
               onClick={openSearch}
             >
-              <Search />
+              <Icon name="Search" size={20} />
             </IconButton>
           )}
           {(!libraryEmpty || searching) && (
