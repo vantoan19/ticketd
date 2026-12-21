@@ -83,6 +83,17 @@
   opacity: 1;
 }
 @media (forced-colors: active) {
+  /* Forced colors flatten the open row's fill. Keep its cue inside the focus outline. */
+  :is(.ui-item-ledger, .ui-item-navigator):has(
+      .ticket-row[aria-pressed="true"]
+    )::after {
+    position: absolute;
+    inset-block: 8px;
+    inset-inline-start: 4px;
+    border-inline-start: 3px solid Highlight;
+    content: "";
+    pointer-events: none;
+  }
   .ticket-rows input[type="checkbox"] {
     border: 1px solid CanvasText;
   }
