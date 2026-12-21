@@ -1,7 +1,7 @@
 import { use, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useIsPresent } from "motion/react";
-import { X } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { CardFooter } from "@/components/ui/card";
 import { FailureDetails } from "@/components/ui/failure-alert";
@@ -130,7 +130,7 @@ export function FloatingPromptCard({
                   tooltipSide="top"
                   onClick={dismiss}
                 >
-                  <X aria-hidden="true" />
+                  <DesktopIcon name="X" />
                 </IconButton>
               </span>
             </header>

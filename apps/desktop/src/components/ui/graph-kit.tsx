@@ -6,20 +6,10 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import {
-  ArrowUpRight,
-  Copy,
-  Crosshair,
-  Link2,
-  Maximize,
-  Minus,
-  Plus,
-  Scan,
-  Waypoints,
-} from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { Appear } from "@/components/ui/motion";
 import { Reference } from "@/components/ui/reference";
@@ -85,8 +75,8 @@ export function GraphLegend({
 
 /**
  * Zoom out, the percentage (click for 100%), zoom in and Fit, bottom-left
- * inside the canvas. Buttons disable at the limits; the readout is not a live
- * region. `notInView` says how many cards are outside or cut by the edge.
+ * inside the canvas. Buttons stay focusable at the limits so the next Tab
+ * stays in the control group. `notInView` counts cards outside or cut by the edge.
  */
 export function ZoomControls({
   zoom,
@@ -108,15 +98,18 @@ export function ZoomControls({
   max?: number;
 }) {
   const percent = Math.round(zoom * 100);
+  const atMin = zoom <= min + 0.001;
+  const atMax = zoom >= max - 0.001;
   return (
     <div className="ui-graph-zoom" role="group" aria-label="Zoom">
       <IconButton
         label="Zoom out"
         tooltipSide="top"
-        disabled={zoom <= min + 0.001}
-        onClick={onZoomOut}
+        type="button"
+        aria-disabled={atMin || undefined}
+        onClick={atMin ? undefined : onZoomOut}
       >
-        <Minus />
+        <DesktopIcon name="Minus" />
       </IconButton>
       <Tooltip content="Zoom to 100%" side="top">
         <button
@@ -131,13 +124,19 @@ export function ZoomControls({
       <IconButton
         label="Zoom in"
         tooltipSide="top"
-        disabled={zoom >= max - 0.001}
-        onClick={onZoomIn}
+        type="button"
+        aria-disabled={atMax || undefined}
+        onClick={atMax ? undefined : onZoomIn}
       >
-        <Plus />
+        <DesktopIcon name="Plus" />
       </IconButton>
-      <IconButton label="Fit to view" tooltipSide="top" onClick={onFit}>
-        <Maximize />
+      <IconButton
+        type="button"
+        label="Fit to view"
+        tooltipSide="top"
+        onClick={onFit}
+      >
+        <DesktopIcon name="Maximize" />
       </IconButton>
       {notInView > 0 && (
         <span className="ui-graph-zoom-note">{notInView} not in view</span>
@@ -517,14 +516,14 @@ export function GraphNodeMenuRows({
     <>
       {open && (
         <Item onSelect={open.onSelect}>
-          <ArrowUpRight aria-hidden="true" />
+          <DesktopIcon name="ArrowUpRight" />
           Open
           {open.key && kind === "context" && <Shortcut>{open.key}</Shortcut>}
         </Item>
       )}
       {onCenter && (
         <Item onSelect={onCenter}>
-          <Crosshair aria-hidden="true" />
+          <DesktopIcon name="Crosshair" />
           Center here
         </Item>
       )}
@@ -534,20 +533,20 @@ export function GraphNodeMenuRows({
           disabled={!!connections.reason}
           reason={connections.reason}
         >
-          <Waypoints aria-hidden="true" />
+          <DesktopIcon name="Waypoints" />
           Show its connections here
         </Item>
       )}
       {opening && copying && <Separator />}
       {reference && (
         <GraphNodeCopyItem label="reference" text={reference}>
-          <Copy aria-hidden="true" />
+          <DesktopIcon name="Copy" />
           Copy reference
         </GraphNodeCopyItem>
       )}
       {markdownLink && (
         <GraphNodeCopyItem label="Markdown link" text={markdownLink}>
-          <Link2 aria-hidden="true" />
+          <DesktopIcon name="Link2" />
           Copy Markdown link
         </GraphNodeCopyItem>
       )}
@@ -594,21 +593,21 @@ export function GraphCanvasMenuRows({
   return (
     <>
       <Item onSelect={onZoomIn} disabled={zoom >= max - 0.001}>
-        <Plus aria-hidden="true" />
+        <DesktopIcon name="Plus" />
         Zoom in
         <Shortcut>{shortcutLabel("graph-zoom-in")}</Shortcut>
       </Item>
       <Item onSelect={onZoomOut} disabled={zoom <= min + 0.001}>
-        <Minus aria-hidden="true" />
+        <DesktopIcon name="Minus" />
         Zoom out
         <Shortcut>{shortcutLabel("graph-zoom-out")}</Shortcut>
       </Item>
       <Item onSelect={onReset}>
-        <Scan aria-hidden="true" />
+        <DesktopIcon name="Scan" />
         Zoom to 100%
       </Item>
       <Item onSelect={onFit}>
-        <Maximize aria-hidden="true" />
+        <DesktopIcon name="Maximize" />
         Fit to view
       </Item>
     </>

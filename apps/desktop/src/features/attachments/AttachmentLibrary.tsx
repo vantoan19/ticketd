@@ -15,7 +15,6 @@ import {
   Paperclip,
   Plus,
   RotateCcw,
-  SearchX,
   Trash2,
   Unlink,
 } from "lucide-react";
@@ -1083,14 +1082,14 @@ function Library({
   );
   const emptyFiltered = (
     <EmptyState
-      icon={<SearchX />}
+      icon={<DesktopIcon name="SearchX" size={20} />}
       title="No matching files"
       description="Change or clear a filter."
     />
   );
   const emptyType = (
     <EmptyState
-      icon={<SearchX />}
+      icon={<DesktopIcon name="SearchX" size={20} />}
       title="No files of this type"
       action={
         <Button variant="outline" size="sm" onClick={() => chooseType("all")}>
@@ -1744,7 +1743,8 @@ function NoSearchResults({
   });
   return (
     <EmptyState
-      icon={<SearchX />}
+      role="status"
+      icon={<DesktopIcon name="SearchX" size={20} />}
       title={copy.title}
       description={copy.sentence}
       action={
