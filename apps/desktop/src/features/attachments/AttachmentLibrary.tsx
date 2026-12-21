@@ -19,7 +19,7 @@ import {
   Trash2,
   Unlink,
 } from "lucide-react";
-import { Icon } from "@/components/ui/icon";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -930,7 +930,7 @@ function Library({
               aria-keyshortcuts={ariaKeyShortcuts("attachments-search")}
               onClick={openSearch}
             >
-              <Icon name="Search" size={20} />
+              <DesktopIcon name="Search" size={20} />
             </IconButton>
           )}
           {(!libraryEmpty || searching) && (

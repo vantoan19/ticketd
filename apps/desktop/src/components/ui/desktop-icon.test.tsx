@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import names from "@/assets/icons/icons.json";
-import { Icon, type IconName } from "./icon";
+import { DesktopIcon, type DesktopIconName } from "./desktop-icon";
 import { IconButton } from "./icon-button";
 import { TooltipProvider } from "./tooltip";
 
@@ -14,7 +14,7 @@ it("gives an icon-only action one accessible name and supports keyboard activati
   render(
     <TooltipProvider>
       <IconButton label="Search" onClick={openSearch}>
-        <Icon name="Search" size={20} />
+        <DesktopIcon name="Search" size={20} />
       </IconButton>
     </TooltipProvider>,
   );
@@ -32,8 +32,8 @@ it("gives an icon-only action one accessible name and supports keyboard activati
 it("renders all 506 registered names as 470 drawings at their original proportions", () => {
   const { container } = render(
     <>
-      {(Object.keys(names) as IconName[]).map((name) => (
-        <Icon key={name} name={name} label={name} />
+      {(Object.keys(names) as DesktopIconName[]).map((name) => (
+        <DesktopIcon key={name} name={name} label={name} />
       ))}
     </>,
   );

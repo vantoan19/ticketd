@@ -25,7 +25,7 @@ import {
   LoaderCircle,
   X,
 } from "lucide-react";
-import { Icon } from "@/components/ui/icon";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { plansClient, type PlanCounts } from "@/lib/api/plans";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { PlanRing } from "@/features/plans/PlanProgress";
@@ -564,7 +564,7 @@ export function WorkspaceSidebar({
                 aria-keyshortcuts={ariaKeyShortcuts("command-palette")}
                 onClick={(event) => onOpenPalette(event.currentTarget)}
               >
-                <Icon name="Search" />
+                <DesktopIcon name="Search" />
                 <span className="sidebar-label">Search or jump to…</span>
                 <Kbd aria-hidden="true">{shortcutLabel("command-palette")}</Kbd>
               </SidebarMenuButton>
