@@ -1612,9 +1612,12 @@ function RecoveredActivity({
         (stubNode || rows.some(Boolean) || earlier) && (
           <Timeline variant="spine" aria-label="Activity timeline">
             {stubNode}
-            {rows.slice(0, earlierIndex)}
-            {earlier}
-            {rows.slice(earlierIndex)}
+            {/* Keep a linked update mounted when it moves past the Earlier divider. */}
+            {[
+              ...rows.slice(0, earlierIndex),
+              earlier,
+              ...rows.slice(earlierIndex),
+            ]}
           </Timeline>
         )
       )}
