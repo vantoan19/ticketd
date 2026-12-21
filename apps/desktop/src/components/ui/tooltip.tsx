@@ -324,7 +324,7 @@ function TooltipContent({
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
         className={cn(
-          "ui-tooltip z-50 flex w-fit max-w-60 items-center gap-2 origin-(--radix-tooltip-content-transform-origin)",
+          "ui-tooltip z-50 flex w-fit flex-wrap items-center gap-2 origin-(--radix-tooltip-content-transform-origin)",
           className,
         )}
         {...props}

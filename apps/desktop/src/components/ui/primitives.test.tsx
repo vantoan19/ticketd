@@ -148,4 +148,5 @@ test("a copy that fails names what it copied, not its own label", async () => {
       "Couldn't copy path: the clipboard refused it.",
     ),
   );
+  expect(screen.getByRole("button", { name: "Copy path" })).toBeTruthy();
 });

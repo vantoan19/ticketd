@@ -1117,14 +1117,6 @@
   padding-inline: 0;
   font-size: var(--text-ui);
 }
-/* A disabled switch keeps its shape at full strength: a recessed track and a
-   disabled-foreground thumb, no opacity. */
-[data-slot="switch"]:disabled {
-  background: var(--recessed);
-}
-[data-slot="switch"]:disabled > [data-slot="switch-thumb"] {
-  background: var(--disabled-foreground);
-}
 [data-slot="command-block"] {
   box-shadow: inset 0 0 0 1px var(--border);
 }
@@ -4014,6 +4006,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 /* The tooltip chip (DESIGN.md section 4): 12/16 text, 4px 8px, wrapping at
    240px, no arrow. */
 .ui-tooltip {
+  max-width: min(15rem, var(--radix-tooltip-content-available-width, 100vw));
   padding: 4px 8px;
   border-radius: var(--radius);
   background: var(--tooltip);

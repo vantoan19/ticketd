@@ -31,7 +31,7 @@ const meta = {
       description: {
         component: [
           "Use a short hint to clarify a control. Keep the action readable without the hint. Use IconButton to name an icon-only trigger.",
-          "Hover or Tab to the button. Escape hides the hint. The side control sets the preferred edge. Put interactive content in a Popover and keep essential explanations on screen.",
+          "Hover or Tab to the button. Escape hides the hint. The side control sets the preferred edge. Long values wrap in available space. Put interactive content in a Popover and keep essential explanations on screen.",
           "[Tooltip source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/tooltip.tsx) · [Production example](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/app/WorkspaceBand.tsx)",
         ].join("\n\n"),
       },

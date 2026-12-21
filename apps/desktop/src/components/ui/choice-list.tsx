@@ -1,5 +1,4 @@
 import { Fragment, useState, type ReactNode } from "react";
-import { CheckIcon, PlusIcon } from "lucide-react";
 import {
   Command,
   CommandEmpty,
@@ -9,7 +8,9 @@ import {
   CommandList,
   CommandSeparator,
 } from "@/components/ui/command";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Reference } from "@/components/ui/reference";
+import "./picker-density.css";
 
 /** One row of a ChoiceList. */
 export type Choice = {
@@ -63,8 +64,8 @@ function groupChoices(choices: Choice[]): ChoiceGroup[] {
 
 /**
  * The one choice-list anatomy (DESIGN.md section 11, P3) for every searchable
- * list in a popover or a dialog: an optional 36px search row, 32px rows (36px
- * with `size="tall"` for ticket and record pickers) of [icon] [reference]
+ * list in a popover or a dialog: an optional inset search row and 28px choices
+ * (36px with `size="tall"` for ticket and record pickers) of [icon] [reference]
  * label · meta · trailing 14px check, a quiet "No matches" row, and an optional
  * "Create “x”" last row.
  *
@@ -166,14 +167,12 @@ export function ChoiceList({
         </span>
       )}
       {marks && (
-        <CheckIcon
-          aria-hidden="true"
-          className={
-            chosen(choice.value)
-              ? "size-3.5 text-foreground"
-              : "invisible size-3.5"
-          }
-        />
+        <span
+          data-slot="choice-check"
+          className={chosen(choice.value) ? undefined : "invisible"}
+        >
+          <DesktopIcon name="Check" size={14} />
+        </span>
       )}
     </CommandItem>
   );
@@ -189,6 +188,7 @@ export function ChoiceList({
   return (
     <Command
       label={label}
+      data-choice-size={size}
       shouldFilter={false}
       {...(current !== undefined && {
         defaultValue: current || clear?.label || "",
@@ -210,7 +210,7 @@ export function ChoiceList({
         aria-multiselectable={multi || undefined}
         {...(rows && {
           style: {
-            height: `calc(${rows} * var(--choice-row-height, ${size === "tall" ? 36 : 32}px) + 8px)`,
+            height: `calc(${rows} * var(--choice-row-height, ${size === "tall" ? "var(--choice-tall-height)" : "var(--control-height)"}) + 8px)`,
           },
         })}
       >
@@ -245,7 +245,7 @@ export function ChoiceList({
               size={size}
               onSelect={() => create(typed)}
             >
-              <PlusIcon aria-hidden="true" />
+              <DesktopIcon name="Plus" size={14} />
               <span className="min-w-0 flex-1 truncate">Create “{typed}”</span>
             </CommandItem>
           </CommandGroup>
