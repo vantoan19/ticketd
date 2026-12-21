@@ -156,7 +156,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 ### Native Chats, Automations, and navigation
 
-**Chat**: A standalone conversation linked to a harness session, with optional links to Projects, tickets, Documents, and Plans.
+**Chat** is a standalone conversation with optional links to Projects, tickets, Documents and Plans. A Chat can span separate Harness sessions for different participants or a fresh session for the same participant.
 
 **Chat attachment**: A local snapshot of a file/image attached to a draft, queued, or sent Chat message; belongs strictly to that Chat.
 
