@@ -2733,7 +2733,7 @@ html[data-window-bar] {
 .sidebar-nav button svg {
   flex: none;
 }
-.sidebar-project-unlinked {
+.sidebar-project-unlinked > svg {
   stroke-dasharray: 2.5;
 }
 /* A long name gives way, never the count beside it (a Plan's "1/7"). */

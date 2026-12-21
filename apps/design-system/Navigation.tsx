@@ -390,7 +390,7 @@ function TicketBody({ ticket }: { ticket: ReturnType<typeof ticketFor> }) {
       <div
         className={inline ? undefined : "q-scroll min-w-0 flex-1 overflow-auto"}
       >
-        <div className="mx-auto max-w-[calc(var(--ticket-prose-measure)+64px)] space-y-4 px-8 py-6 max-sm:px-4">
+        <div className="mx-auto box-content max-w-(--ticket-prose-measure) space-y-4 px-8 py-6 max-sm:px-4">
           <h2 className="text-xl font-semibold">{ticket.title}</h2>
           <p>{ticket.body}</p>
         </div>
@@ -399,7 +399,7 @@ function TicketBody({ ticket }: { ticket: ReturnType<typeof ticketFor> }) {
         aria-label="Ticket context"
         className={
           inline
-            ? "mx-auto max-w-[calc(var(--ticket-prose-measure)+64px)] space-y-3 border-t px-8 py-6 max-sm:px-4"
+            ? "mx-auto box-content max-w-(--ticket-prose-measure) space-y-3 border-t px-8 py-6 max-sm:px-4"
             : "q-scroll w-(--record-inspector-width) space-y-3 overflow-auto border-l p-6"
         }
       >

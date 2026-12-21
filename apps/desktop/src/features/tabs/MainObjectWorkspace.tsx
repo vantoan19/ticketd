@@ -169,11 +169,9 @@ export function MainObjectDetailsSection({
           onClick={toggle}
         >
           <span className="main-details-section-title">{title}</span>
-          <DesktopIcon
-            name="ChevronDown"
-            size={14}
-            className="main-details-section-chevron"
-          />
+          <span className="main-details-section-chevron">
+            <DesktopIcon name="ChevronDown" size={14} />
+          </span>
           {count !== undefined && count > 0 && (
             <span className="main-details-section-count">{count}</span>
           )}

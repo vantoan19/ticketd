@@ -250,10 +250,9 @@ function GroupMenu({
 
 /** The project glyph; dashed for "No project", the tickets that have none. */
 const projectIcon = (unlinked = false) => (
-  <DesktopIcon
-    name="Folder"
-    {...(unlinked && { className: "sidebar-project-unlinked" })}
-  />
+  <span className={unlinked ? "sidebar-project-unlinked" : undefined}>
+    <DesktopIcon name="Folder" />
+  </span>
 );
 
 export type View =
