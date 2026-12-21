@@ -17,7 +17,7 @@
 .mini-pane {
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: var(--shadow-panel);
+  border-inline-start: 1px solid var(--border);
 }
 .mini-pane b[data-head] {
   background: var(--foreground);

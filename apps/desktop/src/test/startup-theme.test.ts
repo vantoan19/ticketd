@@ -72,15 +72,15 @@ it("a module-load failure has a visible restart step when the native watchdog re
   runInNewContext(fallback, { document: page });
   expect(frame?.hidden).toBe(true);
   expect(failure?.hidden).toBe(false);
-  expect(failure?.style.backgroundColor).toBe("rgb(17, 17, 17)");
-  expect(failure?.style.color).toBe("rgb(245, 245, 245)");
+  expect(failure?.style.backgroundColor).toBe("rgb(16, 16, 16)");
+  expect(failure?.style.color).toBe("rgb(244, 244, 244)");
   expect(failure?.style.position).toBe("fixed");
   expect(failure?.style.inset).toBe("0px");
   expect(failure?.textContent).toContain("Quit and reopen ticketd");
   page.documentElement.dataset.theme = "light";
   runInNewContext(fallback, { document: page });
-  expect(failure?.style.backgroundColor).toBe("rgb(250, 250, 250)");
-  expect(failure?.style.color).toBe("rgb(23, 23, 23)");
+  expect(failure?.style.backgroundColor).toBe("rgb(255, 255, 255)");
+  expect(failure?.style.color).toBe("rgb(19, 19, 19)");
 
   // React replaces the initial content. A stalled native paint must reveal the
   // usable application without replacing it with a spurious startup error.
@@ -133,11 +133,11 @@ it("prepares the native frame even if application modules never load", async () 
   ]);
   expect(calls).toContainEqual([
     "plugin:window|set_background_color",
-    { label: "main", value: "#111111" },
+    { label: "main", value: "#101010" },
   ]);
   expect(calls).toContainEqual([
     "plugin:webview|set_webview_background_color",
-    { label: "main", value: "#111111" },
+    { label: "main", value: "#101010" },
   ]);
   expect(calls).toContainEqual([
     "plugin:window|is_decorated",
@@ -247,6 +247,14 @@ it("keeps public/startup.css color tokens identical to styles.css", () => {
   );
   const appLight = extractBlock(stylesCss, ":root,\n[data-theme-preview] {");
   const appDark = extractBlock(stylesCss, ':root[data-theme="dark"],');
+  const appValue = (block: string, name: string): string => {
+    const value = block.includes(`${name}:`)
+      ? extractProp(block, name)
+      : extractProp(appLight, name);
+    return value.replace(/var\((--[\w-]+)\)/g, (_, reference: string) =>
+      appValue(block, reference),
+    );
+  };
 
   for (const [sfVar, appVar] of [
     ["--sf-background", "--background"],
@@ -265,10 +273,10 @@ it("keeps public/startup.css color tokens identical to styles.css", () => {
     ["--sf-shadow-border-base", "--shadow-border-base"],
   ] as const) {
     expect(extractProp(sfLight, sfVar), `light ${sfVar}`).toBe(
-      extractProp(appLight, appVar),
+      appValue(appLight, appVar),
     );
     expect(extractProp(sfDark, sfVar), `dark ${sfVar}`).toBe(
-      extractProp(appDark, appVar),
+      appValue(appDark, appVar),
     );
   }
 

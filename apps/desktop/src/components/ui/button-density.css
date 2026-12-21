@@ -1,0 +1,38 @@
+/* A section's quiet "Add" text button reads as the design's 28px icon button. */
+[data-density~="plan"]
+  .plan-record-section
+  > [data-slot="section-header"]
+  [data-slot="section-header-actions"]
+  .ui-button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+  font-size: 0;
+}
+[data-density~="plan"]
+  .plan-record-section
+  > [data-slot="section-header"]
+  [data-slot="section-header-actions"]
+  .ui-button
+  svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* The Document tab's edit tools are 28px buttons with 16px glyphs (`.stepsbar.tools .ib`). The Link
+   button is a popover trigger, so its data-slot differs: `.ui-button` matches both. */
+[data-density~="tools"] :is([data-slot="button"], .ui-button) {
+  width: var(--header-control-height);
+  height: var(--header-control-height);
+  padding: 0;
+}
+[data-density~="tools"] [data-slot="button"] > svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* Navigation toolbars dim a control that cannot act (Design v4 `.ib.off`). */
+[data-density~="nav"] .ui-button:disabled {
+  opacity: 0.55;
+}

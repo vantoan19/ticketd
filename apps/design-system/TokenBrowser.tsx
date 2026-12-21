@@ -24,13 +24,13 @@ type Group = keyof typeof groups;
 function groupFor(name: string): Group {
   if (/^--(text-|font-)/.test(name)) return "Type";
   if (
-    /^--(reading-|outline-|scrollbar-size|header-control-height|scrim-blur)/.test(
+    /^--(reading-|outline-|scrollbar-size|header-control-height|control-height|pane-header-height|target-coarse|scrim-blur)/.test(
       name,
     )
   )
     return "Sizing";
   if (
-    /^--(shadow-|radius|focus-ring|border|hairline|spine|group-hairline|header-boundary|control-boundary)/.test(
+    /^--(shadow-|radius|focus-|border|hairline|spine|group-hairline|header-boundary|control-boundary)/.test(
       name,
     )
   )
@@ -207,6 +207,9 @@ export function TokenBrowser() {
         />
         <a href={repo + "apps/desktop/src/styles.css"} target="_parent">
           Desktop source <ArrowUpRight aria-hidden />
+        </a>
+        <a href={repo + "docs/design/desktop-70-roles.csv"} target="_parent">
+          Desktop 70 role mapping <ArrowUpRight aria-hidden />
         </a>
       </div>
       <div className="token-groups" role="group" aria-label="Token groups">

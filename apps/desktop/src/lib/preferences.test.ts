@@ -121,8 +121,8 @@ test("the window background follows the resolved theme", async () => {
   const bg = vi.spyOn(windowClient, "setBackgroundColor").mockResolvedValue();
   renderHook(() => useThemeSync());
   act(() => void setPreference("theme", "light"));
-  expect(bg).toHaveBeenLastCalledWith("#FAFAFA");
+  expect(bg).toHaveBeenLastCalledWith("#FFFFFF");
   act(() => void setPreference("theme", "dark"));
-  expect(bg).toHaveBeenLastCalledWith("#111111");
+  expect(bg).toHaveBeenLastCalledWith("#101010");
   cleanup();
 });

@@ -13,8 +13,8 @@
     inset: "0",
     zIndex: "999",
     padding: "24px",
-    backgroundColor: dark ? "#111111" : "#FAFAFA",
-    color: dark ? "#F5F5F5" : "#171717",
+    backgroundColor: dark ? "#101010" : "#FFFFFF",
+    color: dark ? "#F4F4F4" : "#131313",
   });
   failure.removeAttribute("hidden");
 })();

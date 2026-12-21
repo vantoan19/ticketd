@@ -1,0 +1,10 @@
+/* A ticket's tags are outlined chips, not filled. */
+[data-density~="ticket"]
+  .ticket-context-line
+  .ui-badge-ticket-tag.ui-badge[data-tag-size="property"] {
+  border-radius: var(--radius);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--muted-foreground);
+  font-weight: 400;
+}

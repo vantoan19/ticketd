@@ -274,6 +274,6 @@ function syncWindowTheme(theme: ThemePreference) {
 /** The transparent macOS title bar shows the window color: the canvas. */
 function syncWindowColor(resolved: "light" | "dark") {
   void windowClient.setBackgroundColor(
-    resolved === "dark" ? "#111111" : "#FAFAFA",
+    resolved === "dark" ? "#101010" : "#FFFFFF",
   );
 }
