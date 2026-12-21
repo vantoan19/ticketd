@@ -1,0 +1,8 @@
+/* Give the palette a stable anchor and keep results reachable in short windows. */
+.ui-dialog[data-slot="dialog-content"][data-size="palette"] {
+  --dialog-top: clamp(48px, 16dvh, 96px);
+}
+
+.ui-dialog [data-slot="command"][data-variant="palette"] {
+  max-height: calc(100dvh - var(--dialog-top) - 16px);
+}

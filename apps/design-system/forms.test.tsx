@@ -46,24 +46,27 @@ it(
   },
 );
 
-it(
-  "keeps the report layout and independent settings separate",
+it.each([
+  { tiles: "rows", arrow: "ArrowDown" },
+  { tiles: "default", arrow: "ArrowRight" },
+] as const)(
+  "keeps the report layout and independent settings separate ($tiles)",
   { timeout: 30000 },
-  async () => {
+  async ({ tiles, arrow }) => {
     const { Preferences } = composeStories(choices);
-    render(<Preferences />);
+    render(<Preferences tiles={tiles} />);
     expect(screen.getAllByText("Group by")).toHaveLength(1);
     expect(
       screen.getByRole("combobox", { name: "Group by: Status" }).textContent,
     ).toBe("Status");
     const user = userEvent.setup();
     await user.click(screen.getByRole("radio", { name: "List" }));
-    await user.keyboard("{ArrowRight>}");
+    await user.keyboard(`{${arrow}>}`);
     const board = screen.getByRole("radio", { name: "Board" });
     await waitFor(() =>
       expect(board.getAttribute("aria-checked")).toBe("true"),
     );
-    await user.keyboard("{/ArrowRight}");
+    await user.keyboard(`{/${arrow}}`);
     await user.tab();
     const dates = screen.getByRole("switch", { name: "Include dates" });
     expect(document.activeElement).toBe(dates);
