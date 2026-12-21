@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useRef, useState } from "react";
-import { Ticket } from "lucide-react";
+import { DesktopIcon } from "./desktop-icon";
 import {
   GraphCanvas,
   GraphLegend,
@@ -42,7 +42,7 @@ function Dependencies({
           reference={ticket.reference}
           title={ticket.title}
           aria-label={`${ticket.reference} ${ticket.meta} ${ticket.title}`}
-          icon={<Ticket />}
+          icon={<DesktopIcon name="Ticket" size={14} />}
           aria-pressed={selected === ticket}
           selected={selected === ticket}
           ref={selected === ticket ? active : null}
@@ -115,14 +115,14 @@ function Dependencies({
         }
       >
         <GraphPanelHead
-          icon={<Ticket />}
+          icon={<DesktopIcon name="Ticket" size={14} />}
           eyebrow={selected.reference}
           title={selected.title}
           caption={selected.meta}
         />
         <GraphPanelSection title={first ? "Blocks" : "Blocked by"} count={1}>
           <GraphRow
-            icon={<Ticket />}
+            icon={<DesktopIcon name="Ticket" />}
             label={`${related.reference} ${related.meta} ${related.title}`}
             reference={related.reference}
             title={related.title}
@@ -157,7 +157,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Required — expose the full title and describe status in words. Select either card with Enter and follow its relationship in the panel. Default — use the legend for visible marks only. Reset zoom with the percentage. Flexible — group related cards in a Plan island or use a flow lane for a compact list. [Source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/graph-kit.tsx) · [Related example](./?path=/story/components-progress-and-status--completion)",
+          "Required — expose the full title and describe status in words. Select either card with Enter and follow its relationship in the panel. Hover, selection and keyboard focus each have their own treatment. Default — use the legend for visible marks only. Zoom to either limit and then press Tab to continue through the controls. Reset using the percentage. Flexible — group related cards in a Plan island or use a Flow lane for a compact list. [Source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/graph-kit.tsx) · [Canvas and relationship list](./?path=/story/layout-patterns-canvas--inspect)",
       },
     },
   },
