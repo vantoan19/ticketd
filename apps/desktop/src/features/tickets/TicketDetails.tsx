@@ -34,6 +34,7 @@ import {
   type RecordClickOptions,
 } from "@/features/tabs";
 import { WebLinkNavigationProvider } from "@/features/tabs/web-link-routing";
+import { RECORD_INSPECTOR_MIN_WIDTH } from "@/features/tabs/tabs-storage";
 import { TicketHeader } from "@/features/tickets/TicketHeader";
 import "@/features/tabs/record-tab.css";
 import { useBackLayer } from "@/lib/back-layers";
@@ -64,7 +65,6 @@ type InboxTarget = { reference: string; id: string; key: number };
 /** Hidden pages kept besides the selected one; any page holding a draft is kept too. */
 const RECENT_PAGES = 3;
 // Keeps the 232px smart-sticky rail on Tight 1024px windows (after the folded sidebar).
-const TICKET_RAIL_MIN_WIDTH = 920;
 
 /** Two ways to arrive at a note (the Inbox, a backlink); the later one wins. */
 function newest(
@@ -284,7 +284,7 @@ export function TicketDetails({
     };
   }, [scrollerNode]);
   const place = useContext(ReadingPlaceContext);
-  const narrow = useNarrowPane(scroller, TICKET_RAIL_MIN_WIDTH, true);
+  const narrow = useNarrowPane(pane, RECORD_INSPECTOR_MIN_WIDTH, true);
   useLayoutEffect(() => {
     smartStickyRef.current?.sync();
   }, [selected, expanded, narrow, hidden]);

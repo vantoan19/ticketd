@@ -6,9 +6,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ArrowLeft } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
 import {
@@ -263,7 +263,7 @@ export function ReturnCrumb({
     <span data-slot="return-crumb" className="ui-return-crumb">
       {iconOnly ? (
         <IconButton label={label} onClick={onReturn}>
-          <ArrowLeft aria-hidden="true" />
+          <DesktopIcon name="ArrowLeft" />
         </IconButton>
       ) : (
         <>
@@ -273,7 +273,7 @@ export function ReturnCrumb({
             aria-label={label}
             onClick={onReturn}
           >
-            {arrow && <ArrowLeft aria-hidden="true" />}
+            {arrow && <DesktopIcon name="ArrowLeft" />}
             <span className="ui-return-crumb-origin">{origin}</span>
           </Button>
           {separator && <span aria-hidden="true">/</span>}

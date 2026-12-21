@@ -1,11 +1,12 @@
-import { ChevronDown, List, PanelRight } from "lucide-react";
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type ReactNode,
   type RefObject,
 } from "react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { StatusDot } from "@/components/ui/status-dot";
 import { shortcutLabel } from "@/lib/shortcuts";
@@ -24,8 +25,8 @@ const INTERACTIVE_TARGET_SELECTOR =
   'button, a[href], input, textarea, select, [role="button"], [role="tab"], [role="menuitem"], [role="radio"], [role="checkbox"], [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"])';
 
 /**
- * Docked `role="dialog" aria-label="Details"` popover rendered when remaining
- * main width is `< 480px`. Dismisses on Escape or outside pointer press.
+ * Docked `role="dialog" aria-label="Details"` popover. Dismisses on Escape
+ * or outside pointer press.
  */
 export function MainObjectDetailsPopover({
   id,
@@ -130,6 +131,7 @@ export function MainObjectDetailsSection({
   children: ReactNode;
 }) {
   const contextOwnerKey = useMainObjectOwnerKey();
+  const bodyId = useId();
   const ownerKey = ownerKeyProp ?? contextOwnerKey;
   const [state, setState] = useState<{
     ownerKey: string | null;
@@ -163,14 +165,13 @@ export function MainObjectDetailsSection({
           type="button"
           className="main-details-section-toggle"
           aria-expanded={open}
+          aria-controls={open ? bodyId : undefined}
           onClick={toggle}
         >
           <span className="main-details-section-title">{title}</span>
-          <ChevronDown
-            size={14}
-            className="main-details-section-chevron"
-            aria-hidden="true"
-          />
+          <span className="main-details-section-chevron">
+            <DesktopIcon name="ChevronDown" size={14} />
+          </span>
           {count !== undefined && count > 0 && (
             <span className="main-details-section-count">{count}</span>
           )}
@@ -179,7 +180,11 @@ export function MainObjectDetailsSection({
           <div className="main-details-section-actions">{actions}</div>
         )}
       </div>
-      {open && <div className="main-details-section-body">{children}</div>}
+      {open && (
+        <div id={bodyId} className="main-details-section-body">
+          {children}
+        </div>
+      )}
     </section>
   );
 }
@@ -232,7 +237,7 @@ export function MainObjectHeaderControls({
           aria-controls={detailsOpen ? detailsId : undefined}
           onClick={onToggleDetails}
         >
-          <List aria-hidden="true" />
+          <DesktopIcon name="List" />
           {detailsAttention && <StatusDot tone="attention" size={6} />}
         </IconButton>
       )}
@@ -249,7 +254,7 @@ export function MainObjectHeaderControls({
         aria-expanded={tabsOpen}
         onClick={onToggleTabs}
       >
-        <PanelRight aria-hidden="true" />
+        <DesktopIcon name="PanelRight" />
         {tabsRunningTerminal && <StatusDot tone="monitoring" size={6} />}
       </IconButton>
     </>

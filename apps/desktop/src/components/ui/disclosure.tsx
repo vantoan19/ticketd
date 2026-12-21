@@ -7,9 +7,9 @@ import {
   type Ref,
   type RefObject,
 } from "react";
-import { ChevronDown, ChevronRight, ChevronUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Expand } from "@/components/ui/motion";
 import { renderedLines } from "@/components/ui/rendered-lines";
 import { useClampedFocus, type RevealClampedFocus } from "./use-clamped-focus";
@@ -93,7 +93,7 @@ export function Disclosure({
         aria-controls={body}
         onClick={() => changeOpen(!open)}
       >
-        <ChevronRight aria-hidden="true" />
+        <DesktopIcon name="ChevronRight" />
         <span>{label}</span>
         {count !== undefined && " "}
         {count !== undefined && <Count>{count}</Count>}
@@ -150,7 +150,6 @@ export function Clamp({
   }, [expanded, children, lines]);
   const id = useId();
   const quiet = variant === "quiet-disclosure";
-  const Chevron = expanded ? ChevronUp : ChevronDown;
   return (
     <div data-slot="clamp" data-variant={variant} className={className}>
       <div
@@ -173,7 +172,9 @@ export function Clamp({
             aria-controls={id}
             onClick={() => setExpanded(!expanded)}
           >
-            {quiet && <Chevron aria-hidden="true" />}
+            {quiet && (
+              <DesktopIcon name={expanded ? "ChevronUp" : "ChevronDown"} />
+            )}
             {expanded ? "Show less" : expandLabel}
           </Button>
         </div>

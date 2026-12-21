@@ -28,7 +28,9 @@
     )
   );
   padding-inline: var(--ticket-document-padding);
-  max-width: calc(640px + 2 * var(--ticket-document-padding));
+  max-width: calc(
+    var(--ticket-prose-measure) + 2 * var(--ticket-document-padding)
+  );
 }
 :where(.ticket-detail[data-width~="max-480"]) .detail-scroll {
   --ticket-document-gutter: 16px;
@@ -36,25 +38,21 @@
 .detail-content[data-rail] {
   --ticket-rail-inset: 32px;
   --ticket-rail-bottom: 96px;
-  grid-template-columns: minmax(0, 640px) clamp(232px, 22vw, 260px);
-  justify-content: center;
-  gap: clamp(24px, 4vw, 56px);
-  padding-inline: clamp(20px, 3vw, 32px);
+  grid-template-columns: minmax(0, 1fr) var(--record-inspector-width);
 }
-@media (max-width: 1180px) {
-  .detail-content[data-rail] {
-    --ticket-rail-inset: 28px;
-    --ticket-rail-bottom: 84px;
-    grid-template-columns: minmax(0, 640px) 232px;
-    gap: 28px;
-    padding-inline: 24px;
-  }
+.detail-content[data-rail]::after {
+  content: "";
+  grid-area: 1 / 2;
+  border-inline-start: 1px solid var(--header-boundary);
+  pointer-events: none;
 }
 .detail-content[data-rail] .detail-document {
+  grid-area: 1 / 1;
   padding-block: var(--ticket-rail-inset) var(--ticket-rail-bottom);
-  padding-inline: 0;
+  padding-inline: 32px;
 }
 .ticket-detail-rail {
+  grid-area: 1 / 2;
   position: sticky;
   top: 20px;
   align-self: start;
@@ -62,7 +60,7 @@
   gap: 16px;
   min-width: 0;
   margin-top: var(--ticket-rail-inset);
-  padding: 0 2px 2px;
+  padding: 0 12px 2px;
   overflow: visible;
 }
 .ticket-rail-properties {

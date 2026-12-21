@@ -3,29 +3,11 @@ import { arrival, departure, rowTokens } from "@/components/ui/row-motion";
 import { ArrivingGroup } from "./ArrivingGroup";
 import { FoldingGroup } from "./FoldingGroup";
 import { useInboxAttention } from "@/features/tickets/use-inbox-attention";
+import { LoaderCircle } from "lucide-react";
 import {
-  Inbox,
-  CirclePlay,
-  ListTodo,
-  MessageSquarePlus,
-  MessagesSquare,
-  Workflow,
-  Trash2,
-  SquarePen,
-  ArrowUpRight,
-  CheckCheck,
-  Folder,
-  Layers,
-  FileText,
-  Paperclip,
-  Network,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Rows3,
-  LoaderCircle,
-  X,
-} from "lucide-react";
-import { DesktopIcon } from "@/components/ui/desktop-icon";
+  DesktopIcon,
+  type DesktopIconName,
+} from "@/components/ui/desktop-icon";
 import { plansClient, type PlanCounts } from "@/lib/api/plans";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { PlanRing } from "@/features/plans/PlanProgress";
@@ -66,7 +48,6 @@ import {
   useEffect,
   useId,
   useState,
-  type ComponentType,
   type ReactElement,
   type ReactNode,
   type RefObject,
@@ -140,7 +121,7 @@ function SidebarNavRows({
   return (
     <>
       <Item onSelect={onOpen}>
-        <ArrowUpRight aria-hidden="true" />
+        <DesktopIcon name="ArrowUpRight" />
         Open
         <Shortcut>↵</Shortcut>
       </Item>
@@ -218,12 +199,12 @@ type GroupEntry = {
  */
 function GroupMenu({
   label,
-  icon: Icon,
+  icon,
   entries,
   manage,
 }: {
   label: string;
-  icon: ComponentType<{ size?: number; "aria-hidden"?: boolean }>;
+  icon: DesktopIconName;
   entries: GroupEntry[];
   manage: { label: string; current: boolean; onSelect: () => void };
 }) {
@@ -238,7 +219,7 @@ function GroupMenu({
               isActive={!!current || manage.current}
               aria-label={name}
             >
-              <Icon size={16} aria-hidden />
+              <DesktopIcon name={icon} />
             </SidebarMenuButton>
           </DropdownMenuTrigger>
         </Tooltip>
@@ -258,7 +239,7 @@ function GroupMenu({
           </DropdownMenuRadioGroup>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={manage.onSelect}>
-            <Rows3 aria-hidden />
+            <DesktopIcon name="Rows3" />
             {manage.label}
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -269,11 +250,9 @@ function GroupMenu({
 
 /** The project glyph; dashed for "No project", the tickets that have none. */
 const projectIcon = (unlinked = false) => (
-  <Folder
-    size={16}
-    aria-hidden="true"
-    {...(unlinked && { style: { strokeDasharray: "2.5 2.5" } })}
-  />
+  <span className={unlinked ? "sidebar-project-unlinked" : undefined}>
+    <DesktopIcon name="Folder" />
+  </span>
 );
 
 export type View =
@@ -469,7 +448,7 @@ export function WorkspaceSidebar({
         icon: progress ? (
           <PlanRing name={plan.name} counts={progress} decorative />
         ) : (
-          <Layers size={16} aria-hidden="true" />
+          <DesktopIcon name="Layers" />
         ),
         count: progress
           ? `${progress.done}/${progress.todo + progress.in_progress + progress.in_review + progress.done}`
@@ -518,9 +497,9 @@ export function WorkspaceSidebar({
                 }
               >
                 {collapsed ? (
-                  <PanelLeftOpen aria-hidden="true" />
+                  <DesktopIcon name="PanelLeftOpen" />
                 ) : (
-                  <PanelLeftClose aria-hidden="true" />
+                  <DesktopIcon name="PanelLeftClose" />
                 )}
               </IconButton>
             )}
@@ -541,13 +520,13 @@ export function WorkspaceSidebar({
                   setCreating(true);
                 }}
               >
-                <SquarePen aria-hidden="true" />
+                <DesktopIcon name="SquarePen" />
               </Button>
             </Tooltip>
             {isMobile && (
               <SheetClose asChild>
                 <IconButton label="Close navigation" tooltipSide="bottom">
-                  <X aria-hidden="true" />
+                  <DesktopIcon name="X" />
                 </IconButton>
               </SheetClose>
             )}
@@ -584,7 +563,7 @@ export function WorkspaceSidebar({
                   onOpen={() => setView("inbox")}
                   action={{
                     label: "Mark all as read",
-                    icon: <CheckCheck aria-hidden="true" />,
+                    icon: <DesktopIcon name="CheckCheck" />,
                     run: markAllRead,
                     disabled: unreadEntries.length === 0,
                     ...(unreadEntries.length === 0 && {
@@ -598,7 +577,7 @@ export function WorkspaceSidebar({
                     aria-label={inboxLabel}
                     onClick={() => setView("inbox")}
                   >
-                    <Inbox size={16} />{" "}
+                    <DesktopIcon name="Inbox" />{" "}
                     <span className="sidebar-label">Inbox</span>
                     {(needsCount > 0 || unread) && (
                       <span className="sidebar-count" aria-hidden="true">
@@ -626,7 +605,7 @@ export function WorkspaceSidebar({
                   onOpen={() => scope("all")}
                   action={{
                     label: "New ticket",
-                    icon: <SquarePen aria-hidden="true" />,
+                    icon: <DesktopIcon name="SquarePen" />,
                     run: () => {
                       if (createDisabledReason) return;
                       createTriggerRef.current = null;
@@ -648,7 +627,7 @@ export function WorkspaceSidebar({
                     tooltip="All tickets"
                     onClick={() => scope("all")}
                   >
-                    <ListTodo size={16} />{" "}
+                    <DesktopIcon name="ListTodo" />{" "}
                     <span className="sidebar-label">All tickets</span>
                     {counts?.total !== undefined && (
                       <SidebarCount value={counts.total} />
@@ -662,7 +641,7 @@ export function WorkspaceSidebar({
                   tooltip="Ready"
                   onClick={() => scope("ready")}
                 >
-                  <CirclePlay size={16} />{" "}
+                  <DesktopIcon name="CirclePlay" />{" "}
                   <span className="sidebar-label">Ready</span>
                   {counts && <SidebarCount value={counts.ready} />}
                 </SidebarMenuButton>
@@ -687,7 +666,7 @@ export function WorkspaceSidebar({
                   onOpen={() => setView("chats")}
                   action={{
                     label: "New Chat",
-                    icon: <MessageSquarePlus aria-hidden="true" />,
+                    icon: <DesktopIcon name="MessageSquarePlus" />,
                     run: () => chat.requestChat({ kind: "new" }),
                   }}
                 >
@@ -697,7 +676,7 @@ export function WorkspaceSidebar({
                     aria-label={chatsName}
                     onClick={() => setView("chats")}
                   >
-                    <MessagesSquare size={16} />{" "}
+                    <DesktopIcon name="MessagesSquare" />{" "}
                     <span className="sidebar-label">Chats</span>
                     {(working > 0 || unreadChats > 0) && (
                       <span className="sidebar-count" aria-hidden="true">
@@ -723,7 +702,7 @@ export function WorkspaceSidebar({
                   aria-label={automationsLabel}
                   onClick={() => setView("automations")}
                 >
-                  <Workflow size={16} />{" "}
+                  <DesktopIcon name="Workflow" />{" "}
                   <span className="sidebar-label">Automations</span>
                   {runsWaiting > 0 && (
                     <span className="sidebar-count" aria-hidden="true">
@@ -756,7 +735,7 @@ export function WorkspaceSidebar({
                       <SidebarMenu>
                         <GroupMenu
                           label="Projects"
-                          icon={Folder}
+                          icon="Folder"
                           entries={projectEntries}
                           manage={{
                             label: "All projects",
@@ -817,7 +796,7 @@ export function WorkspaceSidebar({
                       <SidebarMenu>
                         <GroupMenu
                           label="Plans"
-                          icon={Layers}
+                          icon="Layers"
                           entries={planEntries}
                           manage={{
                             label: "All Plans",
@@ -904,7 +883,7 @@ export function WorkspaceSidebar({
                       tooltip="Documents"
                       onClick={() => setView("documents")}
                     >
-                      <FileText size={16} />{" "}
+                      <DesktopIcon name="FileText" />{" "}
                       <span className="sidebar-label">Documents</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
@@ -914,7 +893,7 @@ export function WorkspaceSidebar({
                       tooltip="Files"
                       onClick={() => setView("attachments")}
                     >
-                      <Paperclip size={16} />{" "}
+                      <DesktopIcon name="Paperclip" />{" "}
                       <span className="sidebar-label">Files</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
@@ -925,7 +904,7 @@ export function WorkspaceSidebar({
                         tooltip="Workspace graph"
                         onClick={() => openGraph?.("__workspace__")}
                       >
-                        <Network size={16} />{" "}
+                        <DesktopIcon name="Network" />{" "}
                         <span className="sidebar-label">Workspace graph</span>
                       </SidebarMenuButton>
                     </SidebarMenuItem>
@@ -958,7 +937,7 @@ export function WorkspaceSidebar({
               }
               onClick={() => scope("trash")}
             >
-              <Trash2 aria-hidden="true" />
+              <DesktopIcon name="Trash2" />
             </IconButton>
             <SidebarSyncStatus />
           </nav>
