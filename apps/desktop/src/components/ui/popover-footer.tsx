@@ -1,5 +1,5 @@
 import type { ComponentProps, ReactNode } from "react";
-import { ArrowUpRight, ChevronRight } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { cn } from "cn";
 import { Slot } from "radix-ui";
 import { Button } from "@/components/ui/button";
@@ -88,7 +88,6 @@ export function PopoverFooterRow({
   /** Runs an action here without opening a destination. */
   action?: boolean;
 }) {
-  const End = external ? ArrowUpRight : ChevronRight;
   return (
     <Button
       type={asChild ? undefined : "button"}
@@ -104,7 +103,12 @@ export function PopoverFooterRow({
       ) : (
         <span className="ui-popover-footer-label">{children}</span>
       )}
-      {!action && <End aria-hidden="true" />}
+      {!action && (
+        <DesktopIcon
+          name={external ? "ArrowUpRight" : "ChevronRight"}
+          size={14}
+        />
+      )}
     </Button>
   );
 }

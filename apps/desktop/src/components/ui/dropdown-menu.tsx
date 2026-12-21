@@ -3,12 +3,13 @@ import { preserveNewerFocus } from "@/components/ui/use-focus-return";
 import { useClosingOverlayRef } from "@/components/ui/use-closing-overlay-ref";
 import { cn } from "cn";
 import { Count } from "@/components/ui/count";
-import { CheckIcon, ChevronRightIcon } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 import { useOverlayBoundary } from "@/components/ui/overlay-boundary";
 import { scrollHost } from "@/components/ui/scroll-host";
 import { HighlightGroup } from "@/components/ui/highlight-group";
 import { RowHighlight } from "@/components/ui/row-highlight";
+import "./menu.css";
 
 /** Whether this menu level reserves the indicator column on every row (see context-menu.tsx). */
 const IndicatorColumn = React.createContext(false);
@@ -48,7 +49,7 @@ function DropdownMenuTrigger({
 /**
  * A menu (Paper & Dot, P3): actions or choices, below the trigger, inside the
  * nearest OverlayBoundary with 16px clearance, 220–280px wide by content, 5px
- * container padding. Rows are 32px with a 14px leading icon column, full-bleed
+ * container padding. Standard rows are 28px with a 14px leading icon column, full-bleed
  * 1px `--group-hairline` dividers, and quiet right-aligned monospace shortcuts.
  * Destructive rows go last after a divider with `--error-surface` hover. Never
  * a one-item menu: make that one action a direct button.
@@ -187,7 +188,7 @@ function DropdownMenuCheckboxItem({
         className="pointer-events-none absolute right-2 flex size-3.5 items-center justify-center"
       >
         <DropdownMenuPrimitive.ItemIndicator>
-          <CheckIcon className="size-3.5 text-foreground" />
+          <DesktopIcon name="Check" size={14} className="text-foreground" />
         </DropdownMenuPrimitive.ItemIndicator>
       </span>
       <RowHighlight />
@@ -237,7 +238,7 @@ function DropdownMenuRadioItem({
       {/* The current value wears a trailing check, as in every choice list (P3). */}
       <span className="pointer-events-none absolute right-2 flex size-3.5 items-center justify-center">
         <DropdownMenuPrimitive.ItemIndicator>
-          <CheckIcon className="size-3.5 text-foreground" />
+          <DesktopIcon name="Check" size={14} className="text-foreground" />
         </DropdownMenuPrimitive.ItemIndicator>
       </span>
       <RowHighlight />
@@ -321,14 +322,47 @@ function DropdownMenuMeta({
   );
 }
 
+const Submenu = React.createContext<{
+  trigger: React.RefObject<HTMLDivElement | null>;
+  close: () => void;
+} | null>(null);
+
 function DropdownMenuSub({
+  open: controlled,
+  defaultOpen = false,
+  onOpenChange,
+  children,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Sub>) {
-  return <DropdownMenuPrimitive.Sub data-slot="dropdown-menu-sub" {...props} />;
+  const [own, setOwn] = React.useState(defaultOpen);
+  const trigger = React.useRef<HTMLDivElement>(null);
+  const open = controlled ?? own;
+  function change(next: boolean) {
+    if (next === open) return;
+    if (controlled === undefined) setOwn(next);
+    onOpenChange?.(next);
+  }
+  function close() {
+    change(false);
+    trigger.current?.focus();
+  }
+  return (
+    <Submenu value={{ trigger, close }}>
+      <DropdownMenuPrimitive.Sub
+        data-slot="dropdown-menu-sub"
+        open={open}
+        onOpenChange={change}
+        {...props}
+      >
+        {children}
+      </DropdownMenuPrimitive.Sub>
+    </Submenu>
+  );
 }
 
 function DropdownMenuSubTrigger({
   className,
+  ref,
   inset,
   children,
   ...props
@@ -336,8 +370,11 @@ function DropdownMenuSubTrigger({
   inset?: boolean;
 }) {
   const reserved = React.use(IndicatorColumn);
+  const trigger = React.use(Submenu)?.trigger;
+  React.useImperativeHandle(ref, () => trigger?.current ?? null);
   return (
     <DropdownMenuPrimitive.SubTrigger
+      ref={trigger}
       data-slot="dropdown-menu-sub-trigger"
       data-inset={inset}
       className={cn(
@@ -348,7 +385,9 @@ function DropdownMenuSubTrigger({
       {...props}
     >
       {children}
-      <ChevronRightIcon
+      <DesktopIcon
+        name="ChevronRight"
+        size={14}
         className={cn(
           "size-3.5",
           // With the column reserved, the chevron hangs in it like a check.
@@ -370,6 +409,7 @@ function DropdownMenuSubContent({
   collisionBoundary,
   indicators = false,
   children,
+  onEscapeKeyDown,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent> & {
   indicators?: boolean;
@@ -377,12 +417,20 @@ function DropdownMenuSubContent({
   const contentRef = useClosingOverlayRef(ref);
   const boundary = useOverlayBoundary();
   const group = React.useId();
+  const submenu = React.use(Submenu);
   return (
     <DropdownMenuPrimitive.Portal>
       <ScrollingSubContent
         layoutScroll
         ref={contentRef}
         data-slot="dropdown-menu-sub-content"
+        onEscapeKeyDown={(event) => {
+          onEscapeKeyDown?.(event);
+          if (!submenu || event.defaultPrevented) return;
+          // Radix's default Escape closes the entire menu chain.
+          event.preventDefault();
+          submenu.close();
+        }}
         collisionPadding={collisionPadding}
         collisionBoundary={collisionBoundary ?? boundary}
         className={cn(

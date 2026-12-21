@@ -1,6 +1,6 @@
 import * as React from "react";
 import { cn } from "cn";
-import { XIcon } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Dialog as DialogPrimitive } from "radix-ui";
 
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import {
   openRecordTarget,
 } from "@/lib/context-menu-policy";
 import { spring } from "@/lib/motion-tokens";
+import "./dialog.css";
 
 // The opener, which focus returns to when the dialog closes.
 const DialogInvocation = React.createContext<HTMLElement | null>(null);
@@ -191,7 +192,7 @@ function DialogContent({
               size="icon-sm"
               className="absolute right-3 top-3"
             >
-              <XIcon />
+              <DesktopIcon name="X" />
               <span className="sr-only">Close</span>
             </Button>
           </DialogPrimitive.Close>
@@ -224,7 +225,7 @@ function DialogHeader({
             size="icon-sm"
             className="ui-dialog-header-close absolute -right-3 -top-3"
           >
-            <XIcon />
+            <DesktopIcon name="X" />
             <span className="sr-only">Close</span>
           </Button>
         </DialogPrimitive.Close>

@@ -9,13 +9,14 @@ import * as React from "react";
 import { preserveNewerFocus } from "@/components/ui/use-focus-return";
 import { useClosingOverlayRef } from "@/components/ui/use-closing-overlay-ref";
 import { cn } from "cn";
-import { CheckIcon, ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { ContextMenu as ContextMenuPrimitive } from "radix-ui";
 import { useOverlayBoundary } from "@/components/ui/overlay-boundary";
 import { scrollHost } from "@/components/ui/scroll-host";
 import { HighlightGroup } from "@/components/ui/highlight-group";
 import { RowHighlight } from "@/components/ui/row-highlight";
 import "./context-menu.css";
+import "./menu.css";
 
 const ScrollingContent = scrollHost(ContextMenuPrimitive.Content);
 const ScrollingSubContent = scrollHost(ContextMenuPrimitive.SubContent);
@@ -244,7 +245,7 @@ function ContextMenuCheckboxItem({
       {children}
       <span data-slot="dropdown-menu-check" className={indicator}>
         <ContextMenuPrimitive.ItemIndicator>
-          <CheckIcon className="size-3.5 text-foreground" />
+          <DesktopIcon name="Check" size={14} className="text-foreground" />
         </ContextMenuPrimitive.ItemIndicator>
       </span>
       <RowHighlight />
@@ -273,7 +274,7 @@ function ContextMenuRadioItem({
       {children}
       <span data-slot="dropdown-menu-check" className={indicator}>
         <ContextMenuPrimitive.ItemIndicator>
-          <CheckIcon className="size-3.5 text-foreground" />
+          <DesktopIcon name="Check" size={14} className="text-foreground" />
         </ContextMenuPrimitive.ItemIndicator>
       </span>
       <RowHighlight />
@@ -474,7 +475,7 @@ function ContextMenuSubTrigger({
       {...props}
     >
       {children}
-      <ChevronRightIcon className={cn(indicator, "size-3.5")} />
+      <DesktopIcon name="ChevronRight" size={14} className={indicator} />
       <RowHighlight />
     </ContextMenuPrimitive.SubTrigger>
   );
@@ -535,6 +536,7 @@ function SubMenuLevel({
   indicators = false,
   backLabel,
   children,
+  onEscapeKeyDown,
   ...props
 }: SubContentProps) {
   const sub = React.use(SubContext);
@@ -548,6 +550,13 @@ function SubMenuLevel({
       layoutScroll
       ref={contentRef}
       data-slot="context-menu-sub-content"
+      onEscapeKeyDown={(event) => {
+        onEscapeKeyDown?.(event);
+        if (!sub || event.defaultPrevented) return;
+        // Match the Back row: dismiss this level and return to its opener.
+        event.preventDefault();
+        sub.close();
+      }}
       data-narrow={narrow ? "" : undefined}
       data-covered={covered ? "" : undefined}
       // Never past the window edge: when there is no room beside its row,
@@ -577,7 +586,7 @@ function SubMenuLevel({
                     sub.close();
                   }}
                 >
-                  <ChevronLeftIcon aria-hidden="true" />
+                  <DesktopIcon name="ChevronLeft" size={14} />
                   {label}
                   <RowHighlight />
                 </ContextMenuPrimitive.Item>
