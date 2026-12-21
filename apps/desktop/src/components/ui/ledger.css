@@ -4,16 +4,22 @@
 [data-slot="item"][data-variant="ledger-group"] {
   border-radius: var(--radius-card);
 }
-.ui-item-ledger:focus-within {
-  background: transparent;
-}
-.ui-item-ledger:hover {
-  background: var(--hover);
-}
-.ui-item-ledger {
+.ui-item-ledger,
+.ui-item-navigator {
   position: relative;
 }
-.ui-item-ledger + .ui-item-ledger::before {
+.ui-item-ledger:focus-within,
+.ui-item-navigator:focus-within {
+  background: transparent;
+}
+.ui-item-ledger:hover,
+.ui-item-navigator:hover {
+  background: var(--hover);
+}
+:is(
+  .ui-item-ledger + .ui-item-ledger,
+  .ui-item-navigator + .ui-item-navigator
+)::before {
   position: absolute;
   inset: 0 10px auto;
   border-block-start: 1px solid var(--group-hairline);
@@ -91,7 +97,7 @@
 .ticket-list .ticket-row:focus-visible {
   outline: none;
 }
-.ui-item-ledger:has(.ticket-row:focus-visible) {
+:is(.ui-item-ledger, .ui-item-navigator):has(.ticket-row:focus-visible) {
   outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: var(--focus-outline-inset);
 }
@@ -194,16 +200,8 @@
 .ui-item-navigator {
   border-radius: var(--radius-card);
 }
-.ui-item-navigator:hover,
-.ui-item-navigator:focus-within {
-  background: var(--hover);
-}
 .ui-item-navigator .ticket-row {
   border-radius: var(--radius-card);
-}
-.ui-item-navigator:has(.ticket-row:focus-visible) {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
 }
 .ui-item-navigator .ticket-navigator-caption,
 .ui-item-navigator .ticket-row-time,

@@ -37,7 +37,11 @@ export function Time({
   if (exact === value) return <span className={className}>{value}</span>;
   return (
     <Tooltip content={exact}>
-      <time dateTime={value} tabIndex={focusable ? 0 : -1} className={className}>
+      <time
+        dateTime={value}
+        tabIndex={focusable ? 0 : -1}
+        className={className}
+      >
         {text}
       </time>
     </Tooltip>

@@ -2,7 +2,10 @@ import * as React from "react";
 import { m } from "motion/react";
 import { cn } from "cn";
 import type { LucideIcon } from "lucide-react";
-import { DesktopIcon, type DesktopIconName } from "@/components/ui/desktop-icon";
+import {
+  DesktopIcon,
+  type DesktopIconName,
+} from "@/components/ui/desktop-icon";
 import { Expand, Presence } from "@/components/ui/motion";
 import { arrival, departure, glide } from "@/components/ui/row-motion";
 import "./density.css";

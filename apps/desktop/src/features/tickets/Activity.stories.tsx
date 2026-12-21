@@ -26,7 +26,10 @@ function ActivitySample({
   const author = agent ? "Codex" : "You";
   const report = {
     activity_id: "release-report",
-    brief: { text: "Keyboard checks passed. The release notes are ready.", truncated: false },
+    brief: {
+      text: "Keyboard checks passed. The release notes are ready.",
+      truncated: false,
+    },
     reported_at: "2026-11-28T10:12:00Z",
     updated_at: "2026-11-28T10:12:00Z",
     editing_agent: agent ? author : null,
@@ -34,7 +37,12 @@ function ActivitySample({
   };
   return (
     <div className="activity mx-auto max-w-2xl">
-      <section ref={latest} aria-label="Latest update" tabIndex={-1} className="mb-4">
+      <section
+        ref={latest}
+        aria-label="Latest update"
+        tabIndex={-1}
+        className="mb-4"
+      >
         <h2>Latest update</h2>
         <p>{report.brief.text}</p>
       </section>
