@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, FileText, Layers } from "lucide-react";
+import { ChevronDown, ChevronRight, Layers } from "lucide-react";
+import { Icon } from "@/components/ui/icon";
 import { Count } from "@/components/ui/count";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
@@ -188,7 +189,7 @@ function AttachmentStackRow({
                   {source.kind === "ticket" ? (
                     <StatusIcon status={source.status} size={14} />
                   ) : source.kind === "document" ? (
-                    <FileText size={14} aria-hidden="true" />
+                    <Icon name="FileText" size={14} />
                   ) : (
                     <Layers size={14} aria-hidden="true" />
                   )}
