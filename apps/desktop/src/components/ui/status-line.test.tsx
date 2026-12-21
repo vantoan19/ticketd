@@ -177,3 +177,27 @@ test("keyboard Undo keeps a return target through a retry failure and dismissal"
   expect(screen.queryByRole("alert")).toBeNull();
   expect(document.activeElement).toBe(edit);
 });
+
+test("only the pending action shows progress and keeps focus", async () => {
+  region();
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  act(() =>
+    post({
+      message: "Two destinations are available",
+      action: { label: "Open report", run: () => {} },
+      secondaryAction: { label: "Open folder", run: () => pending },
+    }),
+  );
+  const report = screen.getByRole("button", { name: "Open report" });
+  const folder = screen.getByRole("button", { name: "Open folder" });
+  folder.focus();
+  fireEvent.click(folder);
+  expect(folder.getAttribute("aria-busy")).toBe("true");
+  expect(report.getAttribute("aria-busy")).toBeNull();
+  expect(report).toHaveProperty("disabled", true);
+  expect(document.activeElement).toBe(folder);
+  await act(async () => finish());
+});

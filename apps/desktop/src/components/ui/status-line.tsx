@@ -252,8 +252,8 @@ function FloatingLine({
       : STATUS_LINE_TIMINGS.plain;
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const [running, setRunning] = useState(false);
-  const paused = hovered || focused || running;
+  const [running, setRunning] = useState<"primary" | "secondary" | null>(null);
+  const paused = hovered || focused || running !== null;
   const actionRef = useRef<HTMLButtonElement>(null);
   const lineRef = useRef<HTMLDivElement>(null);
   // Where focus goes when the person closes the line from inside it.
@@ -313,8 +313,8 @@ function FloatingLine({
   // The line waits for the action on purpose: a failed Undo replaces it with
   // "Couldn't undo…" (and Retry), so closing it at the click would flash it away
   // and back. It fades in --dur-exit once the action has succeeded.
-  async function act(action: StatusLineAction) {
-    setRunning(true);
+  async function act(action: StatusLineAction, slot: "primary" | "secondary") {
+    setRunning(slot);
     try {
       await action.run();
       close();
@@ -335,7 +335,7 @@ function FloatingLine({
         { id, action: failedAction },
       );
     } finally {
-      setRunning(false);
+      setRunning(null);
     }
   }
 
@@ -385,8 +385,9 @@ function FloatingLine({
           ref={actionRef}
           variant="ghost"
           size="sm"
-          busy={running}
-          onClick={() => void act(action)}
+          busy={running === "primary"}
+          disabled={running === "secondary"}
+          onClick={() => void act(action, "primary")}
         >
           {action.label}
         </Button>
@@ -395,9 +396,11 @@ function FloatingLine({
         <Button
           variant="ghost"
           size="sm"
-          busy={running}
+          busy={running === "secondary"}
+          disabled={running === "primary"}
           onClick={() => {
-            if (shown.secondaryAction) void act(shown.secondaryAction);
+            if (shown.secondaryAction)
+              void act(shown.secondaryAction, "secondary");
           }}
         >
           {shown.secondaryAction.label}

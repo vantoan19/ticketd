@@ -52,6 +52,11 @@ export function FailureDetails({
   const id = useId();
   const { copied, error, copy } = useCopy();
   if (!details) return null;
+  const chevron = (
+    <span className={cn("inline-flex", open && "rotate-90")}>
+      <DesktopIcon name="ChevronRight" size={14} />
+    </span>
+  );
   const trigger = iconOnly ? (
     <IconButton
       type="button"
@@ -63,11 +68,7 @@ export function FailureDetails({
         onClick: () => setOpen((value) => !value),
       })}
     >
-      <DesktopIcon
-        name="ChevronRight"
-        size={14}
-        className={open ? "rotate-90" : undefined}
-      />
+      {chevron}
     </IconButton>
   ) : (
     <Button
@@ -80,11 +81,7 @@ export function FailureDetails({
         onClick: () => setOpen((value) => !value),
       })}
     >
-      <DesktopIcon
-        name="ChevronRight"
-        size={14}
-        className={open ? "rotate-90" : undefined}
-      />
+      {chevron}
       Details
     </Button>
   );
