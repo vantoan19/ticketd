@@ -1182,8 +1182,10 @@ test("Plan Flow uses all members, selects only incident edges, opens tickets and
       .getByRole("button", { name: /^T-KQ14 / })
       .getAttribute("aria-pressed"),
   ).toBe("true");
-  // Closing the ticket tab returns to the full Flow with the card still selected.
-  fireEvent.click(screen.getByRole("button", { name: "Close T-KQ14" }));
+  // Closing the ticket tab returns to the selected card in the full Flow.
+  const close = screen.getByRole("button", { name: "Close T-KQ14" });
+  close.focus();
+  fireEvent.click(close);
   await vi.waitFor(() =>
     expect(
       screen.queryByRole("button", { name: "Open T-KQ14 as main view" }),
@@ -1191,6 +1193,7 @@ test("Plan Flow uses all members, selects only incident edges, opens tickets and
   );
   const returned = screen.getByRole("button", { name: /^T-KQ14 / });
   expect(returned.getAttribute("aria-pressed")).toBe("true");
+  expect(document.activeElement).toBe(returned);
   expect(screen.getByRole("button", { name: "Flow" })).toBeTruthy();
   const cardBeforeNavigation = await screen.findByRole("button", {
     name: "T-KQ15 Drop indicator",

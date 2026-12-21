@@ -1015,6 +1015,31 @@ export function TicketWorkspaceView({
       ? (activeTab.reference ?? activeTab.id)
       : null;
   }, [planTabSnapshot, planTabsPanelOpen]);
+  const flowTicketTabOwner = useRef<typeof planTabStore>(null);
+  useLayoutEffect(() => {
+    const previousOwner = flowTicketTabOwner.current;
+    flowTicketTabOwner.current =
+      dependenciesOpen && activePlanTicketRef ? planTabStore : null;
+    // An owned tab closes through the tab store, outside the detail pane's return path.
+    if (
+      planMainObjectActive &&
+      dependenciesOpen &&
+      previousOwner === planTabStore &&
+      previousOwner &&
+      planTabSnapshot?.open.length === 0 &&
+      document.activeElement === document.body
+    ) {
+      workspaceRef.current
+        ?.querySelector<HTMLElement>('.plan-flow [aria-pressed="true"]')
+        ?.focus({ preventScroll: true });
+    }
+  }, [
+    activePlanTicketRef,
+    dependenciesOpen,
+    planMainObjectActive,
+    planTabSnapshot,
+    planTabStore,
+  ]);
   const planTabsRunningTerminal = Boolean(
     scopedPlan &&
     mainTabs.extensions.hasRunningTerminal?.({
