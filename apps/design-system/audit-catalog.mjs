@@ -298,7 +298,19 @@ export function audit(
         new Set(matches.map((entry) => entry.title)).size > 1,
       );
     }
-  return { rows, other, errors: [...new Set(errors)] };
+  return {
+    rows,
+    stories: stories.map((entry) => ({
+      id: entry.id,
+      title: entry.title,
+      name: entry.name,
+      source: sourcePath(entry.importPath),
+      tags: entry.tags,
+      approved: approved(entry),
+    })),
+    other,
+    errors: [...new Set(errors)],
+  };
 }
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -331,6 +343,10 @@ if (import.meta.main) {
   log(
     report.rows.length +
       " coverage entries, " +
+      report.stories.filter((story) => story.approved).length +
+      " approved references, " +
+      report.stories.length +
+      " stories, " +
       report.errors.length +
       " defects",
   );

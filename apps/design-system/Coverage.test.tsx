@@ -24,6 +24,24 @@ test("inspect family states, follow the checks and filter the inventory", () => 
     <Coverage
       report={{
         rows: [row, { ...row, label: "dialog", review: ["Review focus"] }],
+        stories: [
+          {
+            id: "fields--default",
+            name: "Entry",
+            title: "Fields",
+            source: "field.stories.tsx",
+            tags: ["canonical", "manifest"],
+            approved: true,
+          },
+          {
+            id: "fields--error",
+            name: "Failed save",
+            title: "Fields",
+            source: "field.stories.tsx",
+            tags: [],
+            approved: false,
+          },
+        ],
         errors: ["Broken source"],
         other: [
           {
@@ -36,6 +54,9 @@ test("inspect family states, follow the checks and filter the inventory", () => 
       }}
     />,
   );
+  expect(
+    screen.getByRole("region", { name: "Catalog checks" }).textContent,
+  ).toContain("1 of 2 stories approved as references");
   expect(screen.getByText("Broken source")).toBeTruthy();
   expect(screen.getByText(/Legacy/)).toBeTruthy();
   fireEvent.change(screen.getByRole("searchbox"), {
@@ -81,6 +102,7 @@ test("Coverage finds the Ticket picker by component name or readable label", () 
     <Coverage
       report={{
         rows: [row, { ...row, label: "tag-picker" }],
+        stories: [],
         errors: [],
         other: [],
       }}
