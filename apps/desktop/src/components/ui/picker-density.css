@@ -26,7 +26,7 @@
   --choice-tall-height: 36px;
 }
 
-.choice-check {
+:is([data-slot="choice-check"], [data-slot="select-item-indicator"]) svg {
   color: var(--foreground);
 }
 

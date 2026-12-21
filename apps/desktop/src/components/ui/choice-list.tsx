@@ -167,11 +167,12 @@ export function ChoiceList({
         </span>
       )}
       {marks && (
-        <DesktopIcon
-          name="Check"
-          size={14}
-          className={chosen(choice.value) ? "choice-check" : "invisible"}
-        />
+        <span
+          data-slot="choice-check"
+          className={chosen(choice.value) ? undefined : "invisible"}
+        >
+          <DesktopIcon name="Check" size={14} />
+        </span>
       )}
     </CommandItem>
   );
