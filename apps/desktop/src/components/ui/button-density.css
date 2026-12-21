@@ -36,3 +36,10 @@
 [data-density~="nav"] .ui-button:disabled {
   opacity: 0.55;
 }
+
+@media (pointer: coarse) {
+  [data-icon-action] {
+    min-width: var(--target-coarse);
+    min-height: var(--target-coarse);
+  }
+}

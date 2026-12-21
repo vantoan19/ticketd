@@ -9,7 +9,7 @@ const meta = {
     docs: {
       description: {
         component: [
-          "Use one primary action per surface. For a secondary action on a recessed tray, choose paper.",
+          "Use one filled primary action per group. In a dialog, keep Cancel next to the commit action. Keep the label in place while pending and use the busy state to preserve focus and suppress repeat activation. Pair a bound shortcut with aria-keyshortcuts.",
           "[Button source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/button.tsx) · [Interaction guidance](https://github.com/vantoan19/ticketd/blob/main/docs/design/components.md#control-and-state-recipes)",
         ].join("\n\n"),
       },
@@ -71,6 +71,7 @@ type Story = StoryObj<typeof meta>;
 
 /** Save changes or submit a form with the single primary action on this surface. */
 export const Primary: Story = {
+  args: { size: "sm" },
   tags: [
     "canonical",
     "manifest",
@@ -98,7 +99,7 @@ export const Disabled: Story = {
 };
 
 export const Busy: Story = {
-  args: { busy: true, children: "Saving…" },
+  args: { busy: true, size: "sm" },
   parameters: {
     docs: {
       description: {
