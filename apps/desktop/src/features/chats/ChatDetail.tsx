@@ -184,6 +184,7 @@ import { LinkPicker, RecordChip } from "@/features/chats/LinkPicker";
 import {
   canPickHistoryMessage,
   composerControls,
+  lastOf,
   steerableQueued,
   composerPlaceholder,
   firstNew,
@@ -975,7 +976,7 @@ function Conversation({
     [all, chatAgents],
   );
   // The running Turn answers whoever its latest input was for.
-  const lastInput = all.findLast((item) => item.kind === "user");
+  const lastInput = lastOf(all, (item) => item.kind === "user");
   const turnRecipient = turnRuns(chat)
     ? ((lastInput && addressed.get(lastInput.id)?.id) ?? null)
     : undefined;

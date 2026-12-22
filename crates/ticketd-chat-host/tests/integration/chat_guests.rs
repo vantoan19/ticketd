@@ -9,7 +9,10 @@ use ticketd_chat_host::{
     ChatHost, EventKind, NativeSessionId, NativeTurnId, SendMode, SessionStart, Submission,
     SubmissionKind, TurnOutcome, WorkspaceOpener,
 };
-use ticketd_core::{AgentChanges, ChatLink, ChatLinkKind, NewChat, Workspace, WorkspaceSession};
+use ticketd_core::{
+    AgentChanges, AgentHarness, ChatLink, ChatLinkKind, NewChat, RunsWith, Workspace,
+    WorkspaceSession,
+};
 use ticketd_test_support::chat::{FakeAdapter, Written, chat_host_with_memory};
 use ticketd_test_support::workspace::temp_workspace;
 
@@ -49,6 +52,10 @@ impl Fixture {
             core.create_agent(AgentChanges {
                 name: Some(name.into()),
                 instructions: Some(instructions.into()),
+                runs_with: Some(RunsWith {
+                    harness: AgentHarness::Codex,
+                    model: None,
+                }),
                 ..AgentChanges::default()
             })
             .unwrap()

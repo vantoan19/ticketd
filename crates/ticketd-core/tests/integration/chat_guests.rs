@@ -36,6 +36,10 @@ fn fixture() -> Fixture {
             .create_agent(AgentChanges {
                 name: Some(name.into()),
                 instructions: Some(instructions.into()),
+                runs_with: Some(ticketd_core::RunsWith {
+                    harness: ticketd_core::AgentHarness::Codex,
+                    model: None,
+                }),
                 ..AgentChanges::default()
             })
             .unwrap()
@@ -160,7 +164,7 @@ fn an_agent_on_another_app_is_refused_rather_than_answered_by_this_one() {
             &reviewer,
             AgentChanges {
                 runs_with: Some(ticketd_core::RunsWith {
-                    harness: ticketd_core::AgentHarness::Claude,
+                    harness: ticketd_core::AgentHarness::ClaudeCode,
                     model: None,
                 }),
                 ..AgentChanges::default()
@@ -209,7 +213,7 @@ fn a_chat_offers_the_agents_that_run_on_its_app() {
         .create_agent(AgentChanges {
             name: Some("Writer".into()),
             runs_with: Some(ticketd_core::RunsWith {
-                harness: ticketd_core::AgentHarness::Claude,
+                harness: ticketd_core::AgentHarness::ClaudeCode,
                 model: None,
             }),
             ..AgentChanges::default()
