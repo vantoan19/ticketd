@@ -13,6 +13,7 @@ use ticketd_core::{
     WriteResult,
 };
 
+mod artifact;
 mod instructions;
 mod output;
 mod retry;
@@ -585,6 +586,11 @@ enum Command {
     /// Read or change Workspace and Project instructions
     #[command(args_conflicts_with_subcommands = true)]
     Instructions(instructions::Arguments),
+    /// Save and read Artifacts: deliverables made of complete, immutable versions of Files
+    Artifact {
+        #[command(subcommand)]
+        command: artifact::ArtifactCommand,
+    },
     /// Manage workspace file snapshots without the desktop running
     Attachment {
         #[command(subcommand)]
@@ -1837,6 +1843,7 @@ fn argument_help(parents: &[String], id: &str) -> Option<&'static str> {
     let group = parents.get(1).map(String::as_str).unwrap_or("");
     Some(match id {
         "id" => match group {
+            "artifact" => "The Artifact ID (see `artifact list`)",
             "attachment" => "The Attachment ID (see `attachment list`)",
             "document" => "The Document ID (see `document recent` or `document search`)",
             "plan" => "The Plan ID (see `plan list`)",
@@ -1978,6 +1985,7 @@ impl Command {
                     | AttachmentCommand::Restore { request_id, .. }
                     | AttachmentCommand::Rename { request_id, .. },
             } => request_id.as_deref(),
+            Self::Artifact { command } => command.request_id(),
             Self::Work {
                 command:
                     WorkCommand::Start { ticket, .. }
@@ -2156,6 +2164,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
     }
     let text = match command {
         Command::Instructions(args) => instructions::run(&mut workspace, args)?,
+        Command::Artifact { command } => artifact::run(&mut workspace, command)?,
         Command::Attachment { command } => attachment_command(&mut workspace, command)?,
         Command::Document { command } => match command {
             DocumentCommand::References { id, offset } => {
