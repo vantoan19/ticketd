@@ -167,6 +167,9 @@ fn editing_changes_text_and_scope_and_forgetting_leaves_nothing_behind() {
     assert_ne!(edited.revision, saved.revision);
     assert_eq!(recalled(&workspace, &reviewer, None, "prices"), ["Prices are in USD."]);
 
+    let export = workspace.export().unwrap().to_string();
+    assert!(!export.contains("Prices are in"), "{export}");
+
     let was = workspace.forget_agent_memory(&saved.id).unwrap();
     assert_eq!(was, edited);
     assert!(recalled(&workspace, &reviewer, None, "prices").is_empty());
@@ -175,8 +178,6 @@ fn editing_changes_text_and_scope_and_forgetting_leaves_nothing_behind() {
         workspace.edit_agent_memory(&saved.id, "Prices are in USD.", MemoryScope::AllProjects),
         Err(Error::AgentMemoryNotFound(_))
     ));
-    let export = workspace.export().unwrap().to_string();
-    assert!(!export.contains("Prices are in"), "{export}");
 }
 
 #[test]

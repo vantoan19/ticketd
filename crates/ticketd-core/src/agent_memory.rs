@@ -15,12 +15,6 @@ use uuid::Uuid;
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 use crate::{Error, SyncRecord, SyncValue, Workspace};
 
-const SAVED_TABLE: Table = Table::exported(
-    "agent_memories",
-    "id, agent_id, project_id, all_projects, text, source, forgotten, alternatives, created_at",
-    Moves,
-);
-
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
     migrations: &[Migration {
@@ -34,7 +28,11 @@ pub(crate) const STORAGE: Storage = Storage {
             crate::sync::migrate_agent_memory_capture(transaction)
         },
         tables: &[
-            SAVED_TABLE,
+            Table::omitted(
+                "agent_memories",
+                "private to its Agent: travels in backups and Workspace sync only",
+                Moves,
+            ),
             Table::omitted(
                 "agent_memory_suggestions",
                 "offered on this desktop and not yet accepted",
