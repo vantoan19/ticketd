@@ -31,6 +31,12 @@
   margin-right: auto;
 }
 
+.ui-dialog[data-surface="create"] .dialog-shell-note:not(:empty) {
+  flex-basis: max-content;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .create-form {
   gap: 10px;
 }
