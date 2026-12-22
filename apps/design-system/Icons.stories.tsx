@@ -56,7 +56,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Use the 16 px default for navigation, 14 px for compact metadata and 20 px for standalone actions. Leave the icon decorative when its control already has an accessible name. Tab to File details and press Enter to open it. Escape returns focus. [Icon source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/desktop-icon.tsx) · [Icon guidance](https://github.com/vantoan19/ticketd/blob/main/docs/design/foundations.md#spacing-sizing-icons-and-tooltips)",
+          "Use the 16 px default for navigation, 14 px for compact metadata and 20 px for standalone actions. Leave the icon decorative when its control already has an accessible name. Tab to File details and press Enter to open it. Escape returns focus. [Icon source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/desktop-icon.tsx) · [Icon checks](https://github.com/vantoan19/ticketd/blob/main/apps/design-system/Icons.test.tsx) · [Icon guidance](https://github.com/vantoan19/ticketd/blob/main/docs/design/foundations.md#spacing-sizing-icons-and-tooltips)",
       },
     },
   },
@@ -64,7 +64,14 @@ const meta = {
 export default meta;
 
 export const SizesAndNames: StoryObj<typeof meta> = {
-  tags: ["canonical", "manifest", "intent-icon"],
+  tags: [
+    "canonical",
+    "manifest",
+    "intent-icon",
+    "intent-desktop-icon",
+    "source:apps/desktop/src/components/ui/desktop-icon.tsx",
+    "check:apps/design-system/Icons.test.tsx",
+  ],
   play: async ({ canvasElement }) => {
     const trigger = within(canvasElement).getByRole("button", {
       name: "File details",

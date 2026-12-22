@@ -77,5 +77,6 @@ export const Multiple: StoryObj<typeof meta> = {
     "intent-choice-list",
     "intent-multi-select",
     "intent-search-options",
+    "intent-desktop-icon-in-a-choice-list",
   ],
 };
