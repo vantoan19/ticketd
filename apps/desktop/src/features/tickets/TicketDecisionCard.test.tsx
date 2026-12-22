@@ -2047,6 +2047,11 @@ test("Decision card footer keeps both full and compact 1/2 acceptance labels and
   );
   const acceptanceBtn = card.getByRole("button", { name: "Acceptance 1 of 2" });
   expect(
+    acceptanceBtn
+      .closest('[data-slot="card-footer"]')
+      ?.getAttribute("data-size"),
+  ).toBe("tray");
+  expect(
     acceptanceBtn.querySelector(".ticket-acceptance-long")?.textContent,
   ).toBe("Acceptance 1 of 2");
   expect(
@@ -2060,4 +2065,11 @@ test("Decision card footer keeps both full and compact 1/2 acceptance labels and
   expect(
     sendBackAcceptance.querySelector(".ticket-acceptance-short")?.textContent,
   ).toBe("1/2");
+  const reason = card.getByRole("textbox", { name: "What needs to change?" });
+  expect(document.activeElement).toBe(reason);
+  fireEvent.change(reason, { target: { value: "Check the retry." } });
+  fireEvent.keyDown(reason, { key: "Escape" });
+  expect(document.activeElement).toBe(
+    card.getByRole("button", { name: "Send back" }),
+  );
 });

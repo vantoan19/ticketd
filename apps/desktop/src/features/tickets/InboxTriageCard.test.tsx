@@ -118,6 +118,9 @@ test("a due reminder on a Ticket in Trash can be cleared, but not replied to", a
   );
   render(card(entry({}), ticket(true)));
   const clear = await screen.findByRole("button", { name: /Clear reminder/ });
+  expect(
+    clear.closest('[data-slot="card-footer"]')?.getAttribute("data-size"),
+  ).toBe("wide");
   expect((clear as HTMLButtonElement).disabled).toBe(false);
   expect(
     (screen.getByRole("button", { name: /Snooze/ }) as HTMLButtonElement)
@@ -263,9 +266,24 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
 
     const footer = region.querySelector('[data-slot="card-footer"]');
     expect(footer).not.toBeNull();
-    expect(footer?.getAttribute("data-size")).toBe("wide");
+    expect(footer?.getAttribute("data-size")).toBe("tray");
     const footerButtons = within(footer as HTMLElement).getAllByRole("button");
     expect(footerButtons).toEqual([markRead, remind, reply, sendBack, done]);
+
+    sendBack.focus();
+    fireEvent.keyDown(sendBack, { key: "b" });
+    const reason = within(region).getByRole("textbox", {
+      name: "What needs to change?",
+    });
+    expect(document.activeElement).toBe(reason);
+    fireEvent.change(reason, { target: { value: "Check the retry." } });
+    fireEvent.keyDown(reason, { key: "Escape" });
+    expect(document.activeElement).toBe(
+      within(region).getByRole("button", { name: "Send back" }),
+    );
+    expect(
+      bridge.invoke.mock.calls.some(([command]) => command === "send_back"),
+    ).toBe(false);
 
     // Existing keyboard shortcuts (R, H, Mod+Enter, E) continue to work.
     fireEvent.keyDown(document.body, { key: "r" });
@@ -291,7 +309,9 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
     );
 
     await vi.waitFor(() =>
-      expect((markRead as HTMLButtonElement).disabled).toBe(false),
+      expect(
+        within(region).getByRole("button", { name: "Mark read" }),
+      ).toHaveProperty("disabled", false),
     );
     fireEvent.keyDown(document.body, { key: "e" });
     await vi.waitFor(() =>

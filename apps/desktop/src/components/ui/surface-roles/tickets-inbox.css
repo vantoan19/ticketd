@@ -121,11 +121,11 @@
   font-size: var(--text-preview);
   line-height: var(--text-preview-line);
 }
-.inbox-triage-lip > .ui-card-footer {
+.inbox-triage-lip > .ui-card-footer[data-size="wide"] {
   background: transparent;
   box-shadow: none;
 }
-.inbox-triage-document [data-slot="card-footer"] [data-slot="button"] {
+.inbox-triage-lip > .ui-card-footer[data-size="wide"] [data-slot="button"] {
   font-size: var(--text-meta);
   line-height: var(--text-meta-line);
 }
