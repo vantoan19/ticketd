@@ -59,7 +59,7 @@
     padding-block: 6px;
   }
 
-  .run-header .detail-title-group {
+  .run-view.chat-pane > .run-header > .detail-title-group {
     flex: 1 1 100%;
     height: auto;
   }
