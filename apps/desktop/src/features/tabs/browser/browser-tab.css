@@ -227,6 +227,22 @@
   overflow-wrap: anywhere;
 }
 
+.bn-external-request {
+  flex-wrap: wrap;
+}
+
+.bn-external-request .bn-text {
+  flex-basis: 9rem;
+}
+
+.bn-request-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
 .bn-muted {
   color: var(--muted-foreground);
 }

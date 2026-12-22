@@ -101,7 +101,7 @@ export function BrowserRequestBar({
   const label = `${host} wants to open a ${request.scheme}: link in another app`;
   return (
     <div
-      className="bn bn-request"
+      className="bn bn-request bn-external-request"
       data-slot="browser-notice"
       data-notice-kind="external-app-request"
       role="group"
@@ -117,29 +117,31 @@ export function BrowserRequestBar({
           app
         </span>
       </Tooltip>
-      <Button
-        type="button"
-        variant="outline"
-        size="compact"
-        onClick={() => onExternalApp(request.requestId, "cancel")}
-      >
-        Cancel
-      </Button>
-      <Button
-        type="button"
-        variant="outline"
-        size="compact"
-        onClick={() => onExternalApp(request.requestId, "always")}
-      >
-        Always for this site
-      </Button>
-      <Button
-        type="button"
-        size="compact"
-        onClick={() => onExternalApp(request.requestId, "open")}
-      >
-        Open
-      </Button>
+      <div className="bn-request-actions">
+        <Button
+          type="button"
+          variant="outline"
+          size="compact"
+          onClick={() => onExternalApp(request.requestId, "cancel")}
+        >
+          Cancel
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="compact"
+          onClick={() => onExternalApp(request.requestId, "always")}
+        >
+          Always for this site
+        </Button>
+        <Button
+          type="button"
+          size="compact"
+          onClick={() => onExternalApp(request.requestId, "open")}
+        >
+          Open
+        </Button>
+      </div>
     </div>
   );
 }

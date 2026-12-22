@@ -199,6 +199,8 @@ export function BrowserTabView({
   const hostRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const addressInputRef = useRef<HTMLInputElement>(null);
+  const addressDisplayRef = useRef<HTMLButtonElement>(null);
+  const restoreAddressFocus = useRef(false);
   const coordinatorRef = useRef<BrowserOverlayCoordinator | null>(null);
   const lastBoundsRef = useRef<BrowserBounds | null>(null);
   const pendingUnsolicitedRef = useRef<{ handledUrls: Set<string> } | null>(
@@ -648,6 +650,12 @@ export function BrowserTabView({
     }
   }, [editingUrl]);
 
+  useLayoutEffect(() => {
+    if (editingUrl || !restoreAddressFocus.current) return;
+    addressDisplayRef.current?.focus();
+    restoreAddressFocus.current = false;
+  }, [editingUrl]);
+
   const navigateTo = useCallback(
     async (rawInput: string) => {
       const trimmed = rawInput.trim();
@@ -714,6 +722,7 @@ export function BrowserTabView({
   const handleAddressSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const target = draftUrl;
+    restoreAddressFocus.current = true;
     setEditingUrl(false);
     if (target.trim()) {
       onKeepPreviewRef.current?.();
@@ -726,6 +735,7 @@ export function BrowserTabView({
       event.preventDefault();
       event.stopPropagation();
       setDraftUrl(url);
+      restoreAddressFocus.current = true;
       setEditingUrl(false);
     }
   };
@@ -896,6 +906,7 @@ export function BrowserTabView({
             />
           ) : (
             <button
+              ref={addressDisplayRef}
               type="button"
               className="browser-url-display"
               aria-label="Address"
@@ -904,6 +915,7 @@ export function BrowserTabView({
                 setEditingUrl(true);
               }}
               onFocus={() => {
+                if (restoreAddressFocus.current) return;
                 setDraftUrl(url);
                 setEditingUrl(true);
               }}
