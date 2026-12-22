@@ -358,9 +358,13 @@ guide available to choose again.
 
 ### Artifact
 
-An Artifact file is format 13. Its header carries `title`, `summary`, `type` and `origin`. After it come one `artifact_version` section for each version: `number` (a display label), `predecessor`, `created_at`, `primary`, `origin` and `members`, the JSON list of each member's name, role, File GUID, payload ID, file name, size and SHA-256. `origin` records the author and device of a save.
+An Artifact file is format 13. Its header carries `title`, `summary`, `type`, `origin`, `alternative_of`, `tags` and `links`. `links` is a set of JSON strings, one for each explicit link: the owner's kind and GUID, the pinned version GUID (empty follows current) and the link's origin. Links written in text travel with that text.
 
-A version never changes, so two desktops combine their sections by version ID and none is removed. Which version is current is not stored: each desktop derives it from the sections.
+After the header comes one `artifact_version` section for each version: `number` (a display label), `predecessor`, `starting_version`, `restored_from`, `kept_aside` (a stale save that never asked to be current), `created_at`, `primary`, `origin` and `members`, the JSON list of each member's name, role, File GUID, payload ID, file name, size and SHA-256. `origin` records the author and device of a save.
+
+An `artifact_choice` section records a person settling versions saved apart: `chosen`, `contenders` (the versions they chose between), `seen` (earlier choices already known), `created_at` and `origin`.
+
+A version and a choice never change, so two desktops combine their sections by ID and none is removed. Which version is current is not stored: each desktop derives it from the sections. Versions saved apart from the same base leave it unresolved until a choice names them all.
 
 Every payload a version names is stored in `attachments/` under its payload ID before the file that names it is written, and the File's identity is in `attachments.json`. A file whose payloads cannot be offered from a desktop waits there. A desktop that downloads Files automatically fetches the payloads it is missing and checks each against its SHA-256. Older desktops do not read `artifacts/`. No Chat, draft or path on a disk is written.
 

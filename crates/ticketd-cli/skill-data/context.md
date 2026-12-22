@@ -128,6 +128,20 @@ version unless they ask. `artifact history ID` lists every version.
 For a competing option, use `artifact save ... --alternative-of ID
 --from-version VERSION_ID`.
 
+Saves made apart, on computers that had not synced, can leave current
+unresolved: `artifact show` then carries `unresolved` with the contenders and
+the base they share, and links that follow current pick none. Read the set you
+need by version ID. Ask the person which to keep, then record it against
+everything you showed them:
+
+```sh
+ticketd artifact contenders ID
+ticketd artifact choose ID --version VERSION_ID --seen VERSION_ID --seen OTHER_ID
+```
+
+Choosing adds no version and keeps the others in history. Combining them is a
+new `revise` after the choice.
+
 Refer to an Artifact from the work it serves instead of saving it again:
 
 ```sh
