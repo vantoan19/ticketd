@@ -99,7 +99,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Use TicketList to browse and select tickets. Compact ledger rows are 39px and show the blocker under the title when the pane narrows. Detailed rows add a line of context. Move with the arrow keys, press Enter to open a ticket or Space to toggle its bulk selection. Keep the open ticket separate from checked rows. [Source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/tickets/TicketList.tsx) · [Filtered list](./?path=/story/product-examples-tickets--filtered-list)",
+          "Use TicketList to browse and select tickets. Compact ledger rows are 39px and show the blocker under the title when the pane narrows. Detailed rows add a line of context. Move with the arrow keys, press Enter to open a ticket or Space to toggle its bulk selection. Keep the open ticket separate from checked rows. [Source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/tickets/TicketList.tsx) · [List checks](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/tickets/TicketList.test.tsx) · [Filtered list](./?path=/story/product-examples-tickets--filtered-list)",
       },
     },
   },
@@ -113,5 +113,6 @@ export const List: StoryObj<typeof meta> = {
     "intent-ticket-row",
     "intent-ticket-list",
     "intent-bulk-selection",
+    "check:apps/desktop/src/features/tickets/TicketList.test.tsx",
   ],
 };
