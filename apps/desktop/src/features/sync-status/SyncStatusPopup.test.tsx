@@ -172,6 +172,44 @@ it("opens an obscured row's card by touch without a hover delay", () => {
   expect(document.activeElement).toBe(primary);
 });
 
+it("replaces the summary on a narrow screen and returns to the provider row", async () => {
+  const original = window.matchMedia.bind(window);
+  const media = vi
+    .spyOn(window, "matchMedia")
+    .mockImplementation((query) =>
+      query === "(max-width: 767px)"
+        ? { ...original(query), matches: true }
+        : original(query),
+    );
+  try {
+    const user = userEvent.setup();
+    render(
+      <SyncStatusPopup
+        groups={[
+          {
+            id: "workspace",
+            label: "Workspace",
+            rows: [{ id: "drive", name: "Google Drive", icon: null, card: {} }],
+          },
+        ]}
+        links={[]}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /Sync status/ }));
+    await user.keyboard("{ArrowDown}{ArrowRight}");
+    expect(
+      screen.getByRole("region", { name: "Google Drive details" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Google Drive" })).toBeNull();
+    await user.keyboard("{ArrowLeft}");
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Google Drive" }),
+    );
+  } finally {
+    media.mockRestore();
+  }
+});
+
 it.each([
   { name: "canceled", start: 0, end: "cancel" },
   { name: "released outside", start: 0, end: "outside" },
