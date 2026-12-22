@@ -34,13 +34,19 @@ export function Thread({
   reloadKey,
   write,
   onShow,
+  location,
+  moves,
 }: {
   discussion: Discussion;
   readOnly: boolean;
   selection: NewSelection | null;
   reloadKey: string;
   write: Write;
-  onShow: () => void;
+  onShow?: () => void;
+  /** Where a source other than a Document says the discussion sits. */
+  location?: ReactNode;
+  /** That source's actions for moving it. */
+  moves?: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [entries, setEntries] = useState<DiscussionEntry[]>([]);
@@ -99,6 +105,7 @@ export function Thread({
 
   return (
     <li className="document-discussion">
+      {location}
       {anchor && (
         <>
           <blockquote>{anchor.original_quote}</blockquote>
@@ -161,6 +168,7 @@ export function Thread({
             {discussion.resolved_at ? "Reopen" : "Resolve"}
           </Button>
         )}
+        {moves}
         {!readOnly && changed && (
           <>
             <Button

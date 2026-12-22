@@ -90,6 +90,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::DiscussionPage,
         core::DiscussionThread,
         core::NewSelection,
+        core::FileLocator,
     );
 
     // Sources, GitHub, and refresh events.

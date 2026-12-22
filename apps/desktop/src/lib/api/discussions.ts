@@ -5,10 +5,11 @@ import type { Discussion as WireDiscussion } from "./bindings/Discussion";
 import type { DiscussionEntry as WireEntry } from "./bindings/DiscussionEntry";
 import type { DiscussionPage as WirePage } from "./bindings/DiscussionPage";
 import type { DiscussionThread as WireThread } from "./bindings/DiscussionThread";
+import type { FileLocator } from "./bindings/FileLocator";
 import type { NewSelection } from "./bindings/NewSelection";
 import type { ValidatedWire } from "./validated-wire";
 
-export type { NewSelection };
+export type { FileLocator, NewSelection };
 
 export const discussionEntrySchema = lazySchema(() =>
   z.object({
@@ -22,10 +23,35 @@ export const discussionEntrySchema = lazySchema(() =>
   }),
 );
 
+const fileLocatorSchema = lazySchema(() =>
+  z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("whole") }),
+    z.object({
+      kind: z.literal("image_region"),
+      x: z.number().int().nonnegative(),
+      y: z.number().int().nonnegative(),
+      width: z.number().int().nonnegative(),
+      height: z.number().int().nonnegative(),
+    }),
+  ]),
+);
+
+const fileRevisionSchema = lazySchema(() =>
+  z.object({
+    revision_id: z.string().nullable(),
+    payload_id: z.string().nullable(),
+    filename: z.string(),
+    locator: fileLocatorSchema,
+  }),
+);
+
 export const discussionSchema = lazySchema(() =>
   z.object({
     id: z.string(),
-    source: z.object({ kind: z.literal("document"), id: z.string() }),
+    source: z.object({
+      kind: z.enum(["document", "attachment"]),
+      id: z.string(),
+    }),
     anchor: z
       .object({
         quote: z.string(),
@@ -36,6 +62,13 @@ export const discussionSchema = lazySchema(() =>
         revision: z.string(),
       })
       .nullable(),
+    file: z
+      .object({
+        pinned: fileRevisionSchema,
+        original: fileRevisionSchema,
+        reviewed_available: z.boolean(),
+      })
+      .nullable(),
     anchor_state: z.discriminatedUnion("state", [
       z.object({ state: z.literal("whole") }),
       z.object({
@@ -44,6 +77,8 @@ export const discussionSchema = lazySchema(() =>
       }),
       z.object({ state: z.literal("ambiguous") }),
       z.object({ state: z.literal("missing") }),
+      z.object({ state: z.literal("changed") }),
+      z.object({ state: z.literal("unavailable") }),
     ]),
     resolved_at: z.string().nullable(),
     created_at: z.string(),
@@ -122,4 +157,41 @@ export const discussions = {
     discussionSchema.parse(
       await invoke("discussion_relocate", { id, selection, requestId }),
     ),
+  listFile: async (
+    attachmentId: string,
+    includeResolved: boolean,
+    offset = 0,
+  ) =>
+    pageSchema.parse(
+      await invoke("file_discussions", {
+        attachmentId,
+        includeResolved,
+        offset,
+      }),
+    ),
+  startFile: async (
+    attachmentId: string,
+    target: FileTarget,
+    body: string,
+    requestId: string,
+  ) =>
+    discussionSchema.parse(
+      await invoke("file_discussion_start", {
+        attachmentId,
+        ...target,
+        body,
+        requestId,
+      }),
+    ),
+  relocateFile: async (id: string, target: FileTarget, requestId: string) =>
+    discussionSchema.parse(
+      await invoke("file_discussion_relocate", { id, ...target, requestId }),
+    ),
+};
+
+/** The location a person picked, and the File bytes they were looking at. */
+export type FileTarget = {
+  revisionId: string | null;
+  locator: FileLocator;
+  expectedLocator: string | null;
 };

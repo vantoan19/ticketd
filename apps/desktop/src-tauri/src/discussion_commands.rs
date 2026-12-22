@@ -1,10 +1,10 @@
-//! Tauri commands for discussions on a Document. Reading or writing one never starts a
+//! Tauri commands for discussions on a Document or a File. Reading or writing one never starts a
 //! Chat or a Turn.
 
 use super::{BridgeFailure, open_workspace};
 use ticketd_core::{
-    Discussion, DiscussionEntry, DiscussionPage, DiscussionSource, DiscussionThread, NewSelection,
-    WriteRequest, WriteResult,
+    Discussion, DiscussionEntry, DiscussionPage, DiscussionSource, DiscussionThread, FileLocator,
+    NewSelection, WriteRequest, WriteResult,
 };
 
 const THREADS_PER_PAGE: u32 = 50;
@@ -67,6 +67,65 @@ fn discussion_start(
 }
 
 #[tauri::command]
+fn file_discussions(
+    attachment_id: String,
+    include_resolved: bool,
+    offset: u32,
+) -> Result<DiscussionPage, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| {
+            workspace.discussions(
+                &DiscussionSource::attachment(attachment_id),
+                include_resolved,
+                THREADS_PER_PAGE,
+                offset,
+            )
+        })
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn file_discussion_start(
+    attachment_id: String,
+    revision_id: Option<String>,
+    locator: FileLocator,
+    expected_locator: Option<String>,
+    body: String,
+    request_id: String,
+) -> Result<Discussion, BridgeFailure> {
+    discussion_of(write(
+        &request_id,
+        WriteRequest::StartFileDiscussion {
+            attachment_id,
+            revision_id,
+            locator,
+            expected_locator,
+            body,
+            agent: None,
+        },
+    )?)
+}
+
+#[tauri::command]
+fn file_discussion_relocate(
+    id: String,
+    revision_id: Option<String>,
+    locator: FileLocator,
+    expected_locator: Option<String>,
+    request_id: String,
+) -> Result<Discussion, BridgeFailure> {
+    discussion_of(write(
+        &request_id,
+        WriteRequest::RelocateFileDiscussion {
+            id,
+            revision_id,
+            locator,
+            expected_locator,
+        },
+    )?)
+}
+
+#[tauri::command]
 fn discussion_reply(
     id: String,
     parent_id: Option<String>,
@@ -118,4 +177,7 @@ command_family![
     discussion_reply: blocking,
     discussion_set_resolved: blocking,
     discussion_relocate: blocking,
+    file_discussions: blocking,
+    file_discussion_start: blocking,
+    file_discussion_relocate: blocking,
 ];
