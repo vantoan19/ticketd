@@ -166,6 +166,11 @@ fn receipts_name_section_versions_without_their_content() {
 fn an_answer_is_the_words_after_the_last_step_of_a_completed_turn() {
     let mut f = fixture();
     let message = f.send("question", "attempt-1");
+    assert_eq!(f.settled(&message), ChatSettledResult::Waiting);
+    f.observe(vec![ChatObservation::SubmissionUncertain {
+        attempt_id: "attempt-1".into(),
+        detail: None,
+    }]);
     assert_eq!(f.settled(&message), ChatSettledResult::Unconfirmed);
 
     f.observe(started("attempt-1", "turn-1"));

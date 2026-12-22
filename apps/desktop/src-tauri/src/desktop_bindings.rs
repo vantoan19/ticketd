@@ -177,6 +177,8 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::AgentChanges,
         core::AgentSaved,
         core::AgentHome,
+        core::AgentRequest,
+        core::ContextSection,
     );
 
     // Automation definitions, settings, and run summaries/details.
