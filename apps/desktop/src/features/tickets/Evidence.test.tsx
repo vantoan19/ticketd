@@ -116,7 +116,7 @@ test("retries a lost response with the same request ID and uses a new ID for a d
     if (command === "add_evidence") {
       if (first) {
         first = false;
-        throw new Error("response lost");
+        throw { code: "workspace_locked", message: "response lost" };
       }
       return {
         ...(args as { input: object }).input,
@@ -134,13 +134,20 @@ test("retries a lost response with the same request ID and uses a new ID for a d
   });
   fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
   await screen.findByRole("alert");
-  fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
+  expect(screen.getByLabelText("Name")).toHaveProperty("value", "PR");
+  expect(screen.getByLabelText("Pull request URL")).toHaveProperty(
+    "value",
+    "https://example.com/pr",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() =>
     expect(
       mock.mock.calls.filter(([name]) => name === "add_evidence"),
     ).toHaveLength(2),
   );
   const calls = mock.mock.calls.filter(([name]) => name === "add_evidence");
+  expect(calls[1]?.[1]).toEqual(calls[0]?.[1]);
+  expect(calls[1]?.[1]).toMatchObject({ reference: "T-KQ2" });
   expect((calls[0]?.[1] as { requestId: string }).requestId).toBe(
     (calls[1]?.[1] as { requestId: string }).requestId,
   );

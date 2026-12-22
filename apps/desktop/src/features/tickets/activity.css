@@ -70,6 +70,12 @@
 .activity-composer[data-open] {
   overflow: hidden;
 }
+.activity .ui-comment-row .activity-composer {
+  margin-block-start: 12px;
+}
+.activity-spine-reply {
+  margin-inline-start: 36px;
+}
 /* Long drafts scroll inside the frame from 40vh on. */
 .activity-composer .rich-document,
 .activity-edit .rich-document {
