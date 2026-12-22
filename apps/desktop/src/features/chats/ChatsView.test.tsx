@@ -2569,6 +2569,7 @@ test("an independent answer survives removing the last file and navigating durin
     await screen.findByRole("heading", { name: "Other" });
     fireEvent.click(button(/^Limiter/));
     await screen.findByRole("heading", { name: "Limiter" });
+    await screen.findByRole("textbox", { name: "Answer" });
   };
   fireEvent.change(screen.getByLabelText("Choose files to attach"), {
     target: {
