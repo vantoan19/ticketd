@@ -631,7 +631,7 @@ test("the local reading column runs title, description, then Linked without a du
   const subtickets = await screen.findByRole("heading", { name: "Linked" });
   const title = screen.getByRole("heading", { name: ticket.title, level: 1 });
   expect(screen.queryByText(/^Updated/)).toBeNull();
-  const description = screen.getByText("Description");
+  const description = screen.getByRole("heading", { name: "Description" });
   const rail = screen.getByRole("group", {
     name: "Ticket properties",
   });
