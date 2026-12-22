@@ -16,15 +16,31 @@ it(
   async () => {
     const { Validation } = composeStories(fields);
     render(<Validation />);
+    const user = userEvent.setup();
     const title = screen.getByRole("textbox", { name: "Report title" });
-    await userEvent.click(title);
-    await userEvent.keyboard("{Enter}");
-    const error = screen.getByRole("alert");
-    expect(error.textContent).toBe("Enter a report title.");
-    expect(title.getAttribute("aria-describedby")).toBe(error.id);
+    const hint = screen.getByText("Use a short name for the report.");
+    await user.tab();
     expect(document.activeElement).toBe(title);
-    await userEvent.keyboard("Monthly review{Enter}");
+    expect(title.getAttribute("aria-describedby")).toBe(hint.id);
+    await user.keyboard("{Enter}");
+    const error = screen.getByRole("alert");
+    expect(error.textContent).toBe(
+      "Enter a report title so readers can distinguish it from other reports about the same work.",
+    );
+    expect(title.getAttribute("aria-describedby")).toBe(
+      `${error.id} ${hint.id}`,
+    );
+    expect(document.activeElement).toBe(title);
+    await user.tab();
+    expect(document.activeElement).toBe(
+      screen.getByRole("textbox", { name: "Notes (optional)" }),
+    );
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(title);
+    await user.keyboard("Monthly review");
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(title.getAttribute("aria-describedby")).toBe(hint.id);
+    await user.keyboard("{Enter}");
     expect(screen.getByRole("status").textContent).toBe("Saved Monthly review");
   },
 );
