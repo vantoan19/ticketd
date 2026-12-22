@@ -11,6 +11,7 @@ import {
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import type { Attachment } from "@/lib/api/attachments";
+import type { EvidenceInput } from "@/lib/api/client";
 import type { PlanRecord } from "@/lib/api/plan-records";
 import type { View } from "@/lib/api/plans";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
@@ -139,6 +140,7 @@ let feed: ReturnType<typeof planFeedFixture>;
 let view: View;
 let calls: [string, unknown][];
 let restOfEvidence: (typeof branch)[];
+let failEvidence: boolean;
 const onUnread = vi.fn();
 
 beforeEach(() => {
@@ -147,6 +149,7 @@ beforeEach(() => {
   view = emptyView;
   calls = [];
   restOfEvidence = [];
+  failEvidence = false;
   onUnread.mockReset();
   Element.prototype.scrollIntoView = vi.fn();
   bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
@@ -163,8 +166,27 @@ beforeEach(() => {
           proof: [],
           pull_requests: [],
         };
+      case "add_plan_evidence": {
+        if (failEvidence) {
+          failEvidence = false;
+          throw { code: "workspace_locked", message: "Temporary lock" };
+        }
+        const saved = {
+          ...branch,
+          ...(args as { input: EvidenceInput }).input,
+          id: "saved",
+        };
+        record = {
+          ...record,
+          evidence: {
+            ...record.evidence,
+            items: [saved, ...record.evidence.items],
+            total: record.evidence.total + 1,
+          },
+        };
+        return saved;
+      }
       case "mark_plan_updates_read":
-      case "add_plan_evidence":
       case "set_plan_attachment":
       case "delete_plan_update":
         return null;
@@ -711,8 +733,9 @@ test("an archived Plan stays writable for records and keeps Document actions rea
   ).toBeNull();
 });
 
-test("adds Plan evidence through the dialog", async () => {
+test("retries Plan evidence with the same request and clears the saved draft", async () => {
   midRun();
+  failEvidence = true;
   render(<Column />);
   const [add] = await screen.findAllByRole("button", { name: "Add" });
   fireEvent.click(add!);
@@ -724,7 +747,18 @@ test("adds Plan evidence through the dialog", async () => {
     target: { value: "https://github.com/ticketd/app/pull/700" },
   });
   fireEvent.click(within(dialog).getByRole("button", { name: /Add evidence/ }));
-  await waitFor(() => expect(written("add_plan_evidence")).toHaveLength(1));
+  await within(dialog).findByRole("alert");
+  expect(within(dialog).getByLabelText("Name")).toHaveProperty(
+    "value",
+    "Handoff run",
+  );
+  expect(within(dialog).getByLabelText("Pull request URL")).toHaveProperty(
+    "value",
+    "https://github.com/ticketd/app/pull/700",
+  );
+  fireEvent.click(within(dialog).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(written("add_plan_evidence")).toHaveLength(2);
   expect(written("add_plan_evidence")[0]?.[1]).toMatchObject({
     planId: "plan-1",
     input: {
@@ -733,6 +767,38 @@ test("adds Plan evidence through the dialog", async () => {
       value: "https://github.com/ticketd/app/pull/700",
     },
   });
+  expect(written("add_plan_evidence")[1]).toEqual(
+    written("add_plan_evidence")[0],
+  );
+  expect(written("add_evidence")).toHaveLength(0);
+  expect(
+    await screen.findAllByText("Handoff run", { exact: true }),
+  ).toHaveLength(1);
+  fireEvent.click(add!);
+  expect(screen.getByLabelText("Name")).toHaveProperty("value", "");
+});
+
+test("Escape resumes Plan evidence at the quiet opener and Cancel discards it", async () => {
+  render(<Column />);
+  const add = await screen.findByRole("button", { name: "Add evidence" });
+  fireEvent.click(add);
+  const dialog = await screen.findByRole("dialog", { name: "Add evidence" });
+  fireEvent.change(within(dialog).getByLabelText("Name"), {
+    target: { value: "Draft Plan evidence" },
+  });
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(add));
+  fireEvent.click(add);
+  expect(screen.getByLabelText("Name")).toHaveProperty(
+    "value",
+    "Draft Plan evidence",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(document.activeElement).toBe(add));
+  fireEvent.click(add);
+  expect(screen.getByLabelText("Name")).toHaveProperty("value", "");
+  expect(written("add_plan_evidence")).toHaveLength(0);
   expect(written("add_evidence")).toHaveLength(0);
 });
 
