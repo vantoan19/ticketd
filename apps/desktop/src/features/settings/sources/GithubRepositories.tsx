@@ -35,6 +35,7 @@ export function GithubRepositories({
   onChanged: () => void;
   projectSetup?: {
     repository: string;
+    projectId: string;
     onSaved: () => void;
     onCancel: () => void;
   };
@@ -46,6 +47,11 @@ export function GithubRepositories({
   const projectHostState = hosts.find(
     ({ host }) => host.toLowerCase() === projectHost,
   )?.state;
+  const projectSite = integration.project_sites_without_rules?.find(
+    ({ project, host }) =>
+      project.id === projectSetup?.projectId &&
+      host.toLowerCase() === projectHost,
+  );
   const addingForProject =
     !!projectSetup && (!projectHostState || projectHostState === "connected");
   const [editing, setEditing] = useState<string | null>(null);
@@ -119,6 +125,7 @@ export function GithubRepositories({
               key={repository.repository}
               repository={repository}
               activeLogin={repository.project_login ?? host?.login}
+              host={host}
               editing={editing === repository.repository}
               now={now}
               onToggle={() =>
@@ -183,6 +190,7 @@ export function GithubRepositories({
           knownRepositories={repositories}
           knownHosts={hosts}
           {...(projectSetup && { initialRepository: projectSetup.repository })}
+          {...(projectSite && { projectSite })}
           onCancel={() => {
             setAdding(false);
             projectSetup?.onCancel();
@@ -214,6 +222,7 @@ export function GithubRepositories({
 function RepositoryRow({
   repository,
   activeLogin,
+  host,
   editing,
   now,
   onToggle,
@@ -222,6 +231,7 @@ function RepositoryRow({
 }: {
   repository: GithubRepository;
   activeLogin: string | null | undefined;
+  host: GithubIntegration["hosts"][number] | undefined;
   editing: boolean;
   now: number;
   onToggle: () => void;
@@ -281,6 +291,7 @@ function RepositoryRow({
           <GithubRepositoryEditor
             repository={repository}
             knownRepositories={[]}
+            knownHosts={host ? [host] : []}
             returnFocus={toggle}
             onSavingChange={setSaving}
             onCancel={() => closeEditor(onToggle)}

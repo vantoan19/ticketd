@@ -297,6 +297,7 @@ export function SettingsView({
           onProjectSourceCancel && {
             projectSetup: {
               repository: projectSourceSetup.repository,
+              projectId: projectSourceSetup.projectId,
               onSaved: () => onProjectSourceSaved("github"),
               onCancel: onProjectSourceCancel,
             },
