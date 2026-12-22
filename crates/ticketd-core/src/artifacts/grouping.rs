@@ -2,7 +2,7 @@
 //!
 //! A proposal names exact File revisions and fingerprints what the person reviewed.
 //! Confirming checks those fingerprints under the write lock. Undo removes only the
-//! Artifacts that nothing has changed, linked, pinned or accepted since, and never touches
+//! Artifacts that nothing has changed, linked, pinned, accepted or released since, and never touches
 //! a File.
 //!
 //! **A later slice that lets something else change or point at an Artifact must add it
@@ -219,6 +219,8 @@ struct State {
     references: BTreeSet<(String, String, Option<String>, String)>,
     acceptances: BTreeSet<String>,
     contenders: BTreeSet<String>,
+    #[serde(default)]
+    releases: BTreeSet<String>,
 }
 
 fn read_state(tx: &Connection, id: &str) -> Result<Option<State>, Error> {
@@ -260,6 +262,7 @@ fn read_state(tx: &Connection, id: &str) -> Result<Option<State>, Error> {
         acceptances: ids("SELECT a.id FROM artifact_acceptances a
              JOIN artifact_versions v ON v.id = a.version_id WHERE v.artifact_id=?1")?,
         contenders: ids("SELECT version_id FROM artifact_contenders WHERE artifact_id=?1")?,
+        releases: ids("SELECT id FROM artifact_releases WHERE artifact_id=?1")?,
     }))
 }
 
@@ -288,6 +291,9 @@ fn changes(created: &State, now: &State) -> Option<String> {
     }
     if !now.contenders.is_subset(&created.contenders) {
         found.push("its current version is unresolved");
+    }
+    if !now.releases.is_subset(&created.releases) {
+        found.push("a version was released");
     }
     if found.is_empty() && now != created {
         found.push("it changed");
