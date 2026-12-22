@@ -221,11 +221,8 @@ export function TagIconPicker({
                     >
                       {/* cmdk's option owns onPointerMove, so the name hangs on a span filling the cell. */}
                       <Tooltip content={glyph.label}>
-                        <span className="tag-icon-glyph">
-                          <DesktopIcon
-                            name={glyph.icon}
-                            className="text-secondary-foreground"
-                          />
+                        <span className="tag-icon-glyph text-secondary-foreground">
+                          <DesktopIcon name={glyph.icon} />
                         </span>
                       </Tooltip>
                     </CommandItem>
