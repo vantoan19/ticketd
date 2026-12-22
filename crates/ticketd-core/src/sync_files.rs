@@ -155,6 +155,8 @@ pub enum SyncPartKind {
     PlanEvent,
     /// One immutable version of an Artifact; only an Artifact's file has them.
     ArtifactVersion,
+    /// One choice between competing versions; only an Artifact's file has them.
+    ArtifactChoice,
 }
 
 impl SyncPartKind {
@@ -164,6 +166,7 @@ impl SyncPartKind {
             Self::Evidence => "evidence",
             Self::PlanEvent => "plan_event",
             Self::ArtifactVersion => "artifact_version",
+            Self::ArtifactChoice => "artifact_choice",
         }
     }
 }
@@ -197,7 +200,7 @@ impl SyncPart {
             SyncPartKind::Activity => "reported_at",
             SyncPartKind::Evidence => "created_at",
             SyncPartKind::PlanEvent => "occurred_at",
-            SyncPartKind::ArtifactVersion => "created_at",
+            SyncPartKind::ArtifactVersion | SyncPartKind::ArtifactChoice => "created_at",
         };
         (self.kind, text(&self.fields, time).unwrap_or(""), &self.id)
     }
@@ -454,14 +457,26 @@ const ARTIFACT: &[Field] = &[
         true,
     ),
     ("origin", Type::Text, true),
+    ("alternative_of", Type::Id, false),
+    ("tags", Type::Tags, false),
 ];
 const ARTIFACT_VERSION: &[Field] = &[
     ("number", Type::Count, true),
     ("predecessor", Type::Id, false),
+    ("starting_version", Type::Id, false),
+    ("restored_from", Type::Id, false),
+    ("kept_aside", Type::Flag, false),
     ("created_at", Type::Time, true),
     ("primary", Type::Name, true),
     ("origin", Type::Text, true),
     ("members", Type::Text, true),
+];
+const ARTIFACT_CHOICE: &[Field] = &[
+    ("chosen", Type::Id, true),
+    ("contenders", Type::Ids, true),
+    ("seen", Type::Ids, false),
+    ("created_at", Type::Time, true),
+    ("origin", Type::Text, true),
 ];
 const PLAN: &[Field] = &[
     ("name", Type::Name, true),
@@ -585,6 +600,7 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         Block::Part(SyncPartKind::Evidence) => (EVIDENCE, false),
         Block::Part(SyncPartKind::PlanEvent) => (PLAN_EVENT, false),
         Block::Part(SyncPartKind::ArtifactVersion) => (ARTIFACT_VERSION, false),
+        Block::Part(SyncPartKind::ArtifactChoice) => (ARTIFACT_CHOICE, false),
     };
     let versioned_fields = match block {
         Block::Record(SyncKind::Ticket) if format < FILE_FORMAT_WITH_TYPED_SOURCE => {
@@ -1316,6 +1332,9 @@ fn blocks(file: &str) -> Result<Vec<(Option<SyncPartKind>, String)>, Error> {
             "<!-- ticketd:artifact_version -->" => {
                 blocks.push((Some(SyncPartKind::ArtifactVersion), String::new()));
             }
+            "<!-- ticketd:artifact_choice -->" => {
+                blocks.push((Some(SyncPartKind::ArtifactChoice), String::new()));
+            }
             marker if marker.starts_with("<!-- ticketd:") => {
                 return Err(bad(format!(
                     "unknown section marker '{marker}'; a text line that starts this way is written with a leading backslash"
@@ -1665,7 +1684,9 @@ impl SyncRecord {
                     matches!(self.kind, SyncKind::Ticket | SyncKind::Plan)
                 }
                 SyncPartKind::PlanEvent => self.kind == SyncKind::Plan,
-                SyncPartKind::ArtifactVersion => self.kind == SyncKind::Artifact,
+                SyncPartKind::ArtifactVersion | SyncPartKind::ArtifactChoice => {
+                    self.kind == SyncKind::Artifact
+                }
             };
             if !allowed {
                 return Err(bad(
@@ -1964,6 +1985,7 @@ fn part_table(record: SyncKind, part: SyncPartKind) -> (&'static str, &'static s
         // Only a Plan's file has events; validation rejects them anywhere else.
         (_, SyncPartKind::PlanEvent) => ("plan_events", "plan_id"),
         (_, SyncPartKind::ArtifactVersion) => ("artifact_versions", "artifact_id"),
+        (_, SyncPartKind::ArtifactChoice) => ("artifact_choices", "artifact_id"),
     }
 }
 
@@ -2903,7 +2925,7 @@ impl Apply<'_> {
         }
         let field = |name: &str| text(&part.fields, name);
         match part.kind {
-            SyncPartKind::ArtifactVersion => {
+            SyncPartKind::ArtifactVersion | SyncPartKind::ArtifactChoice => {
                 // Artifact files are applied by their own module.
             }
             SyncPartKind::Activity => {

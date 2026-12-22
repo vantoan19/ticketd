@@ -1241,9 +1241,12 @@ fn merge_records(
             part(Some(remote), id),
         );
         let kept = match (b, l, r) {
-            // Versions are never removed: a side without one has not seen it yet.
+            // Versions and choices are never removed: a side without one has not seen it.
             (_, Some(kept), None) | (_, None, Some(kept))
-                if kept.kind == SyncPartKind::ArtifactVersion =>
+                if matches!(
+                    kept.kind,
+                    SyncPartKind::ArtifactVersion | SyncPartKind::ArtifactChoice
+                ) =>
             {
                 Some(kept)
             }

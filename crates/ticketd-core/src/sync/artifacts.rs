@@ -19,7 +19,7 @@ use super::{
 use crate::sync_files::{MissingTarget, is_guid, text};
 use crate::{
     ArtifactMember, ArtifactVersion, Error, RecordOrigin, SyncKind, SyncPart, SyncPartKind,
-    SyncRecord, SyncValue, Workspace, artifact_heads, artifacts, attachment_revisions, attachments,
+    SyncRecord, SyncValue, Workspace, artifact_heads, artifacts, attachment_revisions, attachments, tags,
 };
 
 fn bad(reason: impl Into<String>) -> Error {
@@ -30,11 +30,22 @@ fn field(fields: &mut BTreeMap<String, SyncValue>, name: &str, value: impl Into<
     fields.insert(name.into(), SyncValue::Text(value.into()));
 }
 
-fn version_part(version: &ArtifactVersion) -> Result<SyncPart, Error> {
+fn version_part(version: &ArtifactVersion, kept_aside: bool) -> Result<SyncPart, Error> {
     let mut fields = BTreeMap::new();
     field(&mut fields, "number", version.number.to_string());
     if let Some(predecessor) = &version.predecessor_id {
         field(&mut fields, "predecessor", predecessor);
+    }
+    for (name, id) in [
+        ("starting_version", &version.starting_version_id),
+        ("restored_from", &version.restored_from_id),
+    ] {
+        if let Some(id) = id {
+            field(&mut fields, name, id);
+        }
+    }
+    if kept_aside {
+        fields.insert("kept_aside".into(), SyncValue::Flag(true));
     }
     field(&mut fields, "created_at", &version.origin.created_at);
     field(&mut fields, "primary", &version.primary);
@@ -87,6 +98,8 @@ fn version(part: &SyncPart) -> Result<ArtifactVersion, Error> {
             .parse()
             .map_err(|_| bad("a version number is not a number"))?,
         predecessor_id: text(&part.fields, "predecessor").map(str::to_owned),
+        starting_version_id: text(&part.fields, "starting_version").map(str::to_owned),
+        restored_from_id: text(&part.fields, "restored_from").map(str::to_owned),
         origin,
         primary,
         members,
@@ -100,6 +113,20 @@ fn versions(record: &SyncRecord) -> Result<Vec<ArtifactVersion>, Error> {
         .filter(|part| part.kind == SyncPartKind::ArtifactVersion)
         .map(version)
         .collect()
+}
+
+fn choice_parts(record: &SyncRecord) -> impl Iterator<Item = &SyncPart> {
+    record
+        .parts
+        .iter()
+        .filter(|part| part.kind == SyncPartKind::ArtifactChoice)
+}
+
+fn set(part: &SyncPart, name: &str) -> BTreeSet<String> {
+    match part.fields.get(name) {
+        Some(SyncValue::Set(items)) => items.clone(),
+        _ => BTreeSet::new(),
+    }
 }
 
 /// The versions with every predecessor before the versions that follow it.
@@ -129,14 +156,28 @@ pub(crate) fn validate(record: &SyncRecord) -> Result<(), Error> {
     if versions.is_empty() {
         return Err(bad("an Artifact needs a version"));
     }
+    let ids: HashSet<&String> = versions.iter().map(|version| &version.id).collect();
+    for part in choice_parts(record) {
+        let (chosen, contenders) = (required(part, "chosen")?.to_owned(), set(part, "contenders"));
+        if !contenders.contains(&chosen) || !contenders.iter().all(|id| ids.contains(id)) {
+            return Err(bad("a choice names a version that the file does not hold"));
+        }
+    }
     Ok(())
+}
+
+fn strings(connection: &Connection, sql: &str, id: &str) -> Result<Vec<String>, Error> {
+    let mut statement = connection.prepare(sql)?;
+    Ok(statement
+        .query_map([id], |row| row.get(0))?
+        .collect::<Result<_, _>>()?)
 }
 
 /// One Artifact as its sync file's fields, or `None` when the Workspace does not hold it.
 pub(crate) fn read(connection: &Connection, id: &str) -> Result<Option<SyncRecord>, Error> {
-    let Some((title, summary, artifact_type, origin)) = connection
+    let Some((title, summary, artifact_type, origin, alternative_of)) = connection
         .query_row(
-            "SELECT title, summary, type, origin FROM artifacts WHERE id = ?1",
+            "SELECT title, summary, type, origin, alternative_of_id FROM artifacts WHERE id = ?1",
             [id],
             |row| {
                 Ok((
@@ -144,6 +185,7 @@ pub(crate) fn read(connection: &Connection, id: &str) -> Result<Option<SyncRecor
                     row.get::<_, Option<String>>(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, String>(3)?,
+                    row.get::<_, Option<String>>(4)?,
                 ))
             },
         )
@@ -158,17 +200,74 @@ pub(crate) fn read(connection: &Connection, id: &str) -> Result<Option<SyncRecor
     }
     field(&mut fields, "type", artifact_type);
     field(&mut fields, "origin", origin);
-    let mut statement =
-        connection.prepare("SELECT id FROM artifact_versions WHERE artifact_id = ?1")?;
-    let ids = statement
-        .query_map([id], |row| row.get::<_, String>(0))?
+    if let Some(alternative_of) = alternative_of {
+        field(&mut fields, "alternative_of", alternative_of);
+    }
+    let tags: BTreeSet<String> = strings(
+        connection,
+        "SELECT tag_name FROM artifact_tags WHERE artifact_id = ?1",
+        id,
+    )?
+    .into_iter()
+    .collect();
+    if !tags.is_empty() {
+        fields.insert("tags".into(), SyncValue::Set(tags));
+    }
+    let aside: HashSet<String> = strings(
+        connection,
+        "SELECT version_id FROM artifact_kept_aside WHERE artifact_id = ?1",
+        id,
+    )?
+    .into_iter()
+    .collect();
+    let mut parts = strings(
+        connection,
+        "SELECT id FROM artifact_versions WHERE artifact_id = ?1",
+        id,
+    )?
+    .iter()
+    .map(|version| {
+        version_part(
+            &artifacts::read_version(connection, id, version)?,
+            aside.contains(version),
+        )
+    })
+    .collect::<Result<Vec<_>, _>>()?;
+    let mut statement = connection.prepare(
+        "SELECT id, chosen_id, contenders, seen, origin FROM artifact_choices
+         WHERE artifact_id = ?1",
+    )?;
+    let choices = statement
+        .query_map([id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+            ))
+        })?
         .collect::<Result<Vec<_>, _>>()?;
-    let mut parts = ids
-        .iter()
-        .map(|version| {
-            version_part(&artifacts::read_artifact(connection, id, Some(version))?.version)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    for (choice, chosen, contenders, seen, origin) in choices {
+        let mut fields = BTreeMap::new();
+        field(&mut fields, "chosen", chosen);
+        fields.insert(
+            "contenders".into(),
+            SyncValue::Set(serde_json::from_str(&contenders)?),
+        );
+        let seen: BTreeSet<String> = serde_json::from_str(&seen)?;
+        if !seen.is_empty() {
+            fields.insert("seen".into(), SyncValue::Set(seen));
+        }
+        let made: RecordOrigin = serde_json::from_str(&origin)?;
+        field(&mut fields, "created_at", made.created_at);
+        field(&mut fields, "origin", origin);
+        parts.push(SyncPart {
+            kind: SyncPartKind::ArtifactChoice,
+            id: choice,
+            fields,
+        });
+    }
     parts.sort_by(|a, b| a.order().cmp(&b.order()));
     Ok(Some(SyncRecord {
         kind: SyncKind::Artifact,
@@ -190,21 +289,25 @@ pub(crate) fn apply(
         .first()
         .ok_or_else(|| bad("an Artifact needs a version"))?;
     connection.execute(
-        "INSERT INTO artifacts(id, title, summary, type, origin, current_version_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        "INSERT INTO artifacts(id, title, summary, type, origin, current_version_id, alternative_of_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
          ON CONFLICT(id) DO UPDATE SET title = excluded.title, summary = excluded.summary,
-             type = excluded.type, origin = excluded.origin
+             type = excluded.type, origin = excluded.origin,
+             alternative_of_id = excluded.alternative_of_id
          WHERE title IS NOT excluded.title OR summary IS NOT excluded.summary
-             OR type IS NOT excluded.type OR origin IS NOT excluded.origin",
+             OR type IS NOT excluded.type OR origin IS NOT excluded.origin
+             OR alternative_of_id IS NOT excluded.alternative_of_id",
         params![
             record.id,
             get("title"),
             get("summary"),
             get("type"),
             get("origin"),
-            root.id
+            root.id,
+            get("alternative_of")
         ],
     )?;
+    replace_tags(connection, &record.id, &record.fields)?;
     let mut missing = BTreeSet::new();
     for version in &versions {
         for member in &version.members {
@@ -230,6 +333,31 @@ pub(crate) fn apply(
             Some(_) => return Err(bad("a version already belongs to another Artifact")),
         }
     }
+    for part in &record.parts {
+        if part.kind == SyncPartKind::ArtifactVersion
+            && part.fields.get("kept_aside") == Some(&SyncValue::Flag(true))
+        {
+            connection.execute(
+                "INSERT OR IGNORE INTO artifact_kept_aside(version_id, artifact_id)
+                 VALUES (?1, ?2)",
+                params![part.id, record.id],
+            )?;
+        }
+    }
+    for part in choice_parts(record) {
+        connection.execute(
+            "INSERT OR IGNORE INTO artifact_choices(id, artifact_id, chosen_id, contenders, seen, origin)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                part.id,
+                record.id,
+                required(part, "chosen")?,
+                serde_json::to_string(&set(part, "contenders"))?,
+                serde_json::to_string(&set(part, "seen"))?,
+                required(part, "origin")?
+            ],
+        )?;
+    }
     artifact_heads::settle(connection, &record.id)?;
     Ok(missing
         .into_iter()
@@ -238,6 +366,38 @@ pub(crate) fn apply(
             id,
         })
         .collect())
+}
+
+/// The merged record holds the tags this Artifact should have.
+fn replace_tags(
+    connection: &Connection,
+    artifact_id: &str,
+    fields: &BTreeMap<String, SyncValue>,
+) -> Result<(), Error> {
+    let wanted = match fields.get("tags") {
+        Some(SyncValue::Set(tags)) => tags.clone(),
+        _ => BTreeSet::new(),
+    };
+    for tag in strings(
+        connection,
+        "SELECT tag_name FROM artifact_tags WHERE artifact_id = ?1",
+        artifact_id,
+    )? {
+        if !wanted.contains(&tag) {
+            connection.execute(
+                "DELETE FROM artifact_tags WHERE artifact_id = ?1 AND tag_name = ?2",
+                params![artifact_id, tag],
+            )?;
+        }
+    }
+    for tag in wanted {
+        tags::ensure_name(connection, &tag)?;
+        connection.execute(
+            "INSERT OR IGNORE INTO artifact_tags(artifact_id, tag_name) VALUES (?1, ?2)",
+            params![artifact_id, tag],
+        )?;
+    }
+    Ok(())
 }
 
 /// The payload IDs the storage already holds.

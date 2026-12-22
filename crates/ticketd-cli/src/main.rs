@@ -586,7 +586,7 @@ enum Command {
     /// Read or change Workspace and Project instructions
     #[command(args_conflicts_with_subcommands = true)]
     Instructions(instructions::Arguments),
-    /// Save and read Artifacts: deliverables made of complete, immutable versions of Files
+    /// Save, revise and read Artifacts: deliverables made of complete, immutable versions of Files
     Artifact {
         #[command(subcommand)]
         command: artifact::ArtifactCommand,
@@ -2164,7 +2164,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
     }
     let text = match command {
         Command::Instructions(args) => instructions::run(&mut workspace, args)?,
-        Command::Artifact { command } => artifact::run(&mut workspace, command)?,
+        Command::Artifact { command } => artifact::run(&mut workspace, command, output)?,
         Command::Attachment { command } => attachment_command(&mut workspace, command)?,
         Command::Document { command } => match command {
             DocumentCommand::References { id, offset } => {

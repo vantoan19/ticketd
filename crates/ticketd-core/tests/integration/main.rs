@@ -6,6 +6,8 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod artifact_conflicts;
+mod artifact_revisions;
 mod artifact_sync;
 mod artifacts;
 mod attachment_backups;
