@@ -4,9 +4,7 @@ use ticketd_core::{AgentMemory, MemoryScope, NewAgentMemory, Workspace};
 
 use crate::open_workspace;
 
-fn read<T>(
-    action: impl FnOnce(&Workspace) -> Result<T, ticketd_core::Error>,
-) -> Result<T, String> {
+fn read<T>(action: impl FnOnce(&Workspace) -> Result<T, ticketd_core::Error>) -> Result<T, String> {
     open_workspace()
         .and_then(|workspace| action(&workspace))
         .map_err(|error| error.to_string())

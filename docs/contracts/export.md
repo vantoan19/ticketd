@@ -116,7 +116,7 @@ Managed file history is included in `attachment_revisions`. Entries carry the st
 The root object has integer `format_version` 3 and arrays named `projects`,
 `project_checkouts`, `plans`, `plan_documents`, `ticket_documents`, `tickets`, `documents`, `workspace_instructions`, `document_opens`, `document_pins`, `document_tags`, `entities`, `context_mentions`, `numeric_mentions`, `activity_mentions`, `activities`, `evidence`, `ticket_history`, `record_origins`,
 `ticket_follows`, `inbox_entries`, `tags`, `ticket_tags`, `dependencies`,
-`duplicate_tickets`, `ticket_parents`, `external_identities`, `external_ownership`, `source_sync`, `external_duplicate_targets`, `source_conversation`, `source_status`, `publication_attempts`, and the attachment, reminder, relationship, Chat and Automation arrays described below. Each array contains objects
+`duplicate_tickets`, `ticket_parents`, `external_identities`, `external_ownership`, `source_sync`, `external_duplicate_targets`, `source_conversation`, `source_status`, `publication_attempts`, `discussions`, `discussion_entries`, and the attachment, reminder, relationship, Chat and Automation arrays described below. Each array contains objects
 with the corresponding record fields. IDs are strings; `ticket_id`, `project_id`,
 `plan_id`, `child_id`, `parent_id`, `blocker_id`, and `dependent_id` refer to
 IDs in the relevant array. `ticket_tags.tag_name` refers to `tags.name`.
@@ -144,6 +144,12 @@ previous choice awaiting Restore. The IDs refer to `documents.id`. Project
 topic Documents carry `project_id` and `instruction_mode` (`append` or
 `replace`). Both fields are null on other Documents. Complete Workspace
 backups also preserve these choices, Documents and Chat guide snapshots.
+`discussions` holds the comment threads attached to records: `source_kind`
+(`document`) and `source_id`, the quoted passage (`quote`, `original_quote`,
+`prefix`, `suffix`, `position` and `revision`, all null for a thread on the whole
+record), `resolved_at`, `created_at` and `updated_at`. `discussion_entries` holds
+their comments: `discussion_id`, `parent_id`, `kind` (`comment`), `body`,
+optional `editing_agent`, `created_at` and `updated_at`.
 Evidence preserves full values and optional editing-agent attribution. The
 `evidence` and `plan_evidence` rows store earlier states in `versions`, a JSON
 array encoded as a string. Follows and inbox entries use the stable

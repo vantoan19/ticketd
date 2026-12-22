@@ -43,7 +43,12 @@ pub use document_links::{
     derive_brief_heading, derive_heading,
 };
 mod current_work;
+mod discussions;
 pub use current_work::{CurrentWork, CurrentWorkGroup, CurrentWorkPlan};
+pub use discussions::{
+    AnchorState, Discussion, DiscussionAnchor, DiscussionEntry, DiscussionPage, DiscussionSource,
+    DiscussionSourceKind, DiscussionThread, NewSelection,
+};
 mod documents;
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,
@@ -683,6 +688,20 @@ pub enum Error {
     EmptyActivityBrief,
     #[error("activity '{0}' was not found")]
     ActivityNotFound(String),
+    #[error("discussion '{0}' was not found")]
+    DiscussionNotFound(String),
+    #[error("comment '{0}' is not part of this discussion")]
+    CommentNotFound(String),
+    #[error("a comment must not be empty")]
+    EmptyComment,
+    #[error("a comment can be at most 20,000 characters")]
+    CommentTooLong,
+    #[error("the selected text is not in the saved Document")]
+    SelectionNotFound,
+    #[error("the selected text appears in several places; select more of the text around it")]
+    SelectionAmbiguous,
+    #[error("select at most 2,000 characters")]
+    SelectionTooLong,
     #[error(
         "{reference} is owned by {provider}; edit its title and description there, and ticketd will synchronize the change"
     )]

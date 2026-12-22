@@ -43,7 +43,14 @@ fn the_owner_adds_lists_changes_and_forgets_a_memory() {
 
     let added = run(
         &path,
-        &["memory", "add", "@reviewer", "--text", "Use EUR.", "--all-projects"],
+        &[
+            "memory",
+            "add",
+            "@reviewer",
+            "--text",
+            "Use EUR.",
+            "--all-projects",
+        ],
     );
     let id = added["id"].as_str().unwrap();
     assert_eq!(added["scope"]["kind"], "all_projects");
@@ -53,7 +60,10 @@ fn the_owner_adds_lists_changes_and_forgets_a_memory() {
     assert_eq!(run(&path, &["memory", "list", "@reviewer"])[0]["id"], id);
 
     for variable in ["TICKETD_CHAT_ID", "TICKETD_AUTOMATION_RUN_ID"] {
-        for args in [&["memory", "show", id][..], &["memory", "list", "@reviewer"]] {
+        for args in [
+            &["memory", "show", id][..],
+            &["memory", "list", "@reviewer"],
+        ] {
             let refused = invoke(&path, args, &[(variable, "1")]);
             assert!(!refused.status.success(), "{variable} {args:?}");
             assert!(!String::from_utf8_lossy(&refused.stdout).contains("USD"));

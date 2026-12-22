@@ -1184,10 +1184,7 @@ fn merge_records(
     };
     if local.kind == SyncKind::AgentMemory {
         // Held for review inside the record, so that every desktop withholds it.
-        return Ok((
-            crate::agent_memory::merge(base, local, remote),
-            Vec::new(),
-        ));
+        return Ok((crate::agent_memory::merge(base, local, remote), Vec::new()));
     }
     let base_fields = base.map_or(&defaults, |base| &base.fields);
     let mut top = merge(base_fields, &local.fields, &remote.fields);

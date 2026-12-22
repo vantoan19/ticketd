@@ -6,11 +6,11 @@ use std::{
 
 use clap::{Args, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use std::io::{Read, Write};
-use ticketd_core::{MemoryScope, NewAgentMemory, 
-    ActivityPatch, Availability, BatchOperation, ContextOptions, DocumentPatch, EvidenceInput,
-    EvidenceKind, LibraryTagFilter, ProjectRemoteChange, RestoreOutcome, Status, TagCollection,
-    TicketFilter, TicketPatch, TicketTagGroupFilter, TicketWorkAction, Workspace, WriteRequest,
-    WriteResult,
+use ticketd_core::{
+    ActivityPatch, Availability, BatchOperation, ContextOptions, DiscussionSource, DocumentPatch,
+    EvidenceInput, EvidenceKind, LibraryTagFilter, MemoryScope, NewAgentMemory, NewSelection,
+    ProjectRemoteChange, RestoreOutcome, Status, TagCollection, TicketFilter, TicketPatch,
+    TicketTagGroupFilter, TicketWorkAction, Workspace, WriteRequest, WriteResult,
 };
 
 mod instructions;
@@ -481,6 +481,109 @@ enum AttachmentStateArg {
 }
 
 #[derive(Subcommand)]
+enum DiscussionCommand {
+    /// List a Document's discussions, oldest first
+    List {
+        /// The Document the discussions are on
+        #[arg(long)]
+        document: String,
+        /// Include resolved discussions
+        #[arg(long)]
+        resolved: bool,
+        /// Return at most this many results (1-100)
+        #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=100))]
+        limit: u32,
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
+    },
+    /// Show a discussion with a page of its comments, oldest first
+    Show {
+        id: String,
+        /// Return at most this many comments (1-200)
+        #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=200))]
+        limit: u32,
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
+    },
+    /// Start a discussion on a Document, or on a passage of it with --quote
+    Comment {
+        #[arg(long)]
+        document: String,
+        #[command(flatten)]
+        selection: SelectionArgs,
+        #[command(flatten)]
+        comment: CommentArgs,
+    },
+    /// Answer a discussion
+    Reply {
+        id: String,
+        /// The comment being answered
+        #[arg(long)]
+        parent: Option<String>,
+        #[command(flatten)]
+        comment: CommentArgs,
+    },
+    /// Mark a discussion resolved
+    Resolve { id: String },
+    /// Reopen a resolved discussion
+    Reopen { id: String },
+    /// Move a discussion to other words, or to the whole Document
+    #[command(group(clap::ArgGroup::new("target").required(true).args(["quote", "whole"])))]
+    Relocate {
+        id: String,
+        #[command(flatten)]
+        selection: SelectionArgs,
+        /// Attach to the whole Document
+        #[arg(long)]
+        whole: bool,
+    },
+}
+
+#[derive(clap::Args)]
+struct SelectionArgs {
+    /// The passage as it reads, without Markdown marks
+    #[arg(long, allow_hyphen_values = true)]
+    quote: Option<String>,
+    /// Text just before the passage, to pick one of several matches
+    #[arg(long, requires = "quote", allow_hyphen_values = true)]
+    prefix: Option<String>,
+    /// Text just after the passage, to pick one of several matches
+    #[arg(long, requires = "quote", allow_hyphen_values = true)]
+    suffix: Option<String>,
+}
+
+impl SelectionArgs {
+    fn selection(self) -> Option<NewSelection> {
+        self.quote.map(|quote| NewSelection {
+            quote,
+            prefix: self.prefix.unwrap_or_default(),
+            suffix: self.suffix.unwrap_or_default(),
+        })
+    }
+}
+
+#[derive(clap::Args)]
+struct CommentArgs {
+    /// The comment's Markdown text
+    #[arg(
+        long,
+        required_unless_present = "body_file",
+        conflicts_with = "body_file",
+        allow_hyphen_values = true
+    )]
+    body: Option<String>,
+    /// Read the comment from a file (- reads stdin)
+    #[arg(long)]
+    body_file: Option<String>,
+    /// The agent writing it; omit for the person
+    #[arg(long)]
+    agent: Option<String>,
+    /// Makes retries safe: repeating this ID with the same input returns the first result instead of writing again
+    #[arg(long)]
+    request_id: Option<String>,
+}
+
+#[derive(Subcommand)]
 enum DocumentCommand {
     /// List what an item (Document, ticket or Plan ID) links to: its outgoing references
     References {
@@ -658,6 +761,11 @@ enum Command {
     Memory {
         #[command(subcommand)]
         command: MemoryCommand,
+    },
+    /// Comment on Documents and passages (no Chat is started)
+    Discussion {
+        #[command(subcommand)]
+        command: DiscussionCommand,
     },
     /// Manage a personal ticket reminder (times require an RFC 3339 offset)
     Reminder {
@@ -2152,7 +2260,9 @@ fn memory_command(
         MemoryCommand::Suggest { .. } => return Err("the suggestion was not made".into()),
         MemoryCommand::List { owner } => {
             let agent = workspace.find_agent(&owner)?;
-            return Ok(serde_json::to_string(&workspace.agent_memories(&agent.id)?)?);
+            return Ok(serde_json::to_string(
+                &workspace.agent_memories(&agent.id)?,
+            )?);
         }
         MemoryCommand::Show { id } => workspace.agent_memory(&id)?,
         MemoryCommand::Add {
@@ -2218,6 +2328,17 @@ impl Command {
                     | DocumentCommand::Change { request_id, .. }
                     | DocumentCommand::LinkTicket { request_id, .. }
                     | DocumentCommand::UnlinkTicket { request_id, .. },
+            }
+            | Self::Discussion {
+                command:
+                    DiscussionCommand::Comment {
+                        comment: CommentArgs { request_id, .. },
+                        ..
+                    }
+                    | DiscussionCommand::Reply {
+                        comment: CommentArgs { request_id, .. },
+                        ..
+                    },
             }
             | Self::Attachment {
                 command:
@@ -2589,6 +2710,68 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             }
         },
         Command::Memory { command } => memory_command(&mut workspace, origin, command)?,
+        Command::Discussion { command } => match command {
+            DiscussionCommand::List {
+                document,
+                resolved,
+                limit,
+                offset,
+            } => serde_json::to_string(&workspace.discussions(
+                &DiscussionSource::document(document),
+                resolved,
+                limit,
+                offset,
+            )?)?,
+            DiscussionCommand::Show { id, limit, offset } => {
+                serde_json::to_string(&workspace.discussion(&id, limit, offset)?)?
+            }
+            DiscussionCommand::Comment {
+                document,
+                selection,
+                comment,
+            } => bare(retry::write(
+                &mut workspace,
+                comment.request_id.as_deref(),
+                WriteRequest::StartDiscussion {
+                    source: DiscussionSource::document(document),
+                    selection: selection.selection(),
+                    body: read_content(comment.body, comment.body_file)?.unwrap_or_default(),
+                    agent: comment.agent,
+                },
+            )?)?,
+            DiscussionCommand::Reply {
+                id,
+                parent,
+                comment,
+            } => bare(retry::write(
+                &mut workspace,
+                comment.request_id.as_deref(),
+                WriteRequest::ReplyToDiscussion {
+                    id,
+                    parent_id: parent,
+                    body: read_content(comment.body, comment.body_file)?.unwrap_or_default(),
+                    agent: comment.agent,
+                },
+            )?)?,
+            DiscussionCommand::Resolve { id } => bare(workspace.write(
+                None,
+                WriteRequest::SetDiscussionResolved { id, resolved: true },
+            )?)?,
+            DiscussionCommand::Reopen { id } => bare(workspace.write(
+                None,
+                WriteRequest::SetDiscussionResolved {
+                    id,
+                    resolved: false,
+                },
+            )?)?,
+            DiscussionCommand::Relocate { id, selection, .. } => bare(workspace.write(
+                None,
+                WriteRequest::RelocateDiscussion {
+                    id,
+                    selection: selection.selection(),
+                },
+            )?)?,
+        },
         Command::Reminder { command } => match command {
             ReminderCommand::Show { reference } => reminder_of(&workspace, &reference)?,
             ReminderCommand::Set { reference, due_at } => {

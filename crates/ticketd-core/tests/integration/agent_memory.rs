@@ -45,7 +45,12 @@ fn within(project_id: &str) -> MemoryScope {
     }
 }
 
-fn recalled(workspace: &Workspace, agent_id: &str, project_id: Option<&str>, query: &str) -> Vec<String> {
+fn recalled(
+    workspace: &Workspace,
+    agent_id: &str,
+    project_id: Option<&str>,
+    query: &str,
+) -> Vec<String> {
     workspace
         .recall_agent_memories(&MemoryRecall {
             agent_id,
@@ -68,7 +73,10 @@ fn a_saved_memory_is_recalled_only_by_its_agent_in_its_scope() {
     let checkout = project(&mut workspace, &directory, "checkout");
     let other = project(&mut workspace, &directory, "other");
     workspace
-        .save_agent_memory(&reviewer, memory("Payment examples use USD.", within(&checkout)))
+        .save_agent_memory(
+            &reviewer,
+            memory("Payment examples use USD.", within(&checkout)),
+        )
         .unwrap();
 
     let question = "Give a payment example";
@@ -81,7 +89,10 @@ fn a_saved_memory_is_recalled_only_by_its_agent_in_its_scope() {
     assert!(recalled(&workspace, &reviewer, None, question).is_empty());
 
     workspace
-        .save_agent_memory(&reviewer, memory("Keep payment replies short.", MemoryScope::AllProjects))
+        .save_agent_memory(
+            &reviewer,
+            memory("Keep payment replies short.", MemoryScope::AllProjects),
+        )
         .unwrap();
     assert_eq!(
         recalled(&workspace, &reviewer, None, question),
@@ -105,7 +116,12 @@ fn recall_takes_at_most_three_of_the_closest_facts_within_the_budget() {
             .save_agent_memory(&reviewer, memory(text, MemoryScope::AllProjects))
             .unwrap();
     }
-    let found = recalled(&workspace, &reviewer, None, "Can a payment retry charge twice?");
+    let found = recalled(
+        &workspace,
+        &reviewer,
+        None,
+        "Can a payment retry charge twice?",
+    );
     assert_eq!(found.len(), 3);
     assert_eq!(found[0], "Payments retry three times.");
     assert_eq!(found[1], "Retry payments with an idempotency key.");
@@ -165,7 +181,10 @@ fn editing_changes_text_and_scope_and_forgetting_leaves_nothing_behind() {
         .unwrap();
     assert_eq!(edited.id, saved.id);
     assert_ne!(edited.revision, saved.revision);
-    assert_eq!(recalled(&workspace, &reviewer, None, "prices"), ["Prices are in USD."]);
+    assert_eq!(
+        recalled(&workspace, &reviewer, None, "prices"),
+        ["Prices are in USD."]
+    );
 
     let export = workspace.export().unwrap().to_string();
     assert!(!export.contains("Prices are in"), "{export}");
@@ -185,20 +204,36 @@ fn a_suggestion_is_recalled_only_after_the_person_accepts_it() {
     let (_directory, mut workspace) = workspace();
     let reviewer = agent(&mut workspace, "Reviewer");
     let offered = workspace
-        .suggest_agent_memory(&reviewer, memory("Use bullet lists.", MemoryScope::AllProjects))
+        .suggest_agent_memory(
+            &reviewer,
+            memory("Use bullet lists.", MemoryScope::AllProjects),
+        )
         .unwrap();
     assert_eq!(offered.status, MemoryStatus::Suggested);
     assert!(recalled(&workspace, &reviewer, None, "lists").is_empty());
-    assert_eq!(workspace.agent_memories(&reviewer).unwrap(), std::slice::from_ref(&offered));
+    assert_eq!(
+        workspace.agent_memories(&reviewer).unwrap(),
+        std::slice::from_ref(&offered)
+    );
 
-    let saved: AgentMemory = workspace.accept_agent_memory_suggestion(&offered.id).unwrap();
-    assert_eq!((saved.id.as_str(), saved.status), (offered.id.as_str(), MemoryStatus::Saved));
-    assert_eq!(recalled(&workspace, &reviewer, None, "lists"), ["Use bullet lists."]);
+    let saved: AgentMemory = workspace
+        .accept_agent_memory_suggestion(&offered.id)
+        .unwrap();
+    assert_eq!(
+        (saved.id.as_str(), saved.status),
+        (offered.id.as_str(), MemoryStatus::Saved)
+    );
+    assert_eq!(
+        recalled(&workspace, &reviewer, None, "lists"),
+        ["Use bullet lists."]
+    );
 
     let declined = workspace
         .suggest_agent_memory(&reviewer, memory("Use tables.", MemoryScope::AllProjects))
         .unwrap();
-    workspace.decline_agent_memory_suggestion(&declined.id).unwrap();
+    workspace
+        .decline_agent_memory_suggestion(&declined.id)
+        .unwrap();
     assert_eq!(workspace.agent_memories(&reviewer).unwrap(), [saved]);
 }
 
@@ -250,8 +285,21 @@ fn general_search_does_not_find_memory_text() {
     let (_directory, mut workspace) = workspace();
     let reviewer = agent(&mut workspace, "Reviewer");
     workspace
-        .save_agent_memory(&reviewer, memory("Zanzibar is our codename.", MemoryScope::AllProjects))
+        .save_agent_memory(
+            &reviewer,
+            memory("Zanzibar is our codename.", MemoryScope::AllProjects),
+        )
         .unwrap();
-    assert!(workspace.search_tickets("Zanzibar", None, false, 10, 0).unwrap().is_empty());
-    assert!(workspace.search_documents("Zanzibar", None, 10, 0).unwrap().is_empty());
+    assert!(
+        workspace
+            .search_tickets("Zanzibar", None, false, 10, 0)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        workspace
+            .search_documents("Zanzibar", None, 10, 0)
+            .unwrap()
+            .is_empty()
+    );
 }

@@ -2661,7 +2661,9 @@ impl Apply<'_> {
                 )?;
             }
             SyncKind::Automation => crate::automations::create_arrived(c, id)?,
-            SyncKind::AgentMemory => return Err(bad("this record kind must be applied as a whole")),
+            SyncKind::AgentMemory => {
+                return Err(bad("this record kind must be applied as a whole"));
+            }
             SyncKind::TicketTagLayout
             | SyncKind::TicketTagAppearance
             | SyncKind::AttachmentTags

@@ -33,10 +33,7 @@ impl Desk for Devices {
             })
             .unwrap()
             .id;
-        let memory = a
-            .save_agent_memory(&agent, all(text))
-            .unwrap()
-            .id;
+        let memory = a.save_agent_memory(&agent, all(text)).unwrap().id;
         self.settle();
         (agent, memory)
     }
@@ -78,7 +75,10 @@ fn stored_file(devices: &Devices, memory: &str) -> String {
 fn a_memory_and_its_corrections_travel_both_ways_without_the_suggestions() {
     let mut devices = devices();
     let (agent, memory) = devices.taught("Prices are in EUR.");
-    assert_eq!(recalled(&devices.workspaces[1], &agent, "prices"), ["Prices are in EUR."]);
+    assert_eq!(
+        recalled(&devices.workspaces[1], &agent, "prices"),
+        ["Prices are in EUR."]
+    );
 
     devices.workspaces[1]
         .edit_agent_memory(&memory, "Prices are in USD.", MemoryScope::AllProjects)
@@ -87,15 +87,26 @@ fn a_memory_and_its_corrections_travel_both_ways_without_the_suggestions() {
         .suggest_agent_memory(&agent, all("Prices end in .99."))
         .unwrap();
     devices.settle();
-    assert_eq!(recalled(&devices.workspaces[0], &agent, "prices"), ["Prices are in USD."]);
-    assert_eq!(devices.workspaces[0].agent_memories(&agent).unwrap().len(), 1);
+    assert_eq!(
+        recalled(&devices.workspaces[0], &agent, "prices"),
+        ["Prices are in USD."]
+    );
+    assert_eq!(
+        devices.workspaces[0].agent_memories(&agent).unwrap().len(),
+        1
+    );
     let memories = devices
         .versions()
         .into_keys()
         .filter(|key| key.kind == RemoteKind::AgentMemory)
         .count();
     assert_eq!(memories, 1);
-    assert!(devices.workspaces[0].workspace_events_after(0, 100).unwrap().is_empty());
+    assert!(
+        devices.workspaces[0]
+            .workspace_events_after(0, 100)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -122,8 +133,14 @@ fn changes_made_on_both_desktops_are_held_for_review_and_not_recalled() {
         .unwrap();
     devices.settle();
     for workspace in &devices.workspaces {
-        assert_eq!(workspace.agent_memory(&memory).unwrap().status, MemoryStatus::Saved);
-        assert_eq!(recalled(workspace, &agent, "prices"), ["Prices are in USD."]);
+        assert_eq!(
+            workspace.agent_memory(&memory).unwrap().status,
+            MemoryStatus::Saved
+        );
+        assert_eq!(
+            recalled(workspace, &agent, "prices"),
+            ["Prices are in USD."]
+        );
     }
 }
 
@@ -141,7 +158,11 @@ fn a_forget_wins_over_an_offline_edit_and_over_a_replay() {
 
     // B was offline and edits its older copy, then reconnects.
     devices.workspaces[1]
-        .edit_agent_memory(&memory, "The codename is Zanzibar II.", MemoryScope::AllProjects)
+        .edit_agent_memory(
+            &memory,
+            "The codename is Zanzibar II.",
+            MemoryScope::AllProjects,
+        )
         .unwrap();
     devices.settle();
     for workspace in &mut devices.workspaces {
@@ -165,7 +186,13 @@ fn a_stale_file_written_over_a_tombstone_is_replaced_again() {
     let (version, _) = devices.desks.file(&key);
     devices
         .remote
-        .write(&devices.folder, &key, "stale", Some(&version), &mut Cursor::new(old.into_bytes()))
+        .write(
+            &devices.folder,
+            &key,
+            "stale",
+            Some(&version),
+            &mut Cursor::new(old.into_bytes()),
+        )
         .unwrap();
     devices.settle();
     assert!(recalled(&devices.workspaces[1], &agent, "codename").is_empty());
@@ -180,18 +207,22 @@ fn a_memory_with_a_missing_project_or_agent_is_withheld() {
         .export_sync_record(SyncKind::AgentMemory, &memory)
         .unwrap();
     record.fields.remove("all_projects");
-    record
-        .fields
-        .insert("project".into(), SyncValue::Text(uuid::Uuid::new_v4().to_string()));
+    record.fields.insert(
+        "project".into(),
+        SyncValue::Text(uuid::Uuid::new_v4().to_string()),
+    );
     let b = &mut devices.workspaces[1];
     b.apply_sync_record(&record).unwrap();
     assert!(recalled(b, &agent, "USD").is_empty());
 
     record.fields.remove("project");
-    record.fields.insert("all_projects".into(), SyncValue::Flag(true));
     record
         .fields
-        .insert("agent".into(), SyncValue::Text(uuid::Uuid::new_v4().to_string()));
+        .insert("all_projects".into(), SyncValue::Flag(true));
+    record.fields.insert(
+        "agent".into(),
+        SyncValue::Text(uuid::Uuid::new_v4().to_string()),
+    );
     b.apply_sync_record(&record).unwrap();
     assert!(recalled(b, &agent, "USD").is_empty());
 }

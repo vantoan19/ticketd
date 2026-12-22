@@ -84,6 +84,13 @@ impl Error {
             Self::AgentMemoryNotFound(_) => "agent_memory_not_found",
             Self::InvalidAgentMemory(_) => "invalid_agent_memory",
             Self::NoHomeChat => "no_home_chat",
+            Self::DiscussionNotFound(_) => "discussion_not_found",
+            Self::CommentNotFound(_) => "comment_not_found",
+            Self::EmptyComment => "empty_comment",
+            Self::CommentTooLong => "comment_too_long",
+            Self::SelectionNotFound => "selection_not_found",
+            Self::SelectionAmbiguous => "selection_ambiguous",
+            Self::SelectionTooLong => "selection_too_long",
             Self::AlreadyLocal(_) => "already_local",
             Self::AmbiguousProject(_) => "ambiguous_project",
             Self::Attachment(_) => "attachment",
@@ -337,6 +344,8 @@ impl Error {
             | Self::EvidenceNotFound(_)
             | Self::ActivityNotFound(_)
             | Self::AgentMemoryNotFound(_)
+            | Self::DiscussionNotFound(_)
+            | Self::CommentNotFound(_)
             | Self::AutomationAgentNotFound(_)
             | Self::AutomationNotFound(_)
             | Self::AutomationRunNotFound(_)
@@ -367,6 +376,11 @@ impl Error {
             | Self::LegacyEffortWorkspace
             | Self::Serialization(_)
             | Self::InvalidBatch(_)
+            | Self::EmptyComment
+            | Self::CommentTooLong
+            | Self::SelectionNotFound
+            | Self::SelectionAmbiguous
+            | Self::SelectionTooLong
             | Self::InvalidReminderTime(_)
             | Self::NoReminder(_)
             | Self::SnoozeNotLater { .. }
