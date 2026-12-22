@@ -21,9 +21,9 @@ it("the Ticket sources table keeps one line per cell and drops the sign-in colum
   );
 });
 
-it("a command wraps instead of scrolling inside its box, and its copy button copies it whole", () => {
+it("a long command argument wraps inside its box without horizontal scrolling", () => {
   const code = src("components", "ui", "command-block.tsx");
-  expect(code).toMatch(/break-words/);
+  expect(code).toMatch(/wrap-anywhere/);
   expect(code).not.toMatch(/overflow-x-auto|whitespace-nowrap/);
 });
 
