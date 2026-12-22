@@ -85,6 +85,7 @@ export function PaneHeader({
   hideTitle = false,
   children,
   actions,
+  leadingActions,
   caption,
   className,
   titleControl,
@@ -107,6 +108,8 @@ export function PaneHeader({
   hideTitle?: boolean;
   children?: ReactNode;
   actions?: ReactNode;
+  /** Actions beside the title on wide panes and beside the trailing actions on narrow responsive panes. */
+  leadingActions?: ReactNode;
   caption?: string | null;
   className?: string;
 }) {
@@ -125,6 +128,12 @@ export function PaneHeader({
   const Heading = titleLevel === null ? "span" : titleLevel === 1 ? "h1" : "h2";
   const shell = useShellLeading();
   const { notice } = useShellSlot();
+  const trailingActions = (actions || notice !== undefined) && (
+    <span className="ui-pane-header-actions">
+      <ShellNoticeSlot />
+      {actions}
+    </span>
+  );
   return (
     <Collapsed value={collapsed}>
       <header
@@ -184,11 +193,13 @@ export function PaneHeader({
             {children}
           </span>
         )}
-        {(actions || notice !== undefined) && (
-          <span className="ui-pane-header-actions">
-            <ShellNoticeSlot />
-            {actions}
+        {leadingActions ? (
+          <span className="ui-pane-header-action-row">
+            {leadingActions}
+            {trailingActions}
           </span>
+        ) : (
+          trailingActions
         )}
       </header>
       {caption && <p className="ui-pane-header-caption">{caption}</p>}
