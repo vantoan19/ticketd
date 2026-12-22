@@ -8,7 +8,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use std::io::{Read, Write};
 use ticketd_core::{
     ActivityPatch, Availability, BatchOperation, ContextOptions, DiscussionSource, DocumentPatch,
-    EvidenceInput, EvidenceKind, LibraryTagFilter, NewSelection, ProjectRemoteChange,
+    EvidenceInput, EvidenceKind, FileLocator, LibraryTagFilter, NewSelection, ProjectRemoteChange,
     RestoreOutcome, Status, TagCollection, TicketFilter, TicketPatch, TicketTagGroupFilter,
     TicketWorkAction, Workspace, WriteRequest, WriteResult,
 };
@@ -423,11 +423,10 @@ enum AttachmentStateArg {
 
 #[derive(Subcommand)]
 enum DiscussionCommand {
-    /// List a Document's discussions, oldest first
+    /// List the discussions of a Document or a File, oldest first
     List {
-        /// The Document the discussions are on
-        #[arg(long)]
-        document: String,
+        #[command(flatten)]
+        source: SourceArgs,
         /// Include resolved discussions
         #[arg(long)]
         resolved: bool,
@@ -446,12 +445,15 @@ enum DiscussionCommand {
         #[arg(long, default_value_t = 0)]
         offset: u32,
     },
-    /// Start a discussion on a Document, or on a passage of it with --quote
+    /// Start a discussion on a Document or a passage of it (--quote), or on a File or a
+    /// region of an image (--region)
     Comment {
-        #[arg(long)]
-        document: String,
+        #[command(flatten)]
+        source: SourceArgs,
         #[command(flatten)]
         selection: SelectionArgs,
+        #[command(flatten)]
+        region: RegionArgs,
         #[command(flatten)]
         comment: CommentArgs,
     },
@@ -468,16 +470,67 @@ enum DiscussionCommand {
     Resolve { id: String },
     /// Reopen a resolved discussion
     Reopen { id: String },
-    /// Move a discussion to other words, or to the whole Document
-    #[command(group(clap::ArgGroup::new("target").required(true).args(["quote", "whole"])))]
+    /// Move a discussion to other words, another image region, or the whole record
+    #[command(group(clap::ArgGroup::new("target").required(true).args(["quote", "whole", "region"])))]
     Relocate {
         id: String,
         #[command(flatten)]
         selection: SelectionArgs,
-        /// Attach to the whole Document
+        #[command(flatten)]
+        region: RegionArgs,
+        /// Attach to the whole Document or File
         #[arg(long)]
         whole: bool,
     },
+}
+
+/// The record that owns the discussions.
+#[derive(clap::Args)]
+#[group(required = true, multiple = false)]
+struct SourceArgs {
+    /// The Document the discussions are on
+    #[arg(long)]
+    document: Option<String>,
+    /// The File (Attachment ID) the discussions are on
+    #[arg(long)]
+    attachment: Option<String>,
+}
+
+impl SourceArgs {
+    fn source(self) -> DiscussionSource {
+        match (self.document, self.attachment) {
+            (Some(id), _) => DiscussionSource::document(id),
+            // The group requires one of the two.
+            (None, id) => DiscussionSource::attachment(id.unwrap_or_default()),
+        }
+    }
+}
+
+#[derive(clap::Args)]
+struct RegionArgs {
+    /// An image region as x,y,width,height in parts of 10000 of the picture
+    #[arg(long, conflicts_with = "quote", value_parser = parse_region)]
+    region: Option<FileLocator>,
+    /// The reviewed File revision; defaults to the current one
+    #[arg(long, requires = "region")]
+    revision: Option<String>,
+}
+
+fn parse_region(value: &str) -> Result<FileLocator, String> {
+    let parts: Vec<u32> = value
+        .split(',')
+        .map(|part| part.trim().parse())
+        .collect::<Result<_, _>>()
+        .map_err(|error| format!("{error}"))?;
+    let [x, y, width, height] = parts[..] else {
+        return Err("give x,y,width,height".into());
+    };
+    Ok(FileLocator::ImageRegion {
+        x,
+        y,
+        width,
+        height,
+    })
 }
 
 #[derive(clap::Args)]
@@ -2461,12 +2514,12 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         },
         Command::Discussion { command } => match command {
             DiscussionCommand::List {
-                document,
+                source,
                 resolved,
                 limit,
                 offset,
             } => serde_json::to_string(&workspace.discussions(
-                &DiscussionSource::document(document),
+                &source.source(),
                 resolved,
                 limit,
                 offset,
@@ -2475,19 +2528,35 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 serde_json::to_string(&workspace.discussion(&id, limit, offset)?)?
             }
             DiscussionCommand::Comment {
-                document,
+                source,
                 selection,
+                region,
                 comment,
-            } => bare(retry::write(
-                &mut workspace,
-                comment.request_id.as_deref(),
-                WriteRequest::StartDiscussion {
-                    source: DiscussionSource::document(document),
-                    selection: selection.selection(),
-                    body: read_content(comment.body, comment.body_file)?.unwrap_or_default(),
-                    agent: comment.agent,
-                },
-            )?)?,
+            } => {
+                let body = read_content(comment.body, comment.body_file)?.unwrap_or_default();
+                let source = source.source();
+                let request = match region.region {
+                    Some(locator) => WriteRequest::StartFileDiscussion {
+                        attachment_id: source.id,
+                        revision_id: region.revision,
+                        locator,
+                        expected_locator: None,
+                        body,
+                        agent: comment.agent,
+                    },
+                    None => WriteRequest::StartDiscussion {
+                        source,
+                        selection: selection.selection(),
+                        body,
+                        agent: comment.agent,
+                    },
+                };
+                bare(retry::write(
+                    &mut workspace,
+                    comment.request_id.as_deref(),
+                    request,
+                )?)?
+            }
             DiscussionCommand::Reply {
                 id,
                 parent,
@@ -2513,11 +2582,24 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     resolved: false,
                 },
             )?)?,
-            DiscussionCommand::Relocate { id, selection, .. } => bare(workspace.write(
+            DiscussionCommand::Relocate {
+                id,
+                selection,
+                region,
+                ..
+            } => bare(workspace.write(
                 None,
-                WriteRequest::RelocateDiscussion {
-                    id,
-                    selection: selection.selection(),
+                match region.region {
+                    Some(locator) => WriteRequest::RelocateFileDiscussion {
+                        id,
+                        revision_id: region.revision,
+                        locator,
+                        expected_locator: None,
+                    },
+                    None => WriteRequest::RelocateDiscussion {
+                        id,
+                        selection: selection.selection(),
+                    },
                 },
             )?)?,
         },
