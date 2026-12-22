@@ -444,3 +444,101 @@ fn one_artifact_is_found_from_each_owner_and_a_pinned_update_keeps_its_version()
         "an owner is required"
     );
 }
+
+#[test]
+fn accept_keeps_the_exact_version_and_an_incomplete_one_is_named_and_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("a.txt"), b"a1").unwrap();
+    std::fs::write(root.join("b.txt"), b"b1").unwrap();
+    let saved = run(
+        root,
+        &[
+            "artifact",
+            "save",
+            "--title",
+            "Card",
+            "--member",
+            "a=a.txt",
+            "--member",
+            "b=b.txt",
+            "--primary",
+            "a.txt",
+        ],
+    );
+    let id = saved["id"].as_str().unwrap();
+    let v1 = saved["version"]["id"].as_str().unwrap();
+
+    let accept = [
+        "artifact",
+        "accept",
+        id,
+        "--version",
+        v1,
+        "--agent",
+        "Ari",
+        "--request-id",
+        "accept-1",
+    ];
+    let accepted = run(root, &accept);
+    assert_eq!(accepted["version_id"], v1);
+    assert_eq!(accepted["by"], "Ari");
+    assert_eq!(run(root, &accept), accepted);
+
+    std::fs::write(root.join("a2.txt"), b"a2").unwrap();
+    let revised = run(
+        root,
+        &[
+            "artifact",
+            "revise",
+            id,
+            "--expect",
+            v1,
+            "--replace",
+            "a.txt=a2.txt",
+        ],
+    );
+    let v2 = revised["version"]["id"].as_str().unwrap();
+    let shown = run(root, &["artifact", "show", id]);
+    assert_eq!(shown["current_version_id"], v2);
+    assert_eq!(shown["acceptances"], serde_json::json!([]));
+    assert_eq!(shown["latest_accepted"], accepted);
+    assert_eq!(shown["complete"], true);
+    let history = run(root, &["artifact", "history", id]);
+    assert_eq!(history[0]["latest_accepted"], true);
+    assert_eq!(history[0]["acceptances"][0], accepted);
+    assert_eq!(history[1]["latest_accepted"], false);
+
+    let member = &saved["version"]["members"][1];
+    let payload = root
+        .join("workspace.sqlite3.attachments")
+        .join(member["file_id"].as_str().unwrap())
+        .join("bytes/b.txt");
+    std::fs::rename(&payload, root.join("withheld")).unwrap();
+    let check = run(root, &["artifact", "check", id, "--version", v1]);
+    assert_eq!(check["complete"], false);
+    assert_eq!(check["missing"][0]["name"], "b.txt");
+    let refused = output(root, &["artifact", "export", id, "full", "--version", v1]);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("b.txt"));
+    run(
+        root,
+        &[
+            "artifact",
+            "export",
+            id,
+            "part",
+            "--version",
+            v1,
+            "--member",
+            "a.txt",
+        ],
+    );
+    assert_eq!(std::fs::read(root.join("part/a.txt")).unwrap(), b"a1");
+    assert!(!root.join("part/b.txt").exists());
+
+    std::fs::rename(root.join("withheld"), &payload).unwrap();
+    let check = run(root, &["artifact", "check", id, "--version", v1]);
+    assert_eq!(check["complete"], true);
+    assert_eq!(check["version_id"], v1);
+}

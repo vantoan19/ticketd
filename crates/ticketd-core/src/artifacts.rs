@@ -22,6 +22,9 @@ use crate::{
     tags, write_scope,
 };
 
+mod review;
+pub use review::{ArtifactAcceptance, ArtifactAvailability, ArtifactReview, MissingArtifactMember};
+
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
     migrations: &[
@@ -113,6 +116,7 @@ pub(crate) const STORAGE: Storage = Storage {
                 Table::exported("artifact_tags", "artifact_id, tag_name", Moves),
             ],
         },
+        review::ACCEPTANCES,
     ],
 };
 
@@ -241,6 +245,10 @@ pub struct ArtifactHistoryEntry {
     pub current: bool,
     /// False for a submission that current does not descend from.
     pub in_current_history: bool,
+    /// Who accepted exactly this version, oldest first.
+    pub acceptances: Vec<ArtifactAcceptance>,
+    /// The version of the Artifact's most recent acceptance.
+    pub latest_accepted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -770,9 +778,7 @@ impl Workspace {
             return Ok(outcome);
         }
         let source = self.artifact(artifact_id, Some(version_id))?.version;
-        for member in &source.members {
-            self.open_member(member)?;
-        }
+        self.require_complete(&source)?;
         self.publish(request_id, &request, |tx, _| {
             let current = read_artifact(tx, artifact_id, None)?;
             let outcome = |status, artifact| ArtifactSave {
@@ -883,6 +889,8 @@ impl Workspace {
                         restored_from_id: row.get(4)?,
                         origin: json_column(row, 5)?,
                         in_current_history: false,
+                        acceptances: Vec::new(),
+                        latest_accepted: false,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -898,8 +906,16 @@ impl Workspace {
                     break;
                 }
             }
+            let accepted = review::acceptances(tx, id)?;
+            let latest = accepted.last().map(|accepted| accepted.version_id.clone());
             for entry in &mut entries {
                 entry.in_current_history = line.contains(&entry.id);
+                entry.latest_accepted = latest.as_ref() == Some(&entry.id);
+                entry.acceptances = accepted
+                    .iter()
+                    .filter(|accepted| accepted.version_id == entry.id)
+                    .cloned()
+                    .collect();
             }
             Ok(entries)
         })
@@ -1156,11 +1172,33 @@ impl Workspace {
         version: Option<&str>,
         destination: impl AsRef<Path>,
     ) -> Result<Artifact, Error> {
+        self.export_artifact_members(id, version, &[], destination)
+    }
+
+    /// Export only the named members, or every member when none is named. The rest of an
+    /// incomplete version does not stop an available member.
+    pub fn export_artifact_members(
+        &self,
+        id: &str,
+        version: Option<&str>,
+        names: &[String],
+        destination: impl AsRef<Path>,
+    ) -> Result<Artifact, Error> {
         let destination = destination.as_ref();
         if fs::symlink_metadata(destination).is_ok() {
             return Err(Error::FileExists(destination.into()));
         }
         let artifact = self.artifact(id, version)?;
+        let members = &artifact.version.members;
+        if let Some(name) = names
+            .iter()
+            .find(|name| !members.iter().any(|member| member.name == **name))
+        {
+            return Err(invalid(format!("the version has no member '{name}'")));
+        }
+        if names.is_empty() {
+            self.require_complete(&artifact.version)?;
+        }
         let parent = destination
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -1169,7 +1207,10 @@ impl Workspace {
             .prefix(".ticketd-export-")
             .tempdir_in(parent)
             .map_err(|error| crate::path_error("destination folder", parent, error))?;
-        for member in &artifact.version.members {
+        for member in members
+            .iter()
+            .filter(|member| names.is_empty() || names.contains(&member.name))
+        {
             let mut source = self.open_member(member)?;
             let mut output = File::create_new(staged.path().join(&member.name))?;
             std::io::copy(&mut source, &mut output)?;

@@ -147,6 +147,18 @@ refers to, and `show` lists every reference. A target with
 `"state":"unresolved"` has competing versions: show the person the candidates
 and do not pick one. `ticketd://attachment/` links still mean a File.
 
+`artifact accept ID --version VERSION_ID --agent NAME` records who accepted that
+exact version; run it only when asked. Omit `--agent` for the person. A new or
+restored version starts unaccepted, and a tag such as `approved` accepts nothing.
+Saving and using an Artifact need no acceptance or tag. `artifact show` reports
+`acceptances` for the shown version and `latest_accepted`, which may differ from
+current.
+
+`show` also reports `complete` and `missing`. An incomplete version cannot be
+accepted, restored or fully exported; `artifact export ID NEW_FOLDER --member
+NAME` copies the available members. After the contents return, `artifact check
+ID --version VERSION_ID` verifies the same exact files again.
+
 ## Write Documents people can skim
 
 People decide in seconds whether to read a Document, so make the point easy to find.

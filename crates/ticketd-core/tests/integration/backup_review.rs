@@ -147,6 +147,7 @@ fn attachment_preview_backups_inspect_and_restore_with_their_chat_data() {
                 "DROP TABLE workspace_migrations;
                  DROP TABLE artifact_contenders;
                  DROP TABLE artifact_references;
+                 DROP TABLE artifact_acceptances;
                  DROP TABLE artifact_tags;
                  DROP TABLE artifact_members;
                  DROP TABLE artifact_versions;
