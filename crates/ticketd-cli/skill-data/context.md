@@ -81,6 +81,19 @@ whole Document. The quote is the text as it reads, without Markdown marks; add
 `attached`, `ambiguous` or `missing` after edits; relocate only when the person
 asks, to another quote or with `--whole`.
 
+## Discussions on Files
+
+```sh
+ticketd discussion list --attachment ATTACHMENT_ID
+ticketd discussion comment --attachment ATTACHMENT_ID --body "Which build is this?" --agent agent-name
+ticketd discussion comment --attachment ATTACHMENT_ID --region 1000,2000,500,250 --body "This button" --agent agent-name
+```
+
+`--region` is x,y,width,height in parts of 10000 of an image. A File discussion is
+pinned to the revision and bytes reviewed: `anchor_state` becomes `changed` after a
+replacement and `unavailable` when those bytes cannot be read. Relocate only when
+the person asks, with `--region` or `--whole`; `file.original` keeps the first pin.
+
 ## Document and File tags
 
 ```sh

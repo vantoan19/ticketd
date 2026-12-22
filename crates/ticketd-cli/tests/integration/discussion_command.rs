@@ -91,3 +91,55 @@ fn comment_list_show_resolve_and_relocate_a_passage() {
         Some(2)
     );
 }
+
+#[test]
+fn comment_on_an_image_region_and_relocate_it_to_the_whole_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let image = dir.join("screen.png");
+    std::fs::write(&image, b"picture").unwrap();
+    let ticket = run(dir, &["create", "A ticket"]);
+    let file = run(
+        dir,
+        &[
+            "attachment",
+            "add",
+            image.to_str().unwrap(),
+            "--ticket",
+            ticket["reference"].as_str().unwrap(),
+            "--request-id",
+            "a1",
+        ],
+    );
+    let id = file["id"].as_str().unwrap();
+
+    let started = run(
+        dir,
+        &[
+            "discussion",
+            "comment",
+            "--attachment",
+            id,
+            "--region",
+            "1000,2000,500,250",
+            "--body",
+            "This button",
+        ],
+    );
+    assert_eq!(started["file"]["pinned"]["locator"]["x"], 1000);
+    let discussion = started["id"].as_str().unwrap();
+    let listed = run(dir, &["discussion", "list", "--attachment", id]);
+    assert_eq!(listed["discussions"][0]["id"], discussion);
+
+    let moved = run(dir, &["discussion", "relocate", discussion, "--whole"]);
+    assert_eq!(moved["file"]["pinned"]["locator"]["kind"], "whole");
+    assert_eq!(moved["file"]["original"]["locator"]["kind"], "image_region");
+    assert!(
+        !invoke(
+            dir,
+            &["discussion", "comment", "--attachment", id, "--quote", "x", "--body", "y"],
+        )
+        .status
+        .success()
+    );
+}

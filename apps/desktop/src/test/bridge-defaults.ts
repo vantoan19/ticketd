@@ -94,6 +94,7 @@ export function bridgeDefault(
     case "classify_github_pull_request":
       return null;
     case "document_discussions":
+    case "file_discussions":
       return { discussions: [], next_offset: null };
     case "document_context_links":
       return [[], []];
