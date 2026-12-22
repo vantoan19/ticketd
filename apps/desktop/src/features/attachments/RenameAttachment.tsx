@@ -111,9 +111,9 @@ export function RenameAttachment({
         Cancel
       </Button>
       {blocked ? (
-        <FieldError {...nameField.error} className="attachment-rename-failure">
-          {blocked}
-        </FieldError>
+        <div className="attachment-rename-failure">
+          <FieldError {...nameField.error}>{blocked}</FieldError>
+        </div>
       ) : (
         error && (
           <div className="attachment-rename-failure">
