@@ -36,7 +36,7 @@ test("the catalog inventory traces the checkout and restores exactly after tempo
     [ui + "button.test.tsx", 'import { Button } from "./button";'],
     [
       desktop + "styles.css",
-      ':root { --paper: white; } :root[data-theme="dark"] { --paper: black; } @theme inline { --color-paper: var(--paper); }',
+      ':root { --paper: white; } :root[data-theme="dark"] { --paper: black; } @theme inline { --color-paper: var(--paper); } @media (width < 480px) { :root { --paper: cream; --local-gutter: 12px; } }',
     ],
     [
       desktop + "assets/icons/icons.json",
@@ -60,7 +60,9 @@ test("the catalog inventory traces the checkout and restores exactly after tempo
     baseline.levels.map(({ level }) => level),
     [0, 1, 2, 3, 4, 5],
   );
-  assert.equal(baseline.levels[0].tokens[0].dark, "black");
+  assert.deepEqual(baseline.levels[0].tokens, [
+    { name: "--paper", light: "white", dark: "black" },
+  ]);
   assert.equal(baseline.levels[0].icons[0].aliases[0], "Document");
   assert.deepEqual(
     family(baseline).directImporters.map(({ source }) => source),

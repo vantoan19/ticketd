@@ -37,7 +37,12 @@ function foundations(files, report) {
   const text = (files.get(source) ?? "").replace(/\/\*[\s\S]*?\*\//g, "");
   const values = new Map();
   const aliases = [];
-  for (const [, selector, block] of text.matchAll(/([^{}]+)\{([^{}]+)\}/g)) {
+  // The theme header ends at the utility aliases. Later rules own local layout values.
+  const themeEnd = /@theme\s+inline\s*\{[^{}]*\}/.exec(text);
+  const header = themeEnd
+    ? text.slice(0, themeEnd.index + themeEnd[0].length)
+    : text;
+  for (const [, selector, block] of header.matchAll(/([^{}]+)\{([^{}]+)\}/g)) {
     const dark = /data-theme(?:-preview)?=["']dark["']/.test(selector);
     const theme = selector.includes("@theme");
     if (!dark && !theme && !selector.includes(":root")) continue;
