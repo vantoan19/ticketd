@@ -260,6 +260,11 @@ impl Workspace {
             excerpt = crate::discussions::paragraph_around(&document.body, &anchor.quote)
                 .map(|text| text.chars().take(EXCERPT_CHARS).collect::<String>());
         }
+        // An outcome is the person's to confirm, so the reply only proposes one.
+        passage.push_str(
+            "\n\nIf this should become a ticket, propose a title and description in your reply. \
+             The person creates it from the discussion; do not create it yourself.",
+        );
         sections.push(section(
             format!("discussion:{discussion_id}:passage"),
             ContextSectionKind::TaskContext,
@@ -460,11 +465,7 @@ impl Workspace {
     /// discussion answer [`Addressing::Ordinary`] after one lookup, reading no Agent.
     /// Approved source material is checked again: if it changed or went away, the
     /// input is held for the person to review.
-    pub fn address_chat_input(
-        &self,
-        chat_id: &str,
-        message_id: &str,
-    ) -> Result<Addressing, Error> {
+    pub fn address_chat_input(&self, chat_id: &str, message_id: &str) -> Result<Addressing, Error> {
         self.read(|workspace| {
             let Some(discussion_id) = workspace.chat_discussion(chat_id)? else {
                 return Ok(Addressing::Ordinary);
