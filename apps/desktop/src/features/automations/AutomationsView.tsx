@@ -321,6 +321,7 @@ export function AutomationsView({
     setOpenId(null);
     if (listedRun) {
       requestAnimationFrame(() => {
+        if (document.activeElement !== document.body) return;
         const rows =
           workspaceRef.current?.querySelectorAll<HTMLButtonElement>(
             "[data-run-id]",
