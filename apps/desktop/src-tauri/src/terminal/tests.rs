@@ -416,7 +416,11 @@ async fn spawns_writes_resizes_tracks_osc_title_reattaches_restarts_and_exits() 
     #[cfg(unix)]
     let cmd = "printf '\\033]2;build-title\\007__REG_%s__\\n' 'OUT'\n";
     #[cfg(windows)]
-    let cmd = "echo __REG_^O^U^T__\r\n";
+    let cmd = {
+        // ConPTY can include the expanded echo command in a title before painting its output.
+        fs::write(folder.join("registry-output.txt"), b"__REG_OUT__\r\n").unwrap();
+        "type registry-output.txt\r\n"
+    };
 
     registry.write(&info.id, cmd.as_bytes()).unwrap();
     wait_for_output_contains(&mut rx1, "__REG_OUT__", TEST_WAIT).await;
