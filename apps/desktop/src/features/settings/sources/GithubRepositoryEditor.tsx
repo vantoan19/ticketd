@@ -198,7 +198,7 @@ export function GithubRepositoryEditor({
     <FailureAlert
       size="compact"
       failure={failure.description}
-      onRetry={failure.during === "preview" ? () => void preview() : undefined}
+      {...(failure.during === "preview" && { onRetry: () => void preview() })}
     />
   );
 
