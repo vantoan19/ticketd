@@ -19,7 +19,7 @@ use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use crate::AddressSource;
 use crate::StopReason;
-use crate::supervisor::{Command, CommandSender, Reply, Supervisor, bounded_close};
+use crate::supervisor::{Command, CommandSender, Reply, Sources, Supervisor, bounded_close};
 use crate::unattended::{UnattendedChat, set_aside_first_message};
 use crate::usage_cache::{HarnessUsageUpdate, UsageCache};
 use crate::{
@@ -1948,11 +1948,13 @@ impl ChatHost {
             chat,
             self.inner.persistence.clone(),
             adapter,
-            self.inner.context.clone(),
+            Sources {
+                context: self.inner.context.clone(),
+                addressing: self.inner.addressing.get().cloned(),
+            },
             self.inner.board.clone(),
             unattended,
             self.inner.lifecycle.clone(),
-            self.inner.addressing.get().cloned(),
         )
     }
 
