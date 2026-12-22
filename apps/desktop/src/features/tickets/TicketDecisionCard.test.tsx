@@ -522,7 +522,7 @@ test.each([false, true])(
 );
 
 test.each(["Todo", "Done", "Canceled", "Duplicate", "Trash"])(
-  "the review and update cards stay out of %s",
+  "the latest report in %s does not expose review decisions",
   async (status) => {
     ticket = {
       ...review,
@@ -531,9 +531,18 @@ test.each(["Todo", "Done", "Canceled", "Duplicate", "Trash"])(
     };
     open();
     await screen.findByText("How would you know it worked?");
+    if (status === "Trash") {
+      expect(
+        screen.queryByRole("region", { name: "Latest update" }),
+      ).toBeNull();
+    } else {
+      expect(
+        await screen.findByRole("region", { name: "Latest update" }),
+      ).toBeTruthy();
+    }
     expect(
       screen.queryByRole("region", {
-        name: /Ready for review|Latest update|Done/,
+        name: /Ready for review|Done/,
       }),
     ).toBeNull();
   },

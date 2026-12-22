@@ -76,6 +76,7 @@ export type DecisionFocus = { element: Element | null; moved: boolean };
 
 export function TicketDecisionCard({
   active,
+  peeking,
   seenTime,
   onAcceptance,
   onEvidence,
@@ -89,6 +90,7 @@ export function TicketDecisionCard({
   decisionFocusRef,
 }: {
   active: boolean;
+  peeking: boolean;
   seenTime: number | null;
   onAcceptance: (offset: number) => void;
   onEvidence: () => void;
@@ -272,7 +274,7 @@ export function TicketDecisionCard({
   const latest =
     !ticket.trashed &&
     !review &&
-    (ticket.status === "In progress" || agent?.dismissedWork) &&
+    (!peeking || ticket.status === "In progress" || agent?.dismissedWork) &&
     (agent?.reference !== reference || agent.ready) &&
     hasLatestContent;
   useLayoutEffect(() => {

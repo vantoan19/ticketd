@@ -197,18 +197,36 @@ test("uses a spine-aligned node only while the card shows the update and jumps b
   expect(screen.queryByRole("img", { name: "New" })).toBeNull();
 
   cleanup();
-  record = { ...ticket, status: "Todo" };
+  record = { ...ticket, trashed: true };
   render(<Detail />);
   await screen.findByRole("region", { name: "Activity" });
   expect(await activity().findByText("Previous report")).toBeTruthy();
   expect(activity().queryByText(stub)).toBeNull();
 });
 
+test.each(["Todo", "Done"])(
+  "leads with the latest report and keeps older updates in Activity when the ticket is %s",
+  async (status) => {
+    record = { ...ticket, status };
+    addNewUpdates();
+    render(<Detail />);
+
+    const report = await screen.findByRole("region", { name: "Latest update" });
+    expect(within(report).getByText("Most recent report")).toBeTruthy();
+    expect(within(report).getByText("codex")).toBeTruthy();
+    expect(within(report).getByRole("button", { name: "Reply" })).toBeTruthy();
+    expect(await activity().findByRole("button", { name: stub })).toBeTruthy();
+    expect(await activity().findByText("My update")).toBeTruthy();
+    expect(screen.getAllByText("Most recent report")).toHaveLength(1);
+  },
+);
+
 test.each([0, 40])(
   "reveals a clipped update link on tab with a scroll offset of %i",
   async (scrollTop) => {
     record = { ...ticket, status: "Todo" };
     updates = [
+      update("latest", "Newest report", 22, "codex"),
       update(
         "long",
         [
