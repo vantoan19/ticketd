@@ -839,8 +839,14 @@ test("New ticket blocker search retains its selection and query through failure 
   });
   expect(screen.getByRole("alert")).toHaveProperty(
     "textContent",
-    expect.stringContaining("Couldn't search blockers"),
+    expect.stringContaining("Couldn't search tickets"),
   );
+  expect(search).toHaveProperty("value", "missing");
+  expect(
+    screen
+      .getByRole("option", { name: /T-KQ1.*Selected blocker/ })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
   expect(screen.queryByText("No matches")).toBeNull();
   expect(
     screen.getByRole("button", { name: "Blocked by: T-KQ1" }),
@@ -1744,20 +1750,35 @@ test.each([
     fireEvent.click(await screen.findByRole("button", { name }));
     const heading = await screen.findByRole("heading", { name });
     const header = heading.closest("header")!;
+    const count = () =>
+      name === "All tickets"
+        ? heading.parentElement!.querySelector(':scope > [data-slot="count"]')
+        : header.querySelector('[data-slot="count"]');
     await vi.waitFor(() =>
       expect(
         bridge.invoke.mock.calls.some(([command]) => command === read),
       ).toBe(true),
     );
-    expect(header.querySelector('[data-slot="count"]')).toBeNull();
+    if (name === "All tickets")
+      await within(header).findByRole("button", {
+        name: "Filter by Ready, 0 tickets",
+      });
+    expect(count()).toBeNull();
+    if (name === "All tickets")
+      expect(screen.queryByText("No tickets yet")).toBeNull();
     await act(async () => rejectRead?.(new Error("initial unavailable")));
     const retry = await screen.findByRole("button", { name: "Retry" });
-    expect(header.querySelector('[data-slot="count"]')).toBeNull();
+    expect(count()).toBeNull();
+    if (name === "All tickets")
+      expect(screen.queryByText("No tickets yet")).toBeNull();
     recovered = true;
     fireEvent.click(retry);
-    await vi.waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull(),
-    );
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+      if (name === "All tickets")
+        expect(screen.getByText("No tickets yet")).toBeTruthy();
+      else expect(count()?.textContent).toBe("0");
+    });
   },
 );
 

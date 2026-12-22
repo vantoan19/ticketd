@@ -187,9 +187,13 @@
   right: 0;
   left: auto;
 }
+.sync-status-card[data-narrow] {
+  position: static;
+  width: 100%;
+}
 
 /* Bridge the 8px card gap and the 8px inset between the popup and the row. */
-.sync-status-card:not([data-placement="over"])::before {
+.sync-status-card:not([data-placement="over"], [data-narrow])::before {
   position: absolute;
   top: 0;
   right: 100%;
@@ -240,7 +244,8 @@
   font-weight: 500;
 }
 
-.sync-status-card:not([data-placement="over"]) .sync-status-card-back {
+.sync-status-card:not([data-placement="over"], [data-narrow])
+  .sync-status-card-back {
   display: none;
 }
 
