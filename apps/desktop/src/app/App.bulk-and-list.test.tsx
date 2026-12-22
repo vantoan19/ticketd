@@ -1208,13 +1208,14 @@ test("Ready and Blocked shortcuts count and toggle within the selected Plan", as
   const header = within(
     screen.getByRole("heading", { name: "All tickets" }).closest("header")!,
   );
-  const shortcut = (name: string) => header.getByRole("button", { name });
-  expect(shortcut("Ready 1").getAttribute("aria-pressed")).toBe("false");
-  expect(shortcut("Blocked 1").getAttribute("aria-pressed")).toBe("false");
+  const shortcut = (name: string) =>
+    header.getByRole("button", { name: `Filter by ${name}, 1 ticket` });
+  expect(shortcut("Ready").getAttribute("aria-pressed")).toBe("false");
+  expect(shortcut("Blocked").getAttribute("aria-pressed")).toBe("false");
 
   for (const [name, reference] of [
-    ["Ready 1", "T-KQ1"],
-    ["Blocked 1", "T-KQ2"],
+    ["Ready", "T-KQ1"],
+    ["Blocked", "T-KQ2"],
   ] as const) {
     fireEvent.click(shortcut(name));
     await act(async () => {
@@ -1225,11 +1226,11 @@ test("Ready and Blocked shortcuts count and toggle within the selected Plan", as
       screen.getByRole("button", { name: new RegExp(reference) }),
     ).toBeTruthy();
   }
-  fireEvent.click(shortcut("Blocked 1"));
+  fireEvent.click(shortcut("Blocked"));
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
-  expect(shortcut("Blocked 1").getAttribute("aria-pressed")).toBe("false");
+  expect(shortcut("Blocked").getAttribute("aria-pressed")).toBe("false");
   expect(
     screen.getByRole("button", { name: "Remove Plan filter" }),
   ).toBeTruthy();

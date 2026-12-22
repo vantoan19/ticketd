@@ -452,6 +452,11 @@ function TicketListBody({
               key={name}
               variant={pressed ? "secondary" : "ghost"}
               size="compact"
+              aria-label={
+                count === undefined
+                  ? `Filter by ${name}`
+                  : `Filter by ${name}, ${count} ${noun(count, "ticket")}`
+              }
               aria-pressed={pressed}
               onClick={() => {
                 workspace.setAvailability(pressed ? "" : name);
