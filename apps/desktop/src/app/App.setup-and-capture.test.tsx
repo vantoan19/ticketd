@@ -1365,19 +1365,31 @@ test("Chat Retry repeats a failed steer and removes only the refused queued item
   expect(input).toHaveProperty("value", "Keep the uncertain draft");
 });
 
-test("Export Retry remembers the failed path and asks the save chooser again before writing", async () => {
+test("Export Retry saves to the failed path and cancelling a new export keeps that result", async ({
+  onTestFinished,
+}) => {
+  const path = "/synthetic/export.json";
   const { workspaceClient } = await import("@/lib/api/workspace");
   const choose = vi
     .spyOn(workspaceClient, "chooseSavePath")
-    .mockResolvedValueOnce("/synthetic/export.json")
+    .mockResolvedValueOnce(path)
     .mockResolvedValueOnce(null);
+  onTestFinished(() => choose.mockRestore());
+  let destinationFull = true;
   bridge.invoke.mockImplementation(
     async (command: string, args?: Record<string, unknown>) => {
-      if (command === "export_workspace")
-        throw new Error("Synthetic export failure");
+      if (command === "export_workspace") {
+        if (destinationFull) throw new Error("Synthetic export failure");
+        return;
+      }
       return bridgeDefault(command, args);
     },
   );
+  const exportWrites = () =>
+    bridge.invoke.mock.calls.filter(
+      ([command]) => command === "export_workspace",
+    );
+  const write = ["export_workspace", { path }];
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
   fireEvent.click(
@@ -1386,15 +1398,27 @@ test("Export Retry remembers the failed path and asks the save chooser again bef
     ).getByRole("button", { name: "Backups & export" }),
   );
   fireEvent.click(screen.getByRole("button", { name: "Export…" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
-  await vi.waitFor(() => expect(choose).toHaveBeenCalledTimes(2));
-  expect(choose.mock.calls[1]?.[0].defaultPath).toBe("/synthetic/export.json");
-  expect(
-    bridge.invoke.mock.calls.filter(
-      ([command]) => command === "export_workspace",
-    ),
-  ).toEqual([["export_workspace", { path: "/synthetic/export.json" }]]);
-  choose.mockRestore();
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(exportWrites()).toEqual([write]);
+  expect(screen.queryByText("Export saved")).toBeNull();
+  destinationFull = false;
+  fireEvent.click(retry);
+  expect((await screen.findByText("Export saved")).textContent).toBe(
+    `Export saved to ${path}`,
+  );
+  expect(choose).toHaveBeenCalledTimes(1);
+  expect(exportWrites()).toEqual([write, write]);
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Export…" }));
+  });
+  expect(choose).toHaveBeenCalledTimes(2);
+  expect(choose.mock.calls[1]?.[0].defaultPath).toBe(path);
+  expect(exportWrites()).toEqual([write, write]);
+  expect(screen.getByText("Export saved").textContent).toBe(
+    `Export saved to ${path}`,
+  );
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
 test("a delayed Linked read keeps loading feedback until relationships resolve", async () => {
@@ -2909,14 +2933,26 @@ test("bulk selection exposes actions and offers only active Project destinations
 
 test("workspace failure defers the band while editing, recovers through its header notice and retains a vacated slot until navigation", async () => {
   const tickets = paletteTickets();
+  let savedTicket = tickets[1]!;
+  const draftTitle = "Keep my draft";
+  const change = [
+    "change_ticket",
+    {
+      reference: savedTicket.reference,
+      patch: { title: draftTitle, expected_title: savedTicket.title },
+    },
+  ];
+  const titleWrites = () =>
+    bridge.invoke.mock.calls.filter(([command]) => command === "change_ticket");
   let locked = true;
   bridge.invoke.mockImplementation((command: string, args) => {
-    if (command === "find_tickets") return tickets;
-    if (command === "show_ticket") return tickets[1];
+    if (command === "find_tickets") return [tickets[0], savedTicket];
+    if (command === "show_ticket") return savedTicket;
     if (command === "change_ticket") {
       if (locked)
         throw { code: "workspace_locked", message: "private lock cause" };
-      return { ...tickets[1], ...args.patch };
+      savedTicket = { ...savedTicket, ...args.patch };
+      return savedTicket;
     }
     return bridgeDefault(command, args);
   });
@@ -2928,10 +2964,15 @@ test("workspace failure defers the band while editing, recovers through its head
   const main = screen.getByRole("main");
   fireEvent.pointerEnter(main);
   title.focus();
-  fireEvent.change(title, { target: { value: "Keep my draft" } });
+  fireEvent.change(title, { target: { value: draftTitle } });
   const message =
     "Another ticketd operation is using this workspace. Changes can't be saved right now.";
   const [notice] = await screen.findAllByRole("button", { name: message });
+  expect(titleWrites()).toEqual([change]);
+  expect(title).toHaveProperty("value", draftTitle);
+  expect(title).toHaveProperty("disabled", true);
+  expect(within(main).getByText("Pending save")).toBeTruthy();
+  expect(within(main).queryByRole("button", { name: "Retry" })).toBeNull();
   expect(document.querySelector(".workspace-band-slot")).toBeNull();
   // The disabled field's automatic loss of focus must not commit a reflow.
   fireEvent.focusIn(document.body);
@@ -2953,12 +2994,22 @@ test("workspace failure defers the band while editing, recovers through its head
   expect(details.textContent).toContain("private lock cause");
   fireEvent.keyDown(details, { key: "Escape" });
   locked = false;
+  const callsBeforeRetry = bridge.invoke.mock.calls.length;
   fireEvent.click(within(popup).getByRole("button", { name: "Retry" }));
   await vi.waitFor(() =>
     expect(screen.queryByRole("button", { name: message })).toBeNull(),
   );
-  expect(title).toHaveProperty("value", "Keep my draft");
-  expect(screen.getByText(/not saved/i)).toBeTruthy();
+  await within(main).findByText("Title saved");
+  expect(title).toHaveProperty("value", draftTitle);
+  expect(title).toHaveProperty("disabled", false);
+  expect(titleWrites()).toEqual([change, change]);
+  const recoveryCommands = bridge.invoke.mock.calls
+    .slice(callsBeforeRetry)
+    .map(([command]) => command);
+  expect(recoveryCommands).toContain("sidebar_counts");
+  expect(recoveryCommands.indexOf("sidebar_counts")).toBeLessThan(
+    recoveryCommands.indexOf("change_ticket"),
+  );
   expect(document.querySelector(".workspace-band-slot")).toBeNull();
   // A later failure settles at navigation, then successful Retry clears its wording immediately.
   act(() => reportWorkspaceFailure("workspace_locked", "later lock cause"));
