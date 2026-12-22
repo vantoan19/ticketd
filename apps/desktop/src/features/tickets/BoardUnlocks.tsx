@@ -53,6 +53,7 @@ export const BoardUnlocks = memo(function BoardUnlocks({
         <PaneHeaderButton
           icon={<DesktopIcon name="LockOpen" />}
           label="Unlocks"
+          iconOnly
         />
       </PopoverTrigger>
       <PopoverContent align="end" aria-label="Unlocks">
