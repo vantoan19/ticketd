@@ -5,10 +5,16 @@ pub mod terminal_ipc;
 pub use search::{
     MetadataSelection, TicketMetadata, TicketMetadataPage, TicketRowPage, TicketWithUpdate,
 };
+mod artifact_links;
 mod artifacts;
+pub use artifact_links::{
+    ArtifactCandidate, ArtifactOwner, ArtifactPin, ArtifactReference, ArtifactReferenceOwner,
+    ArtifactResolution, ArtifactTarget, LinkedArtifact,
+};
 pub use artifacts::{
-    Artifact, ArtifactListing, ArtifactMember, ArtifactSource, ArtifactType, ArtifactVersion,
-    NewArtifact, NewArtifactMember,
+    Artifact, ArtifactEdit, ArtifactHistoryEntry, ArtifactListing, ArtifactMember,
+    ArtifactRevision, ArtifactSave, ArtifactSaveStatus, ArtifactSource, ArtifactStart,
+    ArtifactType, ArtifactVersion, NewArtifact, NewArtifactMember,
 };
 mod backlinks;
 pub use backlinks::{

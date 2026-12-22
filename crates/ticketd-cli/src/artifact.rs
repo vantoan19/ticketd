@@ -1,8 +1,13 @@
-use std::path::PathBuf;
+use std::{io::Write, path::PathBuf};
 
 use clap::{Subcommand, ValueEnum};
 use serde::Serialize;
-use ticketd_core::{ArtifactSource, ArtifactType, NewArtifact, NewArtifactMember, Workspace};
+use ticketd_core::{
+    Artifact, ArtifactEdit, ArtifactReference, ArtifactRevision, ArtifactSave, ArtifactSaveStatus,
+    ArtifactSource, ArtifactStart, ArtifactType, NewArtifact, NewArtifactMember, Workspace,
+};
+
+pub(crate) type Failure = Box<dyn std::error::Error>;
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum TypeArg {
@@ -50,11 +55,85 @@ pub enum ArtifactCommand {
         /// The member name that opens first; required with more than one member
         #[arg(long)]
         primary: Option<String>,
+        /// Save a separate alternative that started from this Artifact's --from-version
+        #[arg(long, value_name = "ID", requires = "from_version")]
+        alternative_of: Option<String>,
+        /// The version ID the alternative started from
+        #[arg(long, requires = "alternative_of")]
+        from_version: Option<String>,
         #[arg(long)]
         agent: Option<String>,
         #[arg(long)]
         request_id: Option<String>,
     },
+    /// Save a new version of an Artifact. Give either the complete set with --member, or
+    /// changes to the expected version with --add, --replace, --remove, --role or
+    /// --primary. If another save became current first, yours is kept as a non-current
+    /// version and the command exits with an error
+    Revise {
+        id: String,
+        /// The version ID your change started from
+        #[arg(long)]
+        expect: String,
+        /// A member of the complete new set, as for save. SOURCE may also be
+        /// member:<NAME> to keep a member of the expected version
+        #[arg(
+            long = "member",
+            value_name = "ROLE[:NAME]=SOURCE",
+            conflicts_with_all = ["add", "replace", "remove", "role"]
+        )]
+        members: Vec<String>,
+        /// Add a member, as for --member
+        #[arg(long, value_name = "ROLE[:NAME]=SOURCE")]
+        add: Vec<String>,
+        /// Give a member new contents, keeping its name and role
+        #[arg(long, value_name = "NAME=SOURCE")]
+        replace: Vec<String>,
+        /// Leave a member out of the new version
+        #[arg(long, value_name = "NAME")]
+        remove: Vec<String>,
+        /// Change one member's role
+        #[arg(long, value_name = "NAME=ROLE")]
+        role: Vec<String>,
+        /// The member name that opens first; defaults to the expected version's
+        #[arg(long)]
+        primary: Option<String>,
+        #[arg(long)]
+        agent: Option<String>,
+        #[arg(long)]
+        request_id: Option<String>,
+    },
+    /// Add a new current version with exactly the members of an earlier one
+    Restore {
+        id: String,
+        /// The version ID to restore
+        #[arg(long)]
+        version: String,
+        /// The current version ID you saw; nothing is restored if it moved
+        #[arg(long)]
+        expect: String,
+        #[arg(long)]
+        agent: Option<String>,
+        #[arg(long)]
+        request_id: Option<String>,
+    },
+    /// Change the title, summary or tags without adding a version
+    Edit {
+        id: String,
+        #[arg(long)]
+        title: Option<String>,
+        /// An empty value clears the summary
+        #[arg(long)]
+        summary: Option<String>,
+        #[arg(long, value_name = "TAG")]
+        add_tag: Vec<String>,
+        #[arg(long, value_name = "TAG")]
+        remove_tag: Vec<String>,
+    },
+    #[command(flatten)]
+    Links(crate::artifact_links::LinkCommand),
+    /// List every version of an Artifact, including non-current conflicting saves
+    History { id: String },
     /// Show an Artifact with its current version, or another of its versions
     Show {
         id: String,
@@ -80,6 +159,15 @@ pub enum ArtifactCommand {
     },
 }
 
+/// An Artifact and every reference to any of its versions.
+#[derive(Serialize)]
+struct Shown {
+    #[serde(flatten)]
+    artifact: Artifact,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    references: Vec<ArtifactReference>,
+}
+
 #[derive(Serialize)]
 struct Exported<'a> {
     id: &'a str,
@@ -90,16 +178,20 @@ struct Exported<'a> {
 impl ArtifactCommand {
     pub fn request_id(&self) -> Option<&str> {
         match self {
-            Self::Save { request_id, .. } => request_id.as_deref(),
-            Self::Show { .. } | Self::List { .. } | Self::Export { .. } => None,
+            Self::Save { request_id, .. }
+            | Self::Revise { request_id, .. }
+            | Self::Restore { request_id, .. } => request_id.as_deref(),
+            Self::Edit { .. }
+            | Self::History { .. }
+            | Self::Show { .. }
+            | Self::List { .. }
+            | Self::Export { .. }
+            | Self::Links(_) => None,
         }
     }
 }
 
-fn member(
-    workspace: &Workspace,
-    text: &str,
-) -> Result<NewArtifactMember, Box<dyn std::error::Error>> {
+fn member(workspace: &Workspace, text: &str) -> Result<NewArtifactMember, Failure> {
     let (label, source) = text
         .split_once('=')
         .filter(|(_, source)| !source.is_empty())
@@ -108,7 +200,17 @@ fn member(
         Some((role, name)) => (role, Some(name.to_owned())),
         None => (label, None),
     };
-    let source = if let Some(file) = source.strip_prefix("file:") {
+    Ok(NewArtifactMember {
+        name,
+        role: role.to_owned(),
+        source: parse_source(workspace, source)?,
+    })
+}
+
+fn parse_source(workspace: &Workspace, source: &str) -> Result<ArtifactSource, Failure> {
+    Ok(if let Some(name) = source.strip_prefix("member:") {
+        ArtifactSource::Member(name.to_owned())
+    } else if let Some(file) = source.strip_prefix("file:") {
         let (id, revision) = match file.split_once('~') {
             Some((id, revision)) => (id, Some(revision.to_owned())),
             None => (file, None),
@@ -125,18 +227,92 @@ fn member(
         }
     } else {
         ArtifactSource::Path(PathBuf::from(source))
-    };
-    Ok(NewArtifactMember {
-        name,
-        role: role.to_owned(),
-        source,
     })
+}
+
+/// The changes `artifact revise` applies to the expected version's set.
+struct Changes {
+    add: Vec<String>,
+    replace: Vec<String>,
+    remove: Vec<String>,
+    role: Vec<String>,
+}
+
+fn pair<'a>(text: &'a str, flag: &str, shape: &str) -> Result<(&'a str, &'a str), Failure> {
+    text.split_once('=')
+        .filter(|(name, value)| !name.is_empty() && !value.is_empty())
+        .ok_or_else(|| format!("give {flag} as {shape}, not '{text}'").into())
+}
+
+/// The complete member set: the expected version's, with each change applied.
+fn changed_set(
+    workspace: &Workspace,
+    id: &str,
+    expect: &str,
+    changes: &Changes,
+) -> Result<Vec<NewArtifactMember>, Failure> {
+    let mut members: Vec<_> = workspace
+        .artifact(id, Some(expect))?
+        .version
+        .members
+        .into_iter()
+        .map(|member| NewArtifactMember {
+            source: ArtifactSource::Member(member.name.clone()),
+            name: Some(member.name),
+            role: member.role,
+        })
+        .collect();
+    let find = |members: &[NewArtifactMember], name: &str| {
+        members
+            .iter()
+            .position(|member| member.name.as_deref() == Some(name))
+            .ok_or_else(|| format!("version {expect} has no member '{name}'"))
+    };
+    for name in &changes.remove {
+        let index = find(&members, name)?;
+        members.remove(index);
+    }
+    for text in &changes.replace {
+        let (name, source) = pair(text, "--replace", "NAME=SOURCE")?;
+        let index = find(&members, name)?;
+        members[index].source = parse_source(workspace, source)?;
+    }
+    for text in &changes.role {
+        let (name, role) = pair(text, "--role", "NAME=ROLE")?;
+        let index = find(&members, name)?;
+        role.clone_into(&mut members[index].role);
+    }
+    for text in &changes.add {
+        members.push(member(workspace, text)?);
+    }
+    Ok(members)
+}
+
+/// Print the outcome; a kept but non-current save also fails the command.
+fn report(outcome: &ArtifactSave, output: &mut impl Write) -> Result<String, Failure> {
+    let text = serde_json::to_string(outcome)?;
+    if outcome.status != ArtifactSaveStatus::Conflict {
+        return Ok(text);
+    }
+    writeln!(output, "{text}")?;
+    Err(format!(
+        "artifact: conflict: current is version {}, not the expected {}; your set is kept as version {} and is not current",
+        outcome.artifact.current_version_id,
+        outcome.expected_version_id,
+        outcome.artifact.version.id
+    )
+    .into())
+}
+
+fn request_or_new(request_id: Option<String>) -> String {
+    request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
 }
 
 pub fn run(
     workspace: &mut Workspace,
     command: ArtifactCommand,
-) -> Result<String, Box<dyn std::error::Error>> {
+    output: &mut impl Write,
+) -> Result<String, Failure> {
     Ok(match command {
         ArtifactCommand::Save {
             title,
@@ -144,6 +320,8 @@ pub fn run(
             artifact_type,
             members,
             primary,
+            alternative_of,
+            from_version,
             agent,
             request_id,
         } => {
@@ -151,9 +329,8 @@ pub fn run(
                 .iter()
                 .map(|text| member(workspace, text))
                 .collect::<Result<_, _>>()?;
-            let request_id = request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
             serde_json::to_string(&workspace.save_artifact(
-                &request_id,
+                &request_or_new(request_id),
                 NewArtifact {
                     title,
                     summary,
@@ -161,12 +338,92 @@ pub fn run(
                     members,
                     primary,
                     agent,
+                    alternative_of: alternative_of.zip(from_version).map(
+                        |(artifact_id, version_id)| ArtifactStart {
+                            artifact_id,
+                            version_id,
+                        },
+                    ),
                 },
             )?)?
         }
-        ArtifactCommand::Show { id, version } => {
-            serde_json::to_string(&workspace.artifact(&id, version.as_deref())?)?
+        ArtifactCommand::Revise {
+            id,
+            expect,
+            members,
+            add,
+            replace,
+            remove,
+            role,
+            primary,
+            agent,
+            request_id,
+        } => {
+            let members = if members.is_empty() {
+                let changes = Changes {
+                    add,
+                    replace,
+                    remove,
+                    role,
+                };
+                changed_set(workspace, &id, &expect, &changes)?
+            } else {
+                members
+                    .iter()
+                    .map(|text| member(workspace, text))
+                    .collect::<Result<_, _>>()?
+            };
+            let outcome = workspace.revise_artifact(
+                &request_or_new(request_id),
+                &id,
+                ArtifactRevision {
+                    expected_version_id: expect,
+                    members,
+                    primary,
+                    agent,
+                },
+            )?;
+            report(&outcome, output)?
         }
+        ArtifactCommand::Restore {
+            id,
+            version,
+            expect,
+            agent,
+            request_id,
+        } => report(
+            &workspace.restore_artifact(
+                &request_or_new(request_id),
+                &id,
+                &version,
+                &expect,
+                agent.as_deref(),
+            )?,
+            output,
+        )?,
+        ArtifactCommand::Edit {
+            id,
+            title,
+            summary,
+            add_tag,
+            remove_tag,
+        } => serde_json::to_string(&workspace.edit_artifact(
+            &id,
+            ArtifactEdit {
+                title,
+                summary,
+                add_tags: add_tag,
+                remove_tags: remove_tag,
+            },
+        )?)?,
+        ArtifactCommand::History { id } => {
+            serde_json::to_string(&workspace.artifact_history(&id)?)?
+        }
+        ArtifactCommand::Links(command) => crate::artifact_links::run(workspace, command)?,
+        ArtifactCommand::Show { id, version } => serde_json::to_string(&Shown {
+            artifact: workspace.artifact(&id, version.as_deref())?,
+            references: workspace.artifact_references(&id)?,
+        })?,
         ArtifactCommand::List { limit, offset } => {
             serde_json::to_string(&workspace.artifacts(limit, offset)?)?
         }
