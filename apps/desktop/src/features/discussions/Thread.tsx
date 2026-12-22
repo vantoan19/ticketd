@@ -21,6 +21,7 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import { Changes } from "./Changes";
 import { CreateTicketForm, Outcomes } from "./Outcomes";
 
 export type Write = (
@@ -142,6 +143,13 @@ export function Thread({
           More replies
         </Button>
       )}
+      <Changes
+        discussionId={id}
+        outcomes={discussion.outcomes}
+        reloadKey={reloadKey}
+        readOnly={readOnly}
+        onRecorded={onSaved}
+      />
       <Outcomes
         outcomes={discussion.outcomes}
         onOpenTicket={onOpenTicket}

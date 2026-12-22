@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use ticketd_chat_host::{SendMode, StartSettings};
-use ticketd_core::{AgentRequest, AgentRequestState, NewAgentRequest, NewChat};
+use ticketd_core::{AgentRequest, AgentRequestState, ChangeTarget, NewAgentRequest, NewChat};
 
 use super::{Chats, Outcome, blocking, failed, managed_chat_folders};
 
@@ -16,6 +16,9 @@ pub struct AgentSend {
     pub agent_id: String,
     pub question: String,
     pub excluded: Vec<String>,
+    /// Present when the send asks for a change: what its result is read from.
+    #[serde(default)]
+    pub target: Option<ChangeTarget>,
 }
 
 impl Chats {
@@ -42,7 +45,7 @@ impl Chats {
             let discussion = workspace.discussion(&send.discussion_id, 1, 0)?.discussion;
             let document = workspace.show_document(&discussion.source.id)?;
             let title = format!("{} on {}", agent.name, document.title.unwrap_or(document.heading));
-            let request = workspace.request_agent(NewAgentRequest {
+            let draft = NewAgentRequest {
                 request_id: send.request_id,
                 discussion_id: send.discussion_id,
                 agent_id: send.agent_id,
@@ -55,7 +58,11 @@ impl Chats {
                     folder_managed: true,
                     links: Vec::new(),
                 },
-            })?;
+            };
+            let request = match &send.target {
+                Some(target) => workspace.request_change(draft, target)?,
+                None => workspace.request_agent(draft)?,
+            };
             let chat = workspace.chat(&request.chat_id)?;
             if chat.folder_managed {
                 std::fs::create_dir_all(&chat.execution_folder)

@@ -120,3 +120,13 @@
   align-items: flex-start;
   gap: 0.25rem;
 }
+.document-discussion-changes p,
+.document-discussion-changes ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.document-discussion-changes li ul {
+  color: var(--muted-foreground);
+}

@@ -94,6 +94,7 @@ export function bridgeDefault(
     case "classify_github_pull_request":
       return null;
     case "discussion_agent_requests":
+    case "discussion_change_requests":
     case "agent_context_preview":
       return [];
     case "chat_source":

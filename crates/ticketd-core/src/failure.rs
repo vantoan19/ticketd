@@ -82,6 +82,7 @@ impl Error {
         match self {
             Self::ActivityNotFound(_) => "activity_not_found",
             Self::DiscussionNotFound(_) => "discussion_not_found",
+            Self::ChangeNotVerified(_) => "change_not_verified",
             Self::CommentNotFound(_) => "comment_not_found",
             Self::EmptyComment => "empty_comment",
             Self::CommentTooLong => "comment_too_long",
@@ -341,6 +342,7 @@ impl Error {
             | Self::EvidenceNotFound(_)
             | Self::ActivityNotFound(_)
             | Self::DiscussionNotFound(_)
+            | Self::ChangeNotVerified(_)
             | Self::CommentNotFound(_)
             | Self::AutomationAgentNotFound(_)
             | Self::AutomationNotFound(_)

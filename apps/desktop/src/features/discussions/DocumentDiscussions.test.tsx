@@ -12,6 +12,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { discussions, type Discussion } from "@/lib/api/discussions";
 import { useDocumentDiscussions } from "./use-document-discussions";
 
+// No change was asked for in these discussions.
+vi.mock("@/lib/api/discussion-changes", () => ({
+  changes: { list: () => Promise.resolve([]) },
+}));
 vi.mock("@/lib/api/discussions", () => ({
   discussions: {
     list: vi.fn(),

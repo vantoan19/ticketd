@@ -582,3 +582,109 @@ fn a_request_id_names_one_change_and_an_unreadable_target_creates_nothing() {
     );
     assert_eq!(f.entries().len(), asked);
 }
+
+fn reviewed(f: &Fixture) -> String {
+    match &f.workspace.change_requests(&f.discussion).unwrap()[0].check {
+        ChangeCheck::DocumentChanged { revision } | ChangeCheck::FolderChanged { revision, .. } => {
+            revision.clone()
+        }
+        other => panic!("nothing to confirm: {other:?}"),
+    }
+}
+
+fn outcomes(f: &Fixture) -> Vec<ticketd_core::DiscussionOutcome> {
+    f.workspace
+        .discussion(&f.discussion, 1, 0)
+        .unwrap()
+        .discussion
+        .outcomes
+}
+
+#[test]
+fn a_change_is_linked_only_while_the_target_shows_what_was_confirmed() {
+    let mut f = fixture();
+    let target = ChangeTarget::Document {
+        id: f.document.clone(),
+    };
+    let draft = f.draft("change-1", "Say that retries stop after three.");
+    let request = f.workspace.request_change(draft, &target).unwrap();
+    f.send(&request, "Say that retries stop after three.");
+    f.answer(&request, "turn-1", "Done, I updated the Document.");
+    assert!(matches!(
+        f.workspace
+            .record_change_outcome("change-1", "made-up", false),
+        Err(Error::ChangeNotVerified(_))
+    ));
+
+    edit(&mut f, &format!("{BODY}\n\nRetries stop."));
+    let seen = reviewed(&f);
+    edit(&mut f, &format!("{BODY}\n\nRetries stop after three."));
+    assert!(matches!(
+        f.workspace.record_change_outcome("change-1", &seen, false),
+        Err(Error::ChangeNotVerified(_))
+    ));
+    assert!(outcomes(&f).is_empty());
+
+    let seen = reviewed(&f);
+    let outcome = f
+        .workspace
+        .record_change_outcome("change-1", &seen, false)
+        .unwrap();
+    assert_eq!(outcome.kind, ticketd_core::DiscussionOutcomeKind::Document);
+    assert_eq!(outcome.revision.as_deref(), Some(seen.as_str()));
+    assert!(!outcome.partial);
+    assert_eq!(outcome.target.as_ref().unwrap().title, "Spec");
+    // A lost reply is retried after the Document moved on: still the one link.
+    edit(&mut f, BODY);
+    let again = f
+        .workspace
+        .record_change_outcome("change-1", &seen, false)
+        .unwrap();
+    assert_eq!(again, outcome);
+    assert_eq!(outcomes(&f), vec![outcome]);
+}
+
+#[test]
+fn a_partial_implementation_is_linked_as_partial() {
+    let mut f = fixture();
+    let folder = tempfile::tempdir().unwrap();
+    for arguments in [
+        &["init", "-q"][..],
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "start",
+            "--allow-empty",
+        ],
+    ] {
+        let status = std::process::Command::new("git")
+            .current_dir(folder.path())
+            .args(arguments)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    let target = ChangeTarget::Folder {
+        path: folder.path().to_owned(),
+    };
+    let draft = f.draft("change-1", "Cap retries at three.");
+    f.workspace.request_change(draft, &target).unwrap();
+    std::fs::write(folder.path().join("retry.rs"), "half").unwrap();
+
+    let seen = reviewed(&f);
+    let outcome = f
+        .workspace
+        .record_change_outcome("change-1", &seen, true)
+        .unwrap();
+    assert_eq!(
+        outcome.kind,
+        ticketd_core::DiscussionOutcomeKind::Implementation
+    );
+    assert!(outcome.partial);
+}

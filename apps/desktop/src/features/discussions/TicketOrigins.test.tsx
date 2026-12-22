@@ -22,6 +22,8 @@ const origin: TicketDiscussionOrigin = {
     id: "a1",
     discussion_id: "d1",
     kind: "ticket",
+    revision: null,
+    partial: false,
     target_id: "t1",
     quote: "retry automatically",
     editing_agent: null,

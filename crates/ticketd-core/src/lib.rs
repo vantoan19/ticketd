@@ -688,6 +688,8 @@ pub enum Error {
     EmptyActivityBrief,
     #[error("activity '{0}' was not found")]
     ActivityNotFound(String),
+    #[error("the change was not recorded: {0}")]
+    ChangeNotVerified(String),
     #[error("discussion '{0}' was not found")]
     DiscussionNotFound(String),
     #[error("comment '{0}' is not part of this discussion")]

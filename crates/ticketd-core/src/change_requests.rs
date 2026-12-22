@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::{
-    AgentRequest, ChangeBaseline, ChangeCheck, ChangeTarget, Error, NewAgentRequest, Workspace,
+    AgentRequest, ChangeBaseline, ChangeCheck, ChangeTarget, DiscussionOutcome,
+    DiscussionOutcomeKind, Error, NewAgentRequest, Workspace,
 };
 
 pub(crate) const STORAGE: Storage = Storage {
@@ -33,6 +34,7 @@ pub(crate) const STORAGE: Storage = Storage {
     }],
 };
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangeRequest {
     pub request: AgentRequest,
@@ -98,6 +100,59 @@ impl Workspace {
             }
         }
         Ok(changes)
+    }
+
+    /// Link a change to its discussion after the person confirmed it. The target is read
+    /// again here: nothing is recorded unless it still shows `reviewed_revision`, the
+    /// revision the person looked at. `partial` is their judgement that more is missing.
+    pub fn record_change_outcome(
+        &mut self,
+        request_id: &str,
+        reviewed_revision: &str,
+        partial: bool,
+    ) -> Result<DiscussionOutcome, Error> {
+        let not_verified = |reason: &str| Error::ChangeNotVerified(reason.to_owned());
+        let action_id = format!("{request_id}:{reviewed_revision}");
+        if let Some(made) = self.discussion_outcome(&action_id)? {
+            return Ok(made);
+        }
+        let baseline = self
+            .change_baseline(request_id)?
+            .ok_or_else(|| not_verified("this request asked for no change"))?;
+        let discussion_id: String = self.connection.query_row(
+            "SELECT discussion_id FROM agent_requests WHERE id = ?1",
+            [request_id],
+            |row| row.get(0),
+        )?;
+        let (kind, target_id, revision) = match (self.check_change(&baseline)?, &baseline.target) {
+            (ChangeCheck::DocumentChanged { revision }, ChangeTarget::Document { id }) => {
+                (DiscussionOutcomeKind::Document, id.clone(), revision)
+            }
+            (ChangeCheck::FolderChanged { revision, .. }, ChangeTarget::Folder { path }) => (
+                DiscussionOutcomeKind::Implementation,
+                path.to_string_lossy().into_owned(),
+                revision,
+            ),
+            (ChangeCheck::Unverifiable { reason }, _) => return Err(not_verified(&reason)),
+            _ => {
+                return Err(not_verified(
+                    "the target reads as it did before the request",
+                ));
+            }
+        };
+        if revision != reviewed_revision {
+            return Err(not_verified(
+                "the target changed since you looked at it; check it again",
+            ));
+        }
+        self.link_change_outcome(
+            &action_id,
+            &discussion_id,
+            kind,
+            &target_id,
+            &revision,
+            partial,
+        )
     }
 
     /// What the Harness is told about where a requested change belongs.

@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 use tauri::State;
-use ticketd_core::{AgentRequest, ContextSection};
+use ticketd_core::{AgentRequest, ChangeRequest, ContextSection, DiscussionOutcome};
 
 use super::{BridgeFailure, open_workspace};
 use crate::chat_commands::ChatBridge;
@@ -73,11 +73,36 @@ async fn agent_request_stop(
     bridge.chats().stop_agent_request(&request_id).await
 }
 
+#[tauri::command]
+fn discussion_change_requests(
+    discussion_id: String,
+) -> Result<Vec<ChangeRequest>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.change_requests(&discussion_id))
+        .map_err(BridgeFailure::from)
+}
+
+/// The person's confirmation of what they reviewed. The target is read again first.
+#[tauri::command]
+fn discussion_record_change(
+    request_id: String,
+    revision: String,
+    partial: bool,
+) -> Result<DiscussionOutcome, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| {
+            workspace.record_change_outcome(&request_id, &revision, partial)
+        })
+        .map_err(BridgeFailure::from)
+}
+
 command_family![
     agent_context_preview: blocking,
     discussion_agent_requests: blocking,
     discussion_chat: blocking,
     chat_source: blocking,
+    discussion_change_requests: blocking,
+    discussion_record_change: blocking,
     agent_request_send,
     agent_request_stop,
 ];

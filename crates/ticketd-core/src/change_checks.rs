@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{Error, Workspace};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// What a requested change is meant to alter.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -48,6 +49,7 @@ struct FolderState {
     dirty: BTreeMap<String, Option<String>>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// What the target shows now, compared with its baseline.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
