@@ -472,6 +472,45 @@ test("a skill that fails to install is reported, and the others still install", 
   ).toBeTruthy();
 });
 
+test("a failed skill can be retried while the setup readings still show completed work as pending", async () => {
+  vi.mocked(cliClient.check).mockResolvedValue(noCommand);
+  vi.mocked(agentSkillsClient.list).mockResolvedValue(skillsMissing);
+  vi.mocked(cliClient.install).mockResolvedValue({
+    outcome: "installed",
+    directory: "/usr/local/bin",
+    next_step: null,
+  });
+  let codexFailed = false;
+  vi.mocked(agentSkillsClient.install).mockImplementation(async (agent) => {
+    if (agent === "codex" && !codexFailed) {
+      codexFailed = true;
+      throw new Error("The folder is temporarily unavailable");
+    }
+    return { backup: null };
+  });
+  render(<Settings />);
+  await settle();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Install for Claude Code and Codex" }),
+  );
+  const failure = await screen.findByRole("alert");
+  expect(failure.textContent).toContain("install the skill for Codex");
+  vi.mocked(cliClient.check).mockResolvedValue(withCommand);
+  vi.mocked(agentSkillsClient.list).mockResolvedValue(skillsReady);
+  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  await waitFor(() =>
+    expect(step("Agents can use ticketd").getAttribute("data-state")).toBe(
+      "done",
+    ),
+  );
+  expect(cliClient.install).toHaveBeenCalledTimes(1);
+  expect(agentSkillsClient.install.mock.calls).toEqual([
+    ["claude-code", false],
+    ["codex", false],
+    ["codex", false],
+  ]);
+});
+
 test("a step un-ticks before the checklist is finished when its state breaks", async () => {
   render(<Settings />);
   await settle();

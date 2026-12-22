@@ -100,21 +100,32 @@ function AgentsStep({ step, state }: { step: SetupStep; state: SetupState }) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [skillFailures, setSkillFailures] = useState<
-    Record<string, FailureDescription>
-  >({});
+    { skill: InstallAction["skills"][number]; failure: FailureDescription }[]
+  >([]);
   const [declined, setDeclined] = useState<string | null>(null);
   const current = state.current === "agents";
-  const run = async (inUserBin: boolean) => {
-    if (action?.kind !== "install") return;
+  const run = async (
+    request: InstallAction,
+    inUserBin = false,
+    retry = false,
+  ) => {
+    if (busy) return;
     setBusy(true);
     setFailure(null);
-    setSkillFailures({});
+    if (!retry) setSkillFailures([]);
     setDeclined(null);
     try {
-      const result = await installForAgents(action, { inUserBin });
+      const result = await installForAgents(request, { inUserBin });
       if (result.command?.outcome === "declined")
         setDeclined(result.command.directory);
-      setSkillFailures(result.failures);
+      const failed = request.skills.flatMap((skill) => {
+        const failure = result.failures[skill.id];
+        return failure ? [{ skill, failure }] : [];
+      });
+      setSkillFailures((previous) => [
+        ...previous.filter(({ skill }) => !request.skills.includes(skill)),
+        ...failed,
+      ]);
     } catch (reason) {
       setFailure(describeFailure(reason, "install the command-line tool"));
     } finally {
@@ -124,7 +135,6 @@ function AgentsStep({ step, state }: { step: SetupStep; state: SetupState }) {
       setBusy(false);
     }
   };
-  const failed = Object.values(skillFailures);
   return (
     <Step
       {...(step.done && { state: "done" as const })}
@@ -150,7 +160,7 @@ function AgentsStep({ step, state }: { step: SetupStep; state: SetupState }) {
             size="sm"
             variant="outline"
             busy={busy}
-            onClick={() => void run(true)}
+            onClick={() => void run(action, true)}
           >
             Use {homeRelative(declined)} instead
           </Button>
@@ -159,28 +169,36 @@ function AgentsStep({ step, state }: { step: SetupStep; state: SetupState }) {
             size="sm"
             variant={current ? "default" : "ghost"}
             busy={busy}
-            onClick={() => void run(false)}
+            onClick={() => void run(action)}
           >
             {busy ? "Installing…" : action.label}
           </Button>
         )
       }
     >
-      {(failure || failed.length > 0) && (
+      {(failure || skillFailures.length > 0) && (
         <>
           {failure && (
             <FailureAlert
               size="compact"
               failure={failure}
-              onRetry={() => void run(false)}
+              onRetry={
+                !busy && action?.kind === "install"
+                  ? () => void run(action)
+                  : undefined
+              }
             />
           )}
-          {failed.map((each) => (
+          {skillFailures.map(({ skill, failure }) => (
             <FailureAlert
-              key={each.title}
+              key={skill.id}
               size="compact"
-              failure={each}
-              onRetry={() => void run(false)}
+              failure={failure}
+              onRetry={
+                busy || step.done
+                  ? undefined
+                  : () => void run({ fix: null, skills: [skill] }, false, true)
+              }
             />
           ))}
         </>
@@ -188,6 +206,11 @@ function AgentsStep({ step, state }: { step: SetupStep; state: SetupState }) {
     </Step>
   );
 }
+
+type InstallAction = Pick<
+  Extract<AgentsAction, { kind: "install" }>,
+  "fix" | "skills"
+>;
 
 /** Step 2: a prompt to paste into an agent, or the way to make a ticket for one. */
 function AgentUpdateStep({
