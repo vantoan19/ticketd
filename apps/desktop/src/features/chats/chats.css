@@ -1702,22 +1702,11 @@ button.web-source-pill {
   width: 12px;
   height: 12px;
 }
-/* T-UB837 (variant B): what still runs floats just above the composer as
-   one pill per kind. It is out of flow, so the composer never moves when a
-   pill arrives or leaves; each pill opens its own list with Stop on rows. */
+/* One pill per kind above the bottom-anchored composer. Reserve room for
+   wrapped pills so they do not cover the conversation. */
 .chat-tray-whisper.chat-running {
-  position: absolute;
-  inset-inline: 0;
-  bottom: calc(100% + 8px);
-  flex-wrap: nowrap;
-  gap: 6px;
-  margin: 0;
+  margin: 0 0 8px;
   padding: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-.chat-running > * {
-  pointer-events: auto;
 }
 .chat-tray-whisper.chat-running .chat-plan-pill {
   flex: none;
@@ -1733,12 +1722,6 @@ button.web-source-pill {
 .chat-tray-whisper.chat-running .chat-plan-pill:hover,
 .chat-tray-whisper.chat-running .chat-plan-pill[aria-expanded="true"] {
   background: var(--hover);
-}
-/* The Plan pill reads "Plan 3 of 5 done"; its current step is in the list. */
-.chat-running
-  .chat-plan-pill:not(.chat-subagent-pill)
-  :is(.chat-plan-pill-separator, .chat-plan-pill-now) {
-  display: none;
 }
 @media (pointer: coarse) {
   .chat-tray-whisper.chat-running .chat-plan-pill {
