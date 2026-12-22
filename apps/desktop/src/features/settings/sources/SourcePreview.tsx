@@ -24,7 +24,7 @@ export function SourcePreview({
             {preview.matched}{" "}
             {preview.matched === 1 ? "issue matches" : "issues match"}
           </h3>
-          <p>
+          <p role="status" className="break-words">
             {preview.new !== undefined && (
               <>
                 <span>
@@ -34,7 +34,7 @@ export function SourcePreview({
               </>
             )}
             {preview.matched === 0
-              ? "No open issues match these rules. You can still save them."
+              ? `Checked as ${preview.account}. No open issues match these rules. You can still save them.`
               : `Checked as ${preview.account}; nothing has been imported.`}
             {discoveryNote && ` ${discoveryNote}`}
             {preview.issues.length < preview.matched &&
