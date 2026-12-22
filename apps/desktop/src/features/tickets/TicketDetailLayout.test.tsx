@@ -256,6 +256,70 @@ test("full width shows one set of labelled properties and returns them to the co
   ).toBeTruthy();
 });
 
+test.each([true, false])(
+  "reviewing a Plan move keeps the original Plan until confirmed (rail: %s)",
+  async (rail) => {
+    const item = { ...ticket, plan_id: "plan" };
+    const defaultInvoke = bridge.invoke.getMockImplementation()!;
+    let fail = true;
+    const save = vi.fn(async () => {
+      if (fail) throw { code: "failed", message: "Cannot move the ticket." };
+      current = { ...item, plan_id: null };
+      return current;
+    });
+    bridge.invoke.mockImplementation((command: string, args?: object) =>
+      command === "set_plan" ? save() : defaultInvoke(command, args),
+    );
+    renderDetails(item, true);
+    resizePane(rail ? 1100 : 900);
+    const property = await screen.findByRole("button", {
+      name: "Plan: Launch",
+    });
+    async function choose() {
+      fireEvent.click(property);
+      fireEvent.click(await screen.findByRole("option", { name: "No Plan" }));
+      return screen.findByRole("button", { name: "Remove from Plan" });
+    }
+    await choose();
+    expect(
+      screen.getByText("T-KQ1 will no longer appear in Launch."),
+    ).toBeTruthy();
+    expect(save).not.toHaveBeenCalled();
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(document.activeElement).toBe(cancel));
+    fireEvent.click(cancel);
+    await waitFor(() => expect(document.activeElement).toBe(property));
+    expect(save).not.toHaveBeenCalled();
+
+    fireEvent.click(await choose());
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(property.isConnected).toBe(true);
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Remove from Plan" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(property.isConnected).toBe(false));
+  },
+);
+
+test("closing a link from Add property returns to it after resizing", async () => {
+  renderDetails(ticket, true);
+  resizePane(1100);
+  const add = await screen.findByRole("button", { name: "Add property" });
+  fireEvent.keyDown(add, { key: "Enter" });
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Link a ticket…" }),
+  );
+  const dialog = await screen.findByRole("dialog", { name: "Link a ticket" });
+  resizePane(900);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Add ticket property" }),
+    ),
+  );
+});
+
 test("wide ticket relationships open from the rail and Subtickets keep their own section at one column", async () => {
   const row = (reference: string, title: string) => ({
     reference,
