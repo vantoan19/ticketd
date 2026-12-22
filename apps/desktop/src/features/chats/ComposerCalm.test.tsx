@@ -236,7 +236,7 @@ test("bottom tray uses pure --surface with a 28px scroll fade on .chat-reading a
   expect(trayRoles).toContain("box-shadow: none");
 });
 
-test("sub-agents, background tasks and the Plan float as one pill each above the composer (T-UB837)", async () => {
+test("sub-agents, background tasks and the Plan have one pill each above the composer (T-UB837)", async () => {
   const base = subAgentPartFixtures().plan;
   const monitor = backgroundTaskSchema.parse({
     id: "watch",
@@ -265,7 +265,7 @@ test("sub-agents, background tasks and the Plan float as one pill each above the
   const running = within(tray).getByRole("group", {
     name: "Running in this Chat",
   });
-  // Above the composer, and out of flow so the composer never moves.
+  // Above the bottom-anchored composer.
   expect(
     form.compareDocumentPosition(running) & Node.DOCUMENT_POSITION_PRECEDING,
   ).toBeTruthy();

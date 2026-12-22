@@ -603,6 +603,12 @@ function Request({
                 />
               )}
               {commandDisclosure}
+              {request.folder && (
+                <p className="chat-request-reason wrap-anywhere">
+                  <span>Working folder</span>{" "}
+                  <code className="chat-mono">{request.folder}</code>
+                </p>
+              )}
               {useChoiceRows && choiceRows}
             </div>
           </div>
