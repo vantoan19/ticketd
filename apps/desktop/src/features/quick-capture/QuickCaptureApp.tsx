@@ -9,13 +9,17 @@ import {
   type KeyboardEvent,
 } from "react";
 import { Crop, Folder, Layers, Paperclip, Plus, Tag, X } from "lucide-react";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import {
+  Alert,
+  AlertActions,
+  AlertDescription,
+  AlertTitle,
+} from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { StatusDot } from "@/components/ui/status-dot";
 import { DraftPropertyPicker } from "@/features/tickets/DraftPropertyPicker";
 import type { Project } from "@/lib/api/client";
 import { failureText } from "@/lib/api/describe-failure";
@@ -81,7 +85,9 @@ export function QuickCaptureApp({
   const [interactiveCapture, setInteractiveCapture] = useState(false);
   const [platform, setPlatform] = useState<string>("macos");
 
-  const [permissionNeeded, setPermissionNeeded] = useState(false);
+  const [captureNotice, setCaptureNotice] = useState<
+    "permission-denied" | "cancelled" | null
+  >(null);
   const [submitting, setSubmitting] = useState(false);
   const [capturing, setCapturing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -259,12 +265,12 @@ export function QuickCaptureApp({
     if (capturing || submitting) return;
     const generation = draftGenerationRef.current;
     setError(null);
+    setCaptureNotice(null);
     setCapturing(true);
     try {
       const result = await client.captureScreenshot();
       if (draftGenerationRef.current !== generation) return;
       if (result.status === "captured") {
-        setPermissionNeeded(false);
         setImages((prev) => [
           ...prev,
           {
@@ -276,8 +282,11 @@ export function QuickCaptureApp({
             byteSize: result.byteSize,
           },
         ]);
-      } else if (result.status === "permission-denied") {
-        setPermissionNeeded(true);
+      } else if (
+        result.status === "permission-denied" ||
+        result.status === "cancelled"
+      ) {
+        setCaptureNotice(result.status);
       } else if (result.status === "failed") {
         setError(result.message);
       }
@@ -359,6 +368,7 @@ export function QuickCaptureApp({
     setTags([]);
     setPlanId("");
     setError(null);
+    setCaptureNotice(null);
     setPreviewImage(null);
     requestIdRef.current = null;
     submittedFingerprintRef.current = null;
@@ -433,6 +443,7 @@ export function QuickCaptureApp({
         setImages([]);
         setTags([]);
         setPlanId("");
+        setCaptureNotice(null);
         setPreviewImage(null);
         requestIdRef.current = null;
         submittedFingerprintRef.current = null;
@@ -702,6 +713,45 @@ export function QuickCaptureApp({
             </Alert>
           )}
 
+          {captureNotice === "permission-denied" && (
+            <Alert tone="attention">
+              <AlertTitle>Screen capture needs permission</AlertTitle>
+              <AlertDescription>
+                Allow ticketd in System Settings › Privacy &amp; Security ›
+                Screen Recording.
+              </AlertDescription>
+              <AlertActions>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void client.openScreenCaptureSettings()}
+                >
+                  Open System Settings
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setCaptureNotice(null);
+                    bodyRef.current?.focus();
+                  }}
+                >
+                  Not now
+                </Button>
+              </AlertActions>
+            </Alert>
+          )}
+          {captureNotice === "cancelled" && (
+            <Alert size="compact" role="status">
+              <AlertDescription>
+                Screenshot canceled. Choose Screenshot to try again, or continue
+                writing.
+              </AlertDescription>
+            </Alert>
+          )}
+
           <div
             className="qc-properties"
             role="group"
@@ -842,42 +892,6 @@ export function QuickCaptureApp({
           </Button>
         </div>
       </footer>
-
-      {permissionNeeded && (
-        <section
-          className="qc-permission"
-          aria-label="Screen recording permission"
-        >
-          <div className="qc-permission-copy">
-            <span className="qc-permission-title">
-              <StatusDot tone="blocked" />
-              <span>Screen capture needs permission</span>
-            </span>
-            <span className="qc-permission-desc">
-              Allow ticketd in System Settings › Privacy &amp; Security › Screen
-              Recording.
-            </span>
-          </div>
-          <div className="qc-permission-actions">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void client.openScreenCaptureSettings()}
-            >
-              Open System Settings
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setPermissionNeeded(false)}
-            >
-              Not now
-            </Button>
-          </div>
-        </section>
-      )}
 
       <Dialog
         open={previewImage !== null}
