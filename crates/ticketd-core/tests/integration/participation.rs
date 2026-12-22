@@ -456,8 +456,8 @@ fn a_new_comment_can_be_previewed_and_sent_to_an_agent_without_a_second_entry() 
         .workspace
         .preview_new_discussion_context(&f.document, Some(&selection), &f.agent, "q", &[])
         .unwrap();
-    assert!(preview[2].body.ends_with("> Refunds are manual."));
-    let left_out = preview[3].id.clone();
+    assert!(preview[1].body.ends_with("> Refunds are manual."));
+    let left_out = preview[2].id.clone();
 
     let mut draft = f.draft("request-new", "Who approves a refund?");
     draft.excluded = vec![left_out];
