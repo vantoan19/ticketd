@@ -41,6 +41,16 @@ export class ActivityScrollSection extends Component<Props> {
     return row?.dataset.updateId === id ? row : null;
   }
 
+  replyButton(id: string) {
+    const rows =
+      this.section.current?.querySelectorAll<HTMLElement>("[data-update-id]");
+    for (const row of rows ?? []) {
+      if (row.dataset.updateId === id)
+        return row.querySelector<HTMLElement>("[data-reply-trigger]");
+    }
+    return null;
+  }
+
   private changedView(previous: Props) {
     const { view, earlierOpen, targetKey } = this.props;
     return (

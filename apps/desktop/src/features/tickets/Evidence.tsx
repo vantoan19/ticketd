@@ -639,7 +639,14 @@ export function Evidence({
             ? "Change this record."
             : "Record a pull request, commit, branch, worktree, or verification for this ticket."
         }
-        primaryLabel={editing ? "Save evidence" : "Add evidence"}
+        primaryLabel={
+          dialogError?.action === "retry"
+            ? "Retry"
+            : editing
+              ? "Save evidence"
+              : "Add evidence"
+        }
+        preventDismiss={pending}
         submitShortcut
         blockedReason={
           !draft.name.trim()

@@ -110,6 +110,7 @@ const meta = {
         component: [
           "Compose Activity with a CommentRow for an authored update and an EventRow for a recorded change. Use the author’s name and a complete sentence so readers can distinguish them without the icons.",
           "Keep the latest report in the reading surface. The connected Activity list shows a link in its original position. Enter on that link moves focus back to the report. Use Time for an exact time on focus.",
+          "Ticket replies open a draft beside the update being quoted. Escape keeps the draft and returns focus to Reply or its update menu.",
           "Use DetailsChip for the update’s details or an attached Document. Tab to it and press Enter or Space. This example opens a local preview. Escape returns to the chip. Keep the conclusion in the update so the attachment is optional reading.",
           "Ticket and Plan Activity share this control. For the result of a check and its prior versions, use Evidence.",
           "[Activity source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/tickets/Activity.tsx) · [Plan Activity](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/plans/record/PlanActivity.tsx)",

@@ -954,7 +954,7 @@ test("Back to a Documents step whose Document is already open does not reload it
   expect(opened()).toBe(before);
 });
 
-test("a ticket opened from the Documents reader leaves a way back to Documents", async () => {
+test("a ticket link returns to the same Document and its editing session", async () => {
   const user = userEvent.setup();
   const ticket = bulkTicket(1);
   const doc = {
@@ -969,6 +969,7 @@ test("a ticket opened from the Documents reader leaves a way back to Documents",
     if (command === "recent_documents")
       return [{ id: doc.id, heading: doc.title }];
     if (command === "open_document" || command === "show_document") return doc;
+    if (command === "save_document") return { ...doc, title: "Edited reader" };
     if (command === "document_tags") return [];
     if (command === "document_version") return [doc.updated_at, false];
     if (command === "document_row")
@@ -989,15 +990,26 @@ test("a ticket opened from the Documents reader leaves a way back to Documents",
   await user.click(await screen.findByRole("button", { name: "Documents" }));
   await user.click(await screen.findByRole("button", { name: doc.title }));
   await screen.findByRole("heading", { name: doc.title });
-  await user.click(await screen.findByRole("button", { name: /T-KQ1 First/ }));
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  const title = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Title",
+  });
+  const link = screen.getByRole("button", { name: /T-KQ1 First/ });
+  act(() => {
+    fireEvent.change(title, { target: { value: "Edited reader" } });
+    title.setSelectionRange(0, 6);
+    link.focus();
+    fireEvent.click(link);
+  });
   expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
   const wayBack = await screen.findByRole("button", {
     name: "Back to Documents",
   });
   await user.click(wayBack);
-  expect(
-    await screen.findByRole("heading", { name: "Documents" }),
-  ).toBeTruthy();
+  expect(await screen.findByRole("textbox", { name: "Title" })).toBe(title);
+  expect(title).toHaveProperty("value", "Edited reader");
+  expect([title.selectionStart, title.selectionEnd]).toEqual([0, 6]);
+  expect(document.activeElement).toBe(link);
   expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
 });
 

@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -179,6 +180,40 @@ const card = () =>
   within(screen.getByRole("region", { name: "Latest update" }));
 const activity = () => within(screen.getByRole("region", { name: "Activity" }));
 const stub = /Latest update.*shown above/;
+
+test("All keeps the link to the latest report between newer and older events", async () => {
+  updates = [update("latest", "Most recent report", 25, "codex"), ...updates];
+  automatic = [26, 24].map((day) => ({
+    type: "automatic",
+    id: day,
+    event: {
+      kind: "evidence",
+      from_value: "",
+      to_value: `Verification ${day}`,
+      timestamp: at(day),
+      editing_agent: "reviewer",
+    },
+  }));
+  render(<Detail />);
+  const section = within(
+    await screen.findByRole("region", { name: "Activity" }),
+  );
+  const timeline = await section.findByRole("list", {
+    name: "Activity timeline",
+  });
+  fireEvent.click(section.getByRole("radio", { name: "All" }));
+  await waitFor(() =>
+    expect(timeline.querySelectorAll('[data-slot="event-group"]')).toHaveLength(
+      2,
+    ),
+  );
+  const rows = [...timeline.children];
+  const row = within(timeline)
+    .getByRole("button", { name: stub })
+    .closest("li");
+  expect(rows.indexOf(row!)).toBe(1);
+  expect(screen.getAllByText("Most recent report")).toHaveLength(1);
+});
 
 test("uses a spine-aligned node only while the card shows the update and jumps back to the decision card", async () => {
   render(<Detail />);

@@ -779,7 +779,7 @@ test("an empty composer offers Cancel and says why Post is disabled", async () =
 });
 
 test.each(["row", "menu"] as const)(
-  "Reply from the %s starts a new update with the original quote",
+  "Reply from the %s opens in the original update and returns focus on Escape",
   async (entryPoint) => {
     bridge.invoke.mockImplementation(async (command: string) => {
       if (command === "activity_feed")
@@ -797,28 +797,37 @@ test.each(["row", "menu"] as const)(
       throw new Error(`Unexpected ${command}`);
     });
     render(<Activity {...props} reference="T-KQ24" />);
-    await screen.findByText("Found the cause. More detail follows.");
+    const row = await screen.findByRole("article", { name: "Update by you" });
+    const trigger = within(row).getByRole("button", {
+      name:
+        entryPoint === "row"
+          ? /Reply to update from/
+          : /Actions for update from/,
+    });
     if (entryPoint === "row") {
-      fireEvent.click(
-        screen.getByRole("button", { name: /Reply to update from/ }),
-      );
-      const composer = await screen.findByRole("textbox", {
-        name: "New update rich text",
-      });
-      await waitFor(() => expect(document.activeElement).toBe(composer));
+      trigger.focus();
+      fireEvent.click(trigger);
     } else {
-      fireEvent.pointerDown(
-        screen.getByRole("button", { name: /Actions for update from/ }),
-        { button: 0, ctrlKey: false },
-      );
+      fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
       fireEvent.click(await screen.findByRole("menuitem", { name: "Reply" }));
     }
+    const composer = await within(row).findByRole("textbox", {
+      name: "New update rich text",
+    });
+    await waitFor(() => expect(document.activeElement).toBe(composer));
     fireEvent.click(
-      await screen.findByRole("button", { name: "Edit Markdown source" }),
+      await within(row).findByRole("button", { name: "Edit Markdown source" }),
     );
-    expect(
-      screen.getByRole("textbox", { name: "New update source" }),
-    ).toHaveProperty("value", expect.stringContaining("> Re: Found the cause"));
+    const source = within(row).getByRole("textbox", {
+      name: "New update source",
+    });
+    expect(source).toHaveProperty(
+      "value",
+      expect.stringContaining("> Re: Found the cause"),
+    );
+    fireEvent.keyDown(source, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(within(row).queryByRole("textbox")).toBeNull();
   },
 );
 
