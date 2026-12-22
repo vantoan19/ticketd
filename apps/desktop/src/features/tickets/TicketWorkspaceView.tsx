@@ -950,6 +950,7 @@ export function TicketWorkspaceView({
     panelWidth: planPanelWidth,
     mainRef: planMainRef,
     closePanel: () => mainTabs.registry.setPanelOpen(false),
+    preserveOpenerOnReopen: true,
   });
   const planTabsExpanded = planTabsLayout.expanded;
   useBackLayer(

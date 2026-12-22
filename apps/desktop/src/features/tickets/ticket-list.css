@@ -6,9 +6,10 @@
   contain: inline-size layout style;
   position: relative;
 }
-/* The workspace restores the offset after the stacked reader. Wait for the
-   width-dependent lanes without a second adjustment from scroll anchoring. */
-.ticket-workspace:where([data-narrow]) .ticket-list .ticket-scroll {
+/* The workspace restores the offset after a stacked reader or Plan tab.
+   Wait for the width-dependent lanes without a second adjustment. */
+.ticket-workspace:where([data-narrow]) .ticket-list .ticket-scroll,
+.plan-workspace:where([data-plan]) .ticket-list .ticket-scroll {
   overflow-anchor: none;
 }
 .ticket-rows {

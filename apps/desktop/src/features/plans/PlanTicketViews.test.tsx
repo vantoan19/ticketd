@@ -85,6 +85,7 @@ beforeEach(() => {
       command: string,
       args?: {
         id?: string;
+        reference?: string;
         filter?: { plan?: string; offset?: number; limit?: number };
         projection?: string;
       },
@@ -95,6 +96,8 @@ beforeEach(() => {
       const limit = args?.filter?.limit ?? tickets.length;
       const page = tickets.slice(offset, offset + limit);
       switch (command) {
+        case "show_ticket":
+          return members.find((item) => item.reference === args?.reference);
         case "list_plans":
           return plans;
         case "list_projects":
@@ -138,6 +141,7 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   bridge.invoke.mockReset();
 });
 
@@ -149,6 +153,48 @@ async function openPlan(name: string, view: "List" | "Flow" = "List") {
   const header = await screen.findByRole("radiogroup", { name: "Plan view" });
   fireEvent.click(within(header).getByRole("radio", { name: view }));
 }
+
+test.each([
+  { foldDone: false, target: "the originating List row" },
+  { foldDone: true, target: "Tabs after the originating List row is folded" },
+])(
+  "closing a reopened Plan ticket tab focuses $target",
+  async ({ foldDone }) => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(480);
+    render(<App />);
+    await openPlan("Launch");
+    const done = await screen.findByRole("button", { name: "Done 1 ticket" });
+    if (foldDone) fireEvent.click(done);
+    const reference = foldDone ? "T-KQ2" : "T-KQ1";
+    const row = await screen.findByRole("button", {
+      name: new RegExp(`Title of ${reference}`),
+    });
+    row.focus();
+    fireEvent.keyDown(row, { key: "Enter" });
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Back to Launch" }),
+    );
+    expect(document.activeElement).toBe(row);
+
+    if (foldDone) {
+      fireEvent.click(done);
+      await vi.waitFor(() => expect(row.isConnected).toBe(false));
+    }
+    const toggle = screen.getByRole("button", { name: "Tabs" });
+    toggle.focus();
+    fireEvent.click(toggle);
+    const close = await screen.findByRole("button", {
+      name: `Close ${reference}`,
+    });
+    close.focus();
+    fireEvent.click(close);
+
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(foldDone ? toggle : row),
+    );
+  },
+);
 
 test("List folds Done by default and remembers the choice for each Plan across restarts", async () => {
   const first = render(<App />);

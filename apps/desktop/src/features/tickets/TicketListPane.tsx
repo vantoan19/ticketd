@@ -57,7 +57,10 @@ import { TicketList } from "@/features/tickets/TicketList";
 import { TicketBoard } from "./TicketBoard";
 import { TicketLayoutAnchor } from "./TicketLayoutAnchor";
 import { BoardUnlocks } from "./BoardUnlocks";
-import { watchManualScroll } from "./reveal-after-layout";
+import {
+  markProgrammaticScroll,
+  watchManualScroll,
+} from "./reveal-after-layout";
 import { DisplayMenu } from "@/features/tickets/DisplayMenu";
 import { setPlanListDone, usePreferences } from "@/lib/preferences";
 import { TicketRowsSkeleton } from "@/features/tickets/TicketRowsSkeleton";
@@ -277,6 +280,50 @@ function TicketListBody({
     });
   }
   const [listScroll, setListScroll] = useState<HTMLDivElement | null>(null);
+  const planListOffset = useRef<{ view: string; top: number | null } | null>(
+    null,
+  );
+  const tabNavigator = navigator ? selectedOverride : null;
+  const { layout, rememberScroll } = workspace;
+  useLayoutEffect(() => {
+    if (!listScroll || !visible || hidden || layout !== "list") {
+      planListOffset.current = null;
+      return;
+    }
+    const offset = planListOffset.current;
+    if (!tabNavigator) {
+      planListOffset.current = null;
+      if (offset?.view === viewKey && offset.top !== null) {
+        listScroll.scrollTo?.({ top: offset.top, behavior: "instant" });
+        markProgrammaticScroll(listScroll);
+        rememberScroll(listScroll.scrollTop);
+      }
+      return;
+    }
+    // Navigator rows are taller than ledger rows. Reveal the selected ticket
+    // in the split and keep the ledger's offset for the way back.
+    if (offset?.view !== viewKey)
+      planListOffset.current = { view: viewKey, top: listScroll.scrollTop };
+    listScroll
+      .querySelector<HTMLElement>(`[data-ticket-reference="${tabNavigator}"]`)
+      ?.scrollIntoView?.({ block: "nearest" });
+    markProgrammaticScroll(listScroll);
+    return watchManualScroll(
+      [listScroll],
+      () => {
+        planListOffset.current = { view: viewKey, top: null };
+      },
+      { scrollKeys: ["PageUp", "PageDown"] },
+    );
+  }, [
+    hidden,
+    layout,
+    listScroll,
+    rememberScroll,
+    tabNavigator,
+    viewKey,
+    visible,
+  ]);
   useEffect(() => {
     if (
       !visible ||
@@ -772,7 +819,7 @@ function TicketListBody({
                 ref={setListScroll}
                 className="ticket-scroll"
                 onScroll={(event) => {
-                  if (visible && !hidden)
+                  if (visible && !hidden && planListOffset.current?.top == null)
                     workspace.rememberScroll(event.currentTarget.scrollTop);
                 }}
                 // The rows glide from where they were on screen, not from
