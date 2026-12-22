@@ -856,6 +856,18 @@ export function useTicketWorkspace(
     trash || layout === "board" ? skip : filterArgs,
     { keepPreviousData: true },
   );
+  const showAvailabilityCounts =
+    !trash && scopeKind === "all" && (!scopePlan || planView === "tickets");
+  const readyCount = useRead(
+    statusCountsRead,
+    showAvailabilityCounts ? { ...filterArgs, availability: "Ready" } : skip,
+    { active },
+  ).value?.total;
+  const blockedCount = useRead(
+    statusCountsRead,
+    showAvailabilityCounts ? { ...filterArgs, availability: "Blocked" } : skip,
+    { active },
+  ).value?.total;
   const sourceCountsState = useRead(
     sourceCountsRead,
     trash ? skip : filterArgs,
@@ -1603,6 +1615,8 @@ export function useTicketWorkspace(
     tagVocabulary,
     availability,
     setAvailability,
+    readyCount,
+    blockedCount,
     family,
     setFamily,
     trash,

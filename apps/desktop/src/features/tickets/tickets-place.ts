@@ -58,6 +58,7 @@ export type PlanViewMode = "overview" | "tickets" | "dependencies";
 /** What the Inbox shows when you leave it: the entry selected, by its triage id. */
 export interface InboxPlace {
   selected: string | null;
+  neighbors?: string[];
 }
 
 export type TicketScope = {
