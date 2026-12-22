@@ -290,11 +290,18 @@ export function WorktreeStorage() {
       </div>
       {readings.length > 0 && (
         <div className="worktree-storage-scroll">
-          <table className="worktree-storage-table" aria-label="Worktrees">
-            <thead>
-              <tr>
-                <th scope="col">Worktree</th>
+          <table
+            role="table"
+            className="worktree-storage-table"
+            aria-label="Worktrees"
+          >
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">
+                  Worktree
+                </th>
                 <th
+                  role="columnheader"
                   scope="col"
                   aria-sort={sort === "size" ? "descending" : undefined}
                 >
@@ -309,24 +316,24 @@ export function WorktreeStorage() {
                   </Button>
                 </th>
                 <th
+                  role="columnheader"
                   scope="col"
                   aria-sort={sort === "last_edit" ? "descending" : undefined}
                 >
-                  <div className="worktree-storage-edit">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setSort("last_edit")}
-                    >
-                      <ArrowDown aria-hidden="true" />
-                      Last file edit
-                    </Button>
-                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setSort("last_edit")}
+                  >
+                    <ArrowDown aria-hidden="true" />
+                    Last file edit
+                  </Button>
                 </th>
+                <th role="columnheader" scope="col" aria-label="Actions" />
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup">
               {ordered.map((reading) => {
                 const { worktree } = reading;
                 const { bytes, edit, partial } = values(reading);
@@ -346,8 +353,8 @@ export function WorktreeStorage() {
                   .filter(Boolean)
                   .join(" · ");
                 return (
-                  <tr key={worktree.id}>
-                    <th scope="row">
+                  <tr key={worktree.id} role="row">
+                    <th role="rowheader" scope="row">
                       <Tooltip
                         content={
                           <>
@@ -368,7 +375,7 @@ export function WorktreeStorage() {
                         </Tooltip>
                       )}
                     </th>
-                    <td>
+                    <td role="cell">
                       {bytes === null ? (
                         <span className="worktree-storage-muted">—</span>
                       ) : (
@@ -386,64 +393,62 @@ export function WorktreeStorage() {
                         </Tooltip>
                       )}
                     </td>
-                    <td>
-                      <div className="worktree-storage-edit">
-                        <DateValue edit={edit} />
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <IconButton
-                              ref={(element) => {
-                                if (element)
-                                  rowActions.current.set(worktree.id, element);
-                                else rowActions.current.delete(worktree.id);
-                              }}
-                              data-focus-target={
-                                removed?.focusId === worktree.id
-                                  ? ""
-                                  : undefined
-                              }
-                              label={`Actions for ${worktree.branch}`}
-                              tooltipLabel="Worktree actions"
-                              tooltipSide="top"
-                            >
-                              <Ellipsis aria-hidden="true" />
-                            </IconButton>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent
-                            align="end"
-                            onCloseAutoFocus={(event) => {
-                              if (!openingReview.current) return;
-                              event.preventDefault();
-                              openingReview.current = false;
+                    <td role="cell">
+                      <DateValue edit={edit} />
+                    </td>
+                    <td role="cell">
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <IconButton
+                            ref={(element) => {
+                              if (element)
+                                rowActions.current.set(worktree.id, element);
+                              else rowActions.current.delete(worktree.id);
                             }}
+                            data-focus-target={
+                              removed?.focusId === worktree.id ? "" : undefined
+                            }
+                            label={`Actions for ${worktree.branch}`}
+                            tooltipLabel="Worktree actions"
+                            tooltipSide="top"
                           >
-                            <DropdownMenuGroup>
-                              <DropdownMenuItem
-                                disabled={folderUnavailable !== null}
-                                reason={folderUnavailable}
-                                onSelect={() => void openFolder(worktree.id)}
-                              >
-                                <FolderOpen aria-hidden="true" />
-                                Open folder
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onSelect={() => void copyPath(worktree.path)}
-                              >
-                                <Copy aria-hidden="true" />
-                                Copy path
-                              </DropdownMenuItem>
-                            </DropdownMenuGroup>
-                            <DropdownMenuSeparator />
+                            <Ellipsis aria-hidden="true" />
+                          </IconButton>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
+                          align="end"
+                          onCloseAutoFocus={(event) => {
+                            if (!openingReview.current) return;
+                            event.preventDefault();
+                            openingReview.current = false;
+                          }}
+                        >
+                          <DropdownMenuGroup>
                             <DropdownMenuItem
-                              variant="destructive"
-                              onSelect={() => openRemoval(worktree)}
+                              disabled={folderUnavailable !== null}
+                              reason={folderUnavailable}
+                              onSelect={() => void openFolder(worktree.id)}
                             >
-                              <Trash2 aria-hidden="true" />
-                              Review removal…
+                              <FolderOpen aria-hidden="true" />
+                              Open folder
                             </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </div>
+                            <DropdownMenuItem
+                              onSelect={() => void copyPath(worktree.path)}
+                            >
+                              <Copy aria-hidden="true" />
+                              Copy path
+                            </DropdownMenuItem>
+                          </DropdownMenuGroup>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onSelect={() => openRemoval(worktree)}
+                          >
+                            <Trash2 aria-hidden="true" />
+                            Review removal…
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     </td>
                   </tr>
                 );
