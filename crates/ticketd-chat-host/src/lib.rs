@@ -5,6 +5,7 @@
 //! through core workflows.
 
 mod antigravity;
+mod addressed;
 mod attachment_input;
 pub mod attention;
 mod claude;
@@ -59,6 +60,7 @@ pub use codex::{
     CodexAccounts, CodexAdapter, CodexSignIn, CodexUpdate, InstallError as CodexInstallError,
     InstallStage as CodexInstallStage, ManagedCodex,
 };
+pub use addressed::AddressSource;
 pub use contract::*;
 pub use host::*;
 pub use preview::overlay_live_item;

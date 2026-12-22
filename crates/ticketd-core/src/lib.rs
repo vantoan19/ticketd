@@ -259,6 +259,10 @@ pub use automations::{
     NotifyTarget, Schedule, Step, StepAction, StepChange, Trigger, Weekday,
 };
 pub use chat_suggestions::{ChatSuggestion, SuggestedTicket};
+pub use chats::addressing::{
+    AddressedInput, Addressing, ChatContextReceipt, ChatSettledResult, ContextSection,
+    ContextSectionKind,
+};
 pub use chats::journal::{
     ChatJournal, ChatJournalCutoff, JournaledChatBatch, SettledChatJournalCutoff,
 };
