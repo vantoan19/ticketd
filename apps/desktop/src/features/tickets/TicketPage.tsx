@@ -2,6 +2,7 @@ import { ChevronDown, ChevronUp, RotateCcw } from "lucide-react";
 import { Alert, AlertActions, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
+import { FailureState } from "@/components/ui/failure-alert";
 import "./notices.css";
 import {
   useContext,
@@ -113,7 +114,14 @@ export function TicketPage({
 }) {
   // A known saved list copy (`opening`) reserves geometry until the fresh
   // read of the record settles.
-  const { record: ticket, opening, fresh, changed } = useOpenTicket();
+  const {
+    record: ticket,
+    opening,
+    fresh,
+    changed,
+    failure,
+    retry,
+  } = useOpenTicket();
   // Readers not yet on the Open Ticket (the source's conversation, rendered
   // Markdown, the editor's conflict check) follow the Workspace's change.
   const revision = useWorkspaceChange();
@@ -166,6 +174,23 @@ export function TicketPage({
   // offset, so showing a ticket starts its document at the top.
   const page = useRef<HTMLDivElement>(null);
   const readingColumn = useRef<HTMLDivElement>(null);
+  const refreshTrigger = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    if (failure && active && !leaving) return;
+    const trigger = refreshTrigger.current;
+    refreshTrigger.current = null;
+    if (
+      active &&
+      !leaving &&
+      trigger &&
+      document.activeElement === document.body
+    ) {
+      page.current
+        ?.closest(".ticket-detail")
+        ?.querySelector<HTMLElement>(".detail-reference")
+        ?.focus({ preventScroll: true });
+    }
+  }, [active, failure, leaving]);
   const place = useContext(ReadingPlaceContext);
   useLayoutEffect(() => {
     const content = page.current;
@@ -376,6 +401,7 @@ export function TicketPage({
     suppressDecisionCard || tabQuiet ? null : (
       <TicketDecisionCard
         active={active && !leaving}
+        peeking={peeking}
         seenTime={seenTime}
         onRepresentedUpdate={setRepresentedUpdate}
         reviewDecision={reviewDecision}
@@ -552,6 +578,16 @@ export function TicketPage({
   );
   const beforeTitle = (
     <>
+      {active && failure && (
+        <FailureState
+          size="inline"
+          failure={failure}
+          onRetry={(event) => {
+            refreshTrigger.current = event.currentTarget;
+            retry();
+          }}
+        />
+      )}
       {notices}
       {parentLine}
     </>
