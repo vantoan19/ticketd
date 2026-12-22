@@ -6,6 +6,11 @@
   contain: inline-size layout style;
   position: relative;
 }
+/* The workspace restores the offset after the stacked reader. Wait for the
+   width-dependent lanes without a second adjustment from scroll anchoring. */
+.ticket-workspace:where([data-narrow]) .ticket-list .ticket-scroll {
+  overflow-anchor: none;
+}
 .ticket-rows {
   --ticket-row-height: 39px;
   --ticket-tags-width: 140px;
