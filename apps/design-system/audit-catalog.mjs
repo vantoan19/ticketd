@@ -1,10 +1,21 @@
 import process from "node:process";
 import { log } from "node:console";
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { posix } from "node:path";
 import { URL, fileURLToPath } from "node:url";
 import ts from "typescript";
 import { approved, sourcePath } from "./find.ts";
+import { buildInventory } from "./inventory.mjs";
+import { preferredExamples } from "./inventory-decisions.mjs";
+import {
+  catalog,
+  desktop,
+  isStory,
+  isTest,
+  scanModule,
+  ui,
+} from "./inventory-graph.mjs";
 
 // These are tasks, not story IDs. Pages can move without changing their contract.
 const required = {
@@ -21,16 +32,11 @@ const required = {
     "tickets chats plans documents projects files inbox settings",
 };
 
-const catalog = "apps/design-system/";
-const desktop = "apps/desktop/src/";
-const ui = desktop + "components/ui/";
 const shared = (path) =>
   path.startsWith(ui) &&
   !path.includes(".test.") &&
   !path.includes(".stories.") &&
   path.endsWith(".tsx");
-const isTest = (path) => /\.test\.tsx?$/.test(path);
-const isStory = (path) => path.endsWith(".stories.tsx");
 
 // Track runtime exports. Types, hooks and utilities are not component families.
 function parts(source, text) {
@@ -124,6 +130,7 @@ export function audit(
   files,
   tasks = required,
   exists = (path) => files.has(path),
+  checkout,
 ) {
   const errors = [];
   const rows = [];
@@ -270,11 +277,14 @@ export function audit(
     const names = parts(path, files.get(path));
     if (!names.length && !/\bexport\s+default\b/.test(files.get(path)))
       continue;
+    const module = scanModule(path, files.get(path), files);
+    if (module.reexports.length && !module.parts.length) continue;
     exportsByModule.set(path, names);
     const family = (claims.get(path) ?? []).filter((entry) =>
       /^(Components|Product Components)\//.test(entry.title),
     );
     const example =
+      family.find((entry) => entry.id === preferredExamples[label]) ??
       family.find((entry) => entry.tags.includes("intent-" + label)) ??
       family.find(
         (entry) =>
@@ -298,7 +308,7 @@ export function audit(
         new Set(matches.map((entry) => entry.title)).size > 1,
       );
     }
-  return {
+  const report = {
     rows,
     stories: stories.map((entry) => ({
       id: entry.id,
@@ -311,35 +321,55 @@ export function audit(
     other,
     errors: [...new Set(errors)],
   };
+  return checkout
+    ? { ...report, inventory: buildInventory(entries, files, report, checkout) }
+    : report;
 }
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-export function catalogAudit(entries) {
+export function catalogAudit(entries, checkout) {
   const read = (path) => readFileSync(root + path, "utf8");
   const files = new Map();
   for (const base of [desktop, catalog, catalog + ".storybook/"]) {
     for (const name of readdirSync(root + base, {
       recursive: base === desktop,
-    })) {
+    }).sort()) {
       const path = base + name.replaceAll("\\", "/");
       if (
         shared(path) ||
         isStory(path) ||
+        isTest(path) ||
+        (checkout && base === desktop && /\.(tsx?|json)$/.test(path)) ||
         path.endsWith(".css") ||
         (base === catalog && /\.(mdx|tsx)$/.test(path))
       )
         files.set(path, read(path));
     }
   }
-  return audit(entries, files, required, (path) => existsSync(root + path));
+  return audit(
+    entries,
+    files,
+    required,
+    (path) => existsSync(root + path),
+    checkout,
+  );
 }
 if (import.meta.main) {
   const entries = Object.values(
     JSON.parse(readFileSync(root + "target/catalog-index.json", "utf8"))
       .entries,
   );
-  const report = catalogAudit(entries);
+  const git = (...args) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  const { inventory, ...report } = catalogAudit(entries, {
+    revision: git("rev-parse", "HEAD"),
+    dirty: Boolean(git("status", "--porcelain")),
+  });
   writeFileSync(root + "target/catalog-coverage.json", JSON.stringify(report));
+  writeFileSync(
+    root + "target/component-inventory.json",
+    JSON.stringify(inventory, null, 2) + "\n",
+  );
   log(
     report.rows.length +
       " coverage entries, " +
@@ -349,6 +379,11 @@ if (import.meta.main) {
       " stories, " +
       report.errors.length +
       " defects",
+  );
+  log(
+    "Component inventory: target/component-inventory.json (" +
+      inventory.revision +
+      ")",
   );
   if (report.errors.length) {
     log(report.errors.join("\n"));

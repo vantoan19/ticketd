@@ -8,6 +8,7 @@ import {
 import { useReminderTime } from "@/features/tickets/use-reminder-time";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { searchMatch } from "@/lib/search-match";
+import { plainText } from "@/lib/plain-text";
 import { documents, type DocumentSummary } from "@/features/documents/api";
 import {
   DocumentNavigation,
@@ -25,6 +26,8 @@ import { ReminderDateTime } from "@/features/tickets/ReminderDateTime";
 import { localValue } from "@/features/tickets/reminder-time";
 import { reminderPresets } from "@/features/tickets/reminder-presets";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { IconButton } from "@/components/ui/icon-button";
 import { preserveNewerFocus } from "@/components/ui/use-focus-return";
 import {
   Bot,
@@ -121,6 +124,27 @@ const targets: {
   { id: "settings", label: "Settings", icon: Settings, key: "go-settings" },
   { id: "trash", label: "Trash", icon: Trash2, key: "go-trash" },
 ];
+
+function matchingPassage(body: string, query: string) {
+  const text = plainText(body);
+  const needle = query.trim().toLowerCase();
+  const index = text.toLowerCase().indexOf(needle);
+  if (index < 0) return "";
+  const start = Math.max(0, index - 28);
+  const end = index + needle.length + 88;
+  return `${start ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
+}
+
+function ReturnKeyHint() {
+  return (
+    <Kbd
+      aria-hidden="true"
+      className="invisible group-data-[selected=true]:visible"
+    >
+      ↵
+    </Kbd>
+  );
+}
 
 export function CommandPalette({
   pageZoom = null,
@@ -398,6 +422,7 @@ export function CommandPalette({
         ...memoryTickets.filter(
           (item) =>
             !item.trashed &&
+            !search.results.some((result) => result.id === item.id) &&
             (referencesOnly
               ? item.reference
                   .toLowerCase()
@@ -413,15 +438,15 @@ export function CommandPalette({
         .map((item) => [item.id, item]),
     ).values(),
   ].slice(0, 8);
+  const matchedDocuments =
+    foundDocuments.query === query ? foundDocuments.items : [];
   const documentResults = [
-    ...new Map(
-      [
-        ...(foundDocuments.query === query ? foundDocuments.items : []),
-        ...recentDocuments.filter(
-          (item) => searchMatch(item.heading, query) !== null,
-        ),
-      ].map((item) => [item.id, item]),
-    ).values(),
+    ...matchedDocuments,
+    ...recentDocuments.filter(
+      (item) =>
+        !matchedDocuments.some((document) => document.id === item.id) &&
+        searchMatch(item.heading, query) !== null,
+    ),
   ].slice(0, 8);
   const run = (action: () => void, focus: "main" | "new-chat" = "main") => {
     navigated.current = focus;
@@ -431,7 +456,12 @@ export function CommandPalette({
   function drillBack() {
     setCustom(false);
     setScope(null);
+    clearQuery();
+  }
+  function clearQuery() {
     setQuery("");
+    setHighlight(undefined);
+    input.current?.focus({ preventScroll: true });
   }
   return (
     <>
@@ -482,7 +512,21 @@ export function CommandPalette({
             }
           }}
           onEscapeKeyDown={(event) => {
-            if (event.isComposing) event.preventDefault();
+            if (event.isComposing || event.repeat || event.keyCode === 229) {
+              event.preventDefault();
+              return;
+            }
+            if (custom) {
+              event.preventDefault();
+              setCustom(false);
+              input.current?.focus({ preventScroll: true });
+            } else if (query) {
+              event.preventDefault();
+              clearQuery();
+            } else if (scope && initialScope === null) {
+              event.preventDefault();
+              drillBack();
+            }
           }}
         >
           <DialogTitle className="sr-only">Go anywhere</DialogTitle>
@@ -548,6 +592,23 @@ export function CommandPalette({
           >
             <CommandInput
               escapeHint
+              className="min-w-0"
+              trailing={
+                query &&
+                !custom && (
+                  <IconButton
+                    type="button"
+                    label="Clear search"
+                    size="icon-xs"
+                    onClick={clearQuery}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") event.stopPropagation();
+                    }}
+                  >
+                    <DesktopIcon name="X" size={14} />
+                  </IconButton>
+                )
+              }
               scope={
                 scope && actions.ticket ? (
                   <span className="ui-palette-scope">
@@ -613,7 +674,11 @@ export function CommandPalette({
                 </Button>
               </div>
             )}
-            <CommandList ref={resultList} hidden={custom}>
+            <CommandList
+              ref={resultList}
+              hidden={custom}
+              className="[&_[cmdk-group]:not(:has([cmdk-item]))]:hidden"
+            >
               {scope &&
                 (scope === "Project"
                   ? [
@@ -827,50 +892,115 @@ export function CommandPalette({
                   )}
                 </CommandGroup>
               )}
-              {!scope && !commandsOnly && query.trim() && (
-                <CommandGroup heading="Tickets">
-                  {ticketResults.map((result) => (
-                    <CommandItem
-                      key={result.reference}
-                      value={result.reference}
-                      onSelect={() =>
-                        run(() => ticket(result.reference, result.trashed))
-                      }
-                    >
-                      <StatusIcon status={result.status} decorative />
-                      <Reference>
-                        <CommandMatch text={result.reference} query={query} />
-                      </Reference>
-                      <span className="min-w-0 flex-1 truncate">
-                        <CommandMatch text={result.title} query={query} />
-                      </span>
-                    </CommandItem>
-                  ))}
-                </CommandGroup>
-              )}
+              {!scope &&
+                !commandsOnly &&
+                query.trim() &&
+                ticketResults.length > 0 && (
+                  <CommandGroup heading="Tickets">
+                    {ticketResults.map((result) => {
+                      const context = [
+                        result.status,
+                        projects.find(
+                          (project) => project.id === result.project_id,
+                        )?.name,
+                        plans.find((plan) => plan.id === result.plan_id)?.name,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ");
+                      const passage =
+                        "body" in result &&
+                        result.body &&
+                        matchingPassage(result.body, query);
+                      return (
+                        <CommandItem
+                          key={result.reference}
+                          value={result.reference}
+                          className="group"
+                          onSelect={() =>
+                            run(() => ticket(result.reference, result.trashed))
+                          }
+                        >
+                          <StatusIcon status={result.status} decorative />
+                          <span className="min-w-0 flex-1 py-1.5 wrap-anywhere">
+                            <Reference>
+                              <CommandMatch
+                                text={result.reference}
+                                query={query}
+                              />
+                            </Reference>{" "}
+                            <CommandMatch text={result.title} query={query} />
+                            <span className="block text-xs text-muted-foreground">
+                              {context}
+                              {passage && (
+                                <>
+                                  {" "}
+                                  ·{" "}
+                                  <CommandMatch text={passage} query={query} />
+                                </>
+                              )}
+                            </span>
+                          </span>
+                          <ReturnKeyHint />
+                        </CommandItem>
+                      );
+                    })}
+                  </CommandGroup>
+                )}
               {!scope &&
                 !commandsOnly &&
                 !referencesOnly &&
                 query.trim() &&
                 documentResults.length > 0 && (
-                  <CommandGroup heading="Documents">
-                    {documentResults.map((document) => (
-                      <CommandItem
-                        key={document.id}
-                        value={`document-${document.id}`}
-                        onSelect={() => run(() => openDocument?.(document.id))}
-                      >
-                        <Files aria-hidden="true" />
-                        <span className="min-w-0 flex-1 truncate">
-                          <CommandMatch
-                            text={document.heading || "Untitled"}
-                            query={query}
-                          />
-                        </span>
-                        <CommandShortcut>Document</CommandShortcut>
-                      </CommandItem>
-                    ))}
-                  </CommandGroup>
+                  <>
+                    {ticketResults.length > 0 && (
+                      <CommandSeparator alwaysRender />
+                    )}
+                    <CommandGroup heading="Documents">
+                      {documentResults.map((document) => {
+                        const context = [
+                          "Document",
+                          document.instruction_project?.name,
+                          document.plans?.[0]?.name,
+                          document.origin_ticket ??
+                            document.tickets?.[0]?.reference,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ");
+                        return (
+                          <CommandItem
+                            key={document.id}
+                            value={`document-${document.id}`}
+                            className="group"
+                            onSelect={() =>
+                              run(() => openDocument?.(document.id))
+                            }
+                          >
+                            <Files aria-hidden="true" />
+                            <span className="min-w-0 flex-1 py-1.5 wrap-anywhere">
+                              <CommandMatch
+                                text={document.heading || "Untitled"}
+                                query={query}
+                              />
+                              <span className="block text-xs text-muted-foreground">
+                                {context}
+                                {document.snippet && (
+                                  <>
+                                    {" "}
+                                    ·{" "}
+                                    <CommandMatch
+                                      text={document.snippet}
+                                      query={query}
+                                    />
+                                  </>
+                                )}
+                              </span>
+                            </span>
+                            <ReturnKeyHint />
+                          </CommandItem>
+                        );
+                      })}
+                    </CommandGroup>
+                  </>
                 )}
               {!scope && documentCommands && (
                 <CommandGroup heading="Documents actions">
@@ -1093,6 +1223,7 @@ export function CommandPalette({
                         <CommandItem
                           key={target.id}
                           value={target.id}
+                          className="group"
                           shortcutId={target.key}
                           aria-label={
                             target.id === "automations" && automationCount
@@ -1133,6 +1264,7 @@ export function CommandPalette({
                               {shortcutLabel(target.key)}
                             </CommandShortcut>
                           )}
+                          <ReturnKeyHint />
                         </CommandItem>
                       );
                     })}
@@ -1233,6 +1365,7 @@ export function CommandPalette({
                       <CommandItem
                         key={item.id}
                         value={`create-${item.id}`}
+                        className="group"
                         shortcutId={
                           !createDisabledReason && "key" in item
                             ? item.key
@@ -1259,6 +1392,7 @@ export function CommandPalette({
                             {shortcutLabel(item.key)}
                           </CommandShortcut>
                         ) : null}
+                        <ReturnKeyHint />
                       </CommandItem>
                     ))}
                 </CommandGroup>

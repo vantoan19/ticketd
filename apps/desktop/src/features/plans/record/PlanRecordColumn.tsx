@@ -67,6 +67,7 @@ export function PlanRecordColumn({
   const [cardRead, setCardRead] = useState<string | null>(null);
   const [composeRequest, setComposeRequest] = useState(0);
   const [evidenceRequest, setEvidenceRequest] = useState(0);
+  const evidenceTrigger = useRef<HTMLButtonElement>(null);
   const [fileRequest, setFileRequest] = useState(0);
   // The first read of a visit decides what is new; later reads never move it.
   if (record && visit?.planId !== planId)
@@ -172,6 +173,7 @@ export function PlanRecordColumn({
           )}
           {evidenceEmpty && (
             <Button
+              ref={evidenceTrigger}
               variant="ghost"
               size="compact"
               onClick={() => setEvidenceRequest((count) => count + 1)}
@@ -195,10 +197,12 @@ export function PlanRecordColumn({
       {record && (
         <>
           <PlanEvidence
+            key={planId}
             planId={planId}
             evidence={record.evidence}
             folded={evidenceEmpty}
             addRequest={evidenceRequest}
+            addTrigger={evidenceTrigger}
             onChanged={refresh}
           />
           <PlanFiles

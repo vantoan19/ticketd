@@ -103,3 +103,46 @@ test("waits 300 ms before showing Searching tickets", async () => {
   act(() => void vi.advanceTimersByTime(1));
   expect(screen.getByText("Searching tickets…")).toBeTruthy();
 });
+
+test("a previous Ticket cannot be selected while a new search is pending or has failed", async () => {
+  vi.useFakeTimers();
+  const alpha = ticket("T-KQ12", "Alpha result");
+  const bravo = ticket("T-KQ13", "Bravo result");
+  const failedSearch = new Promise<Ticket[]>((_, reject) => {
+    setTimeout(() => reject(new Error("Synthetic search failure")), 1000);
+  });
+  vi.mocked(invoke)
+    .mockResolvedValueOnce([alpha])
+    .mockReturnValueOnce(failedSearch)
+    .mockResolvedValueOnce([bravo]);
+  const onPick = vi.fn();
+  render(<TicketPicker onPick={onPick} />);
+  const input = screen.getByRole("combobox", { name: "Tickets" });
+  const search = async (value: string) => {
+    fireEvent.change(input, { target: { value } });
+    await act(() => vi.advanceTimersByTimeAsync(300));
+  };
+  const pressEnter = () => fireEvent.keyDown(input, { key: "Enter" });
+  const expectNoPreviousPick = () => {
+    expect(screen.queryByRole("option", { name: /Alpha result/ })).toBeNull();
+    pressEnter();
+    expect(onPick).not.toHaveBeenCalled();
+  };
+
+  await search("Alpha");
+  expect(screen.getByRole("option", { name: /Alpha result/ })).toBeTruthy();
+
+  await search("Bravo");
+  expect(screen.getByText("Searching tickets…")).toBeTruthy();
+  expectNoPreviousPick();
+
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(screen.getByText(/^Couldn't search tickets\./)).toBeTruthy();
+  expectNoPreviousPick();
+
+  await search("Bravo result");
+  expect(screen.getByRole("option", { name: /Bravo result/ })).toBeTruthy();
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  pressEnter();
+  expect(onPick).toHaveBeenCalledExactlyOnceWith(bravo);
+});

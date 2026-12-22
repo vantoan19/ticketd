@@ -307,7 +307,7 @@ export function WorkspaceSidebar({
     planId?: string,
   ) => void;
   setCreating: (value: boolean) => void;
-  createTriggerRef: RefObject<HTMLButtonElement | null>;
+  createTriggerRef: RefObject<HTMLElement | null>;
   /** Says a sidebar choice could not be saved; "" once one saves again. */
   onError: (message: string) => void;
   /** Refreshes Projects after one is edited or archived from its menu. */
