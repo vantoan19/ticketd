@@ -1476,6 +1476,8 @@ export interface ChatClient {
    * which then finds the same Chat; a changed request needs a new one.
    */
   createChat(input: {
+    /** Set when this first message starts a saved Agent's Home Chat. */
+    home?: { agent_id: string; replaces: string | null };
     command_id: string;
     harness_id: string;
     codex_account_id?: string;

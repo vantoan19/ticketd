@@ -3462,6 +3462,7 @@ impl Supervisor {
         let attempt = Uuid::new_v4().to_string();
         let chat = self.chat_id.clone();
         let unattended = self.unattended.clone();
+        let unattended_run = unattended.is_some();
         let prepare_chat = chat.clone();
         let prepare_id = message_id.to_owned();
         let prepare_attempt = attempt.clone();
@@ -3511,10 +3512,21 @@ impl Supervisor {
                 } else {
                     Ok(None)
                 };
-                Ok(PreparedDispatch::Ready((message, attachments, guide)))
+                // Only a Home Chat has Agent defaults, sent with each new Turn.
+                let agent = if starts_turn && !unattended_run {
+                    core.agent_turn_context(chat)
+                } else {
+                    Ok(None)
+                };
+                Ok(PreparedDispatch::Ready((
+                    message,
+                    attachments,
+                    guide,
+                    agent,
+                )))
             })
             .await;
-        let (message, attachments, guide) = match recorded {
+        let (message, attachments, guide, agent) = match recorded {
             Ok(PreparedDispatch::Ready(recorded)) => recorded,
             Ok(PreparedDispatch::ImageNeedsNewTurn) if self.stop_revision == stop_revision => {
                 return DispatchProgress::ImageNeedsNewTurn;
@@ -3549,14 +3561,14 @@ impl Supervisor {
         };
         // Settle a recorded attempt as unsent if its context cannot be prepared.
         // Anything this input would have used stays for the next one.
-        let context = match guide {
-            Ok(guide) => self
+        let context = match guide.and_then(|guide| Ok((guide, agent?))) {
+            Ok((guide, agent)) => self
                 .lost_sub_agents_note(&message)
                 .await
-                .map(|note| (guide, note)),
+                .map(|note| (guide, agent, note)),
             Err(error) => Err(HostError::Core(error)),
         };
-        let (guide, note) = match context {
+        let (guide, agent, note) = match context {
             Ok(context) => context,
             Err(error) => {
                 let detail = format!("ticketd could not record what it tells the harness: {error}");
@@ -3636,6 +3648,7 @@ impl Supervisor {
                 .map(|links| links.text.as_ref())
                 .filter(|context| !context.is_empty()),
             guide_text.as_deref(),
+            agent.as_deref(),
             preamble.as_deref(),
             note.as_ref().map(|note| note.text.as_str()),
             finished_note.as_deref(),

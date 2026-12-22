@@ -144,6 +144,7 @@ pub(crate) fn is_refusal(error: &Error) -> bool {
             | Error::DocumentNotFound(_)
             | Error::ProjectNotFound(_)
             | Error::ProjectArchived(_)
+            | Error::AutomationAgentNotFound(_)
     )
 }
 
