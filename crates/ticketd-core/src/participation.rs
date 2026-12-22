@@ -727,6 +727,16 @@ impl Workspace {
 
     /// Stop every open request of a Chat, as the person's Stop in the Chat does.
     pub fn stop_chat_agent_requests(&mut self, chat_id: &str) -> Result<(), Error> {
+        // Most Chats have none; their Stop must not wait for the write lock.
+        let open: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_requests
+             WHERE chat_id = ?1 AND answer_entry_id IS NULL AND stopped = 0)",
+            [chat_id],
+            |row| row.get(0),
+        )?;
+        if !open {
+            return Ok(());
+        }
         self.in_immediate_write(|workspace| {
             workspace.connection.execute(
                 "UPDATE agent_requests SET stopped = 1
