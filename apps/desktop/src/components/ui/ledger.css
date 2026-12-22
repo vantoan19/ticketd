@@ -38,6 +38,7 @@
   color: var(--foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+  font-weight: 500;
 }
 .ticket-row[data-status="Done"] .ticket-title,
 .ticket-row[data-status="Canceled"] .ticket-title,

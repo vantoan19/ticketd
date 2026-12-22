@@ -103,7 +103,7 @@ type Mounted = {
   still: ReadonlySet<string>;
 };
 
-/** The shortest a row is, in px (list rows are 36px; Display can only make them taller). */
+/** The shortest a row or group heading is, in px. */
 const SHORTEST_ROW = 36;
 
 /**
@@ -250,6 +250,7 @@ function TicketRowFocus({
 export function TicketList({
   tickets,
   selected,
+  navigator = selected !== null,
   onOpen,
   bulkSelection,
   onToggle,
@@ -290,6 +291,8 @@ export function TicketList({
   reveal?: string | null;
   onRevealed?: () => void;
   selected: string | null;
+  /** Use the compact navigator when this List shares the screen with its reader. */
+  navigator?: boolean;
   onOpen: (reference: string, options?: RecordClickOptions) => void;
   bulkSelection: string[];
   onToggle: (reference: string) => void;
@@ -338,8 +341,19 @@ export function TicketList({
   /** Simple rows: one line, ending with the Ready or Blocked dot and the time. */
   simple?: boolean;
 }) {
-  const navigator = selected !== null;
   const attention = useInboxAttention();
+  const unreadUpdates = useMemo(
+    () =>
+      new Set(
+        attention?.entries
+          .filter(
+            (entry) =>
+              entry.kind === "activity" && !entry.read && !entry.deleted,
+          )
+          .map((entry) => entry.reference),
+      ),
+    [attention?.entries],
+  );
   const digest = useTicketAgentDigest();
   const ticketChats = new Map<string, ChatSummary>();
   for (const chat of digest === null ? (attention?.chats ?? []) : []) {
@@ -836,6 +850,9 @@ export function TicketList({
                       <RowFace
                         {...details}
                         grouped={Boolean(grouping && !singleStatus)}
+                        unreadUpdate={
+                          !ticket.trashed && unreadUpdates.has(ticket.reference)
+                        }
                       />
                       {prAttention && (
                         <span hidden id={descriptionId}>
@@ -979,6 +996,7 @@ type RowFaceProps = {
   ticket: BrowseTicket;
   /** The group header names the status, so the row's glyph has no tooltip. */
   grouped: boolean;
+  unreadUpdate: boolean;
   scope: RowScope;
   hideContext: boolean;
   simple: boolean;
@@ -1001,6 +1019,7 @@ type RowFaceProps = {
 const RowFace = memo(function RowFace({
   ticket,
   grouped,
+  unreadUpdate,
   ...details
 }: RowFaceProps) {
   return (
@@ -1027,6 +1046,15 @@ const RowFace = memo(function RowFace({
         <Tooltip content={ticket.title} overflowOnly>
           <span className="ticket-title">{ticket.title}</span>
         </Tooltip>
+        {unreadUpdate && (
+          <span
+            role="img"
+            aria-label="Unread update"
+            className="ticket-row-unread"
+          >
+            <StatusDot tone="unread" size={6} />
+          </span>
+        )}
         <SourcePill ticket={ticket} showOnRowFocus={!details.prAttention} />
       </span>
       {details.navigator ? (
@@ -1100,6 +1128,7 @@ function RowDetails({
   const due = reminder && Date.parse(reminder) <= now;
   const live = linkedTicketSignal(chat);
   const showState = !hasAgentSignal || needsReview || unavailable;
+  const blocker = state.kind === "blocked" ? readinessLabel(state) : null;
   const label =
     prAttention?.label ??
     (needsReview
@@ -1112,8 +1141,8 @@ function RowDetails({
             ? "Needs reply"
             : live === "working"
               ? "Working"
-              : state.kind === "blocked"
-                ? readinessLabel(state)
+              : blocker
+                ? blocker
                 : due
                   ? "Reminder due"
                   : readyForReview(ticket)
@@ -1189,6 +1218,9 @@ function RowDetails({
           {!hasAgentSignal && (
             <span
               className="ticket-row-state"
+              data-blocker={
+                (blocker !== null && label === blocker) || undefined
+              }
               aria-label={prAttention ? undefined : label || undefined}
             >
               {prAttention ? (

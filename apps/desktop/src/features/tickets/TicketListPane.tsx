@@ -94,6 +94,7 @@ function TicketListBody({
   filtersMenu: sharedFiltersMenu,
   planHeader,
   selectedOverride,
+  navigator,
   hidden,
   visible = true,
   coldStartSkeleton = false,
@@ -113,6 +114,8 @@ function TicketListBody({
   planHeader?: ReactNode;
   /** Active ticket tab highlight when a Plan shows tickets in its Tabs panel. */
   selectedOverride?: string | null;
+  /** The List shares the window with the selected ticket. */
+  navigator?: boolean;
   /** The Plan's Flow is shown in its place; the list stays mounted. */
   hidden?: boolean;
   /** False when covered by another view, expanded detail, or stacked narrow detail. */
@@ -691,9 +694,10 @@ function TicketListBody({
                 key="list"
                 ref={setListScroll}
                 className="ticket-scroll"
-                onScroll={(event) =>
-                  workspace.rememberScroll(event.currentTarget.scrollTop)
-                }
+                onScroll={(event) => {
+                  if (visible && !hidden)
+                    workspace.rememberScroll(event.currentTarget.scrollTop);
+                }}
                 // The rows glide from where they were on screen, not from
                 // where they sat before the list scrolled.
                 layoutScroll
@@ -766,6 +770,7 @@ function TicketListBody({
                         projects,
                       }}
                       selected={selected ?? selectedOverride ?? null}
+                      {...(navigator !== undefined && { navigator })}
                       readyView={settledList.readyView}
                       trashView={settledList.trash}
                       simple={ticketRows === "simple"}
