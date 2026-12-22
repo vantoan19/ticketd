@@ -149,6 +149,23 @@ write_requests! {
         &body,
         agent.as_deref(),
     )?),
+    StartFileDiscussion {
+        attachment_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision_id: Option<String>,
+        locator: crate::FileLocator,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_locator: Option<String>,
+        body: String,
+        agent: Option<String>,
+    } => WriteResult::Discussion(workspace.start_file_discussion(
+        &attachment_id,
+        revision_id.as_deref(),
+        &locator,
+        expected_locator.as_deref(),
+        &body,
+        agent.as_deref(),
+    )?),
     ReplyToDiscussion {
         id: String,
         parent_id: Option<String>,
@@ -168,6 +185,19 @@ write_requests! {
         id: String,
         selection: Option<crate::NewSelection>,
     } => WriteResult::Discussion(workspace.relocate_discussion(&id, selection.as_ref())?),
+    RelocateFileDiscussion {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision_id: Option<String>,
+        locator: crate::FileLocator,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_locator: Option<String>,
+    } => WriteResult::Discussion(workspace.relocate_file_discussion(
+        &id,
+        revision_id.as_deref(),
+        &locator,
+        expected_locator.as_deref(),
+    )?),
     [DesktopOnly] CreateWorkflowGuide => {
         WriteResult::Document(workspace.create_workflow_guide()?)
     },

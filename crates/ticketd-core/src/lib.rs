@@ -42,7 +42,8 @@ mod discussions;
 pub use current_work::{CurrentWork, CurrentWorkGroup, CurrentWorkPlan};
 pub use discussions::{
     AnchorState, Discussion, DiscussionAnchor, DiscussionEntry, DiscussionPage, DiscussionSource,
-    DiscussionSourceKind, DiscussionThread, NewSelection,
+    DiscussionSourceKind, DiscussionThread, FileAnchor, FileLocator, FileRevisionRef, NewSelection,
+    REGION_SCALE,
 };
 mod documents;
 pub use documents::{
@@ -683,6 +684,8 @@ pub enum Error {
     SelectionAmbiguous,
     #[error("select at most 2,000 characters")]
     SelectionTooLong,
+    #[error("that location cannot be used: {0}")]
+    FileLocation(&'static str),
     #[error(
         "{reference} is owned by {provider}; edit its title and description there, and ticketd will synchronize the change"
     )]

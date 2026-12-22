@@ -88,6 +88,7 @@ impl Error {
             Self::SelectionNotFound => "selection_not_found",
             Self::SelectionAmbiguous => "selection_ambiguous",
             Self::SelectionTooLong => "selection_too_long",
+            Self::FileLocation(_) => "file_location",
             Self::AlreadyLocal(_) => "already_local",
             Self::AmbiguousProject(_) => "ambiguous_project",
             Self::Attachment(_) => "attachment",
@@ -371,6 +372,7 @@ impl Error {
             | Self::SelectionNotFound
             | Self::SelectionAmbiguous
             | Self::SelectionTooLong
+            | Self::FileLocation(_)
             | Self::InvalidReminderTime(_)
             | Self::NoReminder(_)
             | Self::SnoozeNotLater { .. }

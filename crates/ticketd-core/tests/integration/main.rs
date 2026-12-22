@@ -42,6 +42,7 @@ mod context_graph;
 mod current_work;
 mod device_references;
 mod discussions;
+mod file_discussions;
 mod document_link_parity;
 mod document_row_context;
 mod documents;
