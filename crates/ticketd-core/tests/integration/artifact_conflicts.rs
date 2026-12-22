@@ -9,8 +9,9 @@ use ticketd_core::s3::S3Remote;
 use ticketd_core::sync::remote::*;
 use ticketd_core::sync::{AttachmentDownload, S3Binding};
 use ticketd_core::{
-    Artifact, ArtifactEdit, ArtifactRevision, ArtifactSaveStatus, ArtifactSource, ArtifactType,
-    NewArtifact, NewArtifactMember, Workspace,
+    Artifact, ArtifactEdit, ArtifactOwner, ArtifactPin, ArtifactRevision, ArtifactSaveStatus,
+    ArtifactSource, ArtifactTarget, ArtifactType, NewArtifact, NewArtifactMember, TicketPatch,
+    Workspace,
 };
 
 use crate::support::drive_sim::{DriveSim, Vault};
@@ -121,6 +122,20 @@ fn history(workspace: &Workspace, id: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// Each reference of the ticket as its pin and what it reaches.
+fn targets(
+    workspace: &Workspace,
+    owner: &ArtifactOwner,
+) -> Vec<(Option<String>, ArtifactTarget)> {
+    workspace
+        .linked_artifacts(owner)
+        .unwrap()
+        .into_iter()
+        .flat_map(|artifact| artifact.references)
+        .map(|reference| (reference.pinned_version_id, reference.target))
+        .collect()
+}
+
 /// A v2 both desktops hold, then a different v3 saved on each while offline.
 fn two_v3s(
     a: &mut Workspace,
@@ -194,7 +209,23 @@ fn conflict_and_choice(
         .sync_download_workspace(remote_b, &folder)
         .unwrap();
 
+    let ticket = a.create_ticket("Checkout").unwrap().reference;
     let (id, v2, a3, b3) = two_v3s(&mut a, &mut b, directory.path(), &sync_a, &sync_b);
+    let owner = ArtifactOwner::Ticket(ticket.clone());
+    // One link follows current and one pins A's submission, both made where it was saved.
+    let pinned = a
+        .artifact_uri(&id, &ArtifactPin::Version(a3.clone()))
+        .unwrap();
+    a.link_artifact(&id, &owner, &ArtifactPin::Default, Some("agent-a"))
+        .unwrap();
+    a.change_ticket(
+        &ticket,
+        TicketPatch {
+            body: Some(format!("[reviewed]({pinned})")),
+            ..Default::default()
+        },
+    )
+    .unwrap();
     if b_first {
         sync_b(&mut b);
         sync_a(&mut a);
@@ -228,6 +259,13 @@ fn conflict_and_choice(
         let out = directory.path().join("unresolved");
         assert!(workspace.export_artifact(&id, None, &out).is_err());
         assert!(workspace.artifacts(10, 0).unwrap()[0].unresolved);
+        let targets = targets(workspace, &owner);
+        assert!(matches!(
+            &targets[..],
+            [(None, ArtifactTarget::Unresolved { candidates }), (Some(pin), ArtifactTarget::Version { version_id, .. })]
+                | [(Some(pin), ArtifactTarget::Version { version_id, .. }), (None, ArtifactTarget::Unresolved { candidates })]
+                if candidates.len() == 2 && pin == &a3 && version_id == &a3
+        ), "{targets:?}");
     }
     assert_eq!(waiting(&a, &id), waiting(&b, &id));
 
@@ -251,6 +289,17 @@ fn conflict_and_choice(
         assert_eq!(artifact.current_version_id, b3);
         assert_eq!(artifact.unresolved, None);
         assert_eq!(history(workspace, &id), versions, "no version was added");
+        let resolved: BTreeSet<_> = targets(workspace, &owner)
+            .into_iter()
+            .map(|(pin, target)| match target {
+                ArtifactTarget::Version { version_id, .. } => (pin, version_id),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            resolved,
+            BTreeSet::from([(None, b3.clone()), (Some(a3.clone()), a3.clone())])
+        );
         assert_eq!(contents(workspace, &id, &a3), set(&["archive C", "cover 1"]));
         assert_eq!(contents(workspace, &id, &b3), set(&["archive B", "cover 2"]));
     }
@@ -495,6 +544,21 @@ fn lineage_metadata_and_stale_saves_travel_without_making_conflicts() {
         assert_eq!(artifact.version.restored_from_id, Some(v1.version.id.clone()));
         let stale = workspace.artifact(&id, Some(&stale.version.id)).unwrap();
         assert_eq!(stale.version.starting_version_id, Some(v1.version.id.clone()));
+    }
+    // An explicit link travels, and so does its removal.
+    let plan = devices.workspaces[0].create_plan("Launch").unwrap().id;
+    let owner = ArtifactOwner::Plan(plan);
+    devices.workspaces[0]
+        .link_artifact(&id, &owner, &ArtifactPin::Default, Some("a"))
+        .unwrap();
+    settle(&mut devices);
+    assert_eq!(devices.workspaces[1].linked_artifacts(&owner).unwrap().len(), 1);
+    devices.workspaces[1]
+        .unlink_artifact(&id, &owner, None)
+        .unwrap();
+    settle(&mut devices);
+    for workspace in &devices.workspaces {
+        assert_eq!(workspace.linked_artifacts(&owner).unwrap(), []);
     }
     // A removed tag stays removed.
     devices.workspaces[1]

@@ -10,6 +10,7 @@ use std::{
 };
 
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 
 use super::{
     SyncNoticeKind,
@@ -60,6 +61,97 @@ fn version_part(version: &ArtifactVersion, kept_aside: bool) -> Result<SyncPart,
         id: version.id.clone(),
         fields,
     })
+}
+
+/// One explicit link to the Artifact, as an item of the file's `links` set. Links written
+/// in Markdown travel with that text instead.
+#[derive(Serialize, Deserialize)]
+struct Link {
+    owner_kind: String,
+    owner_id: String,
+    /// Empty follows current.
+    version_id: String,
+    origin: Option<String>,
+}
+
+const OWNER_KINDS: [&str; 7] = [
+    "ticket",
+    "plan",
+    "document",
+    "activity",
+    "plan_update",
+    "evidence",
+    "plan_evidence",
+];
+
+/// The links a record holds, one per owner and version. Desktops that linked the same
+/// thing apart all keep the same one.
+fn links(fields: &BTreeMap<String, SyncValue>) -> Result<Vec<Link>, Error> {
+    let Some(SyncValue::Set(items)) = fields.get("links") else {
+        return Ok(Vec::new());
+    };
+    let mut links = BTreeMap::new();
+    for item in items {
+        let link: Link = serde_json::from_str(item).map_err(|_| bad("a link is not readable"))?;
+        if !OWNER_KINDS.contains(&link.owner_kind.as_str()) || !is_guid(&link.owner_id) {
+            return Err(bad("a link names no usable owner"));
+        }
+        links
+            .entry((
+                link.owner_kind.clone(),
+                link.owner_id.clone(),
+                link.version_id.clone(),
+            ))
+            .or_insert(link);
+    }
+    Ok(links.into_values().collect())
+}
+
+fn replace_links(
+    connection: &Connection,
+    artifact_id: &str,
+    fields: &BTreeMap<String, SyncValue>,
+) -> Result<(), Error> {
+    let wanted = links(fields)?;
+    for held in held_links(connection, artifact_id)? {
+        if !wanted.iter().any(|link| {
+            (&link.owner_kind, &link.owner_id, &link.version_id)
+                == (&held.owner_kind, &held.owner_id, &held.version_id)
+        }) {
+            connection.execute(
+                "DELETE FROM artifact_references WHERE via = 'link' AND artifact_id = ?1
+                     AND owner_kind = ?2 AND owner_id = ?3 AND version_id = ?4",
+                params![artifact_id, held.owner_kind, held.owner_id, held.version_id],
+            )?;
+        }
+    }
+    for link in wanted {
+        connection.execute(
+            "INSERT INTO artifact_references(owner_kind, owner_id, artifact_id, version_id, via, origin)
+             VALUES (?1, ?2, ?3, ?4, 'link', ?5)
+             ON CONFLICT(owner_kind, owner_id, artifact_id, version_id, via)
+             DO UPDATE SET origin = excluded.origin WHERE origin IS NOT excluded.origin",
+            params![link.owner_kind, link.owner_id, artifact_id, link.version_id, link.origin],
+        )?;
+    }
+    Ok(())
+}
+
+fn held_links(connection: &Connection, artifact_id: &str) -> Result<Vec<Link>, Error> {
+    let mut statement = connection.prepare(
+        "SELECT owner_kind, owner_id, version_id, origin FROM artifact_references
+         WHERE via = 'link' AND artifact_id = ?1",
+    )?;
+    Ok(statement
+        .query_map([artifact_id], |row| {
+            Ok(Link {
+                owner_kind: row.get(0)?,
+                owner_id: row.get(1)?,
+                version_id: row.get(2)?,
+                origin: row.get(3)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?)
 }
 
 fn required<'a>(part: &'a SyncPart, name: &str) -> Result<&'a str, Error> {
@@ -156,6 +248,7 @@ pub(crate) fn validate(record: &SyncRecord) -> Result<(), Error> {
     if versions.is_empty() {
         return Err(bad("an Artifact needs a version"));
     }
+    links(&record.fields)?;
     let ids: HashSet<&String> = versions.iter().map(|version| &version.id).collect();
     for part in choice_parts(record) {
         let (chosen, contenders) = (required(part, "chosen")?.to_owned(), set(part, "contenders"));
@@ -212,6 +305,13 @@ pub(crate) fn read(connection: &Connection, id: &str) -> Result<Option<SyncRecor
     .collect();
     if !tags.is_empty() {
         fields.insert("tags".into(), SyncValue::Set(tags));
+    }
+    let linked = held_links(connection, id)?
+        .iter()
+        .map(serde_json::to_string)
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    if !linked.is_empty() {
+        fields.insert("links".into(), SyncValue::Set(linked));
     }
     let aside: HashSet<String> = strings(
         connection,
@@ -308,6 +408,7 @@ pub(crate) fn apply(
         ],
     )?;
     replace_tags(connection, &record.id, &record.fields)?;
+    replace_links(connection, &record.id, &record.fields)?;
     let mut missing = BTreeSet::new();
     for version in &versions {
         for member in &version.members {

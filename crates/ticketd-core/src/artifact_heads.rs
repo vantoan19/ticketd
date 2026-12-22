@@ -12,7 +12,7 @@ use rusqlite::{Connection, params};
 use uuid::Uuid;
 
 use crate::{
-    Artifact, Error, RecordOrigin, Workspace, artifacts, backup,
+    Artifact, Error, RecordOrigin, Workspace, artifacts,
     format::{ChangeToken::Moves, Storage, Table, named::Migration},
     provenance,
     sync::{RecordKind, capture},
@@ -23,7 +23,11 @@ pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
     migrations: &[Migration {
         id: "artifacts.sync",
-        requires: &["artifacts.versions", "artifacts.revisions"],
+        requires: &[
+            "artifacts.versions",
+            "artifacts.revisions",
+            "artifacts.references",
+        ],
         apply: |tx| {
             tx.execute_batch(
                 "-- A save whose starting version was no longer current. It is history,
@@ -48,6 +52,7 @@ pub(crate) const STORAGE: Storage = Storage {
             for table in [
                 "artifact_versions",
                 "artifact_tags",
+                "artifact_references",
                 "artifact_kept_aside",
                 "artifact_choices",
             ] {
@@ -200,17 +205,15 @@ pub(crate) fn settle(connection: &Connection, artifact_id: &str) -> Result<(), E
         params![artifact_id, heads.resting],
     )?;
     // Current links read this table; it is derived here and never synced.
-    if backup::table_exists(connection, "artifact_contenders")? {
+    connection.execute(
+        "DELETE FROM artifact_contenders WHERE artifact_id = ?1",
+        [artifact_id],
+    )?;
+    for version in &heads.contenders {
         connection.execute(
-            "DELETE FROM artifact_contenders WHERE artifact_id = ?1",
-            [artifact_id],
+            "INSERT INTO artifact_contenders(artifact_id, version_id) VALUES (?1, ?2)",
+            params![artifact_id, version],
         )?;
-        for version in &heads.contenders {
-            connection.execute(
-                "INSERT INTO artifact_contenders(artifact_id, version_id) VALUES (?1, ?2)",
-                params![artifact_id, version],
-            )?;
-        }
     }
     Ok(())
 }

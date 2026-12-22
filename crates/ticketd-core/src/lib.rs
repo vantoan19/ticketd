@@ -6,7 +6,12 @@ pub use search::{
     MetadataSelection, TicketMetadata, TicketMetadataPage, TicketRowPage, TicketWithUpdate,
 };
 mod artifact_heads;
+mod artifact_links;
 mod artifacts;
+pub use artifact_links::{
+    ArtifactCandidate, ArtifactOwner, ArtifactPin, ArtifactReference, ArtifactReferenceOwner,
+    ArtifactResolution, ArtifactTarget, LinkedArtifact,
+};
 pub use artifacts::{
     Artifact, ArtifactConflict, ArtifactEdit, ArtifactHistoryEntry, ArtifactListing, ArtifactMember,
     ArtifactRevision, ArtifactSave, ArtifactSaveStatus, ArtifactSource, ArtifactStart,

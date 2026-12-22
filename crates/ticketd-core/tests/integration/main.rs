@@ -7,6 +7,7 @@
 mod support;
 
 mod artifact_conflicts;
+mod artifact_links;
 mod artifact_revisions;
 mod artifact_sync;
 mod artifacts;

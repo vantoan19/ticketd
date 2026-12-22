@@ -459,6 +459,7 @@ const ARTIFACT: &[Field] = &[
     ("origin", Type::Text, true),
     ("alternative_of", Type::Id, false),
     ("tags", Type::Tags, false),
+    ("links", Type::Texts, false),
 ];
 const ARTIFACT_VERSION: &[Field] = &[
     ("number", Type::Count, true),
