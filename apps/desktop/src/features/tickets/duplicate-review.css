@@ -58,18 +58,21 @@
 .dependency-edge {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 16px;
   padding: 10px 0;
 }
 .dependency-edges {
   display: flex;
-  flex: 1;
+  flex: 1 1 11rem;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
 }
 .dependency-edge [data-slot="segmented-control"] {
   flex: none;
+  grid-auto-columns: auto;
+  max-width: 100%;
 }
 .dependency-reason,
 .dependency-consequence {
