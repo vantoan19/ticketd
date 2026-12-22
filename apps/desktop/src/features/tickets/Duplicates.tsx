@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { useFieldAssociation } from "@/components/ui/use-field-association";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {
   applyLabel,
@@ -105,17 +106,21 @@ export function Duplicates({
   onApplyFailure?: () => Promise<void>;
 }) {
   const canonicalInput = useRef<HTMLInputElement>(null);
+  const canonicalRevision = useRef(0);
   const [canonical, setCanonicalText] = useState(
     initialCanonical || canonicalDrafts.get(ticket.reference) || "",
   );
   function setCanonical(value: string) {
+    canonicalRevision.current++;
     setCanonicalText(value);
     canonicalDrafts.set(ticket.reference, value);
+    setError(null);
   }
   const [preview, setPreview] = useState<DuplicatePreview | null>(null);
   const [canonicalTicket, setCanonicalTicket] = useState<Ticket | null>(null);
   const [choices, setChoices] = useState<Unchosen[]>([]);
   const [error, setError] = useState<FailureDescription | null>(null);
+  const canonicalField = useFieldAssociation({ invalid: Boolean(error) });
   // The core's answer for one set of choices, kept with the key of the choices it answers.
   const [answer, setAnswer] = useState<{
     key: string;
@@ -214,6 +219,7 @@ export function Duplicates({
   async function loadPreview(chosen?: string) {
     const picked = chosen ?? target;
     const pickedArg = separate ? ticket.reference : picked;
+    const revision = canonicalRevision.current;
     setPending(true);
     setError(null);
     setStale("");
@@ -226,10 +232,12 @@ export function Duplicates({
       const resolved = separate
         ? null
         : await client.showTicket(result.canonical);
+      if (revision !== canonicalRevision.current) return;
       setPreview(result);
       setCanonicalTicket(resolved);
       setChoices(result.edges.map(() => ""));
     } catch (reason) {
+      if (revision !== canonicalRevision.current) return;
       setPreview(null);
       setError(previewFailure(reason, picked));
     } finally {
@@ -543,14 +551,14 @@ export function Duplicates({
           <div className="duplicate-form">
             <FieldGroup>
               <Field>
-                <FieldLabel htmlFor={`canonical-${ticket.id}`}>
+                <FieldLabel {...canonicalField.label}>
                   {separate
                     ? "Existing endpoint to replace"
                     : "Canonical ticket"}
                 </FieldLabel>
                 <Input
                   ref={canonicalInput}
-                  id={`canonical-${ticket.id}`}
+                  {...canonicalField.control}
                   value={canonical}
                   onChange={(event) => setCanonical(event.target.value)}
                   onKeyDown={(event) => {
@@ -568,9 +576,8 @@ export function Duplicates({
                       ? "Existing endpoint to replace"
                       : "Canonical ticket reference"
                   }
-                  aria-invalid={!!error}
                 />
-                <FieldError>
+                <FieldError {...canonicalField.error}>
                   {error &&
                     (error.code === "not_found"
                       ? error.sentence
