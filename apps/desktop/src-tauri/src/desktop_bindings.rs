@@ -87,6 +87,9 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::PlanFeedEntry,
         core::PlanUpdate,
         core::PlanTicketMove,
+        core::DiscussionPage,
+        core::DiscussionThread,
+        core::NewSelection,
     );
 
     // Sources, GitHub, and refresh events.

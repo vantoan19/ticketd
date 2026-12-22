@@ -1,0 +1,237 @@
+/**
+ * Discussions on a Document: the bar button, the panel beside the text and the marks on
+ * commented passages. Writing a comment starts no Chat.
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
+import { MessageSquare, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import { IconButton } from "@/components/ui/icon-button";
+import {
+  discussions,
+  type Discussion,
+  type NewSelection,
+} from "@/lib/api/discussions";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
+import { useWorkspaceChange } from "@/lib/workspace-change";
+import { showPassage, useMarks } from "./marks";
+import { readSelection } from "./passage";
+import { Composer, Thread } from "./Thread";
+import "./discussions.css";
+
+export function useDocumentDiscussions({
+  documentId,
+  reloadKey,
+  body,
+  readOnly,
+  beforeWrite,
+  compact = false,
+}: {
+  /** Null while there is nothing to discuss, such as a Document not yet saved. */
+  documentId: string | null;
+  /** Changes when the stored Document does, so passages are looked for again. */
+  reloadKey: string;
+  body: HTMLElement | null;
+  readOnly: boolean;
+  /** Saves what is on screen, so a selection can be found in the stored text. */
+  beforeWrite: () => Promise<void>;
+  compact?: boolean;
+}) {
+  const changes = useWorkspaceChange();
+  const [open, setOpen] = useState(false);
+  const [resolved, setResolved] = useState(false);
+  const [items, setItems] = useState<Discussion[]>([]);
+  const [next, setNext] = useState<number | null>(null);
+  const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const [version, setVersion] = useState(0);
+  const [selection, setSelection] = useState<NewSelection | null>(null);
+  const [draft, setDraft] = useState("");
+  const request = useRef<{ key: string; id: string } | null>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const reload = useCallback(() => setVersion((value) => value + 1), []);
+
+  useEffect(() => {
+    if (!documentId) return;
+    let stale = false;
+    discussions.list(documentId, resolved).then(
+      (page) => {
+        if (stale) return;
+        setItems(page.discussions);
+        setNext(page.next_offset);
+        setFailure(null);
+      },
+      (reason: unknown) => {
+        if (!stale) setFailure(describeFailure(reason, "load the comments"));
+      },
+    );
+    return () => {
+      stale = true;
+    };
+  }, [documentId, resolved, reloadKey, changes, version]);
+
+  // The last passage selected in the body stays chosen while the person types here.
+  useEffect(() => {
+    if (!body) return;
+    const owner = body.ownerDocument;
+    const read = () => {
+      const now = owner.getSelection();
+      if (!now?.anchorNode || !body.contains(now.anchorNode)) return;
+      setSelection(readSelection(body));
+    };
+    owner.addEventListener("selectionchange", read);
+    return () => owner.removeEventListener("selectionchange", read);
+  }, [body]);
+
+  useMarks(body, items);
+
+  /** Runs one write. A retry of the same words reuses its request ID. */
+  const write = async (
+    key: string,
+    action: string,
+    run: (requestId: string) => Promise<unknown>,
+  ) => {
+    if (request.current?.key !== key)
+      request.current = { key, id: crypto.randomUUID() };
+    try {
+      await beforeWrite();
+      await run(request.current.id);
+      request.current = null;
+      setFailure(null);
+      reload();
+      return true;
+    } catch (reason) {
+      setFailure(describeFailure(reason, action, { readable: true }));
+      return false;
+    }
+  };
+
+  const loadMore = async () => {
+    if (!documentId || next === null) return;
+    try {
+      const page = await discussions.list(documentId, resolved, next);
+      setItems((current) => [...current, ...page.discussions]);
+      setNext(page.next_offset);
+    } catch (reason) {
+      setFailure(describeFailure(reason, "load the comments"));
+    }
+  };
+
+  const start = async () => {
+    const words = draft.trim();
+    if (!documentId || !words) return;
+    const passage = selection;
+    const saved = await write(
+      JSON.stringify(["start", passage, words]),
+      "add the comment",
+      (requestId) => discussions.start(documentId, passage, words, requestId),
+    );
+    if (saved) {
+      setDraft("");
+      setSelection(null);
+    }
+  };
+
+  const close = () => {
+    setOpen(false);
+    toggle.current?.focus();
+  };
+  const unresolved = items.filter((item) => !item.resolved_at).length;
+  const count = next === null ? String(unresolved) : `${unresolved}+`;
+
+  const button = documentId && (
+    <Button
+      ref={toggle}
+      type="button"
+      variant="ghost"
+      size={compact ? "compact" : "sm"}
+      aria-pressed={open}
+      aria-label={unresolved ? `Comments (${count})` : "Comments"}
+      onClick={() => setOpen((value) => !value)}
+    >
+      <MessageSquare aria-hidden="true" />
+      {unresolved > 0 && count}
+    </Button>
+  );
+
+  const panel = documentId && open && (
+    <aside
+      className="document-discussions"
+      aria-label="Comments"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      }}
+    >
+      <header className="document-discussions-head">
+        <h2>Comments</h2>
+        <Button
+          type="button"
+          variant="ghost"
+          size="compact"
+          aria-pressed={resolved}
+          onClick={() => setResolved((value) => !value)}
+        >
+          Show resolved
+        </Button>
+        <IconButton label="Close comments" size="icon-compact" onClick={close}>
+          <X />
+        </IconButton>
+      </header>
+      {failure && (
+        <FailureAlert size="compact" failure={failure} onRetry={reload} />
+      )}
+      {!readOnly && (
+        <Composer
+          label="New comment"
+          submit="Comment"
+          value={draft}
+          onChange={setDraft}
+          onSubmit={start}
+          placeholder={
+            selection
+              ? "Comment on this passage"
+              : "Comment on the Document, or select text first"
+          }
+        >
+          {selection && (
+            <div className="document-discussions-target">
+              <q>{selection.quote}</q>
+              <IconButton
+                label="Comment on the whole Document instead"
+                size="icon-compact"
+                onClick={() => setSelection(null)}
+              >
+                <X />
+              </IconButton>
+            </div>
+          )}
+        </Composer>
+      )}
+      <ul className="document-discussions-list">
+        {items.map((item) => (
+          <Thread
+            key={item.id}
+            discussion={item}
+            readOnly={readOnly}
+            selection={selection}
+            reloadKey={`${changes}:${version}`}
+            write={write}
+            onShow={() => showPassage(body, item)}
+          />
+        ))}
+      </ul>
+      {next !== null && (
+        <Button type="button" variant="ghost" size="compact" onClick={loadMore}>
+          Show more
+        </Button>
+      )}
+    </aside>
+  );
+
+  return { button, panel };
+}

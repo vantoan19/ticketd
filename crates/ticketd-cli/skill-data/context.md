@@ -64,6 +64,23 @@ and pin commands are available under `document --help`.
 For retryable Activity and Document writes and guarded body edits, load
 `ticketd skills get writes`.
 
+## Discussions on Documents
+
+```sh
+ticketd discussion list --document DOCUMENT_ID
+ticketd discussion show DISCUSSION_ID
+ticketd discussion comment --document DOCUMENT_ID --quote "Retry automatically" --body "When would this double charge?" --agent agent-name
+ticketd discussion reply DISCUSSION_ID --body "After a timeout." --agent agent-name
+ticketd discussion resolve DISCUSSION_ID
+ticketd discussion relocate DISCUSSION_ID --quote "Retry once"
+```
+
+A comment starts no Chat and asks nobody to act. Omit `--quote` to comment on the
+whole Document. The quote is the text as it reads, without Markdown marks; add
+`--prefix` or `--suffix` when it appears more than once. `anchor_state` is
+`attached`, `ambiguous` or `missing` after edits; relocate only when the person
+asks, to another quote or with `--whole`.
+
 ## Document and File tags
 
 ```sh

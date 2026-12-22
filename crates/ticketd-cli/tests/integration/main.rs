@@ -5,6 +5,7 @@
 
 mod argument_validation;
 mod attachment_command;
+mod discussion_command;
 mod github_cli;
 mod hosted_agent;
 mod instructions_command;
