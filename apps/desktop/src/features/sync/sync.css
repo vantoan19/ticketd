@@ -67,9 +67,16 @@
   white-space: nowrap;
 }
 @media (max-width: 767px) {
+  .sync-track,
+  .sync-track li {
+    gap: 4px;
+  }
+  .sync-track li:not(:last-child)::after {
+    min-width: 4px;
+  }
   .sync-track-label {
+    min-width: min-content;
     white-space: normal;
-    overflow-wrap: anywhere;
   }
 }
 .sync-block {
