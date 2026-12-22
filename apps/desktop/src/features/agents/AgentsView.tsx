@@ -16,6 +16,7 @@ import { Suggestions } from "@/features/agents/Suggestions";
 import { AgentMark } from "@/features/agents/AgentMark";
 import { agentsClient, type Agent } from "@/features/agents/client";
 import { HomePane } from "@/features/agents/HomePane";
+import { NewAgent } from "@/features/agents/NewAgent";
 import { ProfileForm } from "@/features/agents/ProfileForm";
 import { useNarrowPane } from "@/features/tickets/useNarrowPane";
 import {
@@ -145,9 +146,9 @@ export function AgentsView({
   );
   if (open?.kind === "new")
     detail = (
-      <ProfileForm
-        key="new"
-        agent={null}
+      <NewAgent
+        single={single}
+        projects={projects}
         onSaved={(saved) => {
           setAgents((current) => [...(current ?? []), saved.agent]);
           setOpen({ kind: "profile", id: saved.agent.id });
