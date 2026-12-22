@@ -132,11 +132,13 @@ type Draft = {
   details: string | null;
   /** The id of an existing Document attached to the update, or "". */
   support: string;
+  replyTo?: string | undefined;
 };
 const recoveryDraftSchema = z.object({
   brief: z.string(),
   details: z.string().nullable(),
   support: z.string(),
+  replyTo: z.string().optional(),
 });
 const editDraftSchema = z.object({
   id: z.string(),
@@ -201,11 +203,15 @@ function parseDraft(raw: string): Draft {
   try {
     const value: unknown = JSON.parse(raw);
     if (typeof value === "object" && value !== null && "brief" in value) {
-      const { brief, details, support } = value as Record<string, unknown>;
+      const { brief, details, support, replyTo } = value as Record<
+        string,
+        unknown
+      >;
       return {
         brief: typeof brief === "string" ? brief : "",
         details: typeof details === "string" ? details : null,
         support: typeof support === "string" ? support : "",
+        replyTo: typeof replyTo === "string" ? replyTo : undefined,
       };
     }
   } catch {
@@ -221,6 +227,7 @@ function loadDraft(reference: string): Draft {
     brief: base?.brief ?? "",
     details: base?.details ?? localValue(legacyDetailKey(reference)),
     support: base?.support || (localValue(legacySupportKey(reference)) ?? ""),
+    replyTo: base?.replyTo,
   };
 }
 
@@ -408,7 +415,7 @@ function RecoveredActivity({
     };
   }, [ticketId, recovery]);
   function clearDraft() {
-    updateDraft({ brief: "", details: null, support: "" });
+    updateDraft({ brief: "", details: null, support: "", replyTo: undefined });
     if (recovery.active) {
       void recovery.put(requestKey, null, []).catch(() => {});
       return;
@@ -451,7 +458,16 @@ function RecoveredActivity({
   // Bumped to put the caret in the update editor / the new Details editor.
   const [focusUpdate, setFocusUpdate] = useState(composeOnOpen ? 1 : 0);
   const [focusDetails, setFocusDetails] = useState(false);
+  const [pending, setPending] = useState(false);
   const replied = useRef(false);
+  const replyTrigger = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (composing || pending || !active || !replyTrigger.current) return;
+    const trigger = replyTrigger.current;
+    replyTrigger.current = null;
+    if (trigger.isConnected) trigger.focus();
+    else composerRef.current?.querySelector("button")?.focus();
+  }, [active, composing, pending]);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const openDocument = useContext(DocumentNavigation);
   useEffect(() => {
@@ -481,30 +497,32 @@ function RecoveredActivity({
       .put(`activity-edit:${ticketId}`, edit, edit ? [edit.content] : [])
       .catch(() => {});
   }, [edit, recovery, ticketId]);
-  const [pending, setPending] = useState(false);
   const busy = useRef(false);
   function startDetails() {
     setDetails("");
     setPicking(false);
     setFocusDetails(true);
   }
-  /** Replies start from a quote of the update, in the same composer. */
-  function reply(brief: string) {
-    const base = hasVisibleText(draft) ? `${draft.trimEnd()}\n\n` : "";
+  function reply(brief: string, id?: string, trigger?: HTMLElement | null) {
+    if (busy.current) return;
+    if (!id || id !== saved.replyTo || !hasVisibleText(draft)) {
+      const base = hasVisibleText(draft) ? `${draft.trimEnd()}\n\n` : "";
+      updateDraft({ brief: `${base}> Re: ${quoteOf(brief)}\n\n`, replyTo: id });
+    }
+    replyTrigger.current =
+      trigger ?? (id ? (section.current?.replyButton(id) ?? null) : null);
     setComposing(true);
-    setDraft(`${base}> Re: ${quoteOf(brief)}\n\n`);
+    setFocusUpdate((count) => count + 1);
     replied.current = true;
-    // The composer may be far above the row replied to.
-    window.requestAnimationFrame(() => {
-      if (composerRef.current) revealInDetail(composerRef.current);
-    });
   }
   useEffect(() => {
     if (!active || trashed) return;
     return onTicketUpdate(reference, (quote) => {
       if (quote) reply(quote);
-      else setComposing(true);
-      setFocusUpdate((count) => count + 1);
+      else {
+        setComposing(true);
+        setFocusUpdate((count) => count + 1);
+      }
     });
   });
   const post = (event: FormEvent<HTMLFormElement>) => save(event, null);
@@ -749,13 +767,14 @@ function RecoveredActivity({
   ]);
   const displayedNotes =
     view === "all"
-      ? sortedNotes
+      ? remaining
       : earlierOpen
         ? remaining
         : remaining.filter(
             (note) =>
               recentNotes.includes(note) ||
               note.id === targetId ||
+              (composing && note.id === saved.replyTo) ||
               note.id === edit?.id,
           );
   const firstEarlierNote = displayedNotes.find(
@@ -814,6 +833,7 @@ function RecoveredActivity({
     revealedTarget.current = { id: targetId, key: targetKey };
   }, [active, targetId, targetKey, feed, targetNote]);
   const chronological = [
+    ...(stub ? [{ type: "report" as const, timestamp: stub.reported_at }] : []),
     ...displayedNotes.map((note) => ({
       type: "note" as const,
       timestamp: note.reported_at,
@@ -826,7 +846,7 @@ function RecoveredActivity({
       entry: item.event,
     })),
   ]
-    .filter((item) => view === "all" || item.type === "note")
+    .filter((item) => view === "all" || item.type !== "history")
     .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
   // Fold only adjacent recorded changes in the merged chronology. Authored
   // updates are boundaries, even when changes share a kind or timestamp.
@@ -837,9 +857,9 @@ function RecoveredActivity({
     changes: Entry[];
   };
   const entries = chronological.reduce<
-    (Extract<(typeof chronological)[number], { type: "note" }> | Group)[]
+    (Exclude<(typeof chronological)[number], { type: "history" }> | Group)[]
   >((rows, item) => {
-    if (item.type === "note") rows.push(item);
+    if (item.type !== "history") rows.push(item);
     else {
       const previous = rows.at(-1);
       if (previous?.type === "history") previous.changes.push(item.entry);
@@ -859,7 +879,11 @@ function RecoveredActivity({
   );
   // Rows glide only when this changes, not on every keystroke in the composer.
   const order = entries
-    .map((item) => (item.type === "note" ? `n${item.note.id}` : `h${item.id}`))
+    .map((item) => {
+      if (item.type === "note") return `n${item.note.id}`;
+      if (item.type === "history") return `h${item.id}`;
+      return `r${stub?.activity_id}`;
+    })
     .join();
   // An update newer than the newest already shown arrives with motion: yours
   // posted, or one an agent reports. The first list, older pages and a changed
@@ -883,6 +907,19 @@ function RecoveredActivity({
   const postHintId = `post-hint-${ticketId}`;
   // ⌘↵ / Ctrl+Enter posts from anywhere in the frame (DB-10).
   const submitKey = (event: KeyboardEvent<HTMLFormElement>) => {
+    if (
+      saved.replyTo &&
+      event.key === "Escape" &&
+      !pending &&
+      !event.defaultPrevented &&
+      !event.nativeEvent.isComposing &&
+      !picking
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      setComposing(false);
+      return;
+    }
     if (
       event.key === "Enter" &&
       (event.metaKey || event.ctrlKey) &&
@@ -1082,9 +1119,198 @@ function RecoveredActivity({
       entry.note.id !== stub?.activity_id &&
       isNewUpdate(entry.note, seenTime),
   );
+  const replyRowId =
+    composing &&
+    (stub?.activity_id === saved.replyTo ||
+      displayedNotes.some((note) => note.id === saved.replyTo))
+      ? saved.replyTo
+      : undefined;
+
+  const composer = !trashed && (
+    // One frame from the first frame (P16): idle it is a one-line field;
+    // opened, it holds the editor and grows only downward as you type.
+    <Card asChild variant="composer">
+      <form
+        ref={composerRef}
+        className="activity-composer"
+        data-open={composing || undefined}
+        aria-label={replyRowId ? "Reply to update" : "Write an update"}
+        onFocusCapture={(event) => {
+          if (!(event.target instanceof HTMLElement)) return;
+          if (event.target.closest(".activity-details"))
+            setControlsOwner("details");
+          else if (event.target.closest(".markdown-editor"))
+            setControlsOwner("brief");
+        }}
+        onSubmit={(event) => void post(event)}
+        onKeyDown={submitKey}
+      >
+        {composing ? (
+          <>
+            <LazyMarkdownEditor
+              attachmentTicketReference={reference}
+              recoveryOwner={recoveryOwner}
+              label="New update"
+              placeholder={composerPrompt}
+              value={draft}
+              onChange={setDraft}
+              readOnly={pending}
+              focusRequest={focusUpdate}
+              chromeHost={controlsOwner === "brief" ? controlsHost : null}
+              controlsHidden={controlsOwner !== "brief"}
+              paragraphAfterQuote
+            />
+            {showDetails && (
+              <div className="activity-details">
+                <span className="activity-details-label">
+                  <span>Details</span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={pending}
+                    onClick={() => {
+                      setFocusDetails(false);
+                      setControlsOwner("brief");
+                      updateDraft({ details: null });
+                      try {
+                        localStorage.removeItem(requestKey);
+                      } catch {
+                        /* The retry id is best effort. */
+                      }
+                    }}
+                  >
+                    Remove details
+                  </Button>
+                </span>
+                <LazyMarkdownEditor
+                  attachmentTicketReference={reference}
+                  chromeHost={controlsOwner === "details" ? controlsHost : null}
+                  controlsHidden={controlsOwner !== "details"}
+                  label="Details"
+                  recoveryOwner={`${recoveryOwner}:details`}
+                  placeholder="Technical notes, logs or Markdown. Kept as a Document with this update."
+                  value={details}
+                  onChange={setDetails}
+                  readOnly={pending}
+                  autoFocus={focusDetails}
+                />
+              </div>
+            )}
+            {support && (
+              <div className="activity-attached">
+                <Badge variant="record">
+                  <FileText aria-hidden="true" />
+                  <span className="truncate">{supportTitle || "Document"}</span>
+                  <button
+                    type="button"
+                    data-slot="badge-remove"
+                    aria-label="Remove attached Document"
+                    onClick={() => setSupport("")}
+                  >
+                    <X aria-hidden="true" />
+                  </button>
+                </Badge>
+              </div>
+            )}
+            {error && (
+              <div className="activity-composer-feedback">
+                <FailureAlert
+                  size="compact"
+                  failure={error}
+                  onRetry={() => composerRef.current?.requestSubmit()}
+                />
+              </div>
+            )}
+            <div className="activity-composer-row">
+              <span className="activity-caption">
+                {hasDraft(saved) ? "Draft saved" : ""}
+              </span>
+              <span ref={setControlsHost} className="activity-controls" />
+              {plus}
+              <div className="activity-composer-actions">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="compact"
+                  disabled={pending}
+                  onClick={() => {
+                    setError(null);
+                    if (hasDraft(saved)) clearDraft();
+                    setPicking(false);
+                    setComposing(false);
+                  }}
+                >
+                  {hasDraft(saved) ? "Discard draft" : "Cancel"}
+                </Button>
+                <Button
+                  type="submit"
+                  size="compact"
+                  disabled={pending || !hasText}
+                  aria-describedby={!hasText ? postHintId : undefined}
+                >
+                  {pending ? "Saving…" : "Post update"}
+                  {!pending && <ButtonKeyHint>{submitHint}</ButtonKeyHint>}
+                </Button>
+              </div>
+              <span id={postHintId} className="sr-only">
+                Write an update to post.
+              </span>
+            </div>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="activity-composer-idle ticket-activity-composer-idle"
+            aria-keyshortcuts={ariaKeyShortcuts("ticket-update")}
+            onClick={() => {
+              setComposing(true);
+              setFocusUpdate((count) => count + 1);
+            }}
+          >
+            <span className="activity-composer-prompt">
+              <MessageSquare aria-hidden="true" />
+              <span>{composerPrompt}</span>
+            </span>
+            <Kbd aria-hidden="true">{shortcutLabel("ticket-update")}</Kbd>
+          </button>
+        )}
+      </form>
+    </Card>
+  );
+  const stubAuthor =
+    stub &&
+    (updateAuthor(stub) ??
+      (stub.origin || stub.updated_at !== stub.reported_at ? null : "You"));
+  const stubNode = stub && (
+    <Fragment key={`stub-${stub.activity_id}`}>
+      <LatestUpdateSpineNode
+        update={stub}
+        author={stubAuthor}
+        confirming={confirmDelete === stub.activity_id}
+        details={detailsFor(stub.supporting_document_id)}
+        actions={
+          !trashed &&
+          stubNote && <UpdateActions {...updateActions} note={stubNote} />
+        }
+        onJump={(event) => {
+          const card = event.currentTarget
+            .closest(".detail-content, .ticket-detail")
+            ?.querySelector<HTMLElement>(".ticket-decision-card");
+          if (!card) return;
+          if (card.closest(".detail-scroll")) revealInDetail(card);
+          else card.scrollIntoView?.({ block: "nearest" });
+          card.focus({ preventScroll: true });
+        }}
+      />
+      {replyRowId === stub.activity_id && (
+        <li className="activity-spine-reply">{composer}</li>
+      )}
+    </Fragment>
+  );
   const rows = entries.map((item, index) => {
+    if (item.type === "report") return stubNode;
     if (item.type === "note") {
-      if (item.note.id === stub?.activity_id) return null;
       const author = updateAuthor(item.note);
       const edited = wasEdited(item.note);
       // Design v4 reads "Claude Code  2m" in a Tab; the page keeps full names.
@@ -1261,6 +1487,7 @@ function RecoveredActivity({
                 </div>
               )}
               {detailsFor(item.note.supporting_document_id, "strip")}
+              {replyRowId === item.note.id && composer}
             </CommentRow>
           </ContextMenuTarget>
         </Fragment>
@@ -1309,32 +1536,6 @@ function RecoveredActivity({
       </EventGroup>
     );
   });
-  const stubAuthor =
-    stub &&
-    (updateAuthor(stub) ??
-      (stub.origin || stub.updated_at !== stub.reported_at ? null : "You"));
-  const stubNode = stub && (
-    <LatestUpdateSpineNode
-      key={`stub-${stub.activity_id}`}
-      update={stub}
-      author={stubAuthor}
-      confirming={confirmDelete === stub.activity_id}
-      details={detailsFor(stub.supporting_document_id)}
-      actions={
-        !trashed &&
-        stubNote && <UpdateActions {...updateActions} note={stubNote} />
-      }
-      onJump={(event) => {
-        const card = event.currentTarget
-          .closest(".detail-content, .ticket-detail")
-          ?.querySelector<HTMLElement>(".ticket-decision-card");
-        if (!card) return;
-        if (card.closest(".detail-scroll")) revealInDetail(card);
-        else card.scrollIntoView?.({ block: "nearest" });
-        card.focus({ preventScroll: true });
-      }}
-    />
-  );
   return (
     <ActivityScrollSection
       ref={section}
@@ -1418,162 +1619,7 @@ function RecoveredActivity({
           />
         )
       )}
-      {!trashed && (
-        // One frame from the first frame (P16): idle it is a one-line field;
-        // opened, it holds the editor and grows only downward as you type.
-        <Card asChild variant="composer">
-          <form
-            ref={composerRef}
-            className="activity-composer"
-            data-open={composing || undefined}
-            aria-label="Write an update"
-            onFocusCapture={(event) => {
-              if (!(event.target instanceof HTMLElement)) return;
-              if (event.target.closest(".activity-details"))
-                setControlsOwner("details");
-              else if (event.target.closest(".markdown-editor"))
-                setControlsOwner("brief");
-            }}
-            onSubmit={(event) => void post(event)}
-            onKeyDown={submitKey}
-          >
-            {composing ? (
-              <>
-                <LazyMarkdownEditor
-                  attachmentTicketReference={reference}
-                  recoveryOwner={recoveryOwner}
-                  label="New update"
-                  placeholder={composerPrompt}
-                  value={draft}
-                  onChange={setDraft}
-                  readOnly={pending}
-                  focusRequest={focusUpdate}
-                  chromeHost={controlsOwner === "brief" ? controlsHost : null}
-                  controlsHidden={controlsOwner !== "brief"}
-                  paragraphAfterQuote
-                />
-                {showDetails && (
-                  <div className="activity-details">
-                    <span className="activity-details-label">
-                      <span>Details</span>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={pending}
-                        onClick={() => {
-                          setFocusDetails(false);
-                          setControlsOwner("brief");
-                          updateDraft({ details: null });
-                          try {
-                            localStorage.removeItem(requestKey);
-                          } catch {
-                            /* The retry id is best effort. */
-                          }
-                        }}
-                      >
-                        Remove details
-                      </Button>
-                    </span>
-                    <LazyMarkdownEditor
-                      attachmentTicketReference={reference}
-                      chromeHost={
-                        controlsOwner === "details" ? controlsHost : null
-                      }
-                      controlsHidden={controlsOwner !== "details"}
-                      label="Details"
-                      recoveryOwner={`${recoveryOwner}:details`}
-                      placeholder="Technical notes, logs or Markdown. Kept as a Document with this update."
-                      value={details}
-                      onChange={setDetails}
-                      readOnly={pending}
-                      autoFocus={focusDetails}
-                    />
-                  </div>
-                )}
-                {support && (
-                  <div className="activity-attached">
-                    <Badge variant="record">
-                      <FileText aria-hidden="true" />
-                      <span className="truncate">
-                        {supportTitle || "Document"}
-                      </span>
-                      <button
-                        type="button"
-                        data-slot="badge-remove"
-                        aria-label="Remove attached Document"
-                        onClick={() => setSupport("")}
-                      >
-                        <X aria-hidden="true" />
-                      </button>
-                    </Badge>
-                  </div>
-                )}
-                {error && (
-                  <div className="activity-composer-feedback">
-                    <FailureAlert
-                      size="compact"
-                      failure={error}
-                      onRetry={() => composerRef.current?.requestSubmit()}
-                    />
-                  </div>
-                )}
-                <div className="activity-composer-row">
-                  <span className="activity-caption">
-                    {hasDraft(saved) ? "Draft saved" : ""}
-                  </span>
-                  <span ref={setControlsHost} className="activity-controls" />
-                  {plus}
-                  <div className="activity-composer-actions">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="compact"
-                      disabled={pending}
-                      onClick={() => {
-                        setError(null);
-                        if (hasDraft(saved)) clearDraft();
-                        setPicking(false);
-                        setComposing(false);
-                      }}
-                    >
-                      {hasDraft(saved) ? "Discard draft" : "Cancel"}
-                    </Button>
-                    <Button
-                      type="submit"
-                      size="compact"
-                      disabled={pending || !hasText}
-                      aria-describedby={!hasText ? postHintId : undefined}
-                    >
-                      {pending ? "Saving…" : "Post update"}
-                      {!pending && <ButtonKeyHint>{submitHint}</ButtonKeyHint>}
-                    </Button>
-                  </div>
-                  <span id={postHintId} className="sr-only">
-                    Write an update to post.
-                  </span>
-                </div>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="activity-composer-idle ticket-activity-composer-idle"
-                aria-keyshortcuts={ariaKeyShortcuts("ticket-update")}
-                onClick={() => {
-                  setComposing(true);
-                  setFocusUpdate((count) => count + 1);
-                }}
-              >
-                <span className="activity-composer-prompt">
-                  <MessageSquare aria-hidden="true" />
-                  <span>{composerPrompt}</span>
-                </span>
-                <Kbd aria-hidden="true">{shortcutLabel("ticket-update")}</Kbd>
-              </button>
-            )}
-          </form>
-        </Card>
-      )}
+      {!replyRowId && composer}
       {edit &&
         !displayedNotes.some((note) => note.id === edit.id) &&
         // A recovered edit of an update not on this page is never lost.
@@ -1609,9 +1655,8 @@ function RecoveredActivity({
           />
         )
       ) : (
-        (stubNode || rows.some(Boolean) || earlier) && (
+        (rows.length > 0 || earlier) && (
           <Timeline variant="spine" aria-label="Activity timeline">
-            {stubNode}
             {/* Keep a linked update mounted when it moves past the Earlier divider. */}
             {[
               ...rows.slice(0, earlierIndex),
@@ -1690,6 +1735,11 @@ export type UpdateActionsNote = Pick<
   AuthoredActivity,
   "id" | "brief" | "reported_at" | "supporting_document_id"
 >;
+type ReplyToUpdate = (
+  brief: string,
+  id?: string,
+  trigger?: HTMLElement | null,
+) => void;
 
 /**
  * An update's rows, written once for its "…" menu and its right-click menu:
@@ -1705,7 +1755,7 @@ function UpdateRows<Note extends UpdateActionsNote>({
 }: {
   note: Note;
   editing: boolean;
-  onReply: (brief: string) => void;
+  onReply: ReplyToUpdate;
   onEdit: (note: Note) => void;
   onDelete: () => void;
 }) {
@@ -1713,7 +1763,7 @@ function UpdateRows<Note extends UpdateActionsNote>({
   const copy = useCopyText();
   return (
     <>
-      <Item disabled={editing} onSelect={() => onReply(note.brief)}>
+      <Item disabled={editing} onSelect={() => onReply(note.brief, note.id)}>
         <Reply aria-hidden="true" />
         Reply
       </Item>
@@ -1757,7 +1807,7 @@ export function UpdateActions<Note extends UpdateActionsNote>({
   directReply?: boolean;
   confirmingId: string | null;
   failure: FailureDescription | null;
-  onReply: (brief: string) => void;
+  onReply: ReplyToUpdate;
   onEdit: (note: Note) => void;
   onConfirm: (id: string, open: boolean) => void;
   onDelete: (note: Note) => void;
@@ -1779,9 +1829,10 @@ export function UpdateActions<Note extends UpdateActionsNote>({
           size="icon-row-action"
           tooltipSide="top"
           disabled={disabled || editing}
+          data-reply-trigger=""
           label={`Reply to update from ${formatDateTime(note.reported_at)}`}
-          onClick={() => {
-            onReply(note.brief);
+          onClick={(event) => {
+            onReply(note.brief, note.id, event.currentTarget);
             focusReplied();
           }}
         >
@@ -1843,7 +1894,7 @@ export function UpdateActions<Note extends UpdateActionsNote>({
           <UpdateRows
             note={note}
             editing={editing}
-            onReply={onReply}
+            onReply={(brief, id) => onReply(brief, id, trigger.current)}
             onEdit={onEdit}
             onDelete={() => {
               requested.current = true;
