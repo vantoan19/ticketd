@@ -9,7 +9,7 @@ import {
 import type { Choice } from "@/components/ui/choice-list";
 import { TicketPropertyChoices } from "./TicketCommandPicker";
 import { client } from "@/lib/api/client";
-import { Ban, Circle } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureState } from "@/components/ui/failure-alert";
 import { StatusIcon } from "./StatusIcon";
 import { useWaitingDelay } from "@/lib/waiting";
@@ -189,7 +189,7 @@ export function DraftBlockerPicker({
         ) : undefined
       }
       display={values.join(", ")}
-      icon={<Ban aria-hidden="true" />}
+      icon={<DesktopIcon name="Ban" size={14} />}
       selected={values}
       disabled={disabled}
       options={[
@@ -212,7 +212,7 @@ export function DraftBlockerPicker({
             value,
             reference: value,
             label: "Selected blocker",
-            icon: <Circle aria-hidden="true" />,
+            icon: <DesktopIcon name="Circle" size={14} />,
           })),
       ]}
       onSelect={(value) =>
