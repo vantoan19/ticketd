@@ -5,9 +5,9 @@
 use std::io::Cursor;
 
 use ticketd_core::{
-    AgentHarness, Automation, AutomationAgentSettings, AutomationAgentTools, AutomationDefinition,
-    AutomationRunStatus, Error, RunAction, RunEnd, Step, StepAction, StepOutcome, SyncKind,
-    SyncRecord, SyncValue, Trigger, Workspace,
+    AgentChanges, AgentHarness, Automation, AutomationAgentSettings, AutomationAgentTools,
+    AutomationDefinition, AutomationRunStatus, Error, RunAction, RunEnd, RunsWith, Step,
+    StepAction, StepOutcome, SyncKind, SyncRecord, SyncValue, Trigger, Workspace,
     sync::{
         AttachmentDownload, RecordKind, SyncChoice, SyncResolution,
         remote::{RemoteKey, RemoteKind, RemoteStorage},
@@ -1102,4 +1102,104 @@ fn a_run_in_progress_finishes_on_its_own_steps_when_an_edit_from_elsewhere_switc
     let next = b.create_ticket("Crash on open").unwrap();
     b.add_tag(&next.reference, "bug").unwrap();
     assert_eq!(b.queue_automation_runs().unwrap(), 0);
+}
+
+#[test]
+fn an_agents_profile_reaches_the_other_desktop_and_edits_travel_back() {
+    let mut devices = devices();
+    let made = devices.workspaces[0]
+        .create_agent(AgentChanges {
+            name: Some("Reviewer".into()),
+            avatar: Some("R".into()),
+            description: Some("Finds gaps".into()),
+            instructions: Some("Look for gaps.".into()),
+            preferences: Some("Answer in bullets.\n\nUse USD.".into()),
+            runs_with: Some(RunsWith {
+                harness: "antigravity".parse().unwrap(),
+                model: Some("gemini".into()),
+            }),
+            ..AgentChanges::default()
+        })
+        .unwrap()
+        .agent;
+    devices.settle();
+    assert_eq!(devices.workspaces[1].agent(&made.id).unwrap(), made);
+
+    devices.workspaces[1]
+        .update_agent(
+            &made.id,
+            AgentChanges {
+                handle: Some("critic".into()),
+                preferences: Some(String::new()),
+                runs_with: Some(RunsWith {
+                    harness: AgentHarness::Codex,
+                    model: None,
+                }),
+                ..AgentChanges::default()
+            },
+        )
+        .unwrap();
+    devices.settle();
+
+    let agent = devices.workspaces[0].agent(&made.id).unwrap();
+    assert_eq!(agent.handle, "critic");
+    assert_eq!(agent.preferences, "");
+    assert_eq!(agent.runs_with.harness, AgentHarness::Codex);
+    assert_eq!(agent.runs_with.model, None);
+}
+
+#[test]
+fn two_desktops_that_each_made_a_reviewer_keep_both_and_flag_the_handle() {
+    let mut devices = devices();
+    for device in [0, 1] {
+        devices.workspaces[device]
+            .create_agent(AgentChanges {
+                name: Some("Reviewer".into()),
+                ..AgentChanges::default()
+            })
+            .unwrap();
+    }
+    devices.settle();
+
+    let agents = devices.workspaces[0].agents().unwrap();
+    assert_eq!(agents.len(), 2);
+    assert!(agents.iter().all(|agent| agent.handle_ambiguous));
+    assert!(matches!(
+        devices.workspaces[0].find_agent("reviewer"),
+        Err(Error::InvalidAgent(_))
+    ));
+}
+
+/// A file from before profiles carries none, and its Agent still gets a handle.
+#[test]
+fn an_agent_file_without_a_profile_still_has_a_handle() {
+    let (_dir, mut source) = plain_workspace();
+    let agent = source
+        .create_agent(AgentChanges {
+            name: Some("Old Triage".into()),
+            ..AgentChanges::default()
+        })
+        .unwrap()
+        .agent;
+    let file = source
+        .export_sync_record(SyncKind::AutomationAgent, &agent.id)
+        .unwrap()
+        .to_markdown();
+    let old: String = file
+        .lines()
+        .filter(|line| !line.starts_with("handle:"))
+        .map(|line| format!("{}\n", line.replace("format: 13", "format: 1")))
+        .collect();
+    let (_dir, mut other) = plain_workspace();
+    other
+        .apply_sync_record(&SyncRecord::parse(&old).unwrap())
+        .unwrap();
+
+    assert_eq!(other.agent(&agent.id).unwrap().handle, "old-triage");
+}
+
+fn plain_workspace() -> (tempfile::TempDir, Workspace) {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = Workspace::open(dir.path().join("agents.sqlite3")).unwrap();
+    (dir, workspace)
 }
