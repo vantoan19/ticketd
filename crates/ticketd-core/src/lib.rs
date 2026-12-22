@@ -5,6 +5,11 @@ pub mod terminal_ipc;
 pub use search::{
     MetadataSelection, TicketMetadata, TicketMetadataPage, TicketRowPage, TicketWithUpdate,
 };
+mod agent_memory;
+pub use agent_memory::{
+    AgentMemory, MAX_MEMORY_CHARS, MemoryRecall, MemoryScope, MemoryStatus, MemoryVersion,
+    NewAgentMemory,
+};
 mod backlinks;
 pub use backlinks::{
     Backlink, MentionPassage, MentionPassagePage, MentioningTicket, TicketMentions,
@@ -541,6 +546,10 @@ pub enum Error {
     },
     #[error("The connection preview changed. Preview again before confirming.")]
     ConnectSourceChanged,
+    #[error("memory '{0}' was not found")]
+    AgentMemoryNotFound(String),
+    #[error("invalid memory: {0}")]
+    InvalidAgentMemory(String),
     #[error("agent '{0}' was not found")]
     AutomationAgentNotFound(String),
     #[error("invalid agent: {0}")]

@@ -312,6 +312,7 @@ fn remote_kind(kind: SyncKind) -> RemoteKind {
         SyncKind::TicketTagAppearance => RemoteKind::TicketTagAppearance,
         SyncKind::AutomationAgent => RemoteKind::AutomationAgent,
         SyncKind::Automation => RemoteKind::Automation,
+        SyncKind::AgentMemory => RemoteKind::AgentMemory,
         SyncKind::RecordOrigin => RemoteKind::RecordOrigin,
     }
 }
@@ -328,6 +329,7 @@ pub(super) fn dirty_kind(kind: SyncKind) -> RecordKind {
         SyncKind::TicketTagAppearance => RecordKind::TicketTagAppearance,
         SyncKind::AutomationAgent => RecordKind::AutomationAgent,
         SyncKind::Automation => RecordKind::Automation,
+        SyncKind::AgentMemory => RecordKind::AgentMemory,
         SyncKind::RecordOrigin => RecordKind::RecordOrigin,
     }
 }
@@ -1180,6 +1182,13 @@ fn merge_records(
     } else {
         BTreeMap::new()
     };
+    if local.kind == SyncKind::AgentMemory {
+        // Held for review inside the record, so that every desktop withholds it.
+        return Ok((
+            crate::agent_memory::merge(base, local, remote),
+            Vec::new(),
+        ));
+    }
     let base_fields = base.map_or(&defaults, |base| &base.fields);
     let mut top = merge(base_fields, &local.fields, &remote.fields);
     if ticket_tags::collection(local.kind).is_some() {

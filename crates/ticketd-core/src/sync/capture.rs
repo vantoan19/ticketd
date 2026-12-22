@@ -33,6 +33,7 @@ pub enum RecordKind {
     Attachment,
     Automation,
     AutomationAgent,
+    AgentMemory,
     RecordOrigin,
 }
 
@@ -50,6 +51,7 @@ impl RecordKind {
             Self::Attachment => "attachment",
             Self::Automation => "automation",
             Self::AutomationAgent => "automation_agent",
+            Self::AgentMemory => "agent_memory",
             Self::RecordOrigin => "record_origin",
         }
     }
@@ -69,6 +71,7 @@ impl FromSql for RecordKind {
             "attachment" => Ok(Self::Attachment),
             "automation" => Ok(Self::Automation),
             "automation_agent" => Ok(Self::AutomationAgent),
+            "agent_memory" => Ok(Self::AgentMemory),
             "record_origin" => Ok(Self::RecordOrigin),
             _ => Err(rusqlite::types::FromSqlError::InvalidType),
         }
@@ -177,6 +180,19 @@ fn mark(kind: &str, row: &str, owner: &str) -> String {
          INSERT INTO sync_dirty (kind, id, mark) VALUES ('{kind}', {row}.{owner}, (SELECT marks FROM sync_capture))
          ON CONFLICT(kind, id) DO UPDATE SET mark = excluded.mark;"
     )
+}
+
+/// Memories are never deleted: a forgotten one stays as a record without its text.
+pub(crate) fn migrate_agent_memory_capture(connection: &Connection) -> Result<(), Error> {
+    let kind = RecordKind::AgentMemory.as_str();
+    let (old, new) = (mark(kind, "OLD", "id"), mark(kind, "NEW", "id"));
+    connection.execute_batch(&format!(
+        "CREATE TRIGGER sync_capture_agent_memories_insert AFTER INSERT ON agent_memories
+         WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {new} END;
+         CREATE TRIGGER sync_capture_agent_memories_update AFTER UPDATE ON agent_memories
+         WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {old}{new} END;"
+    ))?;
+    Ok(())
 }
 
 pub(crate) fn migrate_record_origin_capture(connection: &Connection) -> Result<(), Error> {

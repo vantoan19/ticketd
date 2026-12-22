@@ -6,6 +6,8 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod agent_memory;
+mod agent_memory_sync;
 mod attachment_backups;
 mod attachment_browse;
 mod attachment_cleanup;

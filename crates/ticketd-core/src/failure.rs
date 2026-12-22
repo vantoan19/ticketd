@@ -81,6 +81,8 @@ impl Error {
     pub fn diagnostic_name(&self) -> &'static str {
         match self {
             Self::ActivityNotFound(_) => "activity_not_found",
+            Self::AgentMemoryNotFound(_) => "agent_memory_not_found",
+            Self::InvalidAgentMemory(_) => "invalid_agent_memory",
             Self::AlreadyLocal(_) => "already_local",
             Self::AmbiguousProject(_) => "ambiguous_project",
             Self::Attachment(_) => "attachment",
@@ -331,6 +333,7 @@ impl Error {
             | Self::ProjectNotFound(_)
             | Self::EvidenceNotFound(_)
             | Self::ActivityNotFound(_)
+            | Self::AgentMemoryNotFound(_)
             | Self::AutomationAgentNotFound(_)
             | Self::AutomationNotFound(_)
             | Self::AutomationRunNotFound(_)
@@ -343,6 +346,7 @@ impl Error {
             | Self::ReviewSameTicket => FailureKind::Cycle,
             Self::Attachment(_)
             | Self::InvalidAutomationAgent(_)
+            | Self::InvalidAgentMemory(_)
             | Self::AutomationAgentInUse(_)
             | Self::AutomationRun(_)
             | Self::AutomationRunAutomationDeleted
