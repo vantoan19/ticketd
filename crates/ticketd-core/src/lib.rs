@@ -245,7 +245,7 @@ pub use activities::{
     Activity, ActivityFeedEntry, ActivityPatch, AgentUpdate, LatestUpdate, ReportedUpdate,
     UpdateBrief,
 };
-pub use agent_home::AgentHome;
+pub use agent_home::{AgentChats, AgentHome};
 pub use agents::{Agent, AgentChanges, AgentSaved, RunsWith};
 pub use automation_advance::{AgentStart, RunAction, StartedBy, TicketData};
 pub use automation_agents::{

@@ -1,6 +1,6 @@
 use ticketd_core::{
     AgentChanges, AgentHarness, AutomationAgentSettings, AutomationAgentTools,
-    AutomationDefinition, Error, NewChat, RunsWith, Step, StepAction, Workspace,
+    AutomationDefinition, Error, NewChat, ChatSessionOrigin, RunsWith, Step, StepAction, Workspace,
 };
 
 #[allow(clippy::unwrap_used)] // A Workspace that cannot open fails the test during setup.
@@ -358,4 +358,52 @@ fn an_ordinary_chat_needs_no_agent_profiles() {
     let another = chat(&mut workspace, "claude_code");
     workspace.save_chat_input(None, &another, "Hello").unwrap();
     assert_eq!(workspace.agent_turn_context(&another).unwrap(), None);
+}
+
+#[test]
+fn each_saved_agent_lists_the_chats_it_takes_part_in_once() {
+    let (_dir, mut workspace) = workspace();
+    let reviewer = workspace.create_agent(named("Reviewer")).unwrap().agent;
+    let payments = workspace.create_agent(named("Payments")).unwrap().agent;
+    workspace.create_agent(named("Idle")).unwrap();
+    let home = chat(&mut workspace, "codex");
+    let shared = chat(&mut workspace, "codex");
+    let ordinary = chat(&mut workspace, "codex");
+    workspace
+        .set_agent_home(&reviewer.id, &home, None)
+        .unwrap();
+    // Two Agents answered in one visible Chat, each in its own session.
+    for (agent, session) in [(&reviewer, "native-1"), (&payments, "native-2")] {
+        workspace
+            .set_chat_participant(&shared, Some(&agent.id))
+            .unwrap();
+        workspace
+            .record_chat_session(&shared, session, ChatSessionOrigin::New)
+            .unwrap();
+    }
+    // A chosen recipient who has no session yet still counts.
+    workspace
+        .set_chat_participant(&home, Some(&payments.id))
+        .unwrap();
+
+    let chats: Vec<(String, Vec<String>)> = workspace
+        .agent_chats()
+        .unwrap()
+        .into_iter()
+        .map(|entry| (entry.name, sorted(entry.chat_ids)))
+        .collect();
+
+    assert_eq!(
+        chats,
+        [
+            ("Payments".to_owned(), sorted(vec![home.clone(), shared.clone()])),
+            ("Reviewer".to_owned(), sorted(vec![home.clone(), shared.clone()])),
+        ]
+    );
+    assert!(!chats.iter().any(|(_, ids)| ids.contains(&ordinary)));
+}
+
+fn sorted(mut ids: Vec<String>) -> Vec<String> {
+    ids.sort();
+    ids
 }
