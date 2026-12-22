@@ -187,3 +187,77 @@ test("quarantine separates restore from confirmed purge and keeps failures actio
     await screen.findByText("Deleted Unused trace permanently"),
   ).toBeTruthy();
 });
+
+test("a failed protection check requires a successful review before deleting", async () => {
+  let reviews = 0;
+  let deletions = 0;
+  const attachment = {
+    id: "retained-crop",
+    display_name: "High tide crop.jpg",
+    original_filename: "crop.jpg",
+    size_bytes: 82,
+    kind: "local_snapshot",
+    locator: "retained-crop/bytes/crop.jpg",
+    quarantined: true,
+  };
+  mockFileViewReads(async (command) => {
+    if (command === "attachment_browse_counts")
+      return { ...(bridgeDefault(command) as object), quarantined: 1 };
+    if (command === "browse_attachments")
+      return [attachmentBrowseFixture(attachment, "image")];
+    if (command === "attachment_cleanup_review") {
+      if (reviews++ === 0) throw new Error("Review unavailable");
+      return {
+        attachment,
+        eligible: false,
+        purge_eligible: false,
+        reason: "Protected by a Document in Trash",
+        usage: {
+          eligible: false,
+          legacy_drafts_pending: false,
+          protections: [
+            {
+              kind: "document_body",
+              owner: "payment-notes",
+              ticket_id: null,
+              trashed: true,
+            },
+          ],
+        },
+      };
+    }
+    if (command === "purge_attachment") {
+      deletions += 1;
+      return attachment;
+    }
+    throw new Error(`Unexpected ${command}`);
+  });
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  await openQuarantine();
+  await choose("High tide crop.jpg", "Delete permanently…");
+  const dialog = await screen.findByRole("dialog");
+  await within(dialog).findByRole("alert");
+  const confirm = within(dialog).getByRole("button", {
+    name: "Delete permanently",
+  });
+  expect(confirm).toHaveProperty("disabled", true);
+  fireEvent.click(confirm);
+  expect(deletions).toBe(0);
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "Retry" }));
+  await within(dialog).findByText("Still used: In a Document · in Trash.");
+  expect(
+    within(dialog).getByRole("heading", {
+      name: "Can't delete High tide crop.jpg",
+    }),
+  ).toBeTruthy();
+  expect(
+    within(dialog).queryByRole("button", { name: "Delete permanently" }),
+  ).toBeNull();
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Close", exact: true }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(await screen.findByText("High tide crop.jpg")).toBeTruthy();
+  expect(deletions).toBe(0);
+});

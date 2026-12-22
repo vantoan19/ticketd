@@ -32,6 +32,7 @@ export function PurgeAttachment({
   onPurged?: () => void;
 }) {
   const [review, setReview] = useState<AttachmentCleanupReview | null>(null);
+  const [reviewAttempt, setReviewAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FailureDescription | null>(null);
   const pending = (review?.attachment ?? file).purge_state === "pending";
@@ -49,8 +50,9 @@ export function PurgeAttachment({
     return () => {
       current = false;
     };
-  }, [file.id]);
+  }, [file.id, reviewAttempt]);
   async function purge() {
+    if (!review?.purge_eligible) return;
     setBusy(true);
     setError(null);
     try {
@@ -61,7 +63,7 @@ export function PurgeAttachment({
       try {
         setReview(await attachments.cleanupReview(file.id));
       } catch {
-        // Keep the original failure and allow the same explicit action to retry.
+        setReview(null);
       }
       setError(describeFailure(reason, "delete the file"));
     } finally {
@@ -69,12 +71,12 @@ export function PurgeAttachment({
       onChanged();
     }
   }
-  const protectedBy =
-    review && !review.purge_eligible
-      ? review.usage.protections.length
-        ? `Still used: ${usageContext(review.usage)}.`
-        : review.reason
-      : null;
+  const retained = review !== null && !review.purge_eligible;
+  const retainedReason = retained
+    ? review.usage.protections.length
+      ? `Still used: ${usageContext(review.usage)}.`
+      : review.reason
+    : null;
   return (
     <DialogShell
       open
@@ -83,31 +85,50 @@ export function PurgeAttachment({
       }}
       size="sm"
       title={
-        pending
-          ? `Finish deleting ${file.display_name}?`
-          : `Delete ${file.display_name} permanently?`
+        retained
+          ? `Can't delete ${file.display_name}`
+          : pending
+            ? `Finish deleting ${file.display_name}?`
+            : `Delete ${file.display_name} permanently?`
       }
       description={
-        pending
-          ? "Deleting it didn't finish. This can't be undone."
-          : "Its name stays in ticketd. The file itself can only come back from an older backup. This can't be undone."
+        retained
+          ? "The file stays in Quarantine."
+          : pending
+            ? "Deleting it didn't finish. This can't be undone."
+            : "Its name stays in ticketd. The file itself can only come back from an older backup. This can't be undone."
       }
       primaryLabel={
-        protectedBy ? null : pending ? "Finish deleting" : "Delete permanently"
+        retained ? null : pending ? "Finish deleting" : "Delete permanently"
       }
       primaryIcon={<Trash2 />}
       primaryVariant="destructive"
-      cancelLabel={protectedBy ? "Close" : "Cancel"}
+      cancelLabel={retained ? "Close" : "Cancel"}
+      showClose={!retained}
       blockedReason={
-        busy ? "Deleting…" : review ? null : error ? null : "Checking…"
+        busy
+          ? "Deleting…"
+          : review
+            ? null
+            : error
+              ? "Review file usage before deleting."
+              : "Checking…"
       }
       busy={busy}
       error={
         error && (
           <FailureAlert
             size="compact"
+            onRetry={
+              review
+                ? undefined
+                : () => {
+                    setError(null);
+                    setReviewAttempt((value) => value + 1);
+                  }
+            }
             failure={
-              pending
+              pending && review?.purge_eligible
                 ? {
                     ...error,
                     sentence:
@@ -120,9 +141,9 @@ export function PurgeAttachment({
       }
       onSubmit={() => void purge()}
     >
-      {protectedBy && (
+      {retainedReason && (
         <Alert tone="attention" size="compact">
-          <AlertDescription>{protectedBy}</AlertDescription>
+          <AlertDescription>{retainedReason}</AlertDescription>
         </Alert>
       )}
     </DialogShell>
