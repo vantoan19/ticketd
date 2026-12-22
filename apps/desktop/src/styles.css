@@ -1741,6 +1741,7 @@ body:has([data-slot="dialog-overlay"])
 /* Startup recovery: the workspace could not be opened (DESIGN.md section 12). */
 .recovery-screen {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 100vh;
   padding: calc(48px + var(--window-bar)) 16px 48px;
   background: var(--background);
