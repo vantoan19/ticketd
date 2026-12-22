@@ -73,6 +73,16 @@ async fn agent_request_stop(
     bridge.chats().stop_agent_request(&request_id).await
 }
 
+/// The person is reading these discussions: an answer shown there is read in its Chat
+/// too, so both views carry one unread state.
+#[tauri::command]
+async fn discussions_seen(
+    bridge: State<'_, ChatBridge>,
+    discussion_ids: Vec<String>,
+) -> Result<(), ChatFailure> {
+    bridge.chats().discussions_seen(discussion_ids).await
+}
+
 command_family![
     agent_context_preview: blocking,
     discussion_agent_requests: blocking,
@@ -80,4 +90,5 @@ command_family![
     chat_source: blocking,
     agent_request_send,
     agent_request_stop,
+    discussions_seen,
 ];

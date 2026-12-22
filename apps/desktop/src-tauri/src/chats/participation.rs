@@ -112,6 +112,25 @@ impl Chats {
         Ok(request)
     }
 
+    /// Mark read the Chats whose latest outcome these discussions show.
+    pub async fn discussions_seen(self: &Arc<Self>, discussion_ids: Vec<String>) -> Outcome<()> {
+        let chats = Arc::clone(self);
+        let shown = blocking(move || -> Outcome<Vec<String>> {
+            let workspace = chats.workspace()?;
+            let mut shown = Vec::new();
+            for id in &discussion_ids {
+                shown.extend(workspace.chat_shown_by_discussion(id)?);
+            }
+            Ok(shown)
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))??;
+        for chat_id in shown {
+            self.mark_read(&chat_id).await?;
+        }
+        Ok(())
+    }
+
     /// Write settled answers to their discussions. Cheap when nothing is waiting.
     pub fn publish_agent_answers(&self) {
         let published = self

@@ -396,6 +396,25 @@ impl Workspace {
             .optional()?)
     }
 
+    /// The discussion's Chat when the latest ended Turn is published in it: reading the
+    /// discussion then reads that outcome. A Turn it never received stays for the Chat.
+    pub fn chat_shown_by_discussion(&self, discussion_id: &str) -> Result<Option<String>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT d.chat_id FROM discussion_chats d
+                 JOIN agent_requests r
+                   ON r.discussion_id = d.discussion_id AND r.chat_id = d.chat_id
+                 WHERE d.discussion_id = ?1 AND r.answer_entry_id IS NOT NULL
+                   AND r.turn_id = (SELECT id FROM chat_turns
+                                    WHERE chat_id = d.chat_id AND state <> 'active'
+                                    ORDER BY position DESC LIMIT 1)",
+                [discussion_id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     /// Every request made from a discussion on this desktop, oldest first.
     pub fn agent_requests(&self, discussion_id: &str) -> Result<Vec<AgentRequest>, Error> {
         self.read(|workspace| {

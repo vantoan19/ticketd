@@ -85,6 +85,10 @@ export const discussions = {
         offset,
       }),
     ),
+  /** The person is reading these: their Chats' published answers are read. */
+  seen: async (discussionIds: string[]) => {
+    await invoke("discussions_seen", { discussionIds });
+  },
   thread: async (id: string, offset = 0) =>
     threadSchema.parse(await invoke("discussion_thread", { id, offset })),
   start: async (

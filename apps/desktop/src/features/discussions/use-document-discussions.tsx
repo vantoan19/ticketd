@@ -87,6 +87,13 @@ export function useDocumentDiscussions({
 
   useMarks(body, items);
 
+  // An answer on screen here is read in the discussion's Chat too.
+  useEffect(() => {
+    if (!open || items.length === 0) return;
+    // A failure leaves the Chat unread, where it can still be read.
+    discussions.seen(items.map((item) => item.id)).catch(() => {});
+  }, [open, items]);
+
   /** Runs one write. A retry of the same words reuses its request ID. */
   const write = async (
     key: string,

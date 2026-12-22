@@ -54,6 +54,8 @@ pub struct AgentHome {
 pub struct AgentChats {
     pub agent_id: String,
     pub name: String,
+    /// The Chat app the Agent runs with, such as `codex`.
+    pub harness: String,
     pub chat_ids: Vec<String>,
 }
 
@@ -105,6 +107,7 @@ impl Workspace {
                     Some(AgentChats {
                         agent_id: agent.id,
                         name: agent.name,
+                        harness: agent.runs_with.harness.as_str().to_owned(),
                         chat_ids: chat_ids.into_iter().collect(),
                     })
                 })

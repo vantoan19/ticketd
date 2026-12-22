@@ -426,3 +426,46 @@ fn a_chat_without_a_discussion_is_ordinary_and_typing_in_one_publishes_nothing()
     ));
     assert_eq!(f.entries().len(), 2);
 }
+
+#[test]
+fn a_published_answer_is_readable_at_the_source_until_the_chat_moves_on() {
+    let mut f = fixture();
+    let request = f.ask("request-1", "Can it charge twice?");
+    let chat = request.chat_id.clone();
+    f.send(&request, "Can it charge twice?");
+    f.answer(&request, "turn-1", "Yes, without a key.");
+    // Settled but not yet in the discussion: reading the source has shown nothing.
+    assert_eq!(f.shown(), None);
+
+    f.workspace.publish_agent_answers().unwrap();
+    assert_eq!(f.shown(), Some(chat.clone()));
+
+    // A later Turn the discussion never received is only readable in the Chat.
+    f.observe(
+        &chat,
+        vec![
+            ChatObservation::TurnStarted {
+                turn_id: "turn-2".into(),
+                native_turn_id: None,
+                origin: None,
+            },
+            ChatObservation::TurnEnded {
+                turn_id: "turn-2".into(),
+                state: ChatTurnState::Failed,
+                detail: None,
+                problem: None,
+                problem_resets_at: None,
+                ending: None,
+            },
+        ],
+    );
+    assert_eq!(f.shown(), None);
+}
+
+impl Fixture {
+    fn shown(&self) -> Option<String> {
+        self.workspace
+            .chat_shown_by_discussion(&self.discussion)
+            .unwrap()
+    }
+}

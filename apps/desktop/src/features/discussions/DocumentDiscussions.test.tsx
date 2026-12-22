@@ -20,6 +20,7 @@ vi.mock("@/lib/api/discussions", () => ({
     reply: vi.fn(),
     setResolved: vi.fn(),
     relocate: vi.fn(),
+    seen: vi.fn(async () => {}),
   },
 }));
 
@@ -237,5 +238,18 @@ describe("Document discussions", () => {
     expect(await screen.findByText("Is this safe?")).toBeTruthy();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
+  });
+});
+
+describe("one attention state with the discussion's Chat", () => {
+  it("reads the answers only once the comments are on screen", async () => {
+    vi.mocked(discussions.list).mockResolvedValue(page(discussion()));
+    render(<Harness />);
+    await screen.findByRole("button", { name: "Comments (1)" });
+    expect(discussions.seen).not.toHaveBeenCalled();
+
+    await open();
+
+    await waitFor(() => expect(discussions.seen).toHaveBeenCalledWith(["d1"]));
   });
 });

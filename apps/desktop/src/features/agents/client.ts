@@ -3,6 +3,7 @@ import { z } from "zod";
 import { automationsClient } from "@/features/automations/client";
 import type { Agent as WireAgent } from "@/lib/api/bindings/Agent";
 import type { AgentChanges } from "@/lib/api/bindings/AgentChanges";
+import type { AgentChats as WireChats } from "@/lib/api/bindings/AgentChats";
 import type { AgentHome as WireHome } from "@/lib/api/bindings/AgentHome";
 import type { AgentSaved as WireSaved } from "@/lib/api/bindings/AgentSaved";
 import type { BridgeCommand } from "@/lib/api/bridge-commands";
@@ -43,7 +44,19 @@ const homeSchema = z.object({
 });
 export type AgentHome = ValidatedWire<typeof homeSchema, WireHome>;
 
+const chatsSchema = z.object({
+  agent_id: z.string(),
+  name: z.string(),
+  harness: z.string(),
+  chat_ids: z.array(z.string()),
+});
+export type AgentChats = ValidatedWire<typeof chatsSchema, WireChats>;
+
 export const agentsClient = {
+  /** The saved Agents that have a Chat on this computer. */
+  async chats(): Promise<AgentChats[]> {
+    return z.array(chatsSchema).parse(await invoke("agent_chats"));
+  },
   async list(): Promise<Agent[]> {
     return z.array(agentSchema).parse(await invoke("agent_list"));
   },

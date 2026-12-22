@@ -8761,3 +8761,100 @@ test("ChatsView reads single-scope lists through listChats without calling listA
   expect(listChats).toHaveBeenCalledWith("archived");
   expect(listAttentionChats).not.toHaveBeenCalled();
 });
+
+const agentChats = (chat_ids: string[], harness = "codex") => [
+  { agent_id: "a-review", name: "Reviewer", harness, chat_ids },
+  { agent_id: "a-pay", name: "Payments", harness, chat_ids: ["c-working"] },
+];
+const requestChats = () =>
+  [
+    {
+      chat: chatState({
+        id: "c-approval",
+        title: "Approval Chat",
+        activity: "waiting",
+      }),
+      items: [approval],
+      created_at: "2026-11-10T10:07:00Z",
+    },
+    {
+      chat: chatState({
+        id: "c-interrupted",
+        title: "Interrupted Chat",
+        activity: "interrupted",
+      }),
+      created_at: "2026-11-10T10:06:00Z",
+    },
+    {
+      chat: chatState({
+        id: "c-working",
+        title: "Working Chat",
+        activity: "working",
+      }),
+      created_at: "2026-11-10T10:05:00Z",
+    },
+  ] satisfies MockChat[];
+const rowTitles = () =>
+  [...document.querySelectorAll(".chat-row-title")].map((title) =>
+    title.textContent?.replace(/, .*$/, ""),
+  );
+
+test("filters requests to one Agent, together with the status filters, from the keyboard", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "agent_chats"
+      ? agentChats(["c-approval", "c-interrupted"])
+      : null,
+  );
+  await open(requestChats());
+  const user = userEvent.setup();
+
+  const picker = await screen.findByRole("button", { name: "Agent: All" });
+  picker.focus();
+  await user.keyboard("{Enter}");
+  await user.click(
+    await screen.findByRole("menuitemradio", { name: "Reviewer" }),
+  );
+
+  expect(rowTitles()).toEqual(["Approval Chat", "Interrupted Chat"]);
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Agent: Reviewer" }),
+    ),
+  );
+  await user.click(screen.getByRole("radio", { name: "Needs you" }));
+  expect(rowTitles()).toEqual(["Approval Chat"]);
+});
+
+test("says when the chosen Agent's Chat app cannot run on this computer", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "agent_chats"
+      ? agentChats(["c-approval"], "claude_code")
+      : null,
+  );
+  await open(requestChats(), undefined, {
+    wrapClient: (client) => ({
+      ...client,
+      harnesses: async () => [
+        {
+          id: "claude_code",
+          name: "Claude Code",
+          status: "not_installed",
+          usable: false,
+        },
+      ],
+    }),
+  });
+  const user = userEvent.setup();
+
+  (await screen.findByRole("button", { name: "Agent: All" })).focus();
+  await user.keyboard("{Enter}");
+  await user.click(
+    await screen.findByRole("menuitemradio", { name: "Reviewer" }),
+  );
+
+  expect(
+    await screen.findByText(
+      "Claude Code isn't available on this computer, so Reviewer can't run here.",
+    ),
+  ).toBeTruthy();
+});
