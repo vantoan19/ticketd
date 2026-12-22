@@ -147,7 +147,7 @@ fn a_skipped_memory_stays_saved_and_a_source_match_is_enough() {
             })
             .unwrap()
     };
-    assert_eq!(ask(&[]), [saved.clone()]);
+    assert_eq!(ask(&[]), std::slice::from_ref(&saved));
     assert!(ask(std::slice::from_ref(&saved.id)).is_empty());
     assert_eq!(workspace.agent_memory(&saved.id).unwrap(), saved);
 }
@@ -189,7 +189,7 @@ fn a_suggestion_is_recalled_only_after_the_person_accepts_it() {
         .unwrap();
     assert_eq!(offered.status, MemoryStatus::Suggested);
     assert!(recalled(&workspace, &reviewer, None, "lists").is_empty());
-    assert_eq!(workspace.agent_memories(&reviewer).unwrap(), [offered.clone()]);
+    assert_eq!(workspace.agent_memories(&reviewer).unwrap(), std::slice::from_ref(&offered));
 
     let saved: AgentMemory = workspace.accept_agent_memory_suggestion(&offered.id).unwrap();
     assert_eq!((saved.id.as_str(), saved.status), (offered.id.as_str(), MemoryStatus::Saved));

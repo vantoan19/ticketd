@@ -22,8 +22,8 @@ pub(crate) const STORAGE: Storage = Storage {
         requires: &[],
         apply: |transaction| {
             transaction.execute_batch(
-                "CREATE TABLE agent_memories (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, project_id TEXT, all_projects INTEGER NOT NULL, text TEXT NOT NULL, source TEXT, forgotten INTEGER NOT NULL DEFAULT 0, alternatives TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL);
-                 CREATE TABLE agent_memory_suggestions (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, project_id TEXT, all_projects INTEGER NOT NULL, text TEXT NOT NULL, source TEXT, created_at TEXT NOT NULL);",
+                "CREATE TABLE IF NOT EXISTS agent_memories (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, project_id TEXT, all_projects INTEGER NOT NULL, text TEXT NOT NULL, source TEXT, forgotten INTEGER NOT NULL DEFAULT 0, alternatives TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL);
+                 CREATE TABLE IF NOT EXISTS agent_memory_suggestions (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, project_id TEXT, all_projects INTEGER NOT NULL, text TEXT NOT NULL, source TEXT, created_at TEXT NOT NULL);",
             )?;
             crate::sync::migrate_agent_memory_capture(transaction)
         },

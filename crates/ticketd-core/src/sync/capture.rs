@@ -187,9 +187,9 @@ pub(crate) fn migrate_agent_memory_capture(connection: &Connection) -> Result<()
     let kind = RecordKind::AgentMemory.as_str();
     let (old, new) = (mark(kind, "OLD", "id"), mark(kind, "NEW", "id"));
     connection.execute_batch(&format!(
-        "CREATE TRIGGER sync_capture_agent_memories_insert AFTER INSERT ON agent_memories
+        "CREATE TRIGGER IF NOT EXISTS sync_capture_agent_memories_insert AFTER INSERT ON agent_memories
          WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {new} END;
-         CREATE TRIGGER sync_capture_agent_memories_update AFTER UPDATE ON agent_memories
+         CREATE TRIGGER IF NOT EXISTS sync_capture_agent_memories_update AFTER UPDATE ON agent_memories
          WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {old}{new} END;"
     ))?;
     Ok(())
