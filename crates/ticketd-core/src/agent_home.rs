@@ -152,6 +152,10 @@ impl Workspace {
                     let _ = write!(text, "\n\n{label}:\n{}", value.trim());
                 }
             }
+            let workspace_guide = self.adviser_guide(chat_id, &agent)?;
+            if let Some(guide) = workspace_guide {
+                let _ = write!(text, "\n\n{guide}");
+            }
             text.push_str("\n\nEnd of Agent defaults.");
             Ok(Some(text))
         })

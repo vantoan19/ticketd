@@ -7,8 +7,8 @@ use std::{
 use clap::{Args, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use std::io::{Read, Write};
 use ticketd_core::{
-    ActivityPatch, Availability, BatchOperation, ContextOptions, DiscussionSource, DocumentPatch,
-    EvidenceInput, EvidenceKind, LibraryTagFilter, NewSelection, ProjectRemoteChange,
+    ActivityPatch, AdviceState, Availability, BatchOperation, ContextOptions, DiscussionSource, DocumentPatch,
+    EvidenceInput, EvidenceKind, LibraryTagFilter, NewAdvice, NewSelection, ProjectRemoteChange,
     RestoreOutcome, Status, TagCollection, TicketFilter, TicketPatch, TicketTagGroupFilter,
     TicketWorkAction, Workspace, WriteRequest, WriteResult,
 };
@@ -777,6 +777,11 @@ enum Command {
         #[command(subcommand)]
         command: AgentCommand,
     },
+    /// Ask an Agent on your list of advisers, from the Chat you are answering in
+    Advice {
+        #[command(subcommand)]
+        command: AdviceCommand,
+    },
     /// Manage repository projects
     Project {
         #[command(subcommand)]
@@ -1536,6 +1541,34 @@ enum PlanCommand {
         agent: Option<String>,
     },
 }
+#[derive(Subcommand)]
+enum AdviceCommand {
+    /// Ask one question. The desktop sends it to the adviser in a Chat of its own
+    Ask {
+        /// The adviser's ID or handle
+        adviser: String,
+        /// The Chat you are answering in
+        #[arg(long)]
+        chat: String,
+        #[arg(long, allow_hyphen_values = true)]
+        question: String,
+        /// Repeat with the same ID to get the same request
+        #[arg(long)]
+        request_id: Option<String>,
+    },
+    /// Wait until the advice is answered, timed out, failed or stopped
+    Wait {
+        id: String,
+        /// Stop waiting after this long and print where it stands
+        #[arg(long, default_value_t = 660)]
+        seconds: u64,
+    },
+    /// Show one request for advice
+    Show { id: String },
+    /// Ask again after a timeout or a failure
+    Retry { id: String },
+}
+
 #[derive(Subcommand)]
 enum AgentCommand {
     /// List saved Agents, by name
@@ -2752,6 +2785,39 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     serde_json::to_string(&workspace.update_agent(&current.id, changes)?)?
                 }
             }
+        }
+        Command::Advice { command } => {
+            if origin.automation_run_id.is_some() {
+                return Err("an Automation run cannot ask for advice".into());
+            }
+            let advice = match command {
+                AdviceCommand::Ask {
+                    adviser,
+                    chat,
+                    question,
+                    request_id,
+                } => workspace.request_advice(NewAdvice {
+                    request_id: request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+                    lead_chat_id: chat,
+                    adviser,
+                    question,
+                })?,
+                AdviceCommand::Wait { id, seconds } => {
+                    let until = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+                    loop {
+                        let advice = workspace.advice(&id)?;
+                        if !matches!(advice.state, AdviceState::Waiting | AdviceState::Asking)
+                            || std::time::Instant::now() >= until
+                        {
+                            break advice;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                    }
+                }
+                AdviceCommand::Show { id } => workspace.advice(&id)?,
+                AdviceCommand::Retry { id } => workspace.retry_advice(&id)?,
+            };
+            serde_json::to_string(&advice)?
         }
         Command::Project { command } => match command {
             ProjectCommand::Create {

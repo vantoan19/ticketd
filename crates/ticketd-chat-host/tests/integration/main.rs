@@ -6,6 +6,7 @@
 #[cfg(unix)]
 mod antigravity;
 mod addressed;
+mod advice;
 mod context;
 mod fake_adapter;
 mod live_steer;

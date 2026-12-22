@@ -223,6 +223,7 @@ pub use attachments::{
     TicketFile,
 };
 pub use ticketd_s3 as s3;
+mod advice;
 mod agent_home;
 mod agents;
 mod automation_advance;
@@ -244,6 +245,9 @@ mod events;
 pub use activities::{
     Activity, ActivityFeedEntry, ActivityPatch, AgentUpdate, LatestUpdate, ReportedUpdate,
     UpdateBrief,
+};
+pub use advice::{
+    ADVICE_TIMEOUT_MS, Advice, AdviceDispatch, AdviceState, NewAdvice,
 };
 pub use agent_home::AgentHome;
 pub use agents::{Agent, AgentChanges, AgentSaved, RunsWith};
@@ -556,6 +560,9 @@ pub enum Error {
     ConnectSourceChanged,
     #[error("agent '{0}' was not found")]
     AutomationAgentNotFound(String),
+    /// Why a request for advice between Agents was refused.
+    #[error("{0}")]
+    Advice(String),
     #[error("{0}")]
     InvalidAgent(String),
     #[error("This Agent already has another Home Chat. Open it, or start a new one from it.")]

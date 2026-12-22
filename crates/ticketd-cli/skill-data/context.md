@@ -81,6 +81,21 @@ whole Document. The quote is the text as it reads, without Markdown marks; add
 `attached`, `ambiguous` or `missing` after edits; relocate only when the person
 asks, to another quote or with `--whole`.
 
+## Advice between Agents
+
+When your Chat's context names advisers, you may ask one of them one question:
+
+```sh
+ticketd advice ask @payments --chat CHAT_ID --question "Is the retry idempotent?"
+ticketd advice wait ADVICE_ID
+ticketd advice retry ADVICE_ID
+```
+
+The command in your context has the Chat ID. Send only the question: ticketd adds the
+approved excerpts, and the adviser answers in a Chat of its own. You stay responsible
+for the answer. When the state is `timed_out` or `failed`, say what is missing and offer
+a retry. An adviser cannot ask anyone else.
+
 ## Document and File tags
 
 ```sh

@@ -1,0 +1,801 @@
+//! Advice: a lead Agent asks an Agent on its allowed list a question, one level deep, in
+//! a Chat of the adviser's own. The lead stays responsible for the answer.
+//!
+//! The record here is the request and its attempts. What the adviser said is read from
+//! committed Chat facts, only for the attempt that is current. Nothing here runs a
+//! Harness: the desktop asks what is to be sent ([`Workspace::dispatch_advice`]) and
+//! what came of it ([`Workspace::settle_advice`]). Times are passed in, so the caller
+//! owns the clock.
+
+use std::fmt::Write;
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
+use crate::harnesses::{HARNESS_DESCRIPTORS, UnattendedSupport, find_descriptor};
+use crate::{
+    AddressedInput, Addressing, Agent, AgentHarness, ChatDelivery, ChatSettledResult,
+    ChatTurnState, ContextSection, ContextSectionKind, Error, NewChat, Workspace,
+};
+
+pub(crate) const STORAGE: Storage = Storage {
+    baseline: &[],
+    migrations: &[Migration {
+        id: "advice.create",
+        requires: &["chats.addressed_input", "agent-advisers", "agent-home-chats"],
+        apply: |tx| {
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS advice_requests (
+                   id TEXT NOT NULL PRIMARY KEY, lead_chat_id TEXT NOT NULL,
+                   lead_message_id TEXT NOT NULL, lead_turn_id TEXT NOT NULL,
+                   lead_agent_id TEXT NOT NULL, adviser_id TEXT NOT NULL,
+                   adviser_name TEXT NOT NULL, question TEXT NOT NULL, excerpts TEXT NOT NULL,
+                   state TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 1, answer TEXT,
+                   resumed INTEGER NOT NULL DEFAULT 0, generation TEXT NOT NULL,
+                   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));
+                 CREATE INDEX IF NOT EXISTS advice_requests_lead
+                   ON advice_requests(lead_chat_id);
+                 CREATE TABLE IF NOT EXISTS advice_attempts (
+                   request_id TEXT NOT NULL, number INTEGER NOT NULL, chat_id TEXT NOT NULL,
+                   command_id TEXT NOT NULL, deadline_ms INTEGER NOT NULL,
+                   PRIMARY KEY (request_id, number));
+                 CREATE INDEX IF NOT EXISTS advice_attempts_chat ON advice_attempts(chat_id);",
+            )?;
+            Ok(())
+        },
+        tables: &[
+            Table::omitted(
+                "advice_requests",
+                "device-local private exchange between Agents",
+                Unchanged,
+            ),
+            Table::omitted(
+                "advice_attempts",
+                "device-local Chats and deadlines of advice attempts",
+                Unchanged,
+            ),
+        ],
+    }],
+};
+
+/// How long one attempt may take before the lead is told there is a gap.
+pub const ADVICE_TIMEOUT_MS: i64 = 10 * 60 * 1000;
+const QUESTION_CHARS: usize = 8_000;
+
+/// What a lead asks. Only the question is taken from it: the source material comes from
+/// what the person approved for the lead's own request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewAdvice {
+    /// Repeating a request with this ID returns it.
+    pub request_id: String,
+    /// The Chat the lead is answering in now.
+    pub lead_chat_id: String,
+    /// The adviser's ID or handle.
+    pub adviser: String,
+    pub question: String,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AdviceState {
+    /// Saved; not yet handed to the adviser.
+    Waiting,
+    Asking,
+    Answered,
+    /// No answer in time. It can be retried.
+    TimedOut,
+    /// The adviser ended without a final answer. It can be retried.
+    Failed,
+    /// Stopped with the lead's request.
+    Cancelled,
+    /// The desktop quit first. It waits for the person to resume.
+    Interrupted,
+}
+
+impl AdviceState {
+    fn stored(self) -> &'static str {
+        match self {
+            Self::Waiting | Self::Asking => "open",
+            Self::Answered => "answered",
+            Self::TimedOut => "timed_out",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::Interrupted => "interrupted",
+        }
+    }
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Advice {
+    pub id: String,
+    pub lead_chat_id: String,
+    /// The lead's input this advice was asked for.
+    pub lead_message_id: String,
+    pub lead_agent_id: String,
+    pub adviser_id: String,
+    pub adviser_name: String,
+    pub question: String,
+    /// The adviser's Chat for the current attempt, where the exchange can be read.
+    pub chat_id: Option<String>,
+    pub attempt: u32,
+    pub state: AdviceState,
+    pub answer: Option<String>,
+    /// It was stopped, and the adviser's Turn has not been seen to end.
+    pub stop_unconfirmed: bool,
+}
+
+/// One saved attempt the desktop still has to send, exactly once, as `command_id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdviceDispatch {
+    pub advice_id: String,
+    pub chat_id: String,
+    pub command_id: String,
+    pub question: String,
+}
+
+struct Stored {
+    advice: Advice,
+    lead_turn_id: String,
+    excerpts: String,
+    resumed: bool,
+    generation: String,
+    command_id: Option<String>,
+    deadline_ms: i64,
+    state: String,
+}
+
+const SELECT: &str = "SELECT r.id, r.lead_chat_id, r.lead_message_id, r.lead_agent_id,
+        r.adviser_id, r.adviser_name, r.question, r.attempt, r.answer, r.lead_turn_id,
+        r.excerpts, r.resumed, r.generation, r.state, a.chat_id, a.command_id, a.deadline_ms
+     FROM advice_requests r
+     LEFT JOIN advice_attempts a ON a.request_id = r.id AND a.number = r.attempt";
+
+fn stored_row(row: &Row<'_>) -> rusqlite::Result<Stored> {
+    Ok(Stored {
+        advice: Advice {
+            id: row.get(0)?,
+            lead_chat_id: row.get(1)?,
+            lead_message_id: row.get(2)?,
+            lead_agent_id: row.get(3)?,
+            adviser_id: row.get(4)?,
+            adviser_name: row.get(5)?,
+            question: row.get(6)?,
+            attempt: row.get(7)?,
+            answer: row.get(8)?,
+            chat_id: row.get(14)?,
+            // Both are worked out by `view`.
+            state: AdviceState::Waiting,
+            stop_unconfirmed: false,
+        },
+        lead_turn_id: row.get(9)?,
+        excerpts: row.get(10)?,
+        resumed: row.get(11)?,
+        generation: row.get(12)?,
+        state: row.get(13)?,
+        command_id: row.get(15)?,
+        deadline_ms: row.get::<_, Option<i64>>(16)?.unwrap_or_default(),
+    })
+}
+
+fn stored(connection: &Connection, filter: &str, value: &str) -> Result<Vec<Stored>, Error> {
+    let mut statement =
+        connection.prepare(&format!("{SELECT} WHERE {filter} ORDER BY r.rowid"))?;
+    Ok(statement
+        .query_map([value], stored_row)?
+        .collect::<Result<_, _>>()?)
+}
+
+fn one(connection: &Connection, id: &str) -> Result<Stored, Error> {
+    stored(connection, "r.id = ?1", id)?
+        .pop()
+        .ok_or_else(|| Error::Advice("that request for advice is unknown".into()))
+}
+
+fn refused(reason: impl Into<String>) -> Error {
+    Error::Advice(reason.into())
+}
+
+/// Whether the Chat app only takes messages the person sends (ADR 0025).
+fn person_driven(harness: &AgentHarness) -> bool {
+    find_descriptor(HARNESS_DESCRIPTORS, harness.as_str()).is_none_or(|descriptor| {
+        matches!(descriptor.unattended, UnattendedSupport::Unsupported { .. })
+    })
+}
+
+fn direct_question(adviser: &Agent) -> String {
+    format!(
+        "{} runs with a Chat app that only takes messages you send. Nothing was sent: offer the \
+         person a direct question to @{} instead.",
+        adviser.name, adviser.handle
+    )
+}
+
+/// The saved Chat input of an attempt: the host records it under the command ID.
+fn input_of(connection: &Connection, command_id: &str) -> Result<Option<String>, Error> {
+    Ok(crate::write_scope::request_outcome(connection, command_id)?
+        .and_then(|(_, outcome)| serde_json::from_str::<String>(&outcome).ok()))
+}
+
+fn section(id: String, kind: ContextSectionKind, body: String) -> ContextSection {
+    let version = Sha256::digest(body.as_bytes())
+        .iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    ContextSection {
+        id,
+        version,
+        kind,
+        body,
+    }
+}
+
+fn quoted(text: &str) -> String {
+    text.lines()
+        .map(|line| format!("> {line}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+impl Workspace {
+    /// The Agent that answers in this Chat: the addressed participant, or the Agent whose
+    /// Home it is.
+    fn lead_of(&self, chat_id: &str) -> Result<Option<String>, Error> {
+        if let Some(participant) = self.chat_participant(chat_id)? {
+            return Ok(Some(participant));
+        }
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT agent_id FROM agent_home_chats WHERE chat_id = ?1",
+                [chat_id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// The advice whose adviser answers in this Chat, if it is an advice Chat.
+    fn advice_of_chat(&self, chat_id: &str) -> Result<Option<Stored>, Error> {
+        Ok(stored(
+            &self.connection,
+            "r.id = (SELECT request_id FROM advice_attempts WHERE chat_id = ?1)",
+            chat_id,
+        )?
+        .pop())
+    }
+
+    /// Save a lead's question for one of its allowed advisers. Accepted only while the
+    /// lead is answering in that Chat. Nothing is sent here.
+    pub fn request_advice(&mut self, request: NewAdvice) -> Result<Advice, Error> {
+        let question = request.question.trim().to_owned();
+        if question.is_empty() || question.chars().count() > QUESTION_CHARS {
+            return Err(refused(format!(
+                "a question is 1 to {QUESTION_CHARS} characters"
+            )));
+        }
+        self.in_immediate_write(|workspace| {
+            let adviser = workspace.find_agent(&request.adviser)?;
+            if let Some(known) =
+                stored(&workspace.connection, "r.id = ?1", &request.request_id)?.pop()
+            {
+                if known.advice.lead_chat_id != request.lead_chat_id
+                    || known.advice.adviser_id != adviser.id
+                    || known.advice.question != question
+                {
+                    return Err(Error::RequestConflict(request.request_id.clone()));
+                }
+                return workspace.advice_view(known);
+            }
+            if workspace.advice_of_chat(&request.lead_chat_id)?.is_some() {
+                return Err(refused(
+                    "an Agent that was asked for advice cannot ask another. Answer yourself.",
+                ));
+            }
+            let lead = match workspace.lead_of(&request.lead_chat_id)? {
+                Some(lead) => workspace.agent(&lead)?,
+                None => return Err(refused("this Chat is not answered by a saved Agent")),
+            };
+            if !lead.advisers.contains(&adviser.id) {
+                return Err(refused(format!(
+                    "{} is not on {}'s list of advisers",
+                    adviser.name, lead.name
+                )));
+            }
+            if person_driven(&adviser.runs_with.harness) {
+                return Err(refused(direct_question(&adviser)));
+            }
+            let Some(turn) = workspace.chat(&request.lead_chat_id)?.active_turn else {
+                return Err(refused("advice can be asked only while you are answering"));
+            };
+            // The harness's acknowledgment may not be recorded yet: then the Chat's latest
+            // unmatched submission is the one being answered.
+            let message_id: Option<String> = workspace
+                .connection
+                .query_row(
+                    "SELECT a.message_id FROM chat_submission_attempts a
+                     JOIN chat_messages m ON m.id = a.message_id
+                     WHERE m.chat_id = ?1 AND (a.turn_id = ?2 OR a.turn_id IS NULL)
+                     ORDER BY a.turn_id IS NULL,
+                       CASE WHEN a.turn_id IS NULL THEN -a.rowid ELSE a.rowid END
+                     LIMIT 1",
+                    [&request.lead_chat_id, &turn.id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(message_id) = message_id else {
+                return Err(refused("advice can be asked only while you are answering"));
+            };
+            let generation = crate::chats::journal::workspace_generation(&workspace.connection)?;
+            // Participation supplies what the person approved for the lead's request.
+            let excerpts: Vec<ContextSection> = Vec::new();
+            workspace.connection.execute(
+                "INSERT INTO advice_requests (id, lead_chat_id, lead_message_id, lead_turn_id,
+                   lead_agent_id, adviser_id, adviser_name, question, excerpts, state, generation)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'open', ?10)",
+                params![
+                    request.request_id,
+                    request.lead_chat_id,
+                    message_id,
+                    turn.id,
+                    lead.id,
+                    adviser.id,
+                    adviser.name,
+                    question,
+                    serde_json::to_string(&excerpts)?,
+                    generation,
+                ],
+            )?;
+            let known = one(&workspace.connection, &request.request_id)?;
+            workspace.advice_view(known)
+        })
+    }
+
+    pub fn advice(&self, id: &str) -> Result<Advice, Error> {
+        self.read(|workspace| workspace.advice_view(one(&workspace.connection, id)?))
+    }
+
+    /// What this Chat's lead asked for, oldest first.
+    pub fn advice_asked_in(&self, lead_chat_id: &str) -> Result<Vec<Advice>, Error> {
+        self.read(|workspace| {
+            stored(&workspace.connection, "r.lead_chat_id = ?1", lead_chat_id)?
+                .into_iter()
+                .map(|request| workspace.advice_view(request))
+                .collect()
+        })
+    }
+
+    fn advice_view(&self, request: Stored) -> Result<Advice, Error> {
+        let mut advice = request.advice;
+        let sent = match &request.command_id {
+            Some(command) => input_of(&self.connection, command)?,
+            None => None,
+        };
+        advice.state = match request.state.as_str() {
+            "open" if sent.is_some() => AdviceState::Asking,
+            "open" => AdviceState::Waiting,
+            "answered" => AdviceState::Answered,
+            "timed_out" => AdviceState::TimedOut,
+            "failed" => AdviceState::Failed,
+            "cancelled" => AdviceState::Cancelled,
+            "interrupted" => AdviceState::Interrupted,
+            other => return Err(refused(format!("unknown advice state {other:?}"))),
+        };
+        if let (Some(chat_id), Some(message), None) = (&advice.chat_id, &sent, &advice.answer) {
+            advice.stop_unconfirmed = matches!(
+                advice.state,
+                AdviceState::Cancelled | AdviceState::TimedOut
+            ) && match self.chat_settled_result(chat_id, message) {
+                Ok(ChatSettledResult::Unconfirmed) => true,
+                Ok(ChatSettledResult::Unanswered { state, .. }) => state == ChatTurnState::Unknown,
+                Ok(ChatSettledResult::Waiting) => self.chat(chat_id)?.active_turn.is_some(),
+                Ok(_) | Err(Error::Chat(_)) => false,
+                Err(error) => return Err(error),
+            };
+        }
+        Ok(advice)
+    }
+
+    fn set_advice_state(&self, id: &str, state: AdviceState) -> Result<(), Error> {
+        self.connection.execute(
+            "UPDATE advice_requests SET state = ?2 WHERE id = ?1",
+            params![id, state.stored()],
+        )?;
+        Ok(())
+    }
+
+    /// Give every open request that has none an attempt, with its own Chat and deadline,
+    /// and return the attempts whose question is not yet saved as that Chat's input.
+    /// Permission and the adviser's Chat app are checked again.
+    pub fn dispatch_advice(
+        &mut self,
+        now_ms: i64,
+        timeout_ms: i64,
+    ) -> Result<Vec<AdviceDispatch>, Error> {
+        self.in_immediate_write(|workspace| {
+            let generation = crate::chats::journal::workspace_generation(&workspace.connection)?;
+            let mut pending = Vec::new();
+            for request in stored(&workspace.connection, "r.state = ?1", "open")? {
+                let id = request.advice.id.clone();
+                // A restore leaves requests behind without the authority to send.
+                if request.generation != generation {
+                    workspace.set_advice_state(&id, AdviceState::Cancelled)?;
+                    continue;
+                }
+                let (chat_id, command_id) = match (request.advice.chat_id, request.command_id) {
+                    (Some(chat), Some(command)) => {
+                        if input_of(&workspace.connection, &command)?.is_some() {
+                            continue;
+                        }
+                        (chat, command)
+                    }
+                    _ => {
+                        let lead = workspace.agent(&request.advice.lead_agent_id);
+                        let adviser = workspace.agent(&request.advice.adviser_id);
+                        let (Ok(lead), Ok(adviser)) = (lead, adviser) else {
+                            workspace.set_advice_state(&id, AdviceState::Failed)?;
+                            continue;
+                        };
+                        if !lead.advisers.contains(&adviser.id)
+                            || person_driven(&adviser.runs_with.harness)
+                        {
+                            workspace.set_advice_state(&id, AdviceState::Failed)?;
+                            continue;
+                        }
+                        let lead_chat = workspace.chat(&request.advice.lead_chat_id)?;
+                        let chat = crate::chats::create_chat_in(
+                            &workspace.connection,
+                            None,
+                            NewChat {
+                                title: Some(format!("Advice from {}", adviser.name)),
+                                harness: adviser.runs_with.harness.as_str().to_owned(),
+                                execution_folder: lead_chat.execution_folder,
+                                folder_managed: false,
+                                links: lead_chat.links,
+                            },
+                        )?;
+                        let command = Uuid::new_v4().to_string();
+                        workspace.connection.execute(
+                            "INSERT INTO advice_attempts
+                             (request_id, number, chat_id, command_id, deadline_ms)
+                             VALUES (?1, ?2, ?3, ?4, ?5)",
+                            params![
+                                id,
+                                request.advice.attempt,
+                                chat.id,
+                                command,
+                                now_ms.saturating_add(timeout_ms)
+                            ],
+                        )?;
+                        (chat.id, command)
+                    }
+                };
+                pending.push(AdviceDispatch {
+                    advice_id: id,
+                    chat_id,
+                    command_id,
+                    question: request.advice.question,
+                });
+            }
+            Ok(pending)
+        })
+    }
+
+    /// The final answer of the current attempt, if Chat facts establish one. `Ok(None)`
+    /// while it may still come; `Ok(Some(None))` when it never will.
+    fn advice_answer(&self, request: &Stored) -> Result<Option<Option<String>>, Error> {
+        let (Some(chat_id), Some(command)) = (&request.advice.chat_id, &request.command_id) else {
+            return Ok(None);
+        };
+        let Some(message) = input_of(&self.connection, command)? else {
+            return Ok(None);
+        };
+        Ok(match self.chat_settled_result(chat_id, &message) {
+            Ok(ChatSettledResult::Answered { text, .. }) => Some(Some(text)),
+            Ok(ChatSettledResult::Unanswered { .. } | ChatSettledResult::SetAside)
+            | Err(Error::Chat(_)) => Some(None),
+            Ok(ChatSettledResult::Waiting | ChatSettledResult::Unconfirmed) => None,
+            Err(error) => return Err(error),
+        })
+    }
+
+    fn save_advice_answer(&self, id: &str, answer: &str) -> Result<(), Error> {
+        self.connection.execute(
+            "UPDATE advice_requests SET state = 'answered', answer = ?2 WHERE id = ?1",
+            params![id, answer],
+        )?;
+        Ok(())
+    }
+
+    /// Record what came of each open request: an answer, a failure, a timeout, or the end
+    /// of the lead's own Turn without one. Returns the adviser Chats to stop.
+    pub fn settle_advice(&mut self, now_ms: i64) -> Result<Vec<String>, Error> {
+        self.in_immediate_write(|workspace| {
+            let mut stop = Vec::new();
+            for request in stored(&workspace.connection, "r.state = ?1", "open")? {
+                let id = &request.advice.id;
+                let lead_stopped: bool = workspace.connection.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM chat_turns
+                     WHERE id = ?1 AND state IN ('failed', 'interrupted'))",
+                    [&request.lead_turn_id],
+                    |row| row.get(0),
+                )?;
+                if lead_stopped && request.advice.attempt == 1 {
+                    workspace.set_advice_state(id, AdviceState::Cancelled)?;
+                    stop.extend(request.advice.chat_id.clone());
+                    continue;
+                }
+                match workspace.advice_answer(&request)? {
+                    Some(Some(answer)) => workspace.save_advice_answer(id, &answer)?,
+                    Some(None) => workspace.set_advice_state(id, AdviceState::Failed)?,
+                    None if request.advice.chat_id.is_some() && now_ms >= request.deadline_ms => {
+                        workspace.set_advice_state(id, AdviceState::TimedOut)?;
+                        stop.extend(request.advice.chat_id.clone());
+                    }
+                    None => {}
+                }
+            }
+            Ok(stop)
+        })
+    }
+
+    /// Ask again, as a new attempt. Only the new one can supply the advice.
+    pub fn retry_advice(&mut self, id: &str) -> Result<Advice, Error> {
+        self.in_immediate_write(|workspace| {
+            let request = one(&workspace.connection, id)?;
+            if !matches!(request.state.as_str(), "timed_out" | "failed") {
+                return Err(refused(
+                    "only advice that timed out or failed can be retried",
+                ));
+            }
+            workspace.connection.execute(
+                "UPDATE advice_requests SET state = 'open', attempt = attempt + 1 WHERE id = ?1",
+                [id],
+            )?;
+            let request = one(&workspace.connection, id)?;
+            workspace.advice_view(request)
+        })
+    }
+
+    /// Withdraw everything outstanding for a lead's Chat before anything is stopped.
+    /// Returns the adviser Chats to stop. Answers already given stay in their Chats.
+    pub fn cancel_advice(&mut self, lead_chat_id: &str) -> Result<Vec<String>, Error> {
+        self.in_immediate_write(|workspace| {
+            let mut stop = Vec::new();
+            for request in stored(&workspace.connection, "r.lead_chat_id = ?1", lead_chat_id)? {
+                if matches!(request.state.as_str(), "open" | "interrupted") {
+                    stop.extend(request.advice.chat_id.clone());
+                }
+                workspace.connection.execute(
+                    "UPDATE advice_requests SET state = 'cancelled', resumed = 0
+                     WHERE id = ?1 AND state != 'answered'",
+                    [&request.advice.id],
+                )?;
+                workspace.connection.execute(
+                    "UPDATE advice_requests SET resumed = 0 WHERE id = ?1",
+                    [&request.advice.id],
+                )?;
+            }
+            Ok(stop)
+        })
+    }
+
+    /// The desktop is quitting, or started after it did: keep the answers that arrived,
+    /// mark the rest interrupted and pause both Chats' queues.
+    pub fn interrupt_advice(&mut self) -> Result<(), Error> {
+        self.in_immediate_write(|workspace| {
+            for request in stored(&workspace.connection, "r.state = ?1", "open")? {
+                let id = request.advice.id.clone();
+                match workspace.advice_answer(&request)? {
+                    Some(Some(answer)) => workspace.save_advice_answer(&id, &answer)?,
+                    _ => workspace.set_advice_state(&id, AdviceState::Interrupted)?,
+                }
+                workspace.set_chat_queue_paused(&request.advice.lead_chat_id, true)?;
+                if let Some(chat) = &request.advice.chat_id {
+                    workspace.set_chat_queue_paused(chat, true)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// The person resumes a lead's Chat. An answer that arrived is supplied with the next
+    /// input, once; unanswered questions are asked again as new attempts.
+    pub fn resume_advice(&mut self, lead_chat_id: &str) -> Result<(), Error> {
+        self.in_immediate_write(|workspace| {
+            for request in stored(&workspace.connection, "r.lead_chat_id = ?1", lead_chat_id)? {
+                let id = &request.advice.id;
+                match request.state.as_str() {
+                    "interrupted" => match workspace.advice_answer(&request)? {
+                        Some(Some(answer)) => {
+                            workspace.save_advice_answer(id, &answer)?;
+                            workspace.mark_resumed(id)?;
+                        }
+                        _ => {
+                            workspace.connection.execute(
+                                "UPDATE advice_requests SET state = 'open', attempt = attempt + 1
+                                 WHERE id = ?1",
+                                [id],
+                            )?;
+                        }
+                    },
+                    "answered" => {
+                        let lead_answered = matches!(
+                            workspace.chat_settled_result(
+                                lead_chat_id,
+                                &request.advice.lead_message_id
+                            )?,
+                            ChatSettledResult::Answered { .. }
+                        );
+                        if !lead_answered {
+                            workspace.mark_resumed(id)?;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn mark_resumed(&self, id: &str) -> Result<(), Error> {
+        self.connection.execute(
+            "UPDATE advice_requests SET resumed = 1 WHERE id = ?1",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    /// The host's question about an input in an adviser's Chat; `None` for any other
+    /// Chat. The adviser gets its own defaults and the approved excerpts only.
+    pub fn address_advice_input(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<Option<Addressing>, Error> {
+        self.read(|workspace| {
+            let Some(request) = workspace.advice_of_chat(chat_id)? else {
+                return Ok(None);
+            };
+            let current = request.advice.chat_id.as_deref() == Some(chat_id);
+            let own: bool = workspace.connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM request_outcomes r
+                 JOIN advice_attempts a ON a.command_id = r.id
+                 WHERE a.chat_id = ?1 AND r.outcome = json_quote(?2))",
+                [chat_id, message_id],
+                |row| row.get(0),
+            )?;
+            if own && (!current || request.state != "open") {
+                return Ok(Some(Addressing::Held {
+                    reason: "this request for advice is no longer waiting".into(),
+                }));
+            }
+            let adviser = match workspace.agent(&request.advice.adviser_id) {
+                Ok(adviser) => adviser,
+                Err(Error::AutomationAgentNotFound(_)) => {
+                    return Ok(Some(Addressing::Held {
+                        reason: "the Agent is no longer available".into(),
+                    }));
+                }
+                Err(error) => return Err(error),
+            };
+            if own && person_driven(&adviser.runs_with.harness) {
+                return Ok(Some(Addressing::Held {
+                    reason: direct_question(&adviser),
+                }));
+            }
+            let mut defaults = format!(
+                "You are {}. Another Agent asked you for advice. Answer its question; it stays \
+                 responsible for what is published, and you cannot ask anyone else.",
+                adviser.name
+            );
+            for part in [&adviser.instructions, &adviser.preferences] {
+                if !part.trim().is_empty() {
+                    defaults.push_str("\n\n");
+                    defaults.push_str(part.trim());
+                }
+            }
+            let mut sections = vec![section(
+                format!("agent:{}:defaults", adviser.id),
+                ContextSectionKind::AgentDefaults,
+                defaults,
+            )];
+            sections.extend(serde_json::from_str::<Vec<ContextSection>>(&request.excerpts)?);
+            Ok(Some(Addressing::Addressed(AddressedInput {
+                participant: adviser.id,
+                sections,
+            })))
+        })
+    }
+
+    /// What a lead is told about its advisers, in the Chat it is answering in.
+    pub(crate) fn adviser_guide(
+        &self,
+        chat_id: &str,
+        lead: &Agent,
+    ) -> Result<Option<String>, Error> {
+        let agents = self.agents()?;
+        let (direct, askable): (Vec<&Agent>, Vec<&Agent>) = agents
+            .iter()
+            .filter(|agent| lead.advisers.contains(&agent.id))
+            .partition(|agent| person_driven(&agent.runs_with.harness));
+        let mut text = String::new();
+        if !askable.is_empty() {
+            let names: Vec<String> = askable
+                .iter()
+                .map(|agent| format!("@{} ({})", agent.handle, agent.name))
+                .collect();
+            // Writing to a String cannot fail.
+            let _ = write!(
+                text,
+                "You may ask these Agents for advice: {}. Run `ticketd advice ask @handle --chat \
+                 {chat_id} --question \"…\"`, then `ticketd advice wait <id>`. Send only the \
+                 question; ticketd adds the approved excerpts. You stay responsible for the \
+                 answer. If no advice comes, say what is missing.",
+                names.join(", ")
+            );
+        }
+        for agent in direct {
+            let _ = write!(
+                text,
+                "\nDo not ask @{0} yourself. If its view would help, offer the person a direct \
+                 question to @{0}.",
+                agent.handle
+            );
+        }
+        Ok((!text.is_empty()).then(|| text.trim().to_owned()))
+    }
+
+    /// Add a lead's advisers, and saved advice that is being reused after a resume, to
+    /// what an addressed input carries.
+    pub fn extend_lead_addressing(
+        &self,
+        chat_id: &str,
+        base: Addressing,
+    ) -> Result<Addressing, Error> {
+        let Addressing::Addressed(mut address) = base else {
+            return Ok(base);
+        };
+        self.read(|workspace| {
+            let lead = workspace.agent(&address.participant)?;
+            if let Some(guide) = workspace.adviser_guide(chat_id, &lead)? {
+                address.sections.push(section(
+                    format!("agent:{}:advisers", lead.id),
+                    ContextSectionKind::AgentDefaults,
+                    guide,
+                ));
+            }
+            let receipts = workspace.chat_context_receipts(chat_id)?;
+            for request in stored(&workspace.connection, "r.lead_chat_id = ?1", chat_id)? {
+                let id = format!("advice:{}", request.advice.id);
+                let supplied = receipts.iter().any(|receipt| {
+                    receipt.section_id == id
+                        && !matches!(
+                            receipt.delivery,
+                            ChatDelivery::NotDelivered | ChatDelivery::Rejected
+                        )
+                });
+                if request.resumed
+                    && !supplied
+                    && request.advice.lead_agent_id == lead.id
+                    && let Some(answer) = &request.advice.answer
+                {
+                    address.sections.push(section(
+                        id,
+                        ContextSectionKind::TaskContext,
+                        format!(
+                            "Advice {} gave before the interruption:\n{}",
+                            request.advice.adviser_name,
+                            quoted(answer)
+                        ),
+                    ));
+                }
+            }
+            Ok(Addressing::Addressed(address))
+        })
+    }
+}

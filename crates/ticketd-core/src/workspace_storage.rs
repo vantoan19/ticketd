@@ -26,6 +26,7 @@ const RECORDS: &[Storage] = &[
         ChangeToken::Unchanged,
     )]),
     crate::activities::STORAGE,
+    crate::advice::STORAGE,
     crate::agent_home::STORAGE,
     crate::attachment_current_work::STORAGE,
     crate::attachment_retention::STORAGE,

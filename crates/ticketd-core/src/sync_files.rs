@@ -137,7 +137,8 @@ const FILE_FORMAT_WITH_EVIDENCE_VERSIONS: i64 = 12;
 /// is left alone until this desktop runs a ticketd that reads it.
 /// An Automation agent file that carries the saved Agent's profile.
 const FILE_FORMAT_WITH_AGENT_PROFILE: i64 = 13;
-const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_AGENT_PROFILE;
+const FILE_FORMAT_WITH_AGENT_ADVISERS: i64 = 14;
+const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_AGENT_ADVISERS;
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The records kept as sections of their ticket's file.
@@ -467,6 +468,8 @@ const AGENT_PROFILE: &[Field] = &[
     ("chat_harness", Type::Text, false),
     ("chat_model", Type::Text, false),
 ];
+/// Who the Agent may ask for advice, from format 14.
+const AGENT_ADVISERS: &[Field] = &[("advisers", Type::Texts, false)];
 /// The text after the header is the trigger, conditions and steps: one block of
 /// JSON, because steps nest and a header does not. It is one field, so it merges
 /// and goes to review as a whole.
@@ -612,10 +615,17 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         }
         _ => &[],
     };
+    let agent_advisers = match block {
+        Block::Record(SyncKind::AutomationAgent) if format >= FILE_FORMAT_WITH_AGENT_ADVISERS => {
+            AGENT_ADVISERS
+        }
+        _ => &[],
+    };
     (
         fields
             .iter()
             .chain(agent_profile)
+            .chain(agent_advisers)
             .chain(versioned_fields)
             .chain(presentation)
             .chain(project_instructions)
@@ -1042,6 +1052,9 @@ fn write_block(
         }
         Block::Record(SyncKind::Document) if fields.contains_key("summary") => {
             FILE_FORMAT_WITH_DOCUMENT_SUMMARY
+        }
+        Block::Record(SyncKind::AutomationAgent) if fields.contains_key("advisers") => {
+            FILE_FORMAT_WITH_AGENT_ADVISERS
         }
         Block::Record(SyncKind::AutomationAgent)
             if AGENT_PROFILE
@@ -2193,7 +2206,7 @@ fn read_record_before_source_presentation(
             &["name", "body", "archived", "spec"],
         )],
         SyncKind::AutomationAgent => &[(
-            "SELECT name, harness, model, CAST(turn_limit AS TEXT), CAST(time_limit_minutes AS TEXT), read_files, edit_files, run_commands, any_command, allowed_commands, use_web, instructions, trashed, NULLIF(handle, ''), NULLIF(avatar, ''), NULLIF(description, ''), NULLIF(preferences, ''), chat_harness, chat_model FROM automation_agents WHERE id = ?1",
+            "SELECT name, harness, model, CAST(turn_limit AS TEXT), CAST(time_limit_minutes AS TEXT), read_files, edit_files, run_commands, any_command, allowed_commands, use_web, instructions, trashed, NULLIF(handle, ''), NULLIF(avatar, ''), NULLIF(description, ''), NULLIF(preferences, ''), chat_harness, chat_model, NULLIF(advisers, '[]') FROM automation_agents WHERE id = ?1",
             &[
                 "name",
                 "harness",
@@ -2214,6 +2227,7 @@ fn read_record_before_source_presentation(
                 "preferences",
                 "chat_harness",
                 "chat_model",
+                "advisers",
             ],
         )],
         SyncKind::Automation => &[(
@@ -2721,7 +2735,7 @@ impl Apply<'_> {
             ) => {
                 put(c, table, field, id, &flag)?;
             }
-            (SyncKind::AutomationAgent, "allowed_commands") => {
+            (SyncKind::AutomationAgent, "allowed_commands" | "advisers") => {
                 let commands = serde_json::to_string(&set(fields, field))
                     .map_err(|error| bad(error.to_string()))?;
                 put(c, table, field, id, &commands)?;
@@ -3427,7 +3441,10 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             "use_web trashed handle avatar description preferences chat_harness chat_model\n",
         );
         assert_ne!(format_13, format_12);
-        assert_eq!(LATEST_FILE_FORMAT, 13);
+        // Format 14: who the Agent may ask for advice.
+        let format_14 = format_13.replace("chat_model\n", "chat_model advisers\n");
+        assert_ne!(format_14, format_13);
+        assert_eq!(LATEST_FILE_FORMAT, 14);
         for (format, expected) in [
             (1, FORMAT_1),
             (2, FORMAT_1),
@@ -3442,6 +3459,7 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             (11, format_11.as_str()),
             (12, format_12.as_str()),
             (13, format_13.as_str()),
+            (14, format_14.as_str()),
         ] {
             let parts = [
                 SyncPartKind::Activity,

@@ -359,3 +359,39 @@ fn an_ordinary_chat_needs_no_agent_profiles() {
     workspace.save_chat_input(None, &another, "Hello").unwrap();
     assert_eq!(workspace.agent_turn_context(&another).unwrap(), None);
 }
+
+#[test]
+fn the_allowed_advisers_are_saved_on_the_profile() {
+    let (_dir, mut workspace) = workspace();
+    let lead = workspace.create_agent(named("Reviewer")).unwrap().agent;
+    let payments = workspace.create_agent(named("Payments")).unwrap().agent;
+    assert!(lead.advisers.is_empty());
+
+    let saved = workspace
+        .update_agent(
+            &lead.id,
+            AgentChanges {
+                advisers: Some(vec![payments.id.clone(), payments.id.clone()]),
+                ..AgentChanges::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(saved.agent.advisers, [payments.id.clone()]);
+
+    for refused in [lead.id.clone(), "no-such-agent".to_owned()] {
+        let error = workspace
+            .update_agent(
+                &lead.id,
+                AgentChanges {
+                    advisers: Some(vec![refused]),
+                    ..AgentChanges::default()
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(error, Error::InvalidAgent(_)), "{error:?}");
+    }
+    assert_eq!(
+        workspace.agent(&lead.id).unwrap().advisers,
+        [payments.id.clone()]
+    );
+}

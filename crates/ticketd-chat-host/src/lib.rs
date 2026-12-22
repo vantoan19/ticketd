@@ -6,6 +6,7 @@
 
 mod antigravity;
 mod addressed;
+mod advice;
 mod attachment_input;
 pub mod attention;
 mod claude;
@@ -61,6 +62,7 @@ pub use codex::{
     InstallStage as CodexInstallStage, ManagedCodex,
 };
 pub use addressed::AddressSource;
+pub use advice::{AdviceClock, AdviceCoordinator, with_advice};
 pub use contract::*;
 pub use host::*;
 pub use preview::overlay_live_item;
