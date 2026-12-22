@@ -147,6 +147,7 @@ export function ChatTabsPanel({
   returnTo,
   onWidthChange,
   onToggleExpand,
+  onCloseTab = store.close,
   besideTicket,
   allowFloatingComposer = false,
   canReview: canReviewProp,
@@ -167,6 +168,7 @@ export function ChatTabsPanel({
   returnTo?: string | undefined;
   onWidthChange: (width: number) => void;
   onToggleExpand: () => void;
+  onCloseTab?: (key: string) => void;
   besideTicket?: BesideTicketProps | undefined;
   allowFloatingComposer?: boolean | undefined;
   canReview?: boolean | undefined;
@@ -489,8 +491,7 @@ export function ChatTabsPanel({
             besideTicket?.onClose("dismiss");
             return;
           }
-          store.close(key);
-          if (returnTo && store.snapshot().open.length === 0) onToggleExpand();
+          onCloseTab(key);
         }}
         onCloseOtherTabs={(key) => {
           if (key === TICKET_TAB_KEY) {
