@@ -2107,7 +2107,7 @@ test("an approval preserves option focus order, numbered shortcuts, and retry", 
   const guidance = await screen.findByLabelText(
     "Tell Codex what to do instead",
   );
-  expect(document.activeElement).toBe(guidance);
+  await waitFor(() => expect(document.activeElement).toBe(guidance));
 });
 
 test.each(["answered", "expired"] as const)(

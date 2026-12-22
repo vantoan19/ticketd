@@ -979,10 +979,17 @@ describe("T-UB775: Edit a Document beside the main object", () => {
     expect(
       screen.getByRole("button", { name: "Reload saved content" }),
     ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Save my draft" })).toBeTruthy();
-
-    // First verify "Save my draft" saves local draft on top of the new revision
-    fireEvent.click(screen.getByRole("button", { name: "Save my draft" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Compare and resolve" }),
+    );
+    const comparison = within(
+      screen.getByRole("dialog", { name: "Compare Document edits" }),
+    );
+    expect(
+      comparison.getByText("Remote content from another device."),
+    ).toBeTruthy();
+    expect(comparison.getByText("Local conflicting draft.")).toBeTruthy();
+    fireEvent.click(comparison.getByRole("button", { name: "Save my draft" }));
     await waitFor(() =>
       expect(
         screen.getByRole("status", { name: "Document save status" })
