@@ -324,7 +324,7 @@ test("an empty Inbox offers a way back to All tickets", async () => {
   expect(
     screen.queryByRole("button", { name: "Show read entries" }),
   ).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "All tickets" }));
+  fireEvent.click(screen.getByRole("button", { name: "Browse all tickets" }));
   expect(browse).toHaveBeenCalledOnce();
 });
 

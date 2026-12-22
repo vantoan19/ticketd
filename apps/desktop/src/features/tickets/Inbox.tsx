@@ -1158,11 +1158,11 @@ function InboxContent({
             <EmptyState
               size="inline"
               plain
-                className="mx-4 my-3"
+              className="mx-4 my-3"
               title="Your Inbox is empty"
               action={
                 <Button variant="outline" size="sm" onClick={onBrowse}>
-                  All tickets
+                  Browse all tickets
                 </Button>
               }
             />
