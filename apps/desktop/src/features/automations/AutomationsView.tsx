@@ -319,6 +319,17 @@ export function AutomationsView({
   const close = () => {
     setExpanded(false);
     setOpenId(null);
+    if (listedRun) {
+      requestAnimationFrame(() => {
+        const rows =
+          workspaceRef.current?.querySelectorAll<HTMLButtonElement>(
+            "[data-run-id]",
+          );
+        Array.from(rows ?? [])
+          .find((row) => row.dataset.runId === listedRun)
+          ?.focus();
+      });
+    }
   };
   const paneProps = {
     expanded,

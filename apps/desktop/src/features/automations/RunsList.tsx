@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Item } from "@/components/ui/item";
 import {
@@ -17,6 +17,10 @@ import { useCopyText } from "@/components/ui/use-copy-text";
 import { EmptyState } from "@/components/ui/empty-state";
 import { enter } from "@/components/ui/enter";
 import { StatusDot } from "@/components/ui/status-dot";
+import {
+  useGroupedListFocus,
+  type GroupedListItemProps,
+} from "@/components/ui/use-grouped-list";
 import {
   automationsClient,
   reported,
@@ -66,6 +70,7 @@ function RunRow({
   run,
   current = false,
   automationName,
+  keyboard,
   onOpen,
 }: {
   run: AutomationRun;
@@ -73,6 +78,7 @@ function RunRow({
   current?: boolean;
   /** Named on the row where runs of several Automations are listed. */
   automationName?: string;
+  keyboard: GroupedListItemProps;
   onOpen: (runId: string) => void;
 }) {
   const title = run.ticket ? run.ticket.reference : "No ticket";
@@ -88,6 +94,8 @@ function RunRow({
             type="button"
             className="chat-row"
             aria-current={current ? "true" : undefined}
+            data-run-id={run.id}
+            {...keyboard}
             onClick={() => onOpen(run.id)}
             {...(run.needs_you && { "data-attention": "" })}
           >
@@ -184,12 +192,20 @@ export function AllRunsList({
   openId: string | null;
   onOpen: (runId: string) => void;
 }) {
+  const list = useRef<HTMLDivElement>(null);
+  const groups = runsByNeed(runs);
+  const focus = useGroupedListFocus(
+    list,
+    groups.flatMap((group) => group.runs.map((run) => run.id)),
+    "list-move",
+    openId ?? undefined,
+  );
   if (runs.length === 0)
     return <EmptyState size="hint" className="my-12" title="No runs yet." />;
   return (
     <>
-      <div className="chat-rows" {...enter(1)}>
-        {runsByNeed(runs).map((group) => (
+      <div ref={list} className="chat-rows" {...enter(1)}>
+        {groups.map((group) => (
           <section key={group.label} aria-label={group.label}>
             <h3 className="auto-group">{group.label}</h3>
             <ul className="auto-runs" aria-label={`Runs, ${group.label}`}>
@@ -199,6 +215,7 @@ export function AllRunsList({
                   run={run}
                   current={run.id === openId}
                   automationName={run.automation_name}
+                  keyboard={focus.item(run.id)}
                   onOpen={onOpen}
                 />
               ))}
@@ -227,6 +244,12 @@ export function RunsList({
   onRead: ReportRead;
 }) {
   const [runs, setRuns] = useState<AutomationRun[] | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const focus = useGroupedListFocus(
+    list,
+    (runs ?? []).map((run) => run.id),
+    "list-move",
+  );
   const load = useCallback(
     () =>
       reported("runs", automationsClient.runs(automation.id), onRead, setRuns),
@@ -261,13 +284,18 @@ export function RunsList({
   }
   return (
     <>
-      <div className="chat-rows">
+      <div ref={list} className="chat-rows">
         {runsByDay(runs).map((day) => (
           <section key={day.label} aria-label={day.label}>
             <h3 className="auto-group">{day.label}</h3>
             <ul className="auto-runs" aria-label={`Runs, ${day.label}`}>
               {day.runs.map((run) => (
-                <RunRow key={run.id} run={run} onOpen={onOpen} />
+                <RunRow
+                  key={run.id}
+                  run={run}
+                  keyboard={focus.item(run.id)}
+                  onOpen={onOpen}
+                />
               ))}
             </ul>
           </section>

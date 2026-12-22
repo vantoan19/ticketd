@@ -1,5 +1,5 @@
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Background,
   Handle,
@@ -13,6 +13,10 @@ import {
 import { CircleCheck, CircleDashed, LoaderCircle } from "lucide-react";
 import "@xyflow/react/dist/style.css";
 import { StatusDot } from "@/components/ui/status-dot";
+import {
+  useGroupedListFocus,
+  type GroupedListItemProps,
+} from "@/components/ui/use-grouped-list";
 import {
   CARD_WIDTH,
   layoutFlow,
@@ -95,11 +99,12 @@ type RunCardData = {
   /** null for the trigger, which has no status. */
   state: StepState | null;
   selected: boolean;
+  keyboard: GroupedListItemProps;
   onSelect: (id: string) => void;
 };
 
 function RunCardNode({ data }: NodeProps<Node<RunCardData>>) {
-  const { card, place, state, since, selected, onSelect } = data;
+  const { card, place, state, since, selected, onSelect, keyboard } = data;
   const Icon = CARD_ICONS[card.icon];
   const label = state && STEP_STATE_LABELS[state];
   const name = [cardName(card), place, label].filter(Boolean).join(", ");
@@ -118,6 +123,7 @@ function RunCardNode({ data }: NodeProps<Node<RunCardData>>) {
           aria-label={name}
           aria-pressed={selected}
           data-flow-card={card.id}
+          {...keyboard}
           onClick={() => openCard(card.id, selected, onSelect)}
         >
           <span className="flow-card-icon">
@@ -174,7 +180,14 @@ export function RunCanvas({
   onSelect: (id: string) => void;
 }) {
   const catalog = useHarnessCatalog();
-  const { nodes, edges, ran } = useMemo(() => {
+  const canvas = useRef<HTMLDivElement>(null);
+  const focus = useGroupedListFocus(
+    canvas,
+    [TRIGGER_ID, ...everyStep(run.definition.steps).map((step) => step.id)],
+    "list-move",
+    selected ?? undefined,
+  );
+  const { nodes, edges, ran } = (() => {
     const { trigger, steps } = run.definition;
     const states = stepStates(run);
     const cards = new Map([
@@ -203,6 +216,7 @@ export function RunCanvas({
             (step) => step.step_id === item.id && step.status === "running",
           )?.started_at,
           selected: item.id === selected,
+          keyboard: focus.item(item.id),
           onSelect,
         } satisfies RunCardData,
       };
@@ -235,9 +249,9 @@ export function RunCanvas({
       .map((node) => node.id)
       .filter((id) => id === TRIGGER_ID || reached(id));
     return { nodes, edges, ran };
-  }, [run, agents, only, selected, onSelect, catalog]);
+  })();
   return (
-    <div className="flow-canvas">
+    <div ref={canvas} className="flow-canvas">
       <ReactFlowProvider>
         <ReactFlow
           aria-label="Steps"
@@ -260,7 +274,7 @@ export function RunCanvas({
           <Background />
         </ReactFlow>
         {/* A run's steps never change, so only the canvas's size refits it. */}
-        <FlowView shape="" selected={selected} start={ran} />
+        <FlowView shape="" selected={selected} start={ran} followSelection />
       </ReactFlowProvider>
     </div>
   );
