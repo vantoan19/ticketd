@@ -3,11 +3,11 @@ use std::{io::Write, path::PathBuf};
 use clap::{Subcommand, ValueEnum};
 use serde::Serialize;
 use ticketd_core::{
-    ArtifactEdit, ArtifactRevision, ArtifactSave, ArtifactSaveStatus, ArtifactSource,
-    ArtifactStart, ArtifactType, NewArtifact, NewArtifactMember, Workspace,
+    Artifact, ArtifactEdit, ArtifactReference, ArtifactRevision, ArtifactSave, ArtifactSaveStatus,
+    ArtifactSource, ArtifactStart, ArtifactType, NewArtifact, NewArtifactMember, Workspace,
 };
 
-type Failure = Box<dyn std::error::Error>;
+pub(crate) type Failure = Box<dyn std::error::Error>;
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum TypeArg {
@@ -130,6 +130,8 @@ pub enum ArtifactCommand {
         #[arg(long, value_name = "TAG")]
         remove_tag: Vec<String>,
     },
+    #[command(flatten)]
+    Links(crate::artifact_links::LinkCommand),
     /// List every version of an Artifact, including non-current conflicting saves
     History { id: String },
     /// Show an Artifact with its current version, or another of its versions
@@ -157,6 +159,15 @@ pub enum ArtifactCommand {
     },
 }
 
+/// An Artifact and every reference to any of its versions.
+#[derive(Serialize)]
+struct Shown {
+    #[serde(flatten)]
+    artifact: Artifact,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    references: Vec<ArtifactReference>,
+}
+
 #[derive(Serialize)]
 struct Exported<'a> {
     id: &'a str,
@@ -174,7 +185,8 @@ impl ArtifactCommand {
             | Self::History { .. }
             | Self::Show { .. }
             | Self::List { .. }
-            | Self::Export { .. } => None,
+            | Self::Export { .. }
+            | Self::Links(_) => None,
         }
     }
 }
@@ -407,9 +419,11 @@ pub fn run(
         ArtifactCommand::History { id } => {
             serde_json::to_string(&workspace.artifact_history(&id)?)?
         }
-        ArtifactCommand::Show { id, version } => {
-            serde_json::to_string(&workspace.artifact(&id, version.as_deref())?)?
-        }
+        ArtifactCommand::Links(command) => crate::artifact_links::run(workspace, command)?,
+        ArtifactCommand::Show { id, version } => serde_json::to_string(&Shown {
+            artifact: workspace.artifact(&id, version.as_deref())?,
+            references: workspace.artifact_references(&id)?,
+        })?,
         ArtifactCommand::List { limit, offset } => {
             serde_json::to_string(&workspace.artifacts(limit, offset)?)?
         }

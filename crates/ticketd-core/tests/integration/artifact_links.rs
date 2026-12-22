@@ -4,9 +4,9 @@ use std::{fs, path::Path};
 
 use rusqlite::Connection;
 use ticketd_core::{
-    ActivityPatch, Artifact, ArtifactOwner, ArtifactPin, ArtifactSource, ArtifactTarget,
-    ArtifactType, DocumentPatch, Error, EvidenceInput, EvidenceKind, LinkedArtifact, NewArtifact,
-    NewArtifactMember, Workspace,
+    ActivityPatch, Artifact, ArtifactOwner, ArtifactPin, ArtifactRevision, ArtifactSave,
+    ArtifactSaveStatus, ArtifactSource, ArtifactTarget, ArtifactType, DocumentPatch, Error,
+    EvidenceInput, EvidenceKind, LinkedArtifact, NewArtifact, NewArtifactMember, Workspace,
 };
 
 struct Desk {
@@ -41,50 +41,45 @@ impl Desk {
                     }],
                     primary: None,
                     agent: Some("designer".into()),
+                    alternative_of: None,
                 },
             )
             .unwrap()
     }
 
-    /// A fixture for a further version with other contents, displayed as `number`.
-    fn another_version(
+    /// Submit other contents from `expected`. It becomes current only while `expected` is.
+    fn revise(
         &self,
         workspace: &mut Workspace,
         artifact: &Artifact,
+        expected: &str,
         contents: &str,
-        number: u32,
-    ) -> String {
-        let source = self.save(workspace, contents, contents);
-        let id = format!("version-{contents}");
-        let database = self.database();
-        database
-            .execute(
-                "INSERT INTO artifact_versions(id, artifact_id, number, predecessor_id, primary_member, origin)
-                 SELECT ?1, ?2, ?3, ?4, primary_member, origin FROM artifact_versions WHERE id=?5",
-                rusqlite::params![id, artifact.id, number, artifact.version.id, source.version.id],
+    ) -> ArtifactSave {
+        let path = self.dir.path().join("card.txt");
+        fs::write(&path, contents).unwrap();
+        workspace
+            .revise_artifact(
+                contents,
+                &artifact.id,
+                ArtifactRevision {
+                    expected_version_id: expected.into(),
+                    members: vec![NewArtifactMember {
+                        name: None,
+                        role: "screen".into(),
+                        source: ArtifactSource::Path(path),
+                    }],
+                    primary: None,
+                    agent: None,
+                },
             )
-            .unwrap();
-        database
-            .execute(
-                "UPDATE artifact_members SET version_id=?1 WHERE version_id=?2",
-                [&id, &source.version.id],
-            )
-            .unwrap();
-        database
-            .execute("DELETE FROM artifacts WHERE id=?1", [&source.id])
-            .unwrap();
-        id
+            .unwrap()
     }
 
+    /// Advance from the first version, returning the new current version's ID.
     fn advance(&self, workspace: &mut Workspace, artifact: &Artifact, contents: &str) -> String {
-        let version = self.another_version(workspace, artifact, contents, 2);
-        self.database()
-            .execute(
-                "UPDATE artifacts SET current_version_id=?1 WHERE id=?2",
-                [&version, &artifact.id],
-            )
-            .unwrap();
-        version
+        let outcome = self.revise(workspace, artifact, &artifact.version.id, contents);
+        assert_eq!(outcome.status, ArtifactSaveStatus::Saved);
+        outcome.artifact.version.id
     }
 
     fn read(&self, workspace: &Workspace, id: &str, version: &str) -> String {
@@ -228,7 +223,12 @@ fn an_explicit_pin_is_kept_beside_the_following_link_and_listed_once() {
     assert!(workspace.linked_artifacts(&owner).unwrap().is_empty());
 
     assert!(matches!(
-        workspace.link_artifact(&saved.id, &owner, &ArtifactPin::Version("nope".into()), None),
+        workspace.link_artifact(
+            &saved.id,
+            &owner,
+            &ArtifactPin::Version("nope".into()),
+            None
+        ),
         Err(Error::Artifact(_))
     ));
     assert!(matches!(
@@ -306,7 +306,10 @@ fn written_links_follow_or_pin_like_explicit_ones() {
     assert_eq!(linked.references[0].via, "text");
     assert_eq!(reached(&linked), [(None, second.clone())]);
     assert_eq!(
-        reached(&only(&workspace, &ArtifactOwner::Activity(activity.clone()))),
+        reached(&only(
+            &workspace,
+            &ArtifactOwner::Activity(activity.clone())
+        )),
         [(Some(first.clone()), first.clone())]
     );
     assert_eq!(
@@ -350,8 +353,12 @@ fn pins_open_their_own_submission_and_an_unresolved_current_offers_the_choice() 
     let (desk, mut workspace) = Desk::new();
     let saved = desk.save(&mut workspace, "save-1", "base");
     let ours = desk.advance(&mut workspace, &saved, "ours");
-    // A second submission that also displays as version 2.
-    let theirs = desk.another_version(&mut workspace, &saved, "theirs", 2);
+    // A save that started from the same version is kept, and also displays as version 2.
+    let stale = desk.revise(&mut workspace, &saved, &saved.version.id, "theirs");
+    assert_eq!(stale.status, ArtifactSaveStatus::Conflict);
+    assert_eq!(stale.artifact.version.number, 2);
+    let theirs = stale.artifact.version.id;
+    // Only sync will declare submissions as competing, so the fixture does it here.
     let database = desk.database();
     for version in [&ours, &theirs] {
         database

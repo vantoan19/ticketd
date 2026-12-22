@@ -353,3 +353,94 @@ fn a_stale_revision_fails_but_keeps_the_set_and_an_alternative_links_back() {
     assert_eq!(alternative["alternative_of"], saved["id"]);
     assert_eq!(alternative["version"]["starting_version_id"], v1);
 }
+
+#[test]
+fn one_artifact_is_found_from_each_owner_and_a_pinned_update_keeps_its_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("card.txt"), b"first").unwrap();
+    let saved = run(
+        root,
+        &[
+            "artifact",
+            "save",
+            "--title",
+            "Card",
+            "--member",
+            "screen=card.txt",
+        ],
+    );
+    let id = saved["id"].as_str().unwrap();
+    let first = saved["version"]["id"].as_str().unwrap();
+    let ticket = run(root, &["create", "Checkout"]);
+    let ticket = ticket["reference"].as_str().unwrap();
+    let plan = run(root, &["plan", "create", "Launch"]);
+    let plan = plan["id"].as_str().unwrap();
+    run(root, &["plan", "add", plan, ticket]);
+    std::fs::write(root.join("notes.md"), "Notes").unwrap();
+    let document = run(root, &["document", "create", "--body-file", "notes.md"]);
+    let document = document["id"].as_str().unwrap();
+
+    let linked = run(root, &["artifact", "link", id, "--ticket", ticket]);
+    assert_eq!(linked["pinned_version_id"], serde_json::Value::Null);
+    run(root, &["artifact", "link", id, "--document", document]);
+    let pinned = run(root, &["artifact", "uri", id, "--pin"]);
+    let pinned = pinned.as_str().unwrap();
+    std::fs::write(
+        root.join("update.md"),
+        format!("Delivered [Card]({pinned})"),
+    )
+    .unwrap();
+    let activity = run(
+        root,
+        &[
+            "activity",
+            "add",
+            ticket,
+            "--file",
+            "update.md",
+            "--agent",
+            "lead",
+        ],
+    );
+    let activity = activity["id"].as_str().unwrap();
+
+    std::fs::write(root.join("card.txt"), b"second").unwrap();
+    let revised = run(
+        root,
+        &[
+            "artifact",
+            "revise",
+            id,
+            "--expect",
+            first,
+            "--replace",
+            "card.txt=card.txt",
+        ],
+    );
+    let second = revised["version"]["id"].as_str().unwrap();
+
+    for owner in [["--ticket", ticket], ["--document", document]] {
+        let linked = run(root, &["artifact", "links", owner[0], owner[1]]);
+        assert_eq!(linked.as_array().unwrap().len(), 1);
+        assert_eq!(linked[0]["id"], id);
+        assert_eq!(linked[0]["references"][0]["target"]["version_id"], second);
+    }
+    let cited = run(root, &["artifact", "links", "--activity", activity]);
+    assert_eq!(cited[0]["references"][0]["pinned_version_id"], first);
+    let resolved = run(root, &["artifact", "resolve", pinned]);
+    assert_eq!(resolved["target"]["state"], "version");
+    assert_eq!(resolved["target"]["version_id"], first);
+    let plan_links = run(root, &["artifact", "links", "--plan", plan]);
+    assert_eq!(plan_links, serde_json::json!([]));
+    let shown = run(root, &["artifact", "show", id]);
+    assert_eq!(shown["origin"], saved["origin"]);
+    assert_eq!(shown["references"].as_array().unwrap().len(), 3);
+
+    let removed = run(root, &["artifact", "unlink", id, "--ticket", ticket]);
+    assert_eq!(removed["removed"], 1);
+    assert!(
+        !output(root, &["artifact", "links"]).status.success(),
+        "an owner is required"
+    );
+}

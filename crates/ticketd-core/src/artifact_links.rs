@@ -567,11 +567,9 @@ impl Workspace {
         read_scope::run(&self.connection, |tx| {
             let (kind, owner_id) = owner_key(tx, owner, false)?;
             let mut linked: Vec<LinkedArtifact> = Vec::new();
-            for (id, reference) in references(
-                tx,
-                "owner_kind=?1 AND owner_id=?2",
-                params![kind, owner_id],
-            )? {
+            for (id, reference) in
+                references(tx, "owner_kind=?1 AND owner_id=?2", params![kind, owner_id])?
+            {
                 if let Some(artifact) = linked.iter_mut().find(|artifact| artifact.id == id) {
                     artifact.references.push(reference);
                     continue;
