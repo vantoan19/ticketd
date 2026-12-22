@@ -112,6 +112,17 @@ pub struct AgentRequest {
     pub state: AgentRequestState,
 }
 
+/// One send as the context is chosen for it.
+#[derive(Clone, Copy)]
+struct Asked<'a> {
+    /// The person's words.
+    question: &'a str,
+    /// The Chat's app; `None` before there is one, for the Agent's own.
+    harness: Option<&'a str>,
+    /// Sections left out of this message.
+    excluded: &'a [String],
+}
+
 struct Stored {
     id: String,
     discussion_id: String,
@@ -221,18 +232,19 @@ impl Workspace {
         question: &str,
         excluded: &[String],
     ) -> Result<Vec<ContextSection>, Error> {
-        self.read(|workspace| {
-            workspace.agent_context(discussion_id, agent_id, question, None, excluded)
-        })
+        let asked = Asked {
+            question,
+            harness: None,
+            excluded,
+        };
+        self.read(|workspace| workspace.agent_context(discussion_id, agent_id, asked))
     }
 
     fn agent_context(
         &self,
         discussion_id: &str,
         agent_id: &str,
-        question: &str,
-        harness: Option<&str>,
-        excluded: &[String],
+        asked: Asked<'_>,
     ) -> Result<Vec<ContextSection>, Error> {
         let discussion: Discussion = self.discussion(discussion_id, 1, 0)?.discussion;
         let DiscussionSourceKind::Document = discussion.source.kind;
@@ -246,15 +258,7 @@ impl Workspace {
             .anchor
             .as_ref()
             .map(|anchor| anchor.quote.as_str());
-        self.document_context(
-            discussion_id,
-            &discussion.source.id,
-            quote,
-            agent_id,
-            question,
-            harness,
-            excluded,
-        )
+        self.document_context(discussion_id, &discussion.source.id, quote, agent_id, asked)
     }
 
     /// [`Workspace::preview_agent_context`] for a comment not yet written: its sections
@@ -279,9 +283,11 @@ impl Workspace {
                 document_id,
                 anchor.as_ref().map(|anchor| anchor.quote.as_str()),
                 agent_id,
-                question,
-                None,
-                excluded,
+                Asked {
+                    question,
+                    harness: None,
+                    excluded,
+                },
             )
         })
     }
@@ -292,10 +298,13 @@ impl Workspace {
         document_id: &str,
         quote: Option<&str>,
         agent_id: &str,
-        question: &str,
-        harness: Option<&str>,
-        excluded: &[String],
+        asked: Asked<'_>,
     ) -> Result<Vec<ContextSection>, Error> {
+        let Asked {
+            question,
+            harness,
+            excluded,
+        } = asked;
         let agent: Agent = self.agent(agent_id)?;
         let document = self.show_document(document_id)?;
         if document.trashed {
@@ -419,9 +428,11 @@ impl Workspace {
         let sections = self.agent_context(
             &request.discussion_id,
             &request.agent_id,
-            &request.question,
-            None,
-            &request.excluded,
+            Asked {
+                question: &request.question,
+                harness: None,
+                excluded: &request.excluded,
+            },
         )?;
         let agent = self.agent(&request.agent_id)?;
         let chat_id = self.bind_discussion_chat(request, &agent)?;
@@ -692,9 +703,11 @@ impl Workspace {
             let sections = match workspace.agent_context(
                 &discussion_id,
                 &request.agent_id,
-                &question,
-                Some(&harness),
-                &excluded,
+                Asked {
+                    question: &question,
+                    harness: Some(&harness),
+                    excluded: &excluded,
+                },
             ) {
                 Ok(sections) => sections,
                 Err(Error::AutomationAgentNotFound(_)) => {
