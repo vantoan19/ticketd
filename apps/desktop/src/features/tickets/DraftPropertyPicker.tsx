@@ -8,15 +8,11 @@ import {
 } from "@/components/ui/popover";
 import type { Choice } from "@/components/ui/choice-list";
 import { TicketPropertyChoices } from "./TicketCommandPicker";
-import { client } from "@/lib/api/client";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureState } from "@/components/ui/failure-alert";
 import { StatusIcon } from "./StatusIcon";
 import { useWaitingDelay } from "@/lib/waiting";
-import {
-  describeFailure,
-  type FailureDescription,
-} from "@/lib/api/describe-failure";
+import { useTicketSearch } from "./useTicketSearch";
 import {
   shortcutLabel,
   matchesShortcut,
@@ -132,58 +128,22 @@ export function DraftBlockerPicker({
   onChange: (values: string[]) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [tickets, setTickets] = useState<
-    Awaited<ReturnType<typeof client.searchTickets>>
-  >([]);
-  const [loading, setLoading] = useState(true);
-  const [failure, setFailure] = useState<FailureDescription | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const waiting = useWaitingDelay(loading && !failure, `${query}:${attempt}`);
-  useEffect(() => {
-    let active = true;
-    const timer = window.setTimeout(() => {
-      void client
-        .searchTickets(query, "all", 0)
-        .then((items) => {
-          if (active) {
-            setTickets(items);
-            setLoading(false);
-            setFailure(null);
-          }
-        })
-        .catch((reason: unknown) => {
-          if (active) {
-            setLoading(false);
-            setFailure(describeFailure(reason, "search blockers"));
-          }
-        });
-    }, 150);
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, [query, attempt]);
+  const { results, pending, failure, retry } = useTicketSearch(
+    query,
+    true,
+    (ticket) => !ticket.trashed,
+    { includeEmpty: true, limit: Infinity },
+  );
+  const waiting = useWaitingDelay(pending, query.trim());
   return (
     <DraftPropertyPicker
       label="Blocked by"
       query={query}
-      onQueryChange={(value) => {
-        setLoading(true);
-        setFailure(null);
-        setQuery(value);
-      }}
-      empty={loading || failure ? "" : "No matches"}
+      onQueryChange={setQuery}
+      empty={pending || failure ? "" : "No matches"}
       notice={
         failure ? (
-          <FailureState
-            size="inline"
-            failure={failure}
-            onRetry={() => {
-              setLoading(true);
-              setFailure(null);
-              setAttempt((value) => value + 1);
-            }}
-          />
+          <FailureState size="inline" failure={failure} onRetry={retry} />
         ) : waiting ? (
           <span role="status">Searching blockers…</span>
         ) : undefined
@@ -193,20 +153,15 @@ export function DraftBlockerPicker({
       selected={values}
       disabled={disabled}
       options={[
-        ...tickets
-          .filter((ticket) => !ticket.trashed)
-          .map((ticket) => ({
-            value: ticket.reference,
-            reference: ticket.reference,
-            label: ticket.title,
-            icon: <StatusIcon status={ticket.status} decorative />,
-          })),
+        ...results.map((ticket) => ({
+          value: ticket.reference,
+          reference: ticket.reference,
+          label: ticket.title,
+          icon: <StatusIcon status={ticket.status} decorative />,
+        })),
         ...values
           .filter(
-            (value) =>
-              !tickets.some(
-                (ticket) => ticket.reference === value && !ticket.trashed,
-              ),
+            (value) => !results.some((ticket) => ticket.reference === value),
           )
           .map((value) => ({
             value,
@@ -215,13 +170,12 @@ export function DraftBlockerPicker({
             icon: <DesktopIcon name="Circle" size={14} />,
           })),
       ]}
-      onSelect={(value) =>
-        onChange(
-          values.includes(value)
-            ? values.filter((item) => item !== value)
-            : [...values, value],
-        )
-      }
+      onSelect={(value) => {
+        if (values.includes(value))
+          onChange(values.filter((item) => item !== value));
+        else if (results.some((ticket) => ticket.reference === value))
+          onChange([...values, value]);
+      }}
     />
   );
 }

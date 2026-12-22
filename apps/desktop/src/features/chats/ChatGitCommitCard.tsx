@@ -65,13 +65,11 @@ export function ChatGitCommitCard({
   const [openingPr, setOpeningPr] = useState(false);
   const [prFailure, setPrFailure] = useState<FailureDescription | null>(null);
 
-  const branchLabel =
-    commit.branch ??
-    status?.branch ??
-    (commit.detached || status?.detached ? "Detached" : null);
-  const ahead = status?.ahead ?? 0;
+  const commitBranch = commit.branch ?? (commit.detached ? "Detached" : null);
+  const checkoutBranch =
+    status?.branch ?? (status?.detached ? "Detached" : "Git");
   const diffTarget = commit.diffTarget ?? fallbackDiffTarget;
-  const canOpenPr = status ? status.is_git_repo : Boolean(branchLabel);
+  const canOpenPr = status ? status.is_git_repo : Boolean(commitBranch);
   const showDiffStats =
     commit.filesChanged !== null || commit.added > 0 || commit.removed > 0;
 
@@ -104,12 +102,11 @@ export function ChatGitCommitCard({
         <div className="git-commit-card-lead">
           <GitCommitHorizontal size={14} aria-hidden />
           <span className="git-sha-pill">{commit.shortSha}</span>
-          {branchLabel && (
+          {commitBranch && (
             <span className="git-commit-branch">
-              <bdo dir="ltr">{branchLabel}</bdo>
+              <bdo dir="ltr">{commitBranch}</bdo>
             </span>
           )}
-          {ahead > 0 && <span className="chat-git-ahead">{`↑${ahead}`}</span>}
         </div>
         <div className="git-commit-card-actions">
           {diffTarget && onOpenDiff && (
@@ -149,30 +146,43 @@ export function ChatGitCommitCard({
       <div className="git-commit-card-body">
         <p className="git-commit-title">{commit.title}</p>
         {commit.body && <p className="git-commit-body">{commit.body}</p>}
-        {(showDiffStats || commit.check) && (
-          <div className="git-commit-card-meta">
-            {showDiffStats && (
-              <span className="git-commit-meta">
-                {commit.filesChanged !== null
-                  ? `${commit.filesChanged} ${commit.filesChanged === 1 ? "file" : "files"} (`
-                  : "("}
-                <span className="git-diff-add">{`+${commit.added}`}</span>{" "}
-                <span className="git-diff-del">{`\u2212${commit.removed}`}</span>
-                {")"}
-              </span>
-            )}
-            {showDiffStats && commit.check && <span aria-hidden>·</span>}
-            {commit.check && (
-              <span className="git-commit-check">
-                <StatusDot
-                  tone={checkStatusTone(commit.check.status)}
-                  size={6}
-                />
-                <span>{commit.check.label}</span>
-              </span>
+        {status?.is_git_repo && (
+          <div className="git-commit-checkout text-(length:--text-caption) text-muted-foreground">
+            <span>Checkout</span>{" "}
+            <bdo className="git-commit-branch" dir="ltr">
+              {checkoutBranch}
+            </bdo>
+            {" · "}
+            {status.dirty_count > 0 ? `${status.dirty_count} changed` : "clean"}
+            {status.ahead > 0 && (
+              <>
+                {" "}
+                <span className="chat-git-ahead">{`↑${status.ahead}`}</span>
+              </>
             )}
           </div>
         )}
+        <div className="git-commit-card-meta">
+          {showDiffStats && (
+            <span className="git-commit-meta">
+              {commit.filesChanged !== null
+                ? `${commit.filesChanged} ${commit.filesChanged === 1 ? "file" : "files"} (`
+                : "("}
+              <span className="git-diff-add">{`+${commit.added}`}</span>{" "}
+              <span className="git-diff-del">{`\u2212${commit.removed}`}</span>
+              {")"}
+            </span>
+          )}
+          {showDiffStats && <span aria-hidden>·</span>}
+          {commit.check ? (
+            <span className="git-commit-check">
+              <StatusDot tone={checkStatusTone(commit.check.status)} size={6} />
+              <span>{commit.check.label}</span>
+            </span>
+          ) : (
+            <span>No checks reported</span>
+          )}
+        </div>
       </div>
       {prFailure && <FailureAlert size="compact" failure={prFailure} />}
     </article>
