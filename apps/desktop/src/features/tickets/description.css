@@ -42,6 +42,9 @@
 .ticket-description-edit {
   display: flex;
   justify-content: flex-end;
+}
+.ticket-description-edit,
+.ticket-description > [data-slot="section-header"] {
   margin-block-end: 4px;
 }
 .ticket-acceptance-toggle {
