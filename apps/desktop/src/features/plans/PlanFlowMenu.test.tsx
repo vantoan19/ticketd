@@ -143,10 +143,13 @@ test("follows a dependency and returns to the focused branch when Flow is reopen
   const payment = await screen.findByRole("button", {
     name: "T-A1 Review payments",
   });
+  const checkout = screen.getByRole("button", { name: "T-A3 Fix checkout" });
+  const reveal = vi.fn();
+  Object.defineProperty(checkout, "scrollIntoView", { value: reveal });
   await user.click(payment);
   await user.keyboard("{ArrowRight}");
-  const checkout = screen.getByRole("button", { name: "T-A3 Fix checkout" });
   expect(document.activeElement).toBe(checkout);
+  expect(reveal).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
   await user.tab();
   expect(document.activeElement).toBe(
     screen.getByRole("button", { name: "Find in Flow" }),
