@@ -6,6 +6,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "@/app/App";
 import { ChatClientContext } from "@/features/chats/client";
@@ -94,6 +95,18 @@ async function openPlan(
       switch (command) {
         case "list_plans":
           return [plan];
+        case "plan_dependency_graph":
+          return {
+            nodes: members.map((ticket) => ({ ...ticket, boundary: false })),
+            edges: [],
+            max_nodes: 50,
+            max_depth: 1,
+            max_edges: 300,
+            max_work: 3000,
+            omitted_neighbors: false,
+            omitted_edges: false,
+            truncated: false,
+          };
         case "show_plan":
           return {
             plan,
@@ -142,6 +155,32 @@ afterEach(() => {
   cleanup();
   invoke.mockReset();
   vi.restoreAllMocks();
+});
+
+test("Plan actions opens the dependency editor and Back returns to the Plan actions button", async () => {
+  await openPlan([member(31, "Write the notes", "In progress")]);
+  const user = userEvent.setup();
+  const actions = screen.getByRole("button", { name: "Plan actions" });
+  actions.focus();
+  await user.keyboard("{Enter}");
+  const manage = await screen.findByRole("menuitem", {
+    name: "Manage dependencies…",
+  });
+  manage.focus();
+  await user.keyboard("{Enter}");
+  expect(
+    await screen.findByRole("list", { name: "Plan tickets" }),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Back to Launch" }),
+  );
+
+  await user.keyboard("{Enter}");
+  expect(
+    screen.queryByRole("region", { name: "Plan dependencies" }),
+  ).toBeNull();
+  expect(document.activeElement).toBe(actions);
+  expect(screen.getByRole("heading", { name: "Launch" })).toBeTruthy();
 });
 
 test("right-clicking a ticket row opens the ticket menu without opening the ticket", async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Layers, Link2, Network, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -10,6 +10,7 @@ import {
   GraphRow,
 } from "@/components/ui/graph-kit";
 import { IconButton } from "@/components/ui/icon-button";
+import { PaneHeader, ReturnCrumb } from "@/components/ui/list-header";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { Canvas, SelectionPanel } from "@/features/tickets/DependencyGraph";
@@ -49,10 +50,28 @@ function openBlockers(graph: DependencyGraph, member: GraphTicket) {
  * changes here.
  */
 export function PlanDependencies(props: Props) {
+  const header = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    header.current
+      ?.querySelector<HTMLButtonElement>('[data-slot="return-crumb"] button')
+      ?.focus({ preventScroll: true });
+  }, []);
   return (
     <section className="plan-dependencies" aria-label="Plan dependencies">
+      {props.planName && (
+        <div ref={header}>
+          <PaneHeader
+            title="Dependencies"
+            leading={
+              <ReturnCrumb origin={props.planName} onReturn={props.onClose} />
+            }
+          />
+        </div>
+      )}
       <StatusLineRegion>
-        <Dependencies {...props} />
+        <div className="plan-dependencies-work">
+          <Dependencies {...props} />
+        </div>
       </StatusLineRegion>
     </section>
   );
@@ -60,6 +79,7 @@ export function PlanDependencies(props: Props) {
 
 type Props = {
   id: string;
+  planName?: string;
   revision: number;
   projects: Project[];
   refresh: () => Promise<void>;
