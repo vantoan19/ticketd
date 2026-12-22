@@ -38,6 +38,7 @@ fn start(id: &str, generation: RuntimeGeneration) -> Submission {
         generation,
         kind: SubmissionKind::StartTurn,
         text: "hello".to_owned(),
+        context: Vec::new(),
         attachments: Vec::new(),
     }
 }

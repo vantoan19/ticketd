@@ -1,12 +1,18 @@
-//! Automation agents: named, reusable definitions of who an Automation step runs.
+//! Automation agents: named, reusable definitions of who an Automation step runs, and
+//! the unattended limits they run under. Who the Agent is, beyond these settings, is
+//! `agents`; both describe one row and one ID.
 
 use crate::format::{ChangeToken::Moves, Storage, Table};
 
-pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
-    "automation_agents",
-    "id, name, harness, model, instructions, read_files, edit_files, run_commands, allowed_commands, use_web, turn_limit, time_limit_minutes, any_command, trashed, created_at",
-    Moves,
-).legacy_export_order(70)]);
+pub(crate) const STORAGE: Storage = Storage {
+    baseline: &[Table::exported(
+        "automation_agents",
+        "id, name, harness, model, instructions, read_files, edit_files, run_commands, allowed_commands, use_web, turn_limit, time_limit_minutes, any_command, trashed, created_at",
+        Moves,
+    )
+    .legacy_export_order(70)],
+    migrations: &[crate::agents::PROFILES],
+};
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -127,7 +133,7 @@ pub const MAX_TURN_LIMIT: u32 = 500;
 /// The largest time limit, in minutes, an agent may have.
 pub const MAX_TIME_LIMIT_MINUTES: u32 = 240;
 
-fn validated(
+pub(crate) fn validated(
     mut settings: AutomationAgentSettings,
     harnesses: &[&HarnessDescriptor],
 ) -> Result<AutomationAgentSettings, Error> {
@@ -237,6 +243,44 @@ fn commands_json(settings: &AutomationAgentSettings) -> Result<String, Error> {
         .map_err(|error| Error::InvalidAutomationAgent(error.to_string()))
 }
 
+pub(crate) fn read_one(connection: &Connection, id: &str) -> Result<AutomationAgent, Error> {
+    connection
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM automation_agents WHERE id = ?1 AND trashed = 0"),
+            [id],
+            read,
+        )
+        .optional()?
+        .ok_or_else(|| Error::AutomationAgentNotFound(id.to_owned()))
+        .and_then(decode)
+}
+
+pub(crate) fn insert(
+    connection: &Connection,
+    id: &str,
+    s: &AutomationAgentSettings,
+) -> Result<(), Error> {
+    connection.execute(
+        &format!("INSERT INTO automation_agents ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"),
+        params![
+            id,
+            s.name,
+            s.harness.as_str(),
+            s.model,
+            s.instructions,
+            s.tools.read_files,
+            s.tools.edit_files,
+            s.tools.run_commands,
+            commands_json(s)?,
+            s.tools.use_web,
+            s.turn_limit,
+            s.time_limit_minutes,
+            s.tools.any_command
+        ],
+    )?;
+    Ok(())
+}
+
 impl Workspace {
     /// A new agent with the default settings, named "New agent", or "New agent 2"
     /// and on when that is taken, so two fresh agents can be told apart. Names
@@ -269,25 +313,7 @@ impl Workspace {
             id: Uuid::new_v4().to_string(),
             settings: validated(settings, HARNESS_DESCRIPTORS)?,
         };
-        let s = &agent.settings;
-        self.connection.execute(
-            &format!("INSERT INTO automation_agents ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"),
-            params![
-                agent.id,
-                s.name,
-                s.harness.as_str(),
-                s.model,
-                s.instructions,
-                s.tools.read_files,
-                s.tools.edit_files,
-                s.tools.run_commands,
-                commands_json(s)?,
-                s.tools.use_web,
-                s.turn_limit,
-                s.time_limit_minutes,
-                s.tools.any_command
-            ],
-        )?;
+        insert(&self.connection, &agent.id, &agent.settings)?;
         Ok(agent)
     }
 
@@ -345,15 +371,7 @@ impl Workspace {
     }
 
     pub fn automation_agent(&self, id: &str) -> Result<AutomationAgent, Error> {
-        self.connection
-            .query_row(
-                &format!("SELECT {COLUMNS} FROM automation_agents WHERE id = ?1 AND trashed = 0"),
-                [id],
-                read,
-            )
-            .optional()?
-            .ok_or_else(|| Error::AutomationAgentNotFound(id.to_owned()))
-            .and_then(decode)
+        read_one(&self.connection, id)
     }
 
     /// The agents that are not deleted, newest first.

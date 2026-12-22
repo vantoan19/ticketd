@@ -113,6 +113,7 @@ const targets: {
   { id: "all", label: "All tickets", icon: ListTodo, key: "go-all" },
   { id: "ready", label: "Ready", icon: CircleCheck, key: "go-ready" },
   { id: "chats", label: "Chats", icon: MessagesSquare, key: "go-chats" },
+  { id: "agents", label: "Agents", icon: Bot },
   { id: "automations", label: "Automations", icon: Layers },
   { id: "documents", label: "Documents", icon: Files, key: "go-documents" },
   { id: "attachments", label: "Files", icon: Paperclip, alias: "Attachments" },

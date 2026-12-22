@@ -1,0 +1,159 @@
+//! The one link between saved Agents and Chats: which Chats on this computer are an
+//! Agent's Home, and what a Turn in one of them carries about the Agent.
+//!
+//! It is device-local. A Chat in no Home reads no profile here, so ordinary Chats work
+//! with no saved Agents and with the profiles unreadable.
+
+use std::fmt::Write;
+
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde::Serialize;
+
+use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
+use crate::{Error, Workspace};
+
+pub(crate) const STORAGE: Storage = Storage {
+    baseline: &[],
+    migrations: &[Migration {
+        id: "agent-home-chats",
+        requires: &[],
+        apply: migrate,
+        tables: &[Table::omitted(
+            "agent_home_chats",
+            "which of this device's Chats are an Agent's Home",
+            Moves,
+        )],
+    }],
+};
+
+fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
+    // The newest position is the Agent's Home; the others are the Homes before it.
+    connection.execute_batch(
+        "CREATE TABLE IF NOT EXISTS agent_home_chats (position INTEGER PRIMARY KEY, chat_id TEXT NOT NULL UNIQUE, agent_id TEXT NOT NULL);
+         CREATE INDEX IF NOT EXISTS agent_home_chats_agent ON agent_home_chats(agent_id);",
+    )?;
+    Ok(())
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AgentHome {
+    /// `None` until the first message to the Agent starts one.
+    pub chat_id: Option<String>,
+    /// The Chat app the Home keeps. A Chat never changes it.
+    pub chat_harness: Option<String>,
+    /// Home Chats this one replaced, newest first. Their transcripts stay readable.
+    pub earlier_chat_ids: Vec<String>,
+}
+
+fn read_home(connection: &Connection, agent_id: &str) -> Result<AgentHome, Error> {
+    let mut statement = connection.prepare_cached(
+        "SELECT h.chat_id, c.harness FROM agent_home_chats h JOIN chats c ON c.id = h.chat_id
+         WHERE h.agent_id = ?1 AND c.trashed = 0 ORDER BY h.position DESC",
+    )?;
+    let mut chats = statement
+        .query_map([agent_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter();
+    let (chat_id, chat_harness) = chats.next().unzip();
+    Ok(AgentHome {
+        chat_id,
+        chat_harness,
+        earlier_chat_ids: chats.map(|(id, _)| id).collect(),
+    })
+}
+
+impl Workspace {
+    pub fn agent_home(&self, agent_id: &str) -> Result<AgentHome, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            read_home(connection, agent_id)
+        })
+    }
+
+    /// Refuses a new Home Chat that would not follow the one the person was looking at.
+    /// `replaces` is that Home, or `None` when they saw none.
+    pub fn check_agent_home_start(
+        &self,
+        agent_id: &str,
+        replaces: Option<&str>,
+    ) -> Result<(), Error> {
+        self.agent(agent_id)?;
+        if self.agent_home(agent_id)?.chat_id.as_deref() != replaces {
+            return Err(Error::AgentHomeChanged);
+        }
+        Ok(())
+    }
+
+    /// Makes `chat_id` the Agent's Home. Repeating it changes nothing.
+    pub fn set_agent_home(
+        &mut self,
+        agent_id: &str,
+        chat_id: &str,
+        replaces: Option<&str>,
+    ) -> Result<(), Error> {
+        crate::write_scope::run(&self.connection, |tx| {
+            let bound: Option<String> = tx
+                .query_row(
+                    "SELECT agent_id FROM agent_home_chats WHERE chat_id = ?1",
+                    [chat_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(owner) = bound {
+                return if owner == agent_id {
+                    Ok(())
+                } else {
+                    Err(Error::AgentHomeChanged)
+                };
+            }
+            crate::agents::read_agent(tx, agent_id)?;
+            if read_home(tx, agent_id)?.chat_id.as_deref() != replaces {
+                return Err(Error::AgentHomeChanged);
+            }
+            tx.execute(
+                "INSERT INTO agent_home_chats (chat_id, agent_id) VALUES (?1, ?2)",
+                params![chat_id, agent_id],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// What a new Turn in this Chat carries about its saved Agent: `None` for a Chat
+    /// that is no Agent's Home. The person's own words are sent after it, unchanged.
+    /// It is read for each Turn, so an edit applies from the next one.
+    pub fn agent_turn_context(&self, chat_id: &str) -> Result<Option<String>, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            let agent_id: Option<String> = connection
+                .query_row(
+                    "SELECT agent_id FROM agent_home_chats WHERE chat_id = ?1",
+                    [chat_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(agent_id) = agent_id else {
+                return Ok(None);
+            };
+            let agent = crate::agents::read_agent(connection, &agent_id)?;
+            // Writing to a String cannot fail.
+            let mut text = format!(
+                "You are answering as the person's saved Agent {} (@{}). \
+                 These are its current, editable defaults. The person's request comes first, \
+                 then current topic instructions and the Chat's workflow guide.",
+                agent.name, agent.handle
+            );
+            for (label, value) in [
+                ("Description", &agent.description),
+                ("Agent instructions", &agent.instructions),
+                ("Saved preferences", &agent.preferences),
+            ] {
+                if !value.trim().is_empty() {
+                    let _ = write!(text, "\n\n{label}:\n{}", value.trim());
+                }
+            }
+            text.push_str("\n\nEnd of Agent defaults.");
+            Ok(Some(text))
+        })
+    }
+}

@@ -121,6 +121,8 @@ export const commandSchema = z.discriminatedUnion("cmd", [
       generation,
       submission_id: id,
       text: z.string(),
+      /** Labelled parts of an addressed input, sent ahead of `text` in this order. */
+      context: z.array(z.string().min(1)).optional(),
       attachments: z.array(attachment).optional(),
       allow_active_turn: z.boolean().optional(),
       /**

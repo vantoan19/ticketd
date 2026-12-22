@@ -1335,6 +1335,9 @@ impl HarnessRuntime for ClaudeRuntime {
                         "submission_id": submission.submission.0,
                         "text": submission.text,
                     });
+                    if !submission.context.is_empty() {
+                        command["context"] = json!(submission.context);
+                    }
                     if !attachments.is_empty() {
                         command["attachments"] = Value::Array(attachments);
                     }
