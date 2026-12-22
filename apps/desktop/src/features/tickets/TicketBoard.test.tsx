@@ -2068,6 +2068,51 @@ test("List is the default and Board keeps all six columns, including empty statu
   expect(screen.queryByText("Counts reflect current filters.")).toBeNull();
 });
 
+test("switching between List and Board animates only the open ticket", async () => {
+  const style = document.documentElement.style;
+  style.setProperty("--spring-travel-t", "1s");
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      const size = this.matches(
+        "button[data-ticket-reference], button[data-board-reference]",
+      )
+        ? 100
+        : 600;
+      const x = this.hasAttribute("data-board-reference") ? 80 : 20;
+      return DOMRect.fromRect({ x, y: 20, width: size, height: size });
+    },
+  );
+  try {
+    render(<App />);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: /T-KQ1.*Ticket 1/ }));
+    await settle();
+    await showBoard();
+    const flights = () =>
+      [...document.querySelectorAll("[data-board-flight]")].map((element) =>
+        element.getAttribute("data-board-flight"),
+      );
+    expect(flights()).toEqual(["T-KQ1"]);
+    expect(
+      within(screen.getByRole("region", { name: "Ticket status board" }))
+        .getByRole("button", { name: /T-KQ1.*Ticket 1/ })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    await settle(1100);
+    expect(flights()).toEqual([]);
+    chooseLayout("List");
+    await settle();
+    expect(flights()).toEqual(["T-KQ1"]);
+    expect(
+      screen
+        .getByRole("button", { name: /T-KQ1.*Ticket 1/ })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+  } finally {
+    style.removeProperty("--spring-travel-t");
+  }
+});
+
 test("each status loads a bounded page with accurate totals and its own Load more", async () => {
   saved = [
     ...Array.from({ length: 128 }, (_, i) => ticket(i + 1, "In progress")),

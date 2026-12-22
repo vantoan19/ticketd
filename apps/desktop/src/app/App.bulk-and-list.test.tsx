@@ -1129,7 +1129,10 @@ test("totals and group counts describe the whole result, not the loaded page", a
       bulkTicket(1, { status: "In progress", availability: null }),
       bulkTicket(2),
     ],
-    count_tickets: counted({ in_progress: 1, todo: 119 }),
+    count_tickets: ({ filter }: { filter: { availability: string | null } }) =>
+      filter.availability
+        ? counted({ todo: filter.availability === "Ready" ? 118 : 1 })
+        : counted({ in_progress: 1, todo: 119 }),
   });
   expect(screen.getByRole("heading", { name: "All tickets" })).toBeTruthy();
   expect(
@@ -1152,7 +1155,9 @@ test("totals and group counts describe the whole result, not the loaded page", a
   const countCall = bridge.invoke.mock.calls.find(
     // The Projects page counts tickets without a project; skip that one.
     ([command, args]) =>
-      command === "count_tickets" && args.filter.unlinked === false,
+      command === "count_tickets" &&
+      args.filter.unlinked === false &&
+      args.filter.availability === null,
   );
   expect(countCall?.[1].filter.order).toBe("Workflow");
 });
@@ -1174,6 +1179,62 @@ test("empty ticket scopes follow one header rule without redundant captions", as
       within(header).queryByRole("button", { name: "Display" }),
     ).toBeNull();
   }
+});
+
+test("Ready and Blocked shortcuts count and toggle within the selected Plan", async () => {
+  const ready = bulkTicket(1, { plan_id: "launch", availability: "Ready" });
+  const blocked = bulkTicket(2, { plan_id: "launch", availability: "Blocked" });
+  const other = bulkTicket(3, { plan_id: "later", availability: "Ready" });
+  const matching = ({
+    filter,
+  }: {
+    filter: { plan: string | null; availability: string | null };
+  }) =>
+    [ready, blocked, other].filter(
+      (ticket) =>
+        (!filter.plan || ticket.plan_id === filter.plan) &&
+        (!filter.availability || ticket.availability === filter.availability),
+    );
+  await renderBulk({
+    find_tickets: matching,
+    count_tickets: (args: Parameters<typeof matching>[0]) =>
+      counted({ todo: matching(args).length }),
+    list_plans: [{ id: "launch", name: "Launch", archived: false }],
+  });
+  await chooseFilter("Plan", "Launch");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const header = within(
+    screen.getByRole("heading", { name: "All tickets" }).closest("header")!,
+  );
+  const shortcut = (name: string) =>
+    header.getByRole("button", { name: `Filter by ${name}, 1 ticket` });
+  expect(shortcut("Ready").getAttribute("aria-pressed")).toBe("false");
+  expect(shortcut("Blocked").getAttribute("aria-pressed")).toBe("false");
+
+  for (const [name, reference] of [
+    ["Ready", "T-KQ1"],
+    ["Blocked", "T-KQ2"],
+  ] as const) {
+    fireEvent.click(shortcut(name));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(shortcut(name).getAttribute("aria-pressed")).toBe("true");
+    expect(
+      screen.getByRole("button", { name: new RegExp(reference) }),
+    ).toBeTruthy();
+  }
+  fireEvent.click(shortcut("Blocked"));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(shortcut("Blocked").getAttribute("aria-pressed")).toBe("false");
+  expect(
+    screen.getByRole("button", { name: "Remove Plan filter" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /T-KQ3/ })).toBeNull();
 });
 
 test("the source filter narrows list and counts together without a header Refresh", async () => {
