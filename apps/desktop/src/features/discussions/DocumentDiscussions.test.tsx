@@ -10,8 +10,15 @@ import {
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { discussions, type Discussion } from "@/lib/api/discussions";
+import { forgetKept } from "./kept";
 import { useDocumentDiscussions } from "./use-document-discussions";
 
+vi.mock("@/features/agents/client", () => ({
+  agentsClient: { list: vi.fn(async () => []) },
+}));
+vi.mock("@/lib/api/agent-requests", () => ({
+  agentRequests: { list: vi.fn(async () => []) },
+}));
 vi.mock("@/lib/api/discussions", () => ({
   discussions: {
     list: vi.fn(),
@@ -110,6 +117,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  forgetKept();
   window.getSelection()!.removeAllRanges();
   vi.clearAllMocks();
 });
@@ -345,9 +353,7 @@ describe("Creating a ticket from a discussion", () => {
     expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
     vi.mocked(discussions.outcome).mockResolvedValue(null);
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));
-    expect(
-      await screen.findByRole("button", { name: "Create" }),
-    ).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Create" })).toBeTruthy();
   });
 
   it("starts from the latest reply without opening the thread first", async () => {

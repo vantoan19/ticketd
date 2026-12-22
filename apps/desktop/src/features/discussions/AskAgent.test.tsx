@@ -1,0 +1,310 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { agentsClient, type Agent } from "@/features/agents/client";
+import {
+  ChatFeatureContext,
+  NO_CHAT_OVERVIEW,
+} from "@/features/chats/use-chats";
+import { agentRequests, type AgentRequest } from "@/lib/api/agent-requests";
+import { discussions, type Discussion } from "@/lib/api/discussions";
+import { forgetKept } from "./kept";
+import { returnToDiscussion } from "./return-to";
+import { useDocumentDiscussions } from "./use-document-discussions";
+
+vi.mock("@/lib/api/discussions", () => ({
+  discussions: {
+    list: vi.fn(),
+    thread: vi.fn(),
+    start: vi.fn(),
+    reply: vi.fn(),
+    setResolved: vi.fn(),
+    relocate: vi.fn(),
+  },
+}));
+vi.mock("@/lib/api/agent-requests", () => ({
+  agentRequests: {
+    list: vi.fn(),
+    preview: vi.fn(),
+    send: vi.fn(),
+    stop: vi.fn(),
+    chatSource: vi.fn(),
+  },
+}));
+vi.mock("@/features/agents/client", () => ({
+  agentsClient: { list: vi.fn() },
+}));
+
+const agent = (id: string, name: string, handle: string): Agent => ({
+  id,
+  name,
+  handle,
+  handle_ambiguous: false,
+  avatar: "",
+  description: "",
+  instructions: "",
+  preferences: "",
+  runs_with: { harness: "codex", model: null },
+});
+
+const entry = (body: string, author: string | null = null) => ({
+  id: body,
+  discussion_id: "d1",
+  parent_id: null,
+  body,
+  editing_agent: author,
+  created_at: "2026-01-01T00:00:00.000Z",
+  updated_at: "2026-01-01T00:00:00.000Z",
+});
+
+const discussion: Discussion = {
+  id: "d1",
+  source: { kind: "document", id: "doc" },
+  anchor: null,
+  anchor_state: { state: "whole" },
+  resolved_at: null,
+  created_at: "2026-01-01T00:00:00.000Z",
+  updated_at: "2026-01-01T00:00:00.000Z",
+  entry_count: 1,
+  outcomes: [],
+  first_entry: entry("Is this safe?"),
+};
+
+const request = (patch: Partial<AgentRequest> = {}): AgentRequest => ({
+  id: "r1",
+  discussion_id: "d1",
+  agent_id: "a1",
+  agent_name: "Payment Reviewer",
+  chat_id: "chat-1",
+  question_entry_id: "Is this safe?",
+  answer_entry_id: null,
+  message_id: "m1",
+  state: "working",
+  ...patch,
+});
+
+const requestChat = vi.fn();
+const beforeWrite = vi.fn(async () => {});
+
+function Harness() {
+  const [body, setBody] = useState<HTMLDivElement | null>(null);
+  const { button, panel } = useDocumentDiscussions({
+    documentId: "doc",
+    reloadKey: "1",
+    body,
+    readOnly: false,
+    beforeWrite,
+  });
+  return (
+    <>
+      {button}
+      <div ref={setBody}>
+        <p>Retry automatically.</p>
+      </div>
+      {panel}
+    </>
+  );
+}
+
+function Wrapped() {
+  return (
+    <ChatFeatureContext.Provider
+      value={{
+        overview: NO_CHAT_OVERVIEW,
+        revision: 0,
+        openRequest: null,
+        chatRequest: null,
+        requestChat,
+      }}
+    >
+      <Harness />
+    </ChatFeatureContext.Provider>
+  );
+}
+
+const page = (...items: Discussion[]) => ({
+  discussions: items,
+  next_offset: null,
+});
+
+const openPanel = async () => {
+  fireEvent.click(await screen.findByRole("button", { name: /^Comments/ }));
+};
+
+const type = (name: string, value: string) =>
+  fireEvent.change(screen.getByRole("textbox", { name }), {
+    target: { value },
+  });
+
+const choose = async (name: string) => {
+  fireEvent.pointerDown(
+    await screen.findByRole("button", { name: "Ask an Agent" }),
+    { button: 0, ctrlKey: false },
+  );
+  fireEvent.click(await screen.findByRole("menuitemradio", { name }));
+};
+
+beforeEach(() => {
+  forgetKept();
+  vi.mocked(discussions.list).mockResolvedValue(page());
+  vi.mocked(discussions.thread).mockResolvedValue({
+    discussion,
+    entries: [entry("Is this safe?")],
+    next_offset: null,
+  });
+  vi.mocked(agentsClient.list).mockResolvedValue([
+    agent("a1", "Payment Reviewer", "payment-reviewer"),
+    agent("a2", "Release Helper", "release-helper"),
+  ]);
+  vi.mocked(agentRequests.list).mockResolvedValue([]);
+  vi.mocked(agentRequests.send).mockResolvedValue(request());
+  vi.mocked(agentRequests.stop).mockResolvedValue(
+    request({ state: "stopped" }),
+  );
+  vi.mocked(agentRequests.preview).mockResolvedValue([
+    {
+      id: "agent:a1:defaults",
+      version: "1",
+      kind: "agent_defaults",
+      body: "You are Payment Reviewer.",
+    },
+    {
+      id: "discussion:new:passage",
+      version: "1",
+      kind: "task_context",
+      body: "Document Spec.",
+    },
+  ]);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+describe("asking a saved Agent from a discussion", () => {
+  it("sends nothing until Send, even for a pasted handle", async () => {
+    render(<Wrapped />);
+    await openPanel();
+    await screen.findByRole("button", { name: "Ask an Agent" });
+    type("New comment", "@payment-reviewer run it");
+    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+    await waitFor(() => expect(discussions.start).toHaveBeenCalled());
+    expect(agentRequests.send).not.toHaveBeenCalled();
+  });
+
+  it("picks a mentioned Agent and sends the words as written", async () => {
+    render(<Wrapped />);
+    await openPanel();
+    await screen.findByRole("button", { name: "Ask an Agent" });
+    type("New comment", "Can it charge twice? @pay");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Payment Reviewer @payment-reviewer",
+      }),
+    );
+    expect(agentRequests.send).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Send to Payment Reviewer" }),
+    );
+    await waitFor(() =>
+      expect(agentRequests.send).toHaveBeenCalledWith(
+        { discussionId: null, documentId: "doc", selection: null },
+        {
+          requestId: expect.any(String) as string,
+          agentId: "a1",
+          question: "Can it charge twice? @payment-reviewer",
+          excluded: [],
+        },
+      ),
+    );
+  });
+
+  it("shows instructions apart from quotes and leaves one out of this message", async () => {
+    render(<Wrapped />);
+    await openPanel();
+    await choose("Payment Reviewer");
+    type("New comment", "Check this");
+    fireEvent.click(screen.getByRole("button", { name: "Context" }));
+    const quoted = await screen.findByRole("region", {
+      name: "Quoted from the Document",
+    });
+    expect(
+      screen.getByRole("region", { name: "Instructions" }).textContent,
+    ).toContain("You are Payment Reviewer.");
+    fireEvent.click(quoted.querySelector("input")!);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Send to Payment Reviewer" }),
+    );
+    await waitFor(() =>
+      expect(agentRequests.send).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ excluded: ["discussion:new:passage"] }),
+      ),
+    );
+  });
+
+  it("shows pickup, stops it, and opens the one Chat without sending again", async () => {
+    vi.mocked(discussions.list).mockResolvedValue(page(discussion));
+    vi.mocked(agentRequests.list).mockResolvedValue([request()]);
+    render(<Wrapped />);
+    await openPanel();
+    expect(await screen.findByText("Payment Reviewer · Working")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open Chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Chat" }));
+    expect(requestChat).toHaveBeenCalledTimes(2);
+    expect(requestChat).toHaveBeenLastCalledWith({
+      kind: "open",
+      chatId: "chat-1",
+      retention: "active",
+    });
+    expect(agentRequests.send).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(agentRequests.stop).toHaveBeenCalledWith("r1"));
+  });
+
+  it("follows up with the same Agent, or keeps the words as a comment", async () => {
+    vi.mocked(discussions.list).mockResolvedValue(page(discussion));
+    vi.mocked(agentRequests.list).mockResolvedValue([
+      request({ state: "answered" }),
+    ]);
+    vi.mocked(discussions.reply).mockResolvedValue(entry("Noted"));
+    render(<Wrapped />);
+    await openPanel();
+    await screen.findByRole("button", { name: "Send to Payment Reviewer" });
+    type("Your reply", "And refunds?");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Send to Payment Reviewer" }),
+    );
+    await waitFor(() =>
+      expect(agentRequests.send).toHaveBeenCalledWith(
+        { discussionId: "d1", documentId: "doc", selection: null },
+        expect.objectContaining({ agentId: "a1", question: "And refunds?" }),
+      ),
+    );
+    type("Your reply", "Noted");
+    fireEvent.click(screen.getByRole("button", { name: "Comment only" }));
+    await waitFor(() => expect(discussions.reply).toHaveBeenCalled());
+    expect(agentRequests.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns from the Chat to the panel with the unsent words", async () => {
+    vi.mocked(discussions.list).mockResolvedValue(page(discussion));
+    const first = render(<Wrapped />);
+    await openPanel();
+    type("New comment", "Half written");
+    first.unmount();
+    act(() => returnToDiscussion({ documentId: "doc", discussionId: "d1" }));
+    render(<Wrapped />);
+    const box = await screen.findByRole("textbox", { name: "New comment" });
+    expect((box as HTMLTextAreaElement).value).toBe("Half written");
+  });
+});
