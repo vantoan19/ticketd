@@ -41,6 +41,35 @@ afterEach(() => {
 });
 
 describe("ChatGitCommitCard", () => {
+  test("distinguishes the commit branch, current checkout and unreported checks", () => {
+    render(
+      <ChatClientContext.Provider value={createMockChatClient()}>
+        <ChatGitCommitCard
+          chatId="c-git"
+          commit={{ ...sampleCommit, check: null }}
+          status={{
+            is_git_repo: true,
+            branch: "review-retries",
+            detached: false,
+            ahead: 1,
+            behind: 0,
+            dirty_count: 2,
+            staged_count: 0,
+            dirty_added: 0,
+            dirty_removed: 0,
+            pr_url: null,
+          }}
+        />
+      </ChatClientContext.Provider>,
+    );
+
+    expect(screen.getByText("chat-7277")).toBeTruthy();
+    expect(screen.getByText("Checkout").parentElement?.textContent).toContain(
+      "review-retries · 2 changed",
+    );
+    expect(screen.getByText("No checks reported")).toBeTruthy();
+  });
+
   test("renders commit SHA pill, branch & ahead count, title/body, typographic minus diffstat, check dot, and actions", async () => {
     const user = userEvent.setup();
     const client = createMockChatClient();
@@ -74,7 +103,7 @@ describe("ChatGitCommitCard", () => {
     );
 
     expect(screen.getByText("a4f2c91").className).toContain("git-sha-pill");
-    expect(screen.getByText("chat-7277")).toBeTruthy();
+    expect(screen.getAllByText("chat-7277")).toHaveLength(2);
     expect(screen.getByText("↑2")).toBeTruthy();
     expect(screen.getByText("Add WAL startup performance guard")).toBeTruthy();
     expect(
