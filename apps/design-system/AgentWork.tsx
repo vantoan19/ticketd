@@ -64,10 +64,12 @@ function ToolResult({ evidence = false }: { evidence?: boolean }) {
 function ReviewDialog({
   review,
   replacement,
+  version,
   onDecision,
 }: {
   review: ReturnType<typeof useExampleDialog>;
   replacement: string;
+  version: number;
   onDecision: (comment: string) => void;
 }) {
   const [comment, setComment] = useState("");
@@ -84,7 +86,7 @@ function ReviewDialog({
       size="lg"
       title="Review report.md"
       {...review.dialog}
-      description="Approve this sample change or leave a comment and send it back. The next sample revision adds the review date."
+      description={`Version ${version} proposed by the agent. Approve this version or send it back with a comment.`}
       primaryLabel="Approve changes"
       onCancel={() => review.close(() => setComment(""))}
       blockedReason={
@@ -237,7 +239,10 @@ function SampleTurn({ start }: { start: Start }) {
                   <ToolResult />
                   {answered && (
                     <>
-                      <p>How should the summary describe the results?</p>
+                      <p>
+                        The agent asked how the summary should describe the
+                        results.
+                      </p>
                       <UserMessage
                         text={
                           includeCount
@@ -326,7 +331,7 @@ function SampleTurn({ start }: { start: Start }) {
         )}
         {stage === "question" && (
           <div className="grid gap-2">
-            <p>How should the summary describe the results?</p>
+            <p>Agent question: How should the summary describe the results?</p>
             <div className="flex flex-wrap justify-end gap-2">
               <Button size="sm" variant="outline" onClick={() => answer(false)}>
                 Use a short summary
@@ -382,6 +387,7 @@ function SampleTurn({ start }: { start: Start }) {
       <ReviewDialog
         review={review}
         replacement={replacement}
+        version={notes.length + 1}
         onDecision={(comment) => {
           if (comment) {
             setNotes([...notes, comment]);

@@ -1,5 +1,5 @@
-import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import type { Ref } from "react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 
@@ -26,7 +26,9 @@ export function ChatSearchBar({
       role="search"
       aria-label="Find in Chat"
     >
-      <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <span className="text-muted-foreground">
+        <DesktopIcon name="Search" />
+      </span>
       <Input
         ref={inputRef}
         className="h-7 min-w-0 flex-1 [&::-webkit-search-cancel-button]:hidden"
@@ -56,7 +58,7 @@ export function ChatSearchBar({
         disabled={count === 0}
         onClick={() => onMove(-1)}
       >
-        <ChevronUp aria-hidden />
+        <DesktopIcon name="ChevronUp" />
       </IconButton>
       <IconButton
         label="Next Chat match"
@@ -64,14 +66,14 @@ export function ChatSearchBar({
         disabled={count === 0}
         onClick={() => onMove(1)}
       >
-        <ChevronDown aria-hidden />
+        <DesktopIcon name="ChevronDown" />
       </IconButton>
       <IconButton
         label="Close Chat search"
         size="icon-compact"
         onClick={onClose}
       >
-        <X aria-hidden />
+        <DesktopIcon name="X" />
       </IconButton>
     </div>
   );
