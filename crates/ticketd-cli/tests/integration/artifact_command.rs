@@ -85,10 +85,16 @@ fn a_saved_artifact_reads_back_completely_after_a_portable_restore() {
     );
 
     let root = restored.path();
-    assert_eq!(run(root, &["artifact", "show", id]), saved);
+    // `show` adds the review state to what `save` reported.
+    let mut reviewed = saved.clone();
+    reviewed["complete"] = true.into();
+    reviewed["missing"] = serde_json::json!([]);
+    reviewed["acceptances"] = serde_json::json!([]);
+    reviewed["latest_accepted"] = serde_json::Value::Null;
+    assert_eq!(run(root, &["artifact", "show", id]), reviewed);
     assert_eq!(
         run(root, &["artifact", "show", id, "--version", version]),
-        saved
+        reviewed
     );
     let listed = run(root, &["artifact", "list"]);
     assert_eq!(listed[0]["id"], id);
