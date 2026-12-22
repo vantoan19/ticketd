@@ -427,11 +427,11 @@ export function TicketDecisionCard({
         {review && !draft && (
           <div className="ticket-decision-lip">
             <CardFooter
-              size="wide"
+              size="tray"
               leading={
                 owner ? (
                   <>
-                    <Button asChild variant="ghost" size="compact">
+                    <Button asChild variant="ghost" size="compact-wrap">
                       <SourceLink url={owner.url}>
                         Open on {owner.provider_name}
                       </SourceLink>

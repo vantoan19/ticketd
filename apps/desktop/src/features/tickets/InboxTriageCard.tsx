@@ -667,7 +667,7 @@ function InboxTriage({
               </div>
             )}
             <CardFooter
-              size="wide"
+              size={isReview ? "tray" : "wide"}
               leading={
                 isReview || isReminder || read ? (
                   <Tooltip
