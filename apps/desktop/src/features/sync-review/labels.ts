@@ -72,5 +72,6 @@ export function conflictLabel(
     return `Artifact version choice: ${what}`;
   if (section.kind === "artifact_acceptance")
     return `Artifact acceptance: ${what}`;
+  if (section.kind === "artifact_grouping") return `Artifact grouping: ${what}`;
   return `Activity${section.reported_at ? ` from ${dayLabel(section.reported_at, now)}` : ""}: ${what}`;
 }

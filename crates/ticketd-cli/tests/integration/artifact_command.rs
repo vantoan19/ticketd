@@ -627,6 +627,9 @@ fn older_files_are_suggested_grouped_and_ungrouped_from_the_command_line() {
     let undone = run(root, &["artifact", "ungroup", grouping]);
     assert_eq!(undone["artifacts"][0]["status"], "removed");
     assert_eq!(undone["artifacts"][1]["status"], "removed");
+    let listed = run(root, &["artifact", "groupings"]);
+    assert!(listed[0]["artifacts"][0]["undone_at"].is_string());
+    assert_eq!(listed[0]["artifacts"][0]["kept"], false);
     assert!(
         run(root, &["artifact", "list"])
             .as_array()

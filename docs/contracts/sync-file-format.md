@@ -366,7 +366,15 @@ An `artifact_choice` section records a person settling versions saved apart: `ch
 
 An `artifact_acceptance` section records who accepted one exact version: `version`, `created_at` and `origin`.
 
-A version, a choice and an acceptance never change, so two desktops combine their sections by ID and none is removed. Which version is current is not stored: each desktop derives it from the sections. Versions saved apart from the same base leave it unresolved until a choice names them all.
+An `artifact_grouping` section is one fact about a grouping of older Files that made the Artifact: `fact`, `grouping` (the grouping's GUID), `created_at`, and by `fact`:
+
+- `item`: a confirmation, with `proposal`, `title`, `created` (the JSON of what it made) and `origin`.
+- `undo`: a person undid that confirmation, with `origin`.
+- `kept`: work done on the Artifact overrode the undo named in `undo`.
+
+An undone Artifact keeps its file. Removal is never written: a desktop removes the Artifact from its library when every `item` has an `undo` that no `kept` names and nothing differs from what a confirmation created, counting links written in other records' text and alternatives. So an older copy cannot bring it back, while work saved, linked, pinned or accepted apart from the undo does. An undo names only the confirmations its desktop knew. No File or payload is removed. The Artifact and version GUIDs a grouping makes are derived from the grouped contents, so two desktops confirming the same grouping make one Artifact; its `origin` is the earlier of the two.
+
+A version, a choice, an acceptance and a grouping fact never change, so two desktops combine their sections by ID and none is removed. Which version is current is not stored: each desktop derives it from the sections. Versions saved apart from the same base leave it unresolved until a choice names them all.
 
 Every payload a version names is stored in `attachments/` under its payload ID before the file that names it is written, and the File's identity is in `attachments.json`. A file whose payloads cannot be offered from a desktop waits there. A desktop that downloads Files automatically fetches the payloads it is missing and checks each against its SHA-256. Older desktops do not read `artifacts/`. No Chat, draft or path on a disk is written.
 

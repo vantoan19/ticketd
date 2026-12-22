@@ -212,7 +212,8 @@ ticketd artifact ungroup GROUPING_ID
 Edit titles, primary, members or version order in the saved file. Without
 `--only`, every entry of `proposals` is confirmed. A refused group changed since
 the preview: suggest again. `ungroup` keeps any Artifact changed, linked, pinned or
-accepted since and says why; `artifact groupings` lists the IDs. Tags such as `approved` are not approval.
+accepted since and says why; `artifact groupings` lists the IDs. Both sync. `kept` there
+means it was undone and the Artifact stayed, for instance for work done on another computer. Tags such as `approved` are not approval.
 
 ## Write Documents people can skim
 
