@@ -6,3 +6,9 @@
   line-height: var(--text-caption-line);
   color: var(--muted-foreground);
 }
+
+@media (max-width: 480px) {
+  .setup-agent-failure > [data-slot="alert-description"] {
+    flex-basis: 100%;
+  }
+}
