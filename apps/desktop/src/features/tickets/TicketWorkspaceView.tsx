@@ -64,6 +64,7 @@ import {
   type RecordClickOptions,
 } from "@/features/tabs";
 import { WebLinkNavigationProvider } from "@/features/tabs/web-link-routing";
+import { useRecordTabsLayout } from "@/features/tabs/use-record-tabs-layout";
 import { useNarrowPane } from "@/features/tickets/useNarrowPane";
 import { setLayoutWhenReady } from "@/features/tickets/set-layout-when-ready";
 import {
@@ -941,15 +942,20 @@ export function TicketWorkspaceView({
       workspace.plans,
     ],
   );
-  const [planTabsExpanded, setPlanTabsExpanded] = useState(false);
-  if ((!planTabsPanelOpen || !planMainObjectActive) && planTabsExpanded) {
-    setPlanTabsExpanded(false);
-  }
+  const planTabsLayout = useRecordTabsLayout({
+    store: planTabStore,
+    open: planTabsPanelOpen,
+    canvasWidth: planLayoutWidth,
+    panelWidth: planPanelWidth,
+    mainRef: planMainRef,
+    closePanel: () => mainTabs.registry.setPanelOpen(false),
+  });
+  const planTabsExpanded = planTabsLayout.expanded;
   useBackLayer(
     planMainObjectActive &&
       (planTabsExpanded || (planDetailsOpen && planDetailsDocked)),
     () => {
-      if (planTabsExpanded) setPlanTabsExpanded(false);
+      if (planTabsExpanded) planTabsLayout.restore();
       else closePlanDetails();
     },
   );
@@ -1173,6 +1179,7 @@ export function TicketWorkspaceView({
       ref={connectPlanLayout}
       className="main-object-workspace"
       data-tabs-expanded={planTabsExpanded ? "" : undefined}
+      onFocusCapture={planTabsLayout.rememberFocus}
     >
       <div
         ref={planMainRef}
@@ -1521,6 +1528,7 @@ export function TicketWorkspaceView({
             id={planDetailsId}
             className="main-details-column"
             data-details-column=""
+            inert={planTabsExpanded || undefined}
             aria-label="Plan details"
           >
             <div className="main-details-header">Details</div>
@@ -1546,8 +1554,9 @@ export function TicketWorkspaceView({
           canvasWidth={planLayoutWidth}
           expanded={planTabsExpanded}
           onWidthChange={mainTabs.registry.setPanelWidth}
-          onToggleExpand={() => setPlanTabsExpanded((current) => !current)}
-          onRestoreExpanded={() => setPlanTabsExpanded(false)}
+          returnTo={planTabsLayout.singlePane ? scopedPlan.name : undefined}
+          onToggleExpand={planTabsLayout.toggle}
+          onRestoreExpanded={planTabsLayout.restore}
           onOpenPanel={() => mainTabs.registry.setPanelOpen(true)}
         />
       )}
