@@ -282,7 +282,17 @@ impl Workspace {
                 }
                 Ok((passage, excerpt))
             }
-            DiscussionSourceKind::Attachment => Ok((file_location(discussion)?, None)),
+            DiscussionSourceKind::Attachment => {
+                let excerpt = discussion.file.as_ref().and_then(|anchor| {
+                    match &anchor.pinned.locator {
+                        FileLocator::HtmlPassage { excerpt, .. } if !excerpt.is_empty() => {
+                            Some(excerpt.clone())
+                        }
+                        _ => None,
+                    }
+                });
+                Ok((file_location(discussion)?, excerpt))
+            }
         }
     }
 
@@ -677,7 +687,7 @@ fn file_location(discussion: &Discussion) -> Result<String, Error> {
     if let Some(revision) = &pinned.revision_id {
         location.push_str(&format!("\nReviewed revision: {revision}."));
     }
-    match pinned.locator {
+    match &pinned.locator {
         FileLocator::Whole => location.push_str("\nThe question is about the whole File."),
         FileLocator::ImageRegion {
             x,
@@ -687,6 +697,37 @@ fn file_location(discussion: &Discussion) -> Result<String, Error> {
         } => location.push_str(&format!(
             "\nImage region, in parts of {REGION_SCALE} from the top left: x {x}, y {y}, width {width}, height {height}."
         )),
+        FileLocator::PdfRegion {
+            page,
+            x,
+            y,
+            width,
+            height,
+            excerpt,
+        } => {
+            location.push_str(&format!(
+                "\nPDF page {page}, region in parts of {REGION_SCALE} from the top left: x {x}, y {y}, width {width}, height {height}."
+            ));
+            if !excerpt.is_empty() {
+                location.push_str("\n\nText there:\n");
+                location.push_str(&quoted(excerpt));
+            }
+        }
+        FileLocator::HtmlPassage {
+            page,
+            selector,
+            quote,
+            heading,
+            ..
+        } => {
+            location.push_str(&format!(
+                "\nHTML report page {page:?}, element {selector:?}, under the heading {heading:?}."
+            ));
+            if !quote.is_empty() {
+                location.push_str("\n\nSelected passage:\n");
+                location.push_str(&quoted(quote));
+            }
+        }
     }
     Ok(location)
 }
