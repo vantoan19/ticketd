@@ -21,6 +21,7 @@ import {
   Circle,
   GitPullRequest,
   MessageSquare,
+  Undo2,
 } from "lucide-react";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { Card, CardFooter } from "@/components/ui/card";
@@ -35,7 +36,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { client, type Evidence, type Ticket } from "@/lib/api/client";
 import { classifyGithubPullRequest } from "@/lib/api/github-pull-requests";
 import { ofTotal, plural } from "@/lib/format";
-import { useTicket, useTicketChanged } from "./open-ticket";
+import { OpenTicket, useTicket, useTicketChanged } from "./open-ticket";
 import { inboxClient } from "@/lib/api/inbox";
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
 import { HarnessMark } from "@/features/chats/HarnessMark";
@@ -61,16 +62,55 @@ import {
   orderPrerequisiteBlockers,
   reviewDoneButtonVariant,
   unresolvedPrerequisiteBlockers,
+  useTicketReviewDecision,
   type ReviewPrerequisite,
+  type TicketReviewDecision,
 } from "./use-ticket-review-decision";
+import { TicketSendBackForm } from "./TicketSendBackForm";
 import {
   summarize,
   snoozeInstant,
   ticketUnavailable,
+  type Entry,
   type SnoozeChoice,
 } from "./inboxModel";
 
 export function InboxTriageCard() {
+  const selection = useInboxTriage()?.selection;
+  const entry = selection?.kind === "entry" ? selection.entry : null;
+  const review = entry?.kind === "status" && entry.to_value === "In review";
+  const { value: ticket, failure } = useTicket(review ? entry.reference : null);
+  if (!entry) return null;
+  return (
+    <div className="inbox-triage-document" key={entry.id}>
+      <Card variant="triage" aria-label="Inbox triage" role="region">
+        {review && ticket && !failure ? (
+          <OpenTicket reference={entry.reference} seed={ticket}>
+            <InboxReviewTriage entry={entry} />
+          </OpenTicket>
+        ) : (
+          <InboxTriage />
+        )}
+      </Card>
+    </div>
+  );
+}
+
+function InboxReviewTriage({ entry }: { entry: Entry }) {
+  const attention = useInboxAttention();
+  const triage = useInboxTriage();
+  const reviewDecision = useTicketReviewDecision(true, undefined, {
+    line: triage?.line,
+    afterUndo: () => attention?.restoreReview?.(entry),
+  });
+  return <InboxTriage reviewDecision={reviewDecision} />;
+}
+
+function InboxTriage({
+  reviewDecision,
+}: {
+  reviewDecision?: TicketReviewDecision;
+}) {
   const triage = useInboxTriage();
   const attention = useInboxAttention();
   const openTicket = useContext(TicketNavigation);
@@ -84,7 +124,9 @@ export function InboxTriageCard() {
   const entry =
     attention?.entries.find((item) => item.id === original?.id) ?? original;
   const reference = entry?.reference ?? null;
+  const isReview = entry?.kind === "status" && entry.to_value === "In review";
   const record = useTicket(reference).value;
+  const reviewReport = useTicket(reference, "reviewReport", isReview);
   // Undefined until the Ticket is read; null once the core says it is gone.
   const ticket = record ?? undefined;
   const changed = useTicketChanged();
@@ -94,7 +136,9 @@ export function InboxTriageCard() {
   // Snooze work there while Reply and status changes still need a restore.
   const reminderReason =
     blocked ?? ticketUnavailable(record, { allowTrashed: true });
-  const agent = entry?.editing_agent;
+  const agent = reviewReport.value
+    ? reviewReport.value.editing_agent
+    : entry?.editing_agent;
   const harness = editingHarness(agent);
   const { entries: sourceEntries } = useSources();
   const description = entry ? summarize(entry, sourceEntries) : "";
@@ -102,11 +146,19 @@ export function InboxTriageCard() {
   const markdownBrief =
     entry?.kind === "activity"
       ? entry.to_value
-      : (agentContext?.update?.brief.text ?? null);
+      : (reviewReport.value?.brief.text ??
+        agentContext?.update?.brief.text ??
+        null);
   const latestBrief = markdownBrief ?? description;
   // A Ticket the core says is gone has nothing left to wait for.
   const gone = reference !== null && record === null;
-  const ready = !entry || gone || agentContext?.ready === true;
+  const ready =
+    !entry ||
+    gone ||
+    (agentContext?.ready === true &&
+      (!isReview ||
+        reviewReport.value !== undefined ||
+        !!reviewReport.failure));
   const [bodySnapshot, setBodySnapshot] = useState({
     selection,
     ready,
@@ -126,7 +178,32 @@ export function InboxTriageCard() {
       : { brief: latestBrief, markdown: markdownBrief !== null };
   // Reply quotes the brief as written.
   const brief = shown.brief;
-  const isReview = entry?.kind === "status" && entry.to_value === "In review";
+  const sendButton = useRef<HTMLButtonElement>(null);
+  const sendField = useRef<HTMLTextAreaElement>(null);
+  const result = useRef<HTMLDivElement>(null);
+  const draft = reviewDecision?.draft;
+  const drafting = !!draft;
+  const sentBack =
+    reviewDecision?.decision?.kind === "sent back"
+      ? reviewDecision.decision
+      : null;
+  const [completed, setCompleted] = useState<number | null>(null);
+  const showCompletion =
+    isReview &&
+    ticket?.status === "Done" &&
+    completed === (ticket.status_history_number ?? 0);
+  const showResult = !!sentBack || showCompletion;
+  useLayoutEffect(() => {
+    if (drafting) sendField.current?.focus();
+    if (showResult && document.activeElement === document.body)
+      result.current?.focus();
+  }, [drafting, showResult]);
+  const restoreSendFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (drafting || !restoreSendFocus.current) return;
+    restoreSendFocus.current = false;
+    sendButton.current?.focus();
+  }, [drafting]);
   const [evidenceState, setEvidenceState] = useState<{
     reference: string;
     items: Evidence[];
@@ -235,7 +312,8 @@ export function InboxTriageCard() {
     );
   }
   function primary() {
-    if (!entry || blocked || pending) return;
+    if (!entry || blocked || pending || draft || reviewDecision?.pending)
+      return;
     if (!isReview && !isReminder) {
       mark(true);
       return;
@@ -256,6 +334,7 @@ export function InboxTriageCard() {
             id,
           );
           completionNumber = updated.status_history_number ?? 0;
+          setCompleted(completionNumber);
           return updated;
         },
         // The Ticket the Undo wrote is reported at once; the Inbox's own record
@@ -328,7 +407,14 @@ export function InboxTriageCard() {
       }
       let action: (() => void) | undefined;
       if (matchesShortcut(event, "inbox-primary")) action = primary;
-      else if (matchesShortcut(event, "inbox-read")) {
+      else if (
+        matchesShortcut(event, "ticket-review-send-back") &&
+        reviewDecision?.canSend &&
+        !draft &&
+        !pending
+      ) {
+        action = reviewDecision.openSendBack;
+      } else if (matchesShortcut(event, "inbox-read")) {
         // A focused Inbox row handles E for its own entry.
         if (target.closest(".inbox-ticket")) return;
         action = () => mark(!read);
@@ -475,162 +561,228 @@ export function InboxTriageCard() {
   const primaryShortcut = "inbox-primary" as const;
   const PrimaryIcon = Check;
   return (
-    <div className="inbox-triage-document" key={selection.entry.id}>
-      <Card variant="triage" aria-label="Inbox triage" role="region">
-        <div className="inbox-triage-card">
-          <div className="inbox-triage-header">
-            <div className="inbox-triage-context" data-slot="triage-context">
-              {harness && (
-                <HarnessMark harness={harness} name={agent ?? ""} decorative />
+    <>
+      <div className="inbox-triage-card">
+        <div className="inbox-triage-header">
+          <div className="inbox-triage-context" data-slot="triage-context">
+            {harness && (
+              <HarnessMark harness={harness} name={agent ?? ""} decorative />
+            )}
+            <span className="font-medium">
+              {agent ?? (isReminder ? "Your reminder" : "Ticket update")}
+            </span>
+            {activeReview && <span aria-hidden="true">·</span>}
+            <span>
+              {activeReview
+                ? "In review"
+                : isReview
+                  ? "moved this to In review"
+                  : "brought this Ticket to your attention"}
+            </span>
+            <span>·</span>
+            <Time
+              value={reviewReport.value?.reported_at ?? entry?.timestamp ?? ""}
+            />
+          </div>
+          {((activeReview && openBlockerCount > 0) || proofInHeader) && (
+            <div className="inbox-triage-meta">
+              {activeReview && openBlockerCount > 0 && (
+                <InboxBlockersPopover
+                  blockers={orderedBlockers}
+                  openCount={openBlockerCount}
+                  onOpenTicket={openTicket}
+                />
               )}
-              <span className="font-medium">
-                {agent ?? (isReminder ? "Your reminder" : "Ticket update")}
-              </span>
-              {activeReview && <span aria-hidden="true">·</span>}
-              <span>
-                {activeReview
-                  ? "In review"
-                  : isReview
-                    ? "moved this to In review"
-                    : "brought this Ticket to your attention"}
-              </span>
-              <span>·</span>
-              <Time value={entry?.timestamp ?? ""} />
+              {proofInHeader && evidencePreview}
             </div>
-            {((activeReview && openBlockerCount > 0) || proofInHeader) && (
-              <div className="inbox-triage-meta">
-                {activeReview && openBlockerCount > 0 && (
-                  <InboxBlockersPopover
-                    blockers={orderedBlockers}
-                    openCount={openBlockerCount}
-                    onOpenTicket={openTicket}
-                  />
+          )}
+        </div>
+        {(!ticket || !reference) && (
+          <p>
+            {reference && <strong>{reference} · </strong>}
+            {entry?.title}
+          </p>
+        )}
+        {ready ? (
+          previewText && (
+            <p
+              className="inbox-triage-summary"
+              data-review={isReview ? "" : undefined}
+            >
+              {previewText}
+            </p>
+          )
+        ) : (
+          <Skeleton className="mt-2 h-12 w-full" />
+        )}
+        {!proofInHeader && evidencePreview}
+        {reviewReport.failure && (
+          <div className="inbox-triage-evidence">
+            <span>{reviewReport.failure.title}</span>
+            <Button variant="link" size="inline" onClick={reviewReport.retry}>
+              Retry report
+            </Button>
+          </div>
+        )}
+        {ticketReason && (
+          <p className="inbox-triage-reason" data-slot="triage-reason">
+            {ticketReason}
+          </p>
+        )}
+      </div>
+      <div className="inbox-triage-lip" data-form={draft ? "" : undefined}>
+        {draft && reviewDecision ? (
+          <TicketSendBackForm
+            field={sendField}
+            brief={draft.brief}
+            sourceName={
+              ticket?.source?.ownership === "external"
+                ? ticket.source.provider_name
+                : undefined
+            }
+            pending={reviewDecision.pending}
+            disabled={!reviewDecision.canSend}
+            onChange={reviewDecision.updateDraft}
+            onSubmit={reviewDecision.sendBack}
+            onCancel={() => {
+              restoreSendFocus.current = true;
+              reviewDecision.cancelSendBack();
+            }}
+          />
+        ) : (
+          <>
+            {showResult && (
+              <div
+                className="inbox-triage-result"
+                ref={result}
+                tabIndex={-1}
+                role="status"
+              >
+                <p className="font-medium">
+                  {sentBack ? "Sent back to In progress" : "Moved to Done"}
+                </p>
+                {sentBack && (
+                  <p className="whitespace-pre-wrap">{sentBack.brief}</p>
                 )}
-                {proofInHeader && evidencePreview}
               </div>
             )}
-          </div>
-          {(!ticket || !reference) && (
-            <p>
-              {reference && <strong>{reference} · </strong>}
-              {entry?.title}
-            </p>
-          )}
-          {ready ? (
-            previewText && (
-              <p
-                className="inbox-triage-summary"
-                data-review={isReview ? "" : undefined}
-              >
-                {previewText}
-              </p>
-            )
-          ) : (
-            <Skeleton className="mt-2 h-12 w-full" />
-          )}
-          {!proofInHeader && evidencePreview}
-          {ticketReason && (
-            <p className="inbox-triage-reason" data-slot="triage-reason">
-              {ticketReason}
-            </p>
-          )}
-        </div>
-        <div className="inbox-triage-lip">
-          <CardFooter
-            size="wide"
-            leading={
-              isReview || isReminder || read ? (
-                <Tooltip
-                  content={blocked ?? (read ? "Mark unread" : "Mark read")}
-                  shortcut={shortcutLabel("inbox-read")}
-                >
-                  <span>
+            <CardFooter
+              size="wide"
+              leading={
+                isReview || isReminder || read ? (
+                  <Tooltip
+                    content={blocked ?? (read ? "Mark unread" : "Mark read")}
+                    shortcut={shortcutLabel("inbox-read")}
+                  >
+                    <span>
+                      <Button
+                        variant="ghost"
+                        size="compact"
+                        disabled={!!blocked || pending}
+                        aria-keyshortcuts={ariaKeyShortcuts("inbox-read")}
+                        onClick={() => mark(!read)}
+                      >
+                        {read ? (
+                          <Circle aria-hidden="true" />
+                        ) : (
+                          <Check aria-hidden="true" />
+                        )}
+                        {read ? "Mark unread" : "Mark read"}
+                        <ButtonKeyHint>
+                          {shortcutLabel("inbox-read")}
+                        </ButtonKeyHint>
+                      </Button>
+                    </span>
+                  </Tooltip>
+                ) : null
+              }
+              trailing={
+                <>
+                  <Snooze
+                    entry={{ reference: reference ?? "Chat" }}
+                    openRequest={snoozeRequest}
+                    snooze={remind}
+                    label={isReminder ? "Snooze" : "Remind"}
+                    disabled={!!reminderReason || pending}
+                    disabledReason={reminderReason}
+                  />
+                  <Tooltip
+                    content={ticketReason ?? "Reply on this Ticket"}
+                    shortcut={shortcutLabel("inbox-reply")}
+                  >
+                    <span>
+                      <Button
+                        variant="ghost"
+                        size="compact"
+                        disabled={!!ticketReason || pending}
+                        aria-keyshortcuts={ariaKeyShortcuts("inbox-reply")}
+                        onClick={reply}
+                      >
+                        <MessageSquare aria-hidden="true" />
+                        Reply
+                        <ButtonKeyHint>
+                          {shortcutLabel("inbox-reply")}
+                        </ButtonKeyHint>
+                      </Button>
+                    </span>
+                  </Tooltip>
+                  {activeReview && reviewDecision && (
                     <Button
+                      ref={sendButton}
+                      type="button"
                       variant="ghost"
                       size="compact"
-                      disabled={!!blocked || pending}
-                      aria-keyshortcuts={ariaKeyShortcuts("inbox-read")}
-                      onClick={() => mark(!read)}
-                    >
-                      {read ? (
-                        <Circle aria-hidden="true" />
-                      ) : (
-                        <Check aria-hidden="true" />
+                      disabled={!reviewDecision.canSend || pending}
+                      aria-keyshortcuts={ariaKeyShortcuts(
+                        "ticket-review-send-back",
                       )}
-                      {read ? "Mark unread" : "Mark read"}
-                      <ButtonKeyHint>
-                        {shortcutLabel("inbox-read")}
-                      </ButtonKeyHint>
-                    </Button>
-                  </span>
-                </Tooltip>
-              ) : null
-            }
-            trailing={
-              <>
-                <Snooze
-                  entry={{ reference: reference ?? "Chat" }}
-                  openRequest={snoozeRequest}
-                  snooze={remind}
-                  label={isReminder ? "Snooze" : "Remind"}
-                  disabled={!!reminderReason || pending}
-                  disabledReason={reminderReason}
-                />
-                <Tooltip
-                  content={ticketReason ?? "Reply on this Ticket"}
-                  shortcut={shortcutLabel("inbox-reply")}
-                >
-                  <span>
-                    <Button
-                      variant="ghost"
-                      size="compact"
-                      disabled={!!ticketReason || pending}
-                      aria-keyshortcuts={ariaKeyShortcuts("inbox-reply")}
-                      onClick={reply}
+                      onClick={reviewDecision.openSendBack}
                     >
-                      <MessageSquare aria-hidden="true" />
-                      Reply
+                      <Undo2 aria-hidden="true" data-icon="inline-start" />
+                      Send back
                       <ButtonKeyHint>
-                        {shortcutLabel("inbox-reply")}
+                        {shortcutLabel("ticket-review-send-back")}
                       </ButtonKeyHint>
                     </Button>
-                  </span>
-                </Tooltip>
-                <Tooltip
-                  content={
-                    primaryReason ??
-                    (activeReview && openBlockerCount > 0
-                      ? `${primaryLabel} (${openBlockersLabel(openBlockerCount)})`
-                      : primaryLabel)
-                  }
-                  shortcut={shortcutLabel(primaryShortcut)}
-                >
-                  <span>
-                    <Button
-                      size="compact"
-                      variant={
-                        isReview
-                          ? reviewDoneButtonVariant(openBlockerCount)
-                          : "default"
+                  )}
+                  {!showResult && (
+                    <Tooltip
+                      content={
+                        primaryReason ??
+                        (activeReview && openBlockerCount > 0
+                          ? `${primaryLabel} (${openBlockersLabel(openBlockerCount)})`
+                          : primaryLabel)
                       }
-                      aria-keyshortcuts={ariaKeyShortcuts(primaryShortcut)}
-                      disabled={pending || !!primaryReason}
-                      onClick={primary}
+                      shortcut={shortcutLabel(primaryShortcut)}
                     >
-                      <PrimaryIcon aria-hidden="true" />
-                      {pending ? "Saving…" : primaryLabel}
-                      <ButtonKeyHint>
-                        {shortcutLabel(primaryShortcut)}
-                      </ButtonKeyHint>
-                    </Button>
-                  </span>
-                </Tooltip>
-              </>
-            }
-          />
-        </div>
-      </Card>
-    </div>
+                      <span>
+                        <Button
+                          size="compact"
+                          variant={
+                            isReview
+                              ? reviewDoneButtonVariant(openBlockerCount)
+                              : "default"
+                          }
+                          aria-keyshortcuts={ariaKeyShortcuts(primaryShortcut)}
+                          disabled={pending || !!primaryReason}
+                          onClick={primary}
+                        >
+                          <PrimaryIcon aria-hidden="true" />
+                          {pending ? "Saving…" : primaryLabel}
+                          <ButtonKeyHint>
+                            {shortcutLabel(primaryShortcut)}
+                          </ButtonKeyHint>
+                        </Button>
+                      </span>
+                    </Tooltip>
+                  )}
+                </>
+              }
+            />
+          </>
+        )}
+      </div>
+    </>
   );
 }
 
