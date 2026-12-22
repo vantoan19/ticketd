@@ -860,10 +860,12 @@ export function createBridge(deps: BridgeDeps) {
       SDKUserMessage["message"],
       { role: "user" }
     >["content"] = command.text;
-    if (command.attachments?.length) {
+    if (command.context?.length || command.attachments?.length) {
       content = [];
+      for (const part of command.context ?? [])
+        content.push({ type: "text", text: part });
       if (command.text) content.push({ type: "text", text: command.text });
-      for (const attachment of command.attachments) {
+      for (const attachment of command.attachments ?? []) {
         if (attachment.type === "image") {
           content.push({
             type: "image",

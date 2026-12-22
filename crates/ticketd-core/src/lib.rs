@@ -39,7 +39,9 @@ pub use document_links::{
 };
 mod current_work;
 mod discussions;
+mod participation;
 pub use current_work::{CurrentWork, CurrentWorkGroup, CurrentWorkPlan};
+pub use participation::{AgentRequest, AgentRequestState, NewAgentRequest};
 pub use discussions::{
     AnchorState, Discussion, DiscussionAnchor, DiscussionEntry, DiscussionPage, DiscussionSource,
     DiscussionSourceKind, DiscussionThread, FileAnchor, FileLocator, FileRevisionRef, NewSelection,
@@ -224,6 +226,8 @@ pub use attachments::{
     TicketFile,
 };
 pub use ticketd_s3 as s3;
+mod agent_home;
+mod agents;
 mod automation_advance;
 mod automation_agents;
 mod automation_background;
@@ -244,6 +248,8 @@ pub use activities::{
     Activity, ActivityFeedEntry, ActivityPatch, AgentUpdate, LatestUpdate, ReportedUpdate,
     UpdateBrief,
 };
+pub use agent_home::AgentHome;
+pub use agents::{Agent, AgentChanges, AgentSaved, RunsWith};
 pub use automation_advance::{AgentStart, RunAction, StartedBy, TicketData};
 pub use automation_agents::{
     AgentHarness, AutomationAgent, AutomationAgentSettings, AutomationAgentTools,
@@ -261,6 +267,10 @@ pub use automations::{
     NotifyTarget, Schedule, Step, StepAction, StepChange, Trigger, Weekday,
 };
 pub use chat_suggestions::{ChatSuggestion, SuggestedTicket};
+pub use chats::addressing::{
+    AddressedInput, Addressing, ChatContextReceipt, ChatSettledResult, ContextSection,
+    ContextSectionKind,
+};
 pub use chats::journal::{
     ChatJournal, ChatJournalCutoff, JournaledChatBatch, SettledChatJournalCutoff,
 };
@@ -549,6 +559,10 @@ pub enum Error {
     ConnectSourceChanged,
     #[error("agent '{0}' was not found")]
     AutomationAgentNotFound(String),
+    #[error("{0}")]
+    InvalidAgent(String),
+    #[error("This Agent already has another Home Chat. Open it, or start a new one from it.")]
+    AgentHomeChanged,
     #[error("invalid agent: {0}")]
     InvalidAutomationAgent(String),
     #[error("This agent is used by {0}. Change that step first.")]

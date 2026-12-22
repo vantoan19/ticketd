@@ -183,6 +183,7 @@ impl Fixture {
 
     fn input(&self, message: &str) -> NewChatInput {
         NewChatInput {
+            home: None,
             command_id: uuid::Uuid::new_v4().to_string(),
             harness_id: self.fake.harness().key.as_str().to_owned(),
             codex_account_id: None,
@@ -9314,6 +9315,7 @@ async fn delayed_open_after_restore_refuses_stale_snapshot_and_leaves_replacemen
 
     let created = chats
         .create(NewChatInput {
+            home: None,
             command_id: uuid::Uuid::new_v4().to_string(),
             harness_id: fake.harness().key.as_str().to_owned(),
             codex_account_id: None,
@@ -10176,4 +10178,59 @@ async fn follow_up_sent_while_a_setting_is_pending_queues_once_when_the_turn_sta
     });
     assert!(!steered, "nothing entered the running Turn");
     assert_eq!(f.submitted(), ["first", "second"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_first_message_starts_the_agents_home_chat_and_sends_its_profile() {
+    let f = Fixture::new().await;
+    let agent = f
+        .core()
+        .create_agent(ticketd_core::AgentChanges {
+            name: Some("Reviewer".into()),
+            instructions: Some("Look for gaps.".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent;
+    let start = |replaces: Option<&str>| {
+        Some(AgentHomeStart {
+            agent_id: agent.id.clone(),
+            replaces: replaces.map(str::to_owned),
+        })
+    };
+    let first = NewChatInput {
+        home: start(None),
+        ..f.input("Check the retry design")
+    };
+
+    let created = f.chats.create(first.clone()).await.unwrap();
+    // A retry of the same request finds the same Home.
+    assert_eq!(
+        f.chats.create(first).await.unwrap().chat_id,
+        created.chat_id
+    );
+    settle().await;
+
+    let home = f.core().agent_home(&agent.id).unwrap();
+    assert_eq!(home.chat_id.as_deref(), Some(created.chat_id.as_str()));
+    let sent = f.fake.written();
+    assert!(
+        format!("{sent:?}").contains("Agent instructions:\\nLook for gaps."),
+        "{sent:?}"
+    );
+
+    // A second Home needs to name the one it follows.
+    let stale = NewChatInput {
+        home: start(None),
+        ..f.input("Again")
+    };
+    assert!(f.chats.create(stale).await.is_err());
+    let successor = NewChatInput {
+        home: start(Some(&created.chat_id)),
+        ..f.input("Again")
+    };
+    let next = f.chats.create(successor).await.unwrap().chat_id;
+    let home = f.core().agent_home(&agent.id).unwrap();
+    assert_eq!(home.chat_id.as_deref(), Some(next.as_str()));
+    assert_eq!(home.earlier_chat_ids, [created.chat_id]);
 }
