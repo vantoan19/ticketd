@@ -616,7 +616,7 @@ function AppContent() {
   const [creating, setCreating] = useState(false);
   // The status a group's Add action asked for; the sidebar's New ticket has none.
   const [createStatus, setCreateStatus] = useState<string | undefined>();
-  const createTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const createTriggerRef = useRef<HTMLElement | null>(null);
   // Create ticket from selection: the passage the dialog starts with.
   const [createSeed, setCreateSeed] = useState<{
     key: number;
@@ -1562,10 +1562,7 @@ function AppContent() {
                                     return;
                                   if (kind === "ticket") {
                                     createTriggerRef.current =
-                                      paletteReturn.current instanceof
-                                      HTMLButtonElement
-                                        ? paletteReturn.current
-                                        : null;
+                                      paletteReturn.current;
                                     setCreateStatus(undefined);
                                     setCreating(true);
                                   } else if (kind === "plan") {

@@ -199,6 +199,108 @@ test.each(["fv1", "T-FV11", "Unloaded title"])(
   },
 );
 
+test("palette results distinguish duplicate titles by reference, scope and matching passage", async () => {
+  const title =
+    "Confirm the retry produces one charge for every supported checkout configuration";
+  const first = bulkTicket(1, {
+    reference: "T-FV11",
+    title,
+    status: "In review",
+    project_id: "billing",
+    body: "A retry should preserve the payment receipt.",
+  });
+  const second = bulkTicket(2, {
+    reference: "T-FV12",
+    title,
+    status: "Todo",
+    body: "The payment export needs a separate check.",
+  });
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "search_tickets") return [first, second];
+    if (command === "list_projects")
+      return [{ id: "billing", name: "Billing", path: "", paths: [] }];
+    if (command === "search_documents")
+      return [
+        {
+          id: "receipt",
+          heading: title,
+          origin_ticket: "T-FV11",
+          snippet: "Compare the payment receipt with the ledger.",
+        },
+      ];
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Search or jump to…" }),
+  );
+  const input = await screen.findByRole("combobox", {
+    name: "Search tickets and destinations",
+  });
+  fireEvent.change(input, { target: { value: "payment" } });
+  const tickets = await screen.findByRole("group", { name: "Tickets" });
+  expect(
+    within(tickets).getByRole("option", {
+      name: /T-FV11.*In review.*Billing.*preserve the payment receipt/,
+    }),
+  ).toBeTruthy();
+  expect(
+    within(tickets).getByRole("option", {
+      name: /T-FV12.*Todo.*payment export/,
+    }),
+  ).toBeTruthy();
+  const documents = await screen.findByRole("group", { name: "Documents" });
+  expect(
+    within(documents).getByRole("option", {
+      name: /Confirm the retry.*T-FV11.*Compare the payment receipt/,
+    }),
+  ).toBeTruthy();
+});
+
+test("an empty search can clear its query or close back to the unfinished Chat draft", async () => {
+  bridge.invoke.mockImplementation(bridgeDefault);
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Chats" }));
+  const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Describe a task or ask a question",
+  });
+  draft.focus();
+  fireEvent.change(draft, {
+    target: { value: "Remember the retry checklist" },
+  });
+  fireEvent.keyDown(draft, { key: "k", ctrlKey: true });
+  const input = await screen.findByRole<HTMLInputElement>("combobox", {
+    name: "Search tickets and destinations",
+  });
+  fireEvent.change(input, { target: { value: "unmatched title" } });
+  expect(
+    await screen.findByText("No tickets or destinations found."),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(input);
+  await user.click(screen.getByRole("button", { name: "Clear search" }));
+  expect(input.value).toBe("");
+  expect(document.activeElement).toBe(input);
+  fireEvent.change(input, { target: { value: "> new ticket" } });
+  expect(screen.getByRole("option", { name: "New ticket" })).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(input.value).toBe("");
+  expect(document.activeElement).toBe(input);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(draft));
+  expect(draft.value).toBe("Remember the retry checklist");
+  fireEvent.keyDown(draft, { key: "k", ctrlKey: true });
+  const reopened = await screen.findByRole("combobox", {
+    name: "Search tickets and destinations",
+  });
+  fireEvent.change(reopened, { target: { value: "> new ticket" } });
+  fireEvent.keyDown(reopened, { key: "Enter" });
+  const create = await screen.findByRole("dialog", { name: "New ticket" });
+  await user.click(within(create).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(document.activeElement).toBe(draft));
+  expect(draft.value).toBe("Remember the retry checklist");
+});
+
 test("command palette finds a linked sub-agent entry when filtering by 'sub-agent'", async () => {
   const ticket = bulkTicket(1, {
     reference: "T-FV11",
@@ -819,6 +921,11 @@ test("palette actions come first, > excludes ticket search, and Tab and Backspac
   expect(
     bridge.invoke.mock.calls.some(([command]) => command === "search_tickets"),
   ).toBe(false);
+  fireEvent.click(screen.getByRole("option", { name: /Change status/ }));
+  expect(await screen.findByText("Status of T-KQ2")).toBeTruthy();
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(screen.getByRole("option", { name: /Change status/ })).toBeTruthy();
+  expect(document.activeElement).toBe(input);
 });
 
 test.each(["Todo", "Duplicate"])(
