@@ -281,56 +281,55 @@ impl Workspace {
     /// the caller then saves `question` as that Chat's input under `request_id`.
     /// Repeating the same request returns it; changed contents are refused.
     pub fn request_agent(&mut self, request: NewAgentRequest) -> Result<AgentRequest, Error> {
+        self.in_immediate_write(|workspace| workspace.request_agent_in(&request))
+    }
+
+    /// [`Workspace::request_agent`] inside a write the caller already holds.
+    pub(crate) fn request_agent_in(
+        &mut self,
+        request: &NewAgentRequest,
+    ) -> Result<AgentRequest, Error> {
         if request.question.trim().is_empty() {
             return Err(Error::EmptyComment);
         }
-        self.in_immediate_write(|workspace| {
-            let excluded = serde_json::to_string(&request.excluded)?;
-            if let Some(known) = one(&workspace.connection, &request.request_id)? {
-                if known.discussion_id != request.discussion_id
-                    || known.agent_id != request.agent_id
-                    || known.question != request.question
-                    || known.excluded != excluded
-                {
-                    return Err(Error::RequestConflict(request.request_id.clone()));
-                }
-                return workspace.view(known);
+        let excluded = serde_json::to_string(&request.excluded)?;
+        if let Some(known) = one(&self.connection, &request.request_id)? {
+            if known.discussion_id != request.discussion_id
+                || known.agent_id != request.agent_id
+                || known.question != request.question
+                || known.excluded != excluded
+            {
+                return Err(Error::RequestConflict(request.request_id.clone()));
             }
-            let sections = workspace.agent_context(
-                &request.discussion_id,
-                &request.agent_id,
-                &request.excluded,
-            )?;
-            let agent = workspace.agent(&request.agent_id)?;
-            let chat_id = workspace.bind_discussion_chat(&request, &agent)?;
-            let entry = workspace.reply_to_discussion(
-                &request.discussion_id,
-                None,
-                &request.question,
-                None,
-            )?;
-            let generation = crate::chats::journal::workspace_generation(&workspace.connection)?;
-            workspace.connection.execute(
-                "INSERT INTO agent_requests (id, discussion_id, agent_id, agent_name, chat_id,
+            return self.view(known);
+        }
+        let sections =
+            self.agent_context(&request.discussion_id, &request.agent_id, &request.excluded)?;
+        let agent = self.agent(&request.agent_id)?;
+        let chat_id = self.bind_discussion_chat(request, &agent)?;
+        let entry =
+            self.reply_to_discussion(&request.discussion_id, None, &request.question, None)?;
+        let generation = crate::chats::journal::workspace_generation(&self.connection)?;
+        self.connection.execute(
+            "INSERT INTO agent_requests (id, discussion_id, agent_id, agent_name, chat_id,
                    question, excluded, approved, question_entry_id, generation)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                params![
-                    request.request_id,
-                    request.discussion_id,
-                    request.agent_id,
-                    agent.name,
-                    chat_id,
-                    request.question,
-                    excluded,
-                    approved(&sections)?,
-                    entry.id,
-                    generation,
-                ],
-            )?;
-            let known = one(&workspace.connection, &request.request_id)?
-                .ok_or_else(|| Error::Chat("the request was not saved".to_owned()))?;
-            workspace.view(known)
-        })
+            params![
+                request.request_id,
+                request.discussion_id,
+                request.agent_id,
+                agent.name,
+                chat_id,
+                request.question,
+                excluded,
+                approved(&sections)?,
+                entry.id,
+                generation,
+            ],
+        )?;
+        let known = one(&self.connection, &request.request_id)?
+            .ok_or_else(|| Error::Chat("the request was not saved".to_owned()))?;
+        self.view(known)
     }
 
     fn bind_discussion_chat(
@@ -460,11 +459,7 @@ impl Workspace {
     /// discussion answer [`Addressing::Ordinary`] after one lookup, reading no Agent.
     /// Approved source material is checked again: if it changed or went away, the
     /// input is held for the person to review.
-    pub fn address_chat_input(
-        &self,
-        chat_id: &str,
-        message_id: &str,
-    ) -> Result<Addressing, Error> {
+    pub fn address_chat_input(&self, chat_id: &str, message_id: &str) -> Result<Addressing, Error> {
         self.read(|workspace| {
             let Some(discussion_id) = workspace.chat_discussion(chat_id)? else {
                 return Ok(Addressing::Ordinary);
@@ -485,7 +480,7 @@ impl Workspace {
                 return Ok(held("you stopped this request"));
             }
             let excluded: Vec<String> = serde_json::from_str(&request.excluded)?;
-            let sections =
+            let mut sections =
                 match workspace.agent_context(&discussion_id, &request.agent_id, &excluded) {
                     Ok(sections) => sections,
                     Err(Error::AutomationAgentNotFound(_)) => {
@@ -502,6 +497,18 @@ impl Workspace {
             if own.is_some() && approved(&sections)? != request.approved {
                 return Ok(held(
                     "the passage changed since you sent this; review it and send again",
+                ));
+            }
+            // Added after the comparison: the target is what the person asked for, not
+            // source material they approved.
+            if let Some(body) = match own {
+                Some(request) => workspace.change_instruction(&request.id)?,
+                None => None,
+            } {
+                sections.push(section(
+                    format!("discussion:{discussion_id}:change"),
+                    ContextSectionKind::TaskContext,
+                    body,
                 ));
             }
             Ok(Addressing::Addressed(AddressedInput {

@@ -50,6 +50,7 @@ const RECORDS: &[Storage] = &[
     crate::device::STORAGE,
     crate::discussions::STORAGE,
     crate::participation::STORAGE,
+    crate::change_requests::STORAGE,
     crate::document_links::STORAGE,
     crate::documents::STORAGE,
     crate::drive::STORAGE,
