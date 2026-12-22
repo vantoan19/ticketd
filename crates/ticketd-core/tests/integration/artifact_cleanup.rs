@@ -687,6 +687,7 @@ fn a_release_purged_before_it_was_ever_synced_still_reaches_another_desktop() {
     devices.workspaces[0].purge_attachment(&file).unwrap();
     settle(&mut devices);
 
+    assert_eq!(devices.workspaces[1].sync_notices().unwrap(), []);
     let reader = &devices.workspaces[1];
     assert_eq!(contents(reader, &id, &v2.version.id), ["a2"]);
     assert_eq!(

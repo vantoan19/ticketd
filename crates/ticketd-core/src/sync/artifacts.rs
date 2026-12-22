@@ -493,9 +493,15 @@ pub(crate) fn apply(
     )?;
     replace_tags(connection, &record.id, &record.fields)?;
     replace_links(connection, &record.id, &record.fields)?;
+    let released = release_parts(record)
+        .map(|part| required(part, "version"))
+        .collect::<Result<HashSet<_>, _>>()?;
     let mut missing = BTreeSet::new();
     for version in &versions {
         for member in &version.members {
+            if released.contains(version.id.as_str()) {
+                record_purged_file(connection, member)?;
+            }
             let known: bool = connection.query_row(
                 "SELECT EXISTS(SELECT 1 FROM attachments WHERE id = ?1)",
                 [&member.file_id],
@@ -572,6 +578,23 @@ pub(crate) fn apply(
             id,
         })
         .collect())
+}
+
+/// A released version's File can have been purged before it ever reached sync storage.
+/// The version still needs a File to name, so it is recorded as what it is: purged.
+fn record_purged_file(connection: &Connection, member: &ArtifactMember) -> Result<(), Error> {
+    connection.execute(
+        "INSERT INTO attachments(id, display_name, original_filename, size_bytes, kind, locator, quarantined, purge_state)
+         VALUES (?1, ?2, ?2, ?3, 'local_snapshot', ?4, 1, 'purged')
+         ON CONFLICT(id) DO NOTHING",
+        params![
+            member.file_id,
+            member.filename,
+            member.size_bytes,
+            artifacts::locator(&member.file_id, &member.file_id, &member.filename)
+        ],
+    )?;
+    Ok(())
 }
 
 /// The merged record holds the tags this Artifact should have.
