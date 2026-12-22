@@ -119,14 +119,12 @@ export function PurgeAttachment({
         error && (
           <FailureAlert
             size="compact"
-            onRetry={
-              review
-                ? undefined
-                : () => {
-                    setError(null);
-                    setReviewAttempt((value) => value + 1);
-                  }
-            }
+            {...(!review && {
+              onRetry: () => {
+                setError(null);
+                setReviewAttempt((value) => value + 1);
+              },
+            })}
             failure={
               pending && review?.purge_eligible
                 ? {
