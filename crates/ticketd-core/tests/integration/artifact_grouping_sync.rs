@@ -350,6 +350,11 @@ fn undo_against_offline_work(
         );
         assert_eq!(world.listed(desk, &grouping), (false, true), "{context}");
         assert_eq!(world.files(desk), files, "{context}");
+        if matches!(kind, Work::Release) {
+            // Released everywhere, though the Files still hold those bytes.
+            let history = world.desks[desk].artifact_history(&artifact).unwrap();
+            assert!(history[0].released.is_some(), "{context}");
+        }
     }
 }
 
