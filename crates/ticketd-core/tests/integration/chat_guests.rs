@@ -189,7 +189,7 @@ fn a_session_is_left_when_the_chat_moves_to_another_project_and_resumed_on_retur
     let message = f.queue("one", Some(&reviewer), "check this");
     let before = f.addressed(&message).participant;
 
-    let project = f.workspace.create_project("Mori", "/work/mori").unwrap().id;
+    let project = f.workspace.create_project("Mori", f._dir.path().to_str().unwrap()).unwrap().id;
     f.workspace
         .add_chat_links(
             &f.chat,

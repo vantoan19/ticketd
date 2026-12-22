@@ -218,7 +218,7 @@ async fn a_session_from_another_project_is_not_resumed() {
     f.end("turn-2").await;
 
     let mut core = f.core();
-    let project = core.create_project("Mori", "/work/mori").unwrap().id;
+    let project = core.create_project("Mori", f._dir.path().to_str().unwrap()).unwrap().id;
     core.add_chat_links(
         &f.chat,
         &[ChatLink {
