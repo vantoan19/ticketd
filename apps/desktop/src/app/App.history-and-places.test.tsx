@@ -95,7 +95,7 @@ test("a Project keeps its tag filter and open ticket across a visit to the Inbox
   await user.click(
     await screen.findByRole("menuitemcheckbox", { name: "board" }),
   );
-  await user.keyboard("{Escape}");
+  await user.keyboard("{Escape}{Escape}");
   expect(await screen.findByLabelText("Active filters")).toBeTruthy();
   await user.click(await screen.findByRole("button", { name: /Kept row/ }));
   expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
@@ -154,7 +154,7 @@ test("each Project keeps its own place, and a ticket trashed meanwhile drops out
   await user.click(
     await screen.findByRole("menuitemcheckbox", { name: "board" }),
   );
-  await user.keyboard("{Escape}");
+  await user.keyboard("{Escape}{Escape}");
   await user.click(await screen.findByRole("button", { name: /Kept row/ }));
   expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
 
@@ -660,7 +660,7 @@ test("Back restores the whole place: the Project filters and open ticket", async
   await user.click(
     await screen.findByRole("menuitemcheckbox", { name: "board" }),
   );
-  await user.keyboard("{Escape}");
+  await user.keyboard("{Escape}{Escape}");
   await user.click(await screen.findByRole("button", { name: /Kept row/ }));
   expect(await screen.findByRole("heading", { name: "T-KQ1" })).toBeTruthy();
 
@@ -1105,7 +1105,7 @@ test("a palette jump clears the remembered filters of All tickets that would hid
   await user.click(
     await screen.findByRole("menuitemcheckbox", { name: "board" }),
   );
-  await user.keyboard("{Escape}");
+  await user.keyboard("{Escape}{Escape}");
   expect(await screen.findByLabelText("Active filters")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Untagged row/ })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Trash" }));
@@ -1169,10 +1169,12 @@ test("a palette jump clears only the filters that hide the ticket, for that visi
     await screen.findByRole("menuitemcheckbox", { name: "board" }),
   );
   await user.keyboard("{Escape}");
-  await user.click(await screen.findByRole("button", { name: /^Filters/ }));
+  expect(document.activeElement).toBe(
+    screen.getByRole("menuitem", { name: /^Tags/ }),
+  );
+  expect(screen.queryByLabelText("Active filters")).toBeNull();
   await user.click(await screen.findByRole("menuitem", { name: /^Status/ }));
   await user.click(await screen.findByRole("menuitemradio", { name: /^Todo/ }));
-  await user.keyboard("{Escape}");
   const chips = () => screen.getByLabelText("Active filters").textContent;
   await vi.waitFor(() => {
     expect(chips()).toContain("board");
