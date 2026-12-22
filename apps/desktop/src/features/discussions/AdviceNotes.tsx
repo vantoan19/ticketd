@@ -21,11 +21,14 @@ export function AdviceNotes({
   chatId,
   requestId,
   reloadKey,
+  unanswered = false,
 }: {
   /** The discussion's Chat, where the lead asked. */
   chatId: string;
   requestId: string;
   reloadKey: string;
+  /** The lead's own answer never came, so it can be resumed with what did. */
+  unanswered?: boolean;
 }) {
   const { requestChat } = useChatFeature();
   const [asked, setAsked] = useState<Advice[]>([]);
@@ -96,7 +99,8 @@ export function AdviceNotes({
                 Retry
               </Button>
             )}
-            {advice.state === "interrupted" && (
+            {(advice.state === "interrupted" ||
+              (unanswered && advice.state === "answered")) && (
               <Button
                 type="button"
                 variant="ghost"

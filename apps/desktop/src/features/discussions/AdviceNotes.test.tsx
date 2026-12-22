@@ -46,7 +46,7 @@ const advice = (changes: Partial<Advice> = {}): Advice => ({
 });
 
 const requestChat = vi.fn();
-const show = () =>
+const show = (unanswered = false) =>
   render(
     <ChatFeatureContext
       value={{
@@ -57,7 +57,12 @@ const show = () =>
         requestChat,
       }}
     >
-      <AdviceNotes chatId="lead-chat" requestId="r1" reloadKey="1" />
+      <AdviceNotes
+        chatId="lead-chat"
+        requestId="r1"
+        reloadKey="1"
+        unanswered={unanswered}
+      />
     </ChatFeatureContext>,
   );
 
@@ -122,4 +127,18 @@ test("a stop that was not confirmed says the adviser may still be running", asyn
   expect(
     await screen.findByText("Payments may still be running"),
   ).toBeTruthy();
+});
+
+test("saved advice is reused by resuming an answer that never came", async () => {
+  bridge.advice = [advice()];
+  show(true);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+
+  await waitFor(() =>
+    expect(bridge.calls).toContainEqual([
+      "chat_resume_queue",
+      { chatId: "lead-chat" },
+    ]),
+  );
 });
