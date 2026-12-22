@@ -41,11 +41,11 @@ mod current_work;
 mod discussions;
 mod participation;
 pub use current_work::{CurrentWork, CurrentWorkGroup, CurrentWorkPlan};
-pub use participation::{AgentRequest, AgentRequestState, NewAgentRequest};
 pub use discussions::{
     AnchorState, Discussion, DiscussionAnchor, DiscussionEntry, DiscussionPage, DiscussionSource,
     DiscussionSourceKind, DiscussionThread, NewSelection,
 };
+pub use participation::{AgentRequest, AgentRequestState, NewAgentRequest};
 mod documents;
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,
