@@ -20,6 +20,7 @@ import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
 import { clearReviewComments } from "@/features/chats/diff-review-drafts";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
+import { isMacPlatform } from "@/lib/platform";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => bridge);
@@ -403,6 +404,23 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
     await user.click(screen.getByRole("button", { name: "Close Notes" }));
     await waitFor(() => expect(document.activeElement).toBe(opener));
     expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
+
+    await user.keyboard("{Enter}");
+    const tab = await screen.findByRole("tab", {
+      name: "Notes",
+      selected: true,
+    });
+    transcript.scrollTop = 200;
+    tab.focus();
+    await user.keyboard(
+      isMacPlatform() ? "{Meta>}w{/Meta}" : "{Control>}w{/Control}",
+    );
+    expect(screen.queryByRole("tab", { name: "Notes" })).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+    expect(transcript.scrollTop).toBe(73);
+    expect(draft.value).toBe("Check the receipt again");
+    expect([draft.selectionStart, draft.selectionEnd]).toEqual([10, 17]);
   });
 
   const richItems: TranscriptItem[] = [

@@ -2153,7 +2153,7 @@ export function ChatDetail({
         }
         return;
       }
-      tabs.close(activeKey);
+      closeTab(activeKey);
     },
     onSelectTabIndex: (index) => {
       const current = tabs.snapshot();
@@ -2539,6 +2539,10 @@ export function ChatDetail({
     } else {
       setInspectorMaximized((current) => !current);
     }
+  }
+  function closeTab(key: string) {
+    tabs.close(key);
+    if (singlePaneFile && tabs.snapshot().open.length === 0) toggleTabsLayout();
   }
   useLayoutEffect(() => {
     if (inspecting) return;
@@ -3317,6 +3321,7 @@ export function ChatDetail({
           returnTo={singlePaneFile ? snapshot.chat.title : undefined}
           onWidthChange={setPreferredPanelWidth}
           onToggleExpand={toggleTabsLayout}
+          onCloseTab={closeTab}
           besideTicket={besideTicket}
           allowFloatingComposer={
             !view &&
