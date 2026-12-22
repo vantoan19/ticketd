@@ -148,8 +148,7 @@ export function SourceDescription({
                     aria-label="Explain read-only description"
                   >
                     <LockKeyhole data-icon="inline-start" aria-hidden="true" />
-                    <span>Read-only</span>
-                    <span> on {source.provider_name}</span>
+                    <span>Read-only on {source.provider_name}</span>
                   </Button>
                 </PopoverTrigger>
                 <Button asChild variant="paper" size="compact">
