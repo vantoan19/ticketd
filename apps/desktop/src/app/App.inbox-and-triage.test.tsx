@@ -1654,9 +1654,7 @@ test("Inbox shows one preview for an update that is also the ticket's latest rep
     ),
   ).toBeTruthy();
   expect(
-    within(
-      screen.getByRole("region", { name: "Activity", exact: true }),
-    ).getByText(brief),
+    within(screen.getByRole("region", { name: "Activity" })).getByText(brief),
   ).toBeTruthy();
 });
 
