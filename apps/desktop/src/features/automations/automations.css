@@ -238,15 +238,48 @@
 }
 
 /* --- The editor: the canvas beside the step panel. --- */
+.auto-editor {
+  container: automation-editor / inline-size;
+}
 .flow-body {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
+  grid-template-columns: minmax(0, 1fr) 280px;
   grid-template-rows: minmax(0, 1fr);
 }
 .flow-body[data-panel="none"] {
   grid-template-columns: minmax(0, 1fr);
+}
+@container automation-editor (width < 660px) {
+  .auto-editor > .detail-header {
+    height: auto;
+    min-height: var(--pane-header-height);
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding-block: 6px;
+  }
+
+  .auto-editor.chat-pane > .detail-header > .detail-title-group {
+    flex: 1 1 100%;
+    height: auto;
+  }
+
+  .auto-editor > .detail-header > .detail-actions {
+    margin-inline-start: 0;
+    flex-wrap: wrap;
+  }
+
+  .flow-body:not([data-panel="none"]) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(150px, 1fr) minmax(180px, 1fr);
+    overflow: auto;
+  }
+
+  .flow-body > .flow-panel {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--border);
+  }
 }
 /* A column: the notice bar, when there is one, then the flow under it, so the
    flow is fitted to the room the bar leaves and never sits beneath it. */
@@ -269,6 +302,11 @@
   left: 16px;
   bottom: 16px;
   z-index: 5;
+}
+.auto-editor .flow-zoom {
+  position: static;
+  align-self: flex-start;
+  margin: 0 16px 16px;
 }
 /* The bar across the top of the canvas: switched off, not saved, changed
    elsewhere. Narrow, its buttons go under the sentence instead of squeezing it;

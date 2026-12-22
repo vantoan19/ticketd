@@ -7,6 +7,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -139,19 +141,24 @@ export function RunAgentFields({
             className="w-70"
             aria-label="Agent"
           >
-            {agents.map((item) => (
-              <DropdownMenuItem
-                key={item.id}
-                className="items-start whitespace-normal"
-                onSelect={() => onChange({ agent_id: item.id })}
-              >
-                <Bot aria-hidden="true" className="mt-0.5" />
-                <span className="flow-menu-item-text">
-                  {item.name.trim() || "New agent"}
-                  <small>{info(item.harness)?.name ?? item.harness}</small>
-                </span>
-              </DropdownMenuItem>
-            ))}
+            <DropdownMenuRadioGroup
+              value={agentId ?? ""}
+              onValueChange={(id) => onChange({ agent_id: id })}
+            >
+              {agents.map((item) => (
+                <DropdownMenuRadioItem
+                  key={item.id}
+                  value={item.id}
+                  className="items-start whitespace-normal"
+                >
+                  <Bot aria-hidden="true" className="mt-0.5" />
+                  <span className="flow-menu-item-text">
+                    {item.name.trim() || "New agent"}
+                    <small>{info(item.harness)?.name ?? item.harness}</small>
+                  </span>
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
             {agents.length > 0 && <DropdownMenuSeparator />}
             <DropdownMenuItem onSelect={() => onNewAgent(agentPicker.current)}>
               <Plus aria-hidden="true" />

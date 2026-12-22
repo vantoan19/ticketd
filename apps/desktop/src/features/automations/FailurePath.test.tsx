@@ -188,6 +188,34 @@ test("a failure path is added from the step's menu as a path of its own beside t
   ]);
 });
 
+test("the Run agent inspector can add a failure path and cancel removing its steps", async () => {
+  const steps = await open([
+    AGENT,
+    { ...AGENT, id: "release", on_failure: [TELL] },
+  ]);
+  const [first, second] = within(steps).getAllByRole("button", {
+    name: /^Run agent: Choose an agent,/,
+  });
+  const failure = async () =>
+    within(
+      await screen.findByRole("complementary", { name: "Run agent" }),
+    ).getByRole("switch", { name: "Failure path" });
+
+  fireEvent.click(first!);
+  fireEvent.click(await failure());
+  expect(saved?.steps[0]).toMatchObject({ id: "verify", on_failure: [] });
+
+  fireEvent.click(second!);
+  fireEvent.click(await failure());
+  const dialog = await screen.findByRole("dialog", {
+    name: "Remove failure path?",
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect((await failure()).getAttribute("aria-checked")).toBe("true");
+  expect(button(steps, TELL_CARD)).toBeTruthy();
+  expect(saved?.steps[1]).toMatchObject({ id: "release", on_failure: [TELL] });
+});
+
 test("a failure path holds any steps: an If, and steps with failure paths of their own", async () => {
   const steps = await open([{ ...CLOSE, on_failure: [] }, TELL]);
   const onPath = `Add a step on the failure path of ${CLOSE_CARD}`;
