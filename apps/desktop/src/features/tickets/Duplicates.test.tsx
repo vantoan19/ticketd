@@ -603,7 +603,9 @@ test("a delayed unknown reference does not mark a newer draft invalid", async ()
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (
       command === "preview_duplicate_dependencies" &&
-      args?.canonical === "T-OLD"
+      args &&
+      "canonical" in args &&
+      args.canonical === "T-OLD"
     )
       return new Promise((_, reject) => (rejectPreview = reject));
     return base(command, args);
