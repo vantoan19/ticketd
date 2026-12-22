@@ -254,9 +254,7 @@ test("a failed protection check requires a successful review before deleting", a
   expect(
     within(dialog).queryByRole("button", { name: "Delete permanently" }),
   ).toBeNull();
-  fireEvent.click(
-    within(dialog).getByRole("button", { name: "Close", exact: true }),
-  );
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(await screen.findByText("High tide crop.jpg")).toBeTruthy();
   expect(deletions).toBe(0);
