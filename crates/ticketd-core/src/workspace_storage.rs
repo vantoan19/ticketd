@@ -47,6 +47,7 @@ const RECORDS: &[Storage] = &[
     crate::chats::ticket_work::STORAGE,
     crate::device::STORAGE,
     crate::discussions::STORAGE,
+    crate::discussions::OUTCOME_STORAGE,
     crate::document_links::STORAGE,
     crate::documents::STORAGE,
     crate::drive::STORAGE,

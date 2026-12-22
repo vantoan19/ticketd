@@ -41,6 +41,7 @@ mod chats;
 mod context_graph;
 mod current_work;
 mod device_references;
+mod discussion_outcomes;
 mod discussions;
 mod document_link_parity;
 mod document_row_context;

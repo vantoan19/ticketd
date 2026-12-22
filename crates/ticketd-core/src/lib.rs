@@ -41,8 +41,9 @@ mod current_work;
 mod discussions;
 pub use current_work::{CurrentWork, CurrentWorkGroup, CurrentWorkPlan};
 pub use discussions::{
-    AnchorState, Discussion, DiscussionAnchor, DiscussionEntry, DiscussionPage, DiscussionSource,
-    DiscussionSourceKind, DiscussionThread, NewSelection,
+    AnchorState, Discussion, DiscussionAnchor, DiscussionEntry, DiscussionOutcome,
+    DiscussionOutcomeKind, DiscussionPage, DiscussionSource, DiscussionSourceKind,
+    DiscussionThread, NewSelection, OutcomeTarget, OutcomeTicket, TicketDiscussionOrigin,
 };
 mod documents;
 pub use documents::{

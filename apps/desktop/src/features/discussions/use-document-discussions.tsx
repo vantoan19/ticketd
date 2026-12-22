@@ -2,7 +2,13 @@
  * Discussions on a Document: the bar button, the panel beside the text and the marks on
  * commented passages. Writing a comment starts no Chat.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { MessageSquare, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -17,6 +23,11 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { useWorkspaceChange } from "@/lib/workspace-change";
+import {
+  onDiscussionRequest,
+  pendingDiscussionRequest,
+  takeDiscussionRequest,
+} from "./focus";
 import { showPassage, useMarks } from "./marks";
 import { readSelection } from "./passage";
 import { Composer, Thread } from "./Thread";
@@ -29,6 +40,7 @@ export function useDocumentDiscussions({
   readOnly,
   beforeWrite,
   compact = false,
+  onOpenTicket,
 }: {
   /** Null while there is nothing to discuss, such as a Document not yet saved. */
   documentId: string | null;
@@ -39,10 +51,26 @@ export function useDocumentDiscussions({
   /** Saves what is on screen, so a selection can be found in the stored text. */
   beforeWrite: () => Promise<void>;
   compact?: boolean;
+  onOpenTicket?: ((reference: string) => void) | undefined;
 }) {
   const changes = useWorkspaceChange();
+  const requested = useSyncExternalStore(
+    onDiscussionRequest,
+    pendingDiscussionRequest,
+  );
   const [open, setOpen] = useState(false);
   const [resolved, setResolved] = useState(false);
+  const [focus, setFocus] = useState<string | null>(null);
+  if (requested && requested.documentId === documentId) {
+    setFocus(requested.discussionId);
+    setOpen(true);
+    // The one asked for may be resolved.
+    setResolved(true);
+  }
+  useEffect(() => {
+    if (requested && requested.documentId === documentId)
+      takeDiscussionRequest();
+  }, [requested, documentId]);
   const [items, setItems] = useState<Discussion[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
@@ -135,6 +163,7 @@ export function useDocumentDiscussions({
   };
 
   const close = () => {
+    setFocus(null);
     setOpen(false);
     toggle.current?.focus();
   };
@@ -222,6 +251,9 @@ export function useDocumentDiscussions({
             reloadKey={`${changes}:${version}`}
             write={write}
             onShow={() => showPassage(body, item)}
+            focused={item.id === focus}
+            onSaved={reload}
+            onOpenTicket={onOpenTicket}
           />
         ))}
       </ul>

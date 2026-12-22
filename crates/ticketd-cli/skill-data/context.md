@@ -73,6 +73,9 @@ ticketd discussion comment --document DOCUMENT_ID --quote "Retry automatically" 
 ticketd discussion reply DISCUSSION_ID --body "After a timeout." --agent agent-name
 ticketd discussion resolve DISCUSSION_ID
 ticketd discussion relocate DISCUSSION_ID --quote "Retry once"
+ticketd discussion ticket DISCUSSION_ID --title "Guard retries" --body "..." --agent agent-name --request-id UUID
+ticketd discussion outcome UUID
+ticketd discussion origins TICKET
 ```
 
 A comment starts no Chat and asks nobody to act. Omit `--quote` to comment on the
@@ -80,6 +83,10 @@ whole Document. The quote is the text as it reads, without Markdown marks; add
 `--prefix` or `--suffix` when it appears more than once. `anchor_state` is
 `attached`, `ambiguous` or `missing` after edits; relocate only when the person
 asks, to another quote or with `--whole`.
+
+Use `discussion ticket` only when the person asks for that outcome. Keep its
+`--request-id`: if the reply is lost, run `discussion outcome UUID` before trying
+again. `null` means nothing was saved.
 
 ## Document and File tags
 

@@ -1,6 +1,7 @@
 /** One discussion in the panel, and the box comments are written in. */
 import {
   useEffect,
+  useRef,
   useState,
   type FormEvent,
   type KeyboardEvent,
@@ -20,6 +21,7 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import { CreateTicketForm, Outcomes } from "./Outcomes";
 
 export type Write = (
   key: string,
@@ -34,6 +36,9 @@ export function Thread({
   reloadKey,
   write,
   onShow,
+  focused,
+  onSaved,
+  onOpenTicket,
 }: {
   discussion: Discussion;
   readOnly: boolean;
@@ -41,8 +46,18 @@ export function Thread({
   reloadKey: string;
   write: Write;
   onShow: () => void;
+  /** Asked for from elsewhere: open it and bring it into view. */
+  focused: boolean;
+  onSaved: () => void;
+  onOpenTicket?: ((reference: string) => void) | undefined;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [opened, setExpanded] = useState(false);
+  const expanded = opened || focused;
+  const [creating, setCreating] = useState(false);
+  const row = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (focused) row.current?.scrollIntoView?.({ block: "nearest" });
+  }, [focused]);
   const [entries, setEntries] = useState<DiscussionEntry[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
@@ -98,7 +113,7 @@ export function Thread({
   const hidden = discussion.entry_count - 1;
 
   return (
-    <li className="document-discussion">
+    <li ref={row} className="document-discussion">
       {anchor && (
         <>
           <blockquote>{anchor.original_quote}</blockquote>
@@ -127,6 +142,10 @@ export function Thread({
           More replies
         </Button>
       )}
+      <Outcomes
+        outcomes={discussion.outcomes}
+        onOpenTicket={onOpenTicket}
+      />
       <div className="document-discussion-actions">
         {!expanded && (hidden > 0 || !readOnly) && (
           <Button
@@ -159,6 +178,16 @@ export function Thread({
             }
           >
             {discussion.resolved_at ? "Reopen" : "Resolve"}
+          </Button>
+        )}
+        {!readOnly && !creating && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            onClick={() => setCreating(true)}
+          >
+            Create ticket
           </Button>
         )}
         {!readOnly && changed && (
@@ -196,6 +225,17 @@ export function Thread({
           </>
         )}
       </div>
+      {creating && !readOnly && (
+        <CreateTicketForm
+          discussionId={id}
+          conclusion={shown.at(-1)?.body ?? ""}
+          onCancel={() => setCreating(false)}
+          onSaved={() => {
+            setCreating(false);
+            onSaved();
+          }}
+        />
+      )}
       {expanded && !readOnly && (
         <Composer
           label="Your reply"
