@@ -2163,6 +2163,9 @@ button.web-source-pill {
   flex: none;
   white-space: nowrap;
 }
+.chat-linked [data-context]:focus-visible {
+  outline-offset: var(--focus-outline-inset);
+}
 .chat-chip {
   position: relative;
   display: inline-flex;

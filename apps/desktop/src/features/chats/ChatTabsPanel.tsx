@@ -148,6 +148,7 @@ export function ChatTabsPanel({
   onWidthChange,
   onToggleExpand,
   onCloseTab = store.close,
+  onShowReviewDraft,
   besideTicket,
   allowFloatingComposer = false,
   canReview: canReviewProp,
@@ -169,6 +170,7 @@ export function ChatTabsPanel({
   onWidthChange: (width: number) => void;
   onToggleExpand: () => void;
   onCloseTab?: (key: string) => void;
+  onShowReviewDraft?: (() => void) | undefined;
   besideTicket?: BesideTicketProps | undefined;
   allowFloatingComposer?: boolean | undefined;
   canReview?: boolean | undefined;
@@ -417,6 +419,10 @@ export function ChatTabsPanel({
     const nextTokens = trimmedBefore ? current.tokens : [];
     if (!draft.setText(nextText, nextTokens)) return;
     clearReviewComments(chat.id);
+    if (onShowReviewDraft) {
+      onShowReviewDraft();
+      return;
+    }
     const target = showFloatingComposer
       ? panelEl?.querySelector<HTMLTextAreaElement>(
           ".floating-composer-pill textarea",
