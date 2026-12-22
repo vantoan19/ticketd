@@ -242,7 +242,15 @@ impl Workspace {
             .collect::<Result<Vec<_>, _>>()?;
         rows.into_iter()
             .map(
-                |(attempt_id, participant, native_session_id, section_id, version, kind, delivery)| {
+                |(
+                    attempt_id,
+                    participant,
+                    native_session_id,
+                    section_id,
+                    version,
+                    kind,
+                    delivery,
+                )| {
                     Ok(ChatContextReceipt {
                         attempt_id,
                         participant,
@@ -269,10 +277,7 @@ impl Workspace {
     }
 }
 
-pub(super) fn participant(
-    connection: &Connection,
-    chat_id: &str,
-) -> Result<Option<String>, Error> {
+pub(super) fn participant(connection: &Connection, chat_id: &str) -> Result<Option<String>, Error> {
     Ok(connection
         .query_row(
             "SELECT participant FROM chat_participants WHERE chat_id = ?1",
@@ -307,7 +312,9 @@ fn settled(
         use crate::ChatInputStanding as Standing;
         return Ok(match message.standing() {
             // Not sent, or in flight with its evidence still to come.
-            Standing::Queued | Standing::Sending | Standing::Delivered => ChatSettledResult::Waiting,
+            Standing::Queued | Standing::Sending | Standing::Delivered => {
+                ChatSettledResult::Waiting
+            }
             Standing::SetAside => ChatSettledResult::SetAside,
             // Contact was lost: whether it arrived is for the person to decide.
             Standing::AwaitsDecision => ChatSettledResult::Unconfirmed,
