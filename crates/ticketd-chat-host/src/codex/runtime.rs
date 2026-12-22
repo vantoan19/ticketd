@@ -994,6 +994,7 @@ impl HarnessRuntime for CodexRuntime {
             generation,
             kind,
             text,
+            context,
             attachments,
         } = submission;
         let method = match kind {
@@ -1013,9 +1014,10 @@ impl HarnessRuntime for CodexRuntime {
             .ok()
             .and_then(Result::ok)
         };
-        let Some((input, files)) = prepared else {
+        let Some((mut input, files)) = prepared else {
             return DispatchOutcome::NotSent(Refusal::AttachmentUnavailable);
         };
+        input.splice(0..0, context.iter().map(|part| text_input(part)));
         let _profile = match self.dispatch_profile().await {
             Ok(profile) => profile,
             Err(reason) => return DispatchOutcome::NotSent(reason),

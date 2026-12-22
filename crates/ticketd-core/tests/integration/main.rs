@@ -6,6 +6,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod agents;
 mod attachment_backups;
 mod attachment_browse;
 mod attachment_cleanup;
@@ -37,12 +38,14 @@ mod backup_review;
 mod backup_safety;
 mod change_checks;
 mod change_token;
+mod chat_addressing;
 mod chat_credit;
 mod chats;
 mod context_graph;
 mod current_work;
 mod device_references;
 mod discussions;
+mod participation;
 mod document_link_parity;
 mod document_row_context;
 mod documents;
