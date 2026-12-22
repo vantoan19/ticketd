@@ -1380,7 +1380,8 @@ export function TicketWorkspaceView({
                                     )?.scrollLeft ?? 0;
                                 setSelected(reference);
                                 setNarrowDetail(true);
-                                if (narrow) focusPane.current = "detail";
+                                if (narrow || board)
+                                  focusPane.current = "detail";
                                 // The Open tickets preference: a ticket opened from the list may
                                 // take the full width. Narrow windows already show it that way.
                                 else if (!board && openTickets === "expanded") {
