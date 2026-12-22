@@ -446,6 +446,57 @@ test("toggling Tabs on narrow widths closes the file panel cleanly", async () =>
   expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
 });
 
+test.each([0, 2])(
+  "returning from a stopped task preserves newer Chat focus after %i animation frames",
+  async (framesBeforeFocus) => {
+    const chat = inspectorChat();
+    chat.chat.background_tasks = chat.chat.background_tasks.filter(
+      (task) => task.id === "bt-run",
+    );
+    setup(chat);
+    await openChat("Inspector conversation", 480);
+    const running = () =>
+      within(screen.getByRole("group", { name: "Running in this Chat" }));
+    fireEvent.click(
+      running().getByRole("button", { name: /Run the API tests/ }),
+    );
+    const panel = within(
+      await screen.findByRole("complementary", { name: "Tabs" }),
+    );
+    fireEvent.click(panel.getByRole("button", { name: "Stop task" }));
+    await panel.findByText("Stopped");
+
+    vi.useFakeTimers({
+      toFake: ["requestAnimationFrame", "cancelAnimationFrame"],
+    });
+    try {
+      fireEvent.click(
+        panel.getByRole("button", { name: "Back to Inspector conversation" }),
+      );
+      expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
+      expect(
+        running().queryByRole("button", { name: /Run the API tests/ }),
+      ).toBeNull();
+      const agent = running().getByRole("button", {
+        name: /Check limiter test coverage/,
+      });
+      act(() => {
+        for (let i = 0; i < framesBeforeFocus; i++)
+          vi.advanceTimersToNextFrame();
+        agent.focus();
+      });
+      expect(document.activeElement).toBe(agent);
+      act(() => {
+        for (let i = framesBeforeFocus; i < 3; i++)
+          vi.advanceTimersToNextFrame();
+      });
+      expect(document.activeElement).toBe(agent);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 test("file stepping stays within the message and follows its order", async () => {
   const user = userEvent.setup();
   const chat = inspectorChat();

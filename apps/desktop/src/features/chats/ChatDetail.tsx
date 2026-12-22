@@ -2214,40 +2214,56 @@ export function ChatDetail({
     taskId?: string;
     transcript?: { element: HTMLElement; top: number };
   } | null>(null);
-  const restoreFileFocus = useCallback(() => {
-    const origin =
-      fileOpener.current?.chatId === id ? fileOpener.current : null;
-    if (origin?.transcript?.element.isConnected) {
-      origin.transcript.element.scrollTop = origin.transcript.top;
-    }
-    function focusOpener() {
-      const element = origin?.element?.isConnected
-        ? origin.element
-        : origin?.card?.querySelector<HTMLElement>("button, a[href]");
-      if (
-        !element?.isConnected ||
-        element.closest('[hidden], [inert], [aria-hidden="true"]')
-      ) {
-        return false;
+  const restoreFileFocus = useCallback(
+    (startFocus = document.activeElement) => {
+      const origin =
+        fileOpener.current?.chatId === id ? fileOpener.current : null;
+      if (origin?.transcript?.element.isConnected) {
+        origin.transcript.element.scrollTop = origin.transcript.top;
       }
-      element.focus({ preventScroll: true });
-      return document.activeElement === element;
-    }
-    if (focusOpener()) return true;
-    requestAnimationFrame(() => {
-      // The Sheet can still hide the transcript during the closing commit.
-      if (
-        fileOpener.current !== origin ||
-        document.activeElement?.closest(".chat-pane form.chat-composer") ||
-        focusOpener()
-      )
-        return;
-      layout.current
-        ?.querySelector<HTMLElement>("#chat-heading")
-        ?.focus({ preventScroll: true });
-    });
-    return false;
-  }, [id]);
+      function focusMoved() {
+        const active = document.activeElement;
+        return (
+          active !== null &&
+          active !== document.body &&
+          active !== startFocus &&
+          !active.closest(
+            '[data-tabs-panel], .chat-inspector, [hidden], [inert], [aria-hidden="true"]',
+          )
+        );
+      }
+      function focusOpener() {
+        const element = origin?.element?.isConnected
+          ? origin.element
+          : origin?.card?.querySelector<HTMLElement>("button, a[href]");
+        if (
+          !element?.isConnected ||
+          element.closest('[hidden], [inert], [aria-hidden="true"]')
+        ) {
+          return false;
+        }
+        element.focus({ preventScroll: true });
+        return document.activeElement === element;
+      }
+      if (focusMoved()) return false;
+      if (focusOpener()) return true;
+      requestAnimationFrame(() => {
+        // The Sheet can still hide the transcript during the closing commit.
+        if (
+          fileOpener.current !== origin ||
+          focusMoved() ||
+          document.activeElement?.closest(".chat-pane form.chat-composer") ||
+          focusOpener()
+        )
+          return;
+        layout.current
+          ?.querySelector<HTMLElement>("#chat-heading")
+          ?.focus({ preventScroll: true });
+      });
+      return false;
+    },
+    [id],
+  );
   const rememberRecordOpener = useCallback(() => {
     const element = document.activeElement;
     if (
@@ -2586,10 +2602,11 @@ export function ChatDetail({
     if (!pendingRestore) return;
     if (pendingRestore === "return-from-tabs") {
       // The Chat list restores its split width on the first frame after Tabs closes.
+      const focusAtReturn = document.activeElement;
       let frame = window.requestAnimationFrame(() => {
         frame = window.requestAnimationFrame(() => {
           pendingRestoreRef.current = null;
-          restoreFileFocus();
+          restoreFileFocus(focusAtReturn);
         });
       });
       return () => window.cancelAnimationFrame(frame);
