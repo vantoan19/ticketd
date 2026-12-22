@@ -144,6 +144,7 @@ export function ChatTabsPanel({
   width,
   canvasWidth,
   expanded,
+  returnTo,
   onWidthChange,
   onToggleExpand,
   besideTicket,
@@ -163,6 +164,7 @@ export function ChatTabsPanel({
   width: number;
   canvasWidth: number;
   expanded: boolean;
+  returnTo?: string | undefined;
   onWidthChange: (width: number) => void;
   onToggleExpand: () => void;
   besideTicket?: BesideTicketProps | undefined;
@@ -464,6 +466,7 @@ export function ChatTabsPanel({
         width={width}
         canvasWidth={canvasWidth}
         expanded={expanded}
+        returnTo={returnTo}
         onToggleExpand={onToggleExpand}
         onResizeWidth={onWidthChange}
         newTabControl={newTabControl ?? runtime.newTabControl}
@@ -487,6 +490,7 @@ export function ChatTabsPanel({
             return;
           }
           store.close(key);
+          if (returnTo && store.snapshot().open.length === 0) onToggleExpand();
         }}
         onCloseOtherTabs={(key) => {
           if (key === TICKET_TAB_KEY) {

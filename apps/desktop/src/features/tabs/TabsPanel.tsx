@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";
+import { ReturnCrumb } from "@/components/ui/list-header";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { Tooltip } from "@/components/ui/tooltip";
 import {
@@ -135,6 +136,7 @@ export function TabsPanel({
   width,
   canvasWidth,
   expanded,
+  returnTo,
   onToggleExpand,
   onSelectTab,
   onKeepTab,
@@ -155,6 +157,7 @@ export function TabsPanel({
   width: number;
   canvasWidth: number;
   expanded: boolean;
+  returnTo?: string | undefined;
   onToggleExpand: () => void;
   onSelectTab: (key: string) => void;
   onKeepTab?: (key: string) => void;
@@ -405,6 +408,15 @@ export function TabsPanel({
         />
       )}
       <div className="tph">
+        {returnTo && (
+          <div className="self-center">
+            <ReturnCrumb
+              origin={returnTo}
+              onReturn={onToggleExpand}
+              separator={false}
+            />
+          </div>
+        )}
         <div
           ref={stripRef}
           role="tablist"
@@ -569,18 +581,20 @@ export function TabsPanel({
               </span>
             </Tooltip>
           )}
-          <IconButton
-            size="icon-compact"
-            label={expanded ? "Restore layout" : "Expand Tabs"}
-            aria-pressed={expanded}
-            onClick={onToggleExpand}
-          >
-            {expanded ? (
-              <Minimize2 aria-hidden="true" />
-            ) : (
-              <Maximize2 aria-hidden="true" />
-            )}
-          </IconButton>
+          {!returnTo && (
+            <IconButton
+              size="icon-compact"
+              label={expanded ? "Restore layout" : "Expand Tabs"}
+              aria-pressed={expanded}
+              onClick={onToggleExpand}
+            >
+              {expanded ? (
+                <Minimize2 aria-hidden="true" />
+              ) : (
+                <Maximize2 aria-hidden="true" />
+              )}
+            </IconButton>
+          )}
         </div>
       </div>
       {tabs.length === 0 ? (

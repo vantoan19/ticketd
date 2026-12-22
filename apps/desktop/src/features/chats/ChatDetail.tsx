@@ -21,7 +21,6 @@ import {
   Copy,
   List,
   LoaderCircle,
-  PanelRight,
   Trash2,
   UserRound,
 } from "lucide-react";
@@ -32,6 +31,7 @@ import {
   AlertTitle,
 } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { ChatUsageProblem } from "@/features/sync-status/AgentUsageSummary";
 import { useTrackedCodexAccounts } from "@/features/settings/agent-checks";
@@ -50,9 +50,11 @@ import { RightChatSidebar } from "@/features/chats/RightChatSidebar";
 import type { AgentTreeState } from "@/features/chats/SubAgentTree";
 import {
   MainObjectDocumentNavigationProvider,
+  MIN_MAIN_WIDTH,
   clampTabsPanelWidth,
   isDetailsDockedPopover,
   readTabsPanelWidth,
+  remainingMainWidth,
   useMainObjectPanelState,
   useMainObjectTabs,
   useOptionalMainObjectTabs,
@@ -2521,12 +2523,37 @@ export function ChatDetail({
   if (!tabsPanelOpen && inspectorMaximized) {
     setInspectorMaximized(false);
   }
-  const maximized = visible && tabsPanelOpen && inspectorMaximized;
-  const pendingRestoreRef = useRef<"back" | "close" | null>(null);
+  const singlePaneTabs =
+    tabsPanelOpen &&
+    !besideTicket?.reference &&
+    remainingMainWidth(layoutWidth, true, panelWidth, 0) < MIN_MAIN_WIDTH;
+  const maximized = tabsPanelOpen && (singlePaneTabs || inspectorMaximized);
+  const pendingRestoreRef = useRef<
+    "back" | "close" | "return-from-tabs" | null
+  >(null);
+  function toggleTabsLayout() {
+    if (singlePaneTabs) {
+      pendingRestoreRef.current = "return-from-tabs";
+      tabs.setPanelOpen(false);
+      mainTabs?.registry.setPanelOpen(false);
+    } else {
+      setInspectorMaximized((current) => !current);
+    }
+  }
   useLayoutEffect(() => {
     if (inspecting) return;
     const pendingRestore = pendingRestoreRef.current;
     if (!pendingRestore) return;
+    if (pendingRestore === "return-from-tabs") {
+      // The Chat list restores its split width on the first frame after Tabs closes.
+      let frame = window.requestAnimationFrame(() => {
+        frame = window.requestAnimationFrame(() => {
+          pendingRestoreRef.current = null;
+          restoreFileFocus();
+        });
+      });
+      return () => window.cancelAnimationFrame(frame);
+    }
     if (pendingRestore === "back") {
       // The inspector drawer and the details rail use different breakpoints.
       const frame = window.requestAnimationFrame(() => {
@@ -2766,7 +2793,7 @@ export function ChatDetail({
     () => {
       if (maximized) {
         if (dispatchInspectorEscape(layout.current)) return;
-        setInspectorMaximized(false);
+        toggleTabsLayout();
       } else if (drawerOpen) {
         closeSidebar();
       } else {
@@ -2793,7 +2820,7 @@ export function ChatDetail({
       event.preventDefault();
       if (maximized) {
         if (dispatchInspectorEscape(layout.current)) return;
-        setInspectorMaximized(false);
+        toggleTabsLayout();
       } else if (find.search !== null) {
         closeFind();
       }
@@ -3096,7 +3123,7 @@ export function ChatDetail({
                   mainTabs?.registry.setPanelOpen(nextOpen);
                 }}
               >
-                <PanelRight aria-hidden="true" />
+                <DesktopIcon name="PanelRight" />
                 {(runningTerminals > 0 ||
                   mainTabs?.extensions.hasRunningTerminal?.({
                     kind: "chat",
@@ -3287,8 +3314,9 @@ export function ChatDetail({
           width={panelWidth}
           canvasWidth={layoutWidth}
           expanded={maximized}
+          returnTo={singlePaneTabs ? snapshot.chat.title : undefined}
           onWidthChange={setPreferredPanelWidth}
-          onToggleExpand={() => setInspectorMaximized((current) => !current)}
+          onToggleExpand={toggleTabsLayout}
           besideTicket={besideTicket}
           allowFloatingComposer={
             !view &&
@@ -3345,7 +3373,7 @@ export function ChatDetail({
                   if (dispatchInspectorEscape(layout.current)) {
                     return;
                   }
-                  setInspectorMaximized(false);
+                  toggleTabsLayout();
                 }
                 return;
               }
