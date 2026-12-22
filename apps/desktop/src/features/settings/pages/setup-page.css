@@ -8,7 +8,10 @@
 }
 
 @media (max-width: 480px) {
-  .setup-agent-failure > [data-slot="alert-description"] {
+  .setup-checklist
+    [data-slot="step-extra"]
+    > [data-slot="failure-alert"]
+    > [data-slot="alert-description"] {
     flex-basis: 100%;
   }
 }

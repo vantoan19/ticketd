@@ -181,7 +181,6 @@ function AgentsStep({ step, state }: { step: SetupStep; state: SetupState }) {
           {failure && (
             <FailureAlert
               size="compact"
-              className="setup-agent-failure"
               failure={failure}
               {...(!busy &&
                 action?.kind === "install" && {
@@ -193,7 +192,6 @@ function AgentsStep({ step, state }: { step: SetupStep; state: SetupState }) {
             <FailureAlert
               key={skill.id}
               size="compact"
-              className="setup-agent-failure"
               failure={failure}
               {...(!busy &&
                 !step.done && {
