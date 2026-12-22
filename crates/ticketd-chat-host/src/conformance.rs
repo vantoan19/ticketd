@@ -108,6 +108,7 @@ pub(crate) fn start_turn(id: &str) -> Submission {
         generation: GENERATION,
         kind: SubmissionKind::StartTurn,
         text: "hello".to_owned(),
+        context: Vec::new(),
         attachments: Vec::new(),
     }
 }

@@ -36,6 +36,7 @@ mod background_tasks;
 mod backup_review;
 mod backup_safety;
 mod change_token;
+mod chat_addressing;
 mod chat_credit;
 mod chats;
 mod context_graph;
