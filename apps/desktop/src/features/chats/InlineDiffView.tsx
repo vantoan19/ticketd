@@ -47,6 +47,7 @@ type OpenDraft = {
   line: number;
   side: DiffReviewSide;
   lineText: string;
+  hunkKey: string;
   body: string;
 };
 
@@ -325,8 +326,21 @@ export function InlineDiffView({
     el?.scrollIntoView?.({ block: "center" });
   }, [diff, targetLine, jumpId]);
 
+  // A shifted duplicate can have the original line's text and coordinates.
+  const draftHunkIndex =
+    reviewEnabled && !diff.binary && !diff.baseline_missing && draft
+      ? numberedHunks.mapped.findIndex(
+          (rows, index) =>
+            rows.some(
+              ({ side, displayLine, line }) =>
+                side === draft.side &&
+                displayLine === draft.line &&
+                line.text === draft.lineText,
+            ) && JSON.stringify(diff.hunks[index]) === draft.hunkKey,
+        )
+      : -1;
   const openDraftKey =
-    reviewEnabled && draft ? `${draft.side}:${draft.line}` : null;
+    draft && draftHunkIndex >= 0 ? `${draft.side}:${draft.line}` : null;
   useLayoutEffect(() => {
     if (!openDraftKey) return;
     draftInputRef.current?.focus({ preventScroll: true });
@@ -361,6 +375,8 @@ export function InlineDiffView({
     setDraft(null);
     if (openDraftKey) {
       gutterRefs.current.get(openDraftKey)?.focus({ preventScroll: true });
+    } else {
+      containerRef.current?.focus({ preventScroll: true });
     }
   };
 
@@ -378,17 +394,46 @@ export function InlineDiffView({
     dismissDraft();
   };
 
-  if (diff.baseline_missing)
-    return (
-      <p className="p-4 text-muted-foreground">
-        No previous version is available for this diff.
+  const detachedDraft = reviewEnabled && !openDraftKey && draft?.body && (
+    <div className="diff-comment-draft m-3">
+      <p className="diff-comment-draft-head">
+        The original line changed. Copy your unsent comment to reuse it.
       </p>
-    );
-  if (diff.binary)
-    return <p className="p-4 text-muted-foreground">Binary file changed.</p>;
-  if (!diff.hunks.length)
+      <div className="diff-comment-draft-body">
+        <textarea
+          ref={draftInputRef}
+          className="diff-comment-draft-input"
+          aria-label="Unsent review comment"
+          value={draft.body}
+          rows={2}
+          readOnly
+        />
+      </div>
+      <div className="diff-comment-draft-footer">
+        <Button
+          type="button"
+          variant="ghost"
+          size="compact"
+          onClick={dismissDraft}
+        >
+          Discard draft
+        </Button>
+      </div>
+    </div>
+  );
+  const emptyMessage = diff.baseline_missing
+    ? "No previous version is available for this diff."
+    : diff.binary
+      ? "Binary file changed."
+      : !diff.hunks.length
+        ? "No textual changes to show."
+        : null;
+  if (emptyMessage)
     return (
-      <p className="p-4 text-muted-foreground">No textual changes to show.</p>
+      <>
+        {detachedDraft}
+        <p className="p-4 text-muted-foreground">{emptyMessage}</p>
+      </>
     );
   return (
     <div
@@ -399,6 +444,7 @@ export function InlineDiffView({
       aria-label={`Unified diff for ${diff.path}`}
       tabIndex={0}
     >
+      {detachedDraft}
       <div className="chat-unified-diff diff-review-body-wrap min-w-max p-3 font-mono text-(length:--text-code) leading-(--text-ui-line)">
         {(showFileHeaders ||
           diff.change === "added" ||
@@ -420,7 +466,7 @@ export function InlineDiffView({
               const side = info?.side ?? "new";
               const rowKey = `${side}:${displayLine}`;
               const isDraftOpen =
-                openDraftKey === rowKey && draft?.lineText === line.text;
+                draftHunkIndex === index && openDraftKey === rowKey;
               const lineComments =
                 displayLine !== undefined
                   ? commentsByLine?.get(`${side}:${displayLine}`)
@@ -450,12 +496,9 @@ export function InlineDiffView({
                         aria-label={gutterLabel}
                         aria-expanded={isDraftOpen}
                         onClick={() => {
-                          if (
-                            isDraftOpen ||
-                            (draft?.body && draftInputRef.current)
-                          ) {
+                          if (isDraftOpen || draft?.body) {
                             draftInputRef.current?.focus({
-                              preventScroll: true,
+                              preventScroll: !!openDraftKey,
                             });
                             return;
                           }
@@ -463,6 +506,7 @@ export function InlineDiffView({
                             line: displayLine,
                             side,
                             lineText: line.text,
+                            hunkKey: JSON.stringify(hunk),
                             body: "",
                           });
                         }}

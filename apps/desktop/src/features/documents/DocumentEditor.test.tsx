@@ -840,7 +840,7 @@ it("consumes graph navigation after saving so later edits stay on the Document",
   expect(graph).toHaveBeenCalledTimes(1);
 });
 
-it("preserves successive unrelated saved title changes under a body conflict", async () => {
+it("requires a fresh comparison after a new body conflict and preserves saved title changes", async () => {
   vi.useFakeTimers();
   const doc = {
     id: "d1",
@@ -854,7 +854,7 @@ it("preserves successive unrelated saved title changes under a body conflict", a
     .mockRejectedValueOnce("offline")
     .mockResolvedValueOnce({
       ...doc,
-      title: "External 2",
+      title: "External 3",
       body: "Local draft",
     });
   let polls = 0;
@@ -869,11 +869,17 @@ it("preserves successive unrelated saved title changes under a body conflict", a
       body: "First saved body",
       updated_at: "first",
     })
-    .mockResolvedValue({
+    .mockResolvedValueOnce({
       ...doc,
       title: "External 2",
       body: "Second saved body",
       updated_at: "second",
+    })
+    .mockResolvedValue({
+      ...doc,
+      title: "External 3",
+      body: "Second saved body",
+      updated_at: "third",
     });
   renderEditor(<DocumentEditor initial={doc} onClose={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
@@ -887,18 +893,31 @@ it("preserves successive unrelated saved title changes under a body conflict", a
   });
   expect(within(comparison).getByText("First saved body")).toBeTruthy();
   await tick(2000);
-  expect(within(comparison).getByText("Second saved body")).toBeTruthy();
-  expect(within(comparison).queryByText("First saved body")).toBeNull();
+  expect(
+    screen.queryByRole("dialog", { name: "Compare Document edits" }),
+  ).toBeNull();
+  expect(documents.save).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText("Your thought")).toHaveProperty(
+    "value",
+    "Local draft",
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Compare and resolve" }));
+  const revised = screen.getByRole("dialog", {
+    name: "Compare Document edits",
+  });
+  expect(within(revised).getByText("Second saved body")).toBeTruthy();
+  await tick(2000);
   fireEvent.click(
-    within(comparison).getByRole("button", { name: "Save my draft" }),
+    within(revised).getByRole("button", { name: "Save my draft" }),
   );
   await act(async () => {});
   expect(vi.mocked(documents.save).mock.calls[1]?.slice(1, 4)).toEqual([
-    "External 2",
+    "External 3",
     "Local draft",
     false,
   ]);
-  expect(vi.mocked(documents.save).mock.calls[1]?.[4]).toBe("second");
+  expect(vi.mocked(documents.save).mock.calls[1]?.[4]).toBe("third");
 });
 
 it("shows readable linked context and opens a Document referenced in its passage", async () => {

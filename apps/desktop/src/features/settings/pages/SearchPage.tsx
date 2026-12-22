@@ -1,3 +1,4 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { SourceIcon } from "../sources/SourceIcon";
 import { emptyCopy } from "@/lib/empty-copy";
 import {
@@ -9,7 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { ChevronRight, SearchX, type LucideIcon } from "lucide-react";
+import { type LucideIcon } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
 import {
   SEARCH_INPUT_ID,
@@ -247,7 +248,7 @@ export function SettingsSearchResults() {
                       {page.group} › {page.label}
                     </span>
                   </span>
-                  <ChevronRight size={16} aria-hidden="true" />
+                  <DesktopIcon name="ChevronRight" />
                 </a>
               );
             })}
@@ -258,7 +259,7 @@ export function SettingsSearchResults() {
         <section className="settings-section">
           {/* Unboxed, like every view's no-match block. */}
           <EmptyState
-            icon={<SearchX />}
+            icon={<DesktopIcon name="SearchX" />}
             title={emptyCopy("settings-search", { query: needle }).title}
             description={emptyCopy("settings-search").sentence}
           />

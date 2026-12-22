@@ -21,6 +21,7 @@ import {
 import { TicketNavigation } from "./navigation";
 import { AgentContext } from "./ticket-agent-context";
 import type { Entry } from "./inboxModel";
+import { InboxAttentionContext, type Attention } from "./use-inbox-attention";
 import { onTicketUpdate } from "./activity-composer-request";
 import { ariaKeyShortcuts } from "@/lib/shortcuts";
 import type { StatusLine } from "@/components/ui/use-status-line";
@@ -68,11 +69,32 @@ const entry = (over: Partial<Entry>): Entry => ({
   ...over,
 });
 
+function attentionFor(selected: Entry, record: Ticket): Attention {
+  return {
+    entries: [selected],
+    waitingChats: [],
+    chats: [],
+    needsCount: 0,
+    loading: false,
+    error: null,
+    statuses: new Map([[record.reference, record.status]]),
+    reminders: new Map(),
+    latestStatusChanges: new Map([[record.reference, selected]]),
+    reviewHistoryNumbers: new Map(
+      record.status_history_number === undefined
+        ? []
+        : [[record.reference, record.status_history_number]],
+    ),
+    reload: vi.fn(),
+  };
+}
+
 function card(
   selected: Entry,
   record: Ticket,
   update: LatestUpdate | null = null,
   show: StatusLine["show"] = () => {},
+  attention = attentionFor(selected, record),
 ): ReactNode {
   const selection: TriageSelection = { kind: "entry", entry: selected };
   return (
@@ -99,7 +121,9 @@ function card(
             choose: () => {},
           }}
         >
-          <InboxTriageCard />
+          <InboxAttentionContext value={attention}>
+            <InboxTriageCard />
+          </InboxAttentionContext>
         </InboxTriageContext>
       </AgentContext>
     </TestReads>
@@ -250,6 +274,12 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
     const reply = within(region).getByRole("button", { name: "Reply" });
     const sendBack = within(region).getByRole("button", { name: "Send back" });
     const done = within(region).getByRole("button", { name: "Move to Done" });
+    expect(sendBack.querySelector("svg")?.getAttribute("stroke-width")).toBe(
+      "1.75",
+    );
+    expect(sendBack.querySelector("svg")?.getAttribute("aria-hidden")).toBe(
+      "true",
+    );
 
     expect(markRead.getAttribute("aria-keyshortcuts")).toBe(
       ariaKeyShortcuts("inbox-read"),
@@ -325,6 +355,87 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
   }
 });
 
+test("an earlier Inbox review keeps its own event and cannot act on the next review", async () => {
+  const first = entry({
+    id: 1,
+    kind: "status",
+    from_value: "In progress",
+    to_value: "In review",
+    timestamp: "2026-12-01T10:00:00Z",
+    editing_agent: "codex",
+  });
+  const second = {
+    ...first,
+    id: 2,
+    timestamp: "2026-12-01T11:00:00Z",
+    editing_agent: "claude-code",
+  };
+  const currentTicket = ticket(false, {
+    status: "In review",
+    status_history_number: 42,
+  });
+  const secondReport: LatestUpdate = {
+    activity_id: "update-2",
+    brief: { text: "Report for the second review", truncated: false },
+    reported_at: "2026-12-01T10:59:00Z",
+    updated_at: "2026-12-01T10:59:00Z",
+    editing_agent: "claude-code",
+    supporting_document_id: null,
+  };
+  const attention = {
+    ...attentionFor(second, currentTicket),
+    entries: [second, first],
+  };
+  bridge.invoke.mockImplementation(async (command: string) => {
+    if (command === "latest_review_report") return secondReport;
+    if (command === "show_ticket") return currentTicket;
+    return null;
+  });
+  const view = render(
+    card(first, currentTicket, secondReport, undefined, attention),
+  );
+  expect(await screen.findByText("moved this to In review")).toBeTruthy();
+  expect(screen.queryByText("Report for the second review")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Send back" })).toBeNull();
+  fireEvent.keyDown(document.body, { key: "b" });
+  fireEvent.keyDown(document.body, { key: "Enter", ctrlKey: true });
+  expect(
+    screen.queryByRole("textbox", { name: "What needs to change?" }),
+  ).toBeNull();
+  expect(screen.getByRole("button", { name: "Move to Done" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  expect(
+    bridge.invoke.mock.calls.some(([command]) => command === "change_ticket"),
+  ).toBe(false);
+
+  // The Ticket may refresh before Inbox does. The older Inbox projection
+  // cannot authorize a write against the newer Ticket's number.
+  const staleAttention = attentionFor(first, {
+    ...currentTicket,
+    status_history_number: 41,
+  });
+  view.rerender(
+    card(first, currentTicket, secondReport, undefined, staleAttention),
+  );
+  expect(screen.getByRole("button", { name: "Move to Done" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  fireEvent.keyDown(document.body, { key: "b" });
+  expect(
+    screen.queryByRole("textbox", { name: "What needs to change?" }),
+  ).toBeNull();
+
+  view.rerender(card(second, currentTicket, null, undefined, attention));
+  expect(await screen.findByText("Report for the second review")).toBeTruthy();
+  fireEvent.keyDown(document.body, { key: "b" });
+  expect(
+    await screen.findByRole("textbox", { name: "What needs to change?" }),
+  ).toBeTruthy();
+});
+
 test("an already-resolved review disables Move to Done while keeping Reply and Mark read available", async () => {
   bridge.invoke.mockResolvedValue([]);
   render(
@@ -392,6 +503,7 @@ test("T-UB731: In review entry uses paper for Move to Done while blockers remain
   const openTicket = vi.fn();
   const blockedTicket = ticket(false, {
     status: "In review",
+    status_history_number: 42,
     prerequisites: [
       {
         reference: "T-KQ2",
@@ -444,7 +556,11 @@ test("T-UB731: In review entry uses paper for Move to Done while blockers remain
               choose: () => {},
             }}
           >
-            <InboxTriageCard />
+            <InboxAttentionContext
+              value={attentionFor(reviewEntry, blockedTicket)}
+            >
+              <InboxTriageCard />
+            </InboxAttentionContext>
           </InboxTriageContext>
         </AgentContext>
       </TicketNavigation>
@@ -505,7 +621,7 @@ test("6D slim review triage strips Open checks prose from the preview summary", 
         from_value: "In progress",
         to_value: "In review",
       }),
-      ticket(false, { status: "In review" }),
+      ticket(false, { status: "In review", status_history_number: 42 }),
       {
         activity_id: "upd-open-checks",
         brief: {

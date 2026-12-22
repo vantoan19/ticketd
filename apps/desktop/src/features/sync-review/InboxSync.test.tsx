@@ -20,6 +20,7 @@ import {
   type Notice,
 } from "@/lib/sync-review-api";
 import { Inbox } from "@/features/tickets/Inbox";
+import type { PlaceStore } from "@/app/navigation";
 import { chatSummarySchema } from "@/features/chats/client";
 import { InboxTriageProvider } from "@/features/tickets/InboxTriageProvider";
 import {
@@ -326,12 +327,26 @@ test("a file notice opened during triage leaves no earlier entry's card or Chat 
       </>
     );
   }
-  render(
-    <InboxTriageProvider active>
-      <Inbox revision={0} select={select} onBrowse={vi.fn()} />
+  let saved: unknown;
+  const places: PlaceStore = {
+    recall: (() => saved) as PlaceStore["recall"],
+    remember: (_destination, _key, value) => {
+      saved = value;
+    },
+    forget: () => {
+      saved = undefined;
+    },
+  };
+  const view = () => (
+    <InboxTriageProvider
+      active
+      onDismiss={() => places.forget("inbox", "inbox")}
+    >
+      <Inbox revision={0} select={select} onBrowse={vi.fn()} places={places} />
       <Triage />
-    </InboxTriageProvider>,
+    </InboxTriageProvider>
   );
+  const opened = render(view());
   fireEvent.click(await screen.findByText("Ordinary"));
   expect(screen.getByLabelText("Triage selection").textContent).toBe("entry:1");
   fireEvent.click(screen.getByRole("button", { name: "Open its Chat" }));
@@ -343,6 +358,12 @@ test("a file notice opened during triage leaves no earlier entry's card or Chat 
   expect(select).toHaveBeenLastCalledWith("T-MW21");
   expect(screen.getByLabelText("Triage selection").textContent).toBe("none");
   expect(screen.getByLabelText("Triage Chat").textContent).toBe("none");
+
+  opened.unmount();
+  render(view());
+  await screen.findByText("Ordinary");
+  await act(async () => {});
+  expect(screen.getByLabelText("Triage selection").textContent).toBe("none");
 });
 
 test("a replaced file and a record too large to sync are worded as what they are", async () => {

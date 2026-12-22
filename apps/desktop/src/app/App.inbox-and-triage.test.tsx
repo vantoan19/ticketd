@@ -1720,6 +1720,7 @@ test("Inbox can send back the original review, cancel without a decision, and re
         {
           reference: ticket.reference,
           status: ticket.status,
+          status_history_number: ticket.status_history_number,
           latest_status_change: entry,
         },
       ],
@@ -1773,7 +1774,10 @@ test("Inbox can send back the original review, cancel without a decision, and re
 
 test("Inbox triage accepts review with Undo, keeps the reading queue still, and uses the folded Activity composer", async () => {
   await import("@/features/markdown/MarkdownEditor");
-  let first = bulkTicket(1, { status: "In review" });
+  let first = {
+    ...bulkTicket(1, { status: "In review" }),
+    status_history_number: 12,
+  };
   const second = bulkTicket(2);
   let due: string | null = "2020-01-01T00:00:00Z";
   const timestamp = "2026-11-15T00:00:00Z";
@@ -1828,6 +1832,7 @@ test("Inbox triage accepts review with Undo, keeps the reading queue still, and 
         {
           reference: "T-KQ1",
           status: first.status,
+          status_history_number: first.status_history_number,
           latest_status_change: {
             kind: "status",
             from_value: "In progress",
@@ -1952,7 +1957,10 @@ test.for([
     const { ChatClientContext } = await import("@/features/chats/client");
     const { createMockChatClient, chatState } =
       await import("@/features/chats/mock-client");
-    let ticket = bulkTicket(1, { status: "In review" });
+    let ticket = {
+      ...bulkTicket(1, { status: "In review" }),
+      status_history_number: 12,
+    };
     const review = {
       id: 301,
       reference: "T-KQ1",
@@ -2003,6 +2011,7 @@ test.for([
               {
                 reference: "T-KQ1",
                 status: ticket.status,
+                status_history_number: ticket.status_history_number,
                 latest_status_change: review,
               },
             ],
@@ -2239,7 +2248,10 @@ test.for([
 );
 
 test("Inbox triage reports accepting a review as one write", async () => {
-  let first = bulkTicket(1, { status: "In review" });
+  let first = {
+    ...bulkTicket(1, { status: "In review" }),
+    status_history_number: 12,
+  };
   const timestamp = "2026-11-15T00:00:00Z";
   const entries = [
     {
@@ -2276,6 +2288,7 @@ test("Inbox triage reports accepting a review as one write", async () => {
         {
           reference: "T-KQ1",
           status: first.status,
+          status_history_number: first.status_history_number,
           latest_status_change: {
             kind: "status",
             from_value: "In progress",
@@ -2316,7 +2329,10 @@ test("Inbox triage reports accepting a review as one write", async () => {
 test.each([true, false])(
   "Inbox triage says a deleted Ticket no longer exists instead of loading for good (still listed: %s)",
   async (stillListed) => {
-    const first = bulkTicket(1, { status: "In review" });
+    const first = {
+      ...bulkTicket(1, { status: "In review" }),
+      status_history_number: 12,
+    };
     const timestamp = "2026-11-15T00:00:00Z";
     let gone = false;
     await renderBulk({
@@ -2356,6 +2372,7 @@ test.each([true, false])(
           {
             reference: "T-KQ1",
             status: first.status,
+            status_history_number: first.status_history_number,
             latest_status_change: {
               kind: "status",
               from_value: "In progress",
@@ -2396,7 +2413,10 @@ test.each([true, false])(
 
 test("Inbox Retry preserves its operation identity and Undo restores Needs you after reload until a genuine later review", async () => {
   vi.useFakeTimers();
-  let first = bulkTicket(1, { status: "In review" });
+  let first = {
+    ...bulkTicket(1, { status: "In review" }),
+    status_history_number: 12,
+  };
   const second = bulkTicket(2);
   const original = {
     kind: "status",
@@ -2436,6 +2456,7 @@ test("Inbox Retry preserves its operation identity and Undo restores Needs you a
             {
               reference: "T-KQ1",
               status: first.status,
+              status_history_number: first.status_history_number,
               latest_status_change: transition,
             },
           ],
@@ -2562,7 +2583,10 @@ test("Inbox Retry preserves its operation identity and Undo restores Needs you a
 
 test("Undo of a review with no agent reports the restored status at once and never says it failed", async () => {
   vi.useFakeTimers();
-  let first = bulkTicket(1, { status: "In review" });
+  let first = {
+    ...bulkTicket(1, { status: "In review" }),
+    status_history_number: 12,
+  };
   const second = bulkTicket(2);
   let transition = {
     kind: "status",
@@ -2589,6 +2613,7 @@ test("Undo of a review with no agent reports the restored status at once and nev
             {
               reference: "T-KQ1",
               status: first.status,
+              status_history_number: first.status_history_number,
               latest_status_change: transition,
             },
           ],
@@ -2604,7 +2629,11 @@ test("Undo of a review with no agent reports the restored status at once and nev
           timestamp: "2026-11-16T00:00:00Z",
           editing_agent: null,
         };
-        first = { ...first, status };
+        first = {
+          ...first,
+          status,
+          status_history_number: first.status_history_number + 1,
+        };
         return first;
       }
       return bridgeDefault(command, args);
@@ -2637,10 +2666,22 @@ test("Undo of a review with no agent reports the restored status at once and nev
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   await flush();
   expect(first.status).toBe("In review");
-  // The card shows the restored status without waiting for the next poll.
+  // The returned Undo revision authorizes the same card before the next poll.
   expect(moveToDone().disabled).toBe(false);
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  fireEvent.click(moveToDone());
+  await flush();
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "change_ticket",
+    expect.objectContaining({
+      patch: {
+        status: "Done",
+        expected_status: "In review",
+        expected_status_history_number: 14,
+      },
+    }),
+  );
 });
 
 test("Inbox opens an unlinked Chat directly and mark all read sends only real Inbox IDs", async () => {

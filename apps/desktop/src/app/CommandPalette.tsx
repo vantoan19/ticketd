@@ -32,12 +32,10 @@ import { preserveNewerFocus } from "@/components/ui/use-focus-return";
 import {
   Bot,
   RefreshCw,
-  Check,
   Circle,
   Folder,
   Tag,
   Bell,
-  Copy,
   Layers as PlanIcon,
 } from "lucide-react";
 import { type BrowseTicket, type Project } from "@/lib/api/client";
@@ -747,7 +745,7 @@ export function CommandPalette({
                               <CommandShortcut aria-hidden="true">
                                 <span className="flex items-center gap-2">
                                   {option.selected && (
-                                    <Check aria-hidden="true" />
+                                    <DesktopIcon name="Check" />
                                   )}
                                   {index < 9 &&
                                     option.value !== "Duplicate" &&
@@ -818,7 +816,7 @@ export function CommandPalette({
                           run(() => requestAnimationFrame(writeUpdate))
                         }
                       >
-                        <SquarePen aria-hidden="true" />
+                        <DesktopIcon name="SquarePen" />
                         <span className="flex-1">
                           <CommandMatch text="Write an update" query={filter} />
                         </span>
@@ -861,7 +859,7 @@ export function CommandPalette({
                           )
                         }
                       >
-                        <MessagesSquare aria-hidden="true" />
+                        <DesktopIcon name="MessagesSquare" />
                         <span className="flex-1">
                           {item.sub_agent
                             ? `Open sub-agent, “${item.sub_agent.title}” in “${item.title}”`
@@ -883,7 +881,7 @@ export function CommandPalette({
                         onOpenChange(false);
                       }}
                     >
-                      <Copy aria-hidden="true" />
+                      <DesktopIcon name="Copy" />
                       <span className="flex-1">Copy reference</span>
                       <CommandShortcut aria-hidden="true">
                         {shortcutLabel("ticket-copy-reference")}
@@ -975,7 +973,7 @@ export function CommandPalette({
                               run(() => openDocument?.(document.id))
                             }
                           >
-                            <Files aria-hidden="true" />
+                            <DesktopIcon name="Files" />
                             <span className="min-w-0 flex-1 py-1.5 wrap-anywhere">
                               <CommandMatch
                                 text={document.heading || "Untitled"}
@@ -1014,7 +1012,7 @@ export function CommandPalette({
                         )
                       }
                     >
-                      <Files aria-hidden="true" />
+                      <DesktopIcon name="Files" />
                       <span className="flex-1">
                         <CommandMatch
                           text="Search this Documents list"
@@ -1037,7 +1035,7 @@ export function CommandPalette({
                         )
                       }
                     >
-                      <Files aria-hidden="true" />
+                      <DesktopIcon name="Files" />
                       <span className="flex-1">
                         {documentCommands.pinned ? "Unpin" : "Pin"} the focused
                         Document
@@ -1063,7 +1061,7 @@ export function CommandPalette({
                           run(() => requestAnimationFrame(command.run))
                         }
                       >
-                        <Inbox aria-hidden="true" />
+                        <DesktopIcon name="Inbox" />
                         <span className="flex-1">
                           <CommandMatch text={command.label} query={filter} />
                           {command.disabledReason && (
@@ -1126,7 +1124,7 @@ export function CommandPalette({
                           )
                         }
                       >
-                        <Files aria-hidden="true" />
+                        <DesktopIcon name="Files" />
                         <span className="flex-1">
                           <CommandMatch text={command.label} query={filter} />
                         </span>
@@ -1190,7 +1188,7 @@ export function CommandPalette({
                         )
                       }
                     >
-                      <PlanIcon aria-hidden="true" />
+                      <DesktopIcon name="Layers" />
                       <span className="flex-1">Open the full graph</span>
                       <CommandShortcut aria-hidden="true">
                         {shortcutLabel("flow-full-graph")}
@@ -1317,7 +1315,7 @@ export function CommandPalette({
                           value={`plan-${plan.id}`}
                           onSelect={() => run(() => openPlan?.(plan.id))}
                         >
-                          <PlanIcon aria-hidden="true" />
+                          <DesktopIcon name="Layers" />
                           <span className="min-w-0 flex-1 truncate">
                             <CommandMatch text={plan.name} query={filter} />
                           </span>

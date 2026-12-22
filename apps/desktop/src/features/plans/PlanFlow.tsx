@@ -297,7 +297,12 @@ export function PlanFlow({
   }, [snapshot, work]);
   const flow = useMemo(() => {
     if (!branch) return allFlow;
-    const members = new Set(branch.members);
+    const originAvailable = allFlow.lanes.some((lane) =>
+      lane.some((ticket) => ticket.reference === branch.origin),
+    );
+    const members = new Set(
+      originAvailable ? connectedFlowTickets(branch.origin, allFlow.edges) : [],
+    );
     return {
       ...allFlow,
       lanes: allFlow.lanes.map((lane) =>
@@ -559,15 +564,13 @@ export function PlanFlow({
             size="sm"
             onClick={() => {
               const reference = hasSelection ? selectedRef.current : null;
-              if (branch) changeBranch(undefined, reference);
-              else if (reference)
+              if (branch)
                 changeBranch(
-                  {
-                    origin: reference,
-                    members: connectedFlowTickets(reference, flow.edges),
-                  },
-                  reference,
+                  undefined,
+                  reference ?? allFlow.lanes.flat()[0]?.reference ?? null,
                 );
+              else if (reference)
+                changeBranch({ origin: reference }, reference);
             }}
           >
             {branch ? "Show all" : "Focus branch"}
@@ -580,13 +583,12 @@ export function PlanFlow({
       branch,
       changeBranch,
       finding,
-      flow.edges,
       focusCard,
       hasSelection,
       selectCard,
     ],
   );
-  if (snapshot?.members.length === 0 && emptyPlan)
+  if (snapshot?.members.length === 0 && emptyPlan && !branch)
     return (
       <section aria-label="Plan Flow" className="overflow-auto">
         {emptyPlan}
@@ -712,10 +714,14 @@ export function PlanFlow({
               <EmptyState
                 title={
                   branch
-                    ? "No open tickets in this branch"
+                    ? "The branch origin is no longer in Flow."
                     : "No open tickets in this Plan"
                 }
-                description="Flow shows the work remaining. Done, Canceled and Duplicate tickets are in List."
+                description={
+                  branch
+                    ? "Choose Show all to return to this Plan’s Flow."
+                    : "Flow shows the work remaining. Done, Canceled and Duplicate tickets are in List."
+                }
               />
             </div>
           )}

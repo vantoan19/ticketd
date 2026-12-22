@@ -182,6 +182,65 @@ test("follows a dependency and returns to the focused branch when Flow is reopen
   ).toBeTruthy();
 });
 
+test("updates a focused Flow branch after links change and lets you leave an unavailable branch", async () => {
+  const signal = fakeChangeSignal();
+  const origin = {
+    reference: "T-A1",
+    title: "Origin",
+    status: "Todo",
+  } as const;
+  const former = {
+    reference: "T-A2",
+    title: "Former link",
+    status: "Todo",
+  } as const;
+  const later = {
+    reference: "T-A3",
+    title: "New link",
+    status: "Todo",
+  } as const;
+  let snapshot = planFlowFixture(
+    [origin, former, later],
+    [["T-A1", "T-A3"], ["T-A2"], []],
+    [{ blocker: "T-A1", dependent: "T-A2" }],
+  );
+  bridge.invoke.mockImplementation(async (command: string) =>
+    command === "plan_flow" ? snapshot : null,
+  );
+  render(
+    <TestReads signal={signal}>
+      <MotionProvider>
+        <TooltipProvider>
+          <PlanFlow id="p1" onOpen={vi.fn()} />
+        </TooltipProvider>
+      </MotionProvider>
+    </TestReads>,
+  );
+  const card = (reference: string) => ({ name: new RegExp(reference) });
+  fireEvent.click(await screen.findByRole("button", card("T-A1")));
+  fireEvent.click(screen.getByRole("button", { name: "Focus branch" }));
+  expect(screen.getByRole("button", card("T-A2"))).toBeTruthy();
+  expect(screen.queryByRole("button", card("T-A3"))).toBeNull();
+
+  snapshot = planFlowFixture(
+    [origin, former, later],
+    [["T-A1", "T-A2"], ["T-A3"], []],
+    [{ blocker: "T-A1", dependent: "T-A3" }],
+  );
+  act(() => signal.change());
+  expect(await screen.findByRole("button", card("T-A3"))).toBeTruthy();
+  expect(screen.queryByRole("button", card("T-A2"))).toBeNull();
+
+  snapshot = planFlowFixture([former, later], [["T-A2", "T-A3"], [], []], []);
+  act(() => signal.change());
+  expect(
+    await screen.findByText("The branch origin is no longer in Flow."),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+  expect(await screen.findByRole("button", card("T-A2"))).toBeTruthy();
+  expect(screen.getByRole("button", card("T-A3"))).toBeTruthy();
+});
+
 test("locates a Flow ticket by title or reference before opening it with Enter", async () => {
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
     configurable: true,

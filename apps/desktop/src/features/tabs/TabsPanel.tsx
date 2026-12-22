@@ -1,13 +1,6 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { cn } from "cn";
-import {
-  ArrowRightToLine,
-  ListX,
-  Maximize2,
-  Minimize2,
-  Pin,
-  Plus,
-  X,
-} from "lucide-react";
+
 import {
   useCallback,
   useEffect,
@@ -93,25 +86,25 @@ function TabContextMenu({
       {preview && onKeep && (
         <>
           <Item onSelect={onKeep}>
-            <Pin aria-hidden="true" />
+            <DesktopIcon name="Pin" />
             Keep tab
           </Item>
           <Separator />
         </>
       )}
       <Item onSelect={onClose}>
-        <X aria-hidden="true" />
+        <DesktopIcon name="X" />
         Close tab
       </Item>
       {onCloseOthers && hasOthers && (
         <Item onSelect={onCloseOthers}>
-          <ListX aria-hidden="true" />
+          <DesktopIcon name="ListX" />
           Close other tabs
         </Item>
       )}
       {onCloseToRight && hasRight && (
         <Item onSelect={onCloseToRight}>
-          <ArrowRightToLine aria-hidden="true" />
+          <DesktopIcon name="ArrowRightToLine" />
           Close tabs to the right
         </Item>
       )}
@@ -579,7 +572,7 @@ export function TabsPanel({
                         onCloseTab(tab.key);
                       }}
                     >
-                      <X size={13} strokeWidth={2} aria-hidden="true" />
+                      <DesktopIcon name="X" size={14} />
                     </button>
                   </Tooltip>
                 </div>
@@ -598,7 +591,7 @@ export function TabsPanel({
                   aria-label="New tab"
                   disabled
                 >
-                  <Plus aria-hidden="true" />
+                  <DesktopIcon name="Plus" />
                 </Button>
               </span>
             </Tooltip>
@@ -611,9 +604,9 @@ export function TabsPanel({
               onClick={onToggleExpand}
             >
               {expanded ? (
-                <Minimize2 aria-hidden="true" />
+                <DesktopIcon name="Minimize2" />
               ) : (
-                <Maximize2 aria-hidden="true" />
+                <DesktopIcon name="Maximize2" />
               )}
             </IconButton>
           )}

@@ -1,4 +1,4 @@
-import { FileDiff, FileText, Image, Layers, Terminal } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   useCallback,
   useEffect,
@@ -80,12 +80,12 @@ function tabIcon(
 ) {
   switch (tab.kind) {
     case "diff":
-      return <FileDiff size={15} />;
+      return <DesktopIcon name="FileDiff" />;
     case "image":
-      return <Image size={15} />;
+      return <DesktopIcon name="Image" />;
     case "output":
     case "background-task":
-      return <Terminal size={15} />;
+      return <DesktopIcon name="Terminal" />;
     case "record":
       if (tab.recordKind === "ticket") {
         const ref = tab.reference ?? tab.id;
@@ -96,12 +96,12 @@ function tabIcon(
           />
         );
       }
-      if (tab.recordKind === "plan") return <Layers size={15} />;
-      return <FileText size={15} />;
+      if (tab.recordKind === "plan") return <DesktopIcon name="Layers" />;
+      return <DesktopIcon name="FileText" />;
     case "attachment":
     case "sent":
     case "document":
-      return <FileText size={15} />;
+      return <DesktopIcon name="FileText" />;
   }
 }
 

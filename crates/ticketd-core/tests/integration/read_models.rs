@@ -44,17 +44,10 @@ fn attention_the_old_way(workspace: &Workspace) -> InboxAttention {
             break;
         }
     }
-    let agent_review = |entry: &InboxEntry| {
-        entry.kind == "status"
-            && entry.to_value == "In review"
-            && entry
-                .editing_agent
-                .as_deref()
-                .is_some_and(|agent| agent != "local-person")
-    };
+    let is_review = |entry: &InboxEntry| entry.kind == "status" && entry.to_value == "In review";
     let mut reviewed: Vec<String> = entries
         .iter()
-        .filter(|entry| agent_review(entry))
+        .filter(|entry| is_review(entry))
         .map(|entry| entry.reference.clone())
         .collect();
     reviewed.sort();
@@ -63,6 +56,7 @@ fn attention_the_old_way(workspace: &Workspace) -> InboxAttention {
         .into_iter()
         .map(|reference| ReviewState {
             status: workspace.show_ticket(&reference).unwrap().status,
+            status_history_number: None,
             latest_status_change: workspace
                 .ticket_history(&reference)
                 .unwrap()
@@ -129,6 +123,10 @@ fn urgent_entries<'a>(attention: &'a InboxAttention, now: &str) -> Vec<&'a Inbox
 }
 
 fn sorted_attention(mut attention: InboxAttention) -> InboxAttention {
+    // The former reads could not bind the visible transition to its write guard.
+    for review in &mut attention.reviews {
+        review.status_history_number = None;
+    }
     attention
         .reviews
         .sort_by(|a, b| a.reference.cmp(&b.reference));
@@ -313,6 +311,10 @@ fn inbox_attention_decides_what_needs_the_person_as_the_inbox_did() {
         Status::InReview,
         Some("agent"),
     );
+    let first_review_number = workspace
+        .show_ticket(&reference(5))
+        .unwrap()
+        .status_history_number;
     agent_status(
         &mut workspace,
         &reference(5),
@@ -340,6 +342,18 @@ fn inbox_attention_decides_what_needs_the_person_as_the_inbox_did() {
         .unwrap();
 
     let attention = workspace.inbox_attention().unwrap();
+    let second_review = attention
+        .reviews
+        .iter()
+        .find(|review| review.reference == reference(5))
+        .unwrap();
+    let current_ticket = workspace.show_ticket(&reference(5)).unwrap();
+    assert!(current_ticket.status_history_number.is_some());
+    assert_ne!(second_review.status_history_number, first_review_number);
+    assert_eq!(
+        second_review.status_history_number,
+        current_ticket.status_history_number
+    );
     let old = attention_the_old_way(&workspace);
     assert_eq!(
         sorted_attention(attention.clone()),
@@ -460,6 +474,7 @@ fn inbox_attention_matches_visible_history_after_synced_status_change() {
         .unwrap();
     assert_eq!(review.status, Status::InReview);
     assert_eq!(review.latest_status_change.as_ref(), Some(&public_latest));
+    assert!(review.status_history_number.is_none());
     assert_eq!(
         sorted_attention(attention),
         sorted_attention(attention_the_old_way(receiver))
