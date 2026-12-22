@@ -492,7 +492,14 @@ function RecoveredTicketEditor({
           setState("saved");
         })
         .catch(async (reason: unknown) => {
-          if (toFailure(reason).kind === "conflict") {
+          const failure = toFailure(reason);
+          if (failure.workspaceFailure) {
+            // The Workspace band retries write access. Keep this draft queued for it.
+            setError(null);
+            setState("pending");
+            return;
+          }
+          if (failure.kind === "conflict") {
             try {
               const latest = await client.showTicket(ticket.reference);
               // The parent adopts the stored ticket, so the notice below compares
@@ -512,7 +519,7 @@ function RecoveredTicketEditor({
           }
           setError(
             describeFailure(
-              reason,
+              failure,
               patch.title !== undefined && patch.body !== undefined
                 ? "save the title and description"
                 : patch.title !== undefined
@@ -809,7 +816,7 @@ function RecoveredTicketEditor({
                   className="size-2 fill-current text-status-blocked"
                   aria-hidden="true"
                 />
-              ) : !conflict && (saving || unsent) ? (
+              ) : !blockedReason && !conflict && (saving || unsent) ? (
                 <LoaderCircle
                   className="size-3 animate-spin"
                   aria-hidden="true"
@@ -822,7 +829,9 @@ function RecoveredTicketEditor({
                 : conflict
                   ? "Choose a version"
                   : saving || unsent
-                    ? "Saving…"
+                    ? blockedReason
+                      ? "Pending save"
+                      : "Saving…"
                     : state === "saved"
                       ? "Saved"
                       : ""}
