@@ -11,8 +11,8 @@ use crate::artifact::Failure;
 pub enum CleanupCommand {
     /// List every version as eligible, protected or released, with why. It changes
     /// nothing. Protected: current, accepted, pinned, competing or their shared base,
-    /// linked from a draft, incomplete here, or sharing contents with a protected version.
-    /// `frees` names the members whose contents no other version holds
+    /// or linked from a draft. For an eligible version, `kept` names the members whose
+    /// contents something else holds, and `reclaimable` those File cleanup could take
     Cleanup { id: String },
     /// Release the selected versions for good, on every desktop. Each keeps its identity
     /// but can no longer be opened, linked, restored or accepted. If any one is protected,

@@ -208,7 +208,7 @@ impl Workspace {
     }
 
     /// Every member of a released version counts as missing: it is no longer kept.
-    pub(super) fn missing_members(&self, version: &ArtifactVersion) -> Vec<MissingArtifactMember> {
+    fn missing_members(&self, version: &ArtifactVersion) -> Vec<MissingArtifactMember> {
         let released = release::ensure_retained(&self.connection, &version.id).err();
         version
             .members

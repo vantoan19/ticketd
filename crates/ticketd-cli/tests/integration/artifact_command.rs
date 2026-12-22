@@ -614,9 +614,10 @@ fn cleanup_explains_each_version_and_releases_only_an_eligible_selection() {
     let cleanup = run(root, &["artifact", "cleanup", id]);
     assert_eq!(cleanup["versions"][0]["status"], "eligible");
     assert_eq!(
-        cleanup["versions"][0]["frees"],
+        cleanup["versions"][0]["reclaimable"],
         serde_json::json!(["card.txt"])
     );
+    assert_eq!(cleanup["versions"][0]["kept"], serde_json::json!([]));
     assert_eq!(cleanup["versions"][1]["status"], "protected");
     assert_eq!(cleanup["versions"][1]["reasons"][0]["code"], "current");
 

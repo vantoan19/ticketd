@@ -141,7 +141,8 @@ NAME` copies the available members. After the contents return, `artifact check
 ID --version VERSION_ID` verifies the same exact files again.
 
 `artifact cleanup ID` lists every version as `eligible`, `protected` or
-`released` with reason codes. `artifact release ID --version VERSION_ID`
+`released` with reason codes, and for an eligible one which members are `kept`
+by another holder or `reclaimable`. `artifact release ID --version VERSION_ID`
 (repeatable) gives up eligible versions for good; run it only when the person
 asked. A released version keeps its identity but cannot be opened, linked,
 restored or accepted.

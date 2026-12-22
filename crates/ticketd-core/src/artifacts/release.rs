@@ -10,15 +10,16 @@
 //! Releasing deletes no bytes here or in sync storage. It ends the version's hold, and
 //! ordinary File expiry, quarantine and purge treat the contents as they treat any other.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{ArtifactVersion, invalid, json_column, read_artifact, read_version};
+use super::{ArtifactMember, invalid, json_column, read_artifact, read_version};
 use crate::{
-    Error, RecordOrigin, Workspace, artifact_heads, artifact_links, backup,
+    AttachmentPurgeState, Error, RecordOrigin, Workspace, artifact_heads, artifact_links,
+    attachment_retention, attachment_revisions, attachments, backup,
     format::{ChangeToken::Moves, Table, named::Migration},
     provenance,
     sync::{RecordKind, capture},
@@ -85,10 +86,6 @@ pub enum ArtifactProtectionCode {
     Pinned,
     /// Linked from recoverable text on this desktop.
     Draft,
-    /// Some member cannot be read here, so what a release would give up is unknown.
-    Incomplete,
-    /// Uses contents that a protected version also uses.
-    SharedPayload,
     /// Already released.
     Released,
 }
@@ -102,8 +99,6 @@ impl ArtifactProtectionCode {
             Self::Accepted => "accepted",
             Self::Pinned => "pinned",
             Self::Draft => "draft",
-            Self::Incomplete => "incomplete",
-            Self::SharedPayload => "shared_payload",
             Self::Released => "released",
         }
     }
@@ -137,9 +132,19 @@ pub struct ArtifactVersionCleanup {
     pub status: ArtifactCleanupStatus,
     /// Empty only for an eligible version.
     pub reasons: Vec<ArtifactProtection>,
-    /// For an eligible version, the members whose contents no other version holds. A
-    /// release lets File cleanup take them; the File's own history may still keep them.
-    pub frees: Vec<String>,
+    /// For an eligible version, the members whose contents stay after a release
+    /// because something else holds them.
+    pub kept: Vec<ArtifactKeptMember>,
+    /// For an eligible version, the members whose contents nothing else holds: ordinary
+    /// File expiry or cleanup can take them after a release.
+    pub reclaimable: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactKeptMember {
+    pub member: String,
+    /// What holds the contents, as text.
+    pub held_by: Vec<String>,
 }
 
 /// Every version of an Artifact, oldest first, as cleanup sees it.
@@ -163,17 +168,6 @@ pub struct ArtifactReleaseOutcome {
     pub status: ArtifactReleaseStatus,
     pub released: Vec<String>,
     pub refused: Vec<ArtifactVersionCleanup>,
-}
-
-fn strings(
-    connection: &Connection,
-    sql: &str,
-    values: impl rusqlite::Params,
-) -> Result<HashSet<String>, Error> {
-    Ok(connection
-        .prepare_cached(sql)?
-        .query_map(values, |row| row.get(0))?
-        .collect::<Result<_, _>>()?)
 }
 
 pub(super) fn is_released(connection: &Connection, version_id: &str) -> Result<bool, Error> {
@@ -274,35 +268,71 @@ fn held_by(
     Ok(reasons)
 }
 
-/// Other unreleased versions, of any Artifact, that open the same stored contents.
-fn other_holders(
+/// What besides this version holds a member's contents: other retained versions of any
+/// Artifact, and what protects the File or keeps that revision of it. `None` once the
+/// File's bytes are purged.
+fn holders(
     connection: &Connection,
     version_id: &str,
-    file_id: &str,
-    payload_id: &str,
-) -> Result<Vec<(String, String)>, Error> {
-    Ok(connection
+    member: &ArtifactMember,
+) -> Result<Option<Vec<String>>, Error> {
+    let file = attachments::read_attachment(connection, &member.file_id)?;
+    if file.purge_state != AttachmentPurgeState::Retained {
+        return Ok(None);
+    }
+    let revisions: Vec<_> = attachment_revisions::history(connection, &file)?
+        .into_iter()
+        .filter(|revision| revision.payload_id == member.payload_id)
+        .collect();
+    let current = revisions.iter().any(|revision| revision.entry.current);
+    let mut held_by = Vec::new();
+    // Any hold on a File keeps its current contents; an older revision needs its own.
+    let others = connection
         .prepare_cached(concat!(
-            "SELECT DISTINCT v.artifact_id, v.id FROM artifact_members m
+            "SELECT DISTINCT v.number, v.id, a.title FROM artifact_members m
              JOIN artifact_versions v ON v.id = m.version_id
-             WHERE m.attachment_id = ?1 AND m.payload_id = ?2 AND v.id <> ?3
+             JOIN artifacts a ON a.id = v.artifact_id
+             WHERE m.attachment_id = ?1 AND v.id <> ?2 AND (?3 OR m.payload_id = ?4)
                  AND v.id NOT IN (",
             released_versions!(),
             ") ORDER BY v.number, v.id"
         ))?
-        .query_map([file_id, payload_id, version_id], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?
-        .collect::<Result<_, _>>()?)
+        .query_map(
+            params![member.file_id, version_id, current, member.payload_id],
+            |row| {
+                Ok(format!(
+                    "version {} of '{}' ({})",
+                    row.get::<_, u32>(0)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(1)?
+                ))
+            },
+        )?
+        .collect::<Result<Vec<_>, _>>()?;
+    held_by.extend(others);
+    if current {
+        held_by.extend(
+            attachment_retention::read_protection_summary(connection, &file)?
+                .protections
+                .into_iter()
+                // Versions are listed above, and this one's own hold is what ends.
+                .filter(|protection| protection.kind != "artifact_member")
+                .map(|protection| {
+                    format!("{} {}", protection.kind.replace('_', " "), protection.owner)
+                }),
+        );
+    }
+    if revisions
+        .iter()
+        .any(|revision| revision.entry.label.is_some())
+    {
+        held_by.push("a kept revision of the File".into());
+    }
+    Ok(Some(held_by))
 }
 
-/// The cleanup view of an Artifact. `incomplete` names the versions whose members
-/// could not all be read; the rest comes from `connection` as it is now.
-fn survey(
-    connection: &Connection,
-    artifact_id: &str,
-    incomplete: &HashSet<String>,
-) -> Result<ArtifactCleanup, Error> {
+/// The cleanup view of an Artifact.
+fn survey(connection: &Connection, artifact_id: &str) -> Result<ArtifactCleanup, Error> {
     use ArtifactProtectionCode as Code;
     read_artifact(connection, artifact_id, None)?;
     let drafts = artifact_links::draft_pins(connection)?;
@@ -314,48 +344,32 @@ fn survey(
     let mut versions = Vec::with_capacity(ids.len());
     for id in ids {
         let version = read_version(connection, artifact_id, &id)?;
-        let (status, reasons, frees) = if let Some(release) = released.get(&id) {
+        let mut kept = Vec::new();
+        let mut reclaimable = Vec::new();
+        let (status, reasons) = if let Some(release) = released.get(&id) {
             let message = format!("was released by {} at {}", release.by, release.at);
             (
                 ArtifactCleanupStatus::Released,
                 vec![reason(Code::Released, message)],
-                Vec::new(),
             )
         } else {
-            let mut reasons = held_by(connection, artifact_id, &id, &drafts)?;
-            if incomplete.contains(&id) {
-                reasons.push(reason(
-                    Code::Incomplete,
-                    "has members that cannot be read on this computer; see artifact check",
-                ));
-            }
-            let mut frees = Vec::new();
-            let mut shared = Vec::new();
-            for member in &version.members {
-                let holders = other_holders(connection, &id, &member.file_id, &member.payload_id)?;
-                if holders.is_empty() {
-                    frees.push(member.name.clone());
-                }
-                for (artifact, other) in holders {
-                    if !held_by(connection, &artifact, &other, &drafts)?.is_empty() {
-                        shared.push(format!("'{}' with version {other}", member.name));
-                        break;
+            let reasons = held_by(connection, artifact_id, &id, &drafts)?;
+            if reasons.is_empty() {
+                for member in &version.members {
+                    match holders(connection, &id, member)? {
+                        Some(held_by) if held_by.is_empty() => {
+                            reclaimable.push(member.name.clone());
+                        }
+                        Some(held_by) => kept.push(ArtifactKeptMember {
+                            member: member.name.clone(),
+                            held_by,
+                        }),
+                        None => {}
                     }
                 }
-            }
-            if reasons.is_empty() && !shared.is_empty() {
-                reasons.push(reason(
-                    Code::SharedPayload,
-                    format!(
-                        "shares contents with a protected version: {}",
-                        shared.join(", ")
-                    ),
-                ));
-            }
-            if reasons.is_empty() {
-                (ArtifactCleanupStatus::Eligible, reasons, frees)
+                (ArtifactCleanupStatus::Eligible, reasons)
             } else {
-                (ArtifactCleanupStatus::Protected, reasons, Vec::new())
+                (ArtifactCleanupStatus::Protected, reasons)
             }
         };
         versions.push(ArtifactVersionCleanup {
@@ -363,7 +377,8 @@ fn survey(
             number: version.number,
             status,
             reasons,
-            frees,
+            kept,
+            reclaimable,
         });
     }
     Ok(ArtifactCleanup {
@@ -376,8 +391,7 @@ impl Workspace {
     /// Each version of an Artifact: whether it can be released and, if not, why. It
     /// changes nothing.
     pub fn artifact_cleanup(&self, id: &str) -> Result<ArtifactCleanup, Error> {
-        let incomplete = self.incomplete_versions(id)?;
-        crate::read_scope::run(&self.connection, |tx| survey(tx, id, &incomplete))
+        crate::read_scope::run(&self.connection, |tx| survey(tx, id))
     }
 
     /// Release exactly the selected versions. Eligibility is checked again inside the
@@ -398,19 +412,19 @@ impl Workspace {
         }
         let request =
             serde_json::to_string(&("release_artifact_versions", artifact_id, &selected, agent))?;
-        // Keeps File contents as they are between reading members and the write.
+        // Accepting and restoring check a version before their write; neither may
+        // overlap a release.
         let _files = self.attachment_backup_lock()?;
         if let Some(outcome) = write_scope::replay_outcome(&self.connection, request_id, &request)?
         {
             return Ok(outcome);
         }
-        let incomplete = self.incomplete_versions(artifact_id)?;
         write_scope::run(&self.connection, |tx| {
             if let Some(outcome) = write_scope::replay_outcome(tx, request_id, &request)? {
                 return Ok(outcome);
             }
             crate::upload_destination::reject_reserved_request(tx, request_id)?;
-            let cleanup = survey(tx, artifact_id, &incomplete)?;
+            let cleanup = survey(tx, artifact_id)?;
             if let Some(unknown) = selected.iter().find(|selected| {
                 !cleanup
                     .versions
@@ -462,26 +476,5 @@ impl Workspace {
             write_scope::save_outcome(tx, request_id, &request, &outcome)?;
             Ok(outcome)
         })
-    }
-
-    /// The unreleased versions with a member that cannot be read now.
-    fn incomplete_versions(&self, artifact_id: &str) -> Result<HashSet<String>, Error> {
-        let versions: Vec<ArtifactVersion> = crate::read_scope::run(&self.connection, |tx| {
-            let released = releases(tx, artifact_id)?;
-            strings(
-                tx,
-                "SELECT id FROM artifact_versions WHERE artifact_id = ?1",
-                [artifact_id],
-            )?
-            .into_iter()
-            .filter(|id| !released.contains_key(id))
-            .map(|id| read_version(tx, artifact_id, &id))
-            .collect()
-        })?;
-        Ok(versions
-            .into_iter()
-            .filter(|version| !self.missing_members(version).is_empty())
-            .map(|version| version.id)
-            .collect())
     }
 }

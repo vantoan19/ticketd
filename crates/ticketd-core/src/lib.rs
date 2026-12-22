@@ -14,11 +14,11 @@ pub use artifact_links::{
 };
 pub use artifacts::{
     Artifact, ArtifactAcceptance, ArtifactAvailability, ArtifactCleanup, ArtifactCleanupStatus,
-    ArtifactConflict, ArtifactEdit, ArtifactHistoryEntry, ArtifactListing, ArtifactMember,
-    ArtifactProtection, ArtifactProtectionCode, ArtifactRelease, ArtifactReleaseOutcome,
-    ArtifactReleaseStatus, ArtifactReview, ArtifactRevision, ArtifactSave, ArtifactSaveStatus,
-    ArtifactSource, ArtifactStart, ArtifactType, ArtifactVersion, ArtifactVersionCleanup,
-    MissingArtifactMember, NewArtifact, NewArtifactMember,
+    ArtifactConflict, ArtifactEdit, ArtifactHistoryEntry, ArtifactKeptMember, ArtifactListing,
+    ArtifactMember, ArtifactProtection, ArtifactProtectionCode, ArtifactRelease,
+    ArtifactReleaseOutcome, ArtifactReleaseStatus, ArtifactReview, ArtifactRevision, ArtifactSave,
+    ArtifactSaveStatus, ArtifactSource, ArtifactStart, ArtifactType, ArtifactVersion,
+    ArtifactVersionCleanup, MissingArtifactMember, NewArtifact, NewArtifactMember,
 };
 mod backlinks;
 pub use backlinks::{

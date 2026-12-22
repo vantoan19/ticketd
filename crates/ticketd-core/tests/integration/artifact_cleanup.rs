@@ -319,42 +319,170 @@ fn a_released_version_keeps_its_identity_and_retained_ones_survive_expiry() {
     assert_eq!(contents(&restored, &id, &v3.version.id), ["a3"]);
 }
 
+/// Release one version, expecting it to happen.
+fn release(workspace: &mut Workspace, request: &str, id: &str, version: &str) {
+    let outcome = workspace
+        .release_artifact_versions(request, id, &[version.to_owned()], None)
+        .unwrap();
+    assert_eq!(
+        outcome.status,
+        ArtifactReleaseStatus::Released,
+        "{:?}",
+        outcome.refused
+    );
+}
+
+fn purge(workspace: &mut Workspace, file: &str) {
+    workspace.quarantine_attachment(file).unwrap();
+    workspace.purge_attachment(file).unwrap();
+}
+
+/// v1 holds `a1` and `b1`; current v2 replaces `a` and keeps `b`.
+fn sharing_one_member(workspace: &mut Workspace, dir: &Path) -> (Artifact, Artifact) {
+    let v1 = save(
+        workspace,
+        vec![written(dir, "a.txt", "a1"), written(dir, "b.txt", "b1")],
+    );
+    let v2 = revise(
+        workspace,
+        "2",
+        &v1.id,
+        &v1.version.id,
+        vec![written(dir, "a.txt", "a2"), kept("b.txt")],
+    );
+    (v1, v2)
+}
+
 #[test]
-fn a_payload_a_protected_version_also_uses_keeps_its_version() {
+fn a_version_sharing_a_member_with_current_is_released_and_current_stays_whole() {
     let Desk {
         directory,
         mut workspace,
     } = desk();
     let dir = directory.path();
-    let v1 = save(
-        &mut workspace,
-        vec![written(dir, "a.txt", "a1"), written(dir, "b.txt", "b1")],
-    );
+    let (v1, v2) = sharing_one_member(&mut workspace, dir);
     let id = v1.id.clone();
-    let v2 = revise(
-        &mut workspace,
-        "2",
-        &id,
-        &v1.version.id,
-        vec![written(dir, "a.txt", "a2"), kept("b.txt")],
+    let own = v1.version.members[0].file_id.clone();
+    let shared = v1.version.members[1].file_id.clone();
+
+    // Cleanup says what a release would leave and what it would give up.
+    let before = workspace.artifact_cleanup(&id).unwrap().versions.remove(0);
+    assert_eq!(before.status, ArtifactCleanupStatus::Eligible);
+    assert_eq!(before.reclaimable, ["a.txt"]);
+    assert_eq!(before.kept.len(), 1);
+    assert_eq!(before.kept[0].member, "b.txt");
+    assert!(
+        before.kept[0].held_by[0].contains(&v2.version.id),
+        "{before:?}"
     );
 
-    assert_eq!(codes(&workspace, &id, &v1.version.id), ["shared_payload"]);
-    let refused = workspace
-        .release_artifact_versions("release", &id, std::slice::from_ref(&v1.version.id), None)
-        .unwrap();
-    assert_eq!(refused.status, ArtifactReleaseStatus::Refused);
-    let why = &refused.refused[0].reasons[0].message;
-    assert!(
-        why.contains("b.txt") && why.contains(&v2.version.id),
-        "{why}"
+    release(&mut workspace, "release", &id, &v1.version.id);
+
+    // Its shared bytes are still here; the version is released all the same.
+    assert_eq!(
+        status(&workspace, &id, &v1.version.id),
+        ArtifactCleanupStatus::Released
     );
+    let out = dir.join("out");
+    for names in [vec![], vec!["b.txt".to_owned()]] {
+        let error = workspace
+            .export_artifact_members(&id, Some(&v1.version.id), &names, &out)
+            .unwrap_err();
+        assert!(error.to_string().contains("released"), "{error}");
+    }
+    assert!(workspace.attachment_usage(&own).unwrap().eligible);
+    assert!(!workspace.attachment_usage(&shared).unwrap().eligible);
+
     expire_much_later(&workspace);
-    assert_eq!(contents(&workspace, &id, &v1.version.id), ["a1", "b1"]);
+    purge(&mut workspace, &own);
+    assert!(workspace.quarantine_attachment(&shared).is_err());
+    assert_eq!(contents(&workspace, &id, &v2.version.id), ["a2", "b1"]);
 }
 
 #[test]
-fn an_incomplete_version_is_not_released() {
+fn a_release_leaves_the_contents_another_artifact_holds() {
+    let Desk {
+        directory,
+        mut workspace,
+    } = desk();
+    let dir = directory.path();
+    let (v1, _) = sharing_one_member(&mut workspace, dir);
+    let own = v1.version.members[0].file_id.clone();
+    let other = workspace
+        .save_artifact(
+            "other",
+            NewArtifact {
+                title: "Poster".into(),
+                summary: None,
+                artifact_type: ArtifactType::Design,
+                members: vec![NewArtifactMember {
+                    name: Some("a.txt".into()),
+                    role: "screen".into(),
+                    source: ArtifactSource::File {
+                        id: own.clone(),
+                        revision: None,
+                    },
+                }],
+                primary: None,
+                agent: None,
+                alternative_of: None,
+            },
+        )
+        .unwrap();
+    let uri = workspace
+        .attachment_uri(&v1.version.members[1].file_id)
+        .unwrap();
+    let document = workspace
+        .create_document(Some("Notes"), &format!("[b]({uri})"))
+        .unwrap();
+
+    // Another Artifact holds one member, a Document's link the other.
+    let before = workspace
+        .artifact_cleanup(&v1.id)
+        .unwrap()
+        .versions
+        .remove(0);
+    assert_eq!(before.reclaimable, Vec::<String>::new());
+    assert!(before.kept[0].held_by[0].contains("'Poster'"), "{before:?}");
+    let linked = format!("document body {}", document.id);
+    assert!(before.kept[1].held_by.contains(&linked), "{before:?}");
+
+    release(&mut workspace, "release", &v1.id, &v1.version.id);
+    expire_much_later(&workspace);
+    assert!(workspace.quarantine_attachment(&own).is_err());
+    assert_eq!(contents(&workspace, &other.id, &other.version.id), ["a1"]);
+}
+
+#[test]
+fn a_release_of_shared_contents_reaches_another_desktop() {
+    let mut devices = Devices::new(&["Desk A", "Desk B"]);
+    let dir = devices.desks.directory.path().to_owned();
+    let (v1, v2) = sharing_one_member(&mut devices.workspaces[0], &dir);
+    let id = v1.id.clone();
+    settle(&mut devices);
+
+    release(&mut devices.workspaces[0], "release", &id, &v1.version.id);
+    settle(&mut devices);
+
+    let other = &mut devices.workspaces[1];
+    assert_eq!(
+        status(other, &id, &v1.version.id),
+        ArtifactCleanupStatus::Released
+    );
+    let shared = &v1.version.members[1].file_id;
+    assert!(!other.attachment_usage(shared).unwrap().eligible);
+    assert!(
+        other
+            .attachment_usage(&v1.version.members[0].file_id)
+            .unwrap()
+            .eligible
+    );
+    expire_much_later(other);
+    assert_eq!(contents(other, &id, &v2.version.id), ["a2", "b1"]);
+}
+
+#[test]
+fn an_incomplete_version_can_be_released() {
     let Desk {
         directory,
         mut workspace,
@@ -377,7 +505,7 @@ fn an_incomplete_version_is_not_released() {
             .join(&member.filename),
     )
     .unwrap();
-    assert_eq!(codes(&workspace, &id, &v1.version.id), ["incomplete"]);
+    release(&mut workspace, "release", &id, &v1.version.id);
 }
 
 #[test]
