@@ -248,6 +248,9 @@ test("rail properties cap visible tags at 4 and open a portal 2-column tags popo
 
   const rail = screen.getByRole("group", { name: "Ticket properties" });
   expect(rail.classList.contains("ticket-rail-properties")).toBe(true);
+  expect(
+    within(rail).getByRole("heading", { name: "Properties" }),
+  ).toBeTruthy();
   for (const visible of ["alpha", "beta", "gamma", "delta"]) {
     expect(within(rail).getByText(visible)).toBeTruthy();
   }

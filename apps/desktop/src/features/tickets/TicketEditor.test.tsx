@@ -395,6 +395,12 @@ test("focuses the description on entry and reentry for rich and source documents
   }
 });
 
+test("a prose-only description has a heading and a visible edit action", () => {
+  render(<Harness />);
+  expect(screen.getByRole("heading", { name: "Description" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Edit description" })).toBeTruthy();
+});
+
 test("the visible description edit action restores focus after editing", async () => {
   vi.useFakeTimers();
   render(
@@ -418,6 +424,7 @@ test("the visible description edit action restores focus after editing", async (
   });
   expect(document.activeElement).toBe(edit());
   expect(screen.getByRole("heading", { name: "Overview" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Description" })).toBeNull();
 
   fireEvent.click(edit());
   act(() => revealTicketDescription(initial.id, { headingOffset: 0 }));

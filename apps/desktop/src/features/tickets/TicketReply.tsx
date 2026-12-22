@@ -5,9 +5,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { Reply as ReplyIcon } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
-import { Kbd } from "@/components/ui/kbd";
 import { Textarea } from "@/components/ui/textarea";
 import "./activity.css";
 import { useStatusLine } from "@/components/ui/use-status-line";
@@ -171,13 +170,14 @@ export function TicketReply({
           ref={trigger}
           type="button"
           variant="paper"
-          size="sm"
+          size="compact"
           onClick={open}
           disabled={disabled}
           aria-keyshortcuts={ariaKeyShortcuts("ticket-update")}
         >
-          <ReplyIcon aria-hidden="true" data-icon="inline-start" />
-          Reply <Kbd aria-hidden="true">{shortcutLabel("ticket-update")}</Kbd>
+          <DesktopIcon name="Reply" />
+          Reply
+          <ButtonKeyHint>{shortcutLabel("ticket-update")}</ButtonKeyHint>
         </Button>
       </div>
     );

@@ -370,6 +370,7 @@ export function TicketDecisionCard({
       <DecisionPanel
         state={review ? "Ready for review" : "Latest update"}
         variant={review ? "summary" : "well"}
+        latest={!review}
         cardRef={card}
       >
         <div className="ticket-decision-sheet">
@@ -397,15 +398,15 @@ export function TicketDecisionCard({
             }
             newUpdate={update !== null && isNewUpdate(update, seenTime)}
             onEvidence={onEvidence}
+            reply={
+              latest && (
+                <DraftRecoveryGate>
+                  <TicketReply active={active} disabled={opening || blocked} />
+                </DraftRecoveryGate>
+              )
+            }
           />
         </div>
-        {latest && (
-          <div className="ticket-decision-lip">
-            <DraftRecoveryGate>
-              <TicketReply active={active} disabled={opening || blocked} />
-            </DraftRecoveryGate>
-          </div>
-        )}
         {review && draft && (
           <div className="ticket-decision-lip" data-form="">
             <TicketSendBackForm
@@ -733,6 +734,7 @@ export function DecisionPanel({
   stateKey = state,
   working = false,
   variant = "well",
+  latest = false,
   cardRef,
   children,
 }: {
@@ -740,6 +742,7 @@ export function DecisionPanel({
   stateKey?: string;
   working?: boolean;
   variant?: "summary" | "well";
+  latest?: boolean;
   cardRef?: React.Ref<HTMLElement>;
   children: ReactNode;
 }) {
@@ -747,6 +750,7 @@ export function DecisionPanel({
     <Card asChild variant={variant}>
       <section
         className="ticket-decision-card"
+        data-latest={latest || undefined}
         data-working={working ? "" : undefined}
         ref={cardRef}
         tabIndex={-1}
@@ -846,6 +850,7 @@ function TicketReport({
   retry,
   newUpdate,
   onEvidence,
+  reply,
 }: {
   ticketReference: string;
   review: boolean;
@@ -856,6 +861,7 @@ function TicketReport({
   retry: () => void;
   newUpdate: boolean;
   onEvidence: () => void;
+  reply: ReactNode;
 }) {
   const full = useOpenTicket(
     "activityNote",
@@ -883,6 +889,14 @@ function TicketReport({
     : review
       ? "No report yet"
       : "No update yet";
+  const proof = (
+    <TicketReviewProof
+      key={update?.activity_id ?? ticketReference}
+      onEvidence={onEvidence}
+      review={review}
+      openChecks={reviewChecks?.checks ?? []}
+    />
+  );
   return (
     <>
       <div className="ticket-decision-byline ticket-report-byline">
@@ -908,8 +922,10 @@ function TicketReport({
         >
           {reviewWithoutReport ? (
             <StatusDot tone="attention" />
+          ) : review ? (
+            <StatusIcon status="In review" decorative />
           ) : (
-            review && <StatusIcon status="In review" decorative />
+            update && !failure && <StatusDot tone="positive" size={6} />
           )}
           {state}
         </h3>
@@ -942,12 +958,14 @@ function TicketReport({
         !reviewWithoutReport &&
         !failure && <p className="ticket-decision-byline">{reportNotice}</p>
       )}
-      <TicketReviewProof
-        key={update?.activity_id ?? ticketReference}
-        onEvidence={onEvidence}
-        review={review}
-        openChecks={reviewChecks?.checks ?? []}
-      />
+      {review ? (
+        proof
+      ) : (
+        <div className="ticket-latest-actions">
+          {proof}
+          {reply}
+        </div>
+      )}
     </>
   );
 }

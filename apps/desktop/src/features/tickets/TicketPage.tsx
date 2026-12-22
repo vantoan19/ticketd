@@ -779,19 +779,17 @@ export function TicketPage({
       {!peeking && rail && (
         <aside className="ticket-detail-rail" aria-label="Ticket details">
           {active ? (
-            <LinkedWork
-              ref={linkedWork}
-              work={work}
-              select={select}
-              onMention={onMention}
-              subticketSection={subticketSection}
-              railLead={(subtickets) => (
-                <>
-                  {properties(subtickets)}
-                  <TicketOutline column={readingColumn} ticketId={ticket.id} />
-                </>
-              )}
-            />
+            <>
+              <LinkedWork
+                ref={linkedWork}
+                work={work}
+                select={select}
+                onMention={onMention}
+                subticketSection={subticketSection}
+                railLead={properties}
+              />
+              <TicketOutline column={readingColumn} ticketId={ticket.id} />
+            </>
           ) : (
             properties()
           )}
