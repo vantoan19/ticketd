@@ -129,12 +129,19 @@ function BlockedBy() {
 
 export const Blockers: StoryObj<typeof meta> = {
   render: () => <BlockedBy />,
-  tags: ["canonical", "manifest", "intent-add-blocker"],
+  tags: [
+    "canonical",
+    "manifest",
+    "intent-add-blocker",
+    "intent-blocked-by",
+    "source:apps/desktop/src/features/tickets/DraftPropertyPicker.tsx",
+    "check:apps/desktop/src/features/tickets/CreateTicketDialog.test.tsx",
+  ],
   parameters: {
     docs: {
       description: {
         story:
-          "Open **Blocked by** to see suggestions or type **T-DS12** to find a specific Ticket. Select a current match to add it to the draft. Change the search and choose a checked blocker to remove it. The draft owner saves the relationships when it creates the Ticket.",
+          "Open **Blocked by** to see suggestions or type **T-DS12** to find a specific Ticket. Select a current match to add it to the draft. Change the search and choose a checked blocker to remove it. The draft owner saves the relationships when it creates the Ticket. [Draft picker source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/tickets/DraftPropertyPicker.tsx) · [New ticket checks](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/tickets/CreateTicketDialog.test.tsx)",
       },
     },
   },
