@@ -28,6 +28,7 @@ mod desktop_bindings;
 mod diagnostics_commands;
 mod discussion_commands;
 mod participation_commands;
+mod advice_commands;
 mod document_commands;
 mod drive_commands;
 mod folder_probe;

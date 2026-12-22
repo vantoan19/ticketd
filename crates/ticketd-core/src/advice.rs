@@ -388,6 +388,14 @@ impl Workspace {
         })
     }
 
+    /// The lead's Chat an adviser's Chat belongs to, so the way back to the source can
+    /// be found from the exchange.
+    pub fn advice_lead_chat(&self, chat_id: &str) -> Result<Option<String>, Error> {
+        Ok(self
+            .advice_of_chat(chat_id)?
+            .map(|request| request.advice.lead_chat_id))
+    }
+
     /// Whether any request still waits for a tick to send or settle it.
     pub fn advice_outstanding(&self) -> Result<bool, Error> {
         Ok(self.connection.query_row(
