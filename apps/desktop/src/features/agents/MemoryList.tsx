@@ -203,7 +203,11 @@ function Suggestion({
 }
 
 /** Asks before saving what the Agent offered in its Home Chat. */
-export function HomeSuggestions({ agentId, name, projects }: Props) {
+export function HomeSuggestions({
+  agentId,
+  name,
+  projects,
+}: Omit<Props, "harness">) {
   const { memories, failure, change } = useAgentMemories(agentId);
   return (
     <>
