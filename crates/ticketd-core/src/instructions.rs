@@ -72,7 +72,7 @@ impl InstructionTopic {
                 "- Start with a one-line summary.\n- One heading per idea. Put open questions under To decide.\n- Link the Document to its ticket."
             }
             Self::Files => {
-                "- Attach before and after screenshots for UI changes.\n- Name files after what they show.\n- Never attach secrets or customer data."
+                "- Attach before and after screenshots for UI changes.\n- Name files after what they show.\n- Never attach secrets or customer data.\n- Save a deliverable as an Artifact. Run `ticketd artifact find` first and continue the match; ask when more than one could be meant.\n- Keep version suffixes such as v2 or final out of Artifact titles."
             }
             Self::Evidence => {
                 "- Record the branch and the pull request.\n- Record each check you ran, with its result.\n- Say when you skipped a check, and why."

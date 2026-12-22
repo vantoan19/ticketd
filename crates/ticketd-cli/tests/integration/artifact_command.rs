@@ -444,3 +444,123 @@ fn one_artifact_is_found_from_each_owner_and_a_pinned_update_keeps_its_version()
         "an owner is required"
     );
 }
+
+#[test]
+fn two_agents_hand_one_prototype_on_as_one_artifact_and_stop_when_it_is_ambiguous() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let ticket = run(root, &["create", "Card checkout"]);
+    let ticket = ticket["reference"].as_str().unwrap();
+    let find = || {
+        run(
+            root,
+            &[
+                "artifact",
+                "find",
+                "--ticket",
+                ticket,
+                "--query",
+                "card checkout prototype",
+            ],
+        )
+    };
+    let write = |name: &str, contents: &str| std::fs::write(root.join(name), contents).unwrap();
+
+    // Ari finds nothing, saves and links.
+    assert_eq!(find()["outcome"], "new");
+    write("index.html", "first");
+    let saved = run(
+        root,
+        &[
+            "artifact",
+            "save",
+            "--title",
+            "Card checkout prototype",
+            "--member",
+            "screen=index.html",
+            "--agent",
+            "ari",
+        ],
+    );
+    let id = saved["id"].as_str().unwrap();
+    run(
+        root,
+        &["artifact", "link", id, "--ticket", ticket, "--agent", "ari"],
+    );
+
+    // Bo, then Ari again, continue from what the lookup returns.
+    for (agent, contents) in [("bo", "second"), ("ari", "third")] {
+        let found = find();
+        assert_eq!(found["outcome"], "continue", "{found}");
+        assert_eq!(found["candidates"][0]["title"], "Card checkout prototype");
+        write("index.html", contents);
+        let revised = run(
+            root,
+            &[
+                "artifact",
+                "revise",
+                found["artifact_id"].as_str().unwrap(),
+                "--expect",
+                found["expected_version_id"].as_str().unwrap(),
+                "--replace",
+                "index.html=index.html",
+                "--agent",
+                agent,
+            ],
+        );
+        assert_eq!(revised["status"], "saved");
+    }
+    let listed = run(root, &["artifact", "list"]);
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(listed[0]["title"], "Card checkout prototype");
+    assert_eq!(listed[0]["number"], 3);
+    assert_eq!(
+        run(root, &["artifact", "history", id])
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+
+    // A genuinely different option, with the same filename, has its own identity.
+    write("index.html", "one page");
+    let other = run(
+        root,
+        &[
+            "artifact",
+            "save",
+            "--title",
+            "Card checkout on one page",
+            "--member",
+            "screen=index.html",
+            "--alternative-of",
+            id,
+            "--from-version",
+            saved["version"]["id"].as_str().unwrap(),
+            "--agent",
+            "bo",
+        ],
+    );
+    assert_ne!(other["id"], saved["id"]);
+    run(
+        root,
+        &[
+            "artifact",
+            "link",
+            other["id"].as_str().unwrap(),
+            "--ticket",
+            ticket,
+        ],
+    );
+
+    // Now the lookup offers both and no starting version, so there is nothing to write.
+    let found = find();
+    assert_eq!(found["outcome"], "choose");
+    assert_eq!(found["candidates"].as_array().unwrap().len(), 2);
+    assert_eq!(found["artifact_id"], serde_json::Value::Null);
+    assert_eq!(found["expected_version_id"], serde_json::Value::Null);
+
+    let chosen = run(root, &["artifact", "find", "--target", id]);
+    assert_eq!(chosen["outcome"], "continue");
+    assert_eq!(chosen["candidates"][0]["number"], 3);
+}
