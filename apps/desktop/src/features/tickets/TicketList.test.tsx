@@ -5,11 +5,14 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Ticket } from "@/lib/api/client";
+import type { Entry } from "@/lib/api/inbox";
 import { TicketList } from "./TicketList";
+import { InboxAttentionContext } from "./use-inbox-attention";
 import type { RowScope } from "./ticket-row";
 import type { ChangeSignal } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
@@ -75,6 +78,59 @@ const prerequisite = (reference: string, status: string) => ({
   trashed: false,
   // The core says which statuses still block; only Done does.
   unresolved: status !== "Done",
+});
+
+test("marks only tickets with unread, undeleted updates", () => {
+  const tickets = [
+    ticket(),
+    ticket({ id: "2", reference: "T-KQ2", title: "Read update" }),
+    ticket({ id: "3", reference: "T-KQ3", title: "Deleted update" }),
+  ];
+  const entries: Entry[] = tickets.map(({ reference, title }, index) => ({
+    id: index + 1,
+    reference,
+    title,
+    kind: "activity",
+    from_value: "",
+    to_value: "Review finished",
+    timestamp: "2026-11-28T12:00:00Z",
+    editing_agent: "reviewer",
+    read: index === 1,
+    deleted: index === 2,
+  }));
+  render(
+    <TestReads>
+      <InboxAttentionContext.Provider
+        value={{
+          entries,
+          statuses: new Map(),
+          reminders: new Map(),
+          latestStatusChanges: new Map(),
+          waitingChats: [],
+          chats: [],
+          needsCount: 1,
+          loading: false,
+          error: null,
+          reload: vi.fn(),
+        }}
+      >
+        <TicketList
+          tickets={tickets}
+          selected={null}
+          onOpen={vi.fn()}
+          onToggle={vi.fn()}
+          selectable
+          bulkSelection={[]}
+          scope={scope}
+        />
+      </InboxAttentionContext.Provider>
+    </TestReads>,
+  );
+
+  const first = screen.getByRole("button", { name: /First ticket/ });
+  expect(screen.getByRole("img", { name: "Unread update" })).toBe(
+    within(first).getByRole("img", { name: "Unread update" }),
+  );
 });
 
 test("opens a worker from the List state and keeps the ticket opening action", async () => {
