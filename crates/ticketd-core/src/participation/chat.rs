@@ -133,21 +133,18 @@ impl Workspace {
     /// oldest request first. Removing an Agent keeps these.
     pub fn chat_agent_inputs(&self, chat_id: &str) -> Result<Vec<ChatAgentInput>, Error> {
         self.read(|workspace| {
-            let mut requests: Vec<(String, String, String)> = stored(
-                &workspace.connection,
-                "chat_id = ?1",
-                chat_id,
-            )?
-            .into_iter()
-            .map(|request| (request.id, request.agent_id, request.agent_name))
-            .collect();
+            let mut requests: Vec<(String, String, String)> =
+                stored(&workspace.connection, "chat_id = ?1", chat_id)?
+                    .into_iter()
+                    .map(|request| (request.id, request.agent_id, request.agent_name))
+                    .collect();
             let mut statement = workspace.connection.prepare(
                 "SELECT id, agent_id, agent_name FROM chat_agent_requests
                  WHERE chat_id = ?1 ORDER BY rowid",
             )?;
-            for row in statement.query_map([chat_id], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-            })? {
+            for row in
+                statement.query_map([chat_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            {
                 requests.push(row?);
             }
             let mut seen = BTreeSet::new();

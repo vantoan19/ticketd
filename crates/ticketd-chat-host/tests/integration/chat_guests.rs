@@ -218,7 +218,10 @@ async fn a_session_from_another_project_is_not_resumed() {
     f.end("turn-2").await;
 
     let mut core = f.core();
-    let project = core.create_project("Mori", f._dir.path().to_str().unwrap()).unwrap().id;
+    let project = core
+        .create_project("Mori", f._dir.path().to_str().unwrap())
+        .unwrap()
+        .id;
     core.add_chat_links(
         &f.chat,
         &[ChatLink {
@@ -241,9 +244,7 @@ async fn a_session_from_another_project_is_not_resumed() {
 async fn a_guest_in_a_home_chat_is_not_told_the_homes_defaults() {
     let f = Fixture::new();
     let (reviewer, payments) = (f.reviewer.clone(), f.payments.clone());
-    f.core()
-        .set_agent_home(&payments, &f.chat, None)
-        .unwrap();
+    f.core().set_agent_home(&payments, &f.chat, None).unwrap();
     f.send("first", Some(&reviewer), "look").await;
 
     let text = told(&f.submits()[0]);
