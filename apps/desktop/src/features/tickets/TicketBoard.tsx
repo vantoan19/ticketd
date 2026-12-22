@@ -16,16 +16,8 @@ import {
   type CSSProperties,
 } from "react";
 import { m } from "motion/react";
-import {
-  AlarmClock,
-  ChevronsLeftRight,
-  SquarePen,
-  CornerDownRight,
-  Folder,
-  Layers,
-  Loader2,
-  Plus,
-} from "lucide-react";
+import { Loader2 } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
 import {
@@ -769,7 +761,7 @@ export function TicketBoard({
                                 onAdd(status, event.currentTarget)
                               }
                             >
-                              <Plus />
+                              <DesktopIcon name="Plus" />
                             </IconButton>
                           )}
                           {
@@ -783,7 +775,7 @@ export function TicketBoard({
                                 setColumnReveal({ status, kind: "fold" });
                               }}
                             >
-                              <ChevronsLeftRight />
+                              <DesktopIcon name="ChevronsLeftRight" />
                             </IconButton>
                           }
                         </span>
@@ -956,11 +948,11 @@ export function TicketBoard({
 function ContextIcon({ kind }: { kind: RowContextKind }) {
   if (kind === "duplicate")
     return <StatusIcon status="Duplicate" size={12} decorative />;
-  if (kind === "subticket") return <CornerDownRight aria-hidden="true" />;
+  if (kind === "subticket") return <DesktopIcon name="CornerDownRight" />;
   return kind === "plan" ? (
-    <Layers aria-hidden="true" />
+    <DesktopIcon name="Layers" />
   ) : (
-    <Folder aria-hidden="true" />
+    <DesktopIcon name="Folder" />
   );
 }
 
@@ -1048,13 +1040,13 @@ function ColumnActions({
     <>
       {onAdd && (
         <Item onSelect={onAdd}>
-          <SquarePen aria-hidden="true" />
+          <DesktopIcon name="SquarePen" />
           Add {status} ticket…
         </Item>
       )}
       {onFold && (
         <Item disabled={foldDisabled} onSelect={onFold}>
-          <ChevronsLeftRight aria-hidden="true" />
+          <DesktopIcon name="ChevronsLeftRight" />
           Fold {status}
         </Item>
       )}
@@ -1345,7 +1337,7 @@ const BoardCard = memo(function BoardCard({
               )}
               {due && !pullRequestFlag && (
                 <span className="board-card-state">
-                  <AlarmClock size={12} aria-hidden="true" />
+                  <DesktopIcon name="AlarmClock" size={14} />
                   Reminder due
                 </span>
               )}
@@ -1363,7 +1355,7 @@ const BoardCard = memo(function BoardCard({
                 ) : (
                   !ticket.project_id && (
                     <span className="board-card-context" ref={footerContext}>
-                      <Folder aria-hidden /> <span>No project</span>
+                      <DesktopIcon name="Folder" /> <span>No project</span>
                     </span>
                   )
                 )}

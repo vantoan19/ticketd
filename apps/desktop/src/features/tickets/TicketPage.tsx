@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronUp, RotateCcw } from "lucide-react";
 import { Alert, AlertActions, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Disclosure } from "@/components/ui/disclosure";
 import "./notices.css";
 import {
   useContext,
@@ -121,6 +122,10 @@ export function TicketPage({
     useState<LatestUpdate | null>(null);
   const [updateTarget, setUpdateTarget] = useState<NoteTarget | null>(null);
   const peeking = Boolean(openFromPeek);
+  const [previewActivity, setPreviewActivity] = useState<
+    "unopened" | "open" | "closed"
+  >("unopened");
+  const activityOpen = previewActivity === "open";
   const [composer, setComposer] = useState({ peeking, requested: false });
   if (composer.peeking !== peeking || (!active && composer.requested))
     setComposer({
@@ -128,12 +133,20 @@ export function TicketPage({
       requested: active && !peeking && composer.requested,
     });
   useEffect(() => {
-    if (!openFromPeek || !active || leaving || ticket.trashed) return;
+    if (!openFromPeek || !active || leaving || ticket.trashed || activityOpen)
+      return;
     return onTicketUpdate(ticket.reference, () => {
       setComposer({ peeking: true, requested: true });
       openFromPeek();
     });
-  }, [active, leaving, openFromPeek, ticket.reference, ticket.trashed]);
+  }, [
+    active,
+    activityOpen,
+    leaving,
+    openFromPeek,
+    ticket.reference,
+    ticket.trashed,
+  ]);
   const work = useLinkedWork();
   const trash = useTicketTrash(changed);
   const [evidenceRequest, setEvidenceRequest] = useState(0);
@@ -543,6 +556,32 @@ export function TicketPage({
       {parentLine}
     </>
   );
+  const activity =
+    !peeking || previewActivity !== "unopened" ? (
+      <Activity
+        reference={ticket.reference}
+        ticketId={ticket.id}
+        target={
+          updateTarget && (!noteTarget || updateTarget.key > noteTarget.key)
+            ? updateTarget
+            : noteTarget
+        }
+        projects={projects}
+        plans={plans}
+        active={active && (!peeking || activityOpen)}
+        trashed={ticket.trashed}
+        select={select}
+        foldEmpty={!peeking}
+        defaultView={tabPlan ? "all" : "updates"}
+        composeOnOpen={composer.requested}
+        latestNoteId={ticket.latest_update?.activity_id}
+        representedUpdate={
+          suppressDecisionCard || tabQuiet ? null : representedUpdate
+        }
+        seenTime={seenTime}
+        sourceName={source?.provider_name}
+      />
+    ) : null;
   return (
     <div
       ref={page}
@@ -686,30 +725,19 @@ export function TicketPage({
             select={select}
           />
         )}
-        {!peeking && (
-          <Activity
-            reference={ticket.reference}
-            ticketId={ticket.id}
-            target={
-              updateTarget && (!noteTarget || updateTarget.key > noteTarget.key)
-                ? updateTarget
-                : noteTarget
+        {peeking ? (
+          <Disclosure
+            label={activityOpen ? "Hide activity" : "Show activity"}
+            open={activityOpen}
+            onOpenChange={(open) =>
+              setPreviewActivity(open ? "open" : "closed")
             }
-            projects={projects}
-            plans={plans}
-            active={active}
-            trashed={ticket.trashed}
-            select={select}
-            foldEmpty
-            defaultView={tabPlan ? "all" : "updates"}
-            composeOnOpen={composer.requested}
-            latestNoteId={ticket.latest_update?.activity_id}
-            representedUpdate={
-              suppressDecisionCard || tabQuiet ? null : representedUpdate
-            }
-            seenTime={seenTime}
-            sourceName={source?.provider_name}
-          />
+            closeOnEscape
+          >
+            {activity}
+          </Disclosure>
+        ) : (
+          activity
         )}
       </div>
       {!peeking && rail && (
