@@ -25,6 +25,7 @@ import { WaitingGate } from "@/components/ui/waiting";
 import { Button } from "@/components/ui/button";
 import { Pager } from "@/components/ui/pager";
 import { Count } from "@/components/ui/count";
+import { StatusDot } from "@/components/ui/status-dot";
 import { IconButton } from "@/components/ui/icon-button";
 import { Badge } from "@/components/ui/badge";
 import { useProjectLifecycle } from "@/features/projects/useProjectLifecycle";
@@ -54,6 +55,7 @@ import {
 import { SourceFilter, SourceRefresh } from "@/features/tickets/SourceFilter";
 import { TicketList } from "@/features/tickets/TicketList";
 import { TicketBoard } from "./TicketBoard";
+import { TicketLayoutAnchor } from "./TicketLayoutAnchor";
 import { BoardUnlocks } from "./BoardUnlocks";
 import { watchManualScroll } from "./reveal-after-layout";
 import { DisplayMenu } from "@/features/tickets/DisplayMenu";
@@ -420,13 +422,56 @@ function TicketListBody({
     !trash &&
     viewMatches &&
     (bulk.selection.length > 0 || bulk.failure || bulk.notice || bulk.pending);
-  const filterProps = { ...filterPropsOf(workspace), menu: filtersMenu };
+  const clearInEmptyState =
+    workspace.layout === "board"
+      ? boardEmpty
+      : listReadyForEmpty && visibleTickets.length === 0;
+  const filterProps = {
+    ...filterPropsOf(workspace),
+    menu: filtersMenu,
+    clearInEmptyState,
+  };
+  const anchorReference = selected ?? selectedOverride;
+  const availabilityShortcuts = !trash &&
+    navigation.kind === "all" &&
+    !bare && (
+      <div
+        role="group"
+        aria-label="Availability"
+        className="ticket-availability"
+      >
+        {(
+          [
+            { name: "Ready", tone: "ready", count: workspace.readyCount },
+            { name: "Blocked", tone: "blocked", count: workspace.blockedCount },
+          ] as const
+        ).map(({ name, tone, count }) => {
+          const pressed = availability === name;
+          return (
+            <Button
+              key={name}
+              variant={pressed ? "secondary" : "ghost"}
+              size="compact"
+              aria-pressed={pressed}
+              onClick={() => {
+                workspace.setAvailability(pressed ? "" : name);
+                resetPaging();
+              }}
+            >
+              <StatusDot tone={tone} size={8} />
+              {name} {count !== undefined && <Count>{count}</Count>}
+            </Button>
+          );
+        })}
+      </div>
+    );
   // What an empty list or board says (P9): one state for the whole view.
   const emptyView = trash ? (
     <EmptyState icon={<Trash2 />} {...copyProps(emptyCopy("tickets-trash"))} />
   ) : filtered ? (
     <EmptyState
       icon={<SearchX />}
+      role="status"
       {...copyProps(
         emptyCopy(
           query
@@ -453,7 +498,19 @@ function TicketListBody({
               </Button>
             )}
             {filterCount > 0 && (
-              <Button variant="outline" size="sm" onClick={clearFilters}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const pane = listRef.current;
+                  (
+                    pane?.querySelector<HTMLButtonElement>(
+                      "[data-ticket-filters-trigger]",
+                    ) ?? pane
+                  )?.focus({ preventScroll: true });
+                  clearFilters();
+                }}
+              >
                 Clear filters
               </Button>
             )}
@@ -563,6 +620,8 @@ function TicketListBody({
         <PaneHeader
           title={scopeName}
           titleId="tickets-heading"
+          className="ticket-collection-header"
+          variant={availabilityShortcuts ? "responsive" : "default"}
           count={
             // First run (S20): the title alone over an empty workspace, and while
             // switching scopes the outgoing scope's count stays hidden.
@@ -625,10 +684,22 @@ function TicketListBody({
           }
         >
           {archivedProject && <Badge size="sm">Archived</Badge>}
+          {availabilityShortcuts}
         </PaneHeader>
       )}
+      {scopedPlan && availabilityShortcuts}
       {!trash && !scopedPlan && projectNotice}
       {!trash && <TicketFilters part="chips" {...filterProps} />}
+      <TicketLayoutAnchor
+        pane={listRef}
+        layout={workspace.layout}
+        visible={visible && !hidden}
+        scope={listScopeKey}
+        reference={anchorReference}
+        title={
+          tickets.find((ticket) => ticket.reference === anchorReference)?.title
+        }
+      />
       {
         <>
           {!trash && (configuredSources.length > 0 || source !== "all") && (
@@ -673,7 +744,9 @@ function TicketListBody({
                 reveal={workspace.revealReady ? workspace.reveal : null}
                 onRevealed={workspace.clearReveal}
                 empty={
-                  !boardEmpty ? null : planState.view?.members.length === 0 ? (
+                  !boardEmpty ? null : scopedPlan &&
+                    !filtered &&
+                    planState.view?.members.length === 0 ? (
                     <PlanEmptyState
                       view={planState.view}
                       onAdd={() => planState.setAdding(true)}
