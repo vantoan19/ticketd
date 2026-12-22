@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::harnesses::{HARNESS_DESCRIPTORS, UnattendedSupport, descriptor};
 use crate::provenance::{self, OriginChannel};
+use crate::DiscussionAnchor;
 use crate::{
     DocumentRole, Error, InstructionMode, Status, TicketTagIcon, Workspace, document_links,
     history,
@@ -45,10 +46,11 @@ pub enum SyncKind {
     AutomationAgent,
     Automation,
     RecordOrigin,
+    Discussion,
 }
 
 impl SyncKind {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::TicketTagLayout,
         Self::TicketTagAppearance,
         Self::AttachmentTags,
@@ -60,6 +62,7 @@ impl SyncKind {
         Self::AutomationAgent,
         Self::Automation,
         Self::RecordOrigin,
+        Self::Discussion,
     ];
 
     /// The kind as a file's `kind` field and the sync tables spell it.
@@ -76,6 +79,7 @@ impl SyncKind {
             Self::AutomationAgent => "automation_agent",
             Self::Automation => "automation",
             Self::RecordOrigin => "record_origin",
+            Self::Discussion => "discussion",
         }
     }
 
@@ -97,6 +101,7 @@ impl SyncKind {
             Self::AutomationAgent => "automation_agents",
             Self::Automation => "automations",
             Self::RecordOrigin => "record_origins",
+            Self::Discussion => "discussions",
         }
     }
 
@@ -133,11 +138,14 @@ const FILE_FORMAT_WITH_PLAN_RECORDS: i64 = 10;
 // Desktops that can read Plan records must still leave Project instruction records alone.
 const FILE_FORMAT_WITH_PROJECT_INSTRUCTIONS: i64 = 11;
 const FILE_FORMAT_WITH_EVIDENCE_VERSIONS: i64 = 12;
-/// The highest format this version reads. A file that says a higher number
-/// is left alone until this desktop runs a ticketd that reads it.
 /// An Automation agent file that carries the saved Agent's profile.
 const FILE_FORMAT_WITH_AGENT_PROFILE: i64 = 13;
-const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_AGENT_PROFILE;
+/// Discussion files with their comment sections. Once released, a new kind of
+/// discussion source needs a higher number.
+const FILE_FORMAT_WITH_DISCUSSIONS: i64 = 14;
+/// The highest format this version reads. A file that says a higher number
+/// is left alone until this desktop runs a ticketd that reads it.
+const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_DISCUSSIONS;
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The records kept as sections of their ticket's file.
@@ -148,6 +156,8 @@ pub enum SyncPartKind {
     Evidence,
     /// An automatic Plan event; only a Plan's file has them.
     PlanEvent,
+    /// A comment or reply; only a discussion's file has them.
+    Comment,
 }
 
 impl SyncPartKind {
@@ -156,6 +166,7 @@ impl SyncPartKind {
             Self::Activity => "activity",
             Self::Evidence => "evidence",
             Self::PlanEvent => "plan_event",
+            Self::Comment => "comment",
         }
     }
 }
@@ -174,7 +185,8 @@ pub enum SyncValue {
 
 type Fields = BTreeMap<String, SyncValue>;
 
-/// An Activity, Implementation evidence or Plan event section of a ticket's or Plan's file.
+/// A section of a record's file: an Activity, Implementation evidence or Plan event of a
+/// ticket or Plan, or a comment of a discussion.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncPart {
     pub kind: SyncPartKind,
@@ -189,6 +201,7 @@ impl SyncPart {
             SyncPartKind::Activity => "reported_at",
             SyncPartKind::Evidence => "created_at",
             SyncPartKind::PlanEvent => "occurred_at",
+            SyncPartKind::Comment => "created_at",
         };
         (self.kind, text(&self.fields, time).unwrap_or(""), &self.id)
     }
@@ -521,6 +534,24 @@ const PLAN_EVENT: &[Field] = &[
     ("agent", Type::Text, false),
 ];
 
+/// The whole record or passage is one field, so competing relocations are one review.
+const DISCUSSION: &[Field] = &[
+    ("source_kind", Type::Choice(&["document"]), true),
+    ("source", Type::Id, true),
+    ("anchor", Type::Text, false),
+    ("resolved_at", Type::Time, false),
+    ("created_at", Type::Time, true),
+    ("updated_at", Type::Time, true),
+];
+const COMMENT: &[Field] = &[
+    ("parent", Type::Id, false),
+    // Absent for an ordinary comment.
+    ("kind", Type::Text, false),
+    ("created_at", Type::Time, true),
+    ("updated_at", Type::Time, true),
+    ("agent", Type::Text, false),
+];
+
 /// A header with what follows it: a record, or a section of a ticket's file.
 #[derive(Clone, Copy)]
 enum Block {
@@ -557,6 +588,8 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         Block::Part(SyncPartKind::Activity) => (ACTIVITY, true),
         Block::Part(SyncPartKind::Evidence) => (EVIDENCE, false),
         Block::Part(SyncPartKind::PlanEvent) => (PLAN_EVENT, false),
+        Block::Record(SyncKind::Discussion) => (DISCUSSION, false),
+        Block::Part(SyncPartKind::Comment) => (COMMENT, true),
     };
     let versioned_fields = match block {
         Block::Record(SyncKind::Ticket) if format < FILE_FORMAT_WITH_TYPED_SOURCE => {
@@ -1050,6 +1083,9 @@ fn write_block(
         {
             FILE_FORMAT_WITH_AGENT_PROFILE
         }
+        Block::Record(SyncKind::Discussion) | Block::Part(SyncPartKind::Comment) => {
+            FILE_FORMAT_WITH_DISCUSSIONS
+        }
         _ => 1,
     }
     .max(at_least);
@@ -1298,6 +1334,9 @@ fn blocks(file: &str) -> Result<Vec<(Option<SyncPartKind>, String)>, Error> {
             "<!-- ticketd:plan_event -->" => {
                 blocks.push((Some(SyncPartKind::PlanEvent), String::new()));
             }
+            "<!-- ticketd:comment -->" => {
+                blocks.push((Some(SyncPartKind::Comment), String::new()));
+            }
             marker if marker.starts_with("<!-- ticketd:") => {
                 return Err(bad(format!(
                     "unknown section marker '{marker}'; a text line that starts this way is written with a leading backslash"
@@ -1463,6 +1502,7 @@ impl SyncRecord {
             SyncKind::AttachmentTags => self.id.clone(),
             SyncKind::RecordOrigin => format!("{} origin ({})", field("record_kind"), self.id),
             SyncKind::WorkspaceInstructions => "Workflow guide".to_owned(),
+            SyncKind::Discussion => format!("Discussion {}", self.id),
             SyncKind::Plan
             | SyncKind::Project
             | SyncKind::AutomationAgent
@@ -1517,6 +1557,9 @@ impl SyncRecord {
                         }
                         Some(_) => return Err(bad("field 'format' must be a whole number")),
                     };
+                    if kind == SyncKind::Discussion && format < FILE_FORMAT_WITH_DISCUSSIONS {
+                        return Err(bad("discussion requires format 14 or later"));
+                    }
                     if kind == SyncKind::WorkspaceInstructions
                         && format < FILE_FORMAT_WITH_DOCUMENT_ROLE
                     {
@@ -1584,6 +1627,23 @@ impl SyncRecord {
         Ok((record, legacy_github_id))
     }
 
+    /// A comment has text and answers only a comment of its own discussion.
+    fn validate_comment(&self, part: &SyncPart) -> Result<(), Error> {
+        if text(&part.fields, "body").unwrap_or("").trim().is_empty() {
+            return Err(bad(format!("comment '{}' has no text", part.id)));
+        }
+        let parent = text(&part.fields, "parent");
+        if parent.is_some_and(|parent| {
+            parent == part.id || !self.parts.iter().any(|other| other.id == parent)
+        }) {
+            return Err(bad(format!(
+                "comment '{}' answers a comment this discussion does not have",
+                part.id
+            )));
+        }
+        Ok(())
+    }
+
     /// Enforce current command policy before accepting or applying a snapshot.
     /// Parsing also reads historical merge bases, which must keep their original values.
     pub(crate) fn validate_agent_command_policy(&self) -> Result<(), Error> {
@@ -1643,10 +1703,11 @@ impl SyncRecord {
                     matches!(self.kind, SyncKind::Ticket | SyncKind::Plan)
                 }
                 SyncPartKind::PlanEvent => self.kind == SyncKind::Plan,
+                SyncPartKind::Comment => self.kind == SyncKind::Discussion,
             };
             if !allowed {
                 return Err(bad(
-                    "only a ticket or a Plan has Activity and evidence sections, and only a Plan has event sections",
+                    "only a ticket or a Plan has Activity and evidence sections, only a Plan has event sections, and only a discussion has comment sections",
                 ));
             }
             validate(
@@ -1669,6 +1730,15 @@ impl SyncRecord {
             if part.kind == SyncPartKind::PlanEvent {
                 validate_plan_event(part)?;
             }
+            if part.kind == SyncPartKind::Comment {
+                self.validate_comment(part)?;
+            }
+        }
+        if self.kind == SyncKind::Discussion
+            && let Some(anchor) = text(&self.fields, "anchor")
+        {
+            serde_json::from_str::<DiscussionAnchor>(anchor)
+                .map_err(|error| bad(format!("field 'anchor' is not a passage: {error}")))?;
         }
         if ticket_tags::is_vocabulary(self.kind) {
             ticket_tags::validate(self)?;
@@ -1934,6 +2004,7 @@ fn part_table(record: SyncKind, part: SyncPartKind) -> (&'static str, &'static s
         (true, SyncPartKind::Evidence) => ("plan_evidence", "plan_id"),
         // Only a Plan's file has events; validation rejects them anywhere else.
         (_, SyncPartKind::PlanEvent) => ("plan_events", "plan_id"),
+        (_, SyncPartKind::Comment) => ("discussion_entries", "discussion_id"),
     }
 }
 
@@ -2220,6 +2291,17 @@ fn read_record_before_source_presentation(
             "SELECT name, definition, trashed FROM automations WHERE id = ?1",
             &["name", "body", "trashed"],
         )],
+        SyncKind::Discussion => &[(
+            "SELECT source_kind, source_id, CASE WHEN quote IS NOT NULL THEN json_object('quote', quote, 'original_quote', original_quote, 'prefix', prefix, 'suffix', suffix, 'position', position, 'revision', revision) END, resolved_at, created_at, updated_at FROM discussions WHERE id = ?1",
+            &[
+                "source_kind",
+                "source",
+                "anchor",
+                "resolved_at",
+                "created_at",
+                "updated_at",
+            ],
+        )],
         SyncKind::Ticket => &[
             (
                 &follows,
@@ -2286,9 +2368,37 @@ fn read_record_before_source_presentation(
         | SyncKind::TicketTagLayout
         | SyncKind::TicketTagAppearance
         | SyncKind::AttachmentTags
-        | SyncKind::RecordOrigin => {}
+        | SyncKind::RecordOrigin
+        | SyncKind::Discussion => {}
     }
     let mut parts = Vec::new();
+    if kind == SyncKind::Discussion {
+        // `kind` is left out for an ordinary comment, the column's default.
+        let comments = rows(
+            c,
+            "SELECT id, parent_id, NULLIF(kind, 'comment'), created_at, updated_at, editing_agent, body FROM discussion_entries WHERE discussion_id = ?1",
+            id,
+            &[
+                "id",
+                "parent",
+                "kind",
+                "created_at",
+                "updated_at",
+                "agent",
+                "body",
+            ],
+        )?;
+        for mut fields in comments {
+            if let Some(SyncValue::Text(id)) = fields.remove("id") {
+                parts.push(SyncPart {
+                    kind: SyncPartKind::Comment,
+                    id,
+                    fields,
+                });
+            }
+        }
+        parts.sort_by(|a, b| a.order().cmp(&b.order()));
+    }
     if kind == SyncKind::Ticket {
         let mut statement = c.prepare(
             "SELECT blocker_id || ' ' || created_at FROM dependencies WHERE dependent_id = ?1 AND created_at != ''",
@@ -2625,6 +2735,14 @@ impl Apply<'_> {
                 )?;
             }
             SyncKind::Automation => crate::automations::create_arrived(c, id)?,
+            // No foreign key names the source: a discussion that arrives first is
+            // held, unlisted, until its own record does.
+            SyncKind::Discussion => {
+                c.execute(
+                    "INSERT INTO discussions (id, source_kind, source_id) VALUES (?1, ?2, ?3)",
+                    params![id, text(fields, "source_kind"), text(fields, "source")],
+                )?;
+            }
             SyncKind::TicketTagLayout
             | SyncKind::TicketTagAppearance
             | SyncKind::AttachmentTags
@@ -2671,6 +2789,30 @@ impl Apply<'_> {
         }
         match (record.kind, field) {
             (SyncKind::Ticket, "blocked_since") => self.write_edge_times()?,
+            (SyncKind::Discussion, "source") => put(c, table, "source_id", id, &value)?,
+            (SyncKind::Discussion, "anchor") => {
+                let anchor = value
+                    .map(serde_json::from_str::<DiscussionAnchor>)
+                    .transpose()?;
+                let anchor = anchor.as_ref();
+                c.execute(
+                    "UPDATE discussions SET quote = ?2, original_quote = ?3, prefix = ?4,
+                       suffix = ?5, position = ?6, revision = ?7 WHERE id = ?1",
+                    params![
+                        id,
+                        anchor.map(|a| &a.quote),
+                        anchor.map(|a| &a.original_quote),
+                        anchor.map(|a| &a.prefix),
+                        anchor.map(|a| &a.suffix),
+                        anchor.map(|a| a.position),
+                        anchor.map(|a| &a.revision),
+                    ],
+                )?;
+            }
+            (
+                SyncKind::Discussion,
+                "source_kind" | "resolved_at" | "created_at" | "updated_at",
+            ) => put(c, table, field, id, &value)?,
             (SyncKind::Ticket, "ref") => {
                 return Err(bad(format!(
                     "ticket {id} has another reference in this Workspace; a reference never changes"
@@ -2950,6 +3092,11 @@ impl Apply<'_> {
                 c.execute(&format!("INSERT INTO {table} (id, {column}, kind, name, value, created_at, updated_at, editing_agent, versions) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, name = excluded.name, value = excluded.value, created_at = excluded.created_at, updated_at = excluded.updated_at, editing_agent = excluded.editing_agent, versions = excluded.versions"),
                     params![part.id, owner_id, field("kind"), field("name"), local_value.or(value), field("created_at"), field("updated_at"), field("agent"), serde_json::to_string(&versions)?])?;
             }
+            SyncPartKind::Comment => {
+                // Parents are linked once every comment of the file is in.
+                c.execute("INSERT INTO discussion_entries (id, discussion_id, kind, body, editing_agent, created_at, updated_at) VALUES (?1, ?2, COALESCE(?3, 'comment'), ?4, ?5, ?6, ?7) ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, body = excluded.body, editing_agent = excluded.editing_agent, created_at = excluded.created_at, updated_at = excluded.updated_at",
+                    params![part.id, owner_id, field("kind"), field("body"), field("agent"), field("created_at"), field("updated_at")])?;
+            }
             SyncPartKind::PlanEvent => {
                 // Applying sync records no event of its own; this is another desktop's.
                 c.execute("INSERT INTO plan_events (id, plan_id, kind, from_value, to_value, evidence_kind, occurred_at, editing_agent) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, from_value = excluded.from_value, to_value = excluded.to_value, evidence_kind = excluded.evidence_kind, occurred_at = excluded.occurred_at, editing_agent = excluded.editing_agent",
@@ -3104,7 +3251,10 @@ impl Apply<'_> {
             )?;
         }
         for gone in &current.parts {
-            if !record.parts.iter().any(|part| part.id == gone.id) {
+            // A comment is never removed by a file that leaves it out.
+            if gone.kind != SyncPartKind::Comment
+                && !record.parts.iter().any(|part| part.id == gone.id)
+            {
                 let (table, _) = part_table(record.kind, gone.kind);
                 c.execute(&format!("DELETE FROM {table} WHERE id = ?1"), [&gone.id])?;
             }
@@ -3113,6 +3263,14 @@ impl Apply<'_> {
             let current = current.parts.iter().find(|current| current.id == part.id);
             if current != Some(part) {
                 self.write_part(part, current)?;
+            }
+        }
+        for part in &record.parts {
+            if part.kind == SyncPartKind::Comment {
+                c.execute(
+                    "UPDATE discussion_entries SET parent_id = ?2 WHERE id = ?1 AND parent_id IS NOT ?2",
+                    params![part.id, text(&part.fields, "parent")],
+                )?;
             }
         }
         if created {
@@ -3129,7 +3287,8 @@ impl Apply<'_> {
                 | SyncKind::TicketTagLayout
                 | SyncKind::TicketTagAppearance
                 | SyncKind::AttachmentTags
-                | SyncKind::RecordOrigin => {}
+                | SyncKind::RecordOrigin
+                | SyncKind::Discussion => {}
             }
         }
         if matches!(
@@ -3213,6 +3372,7 @@ impl Workspace {
             | SyncKind::RecordOrigin => Error::NotFound(id.to_owned()),
             SyncKind::AutomationAgent => Error::AutomationAgentNotFound(id.to_owned()),
             SyncKind::Automation => Error::AutomationNotFound(id.to_owned()),
+            SyncKind::Discussion => Error::DiscussionNotFound(id.to_owned()),
         })
     }
 
@@ -3374,7 +3534,15 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
     fn the_fields_and_section_markers_of_the_current_format_are_pinned() {
         // A section kind added here must also join `parts` below.
         match SyncPartKind::Activity {
-            SyncPartKind::Activity | SyncPartKind::Evidence | SyncPartKind::PlanEvent => {}
+            SyncPartKind::Activity
+            | SyncPartKind::Evidence
+            | SyncPartKind::PlanEvent
+            | SyncPartKind::Comment => {}
+        }
+        // A discussion source kind added here must also join `DISCUSSION`, and whatever
+        // locates its passage or place must travel in the discussion's file.
+        match crate::DiscussionSourceKind::Document {
+            crate::DiscussionSourceKind::Document => {}
         }
         let format_3 = FORMAT_1.replace(
             "source_state source_closure_reason source_updated_at",
@@ -3427,7 +3595,14 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             "use_web trashed handle avatar description preferences chat_harness chat_model\n",
         );
         assert_ne!(format_13, format_12);
-        assert_eq!(LATEST_FILE_FORMAT, 13);
+        // Format 14: discussions with their comment sections.
+        let format_14 = format_13
+            .replace(
+                "<!-- ticketd:activity -->",
+                "discussion: source_kind source anchor resolved_at created_at updated_at\n<!-- ticketd:activity -->",
+            )
+            + "<!-- ticketd:comment -->: parent kind created_at updated_at agent\n";
+        assert_eq!(LATEST_FILE_FORMAT, 14);
         for (format, expected) in [
             (1, FORMAT_1),
             (2, FORMAT_1),
@@ -3442,15 +3617,18 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             (11, format_11.as_str()),
             (12, format_12.as_str()),
             (13, format_13.as_str()),
+            (14, format_14.as_str()),
         ] {
             let parts = [
                 SyncPartKind::Activity,
                 SyncPartKind::Evidence,
                 SyncPartKind::PlanEvent,
+                SyncPartKind::Comment,
             ];
             let blocks = SyncKind::ALL
                 .into_iter()
                 .filter(|kind| *kind != SyncKind::WorkspaceInstructions || format >= 6)
+                .filter(|kind| *kind != SyncKind::Discussion || format >= 14)
                 .map(|kind| (kind.name().to_owned(), Block::Record(kind)))
                 .chain(parts.into_iter().map(|kind| {
                     (
@@ -3459,8 +3637,10 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
                     )
                 }))
                 .filter(|(_, block)| {
-                    format >= FILE_FORMAT_WITH_PLAN_RECORDS
-                        || !matches!(block, Block::Part(SyncPartKind::PlanEvent))
+                    (format >= FILE_FORMAT_WITH_PLAN_RECORDS
+                        || !matches!(block, Block::Part(SyncPartKind::PlanEvent)))
+                        && (format >= FILE_FORMAT_WITH_DISCUSSIONS
+                            || !matches!(block, Block::Part(SyncPartKind::Comment)))
                 });
             let mut written = String::new();
             for (label, block) in blocks {

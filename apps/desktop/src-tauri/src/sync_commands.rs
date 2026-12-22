@@ -268,6 +268,15 @@ fn tag_icon_display(value: &SyncValue) -> (String, Option<String>) {
     ("Icon".into(), None)
 }
 
+/// The words a discussion is attached to, without the evidence kept to find them.
+fn passage(value: Option<&SyncValue>) -> String {
+    match value {
+        Some(SyncValue::Text(raw)) => serde_json::from_str::<ticketd_core::DiscussionAnchor>(raw)
+            .map_or_else(|_| raw.clone(), |anchor| anchor.quote),
+        _ => "The whole Document".into(),
+    }
+}
+
 fn display_guide(workspace: &Workspace, value: Option<&SyncValue>, absent: &str) -> String {
     let Some(SyncValue::Text(value)) = value else {
         return absent.into();
@@ -441,6 +450,7 @@ fn conflicts(workspace: &Workspace) -> Result<Vec<ConflictSummary>, Error> {
                     Some(SyncPartKind::Activity) => "activity".to_owned(),
                     Some(SyncPartKind::Evidence) => "implementation_evidence".to_owned(),
                     Some(SyncPartKind::PlanEvent) => "plan_event".to_owned(),
+                    Some(SyncPartKind::Comment) => "comment".to_owned(),
                     None => field.field,
                 };
                 if !fields.contains(&name) {
@@ -503,6 +513,10 @@ fn conflict(
                         _ => match (kind, field.field.as_str(), value) {
                             (SyncKind::WorkspaceInstructions, _, _) => {
                                 display_guide(workspace, value, "No guide")
+                            }
+                            (SyncKind::Discussion, "anchor", value) => passage(value),
+                            (SyncKind::Discussion, "resolved_at", value) => {
+                                if value.is_some() { "Resolved" } else { "Open" }.into()
                             }
                             (SyncKind::Project, "workflow_guide", _) => {
                                 let guide = display_guide(workspace, value, "Use Workspace default");
