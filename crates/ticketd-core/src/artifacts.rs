@@ -424,21 +424,26 @@ pub(crate) fn protected_payloads(
 }
 
 /// The locator and size of every payload a version needs, for backup validation.
+/// Contents that sync named and this desktop never stored are not among them.
 pub(crate) fn retained_locators(connection: &Connection) -> Result<Vec<(String, u64)>, Error> {
     if !backup::table_exists(connection, "artifact_members")? {
         return Ok(Vec::new());
     }
-    let mut statement =
-        connection.prepare(if backup::table_exists(connection, "artifact_releases")? {
-            concat!(
-                "SELECT DISTINCT attachment_id, payload_id, filename, size_bytes
-                 FROM artifact_members WHERE version_id NOT IN (",
-                release::released_versions!(),
-                ")"
-            )
-        } else {
-            "SELECT DISTINCT attachment_id, payload_id, filename, size_bytes FROM artifact_members"
-        })?;
+    let mut sql = String::from(
+        "SELECT DISTINCT attachment_id, payload_id, filename, size_bytes
+         FROM artifact_members WHERE 1",
+    );
+    if backup::table_exists(connection, "artifact_releases")? {
+        sql.push_str(concat!(
+            " AND version_id NOT IN (",
+            release::released_versions!(),
+            ")"
+        ));
+    }
+    if backup::table_exists(connection, "artifact_awaited_payloads")? {
+        sql.push_str(" AND payload_id NOT IN (SELECT payload_id FROM artifact_awaited_payloads)");
+    }
+    let mut statement = connection.prepare(&sql)?;
     Ok(statement
         .query_map([], |row| {
             Ok((

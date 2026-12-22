@@ -1981,6 +1981,7 @@ impl Workspace {
             self.download_attachments(remote, folder)?;
             self.download_artifact_payloads(remote, folder)?;
         }
+        self.settle_awaited_payloads()?;
         let attachment_downloads_ms = crate::elapsed_ms(attach_downloads_started);
         Ok(SyncRunStats {
             records,

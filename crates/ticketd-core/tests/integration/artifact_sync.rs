@@ -292,6 +292,40 @@ fn a_member_that_fails_to_download_is_named_and_can_be_retried() {
 }
 
 #[test]
+fn a_desktop_that_has_not_downloaded_a_version_can_still_be_backed_up() {
+    let desks = desks();
+    let mut origin = desks.desk("A");
+    origin.sync_upload_workspace(&desks.remote, "Test").unwrap();
+    let saved = handoff(&mut origin, desks.directory.path());
+    origin.sync_now(&desks.remote).unwrap();
+
+    let mut reader = desks.joined("B", AttachmentDownload::OnOpen);
+    reader.sync_now(&desks.remote).unwrap();
+    let backup = desks.directory.path().join("reader.ticketd-backup");
+    reader.backup(&backup).unwrap();
+
+    // The restored Workspace still knows the version.
+    let restored = desks.directory.path().join("restored.sqlite3");
+    Workspace::restore(&restored, &backup).unwrap();
+    let restored = Workspace::open(&restored).unwrap();
+    assert_eq!(restored.artifact(&saved.id, None).unwrap(), saved);
+    reader
+        .download_artifact(&desks.remote, &saved.id, None)
+        .unwrap();
+    assert_eq!(contents(&reader, &saved.id, None), expected());
+
+    // Once downloaded, the contents are part of every backup again.
+    let complete = desks.directory.path().join("complete.ticketd-backup");
+    reader.backup(&complete).unwrap();
+    let copy = desks.directory.path().join("copy.sqlite3");
+    Workspace::restore(&copy, &complete).unwrap();
+    assert_eq!(
+        contents(&Workspace::open(&copy).unwrap(), &saved.id, None),
+        expected()
+    );
+}
+
+#[test]
 fn a_grouped_artifact_syncs_with_its_history_and_undo_reaches_the_other_desktop() {
     let remote = FakeRemote::new();
     let directory = tempfile::tempdir().unwrap();

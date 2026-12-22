@@ -13,7 +13,11 @@ use uuid::Uuid;
 
 use crate::{
     Artifact, Error, RecordOrigin, Workspace, artifacts,
-    format::{ChangeToken::Moves, Storage, Table, named::Migration},
+    format::{
+        ChangeToken::{Moves, Unchanged},
+        Storage, Table,
+        named::Migration,
+    },
     provenance,
     sync::{RecordKind, capture},
     write_scope,
@@ -22,6 +26,27 @@ use crate::{
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
     migrations: &[
+        Migration {
+            id: "artifacts.awaited_payloads",
+            requires: &["artifacts.sync"],
+            apply: |tx| {
+                tx.execute_batch(
+                    "-- Member contents that sync named and this desktop has not stored yet. A
+                -- backup does without them; contents that were here and are gone still fail it.
+                CREATE TABLE artifact_awaited_payloads (
+                    payload_id TEXT NOT NULL PRIMARY KEY,
+                    attachment_id TEXT NOT NULL,
+                    filename TEXT NOT NULL
+                );",
+                )?;
+                Ok(())
+            },
+            tables: &[Table::omitted(
+                "artifact_awaited_payloads",
+                "which synced contents this desktop has not downloaded",
+                Unchanged,
+            )],
+        },
         Migration {
             id: "artifacts.acceptance_sync",
             requires: &["artifacts.sync", "artifacts.acceptances"],

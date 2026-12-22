@@ -541,7 +541,10 @@ pub(crate) fn apply_rows(
             )
             .optional()?;
         match owner {
-            None => artifacts::insert_version(connection, &record.id, version)?,
+            None => {
+                artifacts::insert_version(connection, &record.id, version)?;
+                await_payloads(connection, version)?;
+            }
             Some(owner) if owner == record.id => {
                 grouping::sync::adopt_twin(connection, record, version)?;
             }
@@ -602,6 +605,19 @@ pub(crate) fn apply_rows(
             id,
         })
         .collect())
+}
+
+/// Remember that these contents have yet to reach this desktop, until
+/// [`Workspace::settle_awaited_payloads`] finds them stored.
+fn await_payloads(connection: &Connection, version: &ArtifactVersion) -> Result<(), Error> {
+    for member in &version.members {
+        connection.execute(
+            "INSERT OR IGNORE INTO artifact_awaited_payloads(payload_id, attachment_id, filename)
+             VALUES (?1, ?2, ?3)",
+            params![member.payload_id, member.file_id, member.filename],
+        )?;
+    }
+    Ok(())
 }
 
 /// A released version's File can have been purged before it ever reached sync storage.
@@ -753,6 +769,35 @@ pub(crate) fn upload_payloads(
 }
 
 impl Workspace {
+    /// Stop waiting for the contents that are stored here now. From then on a backup needs them.
+    pub(super) fn settle_awaited_payloads(&self) -> Result<(), Error> {
+        let root = self.attachment_directory()?;
+        let mut statement = self
+            .connection
+            .prepare("SELECT payload_id, attachment_id, filename FROM artifact_awaited_payloads")?;
+        let awaited = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        for (payload_id, file_id, filename) in awaited {
+            if root
+                .join(artifacts::locator(&file_id, &payload_id, &filename))
+                .is_file()
+            {
+                self.connection.execute(
+                    "DELETE FROM artifact_awaited_payloads WHERE payload_id = ?1",
+                    [payload_id],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     /// Fetch the member payloads this desktop is missing. One that is absent from the
     /// storage or fails its integrity check is reported and tried again by the next run.
     pub(super) fn download_artifact_payloads(
@@ -800,7 +845,7 @@ impl Workspace {
             }
         }
         if missing.is_empty() {
-            return Ok(());
+            return self.settle_awaited_payloads();
         }
         let listed: HashMap<_, _> = remote
             .list(folder)?
@@ -863,6 +908,6 @@ impl Workspace {
             }
             touch(&self.connection)?;
         }
-        Ok(())
+        self.settle_awaited_payloads()
     }
 }
