@@ -194,7 +194,8 @@ function AgentsStep({ step, state }: { step: SetupStep; state: SetupState }) {
               size="compact"
               failure={failure}
               {...(!busy &&
-                !step.done && {
+                action?.kind === "install" &&
+                action.skills.some(({ id }) => id === skill.id) && {
                   onRetry: () =>
                     void run({ fix: null, skills: [skill] }, false, true),
                 })}

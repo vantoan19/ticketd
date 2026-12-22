@@ -517,6 +517,39 @@ test("a failed skill can be retried while the setup readings still show complete
   ]);
 });
 
+test.each(["installed", "edited"] as const)(
+  "a failed skill that now reads as %s keeps its explanation without a Retry",
+  async (state) => {
+    let failed = false;
+    vi.mocked(agentSkillsClient.list).mockImplementation(async () =>
+      failed
+        ? skillsMissing.map((agent) =>
+            agent.id === "claude-code" ? { ...agent, state } : agent,
+          )
+        : skillsMissing,
+    );
+    vi.mocked(agentSkillsClient.install).mockImplementation(async (agent) => {
+      if (agent === "codex") failed = true;
+      throw new Error("The skill write could not be confirmed");
+    });
+    render(<Settings />);
+    await settle();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Install for Claude Code and Codex" }),
+    );
+    await screen.findByRole("button", { name: "Install for Codex" });
+    const alerts = screen.getAllByRole("alert");
+    const claude = alerts.find((alert) =>
+      alert.textContent?.includes("Claude Code"),
+    );
+    const codex = alerts.find((alert) => alert.textContent?.includes("Codex"));
+    expect(claude).toBeDefined();
+    expect(codex).toBeDefined();
+    expect(within(claude!).queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(within(codex!).getByRole("button", { name: "Retry" })).toBeTruthy();
+  },
+);
+
 test("a step un-ticks before the checklist is finished when its state breaks", async () => {
   render(<Settings />);
   await settle();
