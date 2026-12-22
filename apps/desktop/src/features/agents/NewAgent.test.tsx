@@ -1,0 +1,167 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { AgentsView } from "@/features/agents/AgentsView";
+import { ChatClientContext } from "@/features/chats/client";
+import { ChatProvider } from "@/features/chats/ChatProvider";
+import {
+  createMockChatClient,
+  type MockChatClient,
+} from "@/features/chats/mock-client";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import { bridgeDefault } from "@/test/bridge-defaults";
+
+const bridge = vi.hoisted(() => ({ calls: [] as [string, unknown][] }));
+
+vi.mock("@tauri-apps/api/core", () => {
+  return {
+    invoke: async (command: string, args: never) => {
+      bridge.calls.push([command, args]);
+      if (command === "agent_list") return [];
+      if (command === "agent_templates")
+        return [
+          {
+            id: "reviewer",
+            profile: {
+              name: "Reviewer",
+              avatar: "R",
+              description: "Finds gaps",
+              instructions: "Challenge ambiguity.",
+            },
+          },
+        ];
+      if (command === "agent_create")
+        return {
+          agent: {
+            id: "new",
+            handle: "reviewer",
+            handle_ambiguous: false,
+            avatar: "",
+            description: "",
+            instructions: "",
+            preferences: "",
+            runs_with: { harness: "claude-code", model: null },
+            ...(args as { changes: object }).changes,
+          },
+          automations: [],
+          unattended_kept: null,
+        };
+      return command === "workspace_change_token"
+        ? 1
+        : bridgeDefault(command, args);
+    },
+  };
+});
+
+Element.prototype.scrollIntoView = () => {};
+window.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+Object.defineProperty(window, "matchMedia", {
+  value: () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }),
+});
+
+let client: MockChatClient;
+beforeEach(() => {
+  client = createMockChatClient({ chats: [] });
+  bridge.calls = [];
+});
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
+
+const openNewAgent = async () => {
+  render(
+    <TestReads>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <AgentsView />
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "New Agent" }));
+};
+const value = (label: string) =>
+  (screen.getByLabelText(label) as HTMLInputElement).value;
+const saves = () => bridge.calls.filter(([name]) => name === "agent_create");
+
+test("a template fills the editable profile and saves only on Create", async () => {
+  await openNewAgent();
+  fireEvent.click(await screen.findByRole("button", { name: "Reviewer" }));
+
+  expect(value("Name")).toBe("Reviewer");
+  expect(value("Instructions")).toBe("Challenge ambiguity.");
+  expect(saves()).toEqual([]);
+
+  fireEvent.change(screen.getByLabelText("Instructions"), {
+    target: { value: "Challenge retries." },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Create" }));
+
+  await waitFor(() =>
+    expect(saves()).toEqual([
+      [
+        "agent_create",
+        {
+          changes: {
+            name: "Reviewer",
+            avatar: "R",
+            description: "Finds gaps",
+            instructions: "Challenge retries.",
+            runs_with: { harness: "claude-code", model: null },
+          },
+        },
+      ],
+    ]),
+  );
+});
+
+test("describing the job drafts in a Chat, and the draft is reviewed before it is saved", async () => {
+  await openNewAgent();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Describe the job" }),
+  );
+  fireEvent.change(await screen.findByRole("textbox"), {
+    target: { value: "Catch double charges" },
+  });
+  const send = screen.getByRole("button", { name: "Start Chat" });
+  await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(send);
+
+  await waitFor(() => expect(client.created).toHaveLength(1));
+  expect(client.created[0]?.message).toContain("Catch double charges");
+  expect(client.created[0]?.message).toContain("```ticketd-agent");
+  expect(client.created[0]).not.toHaveProperty("home");
+  expect(screen.queryByRole("button", { name: "Review draft" })).toBeNull();
+
+  act(() =>
+    client.push("chat-1", {
+      id: "reply",
+      at: new Date().toISOString(),
+      kind: "response",
+      state: "complete",
+      text: '```ticketd-agent\n{"name":"Charge checker","instructions":"Check retries."}\n```',
+    }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Review draft" }));
+
+  expect(value("Name")).toBe("Charge checker");
+  expect(value("Instructions")).toBe("Check retries.");
+  expect(saves()).toEqual([]);
+  expect(screen.getByRole("button", { name: "Back to the Chat" })).toBeTruthy();
+});

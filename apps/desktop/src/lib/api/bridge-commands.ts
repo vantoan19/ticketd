@@ -18,6 +18,7 @@ export type BridgeCommand =
   | "agent_request_send"
   | "agent_request_stop"
   | "agent_skills"
+  | "agent_templates"
   | "agent_update"
   | "all_documents"
   | "apply_ticket_tag_move"
