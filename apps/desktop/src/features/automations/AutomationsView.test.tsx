@@ -8,6 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { AutomationsView } from "@/features/automations/AutomationsView";
@@ -767,7 +768,11 @@ test("the empty page offers New Automation and three examples, and choosing one 
   );
 
   await screen.findByRole("heading", { name: "Example weekly_summary" });
-  expect(await screen.findByText("Needs an agent and a folder")).toBeTruthy();
+  expect(
+    await within(screen.getByRole("application", { name: "Steps" })).findByText(
+      "Needs an agent and a folder",
+    ),
+  ).toBeTruthy();
   expect(
     (
       screen.getByRole("switch", {
@@ -842,6 +847,45 @@ test("a list row says how the Automation's latest run stands, and Off for one th
   const [on, off] = within(rows).getAllByRole("button");
   expect(on?.querySelector(".chat-row-time")?.textContent).not.toBe("");
   expect(off?.querySelector(".chat-row-sub")?.textContent).toMatch(/^Off/);
+});
+
+test("the Automation library moves focus without opening and returns it after closing", async () => {
+  const user = userEvent.setup();
+  automations = [
+    { ...TRIAGE, name: "Route tickets for review" },
+    { ...TRIAGE, id: "release", name: "Verify a release" },
+  ];
+  show();
+
+  const route = await screen.findByRole("button", { name: /^Route tickets/ });
+  const release = screen.getByRole("button", { name: /^Verify a release/ });
+  route.focus();
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(release);
+  expect(release.getAttribute("aria-current")).toBeNull();
+  await user.keyboard("{Enter}");
+  expect(release.getAttribute("aria-current")).toBe("true");
+
+  await user.click(screen.getByRole("button", { name: "Close Automation" }));
+  expect(document.activeElement).toBe(release);
+  await user.keyboard("k");
+  expect(document.activeElement).toBe(route);
+});
+
+test("the Automation library says why a draft is off before it is opened", async () => {
+  automations = [
+    {
+      ...TRIAGE,
+      problems: [{ step_id: "review", message: "Choose an agent" }],
+    },
+  ];
+  show();
+
+  const row = await screen.findByRole("button", {
+    name: /^Triage new tickets/,
+  });
+  expect(within(row).getByText("Choose an agent")).toBeTruthy();
+  expect(within(row).getByText("ready-for-triage")).toBeTruthy();
 });
 
 test("a run asked for from elsewhere is opened once, and one whose Automation was deleted opens among all runs", async () => {
