@@ -230,7 +230,22 @@ test("the primary shortcut hint names the platform modifier", () => {
   render(<Harness create={vi.fn()} />);
   const button = screen.getByRole("button", { name: /^Create ticket/ });
   expect(button.textContent).toBe("Create ticketCtrl+Enter");
+  expect(button.getAttribute("aria-keyshortcuts")).toBe("Control+Enter");
   vi.restoreAllMocks();
+});
+
+test("the first submission keeps the Create ticket label while a save is pending", async () => {
+  const create = vi.fn(() => new Promise<string>(() => {}));
+  render(<Harness create={create} />);
+  const title = screen.getByRole("textbox", { name: "Title" });
+  fireEvent.change(title, { target: { value: "Pending ticket" } });
+  const primary = screen.getByRole("button", { name: "Create ticket" });
+  fireEvent.click(primary);
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(screen.getByRole("button", { name: "Create ticket" })).toBe(primary);
+  expect(primary.getAttribute("aria-busy")).toBe("true");
+  fireEvent.keyDown(primary, { key: "Enter", ctrlKey: true });
+  expect(create).toHaveBeenCalledOnce();
 });
 
 test("opening from a project scope preselects that project", () => {

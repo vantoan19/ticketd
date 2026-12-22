@@ -111,7 +111,7 @@ test("a failed submit keeps the dialog open with the error above the footer", ()
       onOpenChange={vi.fn()}
       title="Add tag"
       primaryLabel="Add tag"
-      primaryHint="⌘↵"
+      primaryShortcut="dialog-submit-form"
       blockedReason={null}
       footerNote="Adds to 3 tickets."
       error="Couldn't add the tag. The workspace is read-only."
@@ -127,7 +127,7 @@ test("a failed submit keeps the dialog open with the error above the footer", ()
   const primary = within(dialog).getByRole("button", { name: "Add tag" });
   expect(primary).toBeTruthy();
   const hint = primary.querySelector('[data-slot="button-key-hint"]');
-  expect(hint?.textContent).toBe("⌘↵");
+  expect(hint?.textContent).toBe(isMacPlatform() ? "⌘↵" : "Ctrl+Enter");
   expect(hint?.getAttribute("aria-hidden")).toBe("true");
   expect(document.activeElement).toBe(screen.getByRole("textbox"));
 });
