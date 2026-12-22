@@ -811,7 +811,7 @@ fn json_column<T: serde::de::DeserializeOwned>(row: &Row<'_>, index: usize) -> r
     })
 }
 
-fn artifact_type(row: &Row<'_>, index: usize) -> rusqlite::Result<ArtifactType> {
+pub(crate) fn artifact_type(row: &Row<'_>, index: usize) -> rusqlite::Result<ArtifactType> {
     let text: String = row.get(index)?;
     serde_json::from_value(serde_json::Value::String(text)).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(index, rusqlite::types::Type::Text, error.into())
