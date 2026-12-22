@@ -1,7 +1,7 @@
 @import "../../components/ui/surface-roles/tickets-evidence.css";
 
 .evidence-section {
-  margin-top: 48px;
+  margin-top: 28px;
 }
 .evidence-section [data-slot="section-header"] {
   margin-bottom: 12px;
@@ -10,12 +10,7 @@
 .evidence-proof-tray {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 4px;
-}
-
-.evidence-tray-subheading {
-  padding: 6px 10px 2px;
+  gap: 8px;
 }
 
 .evidence-tray-fold {
@@ -45,13 +40,26 @@
   padding: 0;
 }
 .evidence-item {
+  --evidence-icon-width: 18px;
   position: relative;
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) auto auto;
+  grid-template-columns:
+    var(--evidence-icon-width) minmax(0, 1fr)
+    auto auto;
   align-items: center;
   gap: 4px 8px;
   min-height: 33px;
   padding: 5px 10px;
+}
+.evidence-proof-tray .evidence-item {
+  --evidence-icon-width: 24px;
+  min-height: 44px;
+  padding-inline-start: 0;
+}
+.evidence-proof-tray .evidence-kind-icon {
+  display: inline-grid;
+  place-items: center;
+  min-height: var(--evidence-icon-width);
 }
 .plan-record-column .evidence-item {
   grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1.2fr) auto auto;
@@ -247,7 +255,9 @@
     pointer-events: auto;
   }
   .evidence-proof-tray .evidence-item {
-    grid-template-columns: 18px minmax(0, 1fr) auto auto auto;
+    grid-template-columns:
+      var(--evidence-icon-width) minmax(0, 1fr)
+      auto auto auto;
   }
   .evidence-proof-tray .evidence-item-actions {
     grid-column: 5;
@@ -277,7 +287,7 @@
 
 :where(.ticket-detail[data-width~="max-480"], .chat-pane[data-width~="max-460"])
   .evidence-item {
-  grid-template-columns: 18px minmax(0, 1fr) auto;
+  grid-template-columns: var(--evidence-icon-width) minmax(0, 1fr) auto;
   row-gap: 3px;
 }
 :where(.ticket-detail[data-width~="max-480"], .chat-pane[data-width~="max-460"])
@@ -310,7 +320,7 @@
     )
     .evidence-proof-tray
     .evidence-item {
-    grid-template-columns: 18px minmax(0, 1fr) auto auto;
+    grid-template-columns: var(--evidence-icon-width) minmax(0, 1fr) auto auto;
   }
   :where(
       .ticket-detail[data-width~="max-480"],

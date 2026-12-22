@@ -57,12 +57,11 @@ import { setPreference, usePreferences } from "@/lib/preferences";
 import { SidebarSettingsButton } from "@/components/layout/SidebarSettingsButton";
 import { SidebarSyncStatus } from "@/features/sync-status/SidebarSyncStatus";
 import { useChatFeature } from "@/features/chats/use-chats";
-import { Button } from "@/components/ui/button";
+import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { inboxClient } from "@/lib/api/inbox";
 import { useInboxAction } from "@/features/tickets/use-inbox-action";
-import { Kbd } from "@/components/ui/kbd";
 import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 
@@ -545,7 +544,9 @@ export function WorkspaceSidebar({
               >
                 <DesktopIcon name="Search" />
                 <span className="sidebar-label">Search or jump to…</span>
-                <Kbd aria-hidden="true">{shortcutLabel("command-palette")}</Kbd>
+                <ButtonKeyHint>
+                  {shortcutLabel("command-palette")}
+                </ButtonKeyHint>
               </SidebarMenuButton>
             </Tooltip>
           </div>

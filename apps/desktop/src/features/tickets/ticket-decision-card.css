@@ -7,6 +7,50 @@
   padding: 4px;
 }
 
+.ticket-decision-card[data-latest] {
+  margin-top: 24px;
+  padding: 0;
+}
+
+:where(.ticket-detail:not([data-width~="max-480"]))
+  .ticket-decision-card[data-latest] {
+  --report-byline-mark-size: 24px;
+  --report-byline-gap: 10px;
+
+  .ticket-report-byline {
+    column-gap: var(--report-byline-gap);
+  }
+  .harness-mark {
+    inline-size: var(--report-byline-mark-size);
+    block-size: var(--report-byline-mark-size);
+  }
+  :is(.ticket-decision-report, .ticket-latest-actions) {
+    margin-inline-start: calc(
+      var(--report-byline-mark-size) + var(--report-byline-gap)
+    );
+  }
+}
+
+.ticket-latest-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.ticket-latest-actions .ticket-report-proof {
+  margin-top: 0;
+  min-width: 0;
+}
+
+.ticket-latest-actions .ticket-report-actions {
+  margin-inline-start: auto;
+}
+
+.ticket-latest-actions .ticket-reply {
+  flex: 1 0 100%;
+}
+
 .ticket-decision-sheet {
   --ticket-sheet-top: 15px;
   --ticket-sheet-inline: 17px;

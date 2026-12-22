@@ -256,7 +256,9 @@ test("keeps authored PR evidence usable when access is lost during a refresh", a
   expect(
     screen.getByRole("button", { name: "Refresh pull requests" }),
   ).toBeTruthy();
-  expect(screen.getByText("Verifications & Git artifacts (1)")).toBeTruthy();
+  expect(
+    screen.getByRole("list", { name: "Verifications & Git artifacts (1)" }),
+  ).toBeTruthy();
   expect(
     await screen.findByRole("button", {
       name: "Open Verified private title on GitHub",

@@ -2505,6 +2505,7 @@ html[data-window-bar] {
   flex-direction: column;
   /* Give the destination rows matching insets on both sides. */
   padding: 0 12px;
+  box-shadow: inset -1px 0 var(--border);
   /* Labels clip as the sidebar narrows to the rail. */
   overflow-x: clip;
   /* The width is the clock for what the rail drops: see the container rule
@@ -2599,11 +2600,18 @@ html[data-window-bar] {
 .sidebar-jump {
   margin-bottom: 6px;
 }
+.sidebar:not([data-collapsed]) .sidebar-jump button {
+  background: var(--recessed);
+}
+.sidebar:not([data-collapsed]) .sidebar-jump button:hover {
+  background: var(--hover);
+}
 .sidebar-jump button:focus-visible {
   outline: var(--focus-outline-width) solid var(--ring);
 }
-.sidebar-jump kbd {
+.sidebar-jump .ui-button-key-hint {
   flex: none;
+  padding-inline: 0;
   margin-inline-start: auto;
 }
 /* What the rail drops fades with a slight blur: out first, in once the width
@@ -2615,13 +2623,13 @@ html[data-window-bar] {
 .sidebar-heading,
 .sidebar-count:not(:has([data-slot="status-dot"])),
 .sidebar-count > :not([data-slot="status-dot"]),
-.sidebar-jump kbd {
+.sidebar-jump .ui-button-key-hint {
   transition:
     opacity var(--dur-enter) var(--ease-out),
     filter var(--dur-enter) var(--ease-out);
 }
 .sidebar[data-collapsed]
-  :is(.sidebar-label, .sidebar-wordmark, .sidebar-jump kbd) {
+  :is(.sidebar-label, .sidebar-wordmark, .sidebar-jump .ui-button-key-hint) {
   opacity: 0;
   filter: blur(var(--motion-blur-out));
   pointer-events: none;
@@ -2643,7 +2651,7 @@ html[data-window-bar] {
       .sidebar-heading,
       .sidebar-count:not(:has([data-slot="status-dot"])),
       .sidebar-count > :not([data-slot="status-dot"]),
-      .sidebar-jump kbd
+      .sidebar-jump .ui-button-key-hint
     ) {
     opacity: 0;
     filter: blur(var(--motion-blur-out));
@@ -2811,7 +2819,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   flex: none;
 }
 .sidebar-heading {
-  color: var(--secondary-foreground);
+  color: var(--muted-foreground);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2819,7 +2827,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   margin: 14px 0 0;
   padding-left: 10px;
   font-size: var(--text-caption);
-  font-weight: 400;
+  font-weight: 500;
   line-height: 16px;
 }
 /* Projects and Plans headings open their page: the nav row's hover and
@@ -2917,19 +2925,16 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   width: 32px;
   height: 20px;
 }
-/* One inset, elevated panel holds every view; the canvas shows around it. */
+/* Docked panes share the workspace canvas. The sheet layout sets its own inset. */
 .content-panel {
   display: flex;
   flex: 1;
   min-width: 0;
   min-height: 0;
   flex-direction: column;
-  margin-block: 8px;
-  border-radius: var(--radius-panel);
   position: relative;
   overflow: clip;
   background: var(--surface);
-  box-shadow: var(--shadow-panel);
 }
 .content-panel:focus {
   outline: none;

@@ -1,11 +1,5 @@
 /* Shared visual roles. Loaded with the owning layout to preserve lazy CSS order. */
 
-.evidence-proof-tray {
-  border-radius: var(--radius-tray);
-  background: var(--well-tray);
-  box-shadow: var(--shadow-tray);
-}
-
 .evidence-freshness {
   color: var(--disabled-foreground);
   font-size: var(--text-caption);
@@ -15,13 +9,6 @@
 
 .evidence-refresh-spinning {
   animation: var(--animate-spin);
-}
-
-.evidence-tray-subheading {
-  color: var(--disabled-foreground);
-  font-size: var(--text-caption);
-  font-weight: 500;
-  line-height: var(--text-caption-line);
 }
 
 .evidence-tray-fold {
@@ -54,19 +41,23 @@
 .evidence-item:hover {
   background: var(--hover);
 }
-.evidence-proof-tray .evidence-item:hover {
-  background: var(--sheet);
-  box-shadow: var(--shadow-sheet);
+.evidence-proof-tray .evidence-list {
+  gap: 0;
+  border-block-start: 1px solid var(--hairline);
+}
+.evidence-proof-tray .evidence-item {
+  border-radius: 0;
+  border-block-end: 1px solid var(--hairline);
+}
+.evidence-proof-tray .evidence-kind-icon {
+  border-radius: var(--radius);
+  background: var(--recessed);
 }
 .evidence-item-name {
   font-size: var(--text-ui);
   font-weight: 500;
   line-height: 20px;
   white-space: nowrap;
-}
-.evidence-proof-tray .evidence-item-name {
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
 }
 .evidence-proof-tray .evidence-item-title > strong {
   font-weight: 500;

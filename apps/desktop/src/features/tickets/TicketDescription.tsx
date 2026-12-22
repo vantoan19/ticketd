@@ -11,6 +11,7 @@ import {
 import { ChevronDown, ChevronRight, ChevronUp, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { SectionHeader } from "@/components/ui/section-header";
 import { matchesShortcut } from "@/lib/shortcuts";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
 import { describeTicketMarkdown } from "./description-folds";
@@ -137,7 +138,7 @@ function TicketDescriptionReading({
   ...markdown
 }: Props) {
   const { source, mention } = markdown;
-  const { acceptance, folds } = useMemo(
+  const { acceptance, folds, hasHeading } = useMemo(
     () => describeTicketMarkdown(source, peek),
     [source, peek],
   );
@@ -437,9 +438,17 @@ function TicketDescriptionReading({
           </Button>
         </div>
       )}
-      {editAction && (
-        <div className="ticket-description-edit">{editAction}</div>
-      )}
+      {editAction &&
+        (hasHeading ? (
+          <div className="ticket-description-edit">{editAction}</div>
+        ) : (
+          <SectionHeader
+            title="Description"
+            level={2}
+            variant="compact"
+            actions={editAction}
+          />
+        ))}
       <MarkdownDocument
         {...markdown}
         ranges={ranges}

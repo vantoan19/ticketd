@@ -4,7 +4,7 @@
 @media (pointer: fine) {
   .detail-header.ui-pane-header[data-slot="pane-header"] {
     gap: 10px;
-    padding-inline: 20px 12px;
+    padding-inline: 12px;
   }
   :where(.ticket-detail[data-width~="max-480"])
     .detail-header.ui-pane-header[data-slot="pane-header"] {
@@ -27,12 +27,12 @@
 }
 .detail-header.ui-pane-header .list-position {
   height: var(--header-control-height);
-  padding-inline: 9px 3px;
-  gap: 1px;
+  padding-inline: 0;
+  gap: 2px;
 }
 .detail-header.ui-pane-header .list-position > .ui-button[data-size] {
-  width: 22px;
-  height: 22px;
+  min-width: var(--header-control-height);
+  min-height: var(--header-control-height);
 }
 .ticket-header-divider {
   width: 1px;

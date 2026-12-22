@@ -49,8 +49,16 @@
   box-shadow: var(--shadow-sheet);
   transition: box-shadow var(--dur-2) var(--ease-out);
 }
+.activity-composer:has(> .ticket-activity-composer-idle) {
+  background: var(--recessed);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
 .activity-composer:not([data-open]):hover {
   box-shadow: var(--shadow-sheet-hover);
+}
+.activity-composer:has(> .ticket-activity-composer-idle):hover {
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--hairline);
 }
 .activity-composer[data-open]:focus-within {
   box-shadow: var(--shadow-sheet-hover);
@@ -74,12 +82,6 @@
   text-align: start;
   cursor: text;
   transition: color var(--dur-2) var(--ease-out);
-}
-@media (pointer: fine) {
-  .activity-composer-idle.ticket-activity-composer-idle {
-    font-size: var(--text-meta);
-    line-height: var(--text-meta-line);
-  }
 }
 .activity-composer-idle:hover {
   color: var(--muted-foreground);
@@ -127,8 +129,8 @@
 }
 .ticket-detail[data-expanded] .activity-note,
 .ticket-detail[data-expanded] .activity-note :is(p, li) {
-  font-size: var(--text-ui);
-  line-height: 22px;
+  font-size: var(--text-ticket-report);
+  line-height: var(--text-ticket-report-line);
 }
 .activity-note .ui-clamp-body[data-overflows] {
   mask-image: linear-gradient(to bottom, black 58%, transparent 100%);
