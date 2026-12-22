@@ -97,3 +97,9 @@
   background-color: var(--accent);
   color: var(--accent-foreground);
 }
+
+.document-discussion-advice {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}

@@ -1,0 +1,121 @@
+/** What an Agent's answer drew on: one way into each exchange, and what did not arrive. */
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import { useChatFeature } from "@/features/chats/use-chats";
+import { adviceClient, type Advice } from "@/lib/api/advice";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
+
+const STATUS: Partial<Record<Advice["state"], (name: string) => string>> = {
+  waiting: (name) => `Asking ${name}`,
+  asking: (name) => `Asking ${name}`,
+  timed_out: (name) => `No advice from ${name} in time`,
+  failed: (name) => `${name} could not answer`,
+  interrupted: (name) => `Advice from ${name} was interrupted`,
+};
+
+export function AdviceNotes({
+  chatId,
+  requestId,
+  reloadKey,
+}: {
+  /** The discussion's Chat, where the lead asked. */
+  chatId: string;
+  requestId: string;
+  reloadKey: string;
+}) {
+  const { requestChat } = useChatFeature();
+  const [asked, setAsked] = useState<Advice[]>([]);
+  const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const [version, setVersion] = useState(0);
+
+  useEffect(() => {
+    let stale = false;
+    adviceClient.asked(chatId).then(
+      (list) => {
+        if (!stale) setAsked(list);
+      },
+      (error: unknown) => {
+        if (!stale) setFailure(describeFailure(error, "load the advice"));
+      },
+    );
+    return () => {
+      stale = true;
+    };
+  }, [chatId, reloadKey, version]);
+
+  const run = (action: Promise<unknown>, what: string) => {
+    setFailure(null);
+    action.then(
+      () => setVersion((value) => value + 1),
+      (error: unknown) => setFailure(describeFailure(error, what)),
+    );
+  };
+
+  const mine = asked.filter(
+    (advice) => advice.discussion_request_id === requestId,
+  );
+  if (!mine.length && !failure) return null;
+  return (
+    <ul aria-label="Advice" className="document-discussion-advice">
+      {mine.map((advice) => {
+        const status = advice.stop_unconfirmed
+          ? `${advice.adviser_name} may still be running`
+          : STATUS[advice.state]?.(advice.adviser_name);
+        const open = () =>
+          advice.chat_id &&
+          requestChat({
+            kind: "open",
+            chatId: advice.chat_id,
+            retention: "active",
+          });
+        return (
+          <li key={advice.id} className="document-discussion-actions">
+            {status && (
+              <span role="status" className="document-discussion-author">
+                {status}
+              </span>
+            )}
+            {advice.chat_id && (
+              <Button type="button" variant="link" size="inline" onClick={open}>
+                {status ? "Open Chat" : `Advice from ${advice.adviser_name}`}
+              </Button>
+            )}
+            {(advice.state === "timed_out" || advice.state === "failed") && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="compact"
+                onClick={() =>
+                  run(adviceClient.retry(advice.id), "ask for advice again")
+                }
+              >
+                Retry
+              </Button>
+            )}
+            {advice.state === "interrupted" && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="compact"
+                onClick={() =>
+                  run(adviceClient.resume(advice.lead_chat_id), "resume")
+                }
+              >
+                Resume
+              </Button>
+            )}
+          </li>
+        );
+      })}
+      {failure && (
+        <li>
+          <FailureAlert size="compact" failure={failure} />
+        </li>
+      )}
+    </ul>
+  );
+}
