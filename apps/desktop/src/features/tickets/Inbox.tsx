@@ -595,6 +595,7 @@ function InboxContent({
   active = true,
   revision,
   select,
+  onBrowse,
   selected = null,
 }: {
   places?: PlaceStore;
@@ -857,7 +858,13 @@ function InboxContent({
       ),
     ),
   ];
-  function openSelection(selection: TriageSelection, fresh = attention) {
+  const selectionVersion = useRef(0);
+  function openSelection(
+    selection: TriageSelection,
+    fresh = attention,
+    markOpened = true,
+  ) {
+    selectionVersion.current += 1;
     if (triage) {
       setHeld(fresh);
       setHeldSync(sync.entries);
@@ -870,41 +877,77 @@ function InboxContent({
       select(null);
     } else {
       const entry = selection.entry;
-      if (!entry.read) void mark([entry.id], true, false);
+      const read = fresh.entries.find(({ id }) => id === entry.id)?.read;
+      if (markOpened && !(read ?? entry.read))
+        void mark([entry.id], true, false);
       if (entry.kind === "activity") select(entry.reference, entry.from_value);
       else if (entry.kind === "automation_run" && openRun)
         openRun(entry.from_value);
       else select(entry.reference);
     }
   }
-  // The Inbox mounts on each visit with nothing selected. Once its entries have
-  // loaded it reselects the one left open, if it is still listed; until then the
-  // place is not overwritten. An entry that has gone drops out quietly.
+  const hiddenQueue: TriageSelection[] = hidden.map((entry) => ({
+    kind: "entry",
+    entry,
+  }));
+  const allQueue = [...queue, ...hiddenQueue];
+  // Recall the successor even if the previous entry was removed while away.
   const restored = useRef(false);
+  const focusSelection = useRef(false);
   useEffect(() => {
     if (!active || restored.current || loading) return;
     restored.current = true;
-    const left = places?.recall("inbox", "inbox")?.selected;
-    const entry = left && queue.find((item) => triageId(item) === left);
-    // An update paged out of the first page is still listed: show its page.
-    const paged = left
-      ? updates.findIndex((item) => `entry:${item.id}` === left)
-      : -1;
-    // After the effect: selecting changes the shell's state too.
-    if (entry) queueMicrotask(() => openSelection(entry));
-    else if (paged >= 0) {
-      queueMicrotask(() => {
+    const place = places?.recall("inbox", "inbox");
+    if (!place?.selected) return;
+    const visit = activeVisit.current;
+    const version = selectionVersion.current;
+    const isCurrentVisit = () =>
+      activeVisit.current === visit && selectionVersion.current === version;
+    async function restore(left: string, neighbors: string[]) {
+      const fresh =
+        (await attention.readLatest?.(isCurrentVisit).catch(() => attention)) ??
+        attention;
+      if (!isCurrentVisit()) return;
+      const indexed = new Map<string, TriageSelection>([
+        ...fresh.waitingChats.map(
+          (chat) => [`chat:${chat.id}`, { kind: "chat", chat }] as const,
+        ),
+        ...fresh.entries.map(
+          (entry) => [`entry:${entry.id}`, { kind: "entry", entry }] as const,
+        ),
+      ]);
+      const next = [left, ...neighbors].find((id) => indexed.has(id));
+      const entry = next ? indexed.get(next) : undefined;
+      if (!entry) {
+        places?.forget("inbox", "inbox");
+        select(null);
+        return;
+      }
+      const paged = fresh.entries
+        .filter((item) => !needsYou(item, fresh, new Date(liveNow)))
+        .findIndex((item) => `entry:${item.id}` === next);
+      if (paged >= pages * PAGE_SIZE)
         setPages(Math.floor(paged / PAGE_SIZE) + 1);
-        openSelection({ kind: "entry", entry: updates[paged]! });
-      });
+      focusSelection.current = true;
+      openSelection(entry, fresh, false);
     }
+    void restore(place.selected, place.neighbors ?? []);
   });
   const selectedId = triage?.selection ? triageId(triage.selection) : null;
   useEffect(() => {
-    if (active && restored.current)
-      places?.remember("inbox", "inbox", { selected: selectedId });
-  }, [active, places, selectedId]);
-  async function walk(direction: 1 | -1) {
+    if (!active || !restored.current || !selectedId) return;
+    const ordered = allQueue.map(triageId);
+    const index = ordered.indexOf(selectedId);
+    if (index < 0) return;
+    places?.remember("inbox", "inbox", {
+      selected: selectedId,
+      neighbors: [
+        ...ordered.slice(index + 1),
+        ...ordered.slice(0, index).reverse(),
+      ],
+    });
+  });
+  async function walk(direction: 1 | -1, focusRow = false) {
     const visit = activeVisit.current;
     if (visit === null) return;
     const isCurrentVisit = () => activeVisit.current === visit;
@@ -916,8 +959,10 @@ function InboxContent({
     try {
       const fresh = (await attention.readLatest?.(isCurrentVisit)) ?? attention;
       if (!isCurrentVisit()) return;
-      if (next) openSelection(next, fresh);
-      else {
+      if (next) {
+        focusSelection.current = focusRow && next.kind === "entry";
+        openSelection(next, fresh);
+      } else {
         setHeld(fresh);
         setHeldSync(sync.entries);
         setHeldTime(liveNow);
@@ -970,7 +1015,10 @@ function InboxContent({
       if (!target.closest(".ticket-workspace,.inbox")) return;
       event.preventDefault();
       event.stopPropagation();
-      walk(matchesShortcut(event, "inbox-next") ? 1 : -1);
+      void walk(
+        matchesShortcut(event, "inbox-next") ? 1 : -1,
+        target.matches(".inbox-ticket"),
+      );
     };
     const focus = (event: FocusEvent) => {
       const target = event.target;
@@ -997,6 +1045,13 @@ function InboxContent({
   const revealingRead = useRef(false);
   const body = useRef<HTMLDivElement>(null);
   useStickyGroupHeadings(body);
+  useLayoutEffect(() => {
+    if (!focusSelection.current || !selectedId) return;
+    focusSelection.current = false;
+    body.current
+      ?.querySelector<HTMLElement>('[aria-current="true"] .inbox-ticket')
+      ?.focus();
+  }, [selectedId]);
   useEffect(() => {
     if (revealingRead.current) {
       body.current
@@ -1068,7 +1123,8 @@ function InboxContent({
           !sync.loading &&
           !error &&
           projection.needsCount === 0 &&
-          !unreadConflicts && (
+          !unreadConflicts &&
+          (groups.length ? (
             <EmptyState
               icon={<CheckCheck />}
               title={emptyCopy("inbox-caught-up").title}
@@ -1098,7 +1154,19 @@ function InboxContent({
                 </Button>
               }
             />
-          )}
+          ) : (
+            <EmptyState
+              size="inline"
+              plain
+              className="px-4 py-3"
+              title="Your Inbox is empty"
+              action={
+                <Button variant="outline" size="sm" onClick={onBrowse}>
+                  All tickets
+                </Button>
+              }
+            />
+          ))}
         {groups.map(([group, items]) => (
           <section key={group} aria-labelledby={`inbox-group-${group}`}>
             <h2 id={`inbox-group-${group}`} data-sticky-group-heading>
@@ -1189,6 +1257,10 @@ function InboxContent({
                 const currentRead =
                   attention.entries.find((entry) => entry.id === e.id)?.read ??
                   e.read;
+                const reviewStatus =
+                  e.kind === "status" && e.to_value === "In review"
+                    ? attention.statuses.get(e.reference)
+                    : undefined;
                 return (
                   <InboxRow
                     key={e.id}
@@ -1196,8 +1268,10 @@ function InboxContent({
                     reference={e.reference}
                     title={e.title}
                     summary={
-                      needsYou(e, projection, new Date(now)) &&
-                      e.kind === "status" ? (
+                      reviewStatus && reviewStatus !== "In review" ? (
+                        <>Review resolved · {reviewStatus}</>
+                      ) : needsYou(e, projection, new Date(now)) &&
+                        e.kind === "status" ? (
                         <>
                           <span className="inbox-agent-name">
                             {e.editing_agent}
@@ -1220,20 +1294,17 @@ function InboxContent({
                     icon={
                       <EntryIcon
                         entry={
-                          e.kind === "status" && e.to_value === "In review"
-                            ? {
-                                ...e,
-                                to_value:
-                                  attention.statuses.get(e.reference) ??
-                                  e.to_value,
-                              }
-                            : e
+                          reviewStatus ? { ...e, to_value: reviewStatus } : e
                         }
                       />
                     }
                     read={currentRead}
                     timestamp={e.timestamp}
-                    current={selected === e.reference}
+                    current={
+                      triage
+                        ? selectedId === `entry:${e.id}`
+                        : selected === e.reference
+                    }
                     markLabel={`Mark ${e.reference} ${noun} ${currentRead ? "unread" : "read"}`}
                     onOpen={() => openSelection({ kind: "entry", entry: e })}
                     disabledReason={blocked}

@@ -57,6 +57,7 @@ import { withoutBom } from "./mention-passage";
 import { useOpenTicket } from "./open-ticket";
 import { InspectingChatId } from "./navigation";
 import { AgentContext } from "./ticket-agent-context";
+import { useInboxTriage } from "./inbox-triage-context";
 import { TicketAgentCard } from "./TicketAgentCard";
 import {
   agentCardName,
@@ -271,9 +272,19 @@ export function TicketDecisionCard({
 
   const hasLatestContent =
     latestReport !== null || Boolean(latestUpdate.failure);
+  const selection = useInboxTriage()?.selection;
+  const inboxEntry = selection?.kind === "entry" ? selection.entry : null;
+  const alreadyPreviewed =
+    inboxEntry?.reference === reference &&
+    inboxEntry.kind === "activity" &&
+    !inboxEntry.deleted &&
+    latestReport?.activity_id === inboxEntry.from_value &&
+    !latestReport.brief.truncated &&
+    !latestUpdate.failure;
   const latest =
     !ticket.trashed &&
     !review &&
+    !alreadyPreviewed &&
     (!peeking || ticket.status === "In progress" || agent?.dismissedWork) &&
     (agent?.reference !== reference || agent.ready) &&
     hasLatestContent;

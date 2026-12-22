@@ -175,6 +175,12 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
+.inbox-triage-lip[data-form],
+.inbox-triage-result {
+  padding: 12px 14px;
+  overflow-wrap: anywhere;
+}
+
 .inbox-triage-lip > .ui-card-footer[data-size="wide"] {
   padding: 6px 6px 4px 8px;
   gap: 6px 8px;
