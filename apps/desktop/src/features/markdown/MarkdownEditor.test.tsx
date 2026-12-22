@@ -526,15 +526,14 @@ describe("Editor chrome", () => {
   });
 });
 
-it("mounts a diagram's source editor only once its Source opens", () => {
+it("names the editable diagram source when its Source opens", () => {
   render(
     <MarkdownEditor value={"```mermaid\ngraph LR\n```\n"} onChange={vi.fn()} />,
   );
-  expect(screen.queryByLabelText("Mermaid source")).toBeNull();
+  const label = { name: "Mermaid source" };
+  expect(screen.queryByRole("textbox", label)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /^Source/ }));
-  expect(screen.getByLabelText("Mermaid source").textContent).toContain(
-    "graph LR",
-  );
+  expect(screen.getByRole("textbox", label).textContent).toContain("graph LR");
 });
 
 describe("Save cadence", () => {

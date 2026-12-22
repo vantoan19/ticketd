@@ -448,7 +448,7 @@ function Diagram(props: PlateElementProps) {
               value={source}
               readOnly={readOnly}
               editable={!readOnly}
-              aria-label="Mermaid source"
+              contentLabel="Mermaid source"
               onChange={(next) => {
                 const path = editor.api.findPath(props.element);
                 if (!readOnly && path && next !== source)

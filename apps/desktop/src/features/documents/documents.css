@@ -719,6 +719,16 @@
 :where([data-width~="max-479"]) .document-actions {
   gap: 2px;
 }
+:where([data-width~="max-509"]) .document-workspace .floating-edit-bar {
+  flex-wrap: wrap;
+  justify-content: center;
+  height: auto;
+  padding-block: 4px;
+}
+:where([data-width~="max-509"]) .document-workspace .floating-edit-status {
+  flex: 0 0 100%;
+  text-align: center;
+}
 
 .document-return {
   display: flex;

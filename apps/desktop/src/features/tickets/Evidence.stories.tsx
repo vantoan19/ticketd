@@ -95,6 +95,7 @@ const meta = {
           "Use EvidenceValue to show what a check proved or which revision was reviewed. State the outcome and the observed behavior in words. A check icon alone only identifies the evidence type.",
           "For a correction keep the earlier result. Focus the versions button and press Enter or Space to compare the current value with its history. The button disappears when a record has no prior versions.",
           "Use Activity for the reasoning behind a change. Keep evidence concise so people can scan the result before opening the details.",
+          "When saving evidence can be retried, keep the chosen type, name and value in the dialog. Retry submits those same fields.",
           "[Evidence source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/tickets/Evidence.tsx) · [Version history](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/tickets/EvidenceHistory.tsx)",
         ].join("\n\n"),
       },

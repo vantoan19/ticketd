@@ -59,7 +59,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Field, FieldLabel } from "@/components/ui/field";
+import { Field, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { Badge } from "@/components/ui/badge";
 import { Reference } from "@/components/ui/reference";
 import { Input } from "@/components/ui/input";
@@ -555,6 +555,8 @@ function RecoveredDocumentEditor({
   const [external, setExternal] = useState<Snapshot | null>(
     recovered?.external ?? null,
   );
+  const [compareEdits, setCompareEdits] = useState(false);
+  const compareTrigger = useRef<HTMLButtonElement>(null);
   // The draft "Reload saved content" threw away, offered back for a few seconds.
   const [discarded, setDiscarded] = useState<Snapshot | null>(
     recovered?.discarded ?? null,
@@ -946,6 +948,7 @@ function RecoveredDocumentEditor({
       // A resolved or merged outside change always clears the notice.
       externalRef.current = null;
       setExternal(null);
+      setCompareEdits(false);
       setBlockedLeaving(false);
     };
     if (
@@ -1093,7 +1096,14 @@ function RecoveredDocumentEditor({
     deferredAction.current = { run: action, keepDraftOnFailure: true };
     void save();
   };
-  const navigate = (action: () => void) => leave(action);
+  const navigate = (action: () => void) =>
+    leave(() => {
+      if (panel) {
+        setPanel(null);
+        actionsTrigger.current?.focus({ preventScroll: true });
+      }
+      action();
+    });
   const runAfterSave: ModalCaptureAfterSave = (action) => {
     if (readOnlyReason || trashedRef.current || blockWhileConflicted()) return;
     deferredAction.current = {
@@ -1739,16 +1749,30 @@ function RecoveredDocumentEditor({
       )}
     </>
   );
+  const saveOverExternal = () => {
+    if (!external || externalRef.current !== external) return;
+    saved.current = external;
+    revision.current = externalRevision.current;
+    pending.current = null;
+    externalRef.current = null;
+    setExternal(null);
+    setCompareEdits(false);
+    setBlockedLeaving(false);
+    void save();
+    refocusEditor();
+  };
   const editorFeedback = (
     <>
       {saveError}
       {external && (
         <Alert ref={noticeRef} tabIndex={-1} tone="attention">
           <AlertDescription>
-            Saved content changed while you were editing. Choose “Reload saved
-            content” to discard your draft, or “Save my draft” to replace the
-            saved content with it.
-            {blockedLeaving && " Choose Reload or Save my draft first."}
+            Saved content changed while you were editing. Your draft is still
+            here.{" "}
+            {modalCapture
+              ? "Reload saved content or save your draft."
+              : "Reload saved content or compare both versions before saving your draft."}
+            {blockedLeaving && " Resolve the conflict before leaving."}
           </AlertDescription>
           <AlertActions
             leading={
@@ -1779,20 +1803,14 @@ function RecoveredDocumentEditor({
             }
             trailing={
               <Button
+                ref={compareTrigger}
                 type="button"
                 size="sm"
-                onClick={() => {
-                  saved.current = external;
-                  revision.current = externalRevision.current;
-                  pending.current = null;
-                  externalRef.current = null;
-                  setExternal(null);
-                  setBlockedLeaving(false);
-                  void save();
-                  refocusEditor();
-                }}
+                onClick={
+                  modalCapture ? saveOverExternal : () => setCompareEdits(true)
+                }
               >
-                Save my draft
+                {modalCapture ? "Save my draft" : "Compare and resolve"}
               </Button>
             }
           />
@@ -2029,6 +2047,62 @@ function RecoveredDocumentEditor({
         )
       }
     >
+      {external && compareEdits && (
+        <DialogShell
+          open
+          onOpenChange={setCompareEdits}
+          title="Compare Document edits"
+          description="Saving your draft replaces the conflicting saved content. Cancel returns to editing."
+          size="lg"
+          primaryLabel="Save my draft"
+          initialFocus="cancel"
+          blockedReason={null}
+          onSubmit={saveOverExternal}
+          returnFocus={compareTrigger}
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
+            {[
+              { name: "Saved content", value: external },
+              { name: "Your draft", value: { title, summary, body } },
+            ].map(({ name, value }) => (
+              <section
+                key={name}
+                aria-label={name}
+                className="grid min-w-0 content-start gap-3"
+              >
+                <h3 className="font-medium">{name}</h3>
+                {title !== external.title && (
+                  <Field>
+                    <FieldTitle>Title</FieldTitle>
+                    <span className="wrap-anywhere">
+                      {value.title || "Empty"}
+                    </span>
+                  </Field>
+                )}
+                {summary !== external.summary && (
+                  <Field>
+                    <FieldTitle>Summary</FieldTitle>
+                    <span className="wrap-anywhere">
+                      {value.summary || "Empty"}
+                    </span>
+                  </Field>
+                )}
+                <Field>
+                  <FieldTitle>Markdown</FieldTitle>
+                  <pre
+                    role="region"
+                    aria-label={`${name} Markdown`}
+                    tabIndex={0}
+                    className="q-scroll max-h-60 overflow-auto whitespace-pre-wrap wrap-anywhere font-mono"
+                  >
+                    {value.body || "Empty"}
+                  </pre>
+                </Field>
+              </section>
+            ))}
+          </div>
+        </DialogShell>
+      )}
       {reader && compact && (
         <header
           className="ui-reader-bar document-reader-bar"
