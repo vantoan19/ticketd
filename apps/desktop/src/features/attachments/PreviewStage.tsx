@@ -443,7 +443,7 @@ export function PreviewStage({
         title="Couldn’t read this file"
         sentence="ticketd can’t read its stored copy on this computer."
         action={
-          <RetryActions onRetry={preview.retry} details={info.message ?? ""} />
+          <RetryActions onRetry={retryPreview} details={info.message ?? ""} />
         }
       />
     );

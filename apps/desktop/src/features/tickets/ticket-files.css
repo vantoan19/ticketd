@@ -100,6 +100,10 @@
   min-width: 48px;
   padding: 1px 6px;
 }
+.ticket-files-list-row > .ticket-files-list-badge {
+  min-width: 24px;
+  padding-inline: 0;
+}
 .ticket-files-list-name {
   flex: 1 1 auto;
   min-width: 0;
