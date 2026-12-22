@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useLayoutEffect,
   useRef,
   useState,
@@ -263,6 +264,14 @@ export function TicketContextLine({
   const { record: ticket, changed } = useOpenTicket();
   const reminder = useOpenTicket("reminder");
   const rootRef = useRef<HTMLDivElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const bindAddButton = useCallback(
+    (button: HTMLButtonElement | null) => {
+      addButton.current = button;
+      addTriggerRef?.(button);
+    },
+    [addTriggerRef],
+  );
   const paneRef = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     paneRef.current =
@@ -349,8 +358,7 @@ export function TicketContextLine({
     ] as const) {
       if (!name) continue;
       // In Details the Plan is a reference: it opens beside the ticket as a
-      // tab (⌘-click opens it as the page). Moving the ticket to another Plan
-      // stays in ⋯ › Move to Plan.
+      // tab (⌘-click opens it as the page). Add property holds the move action.
       if (scope === "Plan" && openPlan && plan) {
         addRow(
           scope,
@@ -618,7 +626,8 @@ export function TicketContextLine({
   }
   const missing: TicketCommandScope[] = [];
   if (!projectName) missing.push("Project");
-  if (!planName) missing.push("Plan");
+  const moveFromLinkedPlan = Boolean(openPlan && plan);
+  if (!planName || moveFromLinkedPlan) missing.push("Plan");
   if (ticket.tags.length === 0) missing.push("Tags");
   if (!reminder.value) missing.push("Reminder");
   const linkActions: { kind: AddableKind; label: string }[] = [
@@ -629,17 +638,20 @@ export function TicketContextLine({
     { kind: "subticket", label: "Subticket…" },
     { kind: "related", label: "Link a ticket…" },
   ];
+  function openLink(kind: AddableKind) {
+    work.openLink(kind, addButton.current ?? undefined);
+  }
   const add = !readOnly && (
     <PropertyMenu
       picker={picker}
       trigger={
         rail ? (
-          <Button ref={addTriggerRef} type="button" variant="ghost" size="xs">
+          <Button ref={bindAddButton} type="button" variant="ghost" size="xs">
             <Plus aria-hidden="true" /> Add property
           </Button>
         ) : (
           <IconButton
-            ref={addTriggerRef}
+            ref={bindAddButton}
             label="Add ticket property"
             size="icon-compact"
           >
@@ -650,9 +662,7 @@ export function TicketContextLine({
       open={addProperty}
       onOpenChange={setAddProperty}
       label="Add ticket property"
-      onKeyDown={(event) =>
-        addBlockerKey(event, () => work.openLink("blocked_by"))
-      }
+      onKeyDown={(event) => addBlockerKey(event, () => openLink("blocked_by"))}
     >
       {missing.map((scope) => {
         const shortcut = ticketCommandActions.find(
@@ -669,7 +679,7 @@ export function TicketContextLine({
         return (
           <DropdownMenuItem key={scope} onSelect={() => setAddProperty(scope)}>
             <Icon aria-hidden="true" />
-            {scope}
+            {scope === "Plan" && moveFromLinkedPlan ? "Move to Plan…" : scope}
             {scope !== "Project" && shortcut && (
               <DropdownMenuShortcut aria-hidden="true">
                 {shortcutLabel(shortcut)}
@@ -691,7 +701,7 @@ export function TicketContextLine({
         return (
           <DropdownMenuItem
             key={kind}
-            onSelect={() => work.openLink(kind)}
+            onSelect={() => openLink(kind)}
             {...(kind === "blocked_by" && {
               "aria-keyshortcuts": ariaKeyShortcuts("ticket-add-blocker"),
             })}
