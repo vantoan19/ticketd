@@ -953,6 +953,10 @@ test.each(["missing", "quarantined", "unavailable"])(
           restored = true;
           return file();
         }
+        if (command === "quarantine_attachment") {
+          restored = false;
+          return file();
+        }
         return bridgeDefault(command, args);
       },
       bridge.invoke,
@@ -992,6 +996,13 @@ test.each(["missing", "quarantined", "unavailable"])(
       );
       expect(bridge.invoke).toHaveBeenCalledWith(
         "restore_attachment",
+        expect.objectContaining({ id: "attachment-state" }),
+      );
+      await screen.findByText("Restored notes.txt");
+      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      await within(pane).findByRole("button", { name: "Restore file" });
+      expect(bridge.invoke).toHaveBeenCalledWith(
+        "quarantine_attachment",
         expect.objectContaining({ id: "attachment-state" }),
       );
     } else {

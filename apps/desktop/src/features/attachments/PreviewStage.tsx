@@ -11,6 +11,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { Progress } from "@/components/ui/progress";
+import { useStatusLine } from "@/components/ui/use-status-line";
 import { storageName } from "@/features/sync/storage-name";
 import { useSyncStatus } from "@/features/sync/sync-status";
 import {
@@ -34,7 +35,7 @@ import { TextStage } from "./TextStage";
 import { UnsupportedPreview } from "./UnsupportedPreview";
 import { extensionLabel, fileType } from "./file-words";
 import { formatProgress, formatSize } from "./format-size";
-import { openBlocked } from "./preview-actions";
+import { openBlocked, restoreQuarantinedFile } from "./preview-actions";
 import type { Preview } from "./use-attachment-preview";
 
 /** The largest file the app previews at all (100 MiB); a picture under it that is too large has too many pixels. */
@@ -180,6 +181,7 @@ export function PreviewStage({
         onNavigate={onNavigate}
       />
     );
+  const statusLine = useStatusLine();
   const notice = file?.quarantined && !preview.gone && (
     <Alert size="compact">
       <Info aria-hidden="true" />
@@ -192,9 +194,12 @@ export function PreviewStage({
         disabled={busy}
         onClick={() =>
           void preview.action("restore the file", async () => {
-            await attachments.restore(file.id, crypto.randomUUID());
-            preview.retryIfShown(file.id);
-            onChanged?.();
+            statusLine.show(
+              await restoreQuarantinedFile(file, () => {
+                preview.retryIfShown(file.id);
+                onChanged?.();
+              }),
+            );
           })
         }
       >

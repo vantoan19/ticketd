@@ -95,7 +95,7 @@ test("this desktop's value is preselected and saving keeps it", async () => {
       .getByRole("radio", { name: "Description from this desktop" })
       .getAttribute("aria-checked"),
   ).toBe("true");
-  expect(screen.getByText("Studio desktop")).toBeTruthy();
+  expect(screen.getAllByText("Studio desktop").length).toBeGreaterThan(0);
   expect(syncReview.conflict).toHaveBeenCalledWith({
     kind: "ticket",
     id: "guid-12",
@@ -384,13 +384,70 @@ test("values that changed during the review are loaded again and nothing is save
   );
 });
 
+test("a failed refresh keeps the proposed description and requires refreshing the comparison before saving", async () => {
+  vi.mocked(syncReview.resolve).mockRejectedValueOnce(
+    new BridgeFailure("review_changed", "the values to review changed"),
+  );
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "Edit instead" }));
+  const draft = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edited description",
+  });
+  fireEvent.change(draft, { target: { value: "Allow 7 failed attempts" } });
+  vi.mocked(syncReview.conflict).mockRejectedValueOnce(
+    new BridgeFailure("failed", "the storage is unavailable"),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  const refresh = await screen.findByRole("button", {
+    name: "Refresh comparison",
+  });
+  expect(draft.value).toBe("Allow 7 failed attempts");
+  expect(
+    screen.getByRole("radio", { name: "Description from Studio desktop" }),
+  ).toBeTruthy();
+  expect(onResolved).not.toHaveBeenCalled();
+
+  const later = "2026-11-11T19:02:00Z";
+  vi.mocked(syncReview.conflict).mockResolvedValueOnce({
+    ...conflict,
+    fields: [
+      {
+        ...conflict.fields[1]!,
+        remote: "Allow 12 failed attempts",
+        detected_at: later,
+      },
+    ],
+  });
+  fireEvent.click(refresh);
+  const save = await screen.findByRole("button", { name: "Save" });
+  expect(syncReview.resolve).toHaveBeenCalledTimes(1);
+  expect(draft.value).toBe("Allow 7 failed attempts");
+  expect(screen.getByText("12")).toBeTruthy();
+  fireEvent.click(save);
+  await waitFor(() => expect(onResolved).toHaveBeenCalled());
+  expect(syncReview.resolve).toHaveBeenLastCalledWith(
+    { kind: "ticket", id: "guid-12" },
+    [
+      {
+        field: "body",
+        choice: "edited",
+        value: "Allow 7 failed attempts",
+        detected_at: later,
+      },
+    ],
+    expect.any(String),
+  );
+});
+
 test("a review whose values were all settled meanwhile says so and offers nothing to save", async () => {
   vi.mocked(syncReview.resolve).mockRejectedValueOnce(
     new BridgeFailure("review_changed", "the values to review changed"),
   );
   open();
   await screen.findByRole("radio", { name: /Status from this desktop/ });
-  vi.mocked(syncReview.conflict).mockRejectedValue(new Error("not found"));
+  vi.mocked(syncReview.conflict).mockRejectedValue(
+    new BridgeFailure("not_found", "the conflict was settled"),
+  );
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
   expect((await screen.findByRole("alert")).textContent).toContain(
