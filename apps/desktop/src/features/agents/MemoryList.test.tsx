@@ -167,12 +167,7 @@ test("a suggestion is saved only when accepted", async () => {
   bridge.memories = [{ ...saved, id: "s1", status: "suggested" }];
   render(
     <TestReads>
-      <HomeSuggestions
-        agentId="a1"
-        name="Scout"
-        harness="codex"
-        projects={projects}
-      />
+      <HomeSuggestions agentId="a1" name="Scout" projects={projects} />
     </TestReads>,
   );
   expect(await screen.findByText(/Scout suggests remembering/)).toBeTruthy();
