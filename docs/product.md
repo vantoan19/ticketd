@@ -56,6 +56,17 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
 - **Restore points vs. standalone backups:** The desktop saves one local restore point on first open each day and on each "Back up now" (retaining the last 7 plus labeled pre-restore/pre-upgrade safety copies), sharing Attachment bytes on that device. `ticketd backup PATH` creates a single portable file that restores anywhere. Restoring validates integrity and required views ([ADR 0038](adr/0038-validate-required-views-in-backups.md)) and assigns a fresh device code.
 - **Exports:** Full-workspace JSON export and per-ticket Markdown export are deterministic, local-only snapshots (see [export formats](contracts/export.md)).
 
+### Saved Agents and discussions
+
+The [accepted design for optional participation](adr/0056-optional-agent-participation.md) establishes these requirements for native Agents.
+
+- **Ordinary Chat** starts, queues, steers where supported and resumes with no saved Agent. Inviting an Agent preserves the original conversation.
+- **Discussions** can begin with a comment alone. Only an explicit local send to an Agent starts work there. The source and its expanded Chat share one conversation. Each invited Agent uses its own session and permissions. A direct answer appears at the source. Private advice stays in Chat.
+- **Context** includes the original question, the addressed Agent's current defaults, relevant saved memories and the material the person chooses to share. The person can inspect and adjust what goes with the question. Agent defaults yield to the request and applicable ticketd guidance. Saved facts and excerpts grant no authority. All personal Agents can look up readable Workspace records on demand.
+- **Session continuity** follows [what the participant has already received](adr/0059-agent-context-in-chat.md). When a previously supplied memory is corrected, forgotten, excluded or loses scope, the next send uses a fresh session for that participant in the same visible Chat. Keep the earlier transcript readable and carry forward only reviewed, eligible context.
+- **Memory** belongs to one Agent, within a Project or across Projects. Save explicit requests immediately and ask before saving suggestions. With [Workspace sync](adr/0057-sync-agent-memory.md) enabled, saved memories, corrections, scope changes and forget actions follow that Agent across the person's desktops. Only the owning Agent can recall a memory within its scope. The person can inspect, correct and forget it. Forgetting stops future recall on each desktop once applied there. Earlier transcripts stay intact.
+- **Continuity** keeps the same identity and Home entry across compatible Harness changes. A change affecting Automations is reviewable before it applies to future runs. Unattended permissions remain independent.
+
 ### Native Chats
 
 - **Launch-ready harness supervision ([ADR 0030](adr/0030-chats-are-available-at-launch.md)):** Chats supervise the person's installed harnesses (Claude Code, Codex, Antigravity) under the harness's own authentication, billing, and native session. A Chat is standalone and optionally links to Projects, tickets, Documents, and Plans.
