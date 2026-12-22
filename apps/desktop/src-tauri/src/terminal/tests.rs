@@ -798,7 +798,12 @@ async fn paged_scrollback_handles_bounds_and_ring_wrap() {
     #[cfg(unix)]
     let cmd = b"i=1; while [ $i -le 5300 ]; do echo \"line-$i\"; i=$((i+1)); done; exit 0\n";
     #[cfg(windows)]
-    let cmd = b"for /L %i in (1,1,5300) do @echo line-%i\r\nexit 0\r\n";
+    let cmd = {
+        // Emit the full scrollback fixture in one operation to bound console overhead.
+        let lines: String = (1..=5300).map(|i| format!("line-{i}\r\n")).collect();
+        fs::write(folder.join("scroll-lines.txt"), lines).unwrap();
+        b"type scroll-lines.txt & exit 0\r\n"
+    };
 
     registry.write(&info.id, cmd).unwrap();
     assert_eq!(wait_for_exit(&mut rx, Duration::from_secs(20)).await, 0);
