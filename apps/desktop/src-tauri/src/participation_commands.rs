@@ -74,9 +74,7 @@ async fn agent_request_stop(
 }
 
 #[tauri::command]
-fn discussion_change_requests(
-    discussion_id: String,
-) -> Result<Vec<ChangeRequest>, BridgeFailure> {
+fn discussion_change_requests(discussion_id: String) -> Result<Vec<ChangeRequest>, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| workspace.change_requests(&discussion_id))
         .map_err(BridgeFailure::from)
@@ -90,9 +88,7 @@ fn discussion_record_change(
     partial: bool,
 ) -> Result<DiscussionOutcome, BridgeFailure> {
     open_workspace()
-        .and_then(|mut workspace| {
-            workspace.record_change_outcome(&request_id, &revision, partial)
-        })
+        .and_then(|mut workspace| workspace.record_change_outcome(&request_id, &revision, partial))
         .map_err(BridgeFailure::from)
 }
 

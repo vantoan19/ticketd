@@ -44,7 +44,11 @@ impl Chats {
             let folder = managed_chat_folders(&workspace)?.join(&send.request_id);
             let discussion = workspace.discussion(&send.discussion_id, 1, 0)?.discussion;
             let document = workspace.show_document(&discussion.source.id)?;
-            let title = format!("{} on {}", agent.name, document.title.unwrap_or(document.heading));
+            let title = format!(
+                "{} on {}",
+                agent.name,
+                document.title.unwrap_or(document.heading)
+            );
             let draft = NewAgentRequest {
                 request_id: send.request_id,
                 discussion_id: send.discussion_id,
@@ -65,10 +69,15 @@ impl Chats {
             };
             let chat = workspace.chat(&request.chat_id)?;
             if chat.folder_managed {
-                std::fs::create_dir_all(&chat.execution_folder)
-                    .map_err(|error| failed(format!("could not create the Chat's folder: {error}")))?;
+                std::fs::create_dir_all(&chat.execution_folder).map_err(|error| {
+                    failed(format!("could not create the Chat's folder: {error}"))
+                })?;
             }
-            Ok((request, agent.runs_with.model, chat.native_session_id.is_none()))
+            Ok((
+                request,
+                agent.runs_with.model,
+                chat.native_session_id.is_none(),
+            ))
         })
         .await
         .map_err(|error| failed(error.to_string()))??;
@@ -82,8 +91,13 @@ impl Chats {
             )
             .await?;
         }
-        host.send(&request.chat_id, Some(&request_id), &question, SendMode::Auto)
-            .await?;
+        host.send(
+            &request.chat_id,
+            Some(&request_id),
+            &question,
+            SendMode::Auto,
+        )
+        .await?;
         let chats = Arc::clone(self);
         blocking(move || chats.agent_request(&request.discussion_id, &request_id))
             .await
