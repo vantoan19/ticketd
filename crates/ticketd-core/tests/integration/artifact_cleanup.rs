@@ -341,7 +341,7 @@ fn a_payload_a_protected_version_also_uses_keeps_its_version() {
 
     assert_eq!(codes(&workspace, &id, &v1.version.id), ["shared_payload"]);
     let refused = workspace
-        .release_artifact_versions("release", &id, &[v1.version.id.clone()], None)
+        .release_artifact_versions("release", &id, std::slice::from_ref(&v1.version.id), None)
         .unwrap();
     assert_eq!(refused.status, ArtifactReleaseStatus::Refused);
     let why = &refused.refused[0].reasons[0].message;
@@ -496,7 +496,7 @@ fn a_desktop_that_has_not_heard_of_a_release_cannot_bring_the_version_back() {
     settle(&mut devices);
 
     devices.workspaces[0]
-        .release_artifact_versions("release", &id, &[v1.version.id.clone()], None)
+        .release_artifact_versions("release", &id, std::slice::from_ref(&v1.version.id), None)
         .unwrap();
     // B is stale: it still holds v1 as an ordinary version and edits the Artifact.
     assert_eq!(
@@ -564,7 +564,7 @@ fn a_pin_made_apart_from_the_release_holds_the_version_again() {
     settle(&mut devices);
 
     devices.workspaces[0]
-        .release_artifact_versions("release", &id, &[v1.version.id.clone()], None)
+        .release_artifact_versions("release", &id, std::slice::from_ref(&v1.version.id), None)
         .unwrap();
     devices.workspaces[1]
         .accept_artifact("accept", &id, &v1.version.id, None)
@@ -597,7 +597,7 @@ fn a_link_to_a_released_version_says_it_was_released() {
         .artifact_uri(&id, &ArtifactPin::Version(v1.version.id.clone()))
         .unwrap();
     workspace
-        .release_artifact_versions("release", &id, &[v1.version.id.clone()], None)
+        .release_artifact_versions("release", &id, std::slice::from_ref(&v1.version.id), None)
         .unwrap();
     assert_eq!(
         workspace.resolve_artifact_uri(&uri).unwrap().target,
@@ -657,7 +657,7 @@ fn a_released_revision_expires_through_ordinary_file_history() {
     assert!(!expired(&workspace));
 
     workspace
-        .release_artifact_versions("release", &id, &[v1.version.id.clone()], None)
+        .release_artifact_versions("release", &id, std::slice::from_ref(&v1.version.id), None)
         .unwrap();
     expire_much_later(&workspace);
     assert!(expired(&workspace));
@@ -680,7 +680,7 @@ fn a_release_purged_before_it_was_ever_synced_still_reaches_another_desktop() {
         vec![written(&dir, "a.txt", "a2")],
     );
     devices.workspaces[0]
-        .release_artifact_versions("release", &id, &[v1.version.id.clone()], None)
+        .release_artifact_versions("release", &id, std::slice::from_ref(&v1.version.id), None)
         .unwrap();
     let file = v1.version.members[0].file_id.clone();
     devices.workspaces[0].quarantine_attachment(&file).unwrap();
