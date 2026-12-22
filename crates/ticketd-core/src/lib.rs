@@ -220,11 +220,11 @@ pub use attachments::{
 pub use ticketd_s3 as s3;
 mod agent_home;
 mod agents;
-mod change_history;
-mod proposals;
 mod automation_advance;
 mod automation_agents;
 mod automation_background;
+mod change_history;
+mod proposals;
 pub use automation_background::{DEFAULT_AUTOMATION_RUNS_AT_ONCE, MOST_AUTOMATION_RUNS_AT_ONCE};
 mod automation_endings;
 mod automation_examples;
@@ -244,10 +244,6 @@ pub use activities::{
 };
 pub use agent_home::AgentHome;
 pub use agents::{Agent, AgentChanges, AgentSaved, RunsWith};
-pub use change_history::{Revision, RevisionCause};
-pub use proposals::{
-    AffectedAutomation, AppliedChange, Proposal, ProposalReview, ProposalState, ProposedChange,
-};
 pub use automation_advance::{AgentStart, RunAction, StartedBy, TicketData};
 pub use automation_agents::{
     AgentHarness, AutomationAgent, AutomationAgentSettings, AutomationAgentTools,
@@ -264,6 +260,7 @@ pub use automations::{
     AUTOMATION_TRIGGER_ID, Automation, AutomationDefinition, AutomationProblem, Check, Condition,
     NotifyTarget, Schedule, Step, StepAction, StepChange, Trigger, Weekday,
 };
+pub use change_history::{Revision, RevisionCause};
 pub use chat_suggestions::{ChatSuggestion, SuggestedTicket};
 pub use chats::journal::{
     ChatJournal, ChatJournalCutoff, JournaledChatBatch, SettledChatJournalCutoff,
@@ -298,6 +295,9 @@ pub use project_remote::{ProjectRemoteCandidate, ProjectRemoteDetection, detect_
 pub use projects::{
     CheckoutRegistration, CheckoutRemoteMismatch, Project, ProjectArchiveOutcome,
     ProjectRemoteChange,
+};
+pub use proposals::{
+    AffectedAutomation, AppliedChange, Proposal, ProposalReview, ProposalState, ProposedChange,
 };
 pub use readiness::Readiness;
 

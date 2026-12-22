@@ -20,11 +20,11 @@ macro_rules! command_family {
 
 use crate::browser::manager::is_scratch_window_label;
 use crate::{
-    agent_commands, agent_skills, attachment_commands, automation_commands, browser_commands, proposal_commands,
+    agent_commands, agent_skills, attachment_commands, automation_commands, browser_commands,
     chat_commands, chat_drop, cli_status, codex_install_commands, codex_sign_in_commands,
     diagnostics_commands, document_commands, drive_commands, github_commands, graph_commands,
     html_preview, inbox_commands, instruction_commands, notification_permission, plan_commands,
-    plan_record_commands, project_commands, pull_request_refresh, quick_capture,
+    plan_record_commands, project_commands, proposal_commands, pull_request_refresh, quick_capture,
     quick_capture_prefs, restore_points, review_commands, s3_commands, screen_capture,
     source_commands, sync_commands, tag_group_organizing_commands, terminal, ticket_commands,
     ticket_record_commands, updates, upgrade_progress, webview_report, workspace_commands,

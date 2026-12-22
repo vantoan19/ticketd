@@ -62,9 +62,11 @@ function Suggestion({
   const [kept, setKept] = useState<string | null>(null);
   const { id } = proposal;
   const load = useCallback(() => {
-    proposalsClient.review(id).then(setReview, (error: unknown) =>
-      setFailure(describeFailure(error, "open the suggestion")),
-    );
+    proposalsClient
+      .review(id)
+      .then(setReview, (error: unknown) =>
+        setFailure(describeFailure(error, "open the suggestion")),
+      );
   }, [id]);
   useEffect(load, [load]);
   useOnWorkspaceChange(load);

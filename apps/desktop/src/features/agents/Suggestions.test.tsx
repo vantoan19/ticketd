@@ -143,9 +143,7 @@ test("history restores the chosen earlier version", async () => {
       replaced_at: "2026-12-22T10:00:00.000Z",
     },
   ];
-  render(
-    <ChangeHistory targetId="a1" names={names} onRestored={() => {}} />,
-  );
+  render(<ChangeHistory targetId="a1" names={names} onRestored={() => {}} />);
 
   expect(await screen.findByText(/Before an accepted suggestion/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Restore" }));

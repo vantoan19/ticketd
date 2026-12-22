@@ -52,7 +52,10 @@ fn a_proposed_change_is_reviewed_against_today_and_declining_changes_nothing() {
     assert_eq!(review.proposal.note, "You asked twice about charges.");
     let declined = workspace.decline_proposal(&proposal.id).unwrap();
     assert_eq!(declined.state, ProposalState::Declined);
-    assert_eq!(workspace.agent(&agent).unwrap().instructions, "Look for gaps.");
+    assert_eq!(
+        workspace.agent(&agent).unwrap().instructions,
+        "Look for gaps."
+    );
     assert_eq!(workspace.proposals(false).unwrap(), []);
     assert_eq!(workspace.proposals(true).unwrap(), [declined]);
     assert!(matches!(
@@ -66,7 +69,11 @@ fn accepting_applies_what_was_reviewed_and_refuses_when_it_changed_meanwhile() {
     let (_dir, mut workspace) = workspace();
     let agent = reviewer(&mut workspace);
     let proposal = workspace
-        .propose_change(instructions(&agent, "Look for duplicate charges."), "", None)
+        .propose_change(
+            instructions(&agent, "Look for duplicate charges."),
+            "",
+            None,
+        )
         .unwrap();
     let stale = workspace.review_proposal(&proposal.id).unwrap();
     workspace
@@ -236,7 +243,12 @@ fn a_suggested_schedule_stays_off_until_the_person_switches_it_on_even_after_reo
 
     assert!(!workspace.automation(&id).unwrap().enabled);
     for now in ["2026-11-15T12:00:00", "2026-11-16T12:00:00"] {
-        assert_eq!(workspace.queue_scheduled_automation_runs(Some(now)).unwrap(), 0);
+        assert_eq!(
+            workspace
+                .queue_scheduled_automation_runs(Some(now))
+                .unwrap(),
+            0
+        );
     }
 }
 
@@ -292,8 +304,14 @@ fn history_restores_an_earlier_profile_under_the_same_id_without_widening_limits
     assert_eq!(history[0].cause, RevisionCause::Proposal);
     workspace.restore_revision(&history[0].id).unwrap();
 
-    assert_eq!(workspace.agent(&agent).unwrap().instructions, "Look for gaps.");
-    assert_eq!(workspace.automation_agent(&agent).unwrap().settings.tools, limits);
+    assert_eq!(
+        workspace.agent(&agent).unwrap().instructions,
+        "Look for gaps."
+    );
+    assert_eq!(
+        workspace.automation_agent(&agent).unwrap().settings.tools,
+        limits
+    );
     assert_eq!(
         workspace.automations_using_agent(&agent).unwrap(),
         [automation.definition.name]

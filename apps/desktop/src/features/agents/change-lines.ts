@@ -86,10 +86,7 @@ function stepLines(
     const paths = stepPaths(step);
     const under = (title: string, path?: AutomationStep[] | null) =>
       path?.length
-        ? [
-            `${indent}  ${title}:`,
-            ...stepLines(path, names, `${indent}    `),
-          ]
+        ? [`${indent}  ${title}:`, ...stepLines(path, names, `${indent}    `)]
         : [];
     return [
       `${indent}${stepText(step, names)}`,

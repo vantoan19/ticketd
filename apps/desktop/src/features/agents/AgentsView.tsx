@@ -53,9 +53,11 @@ export function AgentsView({
   const [restores, setRestores] = useState(0);
 
   const load = useCallback(() => {
-    proposalsClient.list().then(setProposals, (error: unknown) =>
-      setFailure(describeFailure(error, "list the suggestions")),
-    );
+    proposalsClient
+      .list()
+      .then(setProposals, (error: unknown) =>
+        setFailure(describeFailure(error, "list the suggestions")),
+      );
     agentsClient.list().then(
       (found) => {
         setFailure(null);
@@ -72,9 +74,7 @@ export function AgentsView({
       ? agents?.find((item) => item.id === open.id)
       : undefined;
   const showing =
-    open?.kind === "new" ||
-    open?.kind === "suggestions" ||
-    agent !== undefined;
+    open?.kind === "new" || open?.kind === "suggestions" || agent !== undefined;
   const names = {
     agent: (id: string) => agents?.find((item) => item.id === id)?.name ?? id,
   };

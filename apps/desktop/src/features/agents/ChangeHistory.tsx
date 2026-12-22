@@ -38,9 +38,11 @@ export function ChangeHistory({
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => {
-    proposalsClient.revisions(targetId).then(setRevisions, (error: unknown) =>
-      setFailure(describeFailure(error, "read the history")),
-    );
+    proposalsClient
+      .revisions(targetId)
+      .then(setRevisions, (error: unknown) =>
+        setFailure(describeFailure(error, "read the history")),
+      );
   }, [targetId]);
   useEffect(load, [load]);
   useOnWorkspaceChange(load);

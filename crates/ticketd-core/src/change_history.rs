@@ -85,8 +85,8 @@ pub(crate) fn remember(
             return Ok(());
         }
     }
-    let configuration = serde_json::to_string(before)
-        .map_err(|error| Error::InvalidProposal(error.to_string()))?;
+    let configuration =
+        serde_json::to_string(before).map_err(|error| Error::InvalidProposal(error.to_string()))?;
     connection.execute(
         "INSERT INTO configuration_revisions (id, target_id, configuration, cause) VALUES (?1, ?2, ?3, ?4)",
         params![Uuid::new_v4().to_string(), target_id, configuration, cause.as_str()],

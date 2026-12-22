@@ -144,8 +144,8 @@ fn read_row(row: &Row<'_>) -> rusqlite::Result<(Proposal, String, String)> {
 }
 
 fn decode((mut proposal, change, state): (Proposal, String, String)) -> Result<Proposal, Error> {
-    proposal.change = serde_json::from_str(&change)
-        .map_err(|error| Error::InvalidProposal(error.to_string()))?;
+    proposal.change =
+        serde_json::from_str(&change).map_err(|error| Error::InvalidProposal(error.to_string()))?;
     proposal.state = match state.as_str() {
         "accepted" => ProposalState::Accepted,
         "declined" => ProposalState::Declined,
@@ -182,7 +182,10 @@ fn masked(agent: &Agent, changes: &AgentChanges) -> AgentChanges {
     }
 }
 
-fn current(connection: &Connection, change: &ProposedChange) -> Result<Option<ProposedChange>, Error> {
+fn current(
+    connection: &Connection,
+    change: &ProposedChange,
+) -> Result<Option<ProposedChange>, Error> {
     match change {
         ProposedChange::Agent {
             agent_id: Some(id),
@@ -476,7 +479,9 @@ impl Workspace {
 /// The fields of `wanted` that are not already so.
 fn differing(wanted: &AgentChanges, current: &AgentChanges) -> AgentChanges {
     fn keep<T: Clone + PartialEq>(wanted: &Option<T>, current: &Option<T>) -> Option<T> {
-        wanted.clone().filter(|value| Some(value) != current.as_ref())
+        wanted
+            .clone()
+            .filter(|value| Some(value) != current.as_ref())
     }
     AgentChanges {
         name: keep(&wanted.name, &current.name),
