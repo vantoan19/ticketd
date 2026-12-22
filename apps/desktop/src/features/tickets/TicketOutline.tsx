@@ -11,6 +11,16 @@ const READING_BAND_OFFSET = 120;
 const JUMP_SETTLE_MS = 700;
 const SECTION_LANDMARKS = [
   {
+    offset: -106,
+    selector: '.ticket-decision-card[data-latest][aria-label="Latest update"]',
+    label: "Latest update",
+  },
+  {
+    offset: -105,
+    selector: ".ticket-description",
+    label: "Description",
+  },
+  {
     offset: -104,
     selector: 'section.subtickets [data-slot="section-header"] h2',
   },
@@ -96,12 +106,6 @@ export function TicketOutline({
           ".ticket-description [data-heading-offset]",
         ),
       );
-      if (markdownElements.length < OUTLINE_MINIMUM) {
-        tracked = [];
-        sectionTargets.current.clear();
-        setHeadings((previous) => (previous.length === 0 ? previous : []));
-        return;
-      }
       const nextTracked: {
         element: HTMLElement;
         offset: number;
@@ -115,16 +119,25 @@ export function TicketOutline({
       }));
       const nextTargets = new Map<number, HTMLElement>();
       for (const landmark of SECTION_LANDMARKS) {
+        if (landmark.offset === -105 && markdownElements.length > 0) continue;
         const headingEl = content.querySelector<HTMLElement>(landmark.selector);
         if (!headingEl || headingEl.closest("[hidden]")) continue;
         nextTargets.set(landmark.offset, headingEl);
         nextTracked.push({
           element: headingEl,
           offset: landmark.offset,
-          text: headingLabelText(headingEl),
+          text:
+            "label" in landmark ? landmark.label : headingLabelText(headingEl),
           level: 2,
         });
       }
+      nextTracked.sort(({ element: a }, { element: b }) =>
+        a === b
+          ? 0
+          : a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING
+            ? -1
+            : 1,
+      );
       sectionTargets.current = nextTargets;
       tracked = nextTracked.map(({ element, offset }) => ({ element, offset }));
       const next = nextTracked.map(({ offset, text, level }) => ({

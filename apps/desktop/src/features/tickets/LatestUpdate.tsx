@@ -178,7 +178,11 @@ export function LatestUpdateSpineNode({
       }
       time={<Time value={update.reported_at} format="compact" />}
     >
-      <button type="button" className="ui-spine-action" onClick={onJump}>
+      <button
+        type="button"
+        className="ui-spine-action latest-update-pointer"
+        onClick={onJump}
+      >
         <span>
           {author ? (
             <>

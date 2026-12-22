@@ -1589,6 +1589,24 @@ impl Workspace {
         })
     }
 
+    /// Read only a report proven to belong to the specified current Inbox review.
+    pub fn inbox_review_report(
+        &self,
+        reference: &str,
+        review_number: i64,
+    ) -> Result<Option<LatestUpdate>, Error> {
+        self.read(|_| {
+            let ticket = self.show_ticket(reference)?;
+            if ticket.trashed
+                || ticket.status != Status::InReview
+                || ticket.status_history_number != Some(review_number)
+            {
+                return Ok(None);
+            }
+            activities::inbox_review_report(&self.connection, &ticket.id, review_number)
+        })
+    }
+
     /// The first update an agent wrote anywhere in this Workspace, if any.
     pub fn first_agent_update(&self) -> Result<Option<AgentUpdate>, Error> {
         self.read(|_| activities::first_by_agent(&self.connection))

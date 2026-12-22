@@ -572,9 +572,11 @@ export function Evidence({
           />
           {items.length > 0 && (
             <>
+              {/* WebKit can drop list semantics when the CSS hides the markers. */}
               <ol
                 id={artifactsId}
                 className="evidence-list"
+                role="list"
                 aria-label={`Verifications & Git artifacts (${ordinaryTotal})`}
               >
                 {visibleItems.map(evidenceRow)}

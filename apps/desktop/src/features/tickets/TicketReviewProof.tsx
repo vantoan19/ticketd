@@ -117,6 +117,16 @@ export function TicketReviewProof({
         const kind = item.kind;
         if (kind === "commit" || kind === "worktree") return null;
         const Icon = evidenceIcons[kind];
+        const value = item.value.trim();
+        const inlineValue =
+          kind === "verification" &&
+          value.length > 0 &&
+          value.length <= 40 &&
+          !/[\r\n\u2028\u2029]|\b(?:[a-z][\w+.-]*:\/\/|mailto:|www\.)/i.test(
+            value,
+          )
+            ? value
+            : undefined;
         const content = (
           <>
             {kind === "verification" ? (
@@ -124,7 +134,15 @@ export function TicketReviewProof({
             ) : (
               <Icon aria-hidden="true" />
             )}
-            <span className="truncate">{item.name}</span>
+            <span className="truncate">
+              {item.name}
+              {inlineValue && (
+                <span className="font-normal text-muted-foreground">
+                  {" · "}
+                  {inlineValue}
+                </span>
+              )}
+            </span>
           </>
         );
         return /^https:\/\/\S+$/.test(item.value) ? (
@@ -146,6 +164,8 @@ export function TicketReviewProof({
                 variant="ghost"
                 size="compact"
                 className="min-w-0 max-w-full"
+                aria-label={inlineValue ? item.name : undefined}
+                aria-description={inlineValue}
               >
                 {content}
                 <DesktopIcon name="ChevronRight" size={14} />

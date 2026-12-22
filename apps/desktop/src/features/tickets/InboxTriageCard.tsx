@@ -28,6 +28,8 @@ import {
 import { Tooltip } from "@/components/ui/tooltip";
 import { client, type Evidence, type Ticket } from "@/lib/api/client";
 import { classifyGithubPullRequest } from "@/lib/api/github-pull-requests";
+import { latestReviewReport } from "@/lib/api/progress";
+import { read, skip, useRead } from "@/lib/workspace-reads";
 import { ofTotal, plural } from "@/lib/format";
 import { OpenTicket, useTicket, useTicketChanged } from "./open-ticket";
 import { inboxClient } from "@/lib/api/inbox";
@@ -63,11 +65,22 @@ import { TicketSendBackForm } from "./TicketSendBackForm";
 import {
   summarize,
   snoozeInstant,
-  sameTransition,
   ticketUnavailable,
   type Entry,
   type SnoozeChoice,
 } from "./inboxModel";
+
+const inboxReviewReportRead = read({
+  key: "inbox-review-report",
+  call: ({
+    reference,
+    reviewNumber,
+  }: {
+    reference: string;
+    reviewNumber: number;
+  }) => latestReviewReport(reference, reviewNumber),
+  failure: "load the review report",
+});
 
 export function InboxTriageCard() {
   const selection = useInboxTriage()?.selection;
@@ -91,30 +104,12 @@ export function InboxTriageCard() {
 }
 
 function selectedReviewNumber(entry: Entry, attention: Attention | null) {
-  const latest = attention?.latestStatusChanges.get(entry.reference);
   if (
-    !latest ||
-    latest.to_value !== "In review" ||
-    attention?.statuses.get(entry.reference) !== "In review"
+    attention?.statuses.get(entry.reference) === "In review" &&
+    (attention.reviewEntryIds?.get(entry.reference) === entry.id ||
+      attention.restoredReviews?.has(entry.id))
   )
-    return;
-
-  const restored = attention.restoredReviews?.get(entry.id);
-  const number = attention.reviewHistoryNumbers?.get(entry.reference);
-  if (restored && sameTransition(latest, restored)) return number;
-
-  // Inbox rows are read newest first. Only one row can own a transition, even
-  // when successive transitions share a clock tick.
-  const current = attention.entries.find(
-    (candidate) =>
-      candidate.reference === entry.reference &&
-      candidate.kind === "status" &&
-      candidate.from_value === latest.from_value &&
-      candidate.to_value === latest.to_value &&
-      candidate.editing_agent === latest.editing_agent &&
-      Date.parse(candidate.timestamp) >= Date.parse(latest.timestamp),
-  );
-  return current?.id === entry.id ? number : undefined;
+    return attention.reviewHistoryNumbers?.get(entry.reference);
 }
 
 function InboxReviewTriage({ entry }: { entry: Entry }) {
@@ -173,8 +168,14 @@ function InboxTriage({
     ticket?.status === "In review" &&
     reviewNumber !== undefined &&
     ticket.status_history_number === reviewNumber;
-  const reviewReport = useTicket(reference, "reviewReport", activeReview);
-  const report = activeReview ? reviewReport.value : null;
+  const reviewReport = useRead(
+    inboxReviewReportRead,
+    activeReview && reference && reviewNumber !== undefined
+      ? { reference, reviewNumber }
+      : skip,
+  );
+  const report =
+    activeReview && !reviewReport.failure ? reviewReport.value : undefined;
   const changed = useTicketChanged();
   const read = entry?.read ?? true;
   const ticketReason = blocked ?? ticketUnavailable(record);
@@ -190,39 +191,36 @@ function InboxTriage({
   const markdownBrief =
     entry?.kind === "activity"
       ? entry.to_value
-      : isReview && !activeReview
-        ? null
-        : (report?.brief.text ?? agentContext?.update?.brief.text ?? null);
+      : isReview
+        ? (report?.brief.text ?? null)
+        : (agentContext?.update?.brief.text ?? null);
   const latestBrief = markdownBrief ?? description;
   // A Ticket the core says is gone has nothing left to wait for.
   const gone = reference !== null && record === null;
   const ready =
     !entry ||
     gone ||
-    (agentContext?.ready === true &&
-      (!activeReview || report !== undefined || !!reviewReport.failure));
+    (isReview
+      ? !activeReview || report !== undefined || !!reviewReport.failure
+      : agentContext?.ready === true);
   const [bodySnapshot, setBodySnapshot] = useState({
     selection,
-    activeReview,
     ready,
     brief: latestBrief,
     markdown: markdownBrief !== null,
   });
   if (
-    bodySnapshot.selection !== selection ||
-    bodySnapshot.activeReview !== activeReview ||
-    (!bodySnapshot.ready && ready)
+    !isReview &&
+    (bodySnapshot.selection !== selection || (!bodySnapshot.ready && ready))
   )
     setBodySnapshot({
       selection,
-      activeReview,
       ready,
       brief: latestBrief,
       markdown: markdownBrief !== null,
     });
   const shown =
-    bodySnapshot.selection === selection &&
-    bodySnapshot.activeReview === activeReview
+    !isReview && bodySnapshot.selection === selection
       ? bodySnapshot
       : { brief: latestBrief, markdown: markdownBrief !== null };
   // Reply quotes the brief as written.
@@ -307,11 +305,14 @@ function InboxTriage({
     isReview && shown.markdown
       ? reviewCheckSummary(brief).summary.trim()
       : brief;
-  const previewText = summaryBrief
-    ? shown.markdown
-      ? progressBrief(summaryBrief)
+  const previewText =
+    activeReview && report === null
+      ? "No review report is available for this cycle."
       : summaryBrief
-    : "";
+        ? shown.markdown
+          ? progressBrief(summaryBrief)
+          : summaryBrief
+        : "";
   // The one report of a write, with the Ticket the write returned.
   async function reload(returned?: Ticket) {
     attention?.reload();

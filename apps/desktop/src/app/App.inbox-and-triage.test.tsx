@@ -1722,6 +1722,7 @@ test("Inbox can send back the original review, cancel without a decision, and re
           status: ticket.status,
           status_history_number: ticket.status_history_number,
           latest_status_change: entry,
+          current_review_entry_id: entry.id,
         },
       ],
       reminders: [],
@@ -1833,6 +1834,7 @@ test("Inbox triage accepts review with Undo, keeps the reading queue still, and 
           reference: "T-KQ1",
           status: first.status,
           status_history_number: first.status_history_number,
+          current_review_entry_id: first.status === "In review" ? 201 : null,
           latest_status_change: {
             kind: "status",
             from_value: "In progress",
@@ -2013,6 +2015,7 @@ test.for([
                 status: ticket.status,
                 status_history_number: ticket.status_history_number,
                 latest_status_change: review,
+                current_review_entry_id: review.id,
               },
             ],
             reminders: [],
@@ -2289,6 +2292,7 @@ test("Inbox triage reports accepting a review as one write", async () => {
           reference: "T-KQ1",
           status: first.status,
           status_history_number: first.status_history_number,
+          current_review_entry_id: first.status === "In review" ? 201 : null,
           latest_status_change: {
             kind: "status",
             from_value: "In progress",
@@ -2373,6 +2377,7 @@ test.each([true, false])(
             reference: "T-KQ1",
             status: first.status,
             status_history_number: first.status_history_number,
+            current_review_entry_id: 301,
             latest_status_change: {
               kind: "status",
               from_value: "In progress",
@@ -2458,6 +2463,9 @@ test("Inbox Retry preserves its operation identity and Undo restores Needs you a
               status: first.status,
               status_history_number: first.status_history_number,
               latest_status_change: transition,
+              current_review_entry_id:
+                first.status_history_number === 12 ? 401 : null,
+              current_review_transition: transition,
             },
           ],
           reminders: [],
@@ -2483,7 +2491,11 @@ test("Inbox Retry preserves its operation identity and Undo restores Needs you a
             timestamp: `2026-11-16T00:0${accepted.size}:00Z`,
             editing_agent: "local-person",
           };
-          first = { ...first, status };
+          first = {
+            ...first,
+            status,
+            status_history_number: first.status_history_number + 1,
+          };
         }
         if (lostReply) {
           lostReply = false;
@@ -2571,6 +2583,7 @@ test("Inbox Retry preserves its operation identity and Undo restores Needs you a
     from_value: "Done",
     timestamp: "2026-11-16T01:00:00Z",
   };
+  first = { ...first, status_history_number: first.status_history_number + 1 };
   await act(async () => {
     await vi.advanceTimersByTimeAsync(2000);
   });
@@ -2615,6 +2628,9 @@ test("Undo of a review with no agent reports the restored status at once and nev
               status: first.status,
               status_history_number: first.status_history_number,
               latest_status_change: transition,
+              current_review_entry_id:
+                first.status_history_number === 12 ? 401 : null,
+              current_review_transition: transition,
             },
           ],
           reminders: [],

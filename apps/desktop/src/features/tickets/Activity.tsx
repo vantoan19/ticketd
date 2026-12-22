@@ -65,7 +65,7 @@ import {
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { useCopyText } from "@/components/ui/use-copy-text";
-import { Bot, ChevronDown, History, MessageSquare } from "lucide-react";
+import { Bot, ChevronDown, MessageSquare } from "lucide-react";
 import { m } from "motion/react";
 import { Presence } from "@/components/ui/motion";
 import { exitTransition } from "@/lib/motion-tokens";
@@ -1075,7 +1075,7 @@ function RecoveredActivity({
       />
     );
   const earlier = view === "updates" && earlierCount > 0 && (
-    <SpineRow key="earlier" icon={History} data-earlier="">
+    <SpineRow key="earlier" icon="History" data-earlier="">
       <button
         type="button"
         className="ui-spine-action"
@@ -1485,7 +1485,7 @@ function RecoveredActivity({
         chevron
         layoutDependency={order}
         transformTemplate={activityRowTransform}
-        icon={History}
+        icon="History"
         summary={changeSummary(item.changes)}
         time={<Time value={item.timestamp} format="compact" />}
       >

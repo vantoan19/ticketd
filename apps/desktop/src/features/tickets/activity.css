@@ -374,6 +374,9 @@
   padding: 0 6px;
   overflow: hidden;
 }
+.ui-timeline[data-variant="spine"] .latest-update-pointer > span {
+  color: var(--muted-foreground);
+}
 .ui-timeline[data-variant="spine"] .ui-spine-action > span {
   min-width: 0;
   overflow: hidden;

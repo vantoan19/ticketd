@@ -37,6 +37,7 @@ type TicketRead = {
   reminders: ReadonlyMap<string, string | null>;
   latestStatusChanges: ReadonlyMap<string, HistoryEntry>;
   reviewHistoryNumbers: ReadonlyMap<string, number>;
+  reviewEntryIds: ReadonlyMap<string, number | null>;
   loading: boolean;
   error: FailureDescription | null;
 };
@@ -68,6 +69,7 @@ const emptyTicketRead: TicketRead = {
   reminders: new Map(),
   latestStatusChanges: new Map(),
   reviewHistoryNumbers: new Map(),
+  reviewEntryIds: new Map(),
   loading: true,
   error: null,
 };
@@ -88,6 +90,7 @@ function combineInboxRead(ticket: TicketRead, chat: ChatRead): InboxRead {
     reminders: ticket.reminders,
     latestStatusChanges: ticket.latestStatusChanges,
     reviewHistoryNumbers: ticket.reviewHistoryNumbers,
+    reviewEntryIds: ticket.reviewEntryIds,
     waitingChats: chat.waitingChats,
     chats: chat.summaries?.active ?? [],
     loading: ticket.loading || chat.loading,
@@ -120,6 +123,12 @@ async function readTicket(
     ? await attachments.workspaceId()
     : null;
   const saved = workspaceId ? readReviewRestorations(workspaceId) : [];
+  const currentTransitions = new Map(
+    attention.reviews.map(({ reference, current_review_transition }) => [
+      reference,
+      current_review_transition,
+    ]),
+  );
   const current = saved.filter((restored) => {
     const entry = attention.entries.find(
       (item) =>
@@ -128,7 +137,7 @@ async function readTicket(
         item.timestamp === restored.originalTimestamp &&
         item.editing_agent === restored.originalAgent,
     );
-    const latestChange = latestStatusChanges.get(restored.reference);
+    const latestChange = currentTransitions.get(restored.reference);
     return (
       !!entry &&
       !!latestChange &&
@@ -150,6 +159,13 @@ async function readTicket(
         status_history_number === undefined
           ? []
           : [[reference, status_history_number] as const],
+      ),
+    ),
+    reviewEntryIds: new Map(
+      attention.reviews.flatMap(({ reference, current_review_entry_id }) =>
+        current_review_entry_id === undefined
+          ? []
+          : [[reference, current_review_entry_id] as const],
       ),
     ),
     reminders,
@@ -363,7 +379,7 @@ export function InboxAttentionProvider({
           const review = (await inboxClient.attention()).reviews.find(
             ({ reference }) => reference === entry.reference,
           );
-          const latest = review?.latest_status_change;
+          const latest = review?.current_review_transition;
           if (
             !latest ||
             latest.to_value !== "In review" ||

@@ -26,8 +26,12 @@ import type { PlaceStore } from "@/app/navigation";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { Inbox } from "./Inbox";
 import { InboxAttentionProvider } from "./inbox-attention";
-import { useInboxAttention, type Attention } from "./use-inbox-attention";
-import { InboxTriageContext } from "./inbox-triage-context";
+import {
+  InboxAttentionContext,
+  useInboxAttention,
+  type Attention,
+} from "./use-inbox-attention";
+import { InboxTriageContext, useInboxTriage } from "./inbox-triage-context";
 import { InboxTriageProvider } from "./InboxTriageProvider";
 import { needsYou, type Entry } from "./inboxModel";
 import type { Entry as HistoryEntry } from "@/lib/api/history";
@@ -51,6 +55,7 @@ type ReviewStateFixture = {
   status: TicketStatus;
   latest_status_change: HistoryEntry | null;
   status_history_number?: number;
+  current_review_transition?: HistoryEntry;
 };
 
 type ReminderStateFixture = {
@@ -882,6 +887,83 @@ test("Inbox lists exactly the Chats the Chat overview counts as needing you", as
   ).toContain(String(needs_you));
 });
 
+test.each([
+  { interaction: "dismisses the Chat", reject: false },
+  { interaction: "selects a different entry", reject: true },
+])(
+  "an abandoned Inbox walk is silent when the person $interaction",
+  async ({ reject }) => {
+    const chat = approvalSummary();
+    let finish!: (value: Attention) => void;
+    let fail!: (reason: Error) => void;
+    const readLatest = vi.fn(
+      () =>
+        new Promise<Attention>((resolve, reject) => {
+          finish = resolve;
+          fail = reject;
+        }),
+    );
+    const attention: Attention = {
+      entries: store,
+      waitingChats: [chat],
+      chats: [chat],
+      needsCount: 1,
+      loading: false,
+      error: null,
+      statuses: new Map(),
+      reminders: new Map(),
+      latestStatusChanges: new Map(),
+      reload: vi.fn(),
+      readLatest,
+    };
+    function Controls() {
+      const triage = useInboxTriage();
+      return (
+        <>
+          <output aria-label="Selected Inbox item">
+            {triage?.selection?.kind === "chat"
+              ? triage.selection.chat.id
+              : (triage?.selection?.entry.reference ?? "none")}
+          </output>
+          <button type="button" onClick={() => triage?.adjacent(1)}>
+            Next Inbox item
+          </button>
+          <button type="button" onClick={() => triage?.choose(null)}>
+            Close Inbox Chat
+          </button>
+        </>
+      );
+    }
+    render(
+      <InboxAttentionContext value={attention}>
+        <InboxTriageProvider active>
+          <Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />
+          <Controls />
+        </InboxTriageProvider>
+      </InboxAttentionContext>,
+    );
+    const selection = () =>
+      screen.getByLabelText("Selected Inbox item").textContent;
+    fireEvent.click(await screen.findByRole("button", { name: /^Run checks/ }));
+    expect(selection()).toBe(chat.id);
+    fireEvent.click(screen.getByRole("button", { name: "Next Inbox item" }));
+    expect(readLatest).toHaveBeenCalledTimes(1);
+
+    if (reject) {
+      fireEvent.click(screen.getByRole("button", { name: /T-KQ2.*Finding/ }));
+      await act(async () => fail(new Error("Abandoned read failed")));
+      expect(selection()).toBe("T-KQ2");
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: "Close Inbox Chat" }));
+      await act(async () => finish(attention));
+      expect(selection()).toBe("none");
+    }
+    expect(
+      screen.queryByText("Couldn't load the next Inbox entry."),
+    ).toBeNull();
+  },
+);
+
 test("returning to the Inbox reselects an entry that sits beyond the first page", async () => {
   store = Array.from({ length: 60 }, (_, i) =>
     entry({ id: i + 1, timestamp: hours(i / 100) }),
@@ -1239,6 +1321,7 @@ test("Undo matching restores Needs you, mismatched transitions clear it and dele
       reference: "T-KQ1",
       status: "In review",
       latest_status_change: restoredTransition,
+      current_review_transition: restoredTransition,
       status_history_number: 50,
     },
   ];

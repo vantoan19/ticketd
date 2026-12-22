@@ -4,6 +4,14 @@ import type { Status } from "./Status";
 
 export type ReviewState = { reference: string, status: Status, latest_status_change: HistoryEntry | null,
 /**
- * The write guard for this transition when it still anchors the Ticket's status.
+ * The guarded-write number of the current local review transition.
  */
-status_history_number?: number, };
+status_history_number?: number,
+/**
+ * The Inbox row proven to announce this transition.
+ */
+current_review_entry_id: number | null,
+/**
+ * The transition signature when it can safely identify a saved Undo.
+ */
+current_review_transition: HistoryEntry | null, };

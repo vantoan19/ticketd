@@ -298,28 +298,137 @@ pub(crate) fn latest_review_report(
     conn: &Connection,
     ticket: &str,
 ) -> Result<Option<LatestUpdate>, Error> {
-    // A new review cycle begins when the ticket leaves review or is reopened.
-    // Progress in this cycle can carry a partial report, but it must not hide
-    // a finished attempt or an ordinary report from the same cycle.
+    let report = eligible_review_report(
+        conn,
+        "a.reported_at > COALESCE((
+             SELECT h.timestamp FROM visible_ticket_history h
+             WHERE h.ticket_id = ?1 AND h.kind = 'status'
+               AND h.from_value IN ('In review', 'Done', 'Canceled', 'Duplicate')
+             ORDER BY h.timestamp DESC, h.number DESC LIMIT 1
+         ), '')",
+        [ticket],
+    )?;
+    match report {
+        Some(report) => Ok(Some(report)),
+        None => latest(conn, ticket),
+    }
+}
+
+/// The Inbox may show a report only inside the proven current review cycle.
+pub(crate) fn inbox_review_report(
+    conn: &Connection,
+    ticket: &str,
+    review_number: i64,
+) -> Result<Option<LatestUpdate>, Error> {
+    let Some(boundary) = review_event_boundary(conn, ticket, review_number)? else {
+        return Ok(None);
+    };
+    eligible_review_report(
+        conn,
+        "(?2 = 0 OR a.id IN (
+             SELECT json_extract(e.current, '$.id') FROM workspace_events e
+             WHERE e.ticket_id = ?1 AND e.type = 'activity.created'
+               AND e.id > ?2 AND e.actor != 'workspace_sync'
+         ))",
+        params![ticket, boundary],
+    )
+}
+
+fn review_event_boundary(
+    conn: &Connection,
+    ticket: &str,
+    review_number: i64,
+) -> Result<Option<i64>, Error> {
+    let mut history = conn.prepare_cached(
+        "SELECT number, from_value, to_value FROM ticket_history
+         WHERE ticket_id = ?1 AND kind = 'status' ORDER BY number",
+    )?;
+    let status_row = |row: &rusqlite::Row<'_>| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    };
+    let history = history
+        .query_map([ticket], status_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    if history.last().is_none_or(|row| row.0 != review_number) {
+        return Ok(None);
+    }
+    let Some(reset) = history.iter().rfind(|row| {
+        matches!(
+            row.1.as_str(),
+            "In review" | "Done" | "Canceled" | "Duplicate"
+        )
+    }) else {
+        // A synced origin can supply history that has no local raw row.
+        let imported_reset: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM visible_ticket_history
+                WHERE ticket_id = ?1 AND kind = 'status' AND number < 0
+                  AND from_value IN ('In review', 'Done', 'Canceled', 'Duplicate'))",
+            [ticket],
+            |row| row.get(0),
+        )?;
+        return Ok((!imported_reset).then_some(0));
+    };
+    let mut events = conn.prepare_cached(
+        "SELECT id, json_extract(previous, '$.status'), json_extract(current, '$.status')
+         FROM workspace_events WHERE ticket_id = ?1 AND type = 'ticket.status_changed'
+         ORDER BY id",
+    )?;
+    let events = events
+        .query_map([ticket], status_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    // The event log and raw history each order transitions without wall clocks.
+    // The reset event must match the same history row in both directions,
+    // even when the event log has missing or expired rows.
+    let mut forward = history.iter();
+    let mut reset_index = None;
+    let mut last = None;
+    for (index, event) in events.iter().enumerate() {
+        let Some(row) = forward.find(|row| row.1 == event.1 && row.2 == event.2) else {
+            return Ok(None);
+        };
+        if row.0 == reset.0 {
+            reset_index = Some(index);
+        }
+        last = Some(row.0);
+    }
+    let Some(reset_index) = reset_index.filter(|_| last == Some(review_number)) else {
+        return Ok(None);
+    };
+    let mut backward = history.iter().rev();
+    for (index, event) in events.iter().enumerate().rev() {
+        let Some(row) = backward.find(|row| row.1 == event.1 && row.2 == event.2) else {
+            return Ok(None);
+        };
+        if index == reset_index {
+            return Ok((row.0 == reset.0).then_some(event.0));
+        }
+    }
+    Ok(None)
+}
+
+fn eligible_review_report(
+    conn: &Connection,
+    within_cycle: &str,
+    parameters: impl rusqlite::Params,
+) -> Result<Option<LatestUpdate>, Error> {
+    // A work start or partial progress should not hide a finished or ordinary report.
     let origin = provenance::projection(Kind::Activity, "a.id", "a.ticket_id");
-    let report = conn
+    Ok(conn
         .query_row(
             &format!("SELECT a.id, a.brief, a.reported_at, a.updated_at, a.editing_agent, a.supporting_document_id, {origin}
              FROM activities a
-             WHERE a.ticket_id = ?1
-               AND a.reported_at > COALESCE((
-                   SELECT h.timestamp FROM visible_ticket_history h
-                   WHERE h.ticket_id = ?1 AND h.kind = 'status'
-                     AND h.from_value IN ('In review', 'Done', 'Canceled', 'Duplicate')
-                   ORDER BY h.timestamp DESC, h.number DESC LIMIT 1
-               ), '')
+             WHERE a.ticket_id = ?1 AND {within_cycle}
                AND NOT EXISTS (
                    SELECT 1 FROM record_origins o
                    WHERE o.kind = 'activity' AND o.record_id = a.id AND o.ticket_id = a.ticket_id
                      AND o.work_action IN ('start', 'progress')
                )
              ORDER BY a.reported_at DESC, a.id DESC LIMIT 1"),
-            [ticket],
+            parameters,
             |row| {
                 Ok(LatestUpdate {
                     activity_id: row.get(0)?,
@@ -332,11 +441,7 @@ pub(crate) fn latest_review_report(
                 })
             },
         )
-        .optional()?;
-    match report {
-        Some(report) => Ok(Some(report)),
-        None => latest(conn, ticket),
-    }
+        .optional()?)
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]

@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
   type RefObject,
 } from "react";
 import { Plus, X } from "lucide-react";
@@ -428,145 +429,148 @@ export function InlineDiffView({
       : !diff.hunks.length
         ? "No textual changes to show."
         : null;
-  if (emptyMessage)
+  function diffRegion(content: ReactNode) {
     return (
-      <>
+      <div
+        ref={attachScroller}
+        className="diff-review-scroller q-scroll min-h-0 min-w-0 flex-1 overflow-auto"
+        data-reviewable={reviewEnabled ? "" : undefined}
+        role="region"
+        aria-label={`Unified diff for ${diff.path}`}
+        tabIndex={0}
+      >
         {detachedDraft}
-        <p className="p-4 text-muted-foreground">{emptyMessage}</p>
-      </>
-    );
-  return (
-    <div
-      ref={attachScroller}
-      className="diff-review-scroller q-scroll min-h-0 min-w-0 flex-1 overflow-auto"
-      data-reviewable={reviewEnabled ? "" : undefined}
-      role="region"
-      aria-label={`Unified diff for ${diff.path}`}
-      tabIndex={0}
-    >
-      {detachedDraft}
-      <div className="chat-unified-diff diff-review-body-wrap min-w-max p-3 font-mono text-(length:--text-code) leading-(--text-ui-line)">
-        {(showFileHeaders ||
-          diff.change === "added" ||
-          diff.change === "deleted") && (
-          <>
-            <div className="diff-file-header block text-muted-foreground">{`--- ${diff.change === "added" ? "/dev/null" : `a/${diff.path}`}`}</div>
-            <div className="diff-file-header block text-muted-foreground">{`+++ ${diff.change === "deleted" ? "/dev/null" : `b/${diff.path}`}`}</div>
-          </>
-        )}
-        {diff.hunks.map((hunk, index) => (
-          <Fragment key={index}>
-            <div className="diff-hunk-header block bg-accent text-foreground">{`@@ -${hunk.old_start},${hunk.old_count} +${hunk.new_start},${hunk.new_count} @@`}</div>
-            {hunk.lines.map((line, lineIndex) => {
-              const info = numberedHunks.mapped[index]?.[lineIndex];
-              const isTarget =
-                numberedHunks.match?.hunk === index &&
-                numberedHunks.match?.line === lineIndex;
-              const displayLine = info?.displayLine;
-              const side = info?.side ?? "new";
-              const rowKey = `${side}:${displayLine}`;
-              const isDraftOpen =
-                draftHunkIndex === index && openDraftKey === rowKey;
-              const lineComments =
-                displayLine !== undefined
-                  ? commentsByLine?.get(`${side}:${displayLine}`)
-                  : undefined;
-              const gutterLabel =
-                displayLine !== undefined
-                  ? side === "old"
-                    ? `Add review comment on line ${displayLine} (removed)`
-                    : `Add review comment on line ${displayLine}`
-                  : "";
-
-              return (
-                <Fragment key={lineIndex}>
-                  <div
-                    className="diff-line-row"
-                    data-kind={line.kind}
-                    data-comment-open={isDraftOpen ? "" : undefined}
-                  >
-                    {reviewEnabled && displayLine !== undefined && (
-                      <button
-                        ref={(node) => {
-                          if (node) gutterRefs.current.set(rowKey, node);
-                          else gutterRefs.current.delete(rowKey);
-                        }}
-                        type="button"
-                        className="diff-line-add"
-                        aria-label={gutterLabel}
-                        aria-expanded={isDraftOpen}
-                        onClick={() => {
-                          if (isDraftOpen || draft?.body) {
-                            draftInputRef.current?.focus({
-                              preventScroll: !!openDraftKey,
-                            });
-                            return;
-                          }
-                          setDraft({
-                            line: displayLine,
-                            side,
-                            lineText: line.text,
-                            hunkKey: JSON.stringify(hunk),
-                            body: "",
-                          });
-                        }}
-                      >
-                        <Plus size={12} aria-hidden />
-                      </button>
-                    )}
-                    {chatId && displayLine !== undefined && (
-                      <span className="diff-line-number" aria-hidden="true">
-                        {displayLine}
-                      </span>
-                    )}
-                    <span
-                      data-kind={line.kind}
-                      data-line={displayLine}
-                      data-target-line={isTarget ? "" : undefined}
-                      className="diff-line-code block data-[kind=add]:text-icon-positive data-[kind=remove]:text-(--error-foreground) data-[target-line]:bg-accent"
-                    >
-                      {prefix[line.kind]}
-                      {tokens?.[index]?.[lineIndex] ?? line.text}
-                    </span>
-                  </div>
-                  {line.no_newline && (
-                    <div className="diff-no-newline block text-muted-foreground">
-                      {"\\ No newline at end of file"}
-                    </div>
-                  )}
-                  {chatId && reviewEnabled && (
-                    <DiffLineAnnotations
-                      chatId={chatId}
-                      path={diff.path}
-                      displayLine={displayLine}
-                      lineComments={lineComments}
-                      openDraft={isDraftOpen ? draft : null}
-                      draftBody={draft?.body ?? ""}
-                      draftInputRef={draftInputRef}
-                      onChangeBody={(body) => {
-                        if (!draft) return;
-                        const next = { ...draft, body };
-                        const drafts = typedDraftsByClient.get(client);
-                        if (!body) drafts?.delete(scopeKey);
-                        else if (drafts) drafts.set(scopeKey, next);
-                        else
-                          typedDraftsByClient.set(
-                            client,
-                            new Map([[scopeKey, next]]),
-                          );
-                        setDraft(next);
-                      }}
-                      onCommit={commitDraft}
-                      onDismiss={dismissDraft}
-                      onQuote={dismissDraft}
-                    />
-                  )}
-                </Fragment>
-              );
-            })}
-          </Fragment>
-        ))}
+        {content}
       </div>
-    </div>
+    );
+  }
+  if (emptyMessage)
+    return diffRegion(
+      <p className="p-4 text-muted-foreground">{emptyMessage}</p>,
+    );
+
+  return diffRegion(
+    <div className="chat-unified-diff diff-review-body-wrap min-w-max p-3 font-mono text-(length:--text-code) leading-(--text-ui-line)">
+      {(showFileHeaders ||
+        diff.change === "added" ||
+        diff.change === "deleted") && (
+        <>
+          <div className="diff-file-header block text-muted-foreground">{`--- ${diff.change === "added" ? "/dev/null" : `a/${diff.path}`}`}</div>
+          <div className="diff-file-header block text-muted-foreground">{`+++ ${diff.change === "deleted" ? "/dev/null" : `b/${diff.path}`}`}</div>
+        </>
+      )}
+      {diff.hunks.map((hunk, index) => (
+        <Fragment key={index}>
+          <div className="diff-hunk-header block bg-accent text-foreground">{`@@ -${hunk.old_start},${hunk.old_count} +${hunk.new_start},${hunk.new_count} @@`}</div>
+          {hunk.lines.map((line, lineIndex) => {
+            const info = numberedHunks.mapped[index]?.[lineIndex];
+            const isTarget =
+              numberedHunks.match?.hunk === index &&
+              numberedHunks.match?.line === lineIndex;
+            const displayLine = info?.displayLine;
+            const side = info?.side ?? "new";
+            const rowKey = `${side}:${displayLine}`;
+            const isDraftOpen =
+              draftHunkIndex === index && openDraftKey === rowKey;
+            const lineComments =
+              displayLine !== undefined
+                ? commentsByLine?.get(`${side}:${displayLine}`)
+                : undefined;
+            const gutterLabel =
+              displayLine !== undefined
+                ? side === "old"
+                  ? `Add review comment on line ${displayLine} (removed)`
+                  : `Add review comment on line ${displayLine}`
+                : "";
+
+            return (
+              <Fragment key={lineIndex}>
+                <div
+                  className="diff-line-row"
+                  data-kind={line.kind}
+                  data-comment-open={isDraftOpen ? "" : undefined}
+                >
+                  {reviewEnabled && displayLine !== undefined && (
+                    <button
+                      ref={(node) => {
+                        if (node) gutterRefs.current.set(rowKey, node);
+                        else gutterRefs.current.delete(rowKey);
+                      }}
+                      type="button"
+                      className="diff-line-add"
+                      aria-label={gutterLabel}
+                      aria-expanded={isDraftOpen}
+                      onClick={() => {
+                        if (isDraftOpen || draft?.body) {
+                          draftInputRef.current?.focus({
+                            preventScroll: !!openDraftKey,
+                          });
+                          return;
+                        }
+                        setDraft({
+                          line: displayLine,
+                          side,
+                          lineText: line.text,
+                          hunkKey: JSON.stringify(hunk),
+                          body: "",
+                        });
+                      }}
+                    >
+                      <Plus size={12} aria-hidden />
+                    </button>
+                  )}
+                  {chatId && displayLine !== undefined && (
+                    <span className="diff-line-number" aria-hidden="true">
+                      {displayLine}
+                    </span>
+                  )}
+                  <span
+                    data-kind={line.kind}
+                    data-line={displayLine}
+                    data-target-line={isTarget ? "" : undefined}
+                    className="diff-line-code block data-[kind=add]:text-icon-positive data-[kind=remove]:text-(--error-foreground) data-[target-line]:bg-accent"
+                  >
+                    {prefix[line.kind]}
+                    {tokens?.[index]?.[lineIndex] ?? line.text}
+                  </span>
+                </div>
+                {line.no_newline && (
+                  <div className="diff-no-newline block text-muted-foreground">
+                    {"\\ No newline at end of file"}
+                  </div>
+                )}
+                {chatId && reviewEnabled && (
+                  <DiffLineAnnotations
+                    chatId={chatId}
+                    path={diff.path}
+                    displayLine={displayLine}
+                    lineComments={lineComments}
+                    openDraft={isDraftOpen ? draft : null}
+                    draftBody={draft?.body ?? ""}
+                    draftInputRef={draftInputRef}
+                    onChangeBody={(body) => {
+                      if (!draft) return;
+                      const next = { ...draft, body };
+                      const drafts = typedDraftsByClient.get(client);
+                      if (!body) drafts?.delete(scopeKey);
+                      else if (drafts) drafts.set(scopeKey, next);
+                      else
+                        typedDraftsByClient.set(
+                          client,
+                          new Map([[scopeKey, next]]),
+                        );
+                      setDraft(next);
+                    }}
+                    onCommit={commitDraft}
+                    onDismiss={dismissDraft}
+                    onQuote={dismissDraft}
+                  />
+                )}
+              </Fragment>
+            );
+          })}
+        </Fragment>
+      ))}
+    </div>,
   );
 }
