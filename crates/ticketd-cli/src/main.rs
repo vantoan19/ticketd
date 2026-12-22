@@ -141,6 +141,19 @@ enum MemoryCommand {
     },
     /// Show one memory
     Show { id: String },
+    /// From an Agent's Home Chat, offer a fact for the person to save or dismiss
+    #[command(group(clap::ArgGroup::new("scope").required(true).args(["project", "all_projects"])))]
+    Suggest {
+        /// The fact, up to 1000 characters
+        #[arg(long, allow_hyphen_values = true)]
+        text: String,
+        /// Apply it in this Project only
+        #[arg(long)]
+        project: Option<String>,
+        /// Apply it in every Project
+        #[arg(long)]
+        all_projects: bool,
+    },
     /// Remember a fact for an Agent
     #[command(group(clap::ArgGroup::new("scope").required(true).args(["project", "all_projects"])))]
     Add {
@@ -2105,14 +2118,38 @@ fn memory_command(
     origin: &Origin,
     command: MemoryCommand,
 ) -> Result<String, Box<dyn std::error::Error>> {
-    if origin.chat_id.is_some() || origin.automation_run_id.is_some() {
-        return Err("Agent memories are private to their owner and are not available inside a Chat or an Automation.".into());
-    }
     let scope = |project: Option<String>, all_projects: bool| match project {
         Some(project_id) => Some(MemoryScope::Project { project_id }),
         None => all_projects.then_some(MemoryScope::AllProjects),
     };
+    // The one thing a harness may do: offer a fact from its Agent's Home Chat.
+    if let MemoryCommand::Suggest {
+        text,
+        project,
+        all_projects,
+    } = command
+    {
+        let chat_id = origin
+            .chat_id
+            .as_deref()
+            .filter(|_| origin.automation_run_id.is_none())
+            .ok_or("only an Agent's Home Chat can offer a memory")?;
+        let scope = scope(project, all_projects).ok_or("choose a Project or --all-projects")?;
+        let offered = workspace.suggest_home_chat_memory(
+            chat_id,
+            NewAgentMemory {
+                text,
+                scope,
+                source: None,
+            },
+        )?;
+        return Ok(serde_json::json!({ "suggested": offered.id }).to_string());
+    }
+    if origin.chat_id.is_some() || origin.automation_run_id.is_some() {
+        return Err("Agent memories are private to their owner and are not available inside a Chat or an Automation.".into());
+    }
     let memory = match command {
+        MemoryCommand::Suggest { .. } => return Err("the suggestion was not made".into()),
         MemoryCommand::List { owner } => {
             let agent = workspace.find_agent(&owner)?;
             return Ok(serde_json::to_string(&workspace.agent_memories(&agent.id)?)?);

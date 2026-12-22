@@ -60,6 +60,10 @@ fn the_owner_adds_lists_changes_and_forgets_a_memory() {
         }
     }
 
+    let suggest = ["memory", "suggest", "--all-projects", "--text", "Be brief."];
+    for environment in [&[][..], &[("TICKETD_CHAT_ID", "not-a-home-chat")]] {
+        assert!(!invoke(&path, &suggest, environment).status.success());
+    }
     assert_eq!(run(&path, &["memory", "forget", id])["forgotten"], id);
     assert_eq!(
         run(&path, &["memory", "list", "@reviewer"]),

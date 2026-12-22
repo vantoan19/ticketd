@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, History, SlidersHorizontal, SquarePen } from "lucide-react";
+import {
+  ArrowLeft,
+  BookmarkPlus,
+  History,
+  SlidersHorizontal,
+  SquarePen,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -7,14 +13,22 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { FailureState } from "@/components/ui/failure-alert";
+import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { AgentMark } from "@/features/agents/AgentMark";
 import {
   agentsClient,
   type Agent,
   type AgentHome,
 } from "@/features/agents/client";
+import { memoryClient } from "@/features/agents/memory";
+import { MemoryForm } from "@/features/agents/MemoryForm";
+import { HomeSuggestions } from "@/features/agents/MemoryList";
 import { ChatDetail } from "@/features/chats/ChatDetail";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import { NewChat } from "@/features/chats/NewChat";
@@ -85,6 +99,7 @@ export function HomePane({
       <IconButton label={`${agent.name} profile`} onClick={onProfile}>
         <SlidersHorizontal aria-hidden />
       </IconButton>
+      <Remember agentId={agent.id} projects={projects} />
       {home.chat_id && (
         <IconButton
           label="New Home Chat"
@@ -204,21 +219,66 @@ export function HomePane({
       {...pane}
       crumb={head}
       focusRequest={false}
-      {...(moved && {
-        notice: (
-          <>
-            {agent.name} now runs with {harnessName(agent.runs_with.harness)}.
-            This Chat stays with {harnessName(home.chat_harness ?? "")}.{" "}
-            <Button
-              variant="link"
-              size="sm"
-              onClick={() => setOver({ kind: "review" })}
-            >
-              Start a new Home Chat
-            </Button>
-          </>
-        ),
-      })}
+      notice={
+        <>
+          {moved && (
+            <span>
+              {agent.name} now runs with {harnessName(agent.runs_with.harness)}.
+              This Chat stays with {harnessName(home.chat_harness ?? "")}.{" "}
+              <Button
+                variant="link"
+                size="sm"
+                onClick={() => setOver({ kind: "review" })}
+              >
+                Start a new Home Chat
+              </Button>
+            </span>
+          )}
+          <HomeSuggestions
+            agentId={agent.id}
+            name={agent.name}
+            projects={projects}
+          />
+        </>
+      }
     />
+  );
+}
+
+/** The person's own "remember this", saved at once. */
+function Remember({
+  agentId,
+  projects,
+}: {
+  agentId: string;
+  projects?: readonly Project[] | undefined;
+}) {
+  const [open, setOpen] = useState(false);
+  const [failure, setFailure] = useState<FailureDescription | null>(null);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <IconButton label="Remember something" title="Remember something">
+          <BookmarkPlus aria-hidden />
+        </IconButton>
+      </PopoverTrigger>
+      <PopoverContent align="start">
+        {failure && <FailureAlert size="compact" failure={failure} />}
+        <MemoryForm
+          projects={projects}
+          onCancel={() => setOpen(false)}
+          onSave={(text, scope) =>
+            void memoryClient.save(agentId, { text, scope, source: null }).then(
+              () => {
+                setFailure(null);
+                setOpen(false);
+              },
+              (error: unknown) =>
+                setFailure(describeFailure(error, "save the memory")),
+            )
+          }
+        />
+      </PopoverContent>
+    </Popover>
   );
 }

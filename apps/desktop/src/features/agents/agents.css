@@ -73,3 +73,17 @@
   white-space: pre-wrap;
   color: var(--muted-foreground);
 }
+.agent-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+.agent-memories {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.agent-memory-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

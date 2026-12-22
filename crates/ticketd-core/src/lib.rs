@@ -552,6 +552,8 @@ pub enum Error {
     ConnectSourceChanged,
     #[error("memory '{0}' was not found")]
     AgentMemoryNotFound(String),
+    #[error("Only an Agent's Home Chat can offer a memory.")]
+    NoHomeChat,
     #[error("invalid memory: {0}")]
     InvalidAgentMemory(String),
     #[error("agent '{0}' was not found")]

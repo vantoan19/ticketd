@@ -329,6 +329,16 @@ impl Workspace {
         })
     }
 
+    /// The offer an Agent makes from its own Home Chat. The person decides.
+    pub fn suggest_home_chat_memory(
+        &mut self,
+        chat_id: &str,
+        new: NewAgentMemory,
+    ) -> Result<AgentMemory, Error> {
+        let agent_id = self.home_chat_agent(chat_id)?.ok_or(Error::NoHomeChat)?;
+        self.suggest_agent_memory(&agent_id, new)
+    }
+
     pub fn accept_agent_memory_suggestion(&mut self, id: &str) -> Result<AgentMemory, Error> {
         self.in_write_scope(|workspace| {
             let connection = &workspace.connection;

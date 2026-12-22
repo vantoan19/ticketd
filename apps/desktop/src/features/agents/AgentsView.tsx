@@ -126,6 +126,7 @@ export function AgentsView({
       <ProfileForm
         key={agent.id}
         agent={agent}
+        projects={projects}
         onSaved={load}
         onBack={() => setOpen({ kind: "home", id: agent.id })}
       />

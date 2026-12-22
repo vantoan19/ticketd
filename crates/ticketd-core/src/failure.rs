@@ -83,6 +83,7 @@ impl Error {
             Self::ActivityNotFound(_) => "activity_not_found",
             Self::AgentMemoryNotFound(_) => "agent_memory_not_found",
             Self::InvalidAgentMemory(_) => "invalid_agent_memory",
+            Self::NoHomeChat => "no_home_chat",
             Self::AlreadyLocal(_) => "already_local",
             Self::AmbiguousProject(_) => "ambiguous_project",
             Self::Attachment(_) => "attachment",
@@ -351,6 +352,7 @@ impl Error {
             | Self::InvalidAgent(_)
             | Self::InvalidAutomationAgent(_)
             | Self::InvalidAgentMemory(_)
+            | Self::NoHomeChat
             | Self::AutomationAgentInUse(_)
             | Self::AutomationRun(_)
             | Self::AutomationRunAutomationDeleted

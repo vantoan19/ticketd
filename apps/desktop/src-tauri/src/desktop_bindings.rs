@@ -170,6 +170,8 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
 
     // Saved Agents and their Home Chats.
     export!(
+        core::AgentMemory,
+        core::NewAgentMemory,
         core::Agent,
         core::AgentChanges,
         core::AgentSaved,

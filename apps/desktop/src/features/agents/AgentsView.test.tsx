@@ -31,6 +31,7 @@ vi.mock("@tauri-apps/api/core", () => {
     invoke: async (command: string, args: never) => {
       bridge.calls.push([command, args]);
       if (command === "agent_list") return bridge.agents;
+      if (command === "agent_memory_list") return [];
       if (command === "agent_home") return bridge.home;
       if (command === "agent_update") {
         const agent = bridge.agents[0] as Agent;
