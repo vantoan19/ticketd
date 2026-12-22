@@ -277,10 +277,18 @@ describe("BrowserTabView", () => {
       "localhost:5174/tickets/T-1",
     );
 
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Address" }),
+    );
+    expect(client.navigate).not.toHaveBeenCalled();
+
     fireEvent.click(screen.getByRole("button", { name: "Address" }));
     const editInput = screen.getByRole("textbox", { name: "Address" });
     fireEvent.change(editInput, { target: { value: "vite.dev/guide" } });
     fireEvent.submit(editInput.closest("form")!);
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Address" }),
+    );
 
     await waitFor(() => {
       expect(client.navigate).toHaveBeenCalledWith(
