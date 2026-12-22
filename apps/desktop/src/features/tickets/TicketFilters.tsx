@@ -221,7 +221,6 @@ function FiltersMenu(
 ) {
   const { menu, filterCount } = applied;
   const parentMenu = useRef<HTMLDivElement>(null);
-  const retiredHover = useRef<Dimension | null>(null);
   const current = {
     status: applied.status,
     availability: applied.availability,
@@ -314,9 +313,6 @@ function FiltersMenu(
   const sub = (dimension: Dimension) => ({
     open: menu.sub === dimension,
     onOpenChange: (open: boolean) => {
-      // Radix's pointer-hover timer can outlive a keyboard close. Only new
-      // pointer input or an explicit keyboard opening can renew that intent.
-      if (open && retiredHover.current === dimension) return;
       menu.setSub(open ? dimension : menu.sub === dimension ? null : menu.sub);
     },
   });
@@ -351,25 +347,7 @@ function FiltersMenu(
           )}
         </PaneHeaderButton>
       </DropdownMenuTrigger>
-      <DropdownMenuContent
-        ref={parentMenu}
-        align="end"
-        onPointerMoveCapture={() => {
-          retiredHover.current = null;
-        }}
-        onPointerDownCapture={() => {
-          retiredHover.current = null;
-        }}
-        onKeyDownCapture={(event) => {
-          if (event.key === "ArrowRight") retiredHover.current = null;
-          if (
-            event.key === "ArrowLeft" &&
-            event.target instanceof Element &&
-            event.target.closest('[data-slot="dropdown-menu-sub-content"]')
-          )
-            retiredHover.current = menu.sub;
-        }}
-      >
+      <DropdownMenuContent ref={parentMenu} align="end">
         {shown.Status && (
           <DropdownMenuSub {...sub("Status")}>
             <DropdownMenuSubTrigger>

@@ -2645,44 +2645,45 @@ test.each(["All tickets", "Plan"])(
   },
 );
 
-test("leaving a focused filter submenu cancels the earlier pointer hover opening intent", async () => {
-  bridge.invoke.mockImplementation((command: string, args?: object) => {
-    if (command === "search_tags") return ["board", "ui"];
-    if (command === "find_tickets")
-      return [bulkTicket(1, { title: "Intent row" })];
-    return bridgeDefault(command, args);
-  });
-  render(<App />);
-  await screen.findByRole("button", { name: /Intent row/ });
-  vi.useFakeTimers({ shouldAdvanceTime: true });
-  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTimeAsync });
-  try {
-    await user.click(screen.getByRole("button", { name: "Filters" }));
-    const tags = screen.getByRole("menuitem", { name: "Tags" });
-    await user.hover(tags);
-    await user.click(tags);
-    await user.keyboard("{ArrowRight}");
-    expect(document.activeElement).toBe(
-      screen.getByRole("menuitemcheckbox", { name: "board" }),
-    );
-    await user.keyboard("{ArrowLeft}");
-    expect(screen.queryByRole("menu", { name: "Tags" })).toBeNull();
-    expect(document.activeElement).toBe(tags);
-    // The old hover timer must not reopen a submenu the person just left.
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(101);
+test.each(["ArrowLeft", "Escape"])(
+  "a filter submenu stays dismissed after %s and an earlier hover timer",
+  async (exitKey) => {
+    bridge.invoke.mockImplementation((command: string, args?: object) => {
+      if (command === "search_tags") return ["board", "ui"];
+      if (command === "find_tickets")
+        return [bulkTicket(1, { title: "Intent row" })];
+      return bridgeDefault(command, args);
     });
-    expect(screen.queryByRole("menu", { name: "Tags" })).toBeNull();
-    expect(document.activeElement).toBe(tags);
-    await user.keyboard("{ArrowRight}");
-    expect(screen.getByRole("menu", { name: "Tags" })).toBeTruthy();
-    expect(document.activeElement).toBe(
-      screen.getByRole("menuitemcheckbox", { name: "board" }),
-    );
-  } finally {
-    vi.useRealTimers();
-  }
-});
+    render(<App />);
+    await screen.findByRole("button", { name: /Intent row/ });
+    await userEvent.click(screen.getByRole("button", { name: "Filters" }));
+    vi.useFakeTimers();
+    try {
+      const tags = screen.getByRole("menuitem", { name: "Tags" });
+      fireEvent.pointerMove(tags, { pointerType: "mouse" });
+      fireEvent.click(tags);
+      fireEvent.keyDown(tags, { key: "ArrowRight" });
+      const choice = screen.getByRole("menuitemcheckbox", { name: "board" });
+      expect(document.activeElement).toBe(choice);
+      fireEvent.keyDown(choice, { key: exitKey });
+      expect(screen.queryByRole("menu", { name: "Tags" })).toBeNull();
+      expect(document.activeElement).toBe(tags);
+      // The old hover timer must not reopen a submenu the person just left.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(101);
+      });
+      expect(screen.queryByRole("menu", { name: "Tags" })).toBeNull();
+      expect(document.activeElement).toBe(tags);
+      fireEvent.keyDown(tags, { key: "ArrowRight" });
+      expect(screen.getByRole("menu", { name: "Tags" })).toBeTruthy();
+      expect(document.activeElement).toBe(
+        screen.getByRole("menuitemcheckbox", { name: "board" }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 test("filter drafts keep every tag and Status when keyboard selection closes a pointer-opened menu", async ({
   onTestFinished,

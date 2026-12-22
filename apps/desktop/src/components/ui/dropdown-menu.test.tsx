@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeAll, expect, test } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -106,4 +113,45 @@ test("Escape closes only the active submenu and returns focus to its trigger", a
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("menu", { name: "Report actions" })).toBeNull();
   expect(document.activeElement).toBe(trigger);
+});
+
+test("Escape keeps a clicked submenu closed when its earlier hover timer runs", async () => {
+  vi.useFakeTimers();
+  try {
+    render(
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger>Report actions</DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>Sort rows</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              <DropdownMenuItem>By title</DropdownMenuItem>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        </DropdownMenuContent>
+      </DropdownMenu>,
+    );
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: "Report actions" }),
+      { button: 0 },
+    );
+    const trigger = screen.getByRole("menuitem", { name: "Sort rows" });
+    fireEvent.pointerMove(trigger, { pointerType: "mouse" });
+    fireEvent.click(trigger);
+    expect(screen.getByRole("menuitem", { name: "By title" })).toBeTruthy();
+    fireEvent.keyDown(trigger, { key: "Escape" });
+    expect(screen.queryByRole("menuitem", { name: "By title" })).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    await act(() => vi.advanceTimersByTimeAsync(101));
+    expect(screen.queryByRole("menuitem", { name: "By title" })).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.keyDown(trigger, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(
+      screen.getByRole("menuitem", { name: "By title" }),
+    );
+  } finally {
+    vi.useRealTimers();
+  }
 });

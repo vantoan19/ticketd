@@ -328,6 +328,7 @@ function DropdownMenuMeta({
 const Submenu = React.createContext<{
   trigger: React.RefObject<HTMLDivElement | null>;
   close: () => void;
+  renewOpenIntent: () => void;
 } | null>(null);
 
 function DropdownMenuSub({
@@ -339,9 +340,12 @@ function DropdownMenuSub({
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Sub>) {
   const [own, setOwn] = React.useState(defaultOpen);
   const trigger = React.useRef<HTMLDivElement>(null);
+  const retiredHover = React.useRef(false);
   const open = controlled ?? own;
   function change(next: boolean) {
-    if (next === open) return;
+    // Radix's pointer timer can outlive closing a submenu that was clicked open.
+    if (next === open || (next && retiredHover.current)) return;
+    retiredHover.current = !next;
     if (controlled === undefined) setOwn(next);
     onOpenChange?.(next);
   }
@@ -349,8 +353,11 @@ function DropdownMenuSub({
     change(false);
     trigger.current?.focus();
   }
+  function renewOpenIntent() {
+    retiredHover.current = false;
+  }
   return (
-    <Submenu value={{ trigger, close }}>
+    <Submenu value={{ trigger, close, renewOpenIntent }}>
       <DropdownMenuPrimitive.Sub
         data-slot="dropdown-menu-sub"
         open={open}
@@ -368,12 +375,16 @@ function DropdownMenuSubTrigger({
   ref,
   inset,
   children,
+  onClick,
+  onKeyDown,
+  onPointerMove,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.SubTrigger> & {
   inset?: boolean;
 }) {
   const reserved = React.use(IndicatorColumn);
-  const trigger = React.use(Submenu)?.trigger;
+  const submenu = React.use(Submenu);
+  const trigger = submenu?.trigger;
   React.useImperativeHandle<HTMLDivElement | null, HTMLDivElement | null>(
     ref,
     () => trigger?.current ?? null,
@@ -389,6 +400,22 @@ function DropdownMenuSubTrigger({
         className,
       )}
       {...props}
+      onClick={(event) => {
+        onClick?.(event);
+        if (!event.defaultPrevented) submenu?.renewOpenIntent();
+      }}
+      onKeyDown={(event) => {
+        onKeyDown?.(event);
+        if (
+          !event.defaultPrevented &&
+          ["ArrowLeft", "ArrowRight", "Enter", " "].includes(event.key)
+        )
+          submenu?.renewOpenIntent();
+      }}
+      onPointerMove={(event) => {
+        onPointerMove?.(event);
+        if (!event.defaultPrevented) submenu?.renewOpenIntent();
+      }}
     >
       {children}
       <DesktopIcon
