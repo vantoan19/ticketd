@@ -276,6 +276,11 @@ test("a legacy project offers the detected remote in its header and lets you dis
 
 test("setting up the source from a project pre-fills discovery and resumes backfill review after save", async () => {
   const project = { ...projectForRemote, remote: "github.com/acme/api" };
+  const projectSite = {
+    project: { id: project.id, name: project.name },
+    host: "github.com",
+    login: "project-bot",
+  };
   let saved = false;
   let archived = false;
   const rule = { repository: project.remote, assignee: null, labels: [] };
@@ -284,10 +289,11 @@ test("setting up the source from a project pre-fills discovery and resumes backf
     ...available.repositories[0]!,
     ...rule,
     project: { id: project.id, name: project.name },
+    project_login: projectSite.login,
   };
   const discovery = {
     provider: "github",
-    account: "octo",
+    account: "project-bot",
     matched: 1,
     complete: true,
     issues: [],
@@ -298,7 +304,7 @@ test("setting up the source from a project pre-fills discovery and resumes backf
     get_github_repositories: () => ({
       id: available.id,
       repositories: saved ? [configured] : [],
-      project_sites_without_rules: available.project_sites_without_rules,
+      project_sites_without_rules: saved ? [] : [projectSite],
       has_tracked_tickets: available.has_tracked_tickets,
     }),
     get_github_readiness: () => ({
@@ -343,8 +349,28 @@ test("setting up the source from a project pre-fills discovery and resumes backf
     await screen.findByRole("dialog", { name: "Add a repository" }),
   );
   expect(setup.getByText(project.remote)).toBeTruthy();
+  const scope = setup.getByRole("group", { name: "Repository scope" });
+  expect(scope.textContent).toContain(project.name);
+  expect(scope.textContent).toContain("project-bot");
+  const labels = setup.getByRole("textbox", { name: "Labels" });
+  fireEvent.change(labels, { target: { value: "bug" } });
+  await waitFor(() =>
+    expect(bridge.invoke).toHaveBeenCalledWith("source_options", {
+      provider: "github",
+      field: "labels",
+      query: "bug",
+      config: {
+        github_site: "github.com",
+        repositories: ["acme/api"],
+        account: "project-bot",
+      },
+    }),
+  );
+  fireEvent.change(labels, { target: { value: "" } });
   fireEvent.click(setup.getByRole("button", { name: "Preview matches" }));
-  await setup.findByRole("region", { name: "Preview" });
+  expect(
+    (await setup.findByRole("region", { name: "Preview" })).textContent,
+  ).toContain("Checked as project-bot");
   fireEvent.click(setup.getByRole("button", { name: "Add repository" }));
   const review = within(
     await screen.findByRole("dialog", { name: "Connect project to GitHub" }),

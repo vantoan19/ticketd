@@ -151,7 +151,7 @@ export function GithubSignInRow({
                   your browser to sign in to {host.host}.
                 </>
               ) : (
-                "Waiting for GitHub to open in your browser."
+                `Waiting for GitHub to open ${host.host} in your browser.`
               )}
               {copyFeedback && <span> {copyFeedback}</span>}
             </span>
