@@ -276,6 +276,7 @@ export function TicketFiles({
                   ))}
                   <AttachmentListRows
                     files={visibleAttachments}
+                    compact={compact}
                     onOpen={(file) => openFile(file)}
                     actionsOf={attachmentActions}
                   />

@@ -1,4 +1,5 @@
-import { FileText, Image as ImageIcon, Unlink } from "lucide-react";
+import { useId } from "react";
+import { Unlink } from "lucide-react";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -9,6 +10,10 @@ import {
 } from "@/features/attachments/AttachmentActionRows";
 import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
 import { AttachmentPicker } from "@/features/attachments/AttachmentPicker";
+import {
+  AttachmentThumbnail,
+  FileIcon,
+} from "@/features/attachments/AttachmentThumbnail";
 import { useMissing } from "@/features/attachments/attachment-missing";
 import {
   useDriveType,
@@ -26,15 +31,6 @@ import type { Ticket } from "@/lib/api/client";
 import type { Availability } from "@/lib/sync-review-api";
 import type { TicketAttachmentsState } from "./use-ticket-attachments";
 import { useDetachFile } from "./use-detach-file";
-
-function attachmentBadge(file: Attachment, drive: DriveType | null) {
-  if (drive && file.kind === "external_reference") return `${drive.label} ↗`;
-  const dot = file.original_filename.lastIndexOf(".");
-  const extension =
-    dot > 0 ? file.original_filename.slice(dot + 1).toUpperCase() : "";
-  const word = extension && extension.length <= 5 ? extension : "FILE";
-  return file.kind === "external_reference" ? `${word} ↗` : word;
-}
 
 function attachmentSummary(
   file: Attachment,
@@ -63,12 +59,14 @@ function attachmentSummary(
 
 function AttachmentListRow({
   file,
+  compact,
   storage,
   thumbnailStorage,
   onOpen,
   actionsOf,
 }: {
   file: Attachment;
+  compact: boolean;
   storage: Availability | undefined;
   thumbnailStorage: ThumbnailAvailability;
   onOpen: (file: Attachment) => void;
@@ -81,28 +79,35 @@ function AttachmentListRow({
     near && thumbnailStorage.current,
   );
   const drive = useDriveType(file, near);
-  const badge = attachmentBadge(file, drive);
   const summary = attachmentSummary(file, storage, missing, drive);
+  const summaryId = useId();
   const row = (
     <li ref={ref} className="ticket-files-list-item">
       <button
         type="button"
         className="ticket-files-list-row"
         aria-label={file.display_name}
+        aria-describedby={summaryId}
         onClick={() => onOpen(file)}
       >
-        <span className="ticket-files-list-badge">{badge}</span>
-        {/\.(png|jpe?g|gif|webp|heic|avif|svg)$/i.test(
-          file.original_filename,
-        ) ? (
-          <ImageIcon aria-hidden="true" className="ticket-files-list-icon" />
+        {compact ? (
+          <FileIcon
+            family={fileType(file.original_filename).family}
+            className="ticket-files-list-icon"
+          />
         ) : (
-          <FileText aria-hidden="true" className="ticket-files-list-icon" />
+          <AttachmentThumbnail
+            file={file}
+            size="row"
+            storage={thumbnailStorage}
+          />
         )}
         <Tooltip content={file.display_name} overflowOnly>
           <span className="ticket-files-list-name">{file.display_name}</span>
         </Tooltip>
-        <span className="ticket-files-list-meta">{summary}</span>
+        <span id={summaryId} className="ticket-files-list-meta">
+          {summary}
+        </span>
       </button>
     </li>
   );
@@ -122,10 +127,12 @@ function AttachmentListRow({
 /** Compact list rows for TicketFiles when switched to List mode. */
 export function AttachmentListRows({
   files,
+  compact,
   onOpen,
   actionsOf,
 }: {
   files: Attachment[];
+  compact: boolean;
   onOpen: (file: Attachment) => void;
   actionsOf?: ((file: Attachment) => AttachmentActions) | undefined;
 }) {
@@ -140,6 +147,7 @@ export function AttachmentListRows({
         <AttachmentListRow
           key={file.id}
           file={file}
+          compact={compact}
           storage={availability.of(file.id)}
           thumbnailStorage={availability.thumbnailFor(file.id)}
           onOpen={onOpen}

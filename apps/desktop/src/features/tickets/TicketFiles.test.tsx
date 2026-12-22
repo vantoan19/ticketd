@@ -50,6 +50,48 @@ const makeAttachment = (index: number, filename = `artifact-${index}.log`) => ({
   locator: `f-${index}/bytes/${filename}`,
 });
 
+test("the compact Files list shows the attachment thumbnail and announces its type and size", async () => {
+  const file = makeAttachment(1, "Confirmation.png");
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "ticket_attachments") return [file];
+    if (command === "document_context_links") return [[], []];
+    if (command === "attachment_workspace_id") return "workspace-test";
+    if (command === "attachment_availability")
+      return [{ id: file.id, state: "downloaded", progress: null }];
+    if (command === "attachment_preview")
+      return {
+        attachment: file,
+        status: "available",
+        media_type: "image/png",
+        message: null,
+        can_open: true,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    return null;
+  });
+  render(
+    <TestOpenTicket ticket={ticket}>
+      <TicketFiles />
+    </TestOpenTicket>,
+  );
+  fireEvent.click(await screen.findByRole("radio", { name: "List" }));
+
+  const row = await screen.findByRole("button", {
+    name: "Confirmation.png",
+  });
+  await waitFor(() => {
+    expect(row.querySelector("img")?.getAttribute("src")).toBe(
+      "http://attachment-media.localhost/workspace-test/f-1",
+    );
+  });
+  expect(
+    screen.getByRole("button", {
+      name: "Confirmation.png",
+      description: "PNG image · 2 KB",
+    }),
+  ).toBe(row);
+});
+
 test.each([8, 1001])(
   "TicketFiles checks only the visible cards before expanding %i attachments",
   async (count) => {

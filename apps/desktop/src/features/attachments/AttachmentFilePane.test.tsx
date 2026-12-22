@@ -380,6 +380,7 @@ test("the file pane records one open while retrying the same file", async () => 
     "2026-11-28T09:00:00.000Z",
   );
 
+  retry.focus();
   fireEvent.click(retry);
   await waitFor(() => {
     expect(
@@ -387,6 +388,9 @@ test("the file pane records one open while retrying the same file", async () => 
     ).toHaveLength(2);
   });
   await screen.findByRole("button", { name: "Retry" });
+  expect(document.activeElement).toBe(
+    screen.getByRole("group", { name: /Preview screenshot/ }),
+  );
   expect(
     bridge.mock.calls.filter(
       ([command]) => command === "record_attachment_open",
