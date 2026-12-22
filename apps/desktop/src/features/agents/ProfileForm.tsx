@@ -87,15 +87,28 @@ export function ProfileForm({
   projects,
   onSaved,
   onBack,
+  initial,
+  above,
 }: {
   /** null creates one. */
   agent: Agent | null;
   projects?: readonly Project[] | undefined;
+  /** A proposed profile to review; none of it is saved until the person saves. */
+  initial?: AgentChanges;
+  /** Shown before the fields. */
+  above?: ReactNode;
   onSaved: (saved: AgentSaved) => void;
   onBack: () => void;
 }) {
   const [saved, setSaved] = useState(() => draftOfAgent(agent));
-  const [draft, setDraft] = useState(saved);
+  const [draft, setDraft] = useState<Draft>(() => ({
+    ...saved,
+    ...Object.fromEntries(
+      TEXT_FIELDS.flatMap((field) =>
+        initial?.[field] === undefined ? [] : [[field, initial[field]]],
+      ),
+    ),
+  }));
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [automations, setAutomations] = useState<string[]>([]);
@@ -191,6 +204,7 @@ export function ProfileForm({
               if (draft.name.trim() && dirty && !saving) save();
             }}
           >
+            {above}
             {failure && <FailureAlert size="compact" failure={failure} />}
             {agent?.handle_ambiguous && (
               <Alert tone="attention" size="compact">

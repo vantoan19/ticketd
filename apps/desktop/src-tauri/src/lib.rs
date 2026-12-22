@@ -37,6 +37,7 @@ mod html_preview;
 mod inbox_commands;
 mod instruction_commands;
 mod notification_permission;
+mod participation_commands;
 mod plan_commands;
 mod plan_record_commands;
 mod project_commands;
