@@ -28,6 +28,11 @@ pub enum FileLocator {
         width: u32,
         height: u32,
     },
+    /// A moment of audio or video, or the range up to `end_ms`, from its start.
+    Time {
+        start_ms: u32,
+        end_ms: Option<u32>,
+    },
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -81,18 +86,17 @@ impl FileView {
         };
         let unchanged = || match pinned.locator {
             FileLocator::Whole => AnchorState::Whole,
-            FileLocator::ImageRegion { .. } => AnchorState::Attached { occurrence: 0 },
+            FileLocator::ImageRegion { .. } | FileLocator::Time { .. } => {
+                AnchorState::Attached { occurrence: 0 }
+            }
         };
         if file.kind != AttachmentKind::LocalSnapshot {
             return (unchanged(), false);
         }
         let opens = |revision: &Revision| {
             revision.available()
-                && crate::attachment_previews::open_snapshot(
-                    conn,
-                    &revision.snapshot(file.clone()),
-                )
-                .is_ok()
+                && crate::attachment_previews::open_snapshot(conn, &revision.snapshot(file.clone()))
+                    .is_ok()
         };
         let reviewed = revisions
             .iter()
@@ -185,7 +189,9 @@ fn pin(
             height,
         } => {
             let inside = |start: u32, size: u32| {
-                start.checked_add(size).is_some_and(|end| end <= REGION_SCALE)
+                start
+                    .checked_add(size)
+                    .is_some_and(|end| end <= REGION_SCALE)
             };
             if !inside(x, width) || !inside(y, height) {
                 return Err(Error::FileLocation("the region is outside the image"));
@@ -199,6 +205,24 @@ fn pin(
             });
             if !readable {
                 return Err(Error::FileLocation("the image cannot be read"));
+            }
+        }
+        FileLocator::Time { start_ms, end_ms } => {
+            if end_ms.is_some_and(|end| end <= start_ms) {
+                return Err(Error::FileLocation("the range ends before it starts"));
+            }
+            let extension = crate::attachments::attachment_extension(&filename);
+            if !matches!(
+                AttachmentFamily::from_extension(&extension),
+                AttachmentFamily::Audio | AttachmentFamily::Video
+            ) {
+                return Err(Error::FileLocation("only audio and video have times"));
+            }
+            let readable = snapshot.is_some_and(|snapshot| {
+                crate::attachment_previews::open_snapshot(conn, &snapshot).is_ok()
+            });
+            if !readable {
+                return Err(Error::FileLocation("the media cannot be read"));
             }
         }
     }
