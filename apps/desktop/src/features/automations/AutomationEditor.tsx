@@ -617,6 +617,19 @@ export function AutomationEditor({
           }}
           onFail={onFail}
         />
+        <div className="flow-panel-section">
+          <label className="flow-inline">
+            <Switch
+              aria-describedby={`${headingId}-failure-path`}
+              checked={stepPaths(step).on_failure != null}
+              onCheckedChange={(on) => setFailurePath(step.id, on)}
+            />
+            Failure path
+          </label>
+          <p id={`${headingId}-failure-path`} className="flow-panel-note">
+            Steps on this path run only if the agent step fails.
+          </p>
+        </div>
       </StepPanel>
     ) : step?.kind === "change_ticket" ? (
       <StepPanel
@@ -674,7 +687,7 @@ export function AutomationEditor({
   return (
     <section
       ref={section}
-      className="ticket-detail chat-pane"
+      className="ticket-detail chat-pane auto-editor"
       aria-labelledby={headingId}
       onBlur={commit}
     >

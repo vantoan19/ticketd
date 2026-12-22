@@ -37,6 +37,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader } from "@/components/ui/list-header";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
+import { useGroupedListFocus } from "@/components/ui/use-grouped-list";
 import { Item } from "@/components/ui/item";
 import {
   ResizableHandle,
@@ -301,6 +302,26 @@ export function AutomationsView({
   }, [asked, askedKey, failed]);
 
   const openId = openIds[tab];
+  const automationList = useRef<HTMLUListElement>(null);
+  const automationFocus = useGroupedListFocus(
+    automationList,
+    automations?.map((automation) => automation.id) ?? [],
+    "list-move",
+    openIds.automations ?? undefined,
+  );
+  const returningToAutomation = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const id = returningToAutomation.current;
+    if (tab !== "automations" || openId || !id) return;
+    returningToAutomation.current = null;
+    Array.from(
+      automationList.current?.querySelectorAll<HTMLButtonElement>(
+        "[data-automation-id]",
+      ) ?? [],
+    )
+      .find((row) => row.dataset.automationId === id)
+      ?.focus();
+  }, [openId, tab]);
   const setOpenId = (id: string | null) => {
     setRun(null);
     // What failed in the pane that was open is not about the next one.
@@ -332,6 +353,7 @@ export function AutomationsView({
   const openListedRun = (id: string) => (navigate ?? setOpenId)(id);
   const close = () => {
     returningToRun.current = listedRun;
+    returningToAutomation.current = openAutomation?.id ?? null;
     setExpanded(false);
     setOpenId(null);
   };
@@ -638,6 +660,7 @@ export function AutomationsView({
       ) : tab === "automations" ? (
         <>
           <ul
+            ref={automationList}
             className="chat-rows"
             aria-label="Automations"
             {...(!empty && enter(1))}
@@ -648,6 +671,7 @@ export function AutomationsView({
                 (item) => item.automation_id === automation.id,
               );
               const byHand = automation.trigger?.kind === "by_hand";
+              const problem = automation.problems[0]?.message;
               // Off says so; one that can run says how its latest run stands.
               const state = automation.arrived_off
                 ? "Off on this desktop"
@@ -702,6 +726,8 @@ export function AutomationsView({
                       <button
                         type="button"
                         className="chat-row"
+                        data-automation-id={automation.id}
+                        {...automationFocus.item(automation.id)}
                         // One that is run by hand is neither on nor off.
                         data-off={
                           (!automation.enabled &&
@@ -729,6 +755,11 @@ export function AutomationsView({
                         </span>
                         <span className="chat-row-sub">
                           {state && <span>{state}</span>}
+                          {problem && (
+                            <Tooltip overflowOnly content={problem}>
+                              <span className="truncate">{problem}</span>
+                            </Tooltip>
+                          )}
                           {startedBy(automation.trigger)}
                         </span>
                       </button>
