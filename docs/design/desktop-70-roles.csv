@@ -107,8 +107,8 @@ scrollbar-thumb-hover,Keep,--scrollbar-thumb-hover,Keep,Production name retained
 scrollbar-thumb-active,Keep,--scrollbar-thumb-active,Keep,Production name retained
 text-doc,Merge,--text-doc,Keep,Retain the independent production role
 text-doc-line,Merge,--text-doc-line,Keep,Retain the independent production role
-text-ticket-title,Merge,--text-ticket-title-compact,Alias,--text-ticket-title remains a compatibility name
-text-ticket-title-line,Merge,--text-ticket-title-compact-line,Alias,--text-ticket-title-line remains a compatibility name
+text-ticket-title,Merge,--text-ticket-title-compact,Alias,Uses the standard title size by default and the compact role in narrow Ticket panes and record tabs
+text-ticket-title-line,Merge,--text-ticket-title-compact-line,Alias,Uses the standard title line height by default and the compact role in narrow Ticket panes and record tabs
 text-ticket-title-tracking,Replace,--text-ticket-title-tracking,Replace,Use the approved value under the existing name
 text-ticket-title-compact,Merge,--text-ticket-title-compact,Keep,Retain the independent production role
 text-ticket-title-compact-line,Merge,--text-ticket-title-compact-line,Keep,Retain the independent production role
@@ -175,7 +175,7 @@ workspace-band,Merge,--background,Alias,--workspace-band remains a compatibility
 foreground,Merge,--foreground,Keep,Retain the independent production role
 muted-foreground,Merge,--muted-foreground,Keep,Retain the independent production role
 disabled-foreground,Keep,--disabled-foreground,Keep,Production name retained
-primary,Merge,--foreground,Alias,--primary remains a compatibility name
+primary,Merge,--foreground,Alias,Preserves its distinct light-theme value and resolves to --foreground in dark mode
 primary-foreground,Merge,--primary-foreground,Keep,Retain the independent production role
 primary-hover,Merge,--primary-hover,Keep,Retain the independent production role
 secondary,Merge,--well,Alias,--secondary remains a compatibility name
@@ -234,7 +234,7 @@ icon-caution,Keep,--icon-caution,Keep,Production name retained
 violet,Keep,--violet,Keep,Production name retained
 teal,Keep,--teal,Keep,Production name retained
 pink,Keep,--pink,Keep,Production name retained
-focus-ring,Retire,--ring,Retire treatment,Keep --focus-ring readable for legacy callers and use an outline with --ring
+focus-ring,Retire,--ring,Retire treatment,Compatibility reads retain the two-layer shadow and keyboard focus uses an outline with --ring
 dur-1,Keep,--dur-1,Keep,Production name retained
 dur-2,Keep,--dur-2,Keep,Production name retained
 dur-3,Keep,--dur-3,Keep,Production name retained
@@ -271,7 +271,7 @@ dur-shimmer,Keep,--dur-shimmer,Keep,Production name retained
 dur-theme,Keep,--dur-theme,Keep,Production name retained
 sidebar,Merge,--background,Alias,--sidebar remains a compatibility name
 sidebar-foreground,Merge,--foreground,Alias,--sidebar-foreground remains a compatibility name
-sidebar-primary,Merge,--foreground,Alias,--sidebar-primary remains a compatibility name
+sidebar-primary,Merge,--foreground,Alias,Inherits the light and dark values of --primary
 sidebar-primary-foreground,Merge,--primary-foreground,Alias,--sidebar-primary-foreground remains a compatibility name
 sidebar-accent,Merge,--accent,Alias,--sidebar-accent remains a compatibility name
 sidebar-accent-foreground,Keep,--sidebar-accent-foreground,Keep,Production name retained
@@ -369,7 +369,7 @@ color-background,Merge,--background,Alias,--color-background remains a compatibi
 color-popover,Merge,--popover,Alias,--color-popover remains a compatibility name
 color-popover-foreground,Merge,--foreground,Alias,--color-popover-foreground remains a compatibility name
 color-foreground,Merge,--foreground,Alias,--color-foreground remains a compatibility name
-color-primary,Merge,--foreground,Alias,--color-primary remains a compatibility name
+color-primary,Merge,--foreground,Alias,Tailwind utility alias follows the light and dark values of --primary
 color-primary-foreground,Merge,--primary-foreground,Alias,--color-primary-foreground remains a compatibility name
 color-secondary,Merge,--well,Alias,--color-secondary remains a compatibility name
 color-secondary-foreground,Merge,--foreground,Alias,--color-secondary-foreground remains a compatibility name
@@ -393,7 +393,7 @@ color-icon-caution,Merge,--icon-caution,Alias,--color-icon-caution remains a com
 color-violet,Merge,--violet,Alias,--color-violet remains a compatibility name
 color-sidebar,Merge,--background,Alias,--color-sidebar remains a compatibility name
 color-sidebar-foreground,Merge,--foreground,Alias,--color-sidebar-foreground remains a compatibility name
-color-sidebar-primary,Merge,--foreground,Alias,--color-sidebar-primary remains a compatibility name
+color-sidebar-primary,Merge,--foreground,Alias,Tailwind utility alias follows the light and dark values of --sidebar-primary
 color-sidebar-primary-foreground,Merge,--primary-foreground,Alias,--color-sidebar-primary-foreground remains a compatibility name
 color-sidebar-accent,Merge,--accent,Alias,--color-sidebar-accent remains a compatibility name
 color-sidebar-accent-foreground,Merge,--foreground,Alias,--color-sidebar-accent-foreground remains a compatibility name

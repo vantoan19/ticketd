@@ -176,10 +176,3 @@
     display: block;
   }
 }
-
-/* Attachment availability. */
-.sync-availability {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}

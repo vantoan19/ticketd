@@ -55,7 +55,7 @@ Canonical hex, pixel, shadow, and spring definitions live in [`apps/desktop/src/
 
 - **Shadow-based boundaries:** Use shadow rings (`--shadow-border-base`, `--shadow-panel`, `--shadow-card`, `--shadow-card-lift`, `--shadow-tray`, `--shadow-sheet`, `--shadow-sheet-hover`, `--shadow-paper-button`, `--shadow-menu`, `--shadow-large`, `--shadow-modal`) instead of stacking CSS borders with matching shadows. Every portaled overlay must declare an explicit opaque background and foreground (`--popover` or `--surface`), and no stylesheet may strip an overlay's shadow.
 - **Quiet overlay scrollbars (`.q-scroll`):** Opt scrolling panes into `.q-scroll` so the thumb stays transparent at rest (`--scrollbar-thumb-idle`) and reveals only on container hover, `.is-scrolling` (`--scrollbar-thumb-hover`), or direct thumb hover (`--scrollbar-thumb-active`). Implement `.q-scroll` using `::-webkit-scrollbar*` rules only — never set `scrollbar-width` or `scrollbar-color`, which turn custom WebKit scrollbars off in Chromium.
-- **Outline-only focus.** Use `--focus-outline-width` with `--ring` and the matching offset. Use `--focus-outline-inset` for scrolling rows and `--focus-field-outline-width` with `--input-focus` for fields. Preserve elevation on pointer focus and keep system-visible outlines under forced colors. The historical `--focus-ring` shadow stays available while callers migrate.
+- **Outline-only focus.** Use `--focus-outline-width` with `--ring` and the matching offset. Use `--focus-outline-inset` for scrolling rows and `--focus-field-outline-width` with `--input-focus` for fields. Preserve elevation on pointer focus and keep system-visible outlines under forced colors. The retired `--focus-ring` treatment retains its two-layer shadow value for compatibility reads.
 
 ## Tag appearance, groups, and icons
 
@@ -66,6 +66,6 @@ Canonical hex, pixel, shadow, and spring definitions live in [`apps/desktop/src/
 
 ## Desktop 70 adoption
 
-The [role mapping](desktop-70-roles.csv) records all 400 handoff decisions. An alias keeps its existing CSS property available. An owner layout identifies the component or feature that adopts the measurement in its own slice. The token browser reads computed production CSS.
+The [role mapping](desktop-70-roles.csv) records all 400 handoff decisions, including aliases whose values depend on pane width or theme. An owner layout identifies the component or feature that adopts the measurement in its own slice. The token browser reads computed production CSS for active roles.
 
 Keep one designated editor for changes to `styles.css` and the shared rules in `patterns.css` during parallel adoption. The individual density sheets belong to their named component owners. Keep `density.css` as the common import while existing and migrated controls coexist.

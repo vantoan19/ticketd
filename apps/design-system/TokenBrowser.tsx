@@ -46,11 +46,12 @@ function groupFor(name: string): Group {
 // Only the desktop token blocks precede the Tailwind aliases. Read values
 // from the live root so aliases, dark overrides and reduced motion resolve.
 const [tokenBlock] = css.split("@theme inline", 1);
+// The legacy focus shadow remains in CSS for compatibility.
 const names = [
   ...new Set(
     tokenBlock?.match(/^\s*--[\w-]+(?=\s*:)/gm)?.map((name) => name.trim()),
   ),
-];
+].filter((name) => name !== "--focus-ring");
 const primaryRoles = [
   "--background",
   "--surface",
@@ -152,7 +153,7 @@ function Sample({ name }: { name: string }) {
       </span>
     );
   }
-  if (name.startsWith("--shadow-") || name === "--focus-ring")
+  if (name.startsWith("--shadow-"))
     return <i aria-hidden style={{ boxShadow: token }} />;
   if (name.startsWith("--radius"))
     return (
