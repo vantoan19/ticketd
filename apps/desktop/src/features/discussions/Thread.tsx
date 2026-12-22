@@ -185,7 +185,11 @@ export function Thread({
             type="button"
             variant="ghost"
             size="compact"
-            onClick={() => setCreating(true)}
+            onClick={() => {
+              // The latest reply is the conclusion the ticket starts from.
+              setExpanded(true);
+              setCreating(true);
+            }}
           >
             Create ticket
           </Button>
@@ -225,7 +229,7 @@ export function Thread({
           </>
         )}
       </div>
-      {creating && !readOnly && (
+      {creating && !readOnly && (hidden <= 0 || entries.length > 0) && (
         <CreateTicketForm
           discussionId={id}
           conclusion={shown.at(-1)?.body ?? ""}

@@ -5,7 +5,7 @@
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
-use super::{Discussion, SourceText, complete, find, source_body, writable_text};
+use super::{Discussion, DiscussionSourceKind, SourceText, complete, find, source_body, writable_text};
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 use crate::{Error, Ticket, TicketPatch, Workspace, read_scope};
 
@@ -286,14 +286,16 @@ impl Workspace {
                     let mut discussion = find(conn, &outcome.discussion_id)?;
                     let (body, _) = source_body(conn, &discussion.source)?;
                     complete(conn, &mut discussion, &SourceText::of_markdown(&body))?;
-                    let source_title = conn.query_row(
-                        &format!(
-                            "SELECT {} FROM documents d WHERE d.id = ?1",
-                            crate::documents::HEADING
-                        ),
-                        [&discussion.source.id],
-                        |row| row.get(0),
-                    )?;
+                    let source_title = match discussion.source.kind {
+                        DiscussionSourceKind::Document => conn.query_row(
+                            &format!(
+                                "SELECT {} FROM documents d WHERE d.id = ?1",
+                                crate::documents::HEADING
+                            ),
+                            [&discussion.source.id],
+                            |row| row.get(0),
+                        )?,
+                    };
                     Ok(TicketDiscussionOrigin {
                         outcome,
                         discussion,

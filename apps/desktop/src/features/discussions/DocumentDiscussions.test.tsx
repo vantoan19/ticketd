@@ -349,4 +349,24 @@ describe("Creating a ticket from a discussion", () => {
       await screen.findByRole("button", { name: "Create" }),
     ).toBeTruthy();
   });
+
+  it("starts from the latest reply without opening the thread first", async () => {
+    vi.mocked(discussions.list).mockResolvedValue(
+      page(discussion({ entry_count: 2 })),
+    );
+    vi.mocked(discussions.thread).mockResolvedValue({
+      discussion: discussion(),
+      entries: [entry("Is this safe?"), entry("Guard the retry.")],
+      next_offset: null,
+    });
+    render(<Harness />);
+    await open();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Create ticket" }),
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Ticket description",
+    });
+    expect(box.value).toBe("Guard the retry.");
+  });
 });
