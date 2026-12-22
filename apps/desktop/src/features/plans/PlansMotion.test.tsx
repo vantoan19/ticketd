@@ -207,7 +207,7 @@ test("selecting a Flow card with the keyboard highlights its links without measu
   fireEvent.keyDown(second, { key: "ArrowDown" });
 
   expect(document.activeElement).toBe(
-    screen.getByRole("button", { name: /T-C1/ }),
+    screen.getByRole("button", { name: /^T-C1 / }),
   );
   expect(lines().map((line) => line.hasAttribute("data-hot"))).toEqual([
     false,
