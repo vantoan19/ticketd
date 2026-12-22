@@ -38,7 +38,7 @@ const groups = {
     "segmented-control": [2, "Switch views of the same material."],
     select: [2, "Choose one value through a trigger and pop-up list."],
     switch: [1, "Toggle an independent setting."],
-    "tag-picker": [3, "Select and remove tags in the tag-editing flow."],
+    "tag-picker": [3, "Create or toggle tags in a tag group draft."],
     textarea: [1, "Edit multiline plain text."],
   },
   "T-UB875": {
@@ -144,6 +144,15 @@ export const sharedDecisions = new Map(
 export const preferredExamples = {
   "desktop-icon": "components-icons--sizes-and-names",
   "paper-wait": "components-progress-and-status--waiting",
+  "tag-picker": "product-components-tag-picker--tags",
+  "features/attachments/AttachmentThumbnail.tsx":
+    "product-examples-files--long-filename",
+  "features/chats/HarnessMark.tsx": "product-examples-chats--waiting-for-input",
+  "features/settings/layout/SettingsList.tsx":
+    "product-examples-settings--create-group",
+  "features/tickets/StatusIcon.tsx": "product-components-status--comparison",
+  "features/tickets/TicketPicker.tsx":
+    "product-components-ticket-picker--search",
 };
 
 export const runtimeEvidence = {
@@ -168,6 +177,97 @@ export const runtimeEvidence = {
     variants: [
       "one of six decorative figures",
       "animated or still with reduced motion",
+    ],
+  },
+  "features/tickets/TicketPicker.tsx": {
+    responsibility: "Search for Tickets by title or exact reference.",
+    states: [
+      "Empty prompt, delayed loading, no matches, and search failure",
+      "Exact reference first, single selection or staged multi-selection",
+    ],
+    guidance:
+      "Use RecordPicker for recent and mixed records or Documents, as in the Chat LinkPicker. ChoiceList owns keyboard selection, and useTicketSearch owns typed Ticket results. The caller decides when a selection writes.",
+    usage:
+      "LinkTicketDialog stages one related Ticket before saving. AddTicketsDialog stages several Tickets for a Plan. MarkDuplicateDialog chooses the Ticket to mark before opening duplicate review.",
+    checks: [
+      "apps/design-system/RecordPickers.test.tsx",
+      "apps/desktop/src/features/tickets/list-writes.test.tsx",
+    ],
+  },
+  "features/tickets/StatusIcon.tsx": {
+    responsibility: "Display a Ticket status as a semantic glyph.",
+    states: [
+      "All Ticket statuses, including distinct Canceled and Duplicate glyphs",
+      "Accessible status name or decorative glyph beside text",
+    ],
+    guidance:
+      "Use PlanRing or PlanSplitBar for progress across Tickets and StatusDot for a generic status marker. Leave interaction on the containing row or control.",
+    usage:
+      "TicketList names the status on its row. TicketPicker uses a decorative glyph alongside the rest of the option. Both use the glyphs in status-icons.tsx.",
+    checks: ["apps/desktop/src/features/tickets/TicketList.test.tsx"],
+  },
+  "features/settings/layout/SettingsList.tsx": {
+    responsibility: "Arrange Settings rows, controls, and an optional footer.",
+    states: [
+      "Centered, top-aligned, stacked, or compact rows",
+      "Named drill-in opener and optional recessed footer",
+    ],
+    guidance:
+      "Use GroupedList for browsable results or Field for input validation. Compose SettingsRow with a named opener when a row drills in. Independent trailing controls keep their own keyboard stops.",
+    usage:
+      "TagsPage groups the tag vocabulary and exposes a loading list. TerminalPage uses SettingsList for preferences. The Settings example demonstrates the TagsPage layout.",
+    checks: ["apps/design-system/FilesSettings.test.tsx"],
+  },
+  "features/chats/HarnessMark.tsx": {
+    responsibility: "Identify the Chat or Agent harness by its provider mark.",
+    states: [
+      "Known mark, dimmed unavailable mark, and terminal fallback for an unknown harness",
+      "Named when standalone or decorative beside the harness name",
+    ],
+    guidance:
+      "Use the harness catalog to resolve the mark and place it once per Chat surface. Use DesktopIcon for an ordinary UI glyph and a separate status indicator for activity.",
+    usage:
+      "RightChatSidebar identifies the selected harness. AgentsPage identifies harnesses in Settings and dims unavailable entries. The Chats example shows the mark beside the harness name.",
+    checks: ["apps/design-system/InboxChat.test.tsx"],
+  },
+  "features/attachments/AttachmentThumbnail.tsx": {
+    responsibility: "Preview an attached File or show its file-family glyph.",
+    states: [
+      "File-family fallback, nearby image still, and PDF still in larger previews",
+      "Decorative thumbnail with separate filename and action",
+    ],
+    guidance:
+      "Use FileIcon when only the file family matters. Use AttachmentPreview to read or play a File. Keep the accessible filename and actions on the host row or card.",
+    usage:
+      "AttachmentListRows previews Files in the library, as seen in Long Filename. TicketAttachments uses thumbnails on Ticket attachment cards.",
+    checks: ["apps/design-system/FilesSettings.test.tsx"],
+  },
+  "tag-picker": {
+    states: [
+      "Case-insensitive reuse, toggle existing tags, and create a new draft tag",
+      "Keyboard selection, Escape, and return to the trigger",
+    ],
+    guidance:
+      "Use LibraryTagFilterMenu to narrow Documents or Files and SavedItemTagPicker to change tags on a saved record. Use ChoiceList for a fixed set of generic choices.",
+    usage:
+      "TicketTagGroupEditDialog is the single production consumer. It stages the group vocabulary for the enclosing review and save. Keep that draft behavior separate from library filters and saved record edits.",
+    checks: ["apps/desktop/src/features/settings/pages/TagsPage.test.tsx"],
+  },
+  "features/tags/SavedItemTagPicker.tsx": {
+    responsibility: "Persist tags on a saved Document or File.",
+    states: [
+      "Toggle an independent tag, replace or clear one scoped group value",
+      "Saving, retryable failure, and refreshed selection after conflict",
+    ],
+    guidance:
+      "Use TagPicker for the tag group draft, or LibraryTagFilterMenu to restrict the browse results without a record write. Keep the filter in the library and the write with the opened record.",
+    usage:
+      "DocumentEditor edits the current Document. PreviewTags edits the saved File from File Details. Each owner refreshes saved data after a write. A conflict asks for a new choice from the refreshed values.",
+    exampleGap:
+      "No approved example demonstrates a saved tag write and failure. Follow the Document editor and File Details checks for persistence and the picker check for recovery.",
+    checks: [
+      "apps/desktop/src/features/documents/DocumentEditor.test.tsx",
+      "apps/desktop/src/features/attachments/AttachmentTags.test.tsx",
     ],
   },
 };
