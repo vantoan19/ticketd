@@ -86,6 +86,29 @@ with `--tag-group GROUP TAG` or the empty choice with `--no-tag-in-group GROUP`.
 Each selected group and named tag must match. `--untagged` matches zero assigned
 tags.
 
+## Artifacts
+
+An Artifact is a deliverable saved on purpose: one ID and a complete, immutable
+version listing exact Files, their roles and the member that opens first. Raw
+inputs stay ordinary Files unless you include them.
+
+```sh
+ticketd artifact save --title "Card checkout" --type design \
+  --member before=before.png --member after=after.png --member log=run.log \
+  --primary after.png --agent NAME --request-id REQUEST_ID
+```
+
+`--member ROLE=SOURCE` or `ROLE:NAME=SOURCE` repeats. SOURCE is a path, copied
+into a new File, or an existing File as `file:ID`, `file:ID~REVISION` or its
+`ticketd://attachment/` link. Give NAME for an existing File. A live external
+file is refused: download it and save the path. Types are `design`, `image`,
+`video`, `audio`, `presentation`, `spreadsheet` and `file` (default). All
+members save together or none do. Retry with the same request ID and input.
+
+`artifact list` and `artifact show ID` read saved Artifacts. `artifact export ID
+NEW_FOLDER` copies every member of the current (or `--version VERSION_ID`)
+version. Later File saves, history expiry and cleanup do not change a version.
+
 ## Write Documents people can skim
 
 People decide in seconds whether to read a Document, so make the point easy to find.
