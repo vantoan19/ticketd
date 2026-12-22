@@ -2265,7 +2265,18 @@ export function ChatDetail({
     [id],
   );
   const rememberRecordOpener = useCallback(() => {
-    const element = document.activeElement;
+    const focused = document.activeElement;
+    const context = focused?.closest(
+      '[data-slot="popover-content"][aria-label="Chat context"]',
+    );
+    const trigger =
+      context &&
+      Array.from(
+        layout.current?.querySelectorAll<HTMLButtonElement>(
+          "[data-context][aria-controls]",
+        ) ?? [],
+      ).find((button) => button.getAttribute("aria-controls") === context.id);
+    const element = trigger || focused;
     if (
       !(element instanceof HTMLElement) ||
       !layout.current?.contains(element) ||
@@ -2546,12 +2557,16 @@ export function ChatDetail({
     remainingMainWidth(layoutWidth, true, panelWidth, 0) < MIN_MAIN_WIDTH;
   const maximized = tabsPanelOpen && (singlePaneTabs || inspectorMaximized);
   const pendingRestoreRef = useRef<
-    "back" | "close" | "return-from-tabs" | null
+    "back" | "close" | "return-from-tabs" | "review-draft" | null
   >(null);
-  function returnFromTabs() {
-    pendingRestoreRef.current = "return-from-tabs";
+  function returnFromTabs(
+    destination: "return-from-tabs" | "review-draft" = "return-from-tabs",
+  ) {
+    pendingRestoreRef.current =
+      besideTicket && destination === "return-from-tabs" ? null : destination;
     tabs.setPanelOpen(false);
     mainTabs?.registry.setPanelOpen(false);
+    besideTicket?.onClose("dismiss");
   }
   function toggleTabsLayout() {
     if (singlePaneTabs) returnFromTabs();
@@ -2600,6 +2615,20 @@ export function ChatDetail({
     if (inspecting) return;
     const pendingRestore = pendingRestoreRef.current;
     if (!pendingRestore) return;
+    if (pendingRestore === "review-draft") {
+      pendingRestoreRef.current = null;
+      const composer = layout.current?.querySelector<HTMLTextAreaElement>(
+        ".chat-pane form.chat-composer textarea",
+      );
+      if (composer) {
+        composer.focus({ preventScroll: true });
+        composer.setSelectionRange(
+          composer.value.length,
+          composer.value.length,
+        );
+      }
+      return;
+    }
     if (pendingRestore === "return-from-tabs") {
       // The Chat list restores its split width on the first frame after Tabs closes.
       const focusAtReturn = document.activeElement;
@@ -3375,6 +3404,9 @@ export function ChatDetail({
           onWidthChange={setPreferredPanelWidth}
           onToggleExpand={toggleTabsLayout}
           onCloseTab={closeTab}
+          onShowReviewDraft={
+            singlePaneTabs ? () => returnFromTabs("review-draft") : undefined
+          }
           besideTicket={besideTicket}
           allowFloatingComposer={
             !singlePaneTabs &&
