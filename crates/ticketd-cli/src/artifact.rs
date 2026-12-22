@@ -3,8 +3,9 @@ use std::{io::Write, path::PathBuf};
 use clap::{Subcommand, ValueEnum};
 use serde::Serialize;
 use ticketd_core::{
-    Artifact, ArtifactEdit, ArtifactReference, ArtifactRevision, ArtifactSave, ArtifactSaveStatus,
-    ArtifactSource, ArtifactStart, ArtifactType, NewArtifact, NewArtifactMember, Workspace,
+    ArtifactEdit, ArtifactReference, ArtifactReview, ArtifactRevision, ArtifactSave,
+    ArtifactSaveStatus, ArtifactSource, ArtifactStart, ArtifactType, NewArtifact,
+    NewArtifactMember, Workspace,
 };
 
 pub(crate) type Failure = Box<dyn std::error::Error>;
@@ -117,6 +118,28 @@ pub enum ArtifactCommand {
         #[arg(long)]
         request_id: Option<String>,
     },
+    /// Record that you accept exactly this version. It never carries to another version,
+    /// including a restore of it, and a tag such as approved is not an acceptance.
+    /// Every member must be available
+    Accept {
+        id: String,
+        /// The version ID you are accepting
+        #[arg(long)]
+        version: String,
+        /// The agent accepting; omit when the person accepts
+        #[arg(long)]
+        agent: Option<String>,
+        #[arg(long)]
+        request_id: Option<String>,
+    },
+    /// Check again that every exact member of a version is available, naming the
+    /// missing ones. It changes nothing, so use it to retry after restoring contents
+    Check {
+        id: String,
+        /// A version ID
+        #[arg(long)]
+        version: Option<String>,
+    },
     /// Change the title, summary or tags without adding a version
     Edit {
         id: String,
@@ -136,7 +159,8 @@ pub enum ArtifactCommand {
     Choices(crate::artifact_choice::ChoiceCommand),
     /// List every version of an Artifact, including non-current conflicting saves
     History { id: String },
-    /// Show an Artifact with its current version, or another of its versions
+    /// Show an Artifact with its current version, or another of its versions, whether it
+    /// is complete, who accepted it and the latest accepted version
     Show {
         id: String,
         /// A version ID
@@ -158,6 +182,10 @@ pub enum ArtifactCommand {
         /// A version ID
         #[arg(long)]
         version: Option<String>,
+        /// Copy only this member (repeatable). Available members of an incomplete
+        /// version can be exported this way
+        #[arg(long, value_name = "NAME")]
+        member: Vec<String>,
     },
 }
 
@@ -165,7 +193,7 @@ pub enum ArtifactCommand {
 #[derive(Serialize)]
 struct Shown {
     #[serde(flatten)]
-    artifact: Artifact,
+    artifact: ArtifactReview,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     references: Vec<ArtifactReference>,
 }
@@ -182,9 +210,11 @@ impl ArtifactCommand {
         match self {
             Self::Save { request_id, .. }
             | Self::Revise { request_id, .. }
-            | Self::Restore { request_id, .. } => request_id.as_deref(),
+            | Self::Restore { request_id, .. }
+            | Self::Accept { request_id, .. } => request_id.as_deref(),
             Self::Choices(command) => command.request_id(),
-            Self::Edit { .. }
+            Self::Check { .. }
+            | Self::Edit { .. }
             | Self::History { .. }
             | Self::Show { .. }
             | Self::List { .. }
@@ -411,6 +441,20 @@ pub fn run(
             )?,
             output,
         )?,
+        ArtifactCommand::Accept {
+            id,
+            version,
+            agent,
+            request_id,
+        } => serde_json::to_string(&workspace.accept_artifact(
+            &request_or_new(request_id),
+            &id,
+            &version,
+            agent.as_deref(),
+        )?)?,
+        ArtifactCommand::Check { id, version } => {
+            serde_json::to_string(&workspace.artifact_availability(&id, version.as_deref())?)?
+        }
         ArtifactCommand::Edit {
             id,
             title,
@@ -432,14 +476,20 @@ pub fn run(
         ArtifactCommand::Links(command) => crate::artifact_links::run(workspace, command)?,
         ArtifactCommand::Choices(command) => crate::artifact_choice::run(workspace, command)?,
         ArtifactCommand::Show { id, version } => serde_json::to_string(&Shown {
-            artifact: workspace.artifact(&id, version.as_deref())?,
+            artifact: workspace.artifact_review(&id, version.as_deref())?,
             references: workspace.artifact_references(&id)?,
         })?,
         ArtifactCommand::List { limit, offset } => {
             serde_json::to_string(&workspace.artifacts(limit, offset)?)?
         }
-        ArtifactCommand::Export { id, path, version } => {
-            let artifact = workspace.export_artifact(&id, version.as_deref(), &path)?;
+        ArtifactCommand::Export {
+            id,
+            path,
+            version,
+            member,
+        } => {
+            let artifact =
+                workspace.export_artifact_members(&id, version.as_deref(), &member, &path)?;
             serde_json::to_string(&Exported {
                 id: &artifact.id,
                 version_id: &artifact.version.id,

@@ -13,9 +13,10 @@ pub use artifact_links::{
     ArtifactResolution, ArtifactTarget, LinkedArtifact,
 };
 pub use artifacts::{
-    Artifact, ArtifactConflict, ArtifactEdit, ArtifactHistoryEntry, ArtifactListing, ArtifactMember,
-    ArtifactRevision, ArtifactSave, ArtifactSaveStatus, ArtifactSource, ArtifactStart,
-    ArtifactType, ArtifactVersion, NewArtifact, NewArtifactMember,
+    Artifact, ArtifactAcceptance, ArtifactAvailability, ArtifactConflict, ArtifactEdit,
+    ArtifactHistoryEntry, ArtifactListing, ArtifactMember, ArtifactReview, ArtifactRevision,
+    ArtifactSave, ArtifactSaveStatus, ArtifactSource, ArtifactStart, ArtifactType, ArtifactVersion,
+    MissingArtifactMember, NewArtifact, NewArtifactMember,
 };
 mod backlinks;
 pub use backlinks::{

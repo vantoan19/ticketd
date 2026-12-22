@@ -123,10 +123,7 @@ fn history(workspace: &Workspace, id: &str) -> BTreeSet<String> {
 }
 
 /// Each reference of the ticket as its pin and what it reaches.
-fn targets(
-    workspace: &Workspace,
-    owner: &ArtifactOwner,
-) -> Vec<(Option<String>, ArtifactTarget)> {
+fn targets(workspace: &Workspace, owner: &ArtifactOwner) -> Vec<(Option<String>, ArtifactTarget)> {
     workspace
         .linked_artifacts(owner)
         .unwrap()
@@ -242,7 +239,11 @@ fn conflict_and_choice(
         assert_eq!(conflict.base_version_id, v2);
         assert_eq!(artifact.version.id, v2);
         assert_eq!(
-            conflict.contenders.iter().map(|v| v.id.clone()).collect::<BTreeSet<_>>(),
+            conflict
+                .contenders
+                .iter()
+                .map(|v| v.id.clone())
+                .collect::<BTreeSet<_>>(),
             set(&[&a3, &b3])
         );
         // The two v3s are told apart by who saved them and where.
@@ -253,19 +254,31 @@ fn conflict_and_choice(
             .collect();
         assert_eq!(authors.len(), 2, "{authors:?}");
         assert!(authors.iter().all(|(_, device)| device.is_some()));
-        assert_eq!(contents(workspace, &id, &a3), set(&["archive C", "cover 1"]));
-        assert_eq!(contents(workspace, &id, &b3), set(&["archive B", "cover 2"]));
-        assert_eq!(contents(workspace, &id, &v2), set(&["archive B", "cover 1"]));
+        assert_eq!(
+            contents(workspace, &id, &a3),
+            set(&["archive C", "cover 1"])
+        );
+        assert_eq!(
+            contents(workspace, &id, &b3),
+            set(&["archive B", "cover 2"])
+        );
+        assert_eq!(
+            contents(workspace, &id, &v2),
+            set(&["archive B", "cover 1"])
+        );
         let out = directory.path().join("unresolved");
         assert!(workspace.export_artifact(&id, None, &out).is_err());
         assert!(workspace.artifacts(10, 0).unwrap()[0].unresolved);
         let targets = targets(workspace, &owner);
-        assert!(matches!(
-            &targets[..],
-            [(None, ArtifactTarget::Unresolved { candidates }), (Some(pin), ArtifactTarget::Version { version_id, .. })]
-                | [(Some(pin), ArtifactTarget::Version { version_id, .. }), (None, ArtifactTarget::Unresolved { candidates })]
-                if candidates.len() == 2 && pin == &a3 && version_id == &a3
-        ), "{targets:?}");
+        assert!(
+            matches!(
+                &targets[..],
+                [(None, ArtifactTarget::Unresolved { candidates }), (Some(pin), ArtifactTarget::Version { version_id, .. })]
+                    | [(Some(pin), ArtifactTarget::Version { version_id, .. }), (None, ArtifactTarget::Unresolved { candidates })]
+                    if candidates.len() == 2 && pin == &a3 && version_id == &a3
+            ),
+            "{targets:?}"
+        );
     }
     assert_eq!(waiting(&a, &id), waiting(&b, &id));
 
@@ -300,8 +313,14 @@ fn conflict_and_choice(
             resolved,
             BTreeSet::from([(None, b3.clone()), (Some(a3.clone()), a3.clone())])
         );
-        assert_eq!(contents(workspace, &id, &a3), set(&["archive C", "cover 1"]));
-        assert_eq!(contents(workspace, &id, &b3), set(&["archive B", "cover 2"]));
+        assert_eq!(
+            contents(workspace, &id, &a3),
+            set(&["archive C", "cover 1"])
+        );
+        assert_eq!(
+            contents(workspace, &id, &b3),
+            set(&["archive B", "cover 2"])
+        );
     }
 }
 
@@ -541,9 +560,15 @@ fn lineage_metadata_and_stale_saves_travel_without_making_conflicts() {
         let artifact = workspace.artifact(&id, None).unwrap();
         assert_eq!(artifact.unresolved, None);
         assert_eq!(artifact.current_version_id, restored.version.id);
-        assert_eq!(artifact.version.restored_from_id, Some(v1.version.id.clone()));
+        assert_eq!(
+            artifact.version.restored_from_id,
+            Some(v1.version.id.clone())
+        );
         let stale = workspace.artifact(&id, Some(&stale.version.id)).unwrap();
-        assert_eq!(stale.version.starting_version_id, Some(v1.version.id.clone()));
+        assert_eq!(
+            stale.version.starting_version_id,
+            Some(v1.version.id.clone())
+        );
     }
     // An explicit link travels, and so does its removal.
     let plan = devices.workspaces[0].create_plan("Launch").unwrap().id;
@@ -552,7 +577,13 @@ fn lineage_metadata_and_stale_saves_travel_without_making_conflicts() {
         .link_artifact(&id, &owner, &ArtifactPin::Default, Some("a"))
         .unwrap();
     settle(&mut devices);
-    assert_eq!(devices.workspaces[1].linked_artifacts(&owner).unwrap().len(), 1);
+    assert_eq!(
+        devices.workspaces[1]
+            .linked_artifacts(&owner)
+            .unwrap()
+            .len(),
+        1
+    );
     devices.workspaces[1]
         .unlink_artifact(&id, &owner, None)
         .unwrap();
@@ -577,4 +608,33 @@ fn lineage_metadata_and_stale_saves_travel_without_making_conflicts() {
             ["payments".to_owned()]
         );
     }
+}
+
+#[test]
+fn acceptances_travel_and_two_made_apart_under_one_name_are_both_kept() {
+    let mut devices = Devices::new(&["Desk A", "Desk B"]);
+    let directory = devices.desks.directory.path().to_owned();
+    let v1 = first(&mut devices.workspaces[0], &directory.join("a"));
+    settle(&mut devices);
+    let (id, version) = (v1.id.clone(), v1.version.id.clone());
+    for (device, workspace) in devices.workspaces.iter_mut().enumerate() {
+        workspace
+            .accept_artifact(&format!("accept-{device}"), &id, &version, Some("Ari"))
+            .unwrap();
+    }
+    settle(&mut devices);
+
+    let accepted = |workspace: &Workspace| {
+        workspace
+            .artifact_review(&id, Some(&version))
+            .unwrap()
+            .acceptances
+            .into_iter()
+            .map(|accepted| (accepted.id, accepted.by))
+            .collect::<BTreeSet<_>>()
+    };
+    let on_a = accepted(&devices.workspaces[0]);
+    assert_eq!(on_a.len(), 2);
+    assert!(on_a.iter().all(|(_, by)| by == "Ari"));
+    assert_eq!(accepted(&devices.workspaces[1]), on_a);
 }

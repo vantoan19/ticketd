@@ -364,7 +364,9 @@ After the header comes one `artifact_version` section for each version: `number`
 
 An `artifact_choice` section records a person settling versions saved apart: `chosen`, `contenders` (the versions they chose between), `seen` (earlier choices already known), `created_at` and `origin`.
 
-A version and a choice never change, so two desktops combine their sections by ID and none is removed. Which version is current is not stored: each desktop derives it from the sections. Versions saved apart from the same base leave it unresolved until a choice names them all.
+An `artifact_acceptance` section records who accepted one exact version: `version`, `created_at` and `origin`.
+
+A version, a choice and an acceptance never change, so two desktops combine their sections by ID and none is removed. Which version is current is not stored: each desktop derives it from the sections. Versions saved apart from the same base leave it unresolved until a choice names them all.
 
 Every payload a version names is stored in `attachments/` under its payload ID before the file that names it is written, and the File's identity is in `attachments.json`. A file whose payloads cannot be offered from a desktop waits there. A desktop that downloads Files automatically fetches the payloads it is missing and checks each against its SHA-256. Older desktops do not read `artifacts/`. No Chat, draft or path on a disk is written.
 

@@ -21,16 +21,23 @@ use crate::{
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
-    migrations: &[Migration {
-        id: "artifacts.sync",
-        requires: &[
-            "artifacts.versions",
-            "artifacts.revisions",
-            "artifacts.references",
-        ],
-        apply: |tx| {
-            tx.execute_batch(
-                "-- A save whose starting version was no longer current. It is history,
+    migrations: &[
+        Migration {
+            id: "artifacts.acceptance_sync",
+            requires: &["artifacts.sync", "artifacts.acceptances"],
+            apply: |tx| capture::capture_artifact_acceptances(tx),
+            tables: &[],
+        },
+        Migration {
+            id: "artifacts.sync",
+            requires: &[
+                "artifacts.versions",
+                "artifacts.revisions",
+                "artifacts.references",
+            ],
+            apply: |tx| {
+                tx.execute_batch(
+                    "-- A save whose starting version was no longer current. It is history,
                 -- never a contender for current.
                 CREATE TABLE artifact_kept_aside (
                     version_id TEXT NOT NULL PRIMARY KEY
@@ -47,28 +54,29 @@ pub(crate) const STORAGE: Storage = Storage {
                     seen TEXT NOT NULL,
                     origin TEXT NOT NULL
                 );",
-            )?;
-            capture::capture_table(tx, "artifacts", RecordKind::Artifact, "id")?;
-            for table in [
-                "artifact_versions",
-                "artifact_tags",
-                "artifact_references",
-                "artifact_kept_aside",
-                "artifact_choices",
-            ] {
-                capture::capture_table(tx, table, RecordKind::Artifact, "artifact_id")?;
-            }
-            Ok(())
+                )?;
+                capture::capture_table(tx, "artifacts", RecordKind::Artifact, "id")?;
+                for table in [
+                    "artifact_versions",
+                    "artifact_tags",
+                    "artifact_references",
+                    "artifact_kept_aside",
+                    "artifact_choices",
+                ] {
+                    capture::capture_table(tx, table, RecordKind::Artifact, "artifact_id")?;
+                }
+                Ok(())
+            },
+            tables: &[
+                Table::exported("artifact_kept_aside", "version_id, artifact_id", Moves),
+                Table::exported(
+                    "artifact_choices",
+                    "id, artifact_id, chosen_id, contenders, seen, origin",
+                    Moves,
+                ),
+            ],
         },
-        tables: &[
-            Table::exported("artifact_kept_aside", "version_id, artifact_id", Moves),
-            Table::exported(
-                "artifact_choices",
-                "id, artifact_id, chosen_id, contenders, seen, origin",
-                Moves,
-            ),
-        ],
-    }],
+    ],
 };
 
 /// One person's choice between competing versions.

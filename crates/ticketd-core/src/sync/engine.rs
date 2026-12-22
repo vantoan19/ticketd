@@ -1241,11 +1241,13 @@ fn merge_records(
             part(Some(remote), id),
         );
         let kept = match (b, l, r) {
-            // Versions and choices are never removed: a side without one has not seen it.
+            // Versions, choices and acceptances are never removed: a side without one has not seen it.
             (_, Some(kept), None) | (_, None, Some(kept))
                 if matches!(
                     kept.kind,
-                    SyncPartKind::ArtifactVersion | SyncPartKind::ArtifactChoice
+                    SyncPartKind::ArtifactVersion
+                        | SyncPartKind::ArtifactChoice
+                        | SyncPartKind::ArtifactAcceptance
                 ) =>
             {
                 Some(kept)
@@ -1580,6 +1582,13 @@ fn winning_layout(
     Ok(record.filter(|record| record.kind == SyncKind::TicketTagLayout && record.id == key.id))
 }
 
+/// What the run's listing told the upload step about the storage.
+struct Listed {
+    layout: Option<LayoutStatus>,
+    /// Artifact member payloads already stored.
+    payloads: BTreeSet<String>,
+}
+
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Progress through the fixed cohort of changed records a pass checks for
 /// upload. A processed record may have been written, already match the remote,
@@ -1715,7 +1724,7 @@ impl Workspace {
                     && file.key.id == ticket_tags::LAYOUT_ID
             })
             .map(|file| file.version.clone());
-        let mut payloads = super::artifacts::stored_payloads(self, &listing)?;
+        let payloads = super::artifacts::stored_payloads(self, &listing)?;
         let held = self.retry_displaced_pages(remote, folder)?;
         let arrived = self.download(remote, folder, listing, &held)?;
         self.withdraw_agreed_conflicts()?;
@@ -1729,15 +1738,8 @@ impl Workspace {
         }
         ticket_tags::withdraw_obsolete_conflicts(&self.connection)?;
         self.drop_loops()?;
-        self.upload(
-            remote,
-            folder,
-            device,
-            layout,
-            &held,
-            &mut payloads,
-            observe,
-        )
+        let mut listed = Listed { layout, payloads };
+        self.upload(remote, folder, device, &mut listed, &held, observe)
     }
 
     fn retry_displaced_pages(
@@ -2606,9 +2608,8 @@ impl Workspace {
         remote: &dyn RemoteStorage,
         folder: &str,
         device: &str,
-        listed_layout: Option<LayoutStatus>,
+        listed: &mut Listed,
         held: &BTreeSet<RemoteKey>,
-        payloads: &mut BTreeSet<String>,
         observe: &mut dyn FnMut(Option<SyncUploadProgress>),
     ) -> Result<usize, Error> {
         // A record that never synced uploads even if it predates change capture.
@@ -2680,7 +2681,7 @@ impl Workspace {
             .iter()
             .any(|(kind, _)| ticket_tags::collection(*kind).is_some())
         {
-            if listed_layout == Some(LayoutStatus::Unreadable) {
+            if listed.layout == Some(LayoutStatus::Unreadable) {
                 held_membership = MembershipHold::Unconfirmed;
             } else {
                 let layout = stored(
@@ -2688,7 +2689,7 @@ impl Workspace {
                     SyncKind::TicketTagLayout,
                     ticket_tags::LAYOUT_ID,
                 )?;
-                if listed_layout == Some(LayoutStatus::Pending) || layout.wanted.is_some() {
+                if listed.layout == Some(LayoutStatus::Pending) || layout.wanted.is_some() {
                     held_membership = MembershipHold::Changed(ticket_tags::unpublished_membership(
                         &self.connection,
                         layout.base.as_ref(),
@@ -2703,7 +2704,11 @@ impl Workspace {
                 // Every payload is in the storage before the file that names it.
                 if kind == SyncKind::Artifact
                     && !super::artifacts::upload_payloads(
-                        self, remote, folder, &dirty.id, payloads,
+                        self,
+                        remote,
+                        folder,
+                        &dirty.id,
+                        &mut listed.payloads,
                     )?
                 {
                     continue;

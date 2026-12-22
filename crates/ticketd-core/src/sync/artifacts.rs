@@ -20,7 +20,8 @@ use super::{
 use crate::sync_files::{MissingTarget, is_guid, text};
 use crate::{
     ArtifactMember, ArtifactVersion, Error, RecordOrigin, SyncKind, SyncPart, SyncPartKind,
-    SyncRecord, SyncValue, Workspace, artifact_heads, artifacts, attachment_revisions, attachments, tags,
+    SyncRecord, SyncValue, Workspace, artifact_heads, artifacts, attachment_revisions, attachments,
+    tags,
 };
 
 fn bad(reason: impl Into<String>) -> Error {
@@ -50,7 +51,11 @@ fn version_part(version: &ArtifactVersion, kept_aside: bool) -> Result<SyncPart,
     }
     field(&mut fields, "created_at", &version.origin.created_at);
     field(&mut fields, "primary", &version.primary);
-    field(&mut fields, "origin", serde_json::to_string(&version.origin)?);
+    field(
+        &mut fields,
+        "origin",
+        serde_json::to_string(&version.origin)?,
+    );
     field(
         &mut fields,
         "members",
@@ -207,6 +212,13 @@ fn versions(record: &SyncRecord) -> Result<Vec<ArtifactVersion>, Error> {
         .collect()
 }
 
+fn acceptance_parts(record: &SyncRecord) -> impl Iterator<Item = &SyncPart> {
+    record
+        .parts
+        .iter()
+        .filter(|part| part.kind == SyncPartKind::ArtifactAcceptance)
+}
+
 fn choice_parts(record: &SyncRecord) -> impl Iterator<Item = &SyncPart> {
     record
         .parts
@@ -251,9 +263,20 @@ pub(crate) fn validate(record: &SyncRecord) -> Result<(), Error> {
     links(&record.fields)?;
     let ids: HashSet<&String> = versions.iter().map(|version| &version.id).collect();
     for part in choice_parts(record) {
-        let (chosen, contenders) = (required(part, "chosen")?.to_owned(), set(part, "contenders"));
+        let (chosen, contenders) = (
+            required(part, "chosen")?.to_owned(),
+            set(part, "contenders"),
+        );
         if !contenders.contains(&chosen) || !contenders.iter().all(|id| ids.contains(id)) {
             return Err(bad("a choice names a version that the file does not hold"));
+        }
+    }
+    for part in acceptance_parts(record) {
+        let version = required(part, "version")?;
+        if !ids.iter().any(|id| id.as_str() == version) {
+            return Err(bad(
+                "an acceptance names a version that the file does not hold",
+            ));
         }
     }
     Ok(())
@@ -368,6 +391,31 @@ pub(crate) fn read(connection: &Connection, id: &str) -> Result<Option<SyncRecor
             fields,
         });
     }
+    let mut statement = connection.prepare(
+        "SELECT a.id, a.version_id, a.origin FROM artifact_acceptances a
+         JOIN artifact_versions v ON v.id = a.version_id WHERE v.artifact_id = ?1",
+    )?;
+    let acceptances = statement
+        .query_map([id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (acceptance, version, origin) in acceptances {
+        let mut fields = BTreeMap::new();
+        field(&mut fields, "version", version);
+        let made: RecordOrigin = serde_json::from_str(&origin)?;
+        field(&mut fields, "created_at", made.created_at);
+        field(&mut fields, "origin", origin);
+        parts.push(SyncPart {
+            kind: SyncPartKind::ArtifactAcceptance,
+            id: acceptance,
+            fields,
+        });
+    }
     parts.sort_by(|a, b| a.order().cmp(&b.order()));
     Ok(Some(SyncRecord {
         kind: SyncKind::Artifact,
@@ -459,6 +507,13 @@ pub(crate) fn apply(
             ],
         )?;
     }
+    // Every version is in place by now. Two acceptances of one version are both kept.
+    for part in acceptance_parts(record) {
+        connection.execute(
+            "INSERT OR IGNORE INTO artifact_acceptances(id, version_id, origin) VALUES (?1, ?2, ?3)",
+            params![part.id, required(part, "version")?, required(part, "origin")?],
+        )?;
+    }
     artifact_heads::settle(connection, &record.id)?;
     Ok(missing
         .into_iter()
@@ -517,7 +572,10 @@ pub(crate) fn stored_payloads(
 }
 
 /// Every member of every version of an Artifact.
-fn members(connection: &Connection, artifact_id: Option<&str>) -> Result<Vec<ArtifactMember>, Error> {
+fn members(
+    connection: &Connection,
+    artifact_id: Option<&str>,
+) -> Result<Vec<ArtifactMember>, Error> {
     let mut statement = connection.prepare(
         "SELECT DISTINCT m.attachment_id, m.payload_id, m.filename, m.size_bytes, m.sha256
          FROM artifact_members m JOIN artifact_versions v ON v.id = m.version_id

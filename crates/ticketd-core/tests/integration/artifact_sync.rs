@@ -214,9 +214,7 @@ fn no_record_names_a_payload_that_is_not_stored_and_a_retry_finishes_the_transfe
     for nth in 1.. {
         let desks = desks();
         let mut origin = desks.desk("A");
-        origin
-            .sync_upload_workspace(&desks.remote, "Test")
-            .unwrap();
+        origin.sync_upload_workspace(&desks.remote, "Test").unwrap();
         origin.sync_now(&desks.remote).unwrap();
         let saved = handoff(&mut origin, desks.directory.path());
         let writes = |remote: &FakeRemote| {
@@ -265,9 +263,7 @@ fn no_record_names_a_payload_that_is_not_stored_and_a_retry_finishes_the_transfe
 fn a_member_that_fails_to_download_is_named_and_can_be_retried() {
     let desks = desks();
     let mut origin = desks.desk("A");
-    origin
-        .sync_upload_workspace(&desks.remote, "Test")
-        .unwrap();
+    origin.sync_upload_workspace(&desks.remote, "Test").unwrap();
     let saved = handoff(&mut origin, desks.directory.path());
     origin.sync_now(&desks.remote).unwrap();
 
@@ -288,6 +284,8 @@ fn a_member_that_fails_to_download_is_named_and_can_be_retried() {
         RemoteKey::new(RemoteKind::Attachment, &screen.payload_id),
         RemoteError::Other("offline".into()),
     );
-    reader.download_artifact(&desks.remote, &saved.id, None).unwrap();
+    reader
+        .download_artifact(&desks.remote, &saved.id, None)
+        .unwrap();
     assert!(reader.export_artifact(&saved.id, None, &out).is_err());
 }

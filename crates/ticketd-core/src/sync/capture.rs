@@ -185,6 +185,23 @@ pub(crate) fn capture_table(
     Ok(())
 }
 
+/// Acceptances name their Artifact only through the version, and are only ever added.
+pub(crate) fn capture_artifact_acceptances(connection: &Connection) -> Result<(), Error> {
+    let kind = RecordKind::Artifact.as_str();
+    connection.execute_batch(&format!(
+        "CREATE TRIGGER sync_capture_artifact_acceptances_insert AFTER INSERT ON artifact_acceptances
+         WHEN (SELECT applying FROM sync_capture) = 0
+         BEGIN
+           UPDATE sync_capture SET marks = marks + 1;
+           INSERT INTO sync_dirty (kind, id, mark) VALUES ('{kind}',
+             (SELECT artifact_id FROM artifact_versions WHERE id = NEW.version_id),
+             (SELECT marks FROM sync_capture))
+           ON CONFLICT(kind, id) DO UPDATE SET mark = excluded.mark;
+         END;"
+    ))?;
+    Ok(())
+}
+
 /// Statements that mark the record owning `row` (`NEW` or `OLD`) dirty.
 fn mark(kind: &str, row: &str, owner: &str) -> String {
     format!(

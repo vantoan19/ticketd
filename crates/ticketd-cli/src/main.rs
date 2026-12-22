@@ -588,7 +588,7 @@ enum Command {
     /// Read or change Workspace and Project instructions
     #[command(args_conflicts_with_subcommands = true)]
     Instructions(instructions::Arguments),
-    /// Save, revise and read Artifacts: deliverables made of complete, immutable versions of Files
+    /// Save, revise, accept and read Artifacts: deliverables made of complete, immutable versions of Files
     Artifact {
         #[command(subcommand)]
         command: artifact::ArtifactCommand,
