@@ -129,8 +129,10 @@
   line-height: var(--text-caption-line);
 }
 .ticket-workspace[data-peek] :is(#detail, [data-view-id="detail"]) {
-  border-inline-start: 1px solid var(--border);
   background: var(--surface);
+}
+.ticket-workspace[data-peek] .ticket-detail {
+  border-inline-start: 1px solid var(--border);
 }
 
 /* Picking a card up: the lift shadow and a 2% scale, no tilt. */
