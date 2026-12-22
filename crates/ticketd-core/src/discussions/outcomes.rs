@@ -5,7 +5,9 @@
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
-use super::{Discussion, DiscussionSourceKind, SourceText, complete, find, source_body, writable_text};
+use super::{
+    Discussion, DiscussionSourceKind, SourceText, complete, find, source_body, writable_text,
+};
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 use crate::{Error, Ticket, TicketPatch, Workspace, read_scope};
 
@@ -236,7 +238,12 @@ impl Workspace {
         self.in_write_scope(|workspace| {
             let conn = &workspace.connection;
             if let Some(made) = already_made(conn, action_id, discussion_id, kind)? {
-                return workspace.show_ticket(&made);
+                let reference: String = conn.query_row(
+                    "SELECT reference FROM tickets WHERE id = ?1",
+                    [&made],
+                    |row| row.get(0),
+                )?;
+                return workspace.show_ticket(&reference);
             }
             let discussion = find(conn, discussion_id)?;
             writable_text(conn, &discussion.source)?;

@@ -655,10 +655,7 @@ export function TicketPage({
         <RailPlacement value="column">
           <div className="detail-connected">
             {active && !peeking && (
-              <TicketOrigins
-                reference={ticket.reference}
-                revision={revision}
-              />
+              <TicketOrigins reference={ticket.reference} revision={revision} />
             )}
             {runs}
             {files}
