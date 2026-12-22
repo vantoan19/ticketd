@@ -213,3 +213,32 @@ fn a_plan_invitation_has_one_chat_that_leads_back_and_holds_after_a_change() {
         Err(Error::PlanArchived)
     ));
 }
+
+#[test]
+fn an_agent_can_be_asked_with_the_first_words_of_a_plan_discussion() {
+    let (_dir, mut workspace, ids) = invitable();
+    let preview = workspace
+        .preview_new_plan_discussion_context(&ids.plan, &ids.agent, &[])
+        .unwrap();
+    let surrounding = preview.last().unwrap().id.clone();
+    let mut draft = ids.request();
+    draft.excluded = vec![surrounding];
+
+    let request = workspace
+        .request_agent_in_new_plan_discussion(&ids.plan, draft.clone())
+        .unwrap();
+
+    assert_eq!(
+        workspace
+            .request_agent_in_new_plan_discussion(&ids.plan, draft)
+            .unwrap(),
+        request
+    );
+    let thread = workspace.discussion(&request.discussion_id, 50, 0).unwrap();
+    assert_eq!(thread.discussion.source, DiscussionSource::plan(&ids.plan));
+    assert_eq!(thread.entries.len(), 1);
+    let sent = workspace
+        .preview_agent_context(&request.discussion_id, &ids.agent, &[])
+        .unwrap();
+    assert_eq!(sent.len(), preview.len());
+}
