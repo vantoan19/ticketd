@@ -1254,8 +1254,7 @@ function InboxContent({
                         else if (e.reference) {
                           // This Ticket replaces the entry read before it:
                           // that entry's triage card and Chat do not stay.
-                          if (!triage?.selectionVersion)
-                            selectionVersion.current += 1;
+                          selectionVersion.current += 1;
                           triage?.choose(null);
                           select(e.reference);
                         }

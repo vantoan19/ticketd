@@ -90,7 +90,7 @@ function EventGroup({
   transformTemplate,
   children,
 }: {
-  icon: LucideIcon;
+  icon: LucideIcon | DesktopIconName;
   summary: string;
   time: React.ReactNode;
   chevron?: boolean;
@@ -117,7 +117,11 @@ function EventGroup({
           onClick={() => setOpen((value) => !value)}
         >
           <span className="ui-event-row-badge">
-            <Icon aria-hidden="true" />
+            {typeof Icon === "string" ? (
+              <DesktopIcon name={Icon} size={14} />
+            ) : (
+              <Icon aria-hidden="true" />
+            )}
           </span>
           <span className="ui-event-group-summary">{summary}</span>
           {chevron && (
