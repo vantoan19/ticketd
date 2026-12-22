@@ -109,6 +109,25 @@ members save together or none do. Retry with the same request ID and input.
 NEW_FOLDER` copies every member of the current (or `--version VERSION_ID`)
 version. Later File saves, history expiry and cleanup do not change a version.
 
+Continue the same Artifact instead of saving a new one. Every change is a
+complete new version on the version you started from:
+
+```sh
+ticketd artifact revise ID --expect VERSION_ID --replace after.png=new.png --agent NAME
+ticketd artifact restore ID --version OLD_VERSION_ID --expect VERSION_ID
+```
+
+`--add`, `--replace NAME=SOURCE`, `--remove NAME`, `--role NAME=ROLE` and
+`--primary NAME` change the expected version's set. Or give the complete set with
+`--member` (SOURCE `member:NAME` keeps one). An unchanged save reports
+`"status":"unchanged"`. If another save became current first, the command exits
+with an error: your set is kept as a non-current version (`"status":"conflict"`).
+Show the person both version IDs; do not repeat the save on the new current
+version unless they ask. `artifact history ID` lists every version.
+`artifact edit ID --title|--summary|--add-tag|--remove-tag` adds no version.
+For a competing option, use `artifact save ... --alternative-of ID
+--from-version VERSION_ID`.
+
 ## Write Documents people can skim
 
 People decide in seconds whether to read a Document, so make the point easy to find.

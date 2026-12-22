@@ -7,6 +7,7 @@
 mod support;
 
 mod artifact_links;
+mod artifact_revisions;
 mod artifacts;
 mod attachment_backups;
 mod attachment_browse;
