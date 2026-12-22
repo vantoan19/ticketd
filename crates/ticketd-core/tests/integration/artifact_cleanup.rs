@@ -5,6 +5,7 @@
 use std::{fs, path::Path};
 
 use chrono::{Duration, Utc};
+use ticketd_core::sync::remote::{RemoteKey, RemoteKind, RemoteOp};
 use ticketd_core::{
     Artifact, ArtifactCleanupStatus, ArtifactOwner, ArtifactPin, ArtifactReleaseStatus,
     ArtifactRevision, ArtifactSource, ArtifactTarget, ArtifactType, NewArtifact, NewArtifactMember,
@@ -822,4 +823,56 @@ fn a_release_purged_before_it_was_ever_synced_still_reaches_another_desktop() {
         status(reader, &id, &v1.version.id),
         ArtifactCleanupStatus::Released
     );
+}
+
+#[test]
+fn releasing_and_cleaning_up_removes_nothing_from_sync_storage() {
+    let mut devices = Devices::new(&["Desk A", "Desk B"]);
+    let dir = devices.desks.directory.path().to_owned();
+    let v1 = save(
+        &mut devices.workspaces[0],
+        vec![written(&dir, "a.txt", "a1")],
+    );
+    let id = v1.id.clone();
+    revise(
+        &mut devices.workspaces[0],
+        "2",
+        &id,
+        &v1.version.id,
+        vec![written(&dir, "a.txt", "a2")],
+    );
+    settle(&mut devices);
+    let before = devices.remote.stored_versions(&devices.folder);
+    let calls = devices.remote.calls().len();
+
+    release(&mut devices.workspaces[0], "release", &id, &v1.version.id);
+    // The release itself does not touch the storage.
+    assert_eq!(devices.remote.calls().len(), calls);
+    let file = v1.version.members[0].file_id.clone();
+    purge(&mut devices.workspaces[0], &file);
+    expire_much_later(&devices.workspaces[0]);
+    settle(&mut devices);
+
+    // The transport has no delete. A new operation has to be judged here.
+    for call in &devices.remote.calls()[calls..] {
+        match call {
+            RemoteOp::Folders
+            | RemoteOp::EnsureFolder
+            | RemoteOp::List
+            | RemoteOp::Download
+            | RemoteOp::Write
+            | RemoteOp::Revisions => {}
+        }
+    }
+    let after = devices.remote.stored_versions(&devices.folder);
+    let payload = RemoteKey::new(RemoteKind::Attachment, &v1.version.members[0].payload_id);
+    assert!(before.contains_key(&payload));
+    for (key, version) in &before {
+        let kept = after.get(key);
+        if key.kind == RemoteKind::Attachment {
+            assert_eq!(kept, Some(version), "{key:?}");
+        } else {
+            assert!(kept.is_some(), "{key:?}");
+        }
+    }
 }
