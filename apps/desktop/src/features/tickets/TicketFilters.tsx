@@ -89,6 +89,8 @@ type Props = {
   };
   /** Clears the filter dimensions only; the search and source tabs stay. */
   clearFilters: () => void;
+  /** The empty result can carry the clear action instead of the chip row. */
+  clearInEmptyState?: boolean;
   /** Name of the scope the list shows, for the search placeholder. */
   scopeName: string;
   /** Tickets matching now, and what the scope holds before narrowing. */
@@ -741,7 +743,7 @@ function FilterChips(p: Props & { menu: FiltersMenuState }) {
       cancelAnimationFrame(frame);
       observer?.disconnect();
     };
-  }, [key, all.length]);
+  }, [key, all.length, p.clearInEmptyState]);
   const hidden = all.length - fits;
   function returnToFilters() {
     row.current
@@ -793,20 +795,21 @@ function FilterChips(p: Props & { menu: FiltersMenuState }) {
               +{hidden} more
             </Button>
           )}
-          {all.some((chip) => chip.dimension !== "Search") && (
-            <span data-filter-tail="" className="filter-chips-tail">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  returnToFilters();
-                  p.clearFilters();
-                }}
-              >
-                Clear filters
-              </Button>
-            </span>
-          )}
+          {!p.clearInEmptyState &&
+            all.some((chip) => chip.dimension !== "Search") && (
+              <span data-filter-tail="" className="filter-chips-tail">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    returnToFilters();
+                    p.clearFilters();
+                  }}
+                >
+                  Clear filters
+                </Button>
+              </span>
+            )}
         </div>
       )}
     </Expand>

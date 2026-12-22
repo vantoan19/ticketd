@@ -2295,9 +2295,7 @@ function AppContent() {
                                                   active={view === "inbox"}
                                                   revision={revision}
                                                   selected={workspace.selected}
-                                                  onBrowse={() =>
-                                                    nav.goTo("tickets")
-                                                  }
+                                                  onBrowse={() => goTo("all")}
                                                   select={(
                                                     reference,
                                                     noteId,

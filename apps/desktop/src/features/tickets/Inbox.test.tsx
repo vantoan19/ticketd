@@ -28,6 +28,7 @@ import { Inbox } from "./Inbox";
 import { InboxAttentionProvider } from "./inbox-attention";
 import { useInboxAttention, type Attention } from "./use-inbox-attention";
 import { InboxTriageContext } from "./inbox-triage-context";
+import { InboxTriageProvider } from "./InboxTriageProvider";
 import { needsYou, type Entry } from "./inboxModel";
 import type { Entry as HistoryEntry } from "@/lib/api/history";
 import type { TicketStatus } from "@/lib/statuses";
@@ -313,6 +314,18 @@ test("an empty Needs you group stays caught up while updates remain", async () =
   expect(screen.getByText("You're all caught up")).toBeTruthy();
   expect(screen.queryByRole("radio", { name: "Unread" })).toBeNull();
   expect(screen.getByRole("heading", { name: /Updates/ })).toBeTruthy();
+});
+
+test("an empty Inbox offers a way back to All tickets", async () => {
+  store = [];
+  const browse = vi.fn();
+  render(<Inbox revision={0} select={vi.fn()} onBrowse={browse} />);
+  expect(await screen.findByText("Your Inbox is empty")).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: "Show read entries" }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Browse all tickets" }));
+  expect(browse).toHaveBeenCalledOnce();
 });
 
 test("loads older entries on request", async () => {
@@ -884,6 +897,59 @@ test("returning to the Inbox reselects an entry that sits beyond the first page"
   await waitFor(() => expect(select).toHaveBeenCalledWith("T-KQ60"));
   // Its page is revealed so the row it selects is on screen.
   expect(screen.getAllByRole("listitem")).toHaveLength(60);
+});
+
+test("only the open event is current when two Inbox events name the same ticket", async () => {
+  store[1] = { ...store[1]!, reference: "T-KQ1" };
+  render(
+    <InboxTriageProvider active>
+      <Inbox
+        revision={0}
+        select={vi.fn()}
+        selected="T-KQ1"
+        onBrowse={vi.fn()}
+      />
+    </InboxTriageProvider>,
+  );
+  const finding = await screen.findByRole("button", { name: /T-KQ1.*Finding/ });
+  fireEvent.click(finding);
+  expect(finding.closest(".inbox-entry")?.getAttribute("aria-current")).toBe(
+    "true",
+  );
+  expect(
+    document.querySelectorAll(".inbox-entry[aria-current=true]"),
+  ).toHaveLength(1);
+});
+
+test("returning after a removed event selects and focuses its next surviving neighbor", async () => {
+  store.push(entry({ id: 3, title: "Neighbor", timestamp: hours(2) }));
+  const select = vi.fn();
+  let saved: unknown;
+  const places: PlaceStore = {
+    recall: (() => saved) as PlaceStore["recall"],
+    remember: (_destination, _key, value) => {
+      saved = value;
+    },
+    forget: vi.fn(),
+  };
+  const view = () => (
+    <InboxTriageProvider active>
+      <Inbox revision={0} select={select} onBrowse={vi.fn()} places={places} />
+    </InboxTriageProvider>
+  );
+  const { unmount } = render(view());
+  fireEvent.click(
+    await screen.findByRole("button", { name: /T-KQ2.*Finding/ }),
+  );
+  unmount();
+  store = store.filter((item) => item.id !== 2);
+  select.mockClear();
+  render(view());
+  const neighbor = await screen.findByRole("button", {
+    name: /T-KQ3.*Neighbor/,
+  });
+  await waitFor(() => expect(select).toHaveBeenCalledWith("T-KQ3"));
+  expect(document.activeElement).toBe(neighbor);
 });
 
 test("right-clicking a row opens its menu: Open, mark as read, Copy reference", async () => {
