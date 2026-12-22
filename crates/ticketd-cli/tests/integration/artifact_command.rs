@@ -548,3 +548,60 @@ fn accept_keeps_the_exact_version_and_an_incomplete_one_is_named_and_refused() {
     assert_eq!(check["complete"], true);
     assert_eq!(check["version_id"], v1);
 }
+
+#[test]
+fn older_files_are_suggested_grouped_and_ungrouped_from_the_command_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let ticket = run(root, &["create", "Checkout"]);
+    let ticket = ticket["reference"].as_str().unwrap();
+    for (name, text) in [
+        ("pay.txt", "one"),
+        ("pay-v2.txt", "two"),
+        ("notes.txt", "note"),
+    ] {
+        std::fs::write(root.join(name), text).unwrap();
+        run(root, &["attachment", "add", name, "--ticket", ticket]);
+    }
+    let suggested = run(root, &["artifact", "suggest", "--ticket", ticket]);
+    assert_eq!(suggested["proposals"].as_array().unwrap().len(), 1);
+    std::fs::write(root.join("plan.json"), suggested.to_string()).unwrap();
+
+    // Naming an uncertain entry promotes it.
+    let lone = suggested["uncertain"][0]["id"].as_str().unwrap();
+    let sure = suggested["proposals"][0]["id"].as_str().unwrap();
+    let group = [
+        "artifact",
+        "group",
+        "--file",
+        "plan.json",
+        "--only",
+        sure,
+        "--only",
+        lone,
+        "--request-id",
+        "group-1",
+    ];
+    let grouped = run(root, &group);
+    assert_eq!(run(root, &group), grouped);
+    let grouping = grouped["grouping_id"].as_str().unwrap();
+    assert_eq!(grouped["groups"][1]["status"], "created");
+    assert_eq!(run(root, &["artifact", "groupings"])[0]["id"], grouping);
+
+    // The same Files cannot be grouped twice: a refusal prints the result and fails.
+    let again = output(root, &["artifact", "group", "--file", "plan.json"]);
+    assert!(!again.status.success());
+    let refused: serde_json::Value = serde_json::from_slice(&again.stdout).unwrap();
+    assert_eq!(refused["groups"][0]["status"], "refused");
+    assert!(refused["grouping_id"].is_null());
+
+    let undone = run(root, &["artifact", "ungroup", grouping]);
+    assert_eq!(undone["artifacts"][0]["status"], "removed");
+    assert_eq!(undone["artifacts"][1]["status"], "removed");
+    assert!(
+        run(root, &["artifact", "list"])
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}

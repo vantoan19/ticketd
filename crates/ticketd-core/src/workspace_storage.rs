@@ -28,6 +28,7 @@ const RECORDS: &[Storage] = &[
     crate::activities::STORAGE,
     crate::artifact_links::STORAGE,
     crate::artifacts::STORAGE,
+    crate::artifacts::grouping::STORAGE,
     crate::attachment_current_work::STORAGE,
     crate::attachment_retention::STORAGE,
     crate::attachment_revisions::STORAGE,

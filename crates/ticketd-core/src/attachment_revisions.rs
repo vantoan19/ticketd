@@ -23,6 +23,7 @@ use crate::{
 };
 
 mod duplicate_attachments;
+pub(crate) use duplicate_attachments::without_version;
 pub(crate) mod merge;
 pub use duplicate_attachments::{DuplicateAttachmentCandidate, DuplicateAttachmentGroup};
 pub(crate) mod retention;
