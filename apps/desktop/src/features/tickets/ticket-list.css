@@ -7,6 +7,7 @@
   position: relative;
 }
 .ticket-rows {
+  --ticket-row-height: 39px;
   --ticket-tags-width: 140px;
   --ticket-select-width: 24px;
   --ticket-context-width: 152px;
@@ -20,9 +21,7 @@
   align-items: flex-start;
   column-gap: 0;
   min-width: 0;
-  /* No height floor (the Item's 36px, and 44px for touch): a row closes its
-     space as it leaves (row-motion `space`), and a floor would hold it open.
-     The selection cell sets the height of a row, and a header has its own. */
+  /* Keep the wrapper free to collapse during row-motion departure. */
   min-height: 0;
   margin: 0 8px;
   padding: 0 10px 0 4px;
@@ -30,7 +29,7 @@
 /* Rows out of view skip layout and paint; the margin keeps focus rings unclipped. */
 .ticket-rows > li:not(.ticket-group-header) {
   content-visibility: auto;
-  contain-intrinsic-block-size: auto 36px;
+  contain-intrinsic-block-size: auto var(--ticket-row-height);
   overflow-clip-margin: 8px;
 }
 .ticket-list .ticket-row {
@@ -42,7 +41,7 @@
   align-items: center;
   width: 100%;
   min-width: 0;
-  height: 36px;
+  height: var(--ticket-row-height);
   padding: 0;
 }
 .ticket-row-status {
@@ -184,6 +183,10 @@
 .ticket-title-lane > [data-slot="badge"] {
   flex: none;
 }
+.ticket-row-unread {
+  display: inline-flex;
+  flex: none;
+}
 /* Keep the title readable beside a long source label and a compact work cue. */
 .ticket-list:where([data-width~="max-619"])
   .ticket-title-lane
@@ -203,7 +206,7 @@
   place-items: center;
   flex: none;
   width: var(--ticket-select-width);
-  height: 36px;
+  height: var(--ticket-row-height);
 }
 .ticket-rows input[type="checkbox"] {
   width: 14px;
@@ -310,6 +313,38 @@
   height: 1px;
   clip-path: inset(50%);
   overflow: hidden;
+}
+
+/* At narrow widths, move the blocker below the title and give its column back. */
+.ticket-list:where([data-width~="max-619"])
+  .ui-item-ledger
+  .ticket-row:has(.ticket-row-state[data-blocker]) {
+  --ticket-state-width: 0px;
+  height: 56px;
+  grid-template-rows: 24px 16px;
+  padding-block: 6px 10px;
+}
+.ticket-list:where([data-width~="max-619"])
+  .ui-item-ledger
+  .ticket-row-state[data-blocker] {
+  grid-column: 3 / -1;
+  grid-row: 2;
+  margin-left: 0;
+}
+.ticket-list:where([data-width~="max-619"])
+  .ui-item-ledger
+  .ticket-row-state[data-blocker]
+  .ticket-row-state-label {
+  position: static;
+  width: auto;
+  height: auto;
+  clip-path: none;
+}
+.ticket-list:where([data-width~="max-619"])
+  .ui-item-ledger
+  .ticket-row-state[data-blocker]
+  ~ .ticket-row-update {
+  display: none;
 }
 
 /* The bulk bar floats 8px above the bottom of the list (S4): popover surface,
@@ -536,6 +571,7 @@
     top: 6px;
   }
   .ticket-rows {
+    --ticket-row-height: 44px;
     --ticket-select-width: 44px;
   }
   .ticket-rows li.ticket-group-header {
