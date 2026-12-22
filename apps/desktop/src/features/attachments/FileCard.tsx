@@ -35,12 +35,9 @@ export function FileCardExcerpt({ text }: { text: string }) {
 }
 
 /**
- * One file or Document as a mat-framed card (10px sheet -> 4px mat -> 6px
- * preview frame), with one button that opens it. A 16:10 frame holds a labeled
- * tile (the family glyph over the extension) with the `still`, once there is
- * one, fading in over it, so nothing moves when it arrives. The name wraps
- * cleanly up to two lines via `overflow-wrap: anywhere` instead of awkward
- * middle truncation; `tooltip` shows the full name when different or clipped.
+ * One button opens the file or Document. Its 16:10 preview keeps the same
+ * size when a still replaces the fallback tile. The name wraps to two lines,
+ * with a tooltip for the full name when clipped or different.
  */
 export function FileCard({
   name,

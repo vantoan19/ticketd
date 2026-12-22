@@ -1,7 +1,6 @@
 @import "../../components/ui/surface-roles/attachments-file-card.css";
 
-/* FileCard and FileGrid: 10px sheet -> 4px mat -> 6px preview frame. Layout
-   only; colors, radii and shadows live in surface-roles/attachments-file-card.css. */
+/* FileCard and FileGrid layout. Colors, radii and shadows live in the surface roles. */
 .file-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, 176px);
@@ -28,6 +27,9 @@
   width: 100%;
   min-width: 0;
   padding: 4px 4px 0;
+}
+.file-grid .file-card-open {
+  padding: 0;
 }
 .file-card-frame {
   position: relative;
@@ -123,6 +125,20 @@ img.file-card-still[data-paper] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.file-grid .file-card-page {
+  inset: 0;
+  gap: 2px;
+  width: auto;
+  height: auto;
+  padding: 12px;
+  transform: none;
+}
+.file-grid .file-card-page > strong {
+  flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .file-card-band {
   display: flex;
   flex: 1 1 auto;
@@ -130,6 +146,9 @@ img.file-card-still[data-paper] {
   gap: 2px;
   min-width: 0;
   padding: 8px 7px 9px;
+}
+.file-grid .file-card-band {
+  padding: 8px 0 0;
 }
 .file-card-name {
   display: -webkit-box;
@@ -146,6 +165,10 @@ img.file-card-still[data-paper] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.file-grid .file-card-caption {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .file-card-meta {
   display: block;
