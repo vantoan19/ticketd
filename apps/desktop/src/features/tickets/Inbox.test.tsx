@@ -50,6 +50,7 @@ type ReviewStateFixture = {
   reference: string;
   status: TicketStatus;
   latest_status_change: HistoryEntry | null;
+  status_history_number?: number;
 };
 
 type ReminderStateFixture = {
@@ -1238,6 +1239,7 @@ test("Undo matching restores Needs you, mismatched transitions clear it and dele
       reference: "T-KQ1",
       status: "In review",
       latest_status_change: restoredTransition,
+      status_history_number: 50,
     },
   ];
 
@@ -1245,8 +1247,15 @@ test("Undo matching restores Needs you, mismatched transitions clear it and dele
   await waitFor(() => expect(harness.read()?.loading).toBe(false));
   expect(harness.read()?.needsCount).toBe(0);
 
+  await expect(
+    harness.read()?.restoreReview?.(reviewEntry, 49),
+  ).rejects.toThrow("The Ticket changed again");
+  expect(
+    localStorage.getItem("ticketd.inbox-review-undo:workspace"),
+  ).toBeNull();
+
   await act(async () => {
-    await harness.read()?.restoreReview?.(reviewEntry);
+    await harness.read()?.restoreReview?.(reviewEntry, 50);
   });
   await waitFor(() => expect(harness.read()?.needsCount).toBe(1));
   expect(

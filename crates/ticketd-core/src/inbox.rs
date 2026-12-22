@@ -47,8 +47,8 @@ pub struct InboxEntry {
 pub struct InboxAttention {
     /// Every entry, newest first.
     pub entries: Vec<InboxEntry>,
-    /// Each ticket that an agent moved to In review in an entry: where it stands now, so
-    /// an Undo of the review can be checked and restored.
+    /// Each ticket with an Inbox review entry: where it stands now, to guard decisions
+    /// and to verify an Undo before restoring it to Needs you.
     pub reviews: Vec<ReviewState>,
     /// The reminder each ticket with a reminder entry has now.
     pub reminders: Vec<ReminderState>,
@@ -60,6 +60,10 @@ pub struct ReviewState {
     pub reference: String,
     pub status: crate::Status,
     pub latest_status_change: Option<crate::HistoryEntry>,
+    // The write guard for this transition when it still anchors the Ticket's status.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status_history_number: Option<i64>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -87,8 +91,8 @@ fn entry_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<InboxEntry> {
     })
 }
 
-/// An entry where an agent, not the person, moved the ticket to In review.
-const AGENT_REVIEW: &str = "i.kind = 'status' AND i.to_value = 'In review' AND i.editing_agent IS NOT NULL AND i.editing_agent <> 'local-person'";
+/// An Inbox entry for a review transition.
+const REVIEW_ENTRY: &str = "i.kind = 'status' AND i.to_value = 'In review'";
 
 pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<(), Error> {
     tx.execute_batch("CREATE TABLE ticket_follows (person TEXT NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(id), PRIMARY KEY(person, ticket_id)); CREATE TABLE inbox_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, person TEXT NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(id), kind TEXT NOT NULL, from_value TEXT NOT NULL, to_value TEXT NOT NULL, timestamp TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), read INTEGER NOT NULL DEFAULT 0); CREATE INDEX inbox_person_id ON inbox_entries(person, id DESC);")?;
@@ -374,12 +378,12 @@ impl Workspace {
                      SELECT DISTINCT t.id, t.reference, t.status, t.number
                        FROM tickets t
                        JOIN inbox_entries i ON i.ticket_id = t.id
-                      WHERE i.person = ?1 AND {AGENT_REVIEW}
+                      WHERE i.person = ?1 AND {REVIEW_ENTRY}
                  ),
                  latest_status AS (
-                     SELECT ticket_id, kind, from_value, to_value, timestamp, editing_agent, origin_id
+                     SELECT ticket_id, number, kind, from_value, to_value, timestamp, editing_agent, origin_id
                        FROM (
-                         SELECT h.ticket_id, h.kind, h.from_value, h.to_value, h.timestamp, h.editing_agent, h.origin_id,
+                         SELECT h.ticket_id, h.number, h.kind, h.from_value, h.to_value, h.timestamp, h.editing_agent, h.origin_id,
                                 ROW_NUMBER() OVER (PARTITION BY h.ticket_id ORDER BY h.timestamp DESC, h.number DESC) AS rn
                            FROM visible_ticket_history h
                           WHERE h.ticket_id IN (SELECT id FROM review_tickets)
@@ -387,7 +391,11 @@ impl Workspace {
                        )
                       WHERE rn = 1
                  )
-                 SELECT t.reference, t.status, h.kind, h.from_value, h.to_value, h.timestamp, h.editing_agent, {origin}
+                 SELECT t.reference, t.status, h.kind, h.from_value, h.to_value, h.timestamp, h.editing_agent,
+                        CASE WHEN h.number = (
+                            SELECT MAX(number) FROM ticket_history
+                             WHERE ticket_id = t.id AND kind = 'status'
+                        ) THEN h.number END, {origin}
                    FROM review_tickets t
                    LEFT JOIN latest_status h ON h.ticket_id = t.id
                   ORDER BY t.number DESC"
@@ -396,7 +404,7 @@ impl Workspace {
                 .query_map([LOCAL_PERSON], |row| {
                     let latest_status_change = match row.get::<_, Option<String>>(2)? {
                         Some(kind) => Some(crate::HistoryEntry {
-                            origin: crate::provenance::projected(row, 7)?,
+                            origin: crate::provenance::projected(row, 8)?,
                             kind,
                             from_value: row.get(3)?,
                             to_value: row.get(4)?,
@@ -409,17 +417,21 @@ impl Workspace {
                         row.get::<_, String>(0)?,
                         row.get::<_, String>(1)?,
                         latest_status_change,
+                        row.get(7)?,
                     ))
                 })?
                 .collect::<Result<Vec<_>, _>>()?
                 .into_iter()
-                .map(|(reference, status, latest_status_change)| {
-                    Ok(ReviewState {
-                        reference,
-                        status: status.parse()?,
-                        latest_status_change,
-                    })
-                })
+                .map(
+                    |(reference, status, latest_status_change, status_history_number)| {
+                        Ok(ReviewState {
+                            reference,
+                            status: status.parse()?,
+                            latest_status_change,
+                            status_history_number,
+                        })
+                    },
+                )
                 .collect::<Result<Vec<_>, Error>>()?;
             let mut statement = connection.prepare_cached(
                 "SELECT t.reference, r.due_at FROM ticket_reminders r JOIN tickets t ON t.id = r.ticket_id

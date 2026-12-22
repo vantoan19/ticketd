@@ -1,4 +1,4 @@
-import { FileText, Layers, Ticket } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   useCallback,
   useContext,
@@ -54,7 +54,7 @@ function LiveTicketTabIcon({
   if (status) {
     return <StatusIcon status={status} size={15} decorative />;
   }
-  return <Ticket size={15} aria-hidden="true" />;
+  return <DesktopIcon name="Ticket" />;
 }
 
 /** Ticket tab icon: shows the live ticket status glyph when available, falling back to a Ticket icon. */
@@ -77,22 +77,22 @@ export function TicketTabIcon({
   if (fallbackStatus) {
     return <StatusIcon status={fallbackStatus} size={15} decorative />;
   }
-  return <Ticket size={15} aria-hidden="true" />;
+  return <DesktopIcon name="Ticket" />;
 }
 
 function defaultTabIcon(tab: OwnerTab): ReactNode {
   switch (tab.kind) {
     case "attachment":
     case "file":
-      return <FileText size={15} />;
+      return <DesktopIcon name="FileText" />;
     case "record":
       if (tab.recordKind === "ticket") {
         return <TicketTabIcon reference={tab.reference ?? tab.id} />;
       }
-      if (tab.recordKind === "plan") return <Layers size={15} />;
-      return <FileText size={15} />;
+      if (tab.recordKind === "plan") return <DesktopIcon name="Layers" />;
+      return <DesktopIcon name="FileText" />;
     default:
-      return <FileText size={15} />;
+      return <DesktopIcon name="FileText" />;
   }
 }
 

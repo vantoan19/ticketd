@@ -973,6 +973,17 @@ function RecoveredDocumentEditor({
         (next.body !== saved.current.body ||
           next.suggestion !== saved.current.suggestion));
     if (conflict || pending.current) {
+      const previous = externalRef.current;
+      if (
+        previous &&
+        ((titleDirty && next.title !== previous.title) ||
+          (summaryDirty && next.summary !== previous.summary) ||
+          (bodyDirty &&
+            (next.body !== previous.body ||
+              next.suggestion !== previous.suggestion)))
+      ) {
+        setCompareEdits(false);
+      }
       // Preserve unrelated saved-field changes when the person chooses to
       // save over a conflicting field.
       if (titleDirty || summaryDirty || bodyDirty) {

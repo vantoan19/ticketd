@@ -43,7 +43,7 @@ test("says an unfolded empty evidence section is empty, with one Add evidence ac
   expect(screen.queryByLabelText("Name")).toBeNull();
 });
 
-test("copies any evidence value and keeps Edit and Delete in the row menu", async () => {
+test("copies a value and preserves the Add draft while editing existing evidence", async () => {
   const copy = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
@@ -68,6 +68,19 @@ test("copies any evidence value and keeps Edit and Delete in the row menu", asyn
   fireEvent.click(screen.getByRole("button", { name: "Copy Fix" }));
   expect(copy).toHaveBeenCalledWith("abc1234");
   expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+  const add = within(
+    screen.getByRole("region", { name: "Evidence" }),
+  ).getByRole("button", { name: "Add evidence" });
+  fireEvent.click(add);
+  const dialog = screen.getByRole("dialog", { name: "Add evidence" });
+  fireEvent.change(within(dialog).getByLabelText("Name"), {
+    target: { value: "Draft name" },
+  });
+  fireEvent.change(within(dialog).getByLabelText("Pull request URL"), {
+    target: { value: "https://github.com/upstream/repo/pull/5" },
+  });
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   fireEvent.pointerDown(
     screen.getByRole("button", { name: "Actions for Fix" }),
     { button: 0, ctrlKey: false },
@@ -77,6 +90,15 @@ test("copies any evidence value and keeps Edit and Delete in the row menu", asyn
     await screen.findByRole("dialog", { name: "Edit evidence" }),
   ).toBeTruthy();
   expect(screen.getByLabelText("Name")).toHaveProperty("value", "Fix");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(add);
+  expect(screen.getByLabelText("Name")).toHaveProperty("value", "Draft name");
+  expect(screen.getByLabelText("Pull request URL")).toHaveProperty(
+    "value",
+    "https://github.com/upstream/repo/pull/5",
+  );
+
   Reflect.deleteProperty(navigator, "clipboard");
 });
 

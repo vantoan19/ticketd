@@ -11,7 +11,8 @@ const blank: EvidenceInput = {
 
 /** Each owning record keeps its own draft for the lifetime of its view. */
 export function useEvidenceDraft() {
-  const [draft, setDraft] = useState<EvidenceInput>(blank);
+  const [addDraft, setAddDraft] = useState<EvidenceInput>(blank);
+  const [editDraft, setEditDraft] = useState<EvidenceInput>(blank);
   const [editing, setEditing] = useState<Evidence | null>(null);
   const [dialogError, setDialogError] = useState<FailureDescription | null>(
     null,
@@ -19,8 +20,12 @@ export function useEvidenceDraft() {
   const [composing, setComposing] = useState(false);
 
   function discard() {
-    setDraft(blank);
-    setEditing(null);
+    if (editing) {
+      setEditDraft(blank);
+      setEditing(null);
+    } else {
+      setAddDraft(blank);
+    }
     setDialogError(null);
   }
 
@@ -31,7 +36,7 @@ export function useEvidenceDraft() {
 
   function edit(item: Evidence) {
     setEditing(item);
-    setDraft({
+    setEditDraft({
       kind: item.kind,
       name: item.name,
       value: item.value,
@@ -42,8 +47,8 @@ export function useEvidenceDraft() {
   }
 
   return {
-    draft,
-    setDraft,
+    draft: editing ? editDraft : addDraft,
+    setDraft: editing ? setEditDraft : setAddDraft,
     editing,
     dialogError,
     setDialogError,

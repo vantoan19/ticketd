@@ -133,7 +133,8 @@ export function useTicketReviewDecision(
   readReviewQueue: ReadReviewQueue | undefined,
   inbox?: {
     line: StatusLine | undefined;
-    afterUndo: () => Promise<void> | undefined;
+    reviewNumber: number | undefined;
+    afterUndo: (restored: Ticket) => Promise<void> | undefined;
   },
 ) {
   const { record: ticket, opening, changed, retry } = useOpenTicket();
@@ -146,7 +147,10 @@ export function useTicketReviewDecision(
     agent.state?.kind === "request" &&
     (agent.openedWithCard || (agent.ready && showsTrackedWork(agent.state)));
   const reviewVisible =
-    !ticket.trashed && ticket.status === "In review" && !requestShowing;
+    !ticket.trashed &&
+    ticket.status === "In review" &&
+    !requestShowing &&
+    (!inbox || inbox.reviewNumber === reviewNumber);
   const paneLine = useStatusLine();
   const line = inbox?.line ?? paneLine;
   const { revision: chatRevision, requestChat } = useChatFeature();
@@ -458,7 +462,7 @@ export function useTicketReviewDecision(
               if (!movedOn && inbox) {
                 async function restoreInbox() {
                   try {
-                    await inbox?.afterUndo();
+                    await inbox?.afterUndo(restored);
                   } catch (reason) {
                     const failure = describeFailure(
                       reason,

@@ -1,12 +1,5 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useEffect, useRef, useState } from "react";
-import {
-  ArrowDown,
-  Copy,
-  Ellipsis,
-  FolderOpen,
-  RefreshCw,
-  Trash2,
-} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -281,7 +274,7 @@ export function WorktreeStorage() {
           disabled={pending}
           onClick={refreshStorage}
         >
-          <RefreshCw aria-hidden="true" />
+          <DesktopIcon name="RefreshCw" />
         </IconButton>
       }
     >
@@ -311,7 +304,7 @@ export function WorktreeStorage() {
                     size="sm"
                     onClick={() => setSort("size")}
                   >
-                    <ArrowDown aria-hidden="true" />
+                    <DesktopIcon name="ArrowDown" size={14} />
                     Size
                   </Button>
                 </th>
@@ -326,7 +319,7 @@ export function WorktreeStorage() {
                     size="sm"
                     onClick={() => setSort("last_edit")}
                   >
-                    <ArrowDown aria-hidden="true" />
+                    <DesktopIcon name="ArrowDown" size={14} />
                     Last file edit
                   </Button>
                 </th>
@@ -412,7 +405,7 @@ export function WorktreeStorage() {
                             tooltipLabel="Worktree actions"
                             tooltipSide="top"
                           >
-                            <Ellipsis aria-hidden="true" />
+                            <DesktopIcon name="Ellipsis" />
                           </IconButton>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent
@@ -429,13 +422,13 @@ export function WorktreeStorage() {
                               reason={folderUnavailable}
                               onSelect={() => void openFolder(worktree.id)}
                             >
-                              <FolderOpen aria-hidden="true" />
+                              <DesktopIcon name="FolderOpen" />
                               Open folder
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               onSelect={() => void copyPath(worktree.path)}
                             >
-                              <Copy aria-hidden="true" />
+                              <DesktopIcon name="Copy" />
                               Copy path
                             </DropdownMenuItem>
                           </DropdownMenuGroup>
@@ -444,7 +437,7 @@ export function WorktreeStorage() {
                             variant="destructive"
                             onSelect={() => openRemoval(worktree)}
                           >
-                            <Trash2 aria-hidden="true" />
+                            <DesktopIcon name="Trash2" />
                             Review removal…
                           </DropdownMenuItem>
                         </DropdownMenuContent>

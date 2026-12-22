@@ -580,6 +580,73 @@ test("a typed line comment survives reopening the diff pane only for its Chat cl
   expect(screen.queryByRole("textbox")).toBeNull();
 });
 
+test("a changed diff keeps an unsent comment recoverable without adopting the replacement line", () => {
+  const client = createMockChatClient();
+  function pane(line: string, inserted = false) {
+    return (
+      <ChatClientContext.Provider value={client}>
+        <div className="chat-inspector">
+          <InlineDiffView
+            chatId="current-chat"
+            diff={{
+              path: "src/checkout/retry.ts",
+              binary: false,
+              hunks: [
+                {
+                  old_start: 20,
+                  new_start: 20,
+                  old_count: 0,
+                  new_count: inserted ? 2 : 1,
+                  lines: inserted
+                    ? [
+                        { kind: "add", text: line },
+                        { kind: "add", text: line },
+                      ]
+                    : [{ kind: "add", text: line }],
+                },
+              ],
+            }}
+          />
+        </div>
+      </ChatClientContext.Provider>
+    );
+  }
+  const view = render(pane("original"));
+  const gutter = () =>
+    screen.getByRole("button", { name: "Add review comment on line 20" });
+  fireEvent.click(gutter());
+  fireEvent.change(screen.getByRole("textbox"), {
+    target: { value: "Keep this comment." },
+  });
+  view.unmount();
+
+  const reopened = render(pane("replacement"));
+  const escape = new Event("ticketd:inspector-escape", { cancelable: true });
+  fireEvent(
+    screen.getByRole("region", { name: /Unified diff/ }).parentElement!,
+    escape,
+  );
+  expect(escape.defaultPrevented).toBe(false);
+  fireEvent.click(gutter());
+  expect(
+    screen.queryByRole("textbox", { name: "Review comment for line 20" }),
+  ).toBeNull();
+  expect(
+    screen.getByRole("textbox", { name: "Unsent review comment" }),
+  ).toHaveProperty("value", "Keep this comment.");
+  expect(screen.queryByRole("button", { name: "Add comment" })).toBeNull();
+
+  reopened.rerender(pane("original", true));
+  expect(
+    screen.getByRole("textbox", { name: "Unsent review comment" }),
+  ).toHaveProperty("value", "Keep this comment.");
+
+  reopened.rerender(pane("original"));
+  expect(
+    screen.getByRole("textbox", { name: "Review comment for line 20" }),
+  ).toHaveProperty("value", "Keep this comment.");
+});
+
 test("DiffStage re-fetches fileDiff immediately when a git commit is recorded", async () => {
   const fileDiff = vi
     .fn<ChatClient["fileDiff"]>()

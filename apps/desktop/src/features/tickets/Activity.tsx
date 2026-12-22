@@ -1,3 +1,4 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { quoteOf } from "./update-quote";
 import { providerName } from "@/lib/api/sources";
 import { useSources } from "@/features/settings/sources/use-sources";
@@ -64,22 +65,7 @@ import {
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { useCopyText } from "@/components/ui/use-copy-text";
-import {
-  ArrowUpRight,
-  Bot,
-  ChevronDown,
-  Copy,
-  FileText,
-  History,
-  Link2,
-  MessageSquare,
-  MoreHorizontal,
-  Pencil,
-  Plus,
-  Reply,
-  Trash2,
-  X,
-} from "lucide-react";
+import { Bot, ChevronDown, History, MessageSquare } from "lucide-react";
 import { m } from "motion/react";
 import { Presence } from "@/components/ui/motion";
 import { exitTransition } from "@/lib/motion-tokens";
@@ -944,20 +930,20 @@ function RecoveredActivity({
               label="Add details or a Document"
               disabled={pending}
             >
-              <Plus aria-hidden="true" />
+              <DesktopIcon name="Plus" />
             </IconButton>
           </DropdownMenuTrigger>
         </PopoverAnchor>
         <DropdownMenuContent align="end">
           <DropdownMenuItem onSelect={startDetails}>
-            <FileText aria-hidden="true" />
+            <DesktopIcon name="FileText" />
             Add details
           </DropdownMenuItem>
           <DropdownMenuItem
             // The picker opens once the menu has closed, under the same "+".
             onSelect={() => window.setTimeout(() => setPicking(true), 0)}
           >
-            <Link2 aria-hidden="true" />
+            <DesktopIcon name="Link2" />
             Use a Document as details…
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -1200,7 +1186,7 @@ function RecoveredActivity({
             {support && (
               <div className="activity-attached">
                 <Badge variant="record">
-                  <FileText aria-hidden="true" />
+                  <DesktopIcon name="FileText" />
                   <span className="truncate">{supportTitle || "Document"}</span>
                   <button
                     type="button"
@@ -1208,7 +1194,7 @@ function RecoveredActivity({
                     aria-label="Remove attached Document"
                     onClick={() => setSupport("")}
                   >
-                    <X aria-hidden="true" />
+                    <DesktopIcon name="X" size={14} />
                   </button>
                 </Badge>
               </div>
@@ -1269,7 +1255,7 @@ function RecoveredActivity({
             }}
           >
             <span className="activity-composer-prompt">
-              <MessageSquare aria-hidden="true" />
+              <DesktopIcon name="MessageSquare" />
               <span>{composerPrompt}</span>
             </span>
             <Kbd aria-hidden="true">{shortcutLabel("ticket-update")}</Kbd>
@@ -1723,7 +1709,7 @@ function SubAgentCredit({
           })
         }
       >
-        <Bot aria-hidden="true" />
+        <DesktopIcon name="Bot" />
         <span>{credit.title}</span>
       </button>
     </>
@@ -1764,20 +1750,20 @@ function UpdateRows<Note extends UpdateActionsNote>({
   return (
     <>
       <Item disabled={editing} onSelect={() => onReply(note.brief, note.id)}>
-        <Reply aria-hidden="true" />
+        <DesktopIcon name="Reply" />
         Reply
       </Item>
       <Item disabled={editing} onSelect={() => onEdit(note)}>
-        <Pencil aria-hidden="true" />
+        <DesktopIcon name="Pencil" />
         Edit update
       </Item>
       <Item onSelect={() => copy("update text", note.brief)}>
-        <Copy aria-hidden="true" />
+        <DesktopIcon name="Copy" />
         Copy text
       </Item>
       <Separator />
       <Item variant="destructive" onSelect={onDelete}>
-        <Trash2 aria-hidden="true" />
+        <DesktopIcon name="Trash2" />
         Delete update…
       </Item>
     </>
@@ -1836,7 +1822,7 @@ export function UpdateActions<Note extends UpdateActionsNote>({
             focusReplied();
           }}
         >
-          <Reply />
+          <DesktopIcon name="Reply" />
         </IconButton>
       )}
       <DropdownMenu>
@@ -1853,7 +1839,7 @@ export function UpdateActions<Note extends UpdateActionsNote>({
                 disabled={disabled}
                 label={`Actions for update from ${formatDateTime(note.reported_at)}`}
               >
-                <MoreHorizontal />
+                <DesktopIcon name="MoreHorizontal" />
               </IconButton>
             </DropdownMenuTrigger>
           }
@@ -1871,7 +1857,7 @@ export function UpdateActions<Note extends UpdateActionsNote>({
               ? "Its details stay in Documents."
               : "This can't be undone."
           }
-          icon={<Trash2 />}
+          icon={<DesktopIcon name="Trash2" />}
           confirmLabel="Delete update"
           confirmVariant="destructive"
           busy={disabled}
@@ -1938,7 +1924,7 @@ export function DetailsChip({
           onClick={open}
           aria-describedby={info?.trashed ? trashBadgeId : undefined}
         >
-          <FileText aria-hidden="true" />
+          <DesktopIcon name="FileText" />
           {info && (
             <span className="sr-only">
               {info.attached ? "Attached:" : "Details:"}
@@ -1947,7 +1933,7 @@ export function DetailsChip({
           <strong className="truncate">{info?.heading ?? "Details"}</strong>{" "}
           <span className="activity-details-kind">· Document</span>{" "}
           <span className="activity-details-open">
-            Open <ArrowUpRight aria-hidden="true" />
+            Open <DesktopIcon name="ArrowUpRight" />
           </span>
         </Button>
         {trashBadge}
@@ -1959,7 +1945,7 @@ export function DetailsChip({
     <span className="activity-details-chip">
       <Badge variant="record" asChild>
         <button type="button" onClick={open} aria-label={label}>
-          <FileText aria-hidden="true" />
+          <DesktopIcon name="FileText" />
           <span className="truncate">
             {info && headingOnly
               ? info.heading

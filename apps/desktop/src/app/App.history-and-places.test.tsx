@@ -1547,7 +1547,7 @@ test("Back never restores a ticket beside a different Chat opened meanwhile", as
   ).toBeNull();
 });
 
-test("minimizing an expanded Inbox Chat returns it beside the Inbox instead of closing it", async () => {
+test("minimizing an expanded Inbox Chat keeps it open and closing it clears the saved Inbox place", async () => {
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient, chatState } =
     await import("@/features/chats/mock-client");
@@ -1606,6 +1606,26 @@ test("minimizing an expanded Inbox Chat returns it beside the Inbox instead of c
     document.querySelector(".ticket-workspace")?.classList.contains("expanded"),
   ).toBe(false);
   expect(screen.getByRole("heading", { name: "Needs approval" })).toBeTruthy();
+
+  fireEvent.keyDown(screen.getByRole("button", { name: "Chat actions" }), {
+    key: "Enter",
+  });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Close Chat" }));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("heading", { name: "Needs approval" }),
+    ).toBeNull(),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Files" }));
+  await screen.findByRole("heading", { name: "Files" });
+  fireEvent.click(screen.getByRole("button", { name: /^Inbox/ }));
+  const row = await screen.findByRole("button", { name: /^Needs approval/ });
+  await act(async () => {});
+  expect(row.closest(".inbox-entry")?.getAttribute("aria-current")).not.toBe(
+    "true",
+  );
+  expect(screen.queryByRole("heading", { name: "Needs approval" })).toBeNull();
 });
 
 test("Back shortcut from Settings returns focus to the sidebar Settings button", async () => {

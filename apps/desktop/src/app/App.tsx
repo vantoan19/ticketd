@@ -2227,6 +2227,9 @@ function AppContent() {
                                           active={view === "inbox"}
                                           preserveSelection={preserveInbox}
                                           onSelectionChange={setInboxSelection}
+                                          onDismiss={() =>
+                                            nav.places.forget("inbox", "inbox")
+                                          }
                                         >
                                           <TicketWorkspaceView
                                             key={`tickets:${recoveryGeneration}`}

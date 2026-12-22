@@ -13,11 +13,13 @@ export function DesktopIcon({
   size = 16,
   label,
   className,
+  "data-icon": dataIcon,
 }: {
   name: DesktopIconName;
   size?: 14 | 16 | 20;
   label?: string;
   className?: string;
+  "data-icon"?: "inline-start" | "inline-end";
 }) {
   const svg = drawings[`../../assets/icons/${names[name]}`];
   if (!svg) return null;
@@ -27,6 +29,7 @@ export function DesktopIcon({
   return (
     <svg
       className={className}
+      data-icon={dataIcon}
       style={{ width: size, height: size, flexShrink: 0 }}
       viewBox="0 0 24 24"
       fill="none"

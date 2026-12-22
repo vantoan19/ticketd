@@ -1,3 +1,4 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useSources } from "@/features/settings/sources/use-sources";
 import { Skeleton } from "@/components/ui/skeleton";
 import { onInboxAction } from "./inbox-commands";
@@ -15,14 +16,6 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  Check,
-  ListChecks,
-  Circle,
-  GitPullRequest,
-  MessageSquare,
-  Undo2,
-} from "lucide-react";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { Card, CardFooter } from "@/components/ui/card";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -50,7 +43,7 @@ import {
 import { reviewCheckSummary } from "./acceptance-section";
 import { Snooze } from "./Inbox";
 import { useInboxTriage } from "./inbox-triage-context";
-import { useInboxAttention } from "./use-inbox-attention";
+import { useInboxAttention, type Attention } from "./use-inbox-attention";
 import { TicketNavigation } from "./navigation";
 import { progressBrief } from "./progress-brief";
 import { requestTicketUpdate } from "./activity-composer-request";
@@ -70,6 +63,7 @@ import { TicketSendBackForm } from "./TicketSendBackForm";
 import {
   summarize,
   snoozeInstant,
+  sameTransition,
   ticketUnavailable,
   type Entry,
   type SnoozeChoice,
@@ -96,20 +90,65 @@ export function InboxTriageCard() {
   );
 }
 
+function selectedReviewNumber(entry: Entry, attention: Attention | null) {
+  const latest = attention?.latestStatusChanges.get(entry.reference);
+  if (
+    !latest ||
+    latest.to_value !== "In review" ||
+    attention?.statuses.get(entry.reference) !== "In review"
+  )
+    return;
+
+  const restored = attention.restoredReviews?.get(entry.id);
+  const number = attention.reviewHistoryNumbers?.get(entry.reference);
+  if (restored && sameTransition(latest, restored)) return number;
+
+  // Inbox rows are read newest first. Only one row can own a transition, even
+  // when successive transitions share a clock tick.
+  const current = attention.entries.find(
+    (candidate) =>
+      candidate.reference === entry.reference &&
+      candidate.kind === "status" &&
+      candidate.from_value === latest.from_value &&
+      candidate.to_value === latest.to_value &&
+      candidate.editing_agent === latest.editing_agent &&
+      Date.parse(candidate.timestamp) >= Date.parse(latest.timestamp),
+  );
+  return current?.id === entry.id ? number : undefined;
+}
+
 function InboxReviewTriage({ entry }: { entry: Entry }) {
   const attention = useInboxAttention();
   const triage = useInboxTriage();
+  const [restoredNumber, setRestoredNumber] = useState<number>();
+  // A guarded Undo returns the new number before the Inbox projection refreshes.
+  const reviewNumber = restoredNumber ?? selectedReviewNumber(entry, attention);
   const reviewDecision = useTicketReviewDecision(true, undefined, {
     line: triage?.line,
-    afterUndo: () => attention?.restoreReview?.(entry),
+    reviewNumber,
+    afterUndo: (restored) => {
+      if (restored.status_history_number === undefined) return;
+      setRestoredNumber(restored.status_history_number);
+      return attention?.restoreReview?.(entry, restored.status_history_number);
+    },
   });
-  return <InboxTriage reviewDecision={reviewDecision} />;
+  return (
+    <InboxTriage
+      reviewDecision={reviewDecision}
+      reviewNumber={reviewNumber}
+      onReviewRestored={setRestoredNumber}
+    />
+  );
 }
 
 function InboxTriage({
   reviewDecision,
+  reviewNumber,
+  onReviewRestored,
 }: {
   reviewDecision?: TicketReviewDecision;
+  reviewNumber?: number | undefined;
+  onReviewRestored?: (number: number) => void;
 }) {
   const triage = useInboxTriage();
   const attention = useInboxAttention();
@@ -126,9 +165,16 @@ function InboxTriage({
   const reference = entry?.reference ?? null;
   const isReview = entry?.kind === "status" && entry.to_value === "In review";
   const record = useTicket(reference).value;
-  const reviewReport = useTicket(reference, "reviewReport", isReview);
   // Undefined until the Ticket is read; null once the core says it is gone.
   const ticket = record ?? undefined;
+  const activeReview =
+    isReview &&
+    !ticket?.trashed &&
+    ticket?.status === "In review" &&
+    reviewNumber !== undefined &&
+    ticket.status_history_number === reviewNumber;
+  const reviewReport = useTicket(reference, "reviewReport", activeReview);
+  const report = activeReview ? reviewReport.value : null;
   const changed = useTicketChanged();
   const read = entry?.read ?? true;
   const ticketReason = blocked ?? ticketUnavailable(record);
@@ -136,9 +182,7 @@ function InboxTriage({
   // Snooze work there while Reply and status changes still need a restore.
   const reminderReason =
     blocked ?? ticketUnavailable(record, { allowTrashed: true });
-  const agent = reviewReport.value
-    ? reviewReport.value.editing_agent
-    : entry?.editing_agent;
+  const agent = report ? report.editing_agent : entry?.editing_agent;
   const harness = editingHarness(agent);
   const { entries: sourceEntries } = useSources();
   const description = entry ? summarize(entry, sourceEntries) : "";
@@ -146,9 +190,9 @@ function InboxTriage({
   const markdownBrief =
     entry?.kind === "activity"
       ? entry.to_value
-      : (reviewReport.value?.brief.text ??
-        agentContext?.update?.brief.text ??
-        null);
+      : isReview && !activeReview
+        ? null
+        : (report?.brief.text ?? agentContext?.update?.brief.text ?? null);
   const latestBrief = markdownBrief ?? description;
   // A Ticket the core says is gone has nothing left to wait for.
   const gone = reference !== null && record === null;
@@ -156,24 +200,29 @@ function InboxTriage({
     !entry ||
     gone ||
     (agentContext?.ready === true &&
-      (!isReview ||
-        reviewReport.value !== undefined ||
-        !!reviewReport.failure));
+      (!activeReview || report !== undefined || !!reviewReport.failure));
   const [bodySnapshot, setBodySnapshot] = useState({
     selection,
+    activeReview,
     ready,
     brief: latestBrief,
     markdown: markdownBrief !== null,
   });
-  if (bodySnapshot.selection !== selection || (!bodySnapshot.ready && ready))
+  if (
+    bodySnapshot.selection !== selection ||
+    bodySnapshot.activeReview !== activeReview ||
+    (!bodySnapshot.ready && ready)
+  )
     setBodySnapshot({
       selection,
+      activeReview,
       ready,
       brief: latestBrief,
       markdown: markdownBrief !== null,
     });
   const shown =
-    bodySnapshot.selection === selection
+    bodySnapshot.selection === selection &&
+    bodySnapshot.activeReview === activeReview
       ? bodySnapshot
       : { brief: latestBrief, markdown: markdownBrief !== null };
   // Reply quotes the brief as written.
@@ -212,7 +261,7 @@ function InboxTriage({
   } | null>(null);
   const [evidenceAttempt, setEvidenceAttempt] = useState(0);
   useEffect(() => {
-    if (!reference) return;
+    if (!reference || (isReview && !activeReview)) return;
     let active = true;
     void client.evidence(reference, 0).then(
       async (items) => {
@@ -247,11 +296,8 @@ function InboxTriage({
     return () => {
       active = false;
     };
-  }, [reference, isReview, evidenceAttempt]);
+  }, [reference, isReview, activeReview, evidenceAttempt]);
   const isReminder = entry?.kind === "reminder";
-  const activeReview = Boolean(
-    isReview && !ticket?.trashed && ticket?.status === "In review",
-  );
   const orderedBlockers = activeReview ? orderPrerequisiteBlockers(record) : [];
   const openBlockers = activeReview
     ? unresolvedPrerequisiteBlockers(record)
@@ -322,9 +368,9 @@ function InboxTriage({
     const id = crypto.randomUUID();
     const undoId = crypto.randomUUID();
     if (isReview) {
-      if (!ticket) return;
-      const reviewNumber = ticket.status_history_number ?? 0;
+      if (!activeReview || reviewNumber === undefined) return;
       let completionNumber = 0;
+      let restoredNumber: number | undefined;
       void perform(
         `Moved ${reference} to Done`,
         async () => {
@@ -339,8 +385,8 @@ function InboxTriage({
         },
         // The Ticket the Undo wrote is reported at once; the Inbox's own record
         // that this review needs you again follows, and fails on its own.
-        () =>
-          client.changeTicket(
+        async () => {
+          const restored = await client.changeTicket(
             reference,
             {
               status: "In review",
@@ -348,12 +394,17 @@ function InboxTriage({
               expected_status_history_number: completionNumber,
             },
             undoId,
-          ),
+          );
+          restoredNumber = restored.status_history_number;
+          if (restoredNumber !== undefined) onReviewRestored?.(restoredNumber);
+          return restored;
+        },
         undefined,
         {
           action: `show ${reference} under Needs you again`,
           run: async () => {
-            await attention?.restoreReview?.(entry);
+            if (restoredNumber !== undefined)
+              await attention?.restoreReview?.(entry, restoredNumber);
           },
         },
       );
@@ -409,6 +460,7 @@ function InboxTriage({
       if (matchesShortcut(event, "inbox-primary")) action = primary;
       else if (
         matchesShortcut(event, "ticket-review-send-back") &&
+        activeReview &&
         reviewDecision?.canSend &&
         !draft &&
         !pending
@@ -438,11 +490,13 @@ function InboxTriage({
     ? (ticketReason ??
       (ticket?.status !== "In review"
         ? "This review is already resolved."
-        : ticket.source?.ownership === "external" &&
-            (ticket.source.status_locked ||
-              !ticket.source.status_choices.includes("Done"))
-          ? "The source does not allow moving this Ticket to Done."
-          : null))
+        : !activeReview
+          ? "This Inbox entry is for an earlier review."
+          : ticket.source?.ownership === "external" &&
+              (ticket.source.status_locked ||
+                !ticket.source.status_choices.includes("Done"))
+            ? "The source does not allow moving this Ticket to Done."
+            : null))
     : isReminder
       ? reminderReason
       : blocked;
@@ -452,6 +506,7 @@ function InboxTriage({
       ? "Clear reminder"
       : "Mark read";
   const hasEvidence =
+    (!isReview || activeReview) &&
     evidenceState?.reference === reference &&
     (evidenceState.error !== null || evidenceState.items.length > 0);
   const proofInHeader = isReview && hasEvidence && !evidenceState.error;
@@ -510,20 +565,18 @@ function InboxTriage({
                       )
                   }
                 >
-                  <GitPullRequest
-                    className="size-3.5 shrink-0 text-icon-positive"
-                    aria-hidden="true"
-                  />
+                  <span className="inline-flex text-icon-positive">
+                    <DesktopIcon name="GitPullRequest" size={14} />
+                  </span>
                   <span className="truncate">
                     {proofInHeader ? reviewPrLabel : item.name || item.value}
                   </span>
                 </Button>
               ) : (
                 <span data-triage-evidence-item="">
-                  <ListChecks
-                    className="size-3.5 shrink-0 text-muted-foreground"
-                    aria-hidden="true"
-                  />
+                  <span className="inline-flex text-muted-foreground">
+                    <DesktopIcon name="ListChecks" size={14} />
+                  </span>
                   <span className="truncate">
                     {`${item.name}: ${item.value}`}
                   </span>
@@ -546,10 +599,9 @@ function InboxTriage({
                 )}
                 tabIndex={0}
               >
-                <ListChecks
-                  className="size-3.5 shrink-0 text-muted-foreground"
-                  aria-hidden="true"
-                />
+                <span className="inline-flex text-muted-foreground">
+                  <DesktopIcon name="ListChecks" size={14} />
+                </span>
                 {reviewVerifications.length}
               </span>
             </Tooltip>
@@ -559,7 +611,6 @@ function InboxTriage({
     </div>
   );
   const primaryShortcut = "inbox-primary" as const;
-  const PrimaryIcon = Check;
   return (
     <>
       <div className="inbox-triage-card">
@@ -580,9 +631,7 @@ function InboxTriage({
                   : "brought this Ticket to your attention"}
             </span>
             <span>·</span>
-            <Time
-              value={reviewReport.value?.reported_at ?? entry?.timestamp ?? ""}
-            />
+            <Time value={report?.reported_at ?? entry?.timestamp ?? ""} />
           </div>
           {((activeReview && openBlockerCount > 0) || proofInHeader) && (
             <div className="inbox-triage-meta">
@@ -616,7 +665,7 @@ function InboxTriage({
           <Skeleton className="mt-2 h-12 w-full" />
         )}
         {!proofInHeader && evidencePreview}
-        {reviewReport.failure && (
+        {activeReview && reviewReport.failure && (
           <div className="inbox-triage-evidence">
             <span>{reviewReport.failure.title}</span>
             <Button variant="link" size="inline" onClick={reviewReport.retry}>
@@ -683,9 +732,9 @@ function InboxTriage({
                         onClick={() => mark(!read)}
                       >
                         {read ? (
-                          <Circle aria-hidden="true" />
+                          <DesktopIcon name="Circle" />
                         ) : (
-                          <Check aria-hidden="true" />
+                          <DesktopIcon name="Check" />
                         )}
                         {read ? "Mark unread" : "Mark read"}
                         <ButtonKeyHint>
@@ -718,7 +767,7 @@ function InboxTriage({
                         aria-keyshortcuts={ariaKeyShortcuts("inbox-reply")}
                         onClick={reply}
                       >
-                        <MessageSquare aria-hidden="true" />
+                        <DesktopIcon name="MessageSquare" />
                         Reply
                         <ButtonKeyHint>
                           {shortcutLabel("inbox-reply")}
@@ -738,7 +787,7 @@ function InboxTriage({
                       )}
                       onClick={reviewDecision.openSendBack}
                     >
-                      <Undo2 aria-hidden="true" data-icon="inline-start" />
+                      <DesktopIcon name="Undo2" data-icon="inline-start" />
                       Send back
                       <ButtonKeyHint>
                         {shortcutLabel("ticket-review-send-back")}
@@ -767,7 +816,7 @@ function InboxTriage({
                           disabled={pending || !!primaryReason}
                           onClick={primary}
                         >
-                          <PrimaryIcon aria-hidden="true" />
+                          <DesktopIcon name="Check" />
                           {pending ? "Saving…" : primaryLabel}
                           <ButtonKeyHint>
                             {shortcutLabel(primaryShortcut)}
