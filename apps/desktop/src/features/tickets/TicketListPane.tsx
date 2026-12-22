@@ -54,6 +54,7 @@ import {
 import { SourceFilter, SourceRefresh } from "@/features/tickets/SourceFilter";
 import { TicketList } from "@/features/tickets/TicketList";
 import { TicketBoard } from "./TicketBoard";
+import { BoardUnlocks } from "./BoardUnlocks";
 import { watchManualScroll } from "./reveal-after-layout";
 import { DisplayMenu } from "@/features/tickets/DisplayMenu";
 import { setPlanListDone, usePreferences } from "@/lib/preferences";
@@ -608,6 +609,9 @@ function TicketListBody({
               {!trash && (!bare || scopedProject) && (
                 <TicketFilters part="controls" {...filterProps} />
               )}
+              {!trash && workspace.layout === "board" && (
+                <BoardUnlocks columns={workspace.board.columns} />
+              )}
               {(!bare || archivedProject) && (
                 <DisplayMenu
                   onError={workspace.setError}
@@ -980,6 +984,9 @@ export function PlanListControls({
         {...filterPropsOf(workspace)}
         menu={filtersMenu}
       />
+      {workspace.layout === "board" && (
+        <BoardUnlocks columns={workspace.board.columns} />
+      )}
       <DisplayMenu onError={workspace.setError} rowsOnly />
     </>
   );

@@ -113,6 +113,16 @@ const BOARD_PAGE = 50;
 const FOLDED_BY_DEFAULT = new Set(["Canceled", "Duplicate"]);
 const BoardTagDisplay = createContext(ticketTagDisplay());
 const NO_AGENTS: readonly TicketAgent[] = [];
+type BoardHighlight =
+  | { kind: "prerequisite"; reference: string; dependent: string }
+  | { kind: "plan"; id: string; name: string };
+type HighlightInput = "pointer" | "focus";
+const noHighlight = {
+  pointer: null,
+  focus: null,
+  latest: "focus" as HighlightInput,
+};
+const highlightOutline = "outline-1 -outline-offset-1 outline-ring";
 
 /**
  * The status board (DESIGN.md section 6, S5). Columns share the width
@@ -154,6 +164,11 @@ export function TicketBoard({
     () => workspace.board.columns.flatMap((column) => column.tickets),
     [workspace.board.columns],
   );
+  const [highlights, setHighlights] = useState<
+    Record<HighlightInput, BoardHighlight | null> & { latest: HighlightInput }
+  >(noHighlight);
+  const highlight =
+    highlights[highlights.latest] ?? highlights.focus ?? highlights.pointer;
   const pullRequestAttention = usePullRequestAttention(boardTickets);
   const waitingColumns = useWaitingDelay(
     workspace.board.columns.some(
@@ -181,6 +196,7 @@ export function TicketBoard({
     start,
     open,
   } = useBoardDrag(workspace);
+  const activeHighlight = visible && !empty && !drag ? highlight : null;
   const statusLine = useStatusLine();
   const { notice, noticeUndo, dismissNotice } = statusAction;
   useEffect(() => {
@@ -460,6 +476,12 @@ export function TicketBoard({
       void latest.current.statusAction.choose(ticket, status),
     retry: (reference) => latest.current.statusAction.retry(reference),
     openTicket: (reference) => latest.current.onOpen(reference),
+    highlight: (input, target) =>
+      setHighlights((current) => ({
+        ...current,
+        [input]: target,
+        latest: target ? input : current.latest,
+      })),
   }));
   // Choosing Board: the columns fade up left to right.
   const columnEnter = columnArrivals(workspace.board.columns.length);
@@ -546,6 +568,17 @@ export function TicketBoard({
           );
         }}
         onKeyDown={(event) => {
+          if (
+            event.defaultPrevented ||
+            !(event.target instanceof Node) ||
+            !event.currentTarget.contains(event.target)
+          )
+            return;
+          if (event.key === "Escape" && highlight && !drag) {
+            event.preventDefault();
+            event.stopPropagation();
+            setHighlights(noHighlight);
+          }
           if (!event.key.startsWith("Arrow")) return;
           const board = event.currentTarget;
           const origin =
@@ -593,6 +626,14 @@ export function TicketBoard({
               ? ticketStatusChoices(drag.ticket).includes(status)
               : undefined;
           const isFolded = folded.has(status);
+          const foldedPrerequisite =
+            isFolded &&
+            activeHighlight?.kind === "prerequisite" &&
+            items.some(
+              (ticket) => ticket.reference === activeHighlight.reference,
+            )
+              ? activeHighlight.reference
+              : null;
           const columnProps = {
             "data-board-status": status,
             "data-drop-allowed": allowed,
@@ -630,6 +671,15 @@ export function TicketBoard({
                   prAttention={pullRequestAttention.get(ticket.reference)}
                   pending={statusAction.pending.has(ticket.reference)}
                   failure={statusAction.failures[ticket.reference]}
+                  highlightDescription={
+                    activeHighlight?.kind === "plan" &&
+                    ticket.plan_id === activeHighlight.id
+                      ? `In ${activeHighlight.name}`
+                      : activeHighlight?.kind === "prerequisite" &&
+                          ticket.reference === activeHighlight.reference
+                        ? `Prerequisite for ${activeHighlight.dependent}`
+                        : undefined
+                  }
                   actions={cardActions}
                   menu={menu}
                 />
@@ -694,8 +744,17 @@ export function TicketBoard({
                       <Tooltip content={`Show ${status}`} side="bottom">
                         <button
                           type="button"
-                          className="board-column-fold"
+                          className={
+                            foldedPrerequisite
+                              ? `board-column-fold ${highlightOutline}`
+                              : "board-column-fold"
+                          }
                           aria-label={`Show ${status}, ${total ?? "unknown"} ${total === 1 ? "ticket" : "tickets"}`}
+                          aria-description={
+                            foldedPrerequisite
+                              ? `Contains prerequisite ${foldedPrerequisite}`
+                              : undefined
+                          }
                           aria-expanded={false}
                           disabled={
                             Boolean(drag) || statusAction.pending.size > 0
@@ -710,6 +769,11 @@ export function TicketBoard({
                             {status}
                           </span>
                           <Count>{total ?? "…"}</Count>
+                          {foldedPrerequisite && (
+                            <span className="board-column-fold-label">
+                              <Reference>{foldedPrerequisite}</Reference>
+                            </span>
+                          )}
                         </button>
                       </Tooltip>
                       {allowed === false && (
@@ -973,6 +1037,7 @@ type CardActions = {
   ) => void;
   choose: (ticket: BrowseTicket, status: string) => void;
   retry: (reference: string) => void;
+  highlight: (input: HighlightInput, target: BoardHighlight | null) => void;
   /** Opens the ticket from its menu's Open row. */
   openTicket: (reference: string) => void;
 };
@@ -983,6 +1048,7 @@ const previewActions: CardActions = {
   choose: () => {},
   retry: () => {},
   openTicket: () => {},
+  highlight: () => {},
 };
 
 /**
@@ -1109,6 +1175,7 @@ const BoardCard = memo(function BoardCard({
   fresh = false,
   flying = false,
   arrival,
+  highlightDescription,
 }: Parameters<typeof rowContextItem>[1] & {
   ticket: BrowseTicket;
   agents: readonly TicketAgent[] | undefined;
@@ -1134,6 +1201,7 @@ const BoardCard = memo(function BoardCard({
   flying?: boolean;
   /** Counts each time the card lands, to play the arrival fill. */
   arrival?: number | undefined;
+  highlightDescription?: string | undefined;
 }) {
   // How a card that arrived enters, fixed when it mounts. No motion means no
   // entrance: a card is never left collapsed for a frame.
@@ -1194,6 +1262,18 @@ const BoardCard = memo(function BoardCard({
     plans,
     projects,
   });
+  const blocker =
+    !copy && state.kind === "blocked" && !state.trashed
+      ? {
+          kind: "prerequisite" as const,
+          reference: state.by,
+          dependent: ticket.reference,
+        }
+      : null;
+  const plan =
+    !copy && context?.kind === "plan" && ticket.plan_id
+      ? { kind: "plan" as const, id: ticket.plan_id, name: context.label }
+      : null;
   const hasContext = !!context || !ticket.project_id;
   const footerContext = useRef<HTMLSpanElement>(null);
   const saving = pending && (
@@ -1247,10 +1327,23 @@ const BoardCard = memo(function BoardCard({
             data-board-reference={ticket.reference}
             aria-pressed={selected}
             aria-description={
-              [tagDescription, pullRequestFlag?.description]
+              [
+                tagDescription,
+                pullRequestFlag?.description,
+                highlightDescription,
+              ]
                 .filter(Boolean)
                 .join(" ") || undefined
             }
+            {...(blocker && {
+              onPointerEnter: (event: React.PointerEvent) => {
+                if (event.pointerType !== "touch")
+                  actions.highlight("pointer", blocker);
+              },
+              onPointerLeave: () => actions.highlight("pointer", null),
+              onFocus: () => actions.highlight("focus", blocker),
+              onBlur: () => actions.highlight("focus", null),
+            })}
             onPointerDown={(event) => actions.pointerDown(event, ticket)}
             onDragStart={(event) => event.preventDefault()}
             aria-keyshortcuts={ariaKeyShortcuts("board-move")}
@@ -1348,7 +1441,12 @@ const BoardCard = memo(function BoardCard({
                 data-tags={footerTags.length > 0 || undefined}
               >
                 {context ? (
-                  <span className="board-card-context" ref={footerContext}>
+                  <span
+                    className="board-card-context"
+                    data-plan-placeholder={!!plan || undefined}
+                    aria-hidden={!!plan || undefined}
+                    ref={footerContext}
+                  >
                     <ContextIcon kind={context.kind} />
                     <span>{context.label}</span>
                   </span>
@@ -1363,6 +1461,12 @@ const BoardCard = memo(function BoardCard({
             )}
           </CardButton>
         </Tooltip>
+        {highlightDescription && (
+          <span
+            className={`board-card-highlight rounded-(--radius-card) ${highlightOutline}`}
+            aria-hidden
+          />
+        )}
         {describedPrimary && (
           <span className="board-card-top board-card-tag-disclosure">
             <Reference aria-hidden>{ticket.reference}</Reference>
@@ -1389,6 +1493,26 @@ const BoardCard = memo(function BoardCard({
               beside={footerContext}
               iconSurface="board"
             />
+          </span>
+        )}
+        {plan && (
+          <span className="board-card-context board-card-plan">
+            <Button
+              variant="ghost"
+              size="compact-caption"
+              aria-label={`Highlight ${plan.name} tickets`}
+              onPointerEnter={(event) => {
+                if (event.pointerType !== "touch")
+                  actions.highlight("pointer", plan);
+              }}
+              onPointerLeave={() => actions.highlight("pointer", null)}
+              onFocus={() => actions.highlight("focus", plan)}
+              onBlur={() => actions.highlight("focus", null)}
+              onClick={() => actions.highlight("focus", plan)}
+            >
+              <ContextIcon kind="plan" />
+              <span>{plan.name}</span>
+            </Button>
           </span>
         )}
         <span className="board-card-status">
