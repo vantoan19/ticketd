@@ -642,7 +642,7 @@ fn an_app_that_cannot_keep_memory_to_one_agent_is_not_given_it() {
             &f.agent,
             AgentChanges {
                 runs_with: Some(ticketd_core::RunsWith {
-                    harness: "antigravity".into(),
+                    harness: "antigravity".parse().unwrap(),
                     model: None,
                 }),
                 ..AgentChanges::default()
