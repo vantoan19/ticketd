@@ -51,13 +51,17 @@
 }
 
 @container (width < 660px) {
-  .run-header {
+  .run-view .run-header {
+    height: auto;
+    min-height: var(--pane-header-height);
     flex-wrap: wrap;
     row-gap: 4px;
+    padding-block: 6px;
   }
 
   .run-header .detail-title-group {
-    flex-basis: 100%;
+    flex: 1 1 100%;
+    height: auto;
   }
 
   .run-header .detail-actions {
