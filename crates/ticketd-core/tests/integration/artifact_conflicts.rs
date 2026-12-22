@@ -9,9 +9,9 @@ use ticketd_core::s3::S3Remote;
 use ticketd_core::sync::remote::*;
 use ticketd_core::sync::{AttachmentDownload, S3Binding};
 use ticketd_core::{
-    Artifact, ArtifactEdit, ArtifactOwner, ArtifactPin, ArtifactRevision, ArtifactSaveStatus,
-    ArtifactSource, ArtifactTarget, ArtifactType, NewArtifact, NewArtifactMember, TicketPatch,
-    Workspace,
+    Artifact, ArtifactEdit, ArtifactLookup, ArtifactLookupOutcome, ArtifactOwner, ArtifactPin,
+    ArtifactRevision, ArtifactSaveStatus, ArtifactSource, ArtifactTarget, ArtifactType,
+    NewArtifact, NewArtifactMember, TicketPatch, Workspace,
 };
 
 use crate::support::drive_sim::{DriveSim, Vault};
@@ -111,6 +111,26 @@ fn waiting(workspace: &Workspace, id: &str) -> Vec<String> {
         .unresolved
         .map(|conflict| conflict.contenders.into_iter().map(|v| v.id).collect())
         .unwrap_or_default()
+}
+
+/// What `artifact find` offers for the Artifact: its outcome, the version to revise from
+/// and the competing versions.
+fn lookup(
+    workspace: &Workspace,
+    id: &str,
+) -> (ArtifactLookupOutcome, Option<String>, BTreeSet<String>) {
+    let found = workspace
+        .find_artifact(&ArtifactLookup {
+            targets: vec![id.to_owned()],
+            ..Default::default()
+        })
+        .unwrap();
+    let versions = found.candidates[0]
+        .versions
+        .iter()
+        .map(|version| version.version_id.clone())
+        .collect();
+    (found.outcome, found.expected_version_id, versions)
 }
 
 fn history(workspace: &Workspace, id: &str) -> BTreeSet<String> {
@@ -266,6 +286,10 @@ fn conflict_and_choice(
             contents(workspace, &id, &v2),
             set(&["archive B", "cover 1"])
         );
+        assert_eq!(
+            lookup(workspace, &id),
+            (ArtifactLookupOutcome::Unresolved, None, set(&[&a3, &b3]))
+        );
         let out = directory.path().join("unresolved");
         assert!(workspace.export_artifact(&id, None, &out).is_err());
         assert!(workspace.artifacts(10, 0).unwrap()[0].unresolved);
@@ -302,6 +326,14 @@ fn conflict_and_choice(
         assert_eq!(artifact.current_version_id, b3);
         assert_eq!(artifact.unresolved, None);
         assert_eq!(history(workspace, &id), versions, "no version was added");
+        assert_eq!(
+            lookup(workspace, &id),
+            (
+                ArtifactLookupOutcome::Continue,
+                Some(b3.clone()),
+                BTreeSet::new()
+            )
+        );
         let resolved: BTreeSet<_> = targets(workspace, &owner)
             .into_iter()
             .map(|(pin, target)| match target {

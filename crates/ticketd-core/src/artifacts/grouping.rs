@@ -661,6 +661,7 @@ fn create(
         current_version_id: current.id.clone(),
         alternative_of: None,
         tags: Vec::new(),
+        unresolved: None,
         version: current,
     };
     // Its own INSERT: sibling slices edit `save_artifact`, so it stays untouched.

@@ -9,7 +9,8 @@ use ticketd_core::s3::S3Remote;
 use ticketd_core::sync::remote::*;
 use ticketd_core::sync::{AttachmentDownload, S3Binding};
 use ticketd_core::{
-    Artifact, ArtifactSource, ArtifactType, NewArtifact, NewArtifactMember, SyncRecord, Workspace,
+    Artifact, ArtifactGroupingPlan, ArtifactSource, ArtifactSuggestionScope, ArtifactType,
+    NewArtifact, NewArtifactMember, SyncRecord, UndoStatus, Workspace,
 };
 
 use crate::support::drive_sim::{DriveSim, Vault};
@@ -288,4 +289,72 @@ fn a_member_that_fails_to_download_is_named_and_can_be_retried() {
         .download_artifact(&desks.remote, &saved.id, None)
         .unwrap();
     assert!(reader.export_artifact(&saved.id, None, &out).is_err());
+}
+
+#[test]
+fn a_grouped_artifact_syncs_with_its_history_and_undo_stays_on_this_desktop() {
+    let remote = FakeRemote::new();
+    let directory = tempfile::tempdir().unwrap();
+    let desk = |name: &str| {
+        let mut workspace = Workspace::open(directory.path().join(name)).unwrap();
+        workspace
+            .set_sync_settings(name, 60, AttachmentDownload::Automatic)
+            .unwrap();
+        workspace
+            .sync_connect("connection-1", "person@example.com")
+            .unwrap();
+        workspace
+    };
+    let sync = |workspace: &mut Workspace| {
+        let status = workspace.sync_now(&remote).unwrap();
+        assert_eq!(status.recovery, None, "{:?}", status.recovery_message);
+        assert_eq!(workspace.sync_notices().unwrap(), []);
+    };
+    let mut origin = desk("Studio desktop");
+    origin.sync_upload_workspace(&remote, "Artifacts").unwrap();
+    let ticket = origin.create_ticket("Checkout").unwrap().reference;
+    for (request, name, contents) in [("a", "pay.txt", "one"), ("b", "pay-v2.txt", "two")] {
+        let file = origin
+            .import_attachment_bytes(request, name, contents.as_bytes(), |_, _| true)
+            .unwrap();
+        origin
+            .set_ticket_attachment(&ticket, &file.id, true)
+            .unwrap();
+    }
+    let proposals = origin
+        .suggest_artifact_groups(&ArtifactSuggestionScope::Workspace)
+        .unwrap()
+        .proposals;
+    let grouped = origin
+        .confirm_artifact_groups("group-1", ArtifactGroupingPlan { proposals }, None)
+        .unwrap();
+    let id = grouped.groups[0].artifact_id.clone().unwrap();
+    sync(&mut origin);
+
+    let folder = remote.folders().unwrap().remove(0).id;
+    let (mut reader, _) = desk("Reader desktop")
+        .sync_download_workspace(&remote, &folder)
+        .unwrap();
+    sync(&mut reader);
+    // A linear history: the other desktop has one current version and nothing to choose.
+    let saved = origin.artifact(&id, None).unwrap();
+    assert_eq!(saved.version.number, 2);
+    assert_eq!(reader.artifact(&id, None).unwrap(), saved);
+    assert_eq!(
+        contents(&reader, &id, None),
+        vec![("pay-v2.txt".into(), "two".into())]
+    );
+
+    // Deleting an Artifact has no sync path yet: undo removes it here only, and it
+    // neither blocks later runs nor comes back.
+    let undone = origin
+        .undo_artifact_grouping(&grouped.grouping_id.unwrap())
+        .unwrap();
+    assert_eq!(undone.artifacts[0].status, UndoStatus::Removed);
+    sync(&mut origin);
+    sync(&mut reader);
+    sync(&mut origin);
+    assert!(origin.artifact(&id, None).is_err());
+    assert_eq!(origin.dirty_records().unwrap(), []);
+    assert_eq!(reader.artifact(&id, None).unwrap(), saved);
 }
