@@ -95,6 +95,12 @@ export function bridgeDefault(
       return null;
     case "ticket_discussion_origins":
       return [];
+    case "discussion_agent_requests":
+    case "agent_context_preview":
+      return [];
+    case "chat_source":
+    case "discussion_chat":
+      return null;
     case "document_discussions":
       return { discussions: [], next_offset: null };
     case "document_context_links":

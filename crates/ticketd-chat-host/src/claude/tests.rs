@@ -89,6 +89,7 @@ fn start_turn(id: &str, text: &str) -> Submission {
         generation: GENERATION,
         kind: SubmissionKind::StartTurn,
         text: text.to_owned(),
+        context: Vec::new(),
         attachments: Vec::new(),
     }
 }
@@ -141,6 +142,7 @@ async fn a_file_only_message_keeps_the_snapshot_readable_until_claude_closes() {
     )
     .unwrap();
     let submission = Submission {
+        context: Vec::new(),
         attachments: vec![file],
         ..start_turn("sub-1", "")
     };
@@ -183,6 +185,7 @@ async fn a_rejected_submission_releases_only_its_handoff_copy() {
     )
     .unwrap();
     let submission = || Submission {
+        context: Vec::new(),
         attachments: vec![file.clone()],
         ..start_turn("sub-1", "")
     };
@@ -253,6 +256,7 @@ async fn claude_checks_image_size_before_queuing_or_sending_a_chat_attachment() 
     let (mut peer, runtime, _events) = open().await;
     let outcome = runtime
         .submit(Submission {
+            context: Vec::new(),
             attachments: vec![image],
             ..start_turn("sub-1", "Look at this")
         })
