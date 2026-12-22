@@ -452,6 +452,12 @@
   border-radius: var(--radius-panel);
   background: var(--well);
 }
+.ui-graph-flow-lane > [data-slot="appear"]:first-child {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--well);
+}
 .ui-graph-flow-lane header {
   display: flex;
   flex-direction: column;

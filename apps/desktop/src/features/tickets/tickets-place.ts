@@ -48,6 +48,8 @@ export interface BoardScroll {
 export interface FlowPlace {
   selected: string | null;
   scroll: number;
+  left?: number;
+  branch?: { origin: string; members: string[] };
 }
 
 /** A Plan's view: its Overview, its List or Board, or its Flow. */

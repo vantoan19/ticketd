@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { Button } from "@/components/ui/button";
+import { ChoiceList } from "@/components/ui/choice-list";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import {
@@ -19,6 +20,11 @@ import {
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { graphMarkdownLink } from "@/lib/record-link";
 import { Appear, DrawnPath } from "@/components/ui/motion";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
 import { WaitingGate } from "@/components/ui/waiting";
@@ -36,7 +42,7 @@ import { matchesShortcut, shortcutLabel } from "@/lib/shortcuts";
 import { useWaitingDelay } from "@/lib/waiting";
 import { skip, useRead } from "@/lib/workspace-reads";
 import { planFlowRead } from "./plan-reads";
-import { flowLinkPath, type FlowBox } from "./flow-model";
+import { connectedFlowTickets, flowLinkPath, type FlowBox } from "./flow-model";
 import "./plan-flow.css";
 
 type FlowWork = NonNullable<PlanFlowSnapshot["work"]>;
@@ -118,6 +124,10 @@ export function PlanFlow({
   const [selected, setSelected] = useState<string | null>(
     () => openTicket ?? readPlace?.()?.selected ?? null,
   );
+  const [branch, setBranch] = useState(() => readPlace?.()?.branch);
+  const [finding, setFinding] = useState(false);
+  const pendingFocus = useRef<string | null>(null);
+  const findOpener = useRef<HTMLButtonElement | null>(null);
   const [seenOpenTicket, setSeenOpenTicket] = useState<string | null>(
     openTicket,
   );
@@ -150,13 +160,25 @@ export function PlanFlow({
   useLayoutEffect(() => {
     selectedRef.current = selected;
   }, [selected]);
-  const selectCard = (reference: string) => {
-    setSelected(reference);
-    selectedRef.current = reference;
+  const remember = (
+    reference: string | null,
+    nextBranch: FlowPlace["branch"],
+  ) => {
+    const scroll = scrollRef.current;
     onPlaceChange?.({
       selected: reference,
-      scroll: scrollRef.current?.scrollTop ?? readPlace?.()?.scroll ?? 0,
+      scroll: scroll?.scrollTop ?? 0,
+      ...(scroll?.scrollLeft && { left: scroll.scrollLeft }),
+      ...(nextBranch && { branch: nextBranch }),
     });
+  };
+  const selectCard = (
+    reference: string,
+    nextBranch: FlowPlace["branch"] | null = branch,
+  ) => {
+    setSelected(reference);
+    selectedRef.current = reference;
+    remember(reference, nextBranch ?? undefined);
   };
   const frame = useRef<HTMLDivElement>(null);
   const cards = useRef(new Map<string, HTMLButtonElement>());
@@ -165,7 +187,7 @@ export function PlanFlow({
     { key: string; d: string; edge: FlowWork["edges"][number] }[]
   >([]);
   const work = snapshot?.work ?? emptyFlow;
-  const flow = useMemo(() => {
+  const allFlow = useMemo(() => {
     const members = new Map(
       snapshot?.members.map((ticket) => [ticket.reference, ticket]),
     );
@@ -181,13 +203,39 @@ export function PlanFlow({
       ),
     };
   }, [snapshot, work]);
+  const flow = useMemo(() => {
+    if (!branch) return allFlow;
+    const members = new Set(branch.members);
+    return {
+      ...allFlow,
+      lanes: allFlow.lanes.map((lane) =>
+        lane.filter((ticket) => members.has(ticket.reference)),
+      ),
+      edges: allFlow.edges.filter(
+        ({ blocker, dependent }) =>
+          members.has(blocker) && members.has(dependent),
+      ),
+    };
+  }, [allFlow, branch]);
   const hasLater = Boolean(flow.lanes[2]?.length);
   const ordered = flow.lanes.flat();
-  const shownSelected =
-    selected &&
-    (!snapshot || snapshot.members.some((item) => item.reference === selected))
-      ? selected
-      : null;
+  const shownSelected = ordered.some((item) => item.reference === selected)
+    ? selected
+    : null;
+  const focusCard = (reference: string) => {
+    const card = cards.current.get(reference);
+    card?.focus({ preventScroll: true });
+    card?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  };
+  const changeBranch = (
+    nextBranch: FlowPlace["branch"],
+    reference: string | null,
+  ) => {
+    pendingFocus.current = reference;
+    setBranch(nextBranch);
+    if (reference) selectCard(reference, nextBranch ?? null);
+    else remember(selectedRef.current, nextBranch);
+  };
   useLayoutEffect(() => {
     if (!active) {
       restored.current = false;
@@ -196,8 +244,18 @@ export function PlanFlow({
     if (!snapshot || restored.current) return;
     restored.current = true;
     const saved = readPlace?.();
-    if (scrollRef.current && saved) scrollRef.current.scrollTop = saved.scroll;
+    if (scrollRef.current && saved) {
+      scrollRef.current.scrollTop = saved.scroll;
+      scrollRef.current.scrollLeft = saved.left ?? 0;
+    }
   }, [active, snapshot, readPlace]);
+  useLayoutEffect(() => {
+    const reference = pendingFocus.current;
+    if (reference) {
+      pendingFocus.current = null;
+      focusCard(reference);
+    }
+  }, [flow]);
   useLayoutEffect(() => {
     const element = frame.current;
     if (!element || !active) return;
@@ -304,12 +362,9 @@ export function PlanFlow({
       <div
         className="plan-flow-scroll"
         ref={scrollRef}
-        onScroll={(event) => {
+        onScroll={() => {
           if (!restored.current) return;
-          onPlaceChange?.({
-            selected: selectedRef.current,
-            scroll: event.currentTarget.scrollTop,
-          });
+          remember(selectedRef.current, branch);
         }}
       >
         <div
@@ -402,6 +457,13 @@ export function PlanFlow({
                         />
                       )}
                       aria-pressed={shownSelected === ticket.reference}
+                      aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Home End / Enter"
+                      tabIndex={
+                        (shownSelected ?? ordered[0]?.reference) ===
+                        ticket.reference
+                          ? 0
+                          : -1
+                      }
                       ref={(node) => {
                         if (node) cards.current.set(ticket.reference, node);
                         else cards.current.delete(ticket.reference);
@@ -438,35 +500,50 @@ export function PlanFlow({
                         ) {
                           event.preventDefault();
                           openGraph(id, { workspacePlan: id });
+                        } else if (matchesShortcut(event, "flow-find")) {
+                          event.preventDefault();
+                          findOpener.current = event.currentTarget;
+                          setFinding(true);
                         } else if (matchesShortcut(event, "flow-open")) {
                           event.preventDefault();
                           selectCard(ticket.reference);
                           onOpen(ticket.reference);
                         } else if (matchesShortcut(event, "flow-move")) {
                           event.preventDefault();
-                          const direction = [
-                            "k",
-                            "ArrowUp",
-                            "ArrowLeft",
-                          ].includes(event.key)
-                            ? -1
-                            : 1;
-                          const next =
-                            ordered[
-                              Math.max(
-                                0,
-                                Math.min(
-                                  ordered.length - 1,
-                                  ordered.findIndex(
-                                    (item) =>
-                                      item.reference === ticket.reference,
-                                  ) + direction,
-                                ),
+                          const reference = ticket.reference;
+                          let next: string | undefined;
+                          switch (event.key) {
+                            case "Home":
+                              next = ordered[0]?.reference;
+                              break;
+                            case "End":
+                              next = ordered.at(-1)?.reference;
+                              break;
+                            case "ArrowRight":
+                              next = flow.edges.find(
+                                (edge) => edge.blocker === reference,
+                              )?.dependent;
+                              break;
+                            case "ArrowLeft":
+                              next = flow.edges.find(
+                                (edge) => edge.dependent === reference,
+                              )?.blocker;
+                              break;
+                            default: {
+                              const direction = ["k", "arrowup"].includes(
+                                event.key.toLowerCase(),
                               )
-                            ];
+                                ? -1
+                                : 1;
+                              const index = ordered.findIndex(
+                                (item) => item.reference === reference,
+                              );
+                              next = ordered[index + direction]?.reference;
+                            }
+                          }
                           if (next) {
-                            selectCard(next.reference);
-                            cards.current.get(next.reference)?.focus();
+                            selectCard(next);
+                            focusCard(next);
                           }
                         }
                       }}
@@ -494,7 +571,11 @@ export function PlanFlow({
           {snapshot && !ordered.length && !failure && (
             <div className="plan-flow-notice">
               <EmptyState
-                title="No open tickets in this Plan"
+                title={
+                  branch
+                    ? "No open tickets in this branch"
+                    : "No open tickets in this Plan"
+                }
                 description="Flow shows the work remaining. Done, Canceled and Duplicate tickets are in List."
               />
             </div>
@@ -505,12 +586,102 @@ export function PlanFlow({
         <span>→ blocks</span>
         <span>
           A ticket moves left as its blockers finish.
-          {flow.undrawn > 0 &&
+          {!branch &&
+            flow.undrawn > 0 &&
             ` ${flow.undrawn === 1 ? "1 link inside a lane isn’t" : `${flow.undrawn} links inside a lane aren’t`} drawn; each card says what it waits on.`}
-          {shownSelected
-            ? ` Selected: ${shownSelected} and the links into and out of it.`
-            : ` ${shortcutLabel("flow-move")} to select; Enter to open.`}
         </span>
+        {branch && snapshot && (
+          <span>
+            Branch at {branch.origin} · {ordered.length} open ·{" "}
+            {
+              snapshot.members.filter((ticket) => ticket.status === "Done")
+                .length
+            }{" "}
+            of {snapshot.members.length} done in the Plan
+          </span>
+        )}
+        <div className="plan-flow-actions">
+          {allFlow.lanes.some((lane) => lane.length > 0) && (
+            <Popover open={finding} onOpenChange={setFinding}>
+              <Tooltip
+                content="Find a ticket by title or reference"
+                shortcut={shortcutLabel("flow-find")}
+              >
+                <PopoverTrigger asChild>
+                  <Button variant="ghost" size="sm" aria-keyshortcuts="/">
+                    Find in Flow
+                  </Button>
+                </PopoverTrigger>
+              </Tooltip>
+              <PopoverContent
+                variant="list"
+                align="end"
+                aria-label="Find in Flow"
+                onCloseAutoFocus={(event) => {
+                  const opener = findOpener.current;
+                  findOpener.current = null;
+                  if (
+                    opener &&
+                    (document.activeElement === document.body ||
+                      (event.target instanceof Node &&
+                        event.target.contains(document.activeElement)))
+                  ) {
+                    event.preventDefault();
+                    opener.focus({ preventScroll: true });
+                  }
+                }}
+              >
+                <ChoiceList
+                  label="Find in Flow"
+                  searchPlaceholder="Find in Flow"
+                  groups={allFlow.lanes.flat().map((ticket) => ({
+                    value: ticket.reference,
+                    reference: ticket.reference,
+                    label: ticket.title,
+                  }))}
+                  onSelect={(reference) => {
+                    findOpener.current = null;
+                    setFinding(false);
+                    if (branch && !cards.current.has(reference))
+                      changeBranch(undefined, reference);
+                    else {
+                      selectCard(reference);
+                      focusCard(reference);
+                    }
+                  }}
+                />
+              </PopoverContent>
+            </Popover>
+          )}
+          {shownSelected && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => focusCard(shownSelected)}
+            >
+              Locate {shownSelected}
+            </Button>
+          )}
+          {(branch || shownSelected) && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                if (branch) changeBranch(undefined, shownSelected);
+                else if (shownSelected)
+                  changeBranch(
+                    {
+                      origin: shownSelected,
+                      members: connectedFlowTickets(shownSelected, flow.edges),
+                    },
+                    shownSelected,
+                  );
+              }}
+            >
+              {branch ? "Show all" : "Focus branch"}
+            </Button>
+          )}
+        </div>
         {openGraph && (
           <Tooltip
             content="Open Workspace graph filtered to this Plan"
