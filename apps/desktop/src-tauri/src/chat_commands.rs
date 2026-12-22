@@ -267,6 +267,8 @@ pub fn watch_overview(app: &AppHandle) {
             .retry_due()
             .then(|| Instant::now() + OVERVIEW_INTERVAL);
         loop {
+            // Answers settle as Chats change; this also recovers ones left by a quit.
+            chats.publish_agent_answers();
             // A quiet window that ends is a reason to read again, like a change.
             let quiet = notifier.deadline();
             let refresh_projects = tokio::select! {

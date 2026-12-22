@@ -17,6 +17,7 @@ use ticketd_core::{
 use tokio::sync::{Mutex as AsyncMutex, broadcast, oneshot, watch};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
+use crate::AddressSource;
 use crate::StopReason;
 use crate::supervisor::{Command, CommandSender, Reply, Supervisor, bounded_close};
 use crate::unattended::{UnattendedChat, set_aside_first_message};
@@ -144,6 +145,7 @@ pub(crate) fn is_refusal(error: &Error) -> bool {
             | Error::DocumentNotFound(_)
             | Error::ProjectNotFound(_)
             | Error::ProjectArchived(_)
+            | Error::AutomationAgentNotFound(_)
     )
 }
 
@@ -451,6 +453,7 @@ struct Inner {
     open_workspace: WorkspaceOpener,
     persistence: Arc<crate::persistence::Persistence>,
     context: Option<ContextSource>,
+    addressing: std::sync::OnceLock<AddressSource>,
     board: Arc<Board>,
     adapters: HashMap<&'static str, Arc<dyn HarnessAdapter>>,
     usage_cache: Arc<UsageCache>,
@@ -745,6 +748,7 @@ impl ChatHost {
                 open_workspace,
                 persistence,
                 context,
+                addressing: std::sync::OnceLock::new(),
                 board: Arc::new(Board::new()),
                 adapters: adapters
                     .into_iter()
@@ -759,6 +763,13 @@ impl ChatHost {
                 lifecycle,
             }),
         })
+    }
+
+    /// Asks `source` about each ordinary-or-addressed input before it is sent. Set it
+    /// right after starting the host: a Chat already open keeps what it started with,
+    /// and a second call changes nothing.
+    pub fn set_addressing(&self, source: AddressSource) {
+        let _ = self.inner.addressing.set(source);
     }
 
     /// Live state of every Chat that has a supervisor. A Chat that is absent is idle
@@ -1941,6 +1952,7 @@ impl ChatHost {
             self.inner.board.clone(),
             unattended,
             self.inner.lifecycle.clone(),
+            self.inner.addressing.get().cloned(),
         )
     }
 

@@ -39,11 +39,13 @@ pub use document_links::{
 };
 mod current_work;
 mod discussions;
+mod participation;
 pub use current_work::{CurrentWork, CurrentWorkGroup, CurrentWorkPlan};
 pub use discussions::{
     AnchorState, Discussion, DiscussionAnchor, DiscussionEntry, DiscussionPage, DiscussionSource,
     DiscussionSourceKind, DiscussionThread, NewSelection,
 };
+pub use participation::{AgentRequest, AgentRequestState, NewAgentRequest};
 mod documents;
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,
@@ -264,6 +266,10 @@ pub use automations::{
     NotifyTarget, Schedule, Step, StepAction, StepChange, Trigger, Weekday,
 };
 pub use chat_suggestions::{ChatSuggestion, SuggestedTicket};
+pub use chats::addressing::{
+    AddressedInput, Addressing, ChatContextReceipt, ChatSettledResult, ContextSection,
+    ContextSectionKind,
+};
 pub use chats::journal::{
     ChatJournal, ChatJournalCutoff, JournaledChatBatch, SettledChatJournalCutoff,
 };
