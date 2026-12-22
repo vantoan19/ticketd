@@ -232,6 +232,10 @@ html.qc-window body {
 .qc-prop {
   display: inline-flex;
   max-width: 100%;
+}
+
+.qc-prop > button {
+  max-width: 100%;
   min-width: 0;
 }
 
@@ -312,7 +316,14 @@ html.qc-window body {
   gap: 8px;
 }
 
+.qc-lightbox-head,
+.qc-lightbox-head > [data-slot="dialog-title"],
+.qc-lightbox-body {
+  min-width: 0;
+}
+
 .qc-lightbox-name {
+  display: block;
   font-family: var(--font-mono);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
