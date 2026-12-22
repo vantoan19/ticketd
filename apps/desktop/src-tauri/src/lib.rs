@@ -735,6 +735,7 @@ pub fn run() -> Result<(), tauri::Error> {
                 automation_runner::notifier(app.handle().clone()),
             );
             automation_runner::start(runner.clone(), app.handle().clone());
+            tauri::async_runtime::spawn(chats::tend_advice(chat.chats()));
             tauri::Manager::manage(app, runner);
             tauri::Manager::manage(app, chat);
             tauri::Manager::manage(app, chat_drop::DroppedFiles::default());

@@ -81,6 +81,14 @@ impl AdviceCoordinator {
         Ok(())
     }
 
+    /// Tick only when something waits for it, so an idle desktop writes nothing.
+    pub async fn tend(&self) -> Result<(), HostError> {
+        if self.core(|core| core.advice_outstanding()).await? {
+            self.tick().await?;
+        }
+        Ok(())
+    }
+
     /// The person's Stop on a lead's Chat. Advice is withdrawn before anything is asked
     /// to stop.
     pub async fn stop(&self, lead_chat_id: &str) -> Result<(), HostError> {
@@ -92,6 +100,18 @@ impl AdviceCoordinator {
         self.host.stop(lead_chat_id).await
     }
 
+    /// Stop the advisers a lead's Chat no longer waits for.
+    pub async fn stop_abandoned(&self, lead_chat_id: &str) -> Result<(), HostError> {
+        let lead = lead_chat_id.to_owned();
+        for chat in self
+            .core(move |core| core.abandoned_advice_chats(&lead))
+            .await?
+        {
+            self.host.stop(&chat).await?;
+        }
+        Ok(())
+    }
+
     /// Mark outstanding advice interrupted: before the host quits, and again when the
     /// desktop starts in case it could not.
     pub async fn interrupt(&self) -> Result<(), HostError> {
@@ -101,8 +121,18 @@ impl AdviceCoordinator {
     /// The person resumes a lead's Chat.
     pub async fn resume(&self, lead_chat_id: &str) -> Result<(), HostError> {
         let lead = lead_chat_id.to_owned();
-        self.core(move |core| core.resume_advice(&lead)).await?;
+        let inputs = self.core(move |core| core.resume_advice(&lead)).await?;
         self.host.resume_queue(lead_chat_id).await?;
+        for input in inputs {
+            self.host
+                .send(
+                    lead_chat_id,
+                    Some(&input.command_id),
+                    &input.text,
+                    SendMode::Auto,
+                )
+                .await?;
+        }
         self.tick().await
     }
 }

@@ -26,6 +26,7 @@ const agentSchema = z.object({
     harness: z.string().min(1),
     model: z.string().nullable(),
   }),
+  advisers: z.array(z.string()),
 });
 export type Agent = ValidatedWire<typeof agentSchema, WireAgent>;
 

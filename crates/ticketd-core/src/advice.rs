@@ -25,7 +25,12 @@ pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
     migrations: &[Migration {
         id: "advice.create",
-        requires: &["chats.addressed_input", "agent-advisers", "agent-home-chats"],
+        requires: &[
+            "chats.addressed_input",
+            "agent-advisers",
+            "agent-home-chats",
+            "participation.resume",
+        ],
         apply: |tx| {
             tx.execute_batch(
                 "CREATE TABLE IF NOT EXISTS advice_requests (
@@ -35,6 +40,7 @@ pub(crate) const STORAGE: Storage = Storage {
                    adviser_name TEXT NOT NULL, question TEXT NOT NULL, excerpts TEXT NOT NULL,
                    state TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 1, answer TEXT,
                    resumed INTEGER NOT NULL DEFAULT 0, generation TEXT NOT NULL,
+                   discussion_request_id TEXT,
                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));
                  CREATE INDEX IF NOT EXISTS advice_requests_lead
                    ON advice_requests(lead_chat_id);
@@ -116,6 +122,8 @@ pub struct Advice {
     pub lead_chat_id: String,
     /// The lead's input this advice was asked for.
     pub lead_message_id: String,
+    /// The discussion request the lead was answering, if it came from one.
+    pub discussion_request_id: Option<String>,
     pub lead_agent_id: String,
     pub adviser_id: String,
     pub adviser_name: String,
@@ -138,6 +146,13 @@ pub struct AdviceDispatch {
     pub question: String,
 }
 
+/// A lead's question to save in its Chat again, as `command_id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeadInput {
+    pub command_id: String,
+    pub text: String,
+}
+
 struct Stored {
     advice: Advice,
     lead_turn_id: String,
@@ -151,7 +166,8 @@ struct Stored {
 
 const SELECT: &str = "SELECT r.id, r.lead_chat_id, r.lead_message_id, r.lead_agent_id,
         r.adviser_id, r.adviser_name, r.question, r.attempt, r.answer, r.lead_turn_id,
-        r.excerpts, r.resumed, r.generation, r.state, a.chat_id, a.command_id, a.deadline_ms
+        r.excerpts, r.resumed, r.generation, r.state, a.chat_id, a.command_id, a.deadline_ms,
+        r.discussion_request_id
      FROM advice_requests r
      LEFT JOIN advice_attempts a ON a.request_id = r.id AND a.number = r.attempt";
 
@@ -168,6 +184,7 @@ fn stored_row(row: &Row<'_>) -> rusqlite::Result<Stored> {
             attempt: row.get(7)?,
             answer: row.get(8)?,
             chat_id: row.get(14)?,
+            discussion_request_id: row.get(17)?,
             // Both are worked out by `view`.
             state: AdviceState::Waiting,
             stop_unconfirmed: false,
@@ -331,12 +348,13 @@ impl Workspace {
                 return Err(refused("advice can be asked only while you are answering"));
             };
             let generation = crate::chats::journal::workspace_generation(&workspace.connection)?;
-            // Participation supplies what the person approved for the lead's request.
-            let excerpts: Vec<ContextSection> = Vec::new();
+            let (discussion_request, excerpts) =
+                workspace.approved_excerpts(&request.lead_chat_id, &message_id)?;
             workspace.connection.execute(
                 "INSERT INTO advice_requests (id, lead_chat_id, lead_message_id, lead_turn_id,
-                   lead_agent_id, adviser_id, adviser_name, question, excerpts, state, generation)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'open', ?10)",
+                   lead_agent_id, adviser_id, adviser_name, question, excerpts, state, generation,
+                   discussion_request_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'open', ?10, ?11)",
                 params![
                     request.request_id,
                     request.lead_chat_id,
@@ -348,6 +366,7 @@ impl Workspace {
                     question,
                     serde_json::to_string(&excerpts)?,
                     generation,
+                    discussion_request,
                 ],
             )?;
             let known = one(&workspace.connection, &request.request_id)?;
@@ -367,6 +386,15 @@ impl Workspace {
                 .map(|request| workspace.advice_view(request))
                 .collect()
         })
+    }
+
+    /// Whether any request still waits for a tick to send or settle it.
+    pub fn advice_outstanding(&self) -> Result<bool, Error> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM advice_requests WHERE state = 'open')",
+            [],
+            |row| row.get(0),
+        )?)
     }
 
     fn advice_view(&self, request: Stored) -> Result<Advice, Error> {
@@ -561,26 +589,43 @@ impl Workspace {
         })
     }
 
+    /// Cancel what is not answered yet for a lead's Chat, or for one of its inputs.
+    pub(crate) fn withdraw_advice(
+        &self,
+        lead_chat_id: &str,
+        lead_message_id: Option<&str>,
+    ) -> Result<(), Error> {
+        self.connection.execute(
+            "UPDATE advice_requests SET resumed = 0,
+               state = CASE state WHEN 'answered' THEN state ELSE 'cancelled' END
+             WHERE lead_chat_id = ?1 AND (?2 IS NULL OR lead_message_id = ?2)",
+            params![lead_chat_id, lead_message_id],
+        )?;
+        Ok(())
+    }
+
+    /// The adviser Chats of a lead that still run something nobody is waiting for.
+    pub fn abandoned_advice_chats(&self, lead_chat_id: &str) -> Result<Vec<String>, Error> {
+        self.read(|workspace| {
+            let mut chats = Vec::new();
+            for request in stored(&workspace.connection, "r.lead_chat_id = ?1", lead_chat_id)? {
+                if matches!(request.state.as_str(), "cancelled" | "timed_out")
+                    && let Some(chat) = request.advice.chat_id
+                    && workspace.chat(&chat)?.active_turn.is_some()
+                {
+                    chats.push(chat);
+                }
+            }
+            Ok(chats)
+        })
+    }
+
     /// Withdraw everything outstanding for a lead's Chat before anything is stopped.
-    /// Returns the adviser Chats to stop. Answers already given stay in their Chats.
+    /// Answers already given stay. Returns the adviser Chats to stop.
     pub fn cancel_advice(&mut self, lead_chat_id: &str) -> Result<Vec<String>, Error> {
         self.in_immediate_write(|workspace| {
-            let mut stop = Vec::new();
-            for request in stored(&workspace.connection, "r.lead_chat_id = ?1", lead_chat_id)? {
-                if matches!(request.state.as_str(), "open" | "interrupted") {
-                    stop.extend(request.advice.chat_id.clone());
-                }
-                workspace.connection.execute(
-                    "UPDATE advice_requests SET state = 'cancelled', resumed = 0
-                     WHERE id = ?1 AND state != 'answered'",
-                    [&request.advice.id],
-                )?;
-                workspace.connection.execute(
-                    "UPDATE advice_requests SET resumed = 0 WHERE id = ?1",
-                    [&request.advice.id],
-                )?;
-            }
-            Ok(stop)
+            workspace.withdraw_advice(lead_chat_id, None)?;
+            workspace.abandoned_advice_chats(lead_chat_id)
         })
     }
 
@@ -604,17 +649,26 @@ impl Workspace {
     }
 
     /// The person resumes a lead's Chat. An answer that arrived is supplied with the next
-    /// input, once; unanswered questions are asked again as new attempts.
-    pub fn resume_advice(&mut self, lead_chat_id: &str) -> Result<(), Error> {
+    /// input, once; an unanswered question is asked again as a new attempt. Returns the
+    /// lead's open requests from discussions to save again, so their answers can be
+    /// published.
+    pub fn resume_advice(&mut self, lead_chat_id: &str) -> Result<Vec<LeadInput>, Error> {
         self.in_immediate_write(|workspace| {
+            // A lead that is still answering is not asked again.
+            if workspace.chat(lead_chat_id)?.active_turn.is_some() {
+                return Ok(Vec::new());
+            }
+            let mut resumed = std::collections::BTreeSet::new();
             for request in stored(&workspace.connection, "r.lead_chat_id = ?1", lead_chat_id)? {
                 let id = &request.advice.id;
+                let lead_answered = matches!(
+                    workspace
+                        .chat_settled_result(lead_chat_id, &request.advice.lead_message_id)?,
+                    ChatSettledResult::Answered { .. }
+                );
                 match request.state.as_str() {
                     "interrupted" => match workspace.advice_answer(&request)? {
-                        Some(Some(answer)) => {
-                            workspace.save_advice_answer(id, &answer)?;
-                            workspace.mark_resumed(id)?;
-                        }
+                        Some(Some(answer)) => workspace.save_advice_answer(id, &answer)?,
                         _ => {
                             workspace.connection.execute(
                                 "UPDATE advice_requests SET state = 'open', attempt = attempt + 1
@@ -623,22 +677,21 @@ impl Workspace {
                             )?;
                         }
                     },
-                    "answered" => {
-                        let lead_answered = matches!(
-                            workspace.chat_settled_result(
-                                lead_chat_id,
-                                &request.advice.lead_message_id
-                            )?,
-                            ChatSettledResult::Answered { .. }
-                        );
-                        if !lead_answered {
-                            workspace.mark_resumed(id)?;
-                        }
-                    }
-                    _ => {}
+                    "answered" if !lead_answered && !request.resumed => {}
+                    _ => continue,
+                }
+                workspace.mark_resumed(id)?;
+                resumed.insert(request.advice.lead_message_id);
+            }
+            let mut inputs = Vec::new();
+            for message in resumed {
+                if let Some((command_id, text)) =
+                    workspace.rearm_agent_request(lead_chat_id, &message)?
+                {
+                    inputs.push(LeadInput { command_id, text });
                 }
             }
-            Ok(())
+            Ok(inputs)
         })
     }
 
@@ -779,18 +832,26 @@ impl Workspace {
                             ChatDelivery::NotDelivered | ChatDelivery::Rejected
                         )
                 });
-                if request.resumed
-                    && !supplied
-                    && request.advice.lead_agent_id == lead.id
-                    && let Some(answer) = &request.advice.answer
-                {
+                if !request.resumed || supplied || request.advice.lead_agent_id != lead.id {
+                    continue;
+                }
+                let (name, asked) = (&request.advice.adviser_name, &request.advice.id);
+                if let Some(answer) = &request.advice.answer {
                     address.sections.push(section(
                         id,
                         ContextSectionKind::TaskContext,
                         format!(
-                            "Advice {} gave before the interruption:\n{}",
-                            request.advice.adviser_name,
+                            "Advice {name} gave before the interruption:\n{}",
                             quoted(answer)
+                        ),
+                    ));
+                } else if request.state == "open" {
+                    address.sections.push(section(
+                        format!("{id}:pending"),
+                        ContextSectionKind::AgentDefaults,
+                        format!(
+                            "{name} was asked again after the interruption: `ticketd advice wait \
+                             {asked}`."
                         ),
                     ));
                 }

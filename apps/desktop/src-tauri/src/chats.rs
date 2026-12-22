@@ -40,6 +40,8 @@ use crate::chat_view::{
 use crate::command_dispatch::blocking;
 use crate::folder_probe;
 
+mod advice;
+pub(crate) use advice::tend_advice;
 mod participation;
 mod readiness;
 pub use participation::AgentSend;
@@ -1499,11 +1501,13 @@ impl Chats {
             self.context.clone(),
         )?;
         // Which saved inputs are addressed to an Agent, and what to supply with them.
-        started.set_addressing(Arc::new(|workspace, chat, message| {
-            workspace
-                .address_chat_input(chat, message)
-                .map_err(|error| error.to_string())
-        }));
+        started.set_addressing(ticketd_chat_host::with_advice(Arc::new(
+            |workspace, chat, message| {
+                workspace
+                    .address_chat_input(chat, message)
+                    .map_err(|error| error.to_string())
+            },
+        )));
         *host = Some(started.clone());
         drop(host);
         self.wake_usage();
@@ -1676,6 +1680,8 @@ impl Chats {
     pub async fn quit(&self) -> Vec<UnconfirmedCleanup> {
         let unconfirmed = match self.started_host() {
             Some(host) => {
+                // Before the host ends the turns, so saved answers are kept.
+                self.interrupt_advice().await;
                 host.invalidate_all_usage();
                 host.quit().await
             }
@@ -3826,7 +3832,8 @@ impl Chats {
     }
 
     pub async fn resume_queue(&self, chat_id: &str) -> Outcome<()> {
-        Ok(self.host()?.resume_queue(chat_id).await?)
+        // Also brings back the advice and discussion requests a quit interrupted.
+        Ok(self.advice(self.host()?).resume(chat_id).await?)
     }
 
     /// Sends one queued message now, alone; see `ChatHost::send_queued_now`.
@@ -3837,7 +3844,9 @@ impl Chats {
     pub async fn stop(&self, chat_id: &str) -> Outcome<()> {
         // A Stop wins over a late answer: nothing of this Chat publishes after it.
         self.workspace()?.stop_chat_agent_requests(chat_id)?;
-        Ok(self.host()?.stop(chat_id).await?)
+        let host = self.host()?;
+        // Withdraws advice before anything is asked to stop.
+        Ok(self.advice(host).stop(chat_id).await?)
     }
 
     /// Sends the person's text to one sub-agent in the live session.

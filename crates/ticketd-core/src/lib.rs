@@ -249,7 +249,7 @@ pub use activities::{
     UpdateBrief,
 };
 pub use advice::{
-    ADVICE_TIMEOUT_MS, Advice, AdviceDispatch, AdviceState, NewAdvice,
+    ADVICE_TIMEOUT_MS, Advice, AdviceDispatch, AdviceState, LeadInput, NewAdvice,
 };
 pub use agent_home::AgentHome;
 pub use agents::{Agent, AgentChanges, AgentSaved, RunsWith};

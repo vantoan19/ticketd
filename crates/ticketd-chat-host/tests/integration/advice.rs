@@ -13,8 +13,8 @@ use ticketd_chat_host::{
 };
 use ticketd_core::{
     ADVICE_TIMEOUT_MS, AddressedInput, Addressing, Advice, AdviceState, AgentChanges,
-    AgentHarness, ContextSection, ContextSectionKind, NewAdvice, NewChat, RunsWith, Workspace,
-    WorkspaceSession,
+    AgentHarness, AgentRequest, ContextSection, ContextSectionKind, DiscussionSource, NewAdvice,
+    NewAgentRequest, NewChat, NewSelection, RunsWith, Workspace, WorkspaceSession,
 };
 use ticketd_test_support::chat::{FakeAdapter, Written, chat_host_with_memory};
 use ticketd_test_support::workspace::temp_workspace;
@@ -30,6 +30,7 @@ struct Fixture {
     chat: String,
     reviewer: String,
     payments: String,
+    discussion: Option<String>,
 }
 
 async fn settle() {
@@ -154,7 +155,7 @@ impl Fixture {
         .unwrap();
         let (lead_chat, lead_agent) = (chat.clone(), reviewer.clone());
         // What participation answers for the lead's Chat.
-        let base: AddressSource = Arc::new(move |_, chat, _| {
+        let base: AddressSource = Arc::new(move |core, chat, message| {
             Ok(if chat == lead_chat {
                 Addressing::Addressed(AddressedInput {
                     participant: lead_agent.clone(),
@@ -166,7 +167,8 @@ impl Fixture {
                     }],
                 })
             } else {
-                Addressing::Ordinary
+                core.address_chat_input(chat, message)
+                    .map_err(|error| error.to_string())?
             })
         });
         host.set_addressing(with_advice(base));
@@ -188,7 +190,82 @@ impl Fixture {
             chat,
             reviewer,
             payments,
+            discussion: None,
         }
+    }
+
+    /// Makes the lead's Chat one of a Document discussion: the person invites Reviewer
+    /// from a selected passage, and its turn is running.
+    async fn invite_lead(&mut self, request_id: &str, turn: &str) -> AgentRequest {
+        let mut core = self.core();
+        let discussion = match &self.discussion {
+            Some(discussion) => discussion.clone(),
+            None => {
+                let document = core
+                    .create_document(Some("Spec"), "Payments retry automatically after a timeout.")
+                    .unwrap()
+                    .id;
+                core.start_discussion(
+                    &DiscussionSource::document(&document),
+                    Some(&NewSelection {
+                        quote: "retry automatically".into(),
+                        prefix: "Payments".into(),
+                        suffix: "after".into(),
+                    }),
+                    "Is this safe?",
+                    None,
+                )
+                .unwrap()
+                .id
+            }
+        };
+        self.discussion = Some(discussion.clone());
+        let request = core
+            .request_agent(NewAgentRequest {
+                request_id: request_id.into(),
+                discussion_id: discussion,
+                agent_id: self.reviewer.clone(),
+                question: "Can a retry charge twice?".into(),
+                excluded: Vec::new(),
+                chat: NewChat {
+                    title: None,
+                    harness: "claude-code".into(),
+                    execution_folder: self._dir.path().to_str().unwrap().into(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            })
+            .unwrap();
+        self.chat.clone_from(&request.chat_id);
+        self.host
+            .send(
+                &self.chat,
+                Some(request_id),
+                "Can a retry charge twice?",
+                SendMode::Auto,
+            )
+            .await
+            .unwrap();
+        settle().await;
+        begin(&self.lead, turn).await;
+        request
+    }
+
+    async fn lead_answers(&self, turn: &str, text: &str) {
+        say(&self.lead, turn, text).await;
+        end(&self.lead, turn, TurnOutcome::Completed).await;
+    }
+
+    /// What the Agents have said in the discussion.
+    fn replies(&self) -> Vec<String> {
+        self.core()
+            .discussion(self.discussion.as_ref().unwrap(), 50, 0)
+            .unwrap()
+            .entries
+            .into_iter()
+            .filter(|entry| entry.editing_agent.is_some())
+            .map(|entry| entry.body)
+            .collect()
     }
 
     fn core(&self) -> Workspace {
@@ -488,4 +565,85 @@ async fn a_quit_before_an_answer_marks_it_interrupted_until_the_person_resumes()
     settle().await;
     let advice = f.core().advice("a1").unwrap();
     assert_eq!((advice.attempt, advice.state), (2, AdviceState::Asking));
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_the_lead_publishes_and_the_adviser_sees_just_the_approved_passage() {
+    let mut f = Fixture::new();
+    f.invite_lead("r1", "turn-1").await;
+    f.request("a1").unwrap();
+    f.dispatch("turn-1").await;
+
+    let context = submits(&f.adviser)[0].context.join("\n");
+    assert!(context.contains("> retry automatically"), "{context}");
+    assert!(!context.contains("Reviewer-only habit."), "{context}");
+
+    f.advise("turn-1", "Private: there is no idempotency key.").await;
+    f.core().publish_agent_answers().unwrap();
+    assert!(f.replies().is_empty(), "advice is never published");
+
+    f.lead_answers("turn-1", "Yes, it can.").await;
+    f.core().publish_agent_answers().unwrap();
+    assert_eq!(f.replies(), ["Yes, it can."]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_just_before_publication_stops_the_helper_and_publishes_nothing() {
+    let mut f = Fixture::new();
+    f.invite_lead("r1", "turn-1").await;
+    f.request("a1").unwrap();
+    f.dispatch("turn-1").await;
+    f.lead_answers("turn-1", "Ready to publish.").await;
+
+    f.core().stop_agent_request("r1").unwrap();
+    f.advice.stop_abandoned(&f.chat).await.unwrap();
+    settle().await;
+    assert_eq!(interrupts(&f.adviser), 1);
+    f.advise("turn-1", "too late").await;
+    f.core().publish_agent_answers().unwrap();
+
+    assert_eq!(f.state("a1"), AdviceState::Cancelled);
+    assert!(f.replies().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_stop_of_an_earlier_question_leaves_the_later_one_alone() {
+    let mut f = Fixture::new();
+    f.invite_lead("r1", "turn-1").await;
+    f.lead_answers("turn-1", "First answer.").await;
+    f.core().publish_agent_answers().unwrap();
+    f.invite_lead("r2", "turn-2").await;
+    f.request("a2").unwrap();
+    f.dispatch("turn-1").await;
+
+    f.core().stop_agent_request("r1").unwrap();
+    f.tick().await;
+
+    assert_eq!(f.state("a2"), AdviceState::Asking);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_resumed_request_publishes_one_answer_that_uses_the_saved_advice() {
+    let mut f = Fixture::new();
+    f.invite_lead("r1", "turn-1").await;
+    f.request("a1").unwrap();
+    f.dispatch("turn-1").await;
+    f.advise("turn-1", "Keys are missing.").await;
+
+    f.advice.interrupt().await.unwrap();
+    end(&f.lead, "turn-1", TurnOutcome::Interrupted).await;
+    f.core().publish_agent_answers().unwrap();
+    assert!(f.replies().is_empty());
+
+    f.advice.resume(&f.chat).await.unwrap();
+    settle().await;
+    let again = &submits(&f.lead)[1];
+    assert_eq!(again.text, "Can a retry charge twice?");
+    assert!(again.context.join("\n").contains("Keys are missing."));
+    begin(&f.lead, "turn-2").await;
+    f.lead_answers("turn-2", "Yes: keys are missing.").await;
+    f.core().publish_agent_answers().unwrap();
+
+    assert_eq!(f.replies(), ["Yes: keys are missing."]);
+    assert_eq!(submits(&f.adviser).len(), 1);
 }
