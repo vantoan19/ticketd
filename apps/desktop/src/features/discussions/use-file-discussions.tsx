@@ -13,9 +13,12 @@ import {
   type Discussion,
   type FileLocator,
 } from "@/lib/api/discussions";
+import { currentMs, seekTo } from "./media-player";
+import { formatTime, type TimeSpan } from "./media-time";
 import { RegionLayer, type Pin } from "./RegionLayer";
 import type { Region } from "./region";
 import { Composer, Thread } from "./Thread";
+import { TimePicker } from "./TimePicker";
 import { useDiscussionList } from "./use-discussion-list";
 import "./discussions.css";
 
@@ -26,6 +29,7 @@ export function useFileDiscussions({
   revisionId,
   shownLocator,
   picture,
+  media = false,
   onViewRevision,
 }: {
   /** Null while there is no File to discuss. */
@@ -36,12 +40,17 @@ export function useFileDiscussions({
   shownLocator: string | null;
   /** Whether a picture is showing, which is what can hold a region. */
   picture: boolean;
+  /** Whether audio or video is showing, which is what can hold a time. */
+  media?: boolean;
   onViewRevision?: ((revisionId: string) => void) | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [region, setRegion] = useState<Region | null>(null);
   const [picking, setPicking] = useState(false);
+  const [time, setTime] = useState<TimeSpan | null>(null);
+  const [player, setPlayer] = useState<HTMLMediaElement | null>(null);
+  const [pastEnd, setPastEnd] = useState<string | null>(null);
   const [active, setActive] = useState<string | null>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   // Words typed about one File are never sent to another.
@@ -64,7 +73,12 @@ export function useFileDiscussions({
     setRegion(null);
     setPicking(false);
     setActive(null);
+    setTime(null);
+    setPastEnd(null);
   }
+  const picked: FileLocator | null = media
+    ? time && { kind: "time", ...time }
+    : region;
 
   const target = (locator: FileLocator) => ({
     revisionId: revisionId ?? null,
@@ -88,7 +102,7 @@ export function useFileDiscussions({
   const start = async () => {
     const words = draft.trim();
     if (!fileId || !words) return;
-    const to = target(region ?? WHOLE);
+    const to = target(picked ?? WHOLE);
     const saved = await write(
       JSON.stringify(["start", to, words]),
       "add the comment",
@@ -97,6 +111,7 @@ export function useFileDiscussions({
     if (saved) {
       setDraft("");
       setRegion(null);
+      setTime(null);
     }
   };
   const move = (item: Discussion, locator: FileLocator) => {
@@ -106,6 +121,12 @@ export function useFileDiscussions({
       "move the comment",
       (requestId) => discussions.relocateFile(item.id, to, requestId),
     );
+  };
+  const play = async (id: string, span: TimeSpan) => {
+    if (!player) return;
+    setPastEnd(null);
+    if (await seekTo(player, span)) player.focus();
+    else setPastEnd(id);
   };
   const close = () => {
     setOpen(false);
@@ -171,9 +192,20 @@ export function useFileDiscussions({
         onChange={setDraft}
         onSubmit={start}
         placeholder={
-          region ? "Comment on this region" : "Comment on the whole File"
+          picked
+            ? media
+              ? "Comment on this time"
+              : "Comment on this region"
+            : "Comment on the whole File"
         }
       >
+        {media && (
+          <TimePicker
+            value={time}
+            onChange={setTime}
+            currentMs={() => (player ? currentMs(player) : null)}
+          />
+        )}
         {picture && (
           <div className="document-discussions-target">
             <Button
@@ -217,11 +249,31 @@ export function useFileDiscussions({
                   className="document-discussions-target"
                   aria-current={item.id === active || undefined}
                 >
-                  <span className="document-discussion-author">
-                    {pinned.locator.kind === "image_region"
-                      ? `Region ${index + 1}`
-                      : "Whole File"}
-                  </span>
+                  {pinned.locator.kind === "time" && onScreen(item) ? (
+                    <Button
+                      type="button"
+                      variant="link"
+                      size="inline"
+                      aria-label={`Play ${formatTime(pinned.locator)}`}
+                      onClick={() => {
+                        if (pinned.locator.kind === "time")
+                          void play(item.id, pinned.locator);
+                      }}
+                    >
+                      {formatTime(pinned.locator)}
+                    </Button>
+                  ) : (
+                    <span className="document-discussion-author">
+                      {pinned.locator.kind === "time"
+                        ? formatTime(pinned.locator)
+                        : pinned.locator.kind === "image_region"
+                          ? `Region ${index + 1}`
+                          : "Whole File"}
+                    </span>
+                  )}
+                  {item.id === pastEnd && (
+                    <span role="status">Past the end of this File</span>
+                  )}
                   {state === "changed" && (
                     <Badge variant="filled">File changed</Badge>
                   )}
@@ -270,11 +322,17 @@ export function useFileDiscussions({
                       type="button"
                       variant="outline"
                       size="compact"
-                      disabled={!region}
-                      title={region ? undefined : "Pick a region first"}
-                      onClick={() => region && move(item, region)}
+                      disabled={!picked}
+                      title={
+                        picked
+                          ? undefined
+                          : media
+                            ? "Pick a time first"
+                            : "Pick a region first"
+                      }
+                      onClick={() => picked && move(item, picked)}
                     >
-                      Move to picked region
+                      {media ? "Move to picked time" : "Move to picked region"}
                     </Button>
                     <Button
                       type="button"
@@ -326,6 +384,8 @@ export function useFileDiscussions({
     button,
     panel,
     overlay,
+    /** Given to the audio or video player, so a pinned time can be returned to. */
+    mediaRef: setPlayer,
     open,
     hide: () => {
       setOpen(false);

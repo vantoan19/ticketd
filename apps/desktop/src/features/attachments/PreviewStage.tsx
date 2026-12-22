@@ -45,13 +45,22 @@ function Media({
   mime,
   url,
   onError,
+  playerRef,
 }: {
+  playerRef?: ((node: HTMLMediaElement | null) => void) | undefined;
   file: Attachment;
   mime: string;
   url: string;
   onError: () => void;
 }) {
   const media = useRef<HTMLMediaElement>(null);
+  const attach = useCallback(
+    (node: HTMLMediaElement | null) => {
+      media.current = node;
+      playerRef?.(node);
+    },
+    [playerRef],
+  );
   useEffect(() => {
     const element = media.current;
     // Strict Mode rehearses cleanup/setup; restore the source on each setup too.
@@ -71,19 +80,9 @@ function Media({
     "aria-label": file.display_name,
   } as const;
   return mime.startsWith("audio/") ? (
-    <audio
-      {...props}
-      ref={(node) => {
-        media.current = node;
-      }}
-    />
+    <audio {...props} ref={attach} />
   ) : (
-    <video
-      {...props}
-      ref={(node) => {
-        media.current = node;
-      }}
-    />
+    <video {...props} ref={attach} />
   );
 }
 
@@ -108,6 +107,7 @@ export function PreviewStage({
   imageControls,
   narrowPicture = false,
   pictureOverlay,
+  playerRef,
 }: {
   preview: Preview;
   /** The viewer's stage takes focus when it opens, so the reading keys work at once. */
@@ -131,6 +131,8 @@ export function PreviewStage({
   imageControls?: ReactNode;
   /** Pins drawn over a picture. */
   pictureOverlay?: ReactNode;
+  /** The audio or video player, while one is showing. */
+  playerRef?: ((node: HTMLMediaElement | null) => void) | undefined;
   narrowPicture?: boolean;
   renaming: boolean;
 }) {
@@ -431,6 +433,7 @@ export function PreviewStage({
           mime={info.media_type}
           url={mediaUrl}
           onError={preview.mediaFailed}
+          playerRef={playerRef}
         />
       );
   } else if (info?.status === "unavailable")

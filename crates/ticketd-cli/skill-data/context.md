@@ -87,12 +87,14 @@ asks, to another quote or with `--whole`.
 ticketd discussion list --attachment ATTACHMENT_ID
 ticketd discussion comment --attachment ATTACHMENT_ID --body "Which build is this?" --agent agent-name
 ticketd discussion comment --attachment ATTACHMENT_ID --region 1000,2000,500,250 --body "This button" --agent agent-name
+ticketd discussion comment --attachment ATTACHMENT_ID --time 1:23-1:35 --body "This part" --agent agent-name
 ```
 
-`--region` is x,y,width,height in parts of 10000 of an image. A File discussion is
+`--region` is x,y,width,height in parts of 10000 of an image. `--time` is a moment
+(`1:23`) or a range (`1:23-1:35`) of audio or video. A File discussion is
 pinned to the revision and bytes reviewed: `anchor_state` becomes `changed` after a
 replacement and `unavailable` when those bytes cannot be read. Relocate only when
-the person asks, with `--region` or `--whole`; `file.original` keeps the first pin.
+the person asks, with `--region`, `--time` or `--whole`; `file.original` keeps the first pin.
 
 ## Document and File tags
 

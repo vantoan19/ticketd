@@ -13,7 +13,9 @@ function media(duration: number, readyState = 1) {
 describe("seekTo", () => {
   test("stops the player at the start of the moment or range", async () => {
     const element = media(120);
-    expect(await seekTo(element, { start_ms: 83_500, end_ms: 95_000 })).toBe(true);
+    expect(await seekTo(element, { start_ms: 83_500, end_ms: 95_000 })).toBe(
+      true,
+    );
     expect(element.currentTime).toBe(83.5);
     expect(element.pause).toHaveBeenCalled();
     expect(currentMs(element)).toBe(83_500);
@@ -22,7 +24,9 @@ describe("seekTo", () => {
   test("a time past the end leaves the player where it was", async () => {
     const element = media(60);
     element.currentTime = 12;
-    expect(await seekTo(element, { start_ms: 83_000, end_ms: null })).toBe(false);
+    expect(await seekTo(element, { start_ms: 83_000, end_ms: null })).toBe(
+      false,
+    );
     expect(element.currentTime).toBe(12);
   });
 
