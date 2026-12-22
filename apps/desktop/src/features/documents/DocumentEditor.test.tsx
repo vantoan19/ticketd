@@ -464,9 +464,32 @@ it("notices saved changes beneath a focused draft and offers reload", async () =
   expect(editor).toHaveProperty("value", "Local draft");
   expect(document.activeElement).toBe(editor);
   expect(screen.getByText(/Saved content changed/)).toBeTruthy();
+  const writes = vi.mocked(documents.save).mock.calls.length;
+  fireEvent.click(screen.getByRole("button", { name: "Compare and resolve" }));
+  const comparison = screen.getByRole("dialog", {
+    name: "Compare Document edits",
+  });
+  expect(
+    within(comparison).getByRole("region", { name: "Saved content" })
+      .textContent,
+  ).toContain("Changed externally");
+  expect(
+    within(comparison).getByRole("region", { name: "Your draft" }).textContent,
+  ).toContain("Local draft");
+  fireEvent.click(within(comparison).getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(editor).toHaveProperty("value", "Local draft");
+  expect(documents.save).toHaveBeenCalledTimes(writes);
   fireEvent.click(screen.getByRole("button", { name: "Reload saved content" }));
   expect(editor).toHaveProperty("value", "Changed externally");
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(editor).toHaveProperty("value", "Local draft");
 });
+
+function saveConflictingDraft() {
+  fireEvent.click(screen.getByRole("button", { name: "Compare and resolve" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save my draft" }));
+}
 it("preserves an unrelated saved title when saving over a conflicting body", async () => {
   vi.useFakeTimers();
   const original = {
@@ -497,7 +520,7 @@ it("preserves an unrelated saved title when saving over a conflicting body", asy
   await act(async () => {
     await vi.advanceTimersByTimeAsync(2000);
   });
-  fireEvent.click(screen.getByRole("button", { name: "Save my draft" }));
+  saveConflictingDraft();
   await act(async () => {});
   expect(vi.mocked(documents.save).mock.calls[1]?.slice(1, 4)).toEqual([
     "External title",
@@ -843,26 +866,39 @@ it("preserves successive unrelated saved title changes under a body conflict", a
     .mockResolvedValueOnce({
       ...doc,
       title: "External 1",
-      body: "External body",
+      body: "First saved body",
+      updated_at: "first",
     })
-    .mockResolvedValue({ ...doc, title: "External 2", body: "External body" });
+    .mockResolvedValue({
+      ...doc,
+      title: "External 2",
+      body: "Second saved body",
+      updated_at: "second",
+    });
   renderEditor(<DocumentEditor initial={doc} onClose={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   fireEvent.change(screen.getByLabelText("Your thought"), {
     target: { value: "Local draft" },
   });
-  // One poll per act: batched ticks inside a single act would be one change.
-  for (let poll = 0; poll < 2; poll++)
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2000);
-    });
-  fireEvent.click(screen.getByRole("button", { name: "Save my draft" }));
+  await tick(2000);
+  fireEvent.click(screen.getByRole("button", { name: "Compare and resolve" }));
+  const comparison = screen.getByRole("dialog", {
+    name: "Compare Document edits",
+  });
+  expect(within(comparison).getByText("First saved body")).toBeTruthy();
+  await tick(2000);
+  expect(within(comparison).getByText("Second saved body")).toBeTruthy();
+  expect(within(comparison).queryByText("First saved body")).toBeNull();
+  fireEvent.click(
+    within(comparison).getByRole("button", { name: "Save my draft" }),
+  );
   await act(async () => {});
   expect(vi.mocked(documents.save).mock.calls[1]?.slice(1, 4)).toEqual([
     "External 2",
     "Local draft",
     false,
   ]);
+  expect(vi.mocked(documents.save).mock.calls[1]?.[4]).toBe("second");
 });
 
 it("shows readable linked context and opens a Document referenced in its passage", async () => {
@@ -1222,9 +1258,38 @@ it("sends the loaded revision and keeps the draft when the save is stale", async
     "Typed",
   );
   vi.mocked(documents.save).mockResolvedValue({ ...stored, body: "Typed" });
-  fireEvent.click(screen.getByRole("button", { name: "Save my draft" }));
+  saveConflictingDraft();
   await tick(0);
   expect(vi.mocked(documents.save).mock.calls[1]?.[4]).toBe("later");
+});
+it("asks again when the saved version changes before an overwrite succeeds", async () => {
+  vi.useFakeTimers();
+  const conflict = { code: "conflict", message: "Document revision changed" };
+  vi.mocked(documents.save).mockRejectedValue(conflict);
+  outside({ ...stored, body: "First competing version", updated_at: "first" });
+  renderEditor(<DocumentEditor initial={stored} onClose={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const input = screen.getByLabelText("Your thought");
+  fireEvent.change(input, { target: { value: "Local edits" } });
+  await tick(400);
+  fireEvent.click(screen.getByRole("button", { name: "Compare and resolve" }));
+  expect(screen.getByText("First competing version")).toBeTruthy();
+
+  vi.mocked(documents.show).mockResolvedValue({
+    ...stored,
+    body: "Newer competing version",
+    updated_at: "second",
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save my draft" }));
+  await tick(0);
+  expect(documents.save).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(documents.save).mock.calls[1]?.[4]).toBe("first");
+  expect(input).toHaveProperty("value", "Local edits");
+  fireEvent.click(screen.getByRole("button", { name: "Compare and resolve" }));
+  expect(screen.getByText("Newer competing version")).toBeTruthy();
+  expect(screen.queryByText("First competing version")).toBeNull();
+  await tick(400);
+  expect(documents.save).toHaveBeenCalledTimes(2);
 });
 it("drops a failed Trash request instead of replaying it on the next autosave", async () => {
   vi.useFakeTimers();
@@ -1339,7 +1404,7 @@ it("says nothing is saved and explains a blocked Back to work while the conflict
     .getAllByRole("alert")
     .find((alert) => alert.textContent?.includes("Saved content changed"))!;
   expect(document.activeElement).toBe(notice);
-  expect(notice.textContent).toContain("Choose Reload or Save my draft first");
+  expect(notice.textContent).toContain("Resolve the conflict before leaving.");
 });
 it("keeps Close in place through the pointer sequence that blurs the editor", async () => {
   vi.mocked(documents.save).mockResolvedValue({
@@ -1635,7 +1700,7 @@ it("shows the usual notice when the summary was changed elsewhere, and keeps the
   expect(screen.getByText(/Saved content changed/)).toBeTruthy();
   expect(summaryField().value).toBe("Mine");
   vi.mocked(documents.save).mockResolvedValue({ ...stored, summary: "Mine" });
-  fireEvent.click(screen.getByRole("button", { name: "Save my draft" }));
+  saveConflictingDraft();
   await tick(0);
   const retry = vi.mocked(documents.save).mock.calls[1];
   expect(retry?.[4]).toBe("later");

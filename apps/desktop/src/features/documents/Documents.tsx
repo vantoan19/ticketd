@@ -195,25 +195,30 @@ export function Documents({
   // Documents stays mounted while hidden, but a hidden reader loses its scroll.
   // The place says which Document is open and how far it is scrolled.
   const openNow = useRef(selected);
+  const followedLink = useRef<HTMLElement | null>(null);
   openNow.current = selected;
   useLayoutEffect(() => {
     if (!active) return;
+    const link = followedLink.current;
+    followedLink.current = null;
     const open = openNow.current;
     const place = places?.recall("documents", DOCUMENTS_PLACE_KEY);
     if (!open) {
       if (place?.open) places?.forget("documents", DOCUMENTS_PLACE_KEY);
       return;
     }
-    if (place?.open !== open.id) {
+    if (place?.open === open.id) {
+      const reader = page.current?.querySelector(".document-main");
+      if (reader) reader.scrollTop = place.scroll;
+    } else {
       places?.remember("documents", DOCUMENTS_PLACE_KEY, {
         open: open.id,
         title: open.title,
         scroll: 0,
       });
-      return;
     }
-    const reader = page.current?.querySelector(".document-main");
-    if (reader) reader.scrollTop = place.scroll;
+    if (link && page.current?.contains(link))
+      link.focus({ preventScroll: true });
   }, [active, selected?.id, places]);
   // A Document that no longer exists when Documents is shown again closes
   // without a word.
@@ -631,6 +636,11 @@ export function Documents({
       if (opened && view === "recent" && sort === "opened" && !holdLiveChanges)
         void recentRead.refresh();
     });
+  };
+  const followLink = (openLinkedRecord: () => void) => {
+    const focused = page.current?.ownerDocument.activeElement;
+    followedLink.current = focused instanceof HTMLElement ? focused : null;
+    openLinkedRecord();
   };
   /** Runs a list action; a failure shows beside the list with Retry. */
   const listAction = (action: string, change: () => Promise<unknown>) => {
@@ -1575,6 +1585,8 @@ export function Documents({
           if (
             event.key === "Escape" &&
             searchOpen &&
+            ((!selected && !opening) ||
+              event.target instanceof HTMLInputElement) &&
             !isLibraryRowTagEscape(event.target)
           ) {
             event.preventDefault();
@@ -1969,16 +1981,10 @@ export function Documents({
           backLabel={backLabel}
           preferReturnCrumb={preferReturnCrumb}
           {...(openGraph ? { onOpenGraph: openGraph } : {})}
-          onOpenPlan={(id) => {
-            setSelected(null);
-            places?.forget("documents", DOCUMENTS_PLACE_KEY);
-            onOpenPlan(id);
-          }}
-          onOpenTicket={(reference) => {
-            setSelected(null);
-            places?.forget("documents", DOCUMENTS_PLACE_KEY);
-            onOpenTicket(reference);
-          }}
+          onOpenPlan={(id) => followLink(() => onOpenPlan(id))}
+          onOpenTicket={(reference) =>
+            followLink(() => onOpenTicket(reference))
+          }
           onClose={() => {
             focusAfterClose.current = selected.id;
             setSelected(null);
