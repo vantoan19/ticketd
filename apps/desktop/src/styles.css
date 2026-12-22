@@ -1930,6 +1930,24 @@ body:has([data-slot="dialog-overlay"])
 .ui-card-footer[data-size="wide"] {
   padding: 11px 20px;
 }
+.ui-card-footer[data-size="tray"] {
+  gap: 6px 8px;
+  padding: 6px 8px 4px;
+  box-shadow: none;
+}
+.ui-card-footer[data-size="tray"]
+  > :is(.ui-footer-leading, .ui-footer-trailing) {
+  gap: 4px;
+  min-width: 0;
+}
+.ui-card-footer[data-size="tray"]
+  :is(
+    .ui-footer-leading > [data-slot="button"],
+    .ui-footer-trailing [data-slot="button"]
+  ) {
+  padding-inline: 7px;
+  gap: 5px;
+}
 
 /* Shared F2 Edge-to-Edge Hairline footer slot layout for CardFooter and PopoverFooter. */
 .ui-footer-leading {

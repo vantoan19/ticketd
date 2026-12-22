@@ -75,8 +75,9 @@ function CardFooter({
   children,
   ...props
 }: Props & {
-  /** `compact` (10px 16px) for compact/summary cards; `wide` (11px 20px) for wide actionable cards. */
-  size?: "compact" | "wide";
+  /** `compact` (10px 16px) for summary cards, `wide` (11px 20px) for wide cards,
+   * and `tray` (6px 8px 4px) below an inset sheet that provides its own divider. */
+  size?: "compact" | "wide" | "tray";
   /** Optional bottom-left slot for quiet utilities, links, switches, or isolated destructive escapes. */
   leading?: React.ReactNode;
   /** Optional bottom-right slot for secondary and primary commit actions. */
