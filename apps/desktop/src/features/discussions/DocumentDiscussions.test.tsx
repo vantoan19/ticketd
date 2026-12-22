@@ -10,8 +10,15 @@ import {
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { discussions, type Discussion } from "@/lib/api/discussions";
+import { forgetKept } from "./kept";
 import { useDocumentDiscussions } from "./use-document-discussions";
 
+vi.mock("@/features/agents/client", () => ({
+  agentsClient: { list: vi.fn(async () => []) },
+}));
+vi.mock("@/lib/api/agent-requests", () => ({
+  agentRequests: { list: vi.fn(async () => []) },
+}));
 vi.mock("@/lib/api/discussions", () => ({
   discussions: {
     list: vi.fn(),
@@ -105,6 +112,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  forgetKept();
   window.getSelection()!.removeAllRanges();
   vi.clearAllMocks();
 });

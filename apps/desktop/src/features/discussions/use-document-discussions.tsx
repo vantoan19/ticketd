@@ -17,9 +17,14 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { useWorkspaceChange } from "@/lib/workspace-change";
+import { agentRequests } from "@/lib/api/agent-requests";
+import { useChatFeature } from "@/features/chats/use-chats";
+import { AskComposer } from "./AskComposer";
+import { useKept } from "./kept";
 import { showPassage, useMarks } from "./marks";
 import { readSelection } from "./passage";
-import { Composer, Thread } from "./Thread";
+import { returned, useReturnedDiscussion } from "./return-to";
+import { Thread } from "./Thread";
 import "./discussions.css";
 
 export function useDocumentDiscussions({
@@ -41,6 +46,8 @@ export function useDocumentDiscussions({
   compact?: boolean;
 }) {
   const changes = useWorkspaceChange();
+  // Also moves when an Agent's Chat does, so pickup is shown as it happens.
+  const { revision } = useChatFeature();
   const [open, setOpen] = useState(false);
   const [resolved, setResolved] = useState(false);
   const [items, setItems] = useState<Discussion[]>([]);
@@ -48,7 +55,8 @@ export function useDocumentDiscussions({
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [version, setVersion] = useState(0);
   const [selection, setSelection] = useState<NewSelection | null>(null);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useKept(`comment:${documentId}`, "");
+  const back = useReturnedDiscussion(documentId);
   const request = useRef<{ key: string; id: string } | null>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const reload = useCallback(() => setVersion((value) => value + 1), []);
@@ -94,6 +102,15 @@ export function useDocumentDiscussions({
     discussions.seen(items.map((item) => item.id)).catch(() => {});
   }, [open, items]);
 
+  // Coming back from the Chat: the panel opens at the passage it is about.
+  if (back && !open) setOpen(true);
+  useEffect(() => {
+    const item = items.find((candidate) => candidate.id === back);
+    if (!item || !body) return;
+    showPassage(body, item);
+    returned();
+  }, [back, items, body]);
+
   /** Runs one write. A retry of the same words reuses its request ID. */
   const write = async (
     key: string,
@@ -111,6 +128,8 @@ export function useDocumentDiscussions({
       return true;
     } catch (reason) {
       setFailure(describeFailure(reason, action, { readable: true }));
+      // A send can be saved and then fail to start; show where it stands.
+      reload();
       return false;
     }
   };
@@ -139,6 +158,26 @@ export function useDocumentDiscussions({
       setDraft("");
       setSelection(null);
     }
+  };
+
+  const ask = async (agentId: string, excluded: string[]) => {
+    const words = draft.trim();
+    if (!documentId || !words) return false;
+    const passage = selection;
+    const sent = await write(
+      JSON.stringify(["ask", passage, agentId, excluded, words]),
+      "send to the Agent",
+      (requestId) =>
+        agentRequests.send(
+          { discussionId: null, documentId, selection: passage },
+          { requestId, agentId, question: words, excluded },
+        ),
+    );
+    if (sent) {
+      setDraft("");
+      setSelection(null);
+    }
+    return sent;
   };
 
   const close = () => {
@@ -193,12 +232,15 @@ export function useDocumentDiscussions({
         <FailureAlert size="compact" failure={failure} onRetry={reload} />
       )}
       {!readOnly && (
-        <Composer
+        <AskComposer
+          keptKey={`document:${documentId}`}
+          target={{ discussionId: null, documentId, selection }}
           label="New comment"
-          submit="Comment"
+          comment="Comment"
           value={draft}
           onChange={setDraft}
-          onSubmit={start}
+          onComment={start}
+          onAsk={ask}
           placeholder={
             selection
               ? "Comment on this passage"
@@ -217,7 +259,7 @@ export function useDocumentDiscussions({
               </IconButton>
             </div>
           )}
-        </Composer>
+        </AskComposer>
       )}
       <ul className="document-discussions-list">
         {items.map((item) => (
@@ -226,7 +268,7 @@ export function useDocumentDiscussions({
             discussion={item}
             readOnly={readOnly}
             selection={selection}
-            reloadKey={`${changes}:${version}`}
+            reloadKey={`${changes}:${version}:${revision}`}
             write={write}
             onShow={() => showPassage(body, item)}
           />

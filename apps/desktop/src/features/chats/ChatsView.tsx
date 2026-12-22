@@ -34,6 +34,8 @@ import {
   BesideTicket,
   TicketNavigation,
 } from "@/features/tickets/navigation";
+import { DiscussionCrumb } from "@/features/discussions/DiscussionCrumb";
+import { useDiscussionSource } from "@/features/discussions/use-discussion-source";
 import { ChatTicketPane } from "@/features/chats/ChatTicketPane";
 import type { Plan } from "@/lib/api/plans";
 import type { Project } from "@/lib/api/client";
@@ -435,6 +437,7 @@ export function ChatsView({
     };
   }, [onOpenChatChange]);
   const takenOver = useTakenOverLine(openChatId);
+  const discussionSource = useDiscussionSource(openChatId);
   const [expanded, setExpanded] = useState(false);
   // A ticket opened from a Chat's chip opens beside it; the Chat takes the
   // list's place until the ticket closes. The shell's own navigation is still
@@ -1005,6 +1008,9 @@ export function ChatsView({
         onInspectingChange={setInspecting}
         onNewChat={startNew}
         {...paneProps}
+        {...(discussionSource && {
+          crumb: <DiscussionCrumb source={discussionSource} />,
+        })}
         {...(open.from && {
           crumb: <TicketCrumb reference={open.from} openTicket={openInShell} />,
         })}
