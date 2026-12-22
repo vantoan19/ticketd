@@ -81,6 +81,13 @@ impl Error {
     pub fn diagnostic_name(&self) -> &'static str {
         match self {
             Self::ActivityNotFound(_) => "activity_not_found",
+            Self::DiscussionNotFound(_) => "discussion_not_found",
+            Self::CommentNotFound(_) => "comment_not_found",
+            Self::EmptyComment => "empty_comment",
+            Self::CommentTooLong => "comment_too_long",
+            Self::SelectionNotFound => "selection_not_found",
+            Self::SelectionAmbiguous => "selection_ambiguous",
+            Self::SelectionTooLong => "selection_too_long",
             Self::AlreadyLocal(_) => "already_local",
             Self::AmbiguousProject(_) => "ambiguous_project",
             Self::Attachment(_) => "attachment",
@@ -338,6 +345,8 @@ impl Error {
             | Self::ProjectNotFound(_)
             | Self::EvidenceNotFound(_)
             | Self::ActivityNotFound(_)
+            | Self::DiscussionNotFound(_)
+            | Self::CommentNotFound(_)
             | Self::AutomationAgentNotFound(_)
             | Self::AutomationNotFound(_)
             | Self::AutomationRunNotFound(_)
@@ -371,6 +380,11 @@ impl Error {
             | Self::LegacyEffortWorkspace
             | Self::Serialization(_)
             | Self::InvalidBatch(_)
+            | Self::EmptyComment
+            | Self::CommentTooLong
+            | Self::SelectionNotFound
+            | Self::SelectionAmbiguous
+            | Self::SelectionTooLong
             | Self::InvalidReminderTime(_)
             | Self::NoReminder(_)
             | Self::SnoozeNotLater { .. }
