@@ -7,8 +7,9 @@ pub use search::{
 };
 mod artifacts;
 pub use artifacts::{
-    Artifact, ArtifactListing, ArtifactMember, ArtifactSource, ArtifactType, ArtifactVersion,
-    NewArtifact, NewArtifactMember,
+    Artifact, ArtifactEdit, ArtifactHistoryEntry, ArtifactListing, ArtifactMember,
+    ArtifactRevision, ArtifactSave, ArtifactSaveStatus, ArtifactSource, ArtifactStart,
+    ArtifactType, ArtifactVersion, NewArtifact, NewArtifactMember,
 };
 mod backlinks;
 pub use backlinks::{

@@ -60,6 +60,7 @@ fn design(members: Vec<NewArtifactMember>, primary: Option<&str>) -> NewArtifact
         members,
         primary: primary.map(str::to_owned),
         agent: Some("lead".into()),
+        alternative_of: None,
     }
 }
 
