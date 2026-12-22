@@ -433,11 +433,11 @@ test("the Replace review shows the folder, and the footer links open Command lin
   expect(dialog.textContent).toContain(".claude/skills");
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   const agents = screen.getByRole("region", {
-    name: "Agents on this computer",
+    name: "Chat apps on this computer",
   });
   fireEvent.click(within(agents).getByRole("button", { name: "Command line" }));
   expect(openPage).toHaveBeenLastCalledWith("command-line");
-  fireEvent.click(within(agents).getByRole("button", { name: "Agents" }));
+  fireEvent.click(within(agents).getByRole("button", { name: "Chat apps" }));
   expect(openPage).toHaveBeenLastCalledWith("agents");
 });
 

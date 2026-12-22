@@ -171,6 +171,16 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         worktree_storage_commands::StorageWorktreeRemovalPreview,
     );
 
+    // Saved Agents and their Home Chats.
+    export!(
+        core::Agent,
+        core::AgentChanges,
+        core::AgentSaved,
+        core::AgentHome,
+        core::AgentRequest,
+        core::ContextSection,
+    );
+
     // Automation definitions, settings, and run summaries/details.
     export!(
         core::Automation,

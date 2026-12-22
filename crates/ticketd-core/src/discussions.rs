@@ -331,6 +331,15 @@ fn compact(text: &str) -> Vec<char> {
     text.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
+/// The readable paragraph of a Document that holds `quote`, matched ignoring white space.
+pub(crate) fn paragraph_around(body: &str, quote: &str) -> Option<String> {
+    let quote: String = compact(quote).into_iter().collect();
+    body.split("\n\n").map(visible_text).find_map(|paragraph| {
+        let text: String = compact(&paragraph).into_iter().collect();
+        text.contains(&quote).then(|| paragraph.trim().to_owned())
+    })
+}
+
 /// What the rendered Document reads as: Markdown marks and link targets are left out.
 fn visible_text(body: &str) -> String {
     let mut text = String::new();

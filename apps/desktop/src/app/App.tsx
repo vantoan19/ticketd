@@ -195,6 +195,9 @@ const ConnectProjectSource = lazyView(() =>
     (module) => module.ConnectProjectSource,
   ),
 );
+const AgentsView = lazyView(() =>
+  import("@/features/agents/AgentsView").then((module) => module.AgentsView),
+);
 const AutomationsView = lazyView(() =>
   import("@/features/automations/AutomationsView").then(
     (module) => module.AutomationsView,
@@ -2181,6 +2184,18 @@ function AppContent() {
                                               else nav.walk(null);
                                             }}
                                           />
+                                        </div>
+                                      )}
+                                      {view === "agents" && (
+                                        <div
+                                          className="context-view-wrapper"
+                                          hidden={graphOrigin !== null}
+                                        >
+                                          <ChatPresentationVisible
+                                            value={graphOrigin === null}
+                                          >
+                                            <AgentsView projects={projects} />
+                                          </ChatPresentationVisible>
                                         </div>
                                       )}
                                       {view === "automations" && (
