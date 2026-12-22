@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Copy, Minus, Square, X } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Tooltip } from "@/components/ui/tooltip";
 
 /**
@@ -67,7 +67,7 @@ export function WindowBar() {
             aria-label="Minimize"
             onClick={() => void win.minimize()}
           >
-            <Minus aria-hidden="true" />
+            <DesktopIcon name="Minus" size={14} />
           </button>
         </Tooltip>
         <Tooltip content={maximized ? "Restore" : "Maximize"} side="bottom">
@@ -76,11 +76,7 @@ export function WindowBar() {
             aria-label={maximized ? "Restore" : "Maximize"}
             onClick={() => void win.toggleMaximize()}
           >
-            {maximized ? (
-              <Copy aria-hidden="true" />
-            ) : (
-              <Square aria-hidden="true" />
-            )}
+            <DesktopIcon name={maximized ? "Copy" : "Square"} size={14} />
           </button>
         </Tooltip>
         <Tooltip content="Close" side="bottom">
@@ -90,7 +86,7 @@ export function WindowBar() {
             data-close=""
             onClick={() => void win.close()}
           >
-            <X aria-hidden="true" />
+            <DesktopIcon name="X" size={14} />
           </button>
         </Tooltip>
       </div>

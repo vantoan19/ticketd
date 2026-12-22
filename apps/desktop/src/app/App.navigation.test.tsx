@@ -1602,6 +1602,44 @@ test("closing or switching away from the primary ticket clears besideTicket", as
   expect(screen.queryByRole("heading", { name: "T-KQ2" })).toBeNull();
 });
 
+test("keyboard opens the Board preview and returns to the same card after reading", async () => {
+  localStorage.setItem(
+    "ticketd.preferences",
+    JSON.stringify({ theme: "system", ticketLayout: "board" }),
+  );
+  const ticket = bulkTicket(2, { body: "Check the receipt." });
+  await renderBulk({
+    find_tickets: ({ filter }: { filter?: { status?: string } } = {}) =>
+      !filter?.status || filter.status === "Todo" ? [ticket] : [],
+    count_tickets: counted({ todo: 1 }),
+    show_ticket: () => ticket,
+  });
+  const board = screen.getByRole("region", { name: "Ticket status board" });
+  const card = within(board).getByRole("button", { name: /T-KQ2.*Second/ });
+  card.focus();
+  fireEvent.click(card, { detail: 0 });
+  await act(async () => {});
+  const preview = screen.getByRole("heading", { name: "T-KQ2" });
+  expect(document.activeElement).toBe(preview);
+  expect(card.getAttribute("aria-pressed")).toBe("true");
+  const activity = screen.getByRole("button", { name: "Show activity" });
+  expect(activity.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(activity);
+  expect(activity.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.keyDown(activity, { key: "Escape" });
+  expect(activity.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(activity);
+  fireEvent.keyDown(preview, { key: "Escape" });
+  expect(document.activeElement).toBe(card);
+
+  fireEvent.click(card, { detail: 0 });
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Open ticket" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to All tickets" }));
+  expect(document.activeElement).toBe(card);
+  expect(card.getAttribute("aria-pressed")).toBe("true");
+});
+
 test("Open beside from a Board peek clears data-peek and closing restores it", async () => {
   localStorage.setItem(
     "ticketd.preferences",
