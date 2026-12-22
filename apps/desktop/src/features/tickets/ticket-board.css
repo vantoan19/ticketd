@@ -92,6 +92,7 @@
   min-height: 0;
   padding: 6px 0 8px;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
 }
 .board-column-note {
   padding: 4px 8px;
@@ -109,6 +110,11 @@
   /* An entering card is overflow: hidden, which lets a flex item shrink to 0
      in a column whose cards overflow; its height must open by animation. */
   flex-shrink: 0;
+}
+.board-card-highlight {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
 }
 /* The card being dragged leaves a dashed slot; so does a card that moved
    at once, until the core confirms it. */
@@ -199,7 +205,8 @@
   gap: 4px;
   min-width: 0;
 }
-.board-card-context > span {
+.board-card-context > span,
+.board-card-plan > button > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -226,6 +233,43 @@
 }
 .board-card-footer[data-tags] > .board-card-context {
   max-width: 50%;
+}
+.board-card-context[data-plan-placeholder] {
+  visibility: hidden;
+}
+.board-card-plan {
+  position: absolute;
+  inset-block-end: 2px;
+  inset-inline-start: 12px;
+  max-width: calc(100% - 24px);
+}
+.board-card-plan > button {
+  gap: 4px;
+  height: 24px;
+  justify-content: start;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0;
+}
+.board-card-container:has(.board-card-tags) > .board-card-plan {
+  max-width: calc((100% - 24px) / 2);
+}
+.board-unlocks {
+  display: flex;
+  justify-content: flex-end;
+  padding: 4px 12px 0;
+}
+.board-unlocks-content {
+  display: grid;
+  gap: 8px;
+  max-height: calc(var(--radix-popover-content-available-height) - 32px);
+  overflow: auto;
+}
+.board-unlocks-dependents {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-inline-start: 16px;
 }
 .board-card-tags {
   position: absolute;

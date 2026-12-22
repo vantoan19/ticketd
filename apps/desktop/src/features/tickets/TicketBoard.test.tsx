@@ -2752,6 +2752,113 @@ test("column counts are Counts, so the shared Count owns their crossfade", async
   expect(count.getAttribute("data-slot")).toBe("count");
 });
 
+test("hovering or focusing a blocked card identifies its prerequisite in a folded column", async () => {
+  const prerequisite = ticket(2, "In progress");
+  saved = [
+    {
+      ...ticket(1),
+      availability: "Blocked",
+      prerequisites: [{ ...prerequisite, unresolved: true }],
+    },
+    prerequisite,
+  ];
+  render(<App />);
+  await settle();
+  await showBoard();
+  fireEvent.click(screen.getByRole("button", { name: "Fold In progress" }));
+  await settle();
+  const blocked = screen.getByRole("button", { name: /T-KQ1.*Ticket 1/ });
+  const folded = () =>
+    within(screen.getByRole("region", { name: "In progress column" }));
+
+  fireEvent.pointerEnter(blocked, { pointerType: "mouse" });
+  expect(folded().getByText("T-KQ2")).toBeTruthy();
+  fireEvent.pointerLeave(blocked, { pointerType: "mouse" });
+  expect(folded().queryByText("T-KQ2")).toBeNull();
+
+  act(() => blocked.focus());
+  expect(folded().getByText("T-KQ2")).toBeTruthy();
+  fireEvent.keyDown(blocked, { key: "Escape" });
+  expect(folded().queryByText("T-KQ2")).toBeNull();
+
+  const unfold = folded().getByRole("button", { name: /^Show In progress/ });
+  act(() => unfold.focus());
+  fireEvent.click(unfold);
+  await settle();
+  act(() => blocked.focus());
+  const target = folded().getByRole("button", { name: /T-KQ2.*Ticket 2/ });
+  expect(target.getAttribute("aria-description")).toContain(
+    "Prerequisite for T-KQ1",
+  );
+  expect(document.activeElement).toBe(blocked);
+});
+
+test("a Plan name highlights its cards across columns and Escape clears the highlight", async () => {
+  saved = [
+    { ...ticket(1), plan_id: "plan" },
+    { ...ticket(2, "In review"), plan_id: "plan" },
+    ticket(3),
+  ];
+  render(<App />);
+  await settle();
+  await showBoard();
+  const plan = within(
+    screen.getByRole("region", { name: "Todo column" }),
+  ).getByRole("button", {
+    name: "Highlight Release plan tickets",
+  });
+  const match = screen.getByRole("button", { name: /T-KQ2.*Ticket 2/ });
+  const other = screen.getByRole("button", { name: /T-KQ3.*Ticket 3/ });
+
+  fireEvent.pointerEnter(plan, { pointerType: "mouse" });
+  expect(match.getAttribute("aria-description")).toContain("In Release plan");
+  expect(other.getAttribute("aria-description")).toBeNull();
+  fireEvent.pointerLeave(plan, { pointerType: "mouse" });
+  expect(match.getAttribute("aria-description")).toBeNull();
+
+  act(() => plan.focus());
+  expect(match.getAttribute("aria-description")).toContain("In Release plan");
+  fireEvent.keyDown(plan, { key: "Escape" });
+  expect(match.getAttribute("aria-description")).toBeNull();
+  expect(document.activeElement).toBe(plan);
+});
+
+test("Unlocks pairs a prerequisite outside the Board with its dependent and names remaining blockers", async () => {
+  saved = [
+    {
+      ...ticket(1),
+      availability: "Blocked",
+      prerequisites: [
+        { ...ticket(2, "In progress"), unresolved: true },
+        { ...ticket(3, "In review"), unresolved: true },
+      ],
+    },
+  ];
+  render(<App />);
+  await settle();
+  await showBoard();
+
+  const trigger = screen.getByRole("button", { name: "Unlocks" });
+  act(() => trigger.focus());
+  fireEvent.click(trigger);
+  const popover = screen.getByRole("dialog", { name: "Unlocks" });
+  expect(
+    within(popover).getByText("Outside the current Board results"),
+  ).toBeTruthy();
+  fireEvent.click(
+    within(popover).getByRole("button", { name: /T-KQ2.*Ticket 2/ }),
+  );
+  const dependent = within(popover).getByRole("listitem");
+  expect(within(dependent).getByText("T-KQ1")).toBeTruthy();
+  expect(
+    within(dependent).getByText("1 other prerequisite remains"),
+  ).toBeTruthy();
+  fireEvent.keyDown(popover, { key: "Escape" });
+  await settle();
+  expect(screen.queryByRole("dialog", { name: "Unlocks" })).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+});
+
 async function springReadsPerPointerMove(cards: number) {
   saved = Array.from({ length: cards }, (_, index) => ticket(index + 1));
   render(<App />);
