@@ -958,30 +958,29 @@ test("Document sync metadata survives floating Saved feedback and waits for Driv
   expect(metadata.textContent).toBe("Saved on this computer");
   const stateRow = metadata.closest(".document-meta") as HTMLElement;
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
     target: { value: "Sync safety revised" },
   });
   const bar = screen.getByRole("group", { name: "Edit controls" });
-  expect(await within(bar).findByText("Saving…")).toBeTruthy();
+  await act(async () => vi.advanceTimersByTimeAsync(400));
+  expect(within(bar).getByText("Saving…")).toBeTruthy();
   expect(within(stateRow).queryByText("Synced to Drive")).toBeNull();
-  await vi.waitFor(() =>
-    expect(bridge.invoke).toHaveBeenCalledWith(
-      "save_document",
-      expect.objectContaining({ title: "Sync safety revised" }),
-    ),
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "save_document",
+    expect.objectContaining({ title: "Sync safety revised" }),
   );
   await act(async () => finishSave());
-  expect(await within(bar).findByText("Saved")).toBeTruthy();
+  expect(within(bar).getByText("Saved")).toBeTruthy();
   expect(
     screen.getByRole("status", { name: "Document sync status" }).textContent,
   ).toBe("Saved on this computer");
   expect(within(stateRow).queryByText("Synced to Drive")).toBeNull();
   uploaded = true;
   act(() => syncPush.send(syncStatus()));
-  expect(await within(stateRow).findByText("Synced to Drive")).toBeTruthy();
-  await vi.waitFor(() => expect(within(bar).queryByText("Saved")).toBeNull(), {
-    timeout: 4000,
-  });
+  expect(within(stateRow).getByText("Synced to Drive")).toBeTruthy();
+  await act(async () => vi.advanceTimersByTimeAsync(3000));
+  expect(within(bar).queryByText("Saved")).toBeNull();
   expect(
     screen
       .getByRole("status", { name: "Document sync status" })
