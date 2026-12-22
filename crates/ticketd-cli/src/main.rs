@@ -423,11 +423,10 @@ enum AttachmentStateArg {
 
 #[derive(Subcommand)]
 enum DiscussionCommand {
-    /// List a Document's discussions, oldest first
+    /// List a Document's or a Ticket's discussions, oldest first
     List {
-        /// The Document the discussions are on
-        #[arg(long)]
-        document: String,
+        #[command(flatten)]
+        source: SourceArgs,
         /// Include resolved discussions
         #[arg(long)]
         resolved: bool,
@@ -446,10 +445,10 @@ enum DiscussionCommand {
         #[arg(long, default_value_t = 0)]
         offset: u32,
     },
-    /// Start a discussion on a Document, or on a passage of it with --quote
+    /// Start a discussion on a Document, Ticket or update, or on a passage with --quote
     Comment {
-        #[arg(long)]
-        document: String,
+        #[command(flatten)]
+        source: SourceArgs,
         #[command(flatten)]
         selection: SelectionArgs,
         #[command(flatten)]
@@ -468,16 +467,45 @@ enum DiscussionCommand {
     Resolve { id: String },
     /// Reopen a resolved discussion
     Reopen { id: String },
-    /// Move a discussion to other words, or to the whole Document
+    /// Move a discussion to other words, or to the whole source
     #[command(group(clap::ArgGroup::new("target").required(true).args(["quote", "whole"])))]
     Relocate {
         id: String,
         #[command(flatten)]
         selection: SelectionArgs,
-        /// Attach to the whole Document
+        /// Attach to the whole source
         #[arg(long)]
         whole: bool,
     },
+}
+
+#[derive(clap::Args)]
+#[group(required = true, multiple = true)]
+struct SourceArgs {
+    /// The Document the discussion is on
+    #[arg(long, conflicts_with_all = ["ticket", "update"])]
+    document: Option<String>,
+    /// The Ticket whose description or updates the discussion is on
+    #[arg(long)]
+    ticket: Option<String>,
+    /// One of that Ticket's updates, by Activity id
+    #[arg(long, requires = "ticket")]
+    update: Option<String>,
+}
+
+impl SourceArgs {
+    fn source(self, workspace: &Workspace) -> Result<DiscussionSource, ticketd_core::Error> {
+        Ok(match (self.document, self.ticket) {
+            (Some(document), _) => DiscussionSource::document(document),
+            (None, ticket) => {
+                let ticket = workspace.show_ticket(&ticket.unwrap_or_default())?.id;
+                match self.update {
+                    Some(update) => DiscussionSource::ticket_update(&ticket, &update),
+                    None => DiscussionSource::ticket(ticket),
+                }
+            }
+        })
+    }
 }
 
 #[derive(clap::Args)]
@@ -2461,12 +2489,12 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         },
         Command::Discussion { command } => match command {
             DiscussionCommand::List {
-                document,
+                source,
                 resolved,
                 limit,
                 offset,
             } => serde_json::to_string(&workspace.discussions(
-                &DiscussionSource::document(document),
+                &source.source(&workspace)?,
                 resolved,
                 limit,
                 offset,
@@ -2475,19 +2503,22 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 serde_json::to_string(&workspace.discussion(&id, limit, offset)?)?
             }
             DiscussionCommand::Comment {
-                document,
+                source,
                 selection,
                 comment,
-            } => bare(retry::write(
-                &mut workspace,
-                comment.request_id.as_deref(),
-                WriteRequest::StartDiscussion {
-                    source: DiscussionSource::document(document),
-                    selection: selection.selection(),
-                    body: read_content(comment.body, comment.body_file)?.unwrap_or_default(),
-                    agent: comment.agent,
-                },
-            )?)?,
+            } => {
+                let source = source.source(&workspace)?;
+                bare(retry::write(
+                    &mut workspace,
+                    comment.request_id.as_deref(),
+                    WriteRequest::StartDiscussion {
+                        source,
+                        selection: selection.selection(),
+                        body: read_content(comment.body, comment.body_file)?.unwrap_or_default(),
+                        agent: comment.agent,
+                    },
+                )?)?
+            }
             DiscussionCommand::Reply {
                 id,
                 parent,

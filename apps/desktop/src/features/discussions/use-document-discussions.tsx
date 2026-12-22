@@ -1,8 +1,8 @@
 /**
- * Discussions on a Document: the bar button, the panel beside the text and the marks on
+ * Discussions on a record: the button, the panel beside the text and the marks on
  * commented passages. Writing a comment starts no Chat.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MessageSquare, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -10,7 +10,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import {
   discussions,
   type Discussion,
-  type NewSelection,
+  type DiscussionSource,
 } from "@/lib/api/discussions";
 import {
   describeFailure,
@@ -20,15 +20,13 @@ import { useWorkspaceChange } from "@/lib/workspace-change";
 import { showPassage, useMarks } from "./marks";
 import { readSelection } from "./passage";
 import { Composer, Thread } from "./Thread";
+import { sameSource, type Surface, type Target } from "./surface";
 import "./discussions.css";
 
 export function useDocumentDiscussions({
   documentId,
-  reloadKey,
   body,
-  readOnly,
-  beforeWrite,
-  compact = false,
+  ...options
 }: {
   /** Null while there is nothing to discuss, such as a Document not yet saved. */
   documentId: string | null;
@@ -40,6 +38,49 @@ export function useDocumentDiscussions({
   beforeWrite: () => Promise<void>;
   compact?: boolean;
 }) {
+  const source = useMemo<DiscussionSource | null>(
+    () => (documentId ? { kind: "document", id: documentId } : null),
+    [documentId],
+  );
+  const surface = useMemo<Surface>(
+    () => ({
+      sourceAt: (node) =>
+        source && body?.contains(node) ? { source, element: body } : null,
+      elementOf: () => body,
+    }),
+    [source, body],
+  );
+  return useDiscussions({
+    ...options,
+    source,
+    root: body,
+    surface,
+    whole: "Document",
+  });
+}
+
+export function useDiscussions({
+  source,
+  reloadKey,
+  root,
+  surface,
+  whole,
+  readOnly,
+  beforeWrite,
+  compact = false,
+}: {
+  /** The record whose discussions are listed and commented on. */
+  source: DiscussionSource | null;
+  reloadKey: string;
+  /** Holds every text a passage can be selected in. */
+  root: HTMLElement | null;
+  surface: Surface;
+  /** What a discussion on no passage is on, such as "Document". */
+  whole: string;
+  readOnly: boolean;
+  beforeWrite: () => Promise<void>;
+  compact?: boolean;
+}) {
   const changes = useWorkspaceChange();
   const [open, setOpen] = useState(false);
   const [resolved, setResolved] = useState(false);
@@ -47,16 +88,16 @@ export function useDocumentDiscussions({
   const [next, setNext] = useState<number | null>(null);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [version, setVersion] = useState(0);
-  const [selection, setSelection] = useState<NewSelection | null>(null);
+  const [target, setTarget] = useState<Target | null>(null);
   const [draft, setDraft] = useState("");
   const request = useRef<{ key: string; id: string } | null>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const reload = useCallback(() => setVersion((value) => value + 1), []);
 
   useEffect(() => {
-    if (!documentId) return;
+    if (!source) return;
     let stale = false;
-    discussions.list(documentId, resolved).then(
+    discussions.list(source, resolved).then(
       (page) => {
         if (stale) return;
         setItems(page.discussions);
@@ -70,22 +111,24 @@ export function useDocumentDiscussions({
     return () => {
       stale = true;
     };
-  }, [documentId, resolved, reloadKey, changes, version]);
+  }, [source, resolved, reloadKey, changes, version]);
 
   // The last passage selected in the body stays chosen while the person types here.
   useEffect(() => {
-    if (!body) return;
-    const owner = body.ownerDocument;
+    if (!root) return;
+    const owner = root.ownerDocument;
     const read = () => {
       const now = owner.getSelection();
-      if (!now?.anchorNode || !body.contains(now.anchorNode)) return;
-      setSelection(readSelection(body));
+      if (!now?.anchorNode || !root.contains(now.anchorNode)) return;
+      const at = surface.sourceAt(now.anchorNode);
+      const selection = at && readSelection(at.element);
+      setTarget(at && selection ? { source: at.source, selection } : null);
     };
     owner.addEventListener("selectionchange", read);
     return () => owner.removeEventListener("selectionchange", read);
-  }, [body]);
+  }, [root, surface]);
 
-  useMarks(body, items);
+  useMarks(root, items, surface.elementOf);
 
   /** Runs one write. A retry of the same words reuses its request ID. */
   const write = async (
@@ -109,9 +152,9 @@ export function useDocumentDiscussions({
   };
 
   const loadMore = async () => {
-    if (!documentId || next === null) return;
+    if (!source || next === null) return;
     try {
-      const page = await discussions.list(documentId, resolved, next);
+      const page = await discussions.list(source, resolved, next);
       setItems((current) => [...current, ...page.discussions]);
       setNext(page.next_offset);
     } catch (reason) {
@@ -121,16 +164,17 @@ export function useDocumentDiscussions({
 
   const start = async () => {
     const words = draft.trim();
-    if (!documentId || !words) return;
-    const passage = selection;
+    if (!source || !words) return;
+    const on = target?.source ?? source;
+    const passage = target?.selection ?? null;
     const saved = await write(
-      JSON.stringify(["start", passage, words]),
+      JSON.stringify(["start", on, passage, words]),
       "add the comment",
-      (requestId) => discussions.start(documentId, passage, words, requestId),
+      (requestId) => discussions.start(on, passage, words, requestId),
     );
     if (saved) {
       setDraft("");
-      setSelection(null);
+      setTarget(null);
     }
   };
 
@@ -141,7 +185,14 @@ export function useDocumentDiscussions({
   const unresolved = items.filter((item) => !item.resolved_at).length;
   const count = next === null ? String(unresolved) : `${unresolved}+`;
 
-  const button = documentId && (
+  /** Opens the panel to comment on another source in view, such as an update. */
+  const comment = useCallback((on: DiscussionSource) => {
+    setTarget({ source: on, selection: null });
+    setOpen(true);
+  }, []);
+  const elsewhere = target && source && !sameSource(target.source, source);
+
+  const button = source && (
     <Button
       ref={toggle}
       type="button"
@@ -156,7 +207,7 @@ export function useDocumentDiscussions({
     </Button>
   );
 
-  const panel = documentId && open && (
+  const panel = source && open && (
     <aside
       className="document-discussions"
       aria-label="Comments"
@@ -193,18 +244,28 @@ export function useDocumentDiscussions({
           onChange={setDraft}
           onSubmit={start}
           placeholder={
-            selection
+            target?.selection
               ? "Comment on this passage"
-              : "Comment on the Document, or select text first"
+              : elsewhere
+                ? "Comment on this update"
+                : `Comment on the ${whole}, or select text first`
           }
         >
-          {selection && (
+          {target && (target.selection || elsewhere) && (
             <div className="document-discussions-target">
-              <q>{selection.quote}</q>
+              {target.selection ? (
+                <q>{target.selection.quote}</q>
+              ) : (
+                <span>On an update</span>
+              )}
               <IconButton
-                label="Comment on the whole Document instead"
+                label={
+                  whole === "Document"
+                    ? "Comment on the whole Document instead"
+                    : `Comment on the ${whole} instead`
+                }
                 size="icon-compact"
-                onClick={() => setSelection(null)}
+                onClick={() => setTarget(null)}
               >
                 <X />
               </IconButton>
@@ -218,10 +279,15 @@ export function useDocumentDiscussions({
             key={item.id}
             discussion={item}
             readOnly={readOnly}
-            selection={selection}
+            selection={
+              target && sameSource(target.source, item.source)
+                ? target.selection
+                : null
+            }
+            whole={whole}
             reloadKey={`${changes}:${version}`}
             write={write}
-            onShow={() => showPassage(body, item)}
+            onShow={() => showPassage(surface.elementOf(item.source), item)}
           />
         ))}
       </ul>
@@ -233,5 +299,5 @@ export function useDocumentDiscussions({
     </aside>
   );
 
-  return { button, panel };
+  return { button, panel, comment };
 }

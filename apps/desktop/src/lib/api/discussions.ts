@@ -5,10 +5,11 @@ import type { Discussion as WireDiscussion } from "./bindings/Discussion";
 import type { DiscussionEntry as WireEntry } from "./bindings/DiscussionEntry";
 import type { DiscussionPage as WirePage } from "./bindings/DiscussionPage";
 import type { DiscussionThread as WireThread } from "./bindings/DiscussionThread";
+import type { DiscussionSource } from "./bindings/DiscussionSource";
 import type { NewSelection } from "./bindings/NewSelection";
 import type { ValidatedWire } from "./validated-wire";
 
-export type { NewSelection };
+export type { DiscussionSource, NewSelection };
 
 export const discussionEntrySchema = lazySchema(() =>
   z.object({
@@ -25,7 +26,10 @@ export const discussionEntrySchema = lazySchema(() =>
 export const discussionSchema = lazySchema(() =>
   z.object({
     id: z.string(),
-    source: z.object({ kind: z.literal("document"), id: z.string() }),
+    source: z.object({
+      kind: z.enum(["document", "ticket", "ticket_update"]),
+      id: z.string(),
+    }),
     anchor: z
       .object({
         quote: z.string(),
@@ -77,10 +81,14 @@ export type DiscussionPage = ValidatedWire<typeof pageSchema, WirePage>;
 export type DiscussionThread = ValidatedWire<typeof threadSchema, WireThread>;
 
 export const discussions = {
-  list: async (documentId: string, includeResolved: boolean, offset = 0) =>
+  list: async (
+    source: DiscussionSource,
+    includeResolved: boolean,
+    offset = 0,
+  ) =>
     pageSchema.parse(
-      await invoke("document_discussions", {
-        documentId,
+      await invoke("source_discussions", {
+        source,
         includeResolved,
         offset,
       }),
@@ -88,14 +96,14 @@ export const discussions = {
   thread: async (id: string, offset = 0) =>
     threadSchema.parse(await invoke("discussion_thread", { id, offset })),
   start: async (
-    documentId: string,
+    source: DiscussionSource,
     selection: NewSelection | null,
     body: string,
     requestId: string,
   ) =>
     discussionSchema.parse(
       await invoke("discussion_start", {
-        documentId,
+        source,
         selection,
         body,
         requestId,

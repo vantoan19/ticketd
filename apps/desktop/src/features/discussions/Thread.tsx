@@ -31,13 +31,16 @@ export function Thread({
   discussion,
   readOnly,
   selection,
+  whole,
   reloadKey,
   write,
   onShow,
 }: {
   discussion: Discussion;
   readOnly: boolean;
+  /** A passage selected in this thread's own source. */
   selection: NewSelection | null;
+  whole: string;
   reloadKey: string;
   write: Write;
   onShow: () => void;
@@ -99,6 +102,9 @@ export function Thread({
 
   return (
     <li className="document-discussion">
+      {discussion.source.kind === "ticket_update" && (
+        <span className="document-discussion-author">On an update</span>
+      )}
       {anchor && (
         <>
           <blockquote>{anchor.original_quote}</blockquote>
@@ -191,7 +197,8 @@ export function Thread({
                 )
               }
             >
-              Move to whole Document
+              Move to whole{" "}
+              {discussion.source.kind === "ticket_update" ? "update" : whole}
             </Button>
           </>
         )}

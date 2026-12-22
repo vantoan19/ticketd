@@ -97,3 +97,17 @@
   background-color: var(--accent);
   color: var(--accent-foreground);
 }
+
+/* On a Ticket the panel sits in the rail, or under its button when there is none. */
+.ticket-discussions > .document-discussions,
+.ticket-detail-rail > .document-discussions {
+  flex: none;
+  margin-top: 8px;
+  padding: 0;
+  overflow: visible;
+  border-left: 0;
+}
+.detail-document ::highlight(document-discussion) {
+  background-color: var(--accent);
+  color: var(--accent-foreground);
+}

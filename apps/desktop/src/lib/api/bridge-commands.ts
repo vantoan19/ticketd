@@ -218,7 +218,7 @@ export type BridgeCommand =
   | "discussion_start"
   | "discussion_thread"
   | "document_context_links"
-  | "document_discussions"
+  | "source_discussions"
   | "document_row"
   | "document_tags"
   | "document_version"

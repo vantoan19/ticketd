@@ -1,0 +1,45 @@
+/** Discussions on a Ticket, its description and its updates. */
+import { useCallback, useMemo } from "react";
+import type { DiscussionSource } from "@/lib/api/discussions";
+import { ticketSurface } from "./surface";
+import { useDiscussions } from "./use-document-discussions";
+
+const saved = async () => {};
+
+export function useTicketDiscussions({
+  ticketId,
+  reloadKey,
+  column,
+  readOnly,
+}: {
+  /** Null while the Ticket is not the one in view. */
+  ticketId: string | null;
+  reloadKey: string;
+  /** The reading column holding the description and the updates. */
+  column: HTMLElement | null;
+  readOnly: boolean;
+}) {
+  const source = useMemo<DiscussionSource | null>(
+    () => (ticketId ? { kind: "ticket", id: ticketId } : null),
+    [ticketId],
+  );
+  const surface = useMemo(
+    () => ticketSurface(ticketId ?? "", column),
+    [ticketId, column],
+  );
+  const { button, panel, comment } = useDiscussions({
+    source,
+    reloadKey,
+    root: column,
+    surface,
+    whole: "Ticket",
+    readOnly,
+    beforeWrite: saved,
+  });
+  const commentOnUpdate = useCallback(
+    (activityId: string) =>
+      comment({ kind: "ticket_update", id: `${ticketId}/${activityId}` }),
+    [comment, ticketId],
+  );
+  return { button, panel, comment: commentOnUpdate };
+}

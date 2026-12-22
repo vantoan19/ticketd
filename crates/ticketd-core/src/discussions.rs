@@ -1,5 +1,5 @@
-//! Discussions: comment threads owned by a source record, attached to the whole record or
-//! to a passage in it. Reading or writing a discussion never creates a Chat or a Turn.
+//! Discussions: comment threads owned by a source record (a Document, a Ticket or one of its
+//! updates), attached to the whole record or to a passage in it. Reading or writing a discussion never creates a Chat or a Turn.
 //!
 //! The source is a `(kind, id)` pair so other records can own discussions without changing
 //! this storage. A passage keeps the words the person selected; where it is now is worked
@@ -77,12 +77,31 @@ const MAX_QUOTE_CHARS: usize = 2_000;
 #[serde(rename_all = "snake_case")]
 pub enum DiscussionSourceKind {
     Document,
+    /// A Ticket or a passage of its description.
+    Ticket,
+    /// One authored update on a Ticket.
+    TicketUpdate,
 }
 
 impl DiscussionSourceKind {
     fn as_str(self) -> &'static str {
         match self {
             Self::Document => "document",
+            Self::Ticket => "ticket",
+            Self::TicketUpdate => "ticket_update",
+        }
+    }
+
+    fn parse(value: &str) -> rusqlite::Result<Self> {
+        match value {
+            "document" => Ok(Self::Document),
+            "ticket" => Ok(Self::Ticket),
+            "ticket_update" => Ok(Self::TicketUpdate),
+            _ => Err(rusqlite::Error::InvalidColumnType(
+                12,
+                value.to_owned(),
+                rusqlite::types::Type::Text,
+            )),
         }
     }
 }
@@ -99,6 +118,29 @@ impl DiscussionSource {
         Self {
             kind: DiscussionSourceKind::Document,
             id: id.into(),
+        }
+    }
+
+    pub fn ticket(ticket_id: impl Into<String>) -> Self {
+        Self {
+            kind: DiscussionSourceKind::Ticket,
+            id: ticket_id.into(),
+        }
+    }
+
+    /// The id keeps the Ticket with the update, so a deleted update's threads stay with it.
+    pub fn ticket_update(ticket_id: &str, activity_id: &str) -> Self {
+        Self {
+            kind: DiscussionSourceKind::TicketUpdate,
+            id: format!("{ticket_id}/{activity_id}"),
+        }
+    }
+
+    /// The Ticket and Activity ids of an update source.
+    pub fn update_ids(&self) -> Option<(&str, &str)> {
+        match self.kind {
+            DiscussionSourceKind::TicketUpdate => self.id.split_once('/'),
+            _ => None,
         }
     }
 }
@@ -338,7 +380,7 @@ fn visible_text(body: &str) -> String {
 
 const COLUMNS: &str = "d.id, d.source_id, d.quote, d.original_quote, d.prefix, d.suffix, \
     d.position, d.revision, d.resolved_at, d.created_at, d.updated_at, \
-    (SELECT count(*) FROM discussion_entries e WHERE e.discussion_id = d.id)";
+    (SELECT count(*) FROM discussion_entries e WHERE e.discussion_id = d.id), d.source_kind";
 
 const ENTRY_COLUMNS: &str =
     "id, discussion_id, parent_id, body, editing_agent, created_at, updated_at";
@@ -369,7 +411,10 @@ fn discussion_row(row: &Row<'_>) -> rusqlite::Result<Discussion> {
     };
     Ok(Discussion {
         id: row.get(0)?,
-        source: DiscussionSource::document(row.get::<_, String>(1)?),
+        source: DiscussionSource {
+            kind: DiscussionSourceKind::parse(&row.get::<_, String>(12)?)?,
+            id: row.get(1)?,
+        },
         anchor,
         anchor_state: AnchorState::Whole,
         resolved_at: row.get(8)?,
@@ -408,27 +453,113 @@ fn complete(
     Ok(())
 }
 
-/// The source's current Markdown. A source that is missing is an error, not an empty text.
-fn source_body(conn: &Connection, source: &DiscussionSource) -> Result<(String, bool), Error> {
-    match source.kind {
-        DiscussionSourceKind::Document => conn
-            .query_row(
-                "SELECT body, trashed FROM documents WHERE id = ?1",
-                [&source.id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?
-            .ok_or_else(|| Error::DocumentNotFound(source.id.clone())),
+/// A source as it reads now.
+struct SourceRecord {
+    /// None when the source was deleted and its threads outlive it, as an update can be.
+    body: Option<String>,
+    trashed: bool,
+}
+
+impl SourceRecord {
+    fn text(&self) -> SourceText {
+        SourceText::of_markdown(self.body.as_deref().unwrap_or_default())
     }
 }
 
-/// The source's text for a write: Trash is read-only until restored.
-fn writable_text(conn: &Connection, source: &DiscussionSource) -> Result<SourceText, Error> {
-    let (body, trashed) = source_body(conn, source)?;
-    if trashed {
-        return Err(Error::DocumentTrashed(source.id.clone()));
+/// The source's current Markdown. A missing Document or Ticket is an error, not an empty
+/// text.
+fn source_record(conn: &Connection, source: &DiscussionSource) -> Result<SourceRecord, Error> {
+    let read = |sql: &str, id: &str| {
+        conn.query_row(sql, [id], |row| {
+            Ok(SourceRecord {
+                body: row.get(0)?,
+                trashed: row.get(1)?,
+            })
+        })
+        .optional()
+    };
+    const TICKET: &str = "SELECT body, trashed FROM tickets WHERE id = ?1";
+    match source.kind {
+        DiscussionSourceKind::Document => read(
+            "SELECT body, trashed FROM documents WHERE id = ?1",
+            &source.id,
+        )?
+        .ok_or_else(|| Error::DocumentNotFound(source.id.clone())),
+        DiscussionSourceKind::Ticket => {
+            read(TICKET, &source.id)?.ok_or_else(|| Error::NotFound(source.id.clone()))
+        }
+        DiscussionSourceKind::TicketUpdate => {
+            let (ticket, activity) = source
+                .update_ids()
+                .ok_or_else(|| Error::ActivityNotFound(source.id.clone()))?;
+            let owner = read(TICKET, ticket)?.ok_or_else(|| Error::NotFound(ticket.to_owned()))?;
+            let brief = conn
+                .query_row(
+                    "SELECT brief FROM activities WHERE ticket_id = ?1 AND id = ?2",
+                    [ticket, activity],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            Ok(SourceRecord {
+                body: brief,
+                trashed: owner.trashed,
+            })
+        }
     }
-    Ok(SourceText::of_markdown(&body))
+}
+
+/// The source for a write: Trash is read-only until restored.
+fn writable_source(conn: &Connection, source: &DiscussionSource) -> Result<SourceRecord, Error> {
+    let record = source_record(conn, source)?;
+    if record.trashed {
+        return Err(match source.kind {
+            DiscussionSourceKind::Document => Error::DocumentTrashed(source.id.clone()),
+            DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate => {
+                let ticket = source.update_ids().map_or(source.id.as_str(), |ids| ids.0);
+                Error::Trashed(conn.query_row(
+                    "SELECT reference FROM tickets WHERE id = ?1",
+                    [ticket],
+                    |row| row.get(0),
+                )?)
+            }
+        });
+    }
+    Ok(record)
+}
+
+/// The words an anchor on the whole of `source` keeps. An update keeps all it said, so an
+/// edit or removal shows as a changed source; other sources are just themselves.
+fn anchor_for(
+    source: &DiscussionSource,
+    record: &SourceRecord,
+    selection: Option<&NewSelection>,
+) -> Result<Option<DiscussionAnchor>, Error> {
+    if source.kind != DiscussionSourceKind::TicketUpdate {
+        return selection.map(|s| record.text().anchor(s)).transpose();
+    }
+    let Some(brief) = record.body.as_deref() else {
+        let id = source.update_ids().map_or(source.id.as_str(), |ids| ids.1);
+        return Err(Error::ActivityNotFound(id.to_owned()));
+    };
+    let text = record.text();
+    if let Some(selection) = selection {
+        return text.anchor(selection).map(Some);
+    }
+    let said: String = visible_text(brief)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(MAX_QUOTE_CHARS)
+        .collect();
+    if said.is_empty() {
+        return Ok(None);
+    }
+    text.anchor(&NewSelection {
+        quote: said,
+        ..Default::default()
+    })
+    .map(Some)
 }
 
 fn find(conn: &Connection, id: &str) -> Result<Discussion, Error> {
@@ -443,8 +574,8 @@ fn find(conn: &Connection, id: &str) -> Result<Discussion, Error> {
 
 fn get(conn: &Connection, id: &str) -> Result<Discussion, Error> {
     let mut discussion = find(conn, id)?;
-    let (body, _) = source_body(conn, &discussion.source)?;
-    complete(conn, &mut discussion, &SourceText::of_markdown(&body))?;
+    let record = source_record(conn, &discussion.source)?;
+    complete(conn, &mut discussion, &record.text())?;
     Ok(discussion)
 }
 
@@ -499,8 +630,8 @@ impl Workspace {
         let body = comment_body(body)?;
         self.in_write_scope(|workspace| {
             let conn = &workspace.connection;
-            let text = writable_text(conn, source)?;
-            let anchor = selection.map(|s| text.anchor(s)).transpose()?;
+            let record = writable_source(conn, source)?;
+            let anchor = anchor_for(source, &record, selection)?;
             let id = Uuid::new_v4().to_string();
             let anchor = anchor.as_ref();
             conn.execute(
@@ -536,7 +667,7 @@ impl Workspace {
         self.in_write_scope(|workspace| {
             let conn = &workspace.connection;
             let discussion = find(conn, id)?;
-            writable_text(conn, &discussion.source)?;
+            writable_source(conn, &discussion.source)?;
             if let Some(parent) = parent_id {
                 let known: bool = conn.query_row(
                     "SELECT EXISTS(SELECT 1 FROM discussion_entries WHERE id = ?1 AND discussion_id = ?2)",
@@ -562,7 +693,7 @@ impl Workspace {
         self.in_write_scope(|workspace| {
             let conn = &workspace.connection;
             let discussion = find(conn, id)?;
-            writable_text(conn, &discussion.source)?;
+            writable_source(conn, &discussion.source)?;
             conn.execute(
                 "UPDATE discussions SET
                    resolved_at = CASE WHEN ?2 THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END,
@@ -584,8 +715,8 @@ impl Workspace {
         self.in_write_scope(|workspace| {
             let conn = &workspace.connection;
             let discussion = find(conn, id)?;
-            let text = writable_text(conn, &discussion.source)?;
-            let anchor = selection.map(|s| text.anchor(s)).transpose()?;
+            let record = writable_source(conn, &discussion.source)?;
+            let anchor = anchor_for(&discussion.source, &record, selection)?;
             let original = discussion.anchor.map(|a| a.original_quote);
             let anchor = anchor.as_ref();
             conn.execute(
@@ -607,7 +738,8 @@ impl Workspace {
         })
     }
 
-    /// The discussions of one source, oldest first. Resolved ones only when asked for.
+    /// The discussions of one source, oldest first. A Ticket's include those on its
+    /// updates. Resolved ones only when asked for.
     pub fn discussions(
         &self,
         source: &DiscussionSource,
@@ -616,12 +748,15 @@ impl Workspace {
         offset: u32,
     ) -> Result<DiscussionPage, Error> {
         read_scope::run(&self.connection, |conn| {
-            let (body, _) = source_body(conn, source)?;
-            let text = SourceText::of_markdown(&body);
+            let record = source_record(conn, source)?;
+            let text = record.text();
             let limit = limit.clamp(1, 100);
             let mut statement = conn.prepare_cached(&format!(
                 "SELECT {COLUMNS} FROM discussions d
-                 WHERE d.source_kind = ?1 AND d.source_id = ?2 AND (?3 OR d.resolved_at IS NULL)
+                 WHERE ((d.source_kind = ?1 AND d.source_id = ?2)
+                     OR (?1 = 'ticket' AND d.source_kind = 'ticket_update'
+                         AND d.source_id >= ?2 || '/' AND d.source_id < ?2 || '0'))
+                   AND (?3 OR d.resolved_at IS NULL)
                  ORDER BY d.created_at, d.id LIMIT ?4 OFFSET ?5"
             ))?;
             let mut discussions = statement
@@ -639,7 +774,12 @@ impl Workspace {
             let next_offset = (discussions.len() > limit as usize).then(|| offset + limit);
             discussions.truncate(limit as usize);
             for discussion in &mut discussions {
-                complete(conn, discussion, &text)?;
+                if discussion.source == *source {
+                    complete(conn, discussion, &text)?;
+                } else {
+                    let own = source_record(conn, &discussion.source)?;
+                    complete(conn, discussion, &own.text())?;
+                }
             }
             Ok(DiscussionPage {
                 discussions,
