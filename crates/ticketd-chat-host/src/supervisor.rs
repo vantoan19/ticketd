@@ -721,27 +721,32 @@ fn prompt_admission_refused(refusal: &Refusal) -> bool {
     )
 }
 
+/// What the application tells a Chat about the input it is about to send.
+pub(crate) struct Sources {
+    pub(crate) context: Option<ContextSource>,
+    pub(crate) addressing: Option<AddressSource>,
+}
+
 impl Supervisor {
     pub(crate) fn spawn(
         chat: &Chat,
         persistence: Arc<Persistence>,
         adapter: Option<Arc<dyn HarnessAdapter>>,
-        context: Option<ContextSource>,
+        sources: Sources,
         board: Arc<Board>,
         unattended: Option<Arc<UnattendedChat>>,
         lifecycle: Arc<HostLifecycle>,
-        addressing: Option<AddressSource>,
     ) -> CommandSender {
         let (mut supervisor, sender) = Self::new(
             chat,
             persistence,
             adapter,
-            context,
+            sources.context,
             board,
             unattended,
             lifecycle,
         );
-        supervisor.addressing = addressing;
+        supervisor.addressing = sources.addressing;
         let span = supervisor.span.clone();
         tokio::spawn(supervisor.run().instrument(span));
         sender
