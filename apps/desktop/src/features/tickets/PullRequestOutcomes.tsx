@@ -401,7 +401,9 @@ function CheckRow({
             data-stale={stale ? "" : undefined}
           />
         )}
-        <span className="truncate">{check.name}</span>
+        <span className="whitespace-normal wrap-anywhere text-start">
+          {check.name}
+        </span>
         <ArrowUpRight data-icon="inline-end" />
       </Button>
       <span
