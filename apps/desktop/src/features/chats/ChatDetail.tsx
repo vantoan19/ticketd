@@ -2134,35 +2134,6 @@ export function ChatDetail({
   const [composerBridge] = useState(createInspectorComposerBridge);
   const { snapshot, error, retry, history, loadEarlier } = useChat(id);
 
-  useTabsShortcuts({
-    enabled: visible && !beside && Boolean(snapshot),
-    panelOpen: tabsPanelOpen,
-    hasActiveTab:
-      tabsSnapshot.open.length > 0 || Boolean(besideTicket?.reference),
-    tabCount: tabsSnapshot.open.length + (besideTicket?.reference ? 1 : 0),
-    ...terminalShortcuts(tabs, {
-      folder: snapshot?.chat.folder.path,
-      openPanel: () => mainTabs?.registry.setPanelOpen(true),
-    }),
-    onCloseActiveTab: () => {
-      const current = tabs.snapshot();
-      const activeKey = current.active ?? current.open[0]?.key ?? null;
-      if (!activeKey) {
-        if (besideTicket?.reference) {
-          besideTicket.onClose("dismiss");
-        }
-        return;
-      }
-      closeTab(activeKey);
-    },
-    onSelectTabIndex: (index) => {
-      const current = tabs.snapshot();
-      const target = current.open[index];
-      if (target) {
-        tabs.select(target.key);
-      }
-    },
-  });
   const historyControl = snapshot?.earlier && history && (
     <EarlierMessages history={history} loadEarlier={loadEarlier} />
   );
@@ -2544,6 +2515,35 @@ export function ChatDetail({
     tabs.close(key);
     if (singlePaneFile && tabs.snapshot().open.length === 0) toggleTabsLayout();
   }
+  useTabsShortcuts({
+    enabled: visible && !beside && Boolean(snapshot),
+    panelOpen: tabsPanelOpen,
+    hasActiveTab:
+      tabsSnapshot.open.length > 0 || Boolean(besideTicket?.reference),
+    tabCount: tabsSnapshot.open.length + (besideTicket?.reference ? 1 : 0),
+    ...terminalShortcuts(tabs, {
+      folder: snapshot?.chat.folder.path,
+      openPanel: () => mainTabs?.registry.setPanelOpen(true),
+    }),
+    onCloseActiveTab: () => {
+      const current = tabs.snapshot();
+      const activeKey = current.active ?? current.open[0]?.key ?? null;
+      if (!activeKey) {
+        if (besideTicket?.reference) {
+          besideTicket.onClose("dismiss");
+        }
+        return;
+      }
+      closeTab(activeKey);
+    },
+    onSelectTabIndex: (index) => {
+      const current = tabs.snapshot();
+      const target = current.open[index];
+      if (target) {
+        tabs.select(target.key);
+      }
+    },
+  });
   useLayoutEffect(() => {
     if (inspecting) return;
     const pendingRestore = pendingRestoreRef.current;
