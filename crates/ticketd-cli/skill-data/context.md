@@ -70,12 +70,13 @@ For retryable Activity and Document writes and guarded body edits, load
 ticketd document tags DOCUMENT_ID
 ticketd document tag DOCUMENT_ID research
 ticketd document search "" --tag research
-ticketd attachment tags ATTACHMENT_ID
-ticketd attachment tag ATTACHMENT_ID reviewed --remove
+ticketd attachment tags FILE_ID
+ticketd attachment tag FILE_ID reviewed --remove
 ticketd attachment search "capture" --tag reviewed
 ```
 
-Use the file's stable Attachment ID from `attachment search` or `attachment add`.
+`attachment` is the command for Files. Use the File's stable ID from
+`attachment search` or `attachment add`.
 Tag names are trimmed and lowercased. Adding a tag replaces the current group
 value if the group applies to that collection. To clear it, remove the selected
 tag by name with `--remove`. Use `tag-groups` to find group names and scope.

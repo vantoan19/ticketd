@@ -288,7 +288,7 @@ enum AttachmentCommand {
         #[arg(long)]
         local: bool,
     },
-    /// List direct ticket attachments, or all workspace uploads including unused files
+    /// List a ticket's or Plan's direct Files, or all workspace uploads including unused Files
     List {
         #[arg(long, conflicts_with = "plan")]
         ticket: Option<String>,
@@ -301,11 +301,11 @@ enum AttachmentCommand {
         #[arg(long, default_value_t = 0)]
         offset: u32,
     },
-    /// Inspect a workspace attachment by stable ID
+    /// Inspect a File by its stable ID
     Inspect { id: String },
-    /// List a file's tags by Attachment ID
+    /// List a File's tags by File ID
     Tags { id: String },
-    /// Add a tag by Attachment ID (or remove with --remove)
+    /// Add a tag by File ID (or remove with --remove)
     Tag {
         id: String,
         tag: String,
@@ -372,7 +372,7 @@ enum AttachmentCommand {
     },
     /// Inspect private recovery payloads, including preserved drafts from other profiles
     RecoveryDrafts,
-    /// Discard one reviewed recovery payload/protection, retaining attachment bytes
+    /// Discard one reviewed recovery payload/protection, retaining the File's bytes
     ReleaseRecovery {
         /// The owner of the recovery payload (see `attachment recovery-drafts`)
         owner: String,
@@ -390,7 +390,7 @@ enum AttachmentCommand {
         #[arg(long)]
         version: Option<String>,
     },
-    /// Reuse an existing attachment on another ticket, or on a Plan with --plan
+    /// Reuse an existing File on another ticket, or on a Plan with --plan
     Link {
         id: String,
         #[arg(required_unless_present = "plan")]
@@ -593,7 +593,7 @@ enum Command {
         #[command(subcommand)]
         command: artifact::ArtifactCommand,
     },
-    /// Manage workspace file snapshots without the desktop running
+    /// Manage Files (stored file snapshots) without the desktop running; `attachment` is the command for Files
     Attachment {
         #[command(subcommand)]
         command: AttachmentCommand,
@@ -643,7 +643,7 @@ enum Command {
     /// Export portable Markdown, referenced files and manifest into a fresh folder; inspect JSON status for omissions
     #[command(group(clap::ArgGroup::new("content").required(true).multiple(false).args(["ticket", "document", "markdown_file", "instructions"])))]
     ExportMarkdown {
-        /// Export the ticket's title, description, and direct attachments by reference
+        /// Export the ticket's title, description, and direct Files by reference
         #[arg(long)]
         ticket: Option<String>,
         /// Export this Document by ID
@@ -1846,7 +1846,7 @@ fn argument_help(parents: &[String], id: &str) -> Option<&'static str> {
     Some(match id {
         "id" => match group {
             "artifact" => "The Artifact ID (see `artifact list`)",
-            "attachment" => "The Attachment ID (see `attachment list`)",
+            "attachment" => "The File ID (see `attachment list`)",
             "document" => "The Document ID (see `document recent` or `document search`)",
             "plan" => "The Plan ID (see `plan list`)",
             "project" => "The project ID (see `project list`)",
@@ -4032,7 +4032,7 @@ fn attachment_command(
             WriteRequest::RenameAttachment { id, display_name },
         )? {
             WriteResult::Attachment(file) => serde_json::to_string(&file)?,
-            _ => return Err("unexpected attachment rename result".into()),
+            _ => return Err("unexpected File rename result".into()),
         },
         AttachmentCommand::Limit { bytes } => {
             if let Some(bytes) = bytes {
@@ -4094,7 +4094,7 @@ fn attachment_command(
                         },
                     )?;
                     let WriteResult::Attachment(file) = result else {
-                        return Err("unexpected attachment result".into());
+                        return Err("unexpected File result".into());
                     };
                     file
                 }
@@ -4121,7 +4121,7 @@ fn attachment_command(
                             },
                         )? {
                             WriteResult::Attachment(file) => file,
-                            _ => return Err("unexpected attachment rename result".into()),
+                            _ => return Err("unexpected File rename result".into()),
                         }
                     } else {
                         file
@@ -4130,12 +4130,12 @@ fn attachment_command(
             };
             if let Some(ticket) = ticket {
                 workspace.set_ticket_attachment(&ticket, &file.id, true).map_err(|error| {
-                    format!("attachment stored as {}; ticket association failed: {error}. Reuse it with `ticketd attachment link {} {ticket}`", file.id, file.id)
+                    format!("File stored as {}; ticket association failed: {error}. Reuse it with `ticketd attachment link {} {ticket}`", file.id, file.id)
                 })?;
             }
             if let Some(plan) = plan {
                 workspace.set_plan_attachment(&plan, &file.id, true).map_err(|error| {
-                    format!("attachment stored as {}; Plan association failed: {error}. Reuse it with `ticketd attachment link {} --plan {plan}`", file.id, file.id)
+                    format!("File stored as {}; Plan association failed: {error}. Reuse it with `ticketd attachment link {} --plan {plan}`", file.id, file.id)
                 })?;
             }
             serde_json::to_string(&file)?

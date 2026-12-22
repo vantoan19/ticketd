@@ -29,7 +29,7 @@ Run `ticketd instructions` before ticketd work in your own terminal. In a
 ticketd Chat, use any workflow guide sent with the first message.
 
 Before a listed kind of work, run `ticketd instructions <topic>`. Use `updates`
-for Activities and `files` for attachments. Plain-text reads infer an active
+for Activities and `files` for Files. Plain-text reads infer an active
 Project from a registered checkout or managed worktree. Pass
 `--project PROJECT_ID` to choose a Project explicitly, including an archived
 Project, or `--workspace` to read only the Workspace. Choose one of those flags
