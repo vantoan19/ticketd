@@ -30,6 +30,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Badge } from "@/components/ui/badge";
 import { useProjectLifecycle } from "@/features/projects/useProjectLifecycle";
 import { PaneHeader, PaneHeaderButton } from "@/components/ui/list-header";
+import { useShellSlot } from "@/components/ui/shell-slot";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import {
   useStatusLine,
@@ -479,6 +480,7 @@ function TicketListBody({
     clearInEmptyState,
   };
   const anchorReference = selected ?? selectedOverride;
+  const { crumb } = useShellSlot();
   const availabilityShortcuts = !trash &&
     navigation.kind === "all" &&
     !bare && (
@@ -673,6 +675,7 @@ function TicketListBody({
           title={scopeName}
           titleId="tickets-heading"
           variant={availabilityShortcuts ? "responsive" : "default"}
+          leadingActions={crumb ? availabilityShortcuts : undefined}
           count={
             // First run (S20): the title alone over an empty workspace, and while
             // switching scopes the outgoing scope's count stays hidden.
@@ -735,7 +738,7 @@ function TicketListBody({
           }
         >
           {archivedProject && <Badge size="sm">Archived</Badge>}
-          {availabilityShortcuts}
+          {!crumb && availabilityShortcuts}
         </PaneHeader>
       )}
       {scopedPlan && availabilityShortcuts}

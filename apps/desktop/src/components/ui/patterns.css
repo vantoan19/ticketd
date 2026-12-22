@@ -266,6 +266,9 @@
   gap: 2px;
   margin-inline-start: auto;
 }
+.ui-pane-header-action-row {
+  display: contents;
+}
 /* Dense Plan and workspace graph headers keep the name above their actions. */
 .ui-pane-header-responsive {
   /* The header and its children must measure the same containing pane. */
@@ -286,6 +289,20 @@
   > .ui-pane-header-actions {
   flex-basis: 100%;
   justify-content: flex-end;
+}
+:where([data-width~="max-640"])
+  .ui-pane-header-responsive:has(> .ui-pane-header-action-row) {
+  height: auto;
+  min-height: 88px;
+}
+:where([data-width~="max-640"])
+  .ui-pane-header-responsive
+  > .ui-pane-header-action-row {
+  display: flex;
+  flex: 0 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 /* Search expands in place: the title gives way, Filters and Display stay. */
 .ui-pane-header:not([data-title-editor]):has([data-slot="pane-search"])

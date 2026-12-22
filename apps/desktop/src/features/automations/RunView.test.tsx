@@ -757,14 +757,14 @@ test("a run's Chat opens in the page and says above the composer that replying t
 
   // The person replied: the Chat is theirs, and the line says where it came from.
   runs = [{ ...failedRun(false), status: "taken_over" }];
-  view.rerender(page(1));
-  await waitFor(() => expect(screen.queryByText(TAKE_OVER)).toBeNull());
+  await act(async () => view.rerender(page(1)));
+  expect(screen.queryByText(TAKE_OVER)).toBeNull();
   expect(requestChat).toHaveBeenCalledExactlyOnceWith({
     kind: "open",
     chatId: "chat-1",
     retention: "active",
   });
-  view.rerender(page(2));
+  await act(async () => view.rerender(page(2)));
   expect(requestChat).toHaveBeenCalledTimes(1);
   await screen.findByRole("application", { name: "Steps" });
   expect(screen.queryByRole("textbox")).toBeNull();
