@@ -3866,8 +3866,14 @@ impl Chats {
     }
 
     pub async fn stop(&self, chat_id: &str) -> Outcome<()> {
-        // A Stop wins over a late answer: nothing of this Chat publishes after it.
-        self.workspace()?.stop_chat_agent_requests(chat_id)?;
+        // A Stop wins over a late answer: nothing of this Chat publishes after it. An
+        // unwritable Workspace never delays the Stop; an interrupted Turn publishes nothing.
+        let revoked = self
+            .workspace()
+            .and_then(|mut workspace| Ok(workspace.stop_chat_agent_requests(chat_id)?));
+        if let Err(error) = revoked {
+            tracing::warn!(error_code = error.code, "could not stop Agent requests");
+        }
         Ok(self.host()?.stop(chat_id).await?)
     }
 
