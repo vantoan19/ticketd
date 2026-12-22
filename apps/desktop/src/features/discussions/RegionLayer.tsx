@@ -91,16 +91,16 @@ export function RegionLayer({
         >
           {!picking && (
             <span className="file-regions-pin">
-            <Button
-              type="button"
-              variant={pin.id === active ? "default" : "outline"}
-              size="icon-compact"
-              aria-label={`Pin ${pin.number}`}
-              aria-pressed={pin.id === active}
-              onClick={() => onPin(pin.id)}
-            >
-              {pin.number}
-            </Button>
+              <Button
+                type="button"
+                variant={pin.id === active ? "default" : "outline"}
+                size="icon-compact"
+                aria-label={`Pin ${pin.number}`}
+                aria-pressed={pin.id === active}
+                onClick={() => onPin(pin.id)}
+              >
+                {pin.number}
+              </Button>
             </span>
           )}
         </span>

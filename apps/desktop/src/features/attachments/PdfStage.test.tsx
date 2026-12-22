@@ -381,3 +381,20 @@ test("a discussion draws on the page in view, reads its words and scrolls to a p
   view.rerender(<Stage placing={{ ...placing, show: { page: 9, y: 0 } }} />);
   expect(shown).toHaveBeenLastCalledWith(false);
 });
+
+test("a PDF that cannot be opened says a pinned place cannot be shown", async () => {
+  vi.mocked(invoke).mockResolvedValue(new Uint8Array([1]));
+  vi.mocked(openPdf).mockRejectedValue(new PdfUnreadable());
+  const onShown = vi.fn();
+  render(
+    <Stage
+      placing={{
+        overlay: () => null,
+        onReader: () => {},
+        show: { page: 1, y: 0 },
+        onShown,
+      }}
+    />,
+  );
+  await waitFor(() => expect(onShown).toHaveBeenCalledWith(false));
+});

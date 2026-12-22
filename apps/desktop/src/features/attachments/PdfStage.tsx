@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -146,6 +147,13 @@ export function PdfStage({
     };
   }, [key, workspace, content, file.id]);
   const current = loaded?.key === key ? loaded : null;
+  // A PDF that cannot be opened has no place to scroll to.
+  const unopened = !!current && !("document" in current);
+  const reportUnshown = useEffectEvent(() => placing?.onShown(false));
+  const wanted = placing?.show;
+  useEffect(() => {
+    if (unopened && wanted) reportUnshown();
+  }, [unopened, wanted]);
   if (!current) return <PreviewLoading shape="page" />;
   if ("failure" in current)
     return (

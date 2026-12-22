@@ -93,6 +93,8 @@ ticketd discussion comment --attachment ATTACHMENT_ID --region 1000,2000,500,250
 pinned to the revision and bytes reviewed: `anchor_state` becomes `changed` after a
 replacement and `unavailable` when those bytes cannot be read. Relocate only when
 the person asks, with `--region` or `--whole`; `file.original` keeps the first pin.
+A location picked in a preview reads as `pdf_region` (page, region, `excerpt`) or
+`html_passage` (page, `selector`, `quote`, `heading`, `excerpt`); only the desktop picks them.
 
 ## Document and File tags
 

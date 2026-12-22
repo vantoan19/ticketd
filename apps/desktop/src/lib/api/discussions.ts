@@ -33,6 +33,23 @@ const fileLocatorSchema = lazySchema(() =>
       width: z.number().int().nonnegative(),
       height: z.number().int().nonnegative(),
     }),
+    z.object({
+      kind: z.literal("pdf_region"),
+      page: z.number().int().positive(),
+      x: z.number().int().nonnegative(),
+      y: z.number().int().nonnegative(),
+      width: z.number().int().nonnegative(),
+      height: z.number().int().nonnegative(),
+      excerpt: z.string(),
+    }),
+    z.object({
+      kind: z.literal("html_passage"),
+      page: z.string(),
+      selector: z.string(),
+      quote: z.string(),
+      heading: z.string(),
+      excerpt: z.string(),
+    }),
   ]),
 );
 

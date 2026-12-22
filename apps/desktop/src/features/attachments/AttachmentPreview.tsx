@@ -134,6 +134,15 @@ function showsPicture({ info, file }: Preview) {
   );
 }
 
+/** What kind of places the stage's preview can hold, beyond a picture's regions. */
+function previewPlaces({ info }: Preview) {
+  if (info?.status !== "available") return null;
+  if (info.pdf) return "pdf";
+  return info.html || info.html_bundle || info.html_bundle_pending
+    ? "html"
+    : null;
+}
+
 function usePreviewDetails(showOnOpen = false) {
   const { attachmentDetails } = usePreferences();
   const [openedWithDetails, setOpenedWithDetails] = useState(showOnOpen);
@@ -494,8 +503,11 @@ export function AttachmentPreview({
   source,
   showDetailsOnOpen,
   start,
+  discussionId,
 }: {
   target: PreviewTarget;
+  /** Opens at this discussion's place, such as from a Chat that points back to it. */
+  discussionId?: string | undefined;
   /** Opens already renaming or choosing a replacement (a card's menu asked for it). */
   start?: "rename" | "replace";
   showDetailsOnOpen?: boolean;
@@ -631,6 +643,8 @@ export function AttachmentPreview({
     revisionId: historical?.id,
     shownLocator: shownPreview.info?.attachment.locator ?? null,
     picture: showsPicture(shownPreview),
+    places: previewPlaces(shownPreview),
+    focus: discussionId,
     onViewRevision: (revisionId) =>
       void preview.action("open the reviewed version", async () => {
         const revisions = await attachments.history(file!.id);
@@ -1238,6 +1252,8 @@ export function AttachmentPreview({
                 <PreviewBody
                   preview={shownPreview}
                   pictureOverlay={comments.overlay}
+                  pdfPlacing={comments.pdf}
+                  htmlPlacing={comments.html}
                   sidePanel={
                     comments.panel ||
                     (historyShown && managed ? (
@@ -1505,6 +1521,7 @@ export function AttachmentPreviewPane({
     fileId: file && !preview.gone ? file.id : null,
     shownLocator: info?.attachment.locator ?? null,
     picture: showsPicture(preview),
+    places: previewPlaces(preview),
   });
   const at = browse?.files.findIndex((file) => file.id === initial.id) ?? -1;
   const position: Position | undefined =
@@ -1639,6 +1656,8 @@ export function AttachmentPreviewPane({
       <PreviewBody
         preview={preview}
         pictureOverlay={comments.overlay}
+        pdfPlacing={comments.pdf}
+        htmlPlacing={comments.html}
         sidePanel={
           comments.panel ||
           (details.shown ? <PreviewDetails preview={preview} /> : null)
