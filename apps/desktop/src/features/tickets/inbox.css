@@ -185,14 +185,12 @@
   padding: 6px 6px 4px 8px;
   gap: 6px 8px;
 }
-.inbox-triage-document [data-slot="card-footer"] {
-  gap: 6px 8px;
-}
-.inbox-triage-lip .ui-footer-leading,
-.inbox-triage-lip .ui-footer-trailing {
+.inbox-triage-lip
+  > .ui-card-footer[data-size="wide"]
+  > :is(.ui-footer-leading, .ui-footer-trailing) {
   gap: 4px;
 }
-.inbox-triage-document [data-slot="card-footer"] [data-slot="button"] {
+.inbox-triage-lip > .ui-card-footer[data-size="wide"] [data-slot="button"] {
   padding-inline: 7px;
   gap: 5px;
 }

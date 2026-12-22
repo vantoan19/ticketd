@@ -8,20 +8,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Tooltip } from "@/components/ui/tooltip";
 import { SectionHeader } from "@/components/ui/section-header";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { CopyButton } from "@/components/ui/copy-button";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Time } from "@/components/ui/time";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
@@ -35,7 +24,8 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { DialogShell } from "@/components/ui/dialog-shell";
+import { EvidenceEditor } from "./EvidenceEditor";
+import { useEvidenceDraft } from "./use-evidence-draft";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { useCopyText } from "@/components/ui/use-copy-text";
@@ -60,7 +50,6 @@ import { revealInDetail } from "./detail-scroll";
 import {
   client,
   type Evidence as EvidenceRecord,
-  type EvidenceInput,
   type LinkedPullRequest,
 } from "@/lib/api/client";
 import { useOpenTicket } from "@/features/tickets/open-ticket";
@@ -80,17 +69,10 @@ import {
   saveFailure,
   shortCommit,
   typeNames,
-  valueLabels,
 } from "./evidence-model";
 
 const noItems: EvidenceRecord[] = [];
 const noPullRequests: LinkedPullRequest[] = [];
-const blank: EvidenceInput = {
-  kind: "pull_request",
-  name: "",
-  value: "",
-  editing_agent: null,
-};
 /** A failure the page knows the words for, with nothing to put under Details. */
 function plainFailure(title: string, text: string): FailureDescription {
   return { code: "failed", title, sentence: text, action: null, details: "" };
@@ -117,7 +99,6 @@ export function Evidence({
   addTrigger?: HTMLElement | null;
 }) {
   const { entries: sources } = useSources();
-  const formId = useId();
   const statusLine = useStatusLine();
   const copyText = useCopyText();
   const evidenceHistory = useEvidenceHistory();
@@ -155,9 +136,9 @@ export function Evidence({
       revealInDetail(heading);
     }
   }, [showRequest]);
-  const [composing, setComposing] = useState(false);
-  const [draft, setDraft] = useState<EvidenceInput>(blank);
-  const [editing, setEditing] = useState<EvidenceRecord | null>(null);
+  const editor = useEvidenceDraft();
+  const { draft, setDraft, editing, composing, setDialogError, setComposing } =
+    editor;
   const [githubDraft, setGithubDraft] = useState<{
     value: string;
     pullRequest: GithubPullRequestKey | null;
@@ -190,15 +171,12 @@ export function Evidence({
     return () => {
       current = false;
     };
-  }, [draftValue, githubCandidate, trashed]);
+  }, [draftValue, githubCandidate, setDraft, trashed]);
   // The section's own failures (delete, open) and the dialog's own save
   // failure are kept apart, so neither shows up in the other's place. A
   // failure to read comes from the read and stays until a read succeeds.
   const [ownError, setError] = useState<FailureDescription | null>(null);
   const error = ownError ?? read.failure;
-  const [dialogError, setDialogError] = useState<FailureDescription | null>(
-    null,
-  );
   const [deleteRetry, setDeleteRetry] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const request = useRef<{ key: string; id: string } | null>(null);
@@ -221,10 +199,8 @@ export function Evidence({
       if (editing) await client.editEvidence(reference, editing.id, draft, id);
       else await client.addEvidence(reference, draft, id);
       request.current = null;
-      setDraft(blank);
-      setEditing(null);
+      editor.discard();
       setComposing(false);
-      setDialogError(null);
       await ticketChanged();
     } catch (reason) {
       setDialogError(saveFailure(reason, Boolean(editing)));
@@ -272,13 +248,8 @@ export function Evidence({
       current.kind !== editing.kind);
   function startAdding(trigger = addTrigger) {
     returnFocus.current = trigger ?? null;
-    setDialogError(null);
-    if (editing) {
-      suggestForValue.current = null;
-      setEditing(null);
-      setDraft(blank);
-    }
-    setComposing(true);
+    if (editing) suggestForValue.current = null;
+    editor.add();
   }
   // The calm empty ticket's "+ Evidence" asks for the dialog from outside.
   const seenAddRequest = useRef(addRequest);
@@ -288,6 +259,23 @@ export function Evidence({
     startAdding();
   });
   const empty = loaded && total === 0;
+  function changeValue(value: string) {
+    // A pasted pull request link fills the type and a name (S11).
+    const onGithub = isGithubLink(value);
+    suggestForValue.current = !editing && onGithub ? value : null;
+    const connector =
+      !editing && !onGithub ? presentPullRequest(value.trim(), sources) : null;
+    setDraft((draft) =>
+      connector
+        ? {
+            ...draft,
+            value,
+            kind: "pull_request",
+            name: draft.name || `PR #${connector.number}`,
+          }
+        : { ...draft, value },
+    );
+  }
   const draftGithubPullRequest =
     draft.kind === "pull_request" && githubDraft?.value === draftValue
       ? githubDraft.pullRequest
@@ -314,15 +302,7 @@ export function Evidence({
     // The menu closes as the dialog opens, so name the control focus returns to.
     returnFocus.current = menuTriggers.current.get(trigger) ?? null;
     suggestForValue.current = null;
-    setDialogError(null);
-    setComposing(true);
-    setEditing(item);
-    setDraft({
-      kind: item.kind,
-      name: item.name,
-      value: item.value,
-      editing_agent: item.editing_agent,
-    });
+    editor.edit(item);
   }
   function evidenceMenuItems(
     item: EvidenceRecord,
@@ -623,41 +603,23 @@ export function Evidence({
           )}
         </div>
       )}
-      <DialogShell
-        open={!trashed && composing}
-        // Escape and an outside click keep the draft; Cancel or a save clears it.
-        onOpenChange={setComposing}
-        onCancel={() => {
+      <EvidenceEditor
+        editor={editor}
+        owner="ticket"
+        pending={pending}
+        readOnly={trashed}
+        returnFocus={returnFocus}
+        onDiscard={() => {
           suggestForValue.current = null;
-          setDraft(blank);
-          setEditing(null);
-          setDialogError(null);
         }}
-        title={editing ? "Edit evidence" : "Add evidence"}
-        description={
-          editing
-            ? "Change this record."
-            : "Record a pull request, commit, branch, worktree, or verification for this ticket."
-        }
-        primaryLabel={
-          dialogError?.action === "retry"
-            ? "Retry"
-            : editing
-              ? "Save evidence"
-              : "Add evidence"
-        }
-        preventDismiss={pending}
-        submitShortcut
+        onChangeKind={() => {
+          suggestForValue.current = null;
+        }}
+        onChangeValue={changeValue}
         blockedReason={
-          !draft.name.trim()
-            ? "Add a name to continue."
-            : !draft.value.trim()
-              ? "Add the evidence to continue."
-              : pending
-                ? "Saving…"
-                : githubCandidate && githubDraft?.value !== draftValue
-                  ? "Checking the GitHub link…"
-                  : null
+          githubCandidate && githubDraft?.value !== draftValue
+            ? "Checking the GitHub link…"
+            : null
         }
         footerNote={
           draftGithubPullRequest
@@ -665,10 +627,8 @@ export function Evidence({
             : draftConnectorPullRequest &&
               "Live status is available for github.com pull requests."
         }
-        onSubmit={() => void save()}
-        returnFocus={returnFocus}
+        onSave={() => void save()}
       >
-        {dialogError && <FailureAlert size="compact" failure={dialogError} />}
         {changed && (
           <Alert tone="attention" size="compact" role="status">
             <AlertDescription>
@@ -677,89 +637,7 @@ export function Evidence({
             </AlertDescription>
           </Alert>
         )}
-        <fieldset disabled={pending}>
-          <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor={`${formId}-type`}>Type</FieldLabel>
-              <Select
-                disabled={pending}
-                value={draft.kind}
-                onValueChange={(value) => {
-                  if (
-                    value === "pull_request" ||
-                    value === "commit" ||
-                    value === "branch" ||
-                    value === "worktree" ||
-                    value === "verification"
-                  ) {
-                    suggestForValue.current = null;
-                    setDraft((draft) => ({ ...draft, kind: value }));
-                  }
-                }}
-              >
-                <SelectTrigger id={`${formId}-type`} className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {Object.entries(typeNames).map(([key, label]) => (
-                      <SelectItem key={key} value={key}>
-                        {label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field>
-              <FieldLabel htmlFor={`${formId}-name`}>Name</FieldLabel>
-              <Input
-                id={`${formId}-name`}
-                required
-                placeholder="e.g. Fix board jump"
-                value={draft.name}
-                onChange={(event) => {
-                  const name = event.target.value;
-                  setDraft((draft) => ({ ...draft, name }));
-                }}
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor={`${formId}-value`}>
-                {valueLabels[draft.kind]}
-              </FieldLabel>
-              <Textarea
-                id={`${formId}-value`}
-                className={
-                  draft.kind === "pull_request" ? "min-h-20" : undefined
-                }
-                required
-                value={draft.value}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  // A pasted pull request link fills the type and a name (S11).
-                  const onGithub = isGithubLink(value);
-                  suggestForValue.current = !editing && onGithub ? value : null;
-                  const connector =
-                    !editing && !onGithub
-                      ? presentPullRequest(value.trim(), sources)
-                      : null;
-                  setDraft((draft) =>
-                    connector
-                      ? {
-                          ...draft,
-                          value,
-                          kind: "pull_request",
-                          name: draft.name || `PR #${connector.number}`,
-                        }
-                      : { ...draft, value },
-                  );
-                }}
-              />
-            </Field>
-          </FieldGroup>
-        </fieldset>
-      </DialogShell>
+      </EvidenceEditor>
     </section>
   );
 }

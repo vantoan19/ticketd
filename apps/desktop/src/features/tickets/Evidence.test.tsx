@@ -368,21 +368,32 @@ test("a delayed GitHub link suggestion cannot replace a newer Evidence draft", a
 });
 
 test("Cancel discards the draft but Escape keeps it", async () => {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const mock = vi.mocked(invoke);
+  mock.mockClear();
   render(<OpenEvidence reference="T-KQ1" />);
-  fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
+  const add = screen.getByRole("button", { name: "Add evidence" });
+  fireEvent.click(add);
   fireEvent.change(screen.getByLabelText("Name"), {
     target: { value: "Draft name" },
   });
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
+  await waitFor(() => expect(document.activeElement).toBe(add));
+  fireEvent.click(add);
   expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe(
     "Draft name",
   );
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
+  fireEvent.click(add);
   expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("");
+  expect(
+    mock.mock.calls.filter(
+      ([command]) =>
+        command === "add_evidence" || command === "add_plan_evidence",
+    ),
+  ).toHaveLength(0);
 });
 
 test("Show more evidence reads one more page and lists it after the first", async () => {
