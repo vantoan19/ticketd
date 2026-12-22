@@ -365,11 +365,11 @@ export function PlanFlow({
         }
         if (next) {
           selectCard(next);
-          cards.current.get(next)?.focus();
+          focusCard(next);
         }
       }
     },
-    [flow.edges, id, onOpen, openGraph, ordered, selectCard],
+    [flow.edges, focusCard, id, onOpen, openGraph, ordered, selectCard],
   );
   const changeBranch = useCallback(
     (nextBranch: FlowPlace["branch"], reference: string | null) => {
