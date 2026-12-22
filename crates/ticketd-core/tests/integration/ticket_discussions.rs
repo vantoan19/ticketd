@@ -37,10 +37,18 @@ fn a_passage_of_a_description_is_followed_and_keeps_its_words_when_the_source_ch
     let source = DiscussionSource::ticket(&ticket.id);
 
     let started = workspace
-        .start_discussion(&source, Some(&select("retried automatically")), "Why?", None)
+        .start_discussion(
+            &source,
+            Some(&select("retried automatically")),
+            "Why?",
+            None,
+        )
         .unwrap();
     assert_eq!(started.source, source);
-    assert_eq!(started.anchor_state, AnchorState::Attached { occurrence: 0 });
+    assert_eq!(
+        started.anchor_state,
+        AnchorState::Attached { occurrence: 0 }
+    );
 
     workspace
         .change_ticket(
@@ -53,7 +61,10 @@ fn a_passage_of_a_description_is_followed_and_keeps_its_words_when_the_source_ch
         .unwrap();
     let after = workspace.discussion(&started.id, 50, 0).unwrap().discussion;
     assert_eq!(after.anchor_state, AnchorState::Missing);
-    assert_eq!(after.anchor.unwrap().original_quote, "retried automatically");
+    assert_eq!(
+        after.anchor.unwrap().original_quote,
+        "retried automatically"
+    );
 }
 
 #[test]
@@ -68,8 +79,14 @@ fn a_comment_on_an_update_keeps_what_the_update_said() {
     let started = workspace
         .start_discussion(&source, None, "Which queue?", None)
         .unwrap();
-    assert_eq!(started.anchor.as_ref().unwrap().quote, "Shipped the retry queue.");
-    assert_eq!(started.anchor_state, AnchorState::Attached { occurrence: 0 });
+    assert_eq!(
+        started.anchor.as_ref().unwrap().quote,
+        "Shipped the retry queue."
+    );
+    assert_eq!(
+        started.anchor_state,
+        AnchorState::Attached { occurrence: 0 }
+    );
 
     workspace
         .edit_activity(

@@ -31,12 +31,7 @@ fn source_discussions(
 ) -> Result<DiscussionPage, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| {
-            workspace.discussions(
-                &source,
-                include_resolved,
-                THREADS_PER_PAGE,
-                offset,
-            )
+            workspace.discussions(&source, include_resolved, THREADS_PER_PAGE, offset)
         })
         .map_err(BridgeFailure::from)
 }

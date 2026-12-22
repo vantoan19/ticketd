@@ -3,6 +3,7 @@
 //! Keeping integration tests in one binary avoids linking hundreds of near-identical
 //! test executables on every build while keeping each suite in its own module.
 
+mod addressed;
 #[cfg(unix)]
 mod antigravity;
 mod context;

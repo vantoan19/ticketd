@@ -6,6 +6,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod agents;
 mod attachment_backups;
 mod attachment_browse;
 mod attachment_cleanup;
@@ -36,13 +37,13 @@ mod background_tasks;
 mod backup_review;
 mod backup_safety;
 mod change_token;
+mod chat_addressing;
 mod chat_credit;
 mod chats;
 mod context_graph;
 mod current_work;
 mod device_references;
 mod discussions;
-mod ticket_discussions;
 mod document_link_parity;
 mod document_row_context;
 mod documents;
@@ -67,6 +68,7 @@ mod instructions;
 mod library_tag_filters;
 mod managed_worktree_removal;
 mod managed_worktrees;
+mod participation;
 mod plan_activity;
 mod plan_documents;
 mod plan_files;
@@ -105,6 +107,7 @@ mod sync_setup_reads;
 mod sync_uploads_folder;
 mod ticket_change;
 mod ticket_creation;
+mod ticket_discussions;
 mod ticket_documents;
 mod ticket_peek_counts;
 mod ticket_search;

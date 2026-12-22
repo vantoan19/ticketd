@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
-use crate::{Error, Workspace, read_scope};
+use crate::{ChatLink, ChatLinkKind, Error, Workspace, read_scope};
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
@@ -363,6 +363,15 @@ fn compact(text: &str) -> Vec<char> {
     text.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
+/// The readable paragraph of a Document that holds `quote`, matched ignoring white space.
+pub(crate) fn paragraph_around(body: &str, quote: &str) -> Option<String> {
+    let quote: String = compact(quote).into_iter().collect();
+    body.split("\n\n").map(visible_text).find_map(|paragraph| {
+        let text: String = compact(&paragraph).into_iter().collect();
+        text.contains(&quote).then(|| paragraph.trim().to_owned())
+    })
+}
+
 /// What the rendered Document reads as: Markdown marks and link targets are left out.
 fn visible_text(body: &str) -> String {
     let mut text = String::new();
@@ -508,6 +517,18 @@ fn source_record(conn: &Connection, source: &DiscussionSource) -> Result<SourceR
     }
 }
 
+/// What an invited Agent is told about a source.
+pub struct DiscussionSubject {
+    /// Short name for a Chat title.
+    pub name: String,
+    /// Says what the source is and how to read it.
+    pub introduction: String,
+    /// The source's Markdown; empty when the source was deleted.
+    pub body: String,
+    /// The record the Chat links to.
+    pub link: ChatLink,
+}
+
 /// The source for a write: Trash is read-only until restored.
 fn writable_source(conn: &Connection, source: &DiscussionSource) -> Result<SourceRecord, Error> {
     let record = source_record(conn, source)?;
@@ -619,6 +640,59 @@ fn touch(conn: &Connection, id: &str) -> Result<(), Error> {
 }
 
 impl Workspace {
+    /// The source of a discussion as an Agent is told about it. A source in Trash is
+    /// refused.
+    pub fn discussion_subject(
+        &self,
+        source: &DiscussionSource,
+    ) -> Result<DiscussionSubject, Error> {
+        let conn = &self.connection;
+        let record = writable_source(conn, source)?;
+        let body = record.body.unwrap_or_default();
+        Ok(match source.kind {
+            DiscussionSourceKind::Document => {
+                let document = self.show_document(&source.id)?;
+                let title = document.title.unwrap_or(document.heading);
+                DiscussionSubject {
+                    introduction: format!(
+                        "Document {title:?}. Read it with `ticketd document show {}`.",
+                        source.id
+                    ),
+                    name: title,
+                    body,
+                    link: ChatLink {
+                        kind: ChatLinkKind::Document,
+                        id: source.id.clone(),
+                    },
+                }
+            }
+            DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate => {
+                let ticket = source.update_ids().map_or(source.id.as_str(), |ids| ids.0);
+                let (reference, title): (String, String) = conn.query_row(
+                    "SELECT reference, title FROM tickets WHERE id = ?1",
+                    [ticket],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                let (name, about) = if source.kind == DiscussionSourceKind::Ticket {
+                    (reference.clone(), "Ticket")
+                } else {
+                    (format!("an update on {reference}"), "An update on Ticket")
+                };
+                DiscussionSubject {
+                    name,
+                    introduction: format!(
+                        "{about} {reference} {title:?}. Read it with `ticketd show {reference}`."
+                    ),
+                    body,
+                    link: ChatLink {
+                        kind: ChatLinkKind::Ticket,
+                        id: ticket.to_owned(),
+                    },
+                }
+            }
+        })
+    }
+
     /// Start a discussion on a record, or on a passage of it when `selection` is given.
     pub fn start_discussion(
         &mut self,

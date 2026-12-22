@@ -2,6 +2,7 @@
 #[macro_use]
 mod command_dispatch;
 
+mod agent_commands;
 mod agent_skills;
 mod attachment_commands;
 mod attachment_media;
@@ -35,6 +36,7 @@ mod html_preview;
 mod inbox_commands;
 mod instruction_commands;
 mod notification_permission;
+mod participation_commands;
 mod plan_commands;
 mod plan_record_commands;
 mod project_commands;

@@ -287,7 +287,11 @@ pub struct Submission {
     pub submission: SubmissionId,
     pub generation: RuntimeGeneration,
     pub kind: SubmissionKind,
+    /// The person's words. Without `context` this is all the Harness is given, and it
+    /// already holds what ticketd adds to an ordinary input.
     pub text: String,
+    /// Labelled parts of an addressed input, to be supplied ahead of `text` in this order.
+    pub context: Vec<String>,
     pub attachments: Vec<ticketd_core::ChatAttachmentContent>,
 }
 

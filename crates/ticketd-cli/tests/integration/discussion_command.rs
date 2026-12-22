@@ -98,10 +98,19 @@ fn comment_on_a_ticket_and_on_one_of_its_updates_by_reference() {
     let dir = temp.path();
     let ticket = run(dir, &["create", "Payments"]);
     let reference = ticket["reference"].as_str().unwrap();
-    run(dir, &["change", reference, "--body", "Retry automatically."]);
+    run(
+        dir,
+        &["change", reference, "--body", "Retry automatically."],
+    );
     let update = run(
         dir,
-        &["activity", "add", reference, "--brief", "Shipped the queue."],
+        &[
+            "activity",
+            "add",
+            reference,
+            "--brief",
+            "Shipped the queue.",
+        ],
     );
     let update = update["id"].as_str().unwrap();
 
@@ -150,7 +159,14 @@ fn comment_on_a_ticket_and_on_one_of_its_updates_by_reference() {
     for args in [
         &["discussion", "list"][..],
         &["discussion", "list", "--update", update],
-        &["discussion", "list", "--ticket", reference, "--document", "x"],
+        &[
+            "discussion",
+            "list",
+            "--ticket",
+            reference,
+            "--document",
+            "x",
+        ],
     ] {
         assert_eq!(invoke(dir, args).status.code(), Some(2), "{args:?}");
     }
