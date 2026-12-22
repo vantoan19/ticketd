@@ -4,7 +4,8 @@ use std::{fs, path::Path};
 
 use ticketd_core::{
     Artifact, ArtifactEdit, ArtifactRevision, ArtifactSaveStatus as Status, ArtifactSource,
-    ArtifactStart, ArtifactType, NewArtifact, NewArtifactMember, Workspace,
+    ArtifactStart, ArtifactType, NewArtifact, NewArtifactMember, TagCollection, TicketTagMove,
+    TicketTagMoveDestination, Workspace, WriteRequest,
 };
 
 struct Desk {
@@ -492,4 +493,50 @@ fn tag_usage_counts_artifacts() {
     };
     desk.workspace.edit_artifact(&v1.id, edit).unwrap();
     assert_eq!(count(&desk.workspace), 0);
+}
+
+#[test]
+#[ignore = "tag groups cannot be scoped to Artifacts yet, so none can limit one"]
+fn a_single_value_tag_group_limits_an_artifact_to_one_value() {
+    let mut desk = desk();
+    let v1 = desk.save();
+    let group = desk
+        .workspace
+        .create_ticket_tag_group("Stage", &["draft".into(), "final".into()])
+        .unwrap();
+    // Every collection a group can be scoped to today. Add Artifacts here with its scope.
+    let change = TicketTagMove {
+        destination: TicketTagMoveDestination::Scope {
+            id: group.id,
+            scope: [
+                TagCollection::Tickets,
+                TagCollection::Documents,
+                TagCollection::Files,
+            ]
+            .into(),
+        },
+        tags: Vec::new(),
+    };
+    let preview = desk.workspace.preview_ticket_tag_move(&change).unwrap();
+    desk.workspace
+        .write(
+            Some("scope"),
+            WriteRequest::ApplyTicketTagMove {
+                change,
+                basis: preview.basis,
+                choices: Vec::new(),
+            },
+        )
+        .unwrap();
+    for tag in ["draft", "final"] {
+        let edit = ArtifactEdit {
+            add_tags: vec![tag.into()],
+            ..ArtifactEdit::default()
+        };
+        desk.workspace.edit_artifact(&v1.id, edit).unwrap();
+    }
+    assert_eq!(
+        desk.workspace.artifact(&v1.id, None).unwrap().tags,
+        ["final"]
+    );
 }
