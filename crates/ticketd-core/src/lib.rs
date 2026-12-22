@@ -5,6 +5,7 @@ pub mod terminal_ipc;
 pub use search::{
     MetadataSelection, TicketMetadata, TicketMetadataPage, TicketRowPage, TicketWithUpdate,
 };
+mod artifact_heads;
 mod artifacts;
 pub use artifacts::{
     Artifact, ArtifactListing, ArtifactMember, ArtifactSource, ArtifactType, ArtifactVersion,

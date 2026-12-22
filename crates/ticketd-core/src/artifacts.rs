@@ -99,7 +99,7 @@ pub enum ArtifactType {
 }
 
 impl ArtifactType {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Design => "design",
             Self::Image => "image",
@@ -275,7 +275,7 @@ pub(crate) fn retained_locators(connection: &Connection) -> Result<Vec<(String, 
         .collect::<Result<_, _>>()?)
 }
 
-fn locator(file_id: &str, payload_id: &str, filename: &str) -> String {
+pub(crate) fn locator(file_id: &str, payload_id: &str, filename: &str) -> String {
     format!(
         "{}/bytes/{filename}",
         attachment_revisions::payload_directory(file_id, payload_id)
@@ -766,7 +766,7 @@ fn commit_member(
     }
 }
 
-fn insert_version(
+pub(crate) fn insert_version(
     tx: &Connection,
     artifact_id: &str,
     version: &ArtifactVersion,
@@ -818,7 +818,7 @@ fn artifact_type(row: &Row<'_>, index: usize) -> rusqlite::Result<ArtifactType> 
     })
 }
 
-fn read_artifact(tx: &Connection, id: &str, version: Option<&str>) -> Result<Artifact, Error> {
+pub(crate) fn read_artifact(tx: &Connection, id: &str, version: Option<&str>) -> Result<Artifact, Error> {
     let (title, summary, artifact_type, origin, current_version_id) = tx
         .query_row(
             "SELECT title, summary, type, origin, current_version_id FROM artifacts WHERE id=?1",

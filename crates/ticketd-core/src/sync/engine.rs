@@ -305,6 +305,7 @@ fn remote_kind(kind: SyncKind) -> RemoteKind {
         SyncKind::Project => RemoteKind::Project,
         SyncKind::Document => RemoteKind::Document,
         SyncKind::AttachmentTags => RemoteKind::AttachmentTags,
+        SyncKind::Artifact => RemoteKind::Artifact,
         SyncKind::WorkspaceInstructions => RemoteKind::WorkspaceInstructions,
         SyncKind::Plan => RemoteKind::Plan,
         SyncKind::Ticket => RemoteKind::Ticket,
@@ -321,6 +322,7 @@ pub(super) fn dirty_kind(kind: SyncKind) -> RecordKind {
         SyncKind::Project => RecordKind::Project,
         SyncKind::Document => RecordKind::Document,
         SyncKind::AttachmentTags => RecordKind::AttachmentTags,
+        SyncKind::Artifact => RecordKind::Artifact,
         SyncKind::WorkspaceInstructions => RecordKind::WorkspaceInstructions,
         SyncKind::Plan => RecordKind::Plan,
         SyncKind::Ticket => RecordKind::Ticket,
@@ -1239,6 +1241,12 @@ fn merge_records(
             part(Some(remote), id),
         );
         let kept = match (b, l, r) {
+            // Versions are never removed: a side without one has not seen it yet.
+            (_, Some(kept), None) | (_, None, Some(kept))
+                if kept.kind == SyncPartKind::ArtifactVersion =>
+            {
+                Some(kept)
+            }
             (b, Some(l), Some(r)) => {
                 let (part, part_conflicts) = if l.kind == SyncPartKind::Evidence {
                     merge_evidence_part(b.as_ref(), &l, &r)?
@@ -1704,6 +1712,7 @@ impl Workspace {
                     && file.key.id == ticket_tags::LAYOUT_ID
             })
             .map(|file| file.version.clone());
+        let mut payloads = super::artifacts::stored_payloads(self, &listing)?;
         let held = self.retry_displaced_pages(remote, folder)?;
         let arrived = self.download(remote, folder, listing, &held)?;
         self.withdraw_agreed_conflicts()?;
@@ -1717,7 +1726,15 @@ impl Workspace {
         }
         ticket_tags::withdraw_obsolete_conflicts(&self.connection)?;
         self.drop_loops()?;
-        self.upload(remote, folder, device, layout, &held, observe)
+        self.upload(
+            remote,
+            folder,
+            device,
+            layout,
+            &held,
+            &mut payloads,
+            observe,
+        )
     }
 
     fn retry_displaced_pages(
@@ -2588,6 +2605,7 @@ impl Workspace {
         device: &str,
         listed_layout: Option<LayoutStatus>,
         held: &BTreeSet<RemoteKey>,
+        payloads: &mut BTreeSet<String>,
         observe: &mut dyn FnMut(Option<SyncUploadProgress>),
     ) -> Result<usize, Error> {
         // A record that never synced uploads even if it predates change capture.
@@ -2679,6 +2697,14 @@ impl Workspace {
         let result = (|| {
             let mut uploaded = 0;
             for (index, (kind, dirty)) in cohort.into_iter().enumerate() {
+                // Every payload is in the storage before the file that names it.
+                if kind == SyncKind::Artifact
+                    && !super::artifacts::upload_payloads(
+                        self, remote, folder, &dirty.id, payloads,
+                    )?
+                {
+                    continue;
+                }
                 let upload =
                     self.upload_record(remote, folder, device, kind, &dirty, &mut held_membership)?;
                 observe(Some(SyncUploadProgress {
@@ -3013,6 +3039,11 @@ impl Workspace {
                 SyncKind::TicketTagLayout => "Ticket tag groups".into(),
                 SyncKind::WorkspaceInstructions => "Workflow guide".into(),
                 SyncKind::RecordOrigin => "Record origin".into(),
+                SyncKind::Artifact => self.connection.query_row(
+                    "SELECT title FROM artifacts WHERE id = ?1",
+                    [&id],
+                    |row| row.get(0),
+                )?,
                 SyncKind::AttachmentTags => self.connection.query_row(
                     "SELECT display_name FROM attachments WHERE id = ?1",
                     [id],

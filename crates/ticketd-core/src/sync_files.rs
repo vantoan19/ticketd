@@ -36,6 +36,8 @@ pub enum SyncKind {
     TicketTagLayout,
     TicketTagAppearance,
     AttachmentTags,
+    /// Before the records that can link to an Artifact.
+    Artifact,
     Project,
     Document,
     WorkspaceInstructions,
@@ -48,10 +50,11 @@ pub enum SyncKind {
 }
 
 impl SyncKind {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::TicketTagLayout,
         Self::TicketTagAppearance,
         Self::AttachmentTags,
+        Self::Artifact,
         Self::Project,
         Self::Document,
         Self::WorkspaceInstructions,
@@ -69,6 +72,7 @@ impl SyncKind {
             Self::TicketTagLayout => "ticket_tag_layout",
             Self::TicketTagAppearance => "ticket_tag_appearance",
             Self::AttachmentTags => "attachment_tags",
+            Self::Artifact => "artifact",
             Self::Document => "document",
             Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plan",
@@ -90,6 +94,7 @@ impl SyncKind {
             Self::TicketTagLayout => "ticket_tag_layouts",
             Self::TicketTagAppearance => "ticket_tag_appearances",
             Self::AttachmentTags => "attachment_tags",
+            Self::Artifact => "artifacts",
             Self::Document => "documents",
             Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plans",
@@ -133,9 +138,11 @@ const FILE_FORMAT_WITH_PLAN_RECORDS: i64 = 10;
 // Desktops that can read Plan records must still leave Project instruction records alone.
 const FILE_FORMAT_WITH_PROJECT_INSTRUCTIONS: i64 = 11;
 const FILE_FORMAT_WITH_EVIDENCE_VERSIONS: i64 = 12;
+/// Artifact files. Older desktops must leave an Artifact's history alone.
+const FILE_FORMAT_WITH_ARTIFACTS: i64 = 13;
 /// The highest format this version reads. A file that says a higher number
 /// is left alone until this desktop runs a ticketd that reads it.
-const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_EVIDENCE_VERSIONS;
+const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_ARTIFACTS;
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The records kept as sections of their ticket's file.
@@ -146,6 +153,8 @@ pub enum SyncPartKind {
     Evidence,
     /// An automatic Plan event; only a Plan's file has them.
     PlanEvent,
+    /// One immutable version of an Artifact; only an Artifact's file has them.
+    ArtifactVersion,
 }
 
 impl SyncPartKind {
@@ -154,6 +163,7 @@ impl SyncPartKind {
             Self::Activity => "activity",
             Self::Evidence => "evidence",
             Self::PlanEvent => "plan_event",
+            Self::ArtifactVersion => "artifact_version",
         }
     }
 }
@@ -187,6 +197,7 @@ impl SyncPart {
             SyncPartKind::Activity => "reported_at",
             SyncPartKind::Evidence => "created_at",
             SyncPartKind::PlanEvent => "occurred_at",
+            SyncPartKind::ArtifactVersion => "created_at",
         };
         (self.kind, text(&self.fields, time).unwrap_or(""), &self.id)
     }
@@ -426,6 +437,32 @@ fn read_guide_selection(c: &Connection) -> Result<Option<String>, Error> {
         })?,
     )
 }
+const ARTIFACT: &[Field] = &[
+    ("title", Type::Name, true),
+    ("summary", Type::Text, false),
+    (
+        "type",
+        Type::Choice(&[
+            "design",
+            "image",
+            "video",
+            "audio",
+            "presentation",
+            "spreadsheet",
+            "file",
+        ]),
+        true,
+    ),
+    ("origin", Type::Text, true),
+];
+const ARTIFACT_VERSION: &[Field] = &[
+    ("number", Type::Count, true),
+    ("predecessor", Type::Id, false),
+    ("created_at", Type::Time, true),
+    ("primary", Type::Name, true),
+    ("origin", Type::Text, true),
+    ("members", Type::Text, true),
+];
 const PLAN: &[Field] = &[
     ("name", Type::Name, true),
     ("archived", Type::Flag, false),
@@ -530,6 +567,7 @@ impl Block {
 fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + Clone, bool) {
     let (fields, has_body): (&[Field], bool) = match block {
         Block::Record(SyncKind::Ticket) => (TICKET, true),
+        Block::Record(SyncKind::Artifact) => (ARTIFACT, false),
         Block::Record(SyncKind::Document) if format >= FILE_FORMAT_WITH_DOCUMENT_SUMMARY => {
             (DOCUMENT_WITH_SUMMARY, true)
         }
@@ -546,6 +584,7 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         Block::Part(SyncPartKind::Activity) => (ACTIVITY, true),
         Block::Part(SyncPartKind::Evidence) => (EVIDENCE, false),
         Block::Part(SyncPartKind::PlanEvent) => (PLAN_EVENT, false),
+        Block::Part(SyncPartKind::ArtifactVersion) => (ARTIFACT_VERSION, false),
     };
     let versioned_fields = match block {
         Block::Record(SyncKind::Ticket) if format < FILE_FORMAT_WITH_TYPED_SOURCE => {
@@ -1004,6 +1043,7 @@ fn write_block(
         }
         Block::Record(SyncKind::Document) if grouped => FILE_FORMAT_WITH_SCOPED_TAGS,
         Block::Record(SyncKind::Project) => FILE_FORMAT_WITH_PROJECT_ARCHIVE,
+        Block::Record(SyncKind::Artifact) => FILE_FORMAT_WITH_ARTIFACTS,
         // A released ticketd rejects a glyph outside its five as a mistake and replaces the file,
         // even one that reads format 8; only a number it does not read makes it leave the file
         // alone. The format follows the icon, so a legacy glyph, an image or no icon returns to
@@ -1273,6 +1313,9 @@ fn blocks(file: &str) -> Result<Vec<(Option<SyncPartKind>, String)>, Error> {
             "<!-- ticketd:plan_event -->" => {
                 blocks.push((Some(SyncPartKind::PlanEvent), String::new()));
             }
+            "<!-- ticketd:artifact_version -->" => {
+                blocks.push((Some(SyncPartKind::ArtifactVersion), String::new()));
+            }
             marker if marker.starts_with("<!-- ticketd:") => {
                 return Err(bad(format!(
                     "unknown section marker '{marker}'; a text line that starts this way is written with a leading backslash"
@@ -1436,6 +1479,7 @@ impl SyncRecord {
             SyncKind::TicketTagLayout => "Ticket tag groups".into(),
             SyncKind::TicketTagAppearance => field("name").to_owned(),
             SyncKind::AttachmentTags => self.id.clone(),
+            SyncKind::Artifact => field("title").to_owned(),
             SyncKind::RecordOrigin => format!("{} origin ({})", field("record_kind"), self.id),
             SyncKind::WorkspaceInstructions => "Workflow guide".to_owned(),
             SyncKind::Plan
@@ -1492,6 +1536,9 @@ impl SyncRecord {
                         }
                         Some(_) => return Err(bad("field 'format' must be a whole number")),
                     };
+                    if kind == SyncKind::Artifact && format < FILE_FORMAT_WITH_ARTIFACTS {
+                        return Err(bad("artifact requires format 13 or later"));
+                    }
                     if kind == SyncKind::WorkspaceInstructions
                         && format < FILE_FORMAT_WITH_DOCUMENT_ROLE
                     {
@@ -1618,6 +1665,7 @@ impl SyncRecord {
                     matches!(self.kind, SyncKind::Ticket | SyncKind::Plan)
                 }
                 SyncPartKind::PlanEvent => self.kind == SyncKind::Plan,
+                SyncPartKind::ArtifactVersion => self.kind == SyncKind::Artifact,
             };
             if !allowed {
                 return Err(bad(
@@ -1647,6 +1695,9 @@ impl SyncRecord {
         }
         if ticket_tags::is_vocabulary(self.kind) {
             ticket_tags::validate(self)?;
+        }
+        if self.kind == SyncKind::Artifact {
+            crate::sync::artifacts::validate(self)?;
         }
         if self.kind == SyncKind::RecordOrigin {
             provenance::validate_sync_record(self)?;
@@ -1869,6 +1920,9 @@ fn read_record(c: &Connection, kind: SyncKind, id: &str) -> Result<Option<SyncRe
     if kind == SyncKind::AttachmentTags {
         return ticket_tags::read_attachment(c, id);
     }
+    if kind == SyncKind::Artifact {
+        return crate::sync::artifacts::read(c, id);
+    }
     let mut record = read_record_before_source_presentation(c, kind, id)?;
     if let Some(record) = &mut record {
         for part in &mut record.parts {
@@ -1909,6 +1963,7 @@ fn part_table(record: SyncKind, part: SyncPartKind) -> (&'static str, &'static s
         (true, SyncPartKind::Evidence) => ("plan_evidence", "plan_id"),
         // Only a Plan's file has events; validation rejects them anywhere else.
         (_, SyncPartKind::PlanEvent) => ("plan_events", "plan_id"),
+        (_, SyncPartKind::ArtifactVersion) => ("artifact_versions", "artifact_id"),
     }
 }
 
@@ -2125,7 +2180,10 @@ fn read_record_before_source_presentation(
         "SELECT due_at FROM ticket_reminders WHERE ticket_id = ?1 AND person = '{LOCAL_PERSON}'"
     );
     let queries: &[(&str, &[&str])] = match kind {
-        SyncKind::TicketTagLayout | SyncKind::TicketTagAppearance | SyncKind::AttachmentTags => {
+        SyncKind::TicketTagLayout
+        | SyncKind::TicketTagAppearance
+        | SyncKind::AttachmentTags
+        | SyncKind::Artifact => {
             return Ok(None);
         }
         SyncKind::Project => &[(
@@ -2255,6 +2313,7 @@ fn read_record_before_source_presentation(
         | SyncKind::TicketTagLayout
         | SyncKind::TicketTagAppearance
         | SyncKind::AttachmentTags
+        | SyncKind::Artifact
         | SyncKind::RecordOrigin => {}
     }
     let mut parts = Vec::new();
@@ -2535,6 +2594,7 @@ impl Apply<'_> {
     fn create(&self) -> Result<(), Error> {
         let (c, id, fields) = (self.c, &self.record.id, &self.record.fields);
         match self.record.kind {
+            SyncKind::Artifact => {}
             SyncKind::Project => {
                 // The checkout folder is device-local and is chosen on each device.
                 c.execute(
@@ -2843,6 +2903,9 @@ impl Apply<'_> {
         }
         let field = |name: &str| text(&part.fields, name);
         match part.kind {
+            SyncPartKind::ArtifactVersion => {
+                // Artifact files are applied by their own module.
+            }
             SyncPartKind::Activity => {
                 let document = match field("document") {
                     Some(document) if !exists(c, "documents", document)? => {
@@ -3092,6 +3155,7 @@ impl Apply<'_> {
                 | SyncKind::TicketTagLayout
                 | SyncKind::TicketTagAppearance
                 | SyncKind::AttachmentTags
+                | SyncKind::Artifact
                 | SyncKind::RecordOrigin => {}
             }
         }
@@ -3173,6 +3237,7 @@ impl Workspace {
             | SyncKind::TicketTagLayout
             | SyncKind::TicketTagAppearance
             | SyncKind::AttachmentTags
+            | SyncKind::Artifact
             | SyncKind::RecordOrigin => Error::NotFound(id.to_owned()),
             SyncKind::AutomationAgent => Error::AutomationAgentNotFound(id.to_owned()),
             SyncKind::Automation => Error::AutomationNotFound(id.to_owned()),
@@ -3234,6 +3299,9 @@ impl Workspace {
             }
             if ticket_tags::is_vocabulary(record.kind) {
                 return ticket_tags::apply(transaction, record);
+            }
+            if record.kind == SyncKind::Artifact {
+                return crate::sync::artifacts::apply(transaction, record);
             }
             if record.kind == SyncKind::AttachmentTags {
                 if crate::attachment_revisions::merge::active(transaction, &record.id)?.is_some() {

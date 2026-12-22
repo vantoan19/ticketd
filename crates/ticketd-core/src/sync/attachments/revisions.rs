@@ -125,6 +125,13 @@ impl History {
         changed
     }
 
+    pub(super) fn stored_payloads(&self) -> impl Iterator<Item = &str> {
+        self.entries
+            .values()
+            .filter(|stored| stored.object.is_some())
+            .map(|stored| stored.revision.payload_id.as_str())
+    }
+
     pub(super) fn has_kept_payload(&self, revision: &str) -> bool {
         self.entries
             .get(revision)
@@ -373,7 +380,7 @@ impl Workspace {
         Ok(histories)
     }
 
-    fn cached_attachment_manifest(&self) -> Result<Manifest, Error> {
+    pub(super) fn cached_attachment_manifest(&self) -> Result<Manifest, Error> {
         let content: Option<String> = self
             .connection
             .query_row(
