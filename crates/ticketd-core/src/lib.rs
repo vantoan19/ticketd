@@ -39,6 +39,7 @@ pub use document_links::{
 };
 mod current_work;
 mod discussions;
+pub use change_checks::{ChangeBaseline, ChangeCheck, ChangeTarget};
 pub use current_work::{CurrentWork, CurrentWorkGroup, CurrentWorkPlan};
 pub use discussions::{
     AnchorState, Discussion, DiscussionAnchor, DiscussionEntry, DiscussionPage, DiscussionSource,
@@ -235,6 +236,7 @@ mod automation_runs;
 mod automation_schedule;
 mod automation_steps;
 mod automations;
+mod change_checks;
 mod change_token;
 mod chat_suggestions;
 mod chats;
