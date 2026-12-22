@@ -66,8 +66,7 @@ export function usePreviewPlaces({
     setPicking(false);
     const { x, y, width, height } = region;
     // A page whose words cannot be read is still a place.
-    const excerpt =
-      (await reader?.excerpt(page, region).catch(() => "")) ?? "";
+    const excerpt = (await reader?.excerpt(page, region).catch(() => "")) ?? "";
     setDraft({ kind: "pdf_region", page, x, y, width, height, excerpt });
   };
 

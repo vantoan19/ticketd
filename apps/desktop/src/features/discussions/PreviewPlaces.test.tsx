@@ -221,3 +221,15 @@ test("a discussion asked for by ID opens with its place shown", async () => {
   );
   expect(screen.getByRole("complementary", { name: "Comments" })).toBeTruthy();
 });
+
+test("a discussion asked for by ID opens even when resolved or without a preview", async () => {
+  const done = discussion(htmlPlace, {
+    resolved_at: "2026-12-22T11:00:00.000Z",
+  });
+  vi.mocked(discussions.listFile).mockImplementation(async (_id, resolved) => ({
+    discussions: resolved ? [done] : [],
+    next_offset: null,
+  }));
+  render(<Harness places={null} focus="d1" />);
+  expect(await screen.findByText("Delivery")).toBeTruthy();
+});

@@ -96,15 +96,24 @@ export function useFileDiscussions({
       setOpen(true);
     },
   });
-  // Asked once per discussion, after it has loaded and its preview is there.
-  const [focused, setFocused] = useState<string | null>(null);
+  // Each step happens once: open the thread, then scroll to it when a preview can.
+  const [opened, setOpened] = useState<string | null>(null);
+  const [placed, setPlaced] = useState<string | null>(null);
   const wanted = items.find((item) => item.id === focus);
-  if (focus && focused !== focus && wanted && (places || picture)) {
-    setFocused(focus);
-    setOpen(true);
-    setActive(focus);
-    preview.show(wanted);
+  if (focus && wanted) {
+    if (opened !== focus) {
+      setOpened(focus);
+      setOpen(true);
+      setActive(focus);
+    }
+    if (placed !== focus && places) {
+      setPlaced(focus);
+      preview.show(wanted);
+    }
   }
+  // A resolved discussion is not listed until asked for.
+  const { loaded, resolved, setResolved } = list;
+  if (focus && !wanted && loaded && !resolved) setResolved(true);
   const pins: Pin[] = items.flatMap((item, index) => {
     const locator = item.file?.pinned.locator;
     return locator?.kind === "image_region" &&
