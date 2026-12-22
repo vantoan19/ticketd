@@ -132,6 +132,18 @@ test("labels the project's own path as the first checkout, not the alphabeticall
   expect(zeta?.textContent).toContain("First checkout");
 });
 
+test("shows the saved repository in the directory and in the expanded project", () => {
+  const remote = "github.example/studio/receipt-verification";
+  render(<Projects {...props} projects={[{ ...project, remote }]} />);
+  expect(
+    screen.getByRole("button", { name: new RegExp(`Original.*${remote}`) }),
+  ).toBeTruthy();
+  expand();
+  expect(
+    screen.getByRole("region", { name: "Project remote" }).textContent,
+  ).toContain(remote);
+});
+
 test("the New project hint does not promise dropping or name a macOS app", () => {
   render(<Projects {...props} projects={[]} />);
   fireEvent.click(screen.getByRole("button", { name: "New project" }));
@@ -156,7 +168,11 @@ test("copies a checkout path and the project ID, and shows the folder in the fil
   );
   expect(writeText).toHaveBeenCalledWith("/other/checkout");
   const row = screen.getByText("/other/checkout").closest("li") as HTMLElement;
-  fireEvent.click(within(row).getByRole("button", { name: /^Show in / }));
+  fireEvent.click(
+    within(row).getByRole("button", {
+      name: /^Show in .*: \/other\/checkout$/,
+    }),
+  );
   expect(reveal).toHaveBeenCalledWith("/other/checkout");
 });
 

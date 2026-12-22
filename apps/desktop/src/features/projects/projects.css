@@ -117,12 +117,6 @@
 .checkout-row:hover {
   background: var(--hover);
 }
-.checkout-icon {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  color: var(--muted-foreground);
-}
 .checkout-path {
   display: flex;
   flex: 0 1 auto;
@@ -135,22 +129,11 @@
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
-/* Copy, Show in Finder and Remove: a reserved trailing slot, shown on hover
-   and focus, always on touch. */
 .checkout-actions {
   display: flex;
   flex: none;
   gap: 2px;
   margin-inline-start: auto;
-  visibility: hidden;
-}
-.checkout-row:is(:hover, :focus-within) .checkout-actions {
-  visibility: visible;
-}
-@media (hover: none) {
-  .checkout-actions {
-    visibility: visible;
-  }
 }
 .project-checkouts-empty {
   min-height: 36px;
