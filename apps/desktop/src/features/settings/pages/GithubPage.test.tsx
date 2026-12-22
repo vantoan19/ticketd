@@ -341,6 +341,105 @@ test("repository rows show matching Project routes and open their filters from t
   ).toBeNull();
 });
 
+test("reviewing an empty filter preview identifies the repository, Project and login without saving", async () => {
+  const rule = {
+    repository: "github.com/northwind/web",
+    assignee: null,
+    labels: ["bug"],
+  };
+  vi.mocked(invoke).mockResolvedValue({
+    provider: "github",
+    account: "work-account",
+    complete: true,
+    matched: 0,
+    issues: [],
+  });
+  open(connected);
+
+  const row = await screen.findByRole("button", { name: "northwind/web" });
+  row.focus();
+  await userEvent.keyboard("{Enter}");
+  const scope = screen.getByRole("group", { name: "Repository scope" });
+  expect(scope.textContent).toContain("github.com/northwind/web");
+  expect(scope.textContent).toContain("Website");
+  expect(scope.textContent).toContain("work-account");
+
+  await userEvent.click(
+    screen.getByRole("button", { name: "Preview matches" }),
+  );
+  const review = await screen.findByRole("region", { name: "Preview" });
+  expect(review.textContent).toContain("No open issues match these rules");
+  expect(review.textContent).toContain("Checked as work-account");
+  expect(invoke).toHaveBeenCalledWith("preview_github_repository", { rule });
+  expect(invoke).not.toHaveBeenCalledWith(
+    "save_github_repository",
+    expect.anything(),
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(document.activeElement).toBe(row);
+  expect(screen.queryByRole("region", { name: "Preview" })).toBeNull();
+  expect(invoke).not.toHaveBeenCalledWith(
+    "save_github_repository",
+    expect.anything(),
+  );
+});
+
+test("a rate-limited repository preview keeps its draft and exposes details and retry", async () => {
+  let attempts = 0;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command !== "preview_github_repository") return;
+    if (attempts++ === 0)
+      throw { code: "rate_limited", message: "Synthetic GitHub throttle" };
+    return {
+      provider: "github",
+      account: "work-account",
+      complete: true,
+      matched: 0,
+      issues: [],
+    };
+  });
+  open(connected);
+  await userEvent.click(
+    await screen.findByRole("button", { name: "northwind/web" }),
+  );
+  await userEvent.type(
+    screen.getByRole("textbox", { name: "Assignee" }),
+    "octo",
+  );
+  await userEvent.click(
+    screen.getByRole("button", { name: "Preview matches" }),
+  );
+
+  const failure = await screen.findByRole("alert");
+  expect(failure.textContent).toContain(
+    "The service asked ticketd to slow down",
+  );
+  expect(within(failure).queryByText("Synthetic GitHub throttle")).toBeNull();
+  await userEvent.click(
+    within(failure).getByRole("button", { name: "Details" }),
+  );
+  expect(within(failure).getByText("Synthetic GitHub throttle")).toBeTruthy();
+  await userEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+
+  await screen.findByRole("region", { name: "Preview" });
+  expect(screen.getByRole("textbox", { name: "Assignee" })).toHaveProperty(
+    "value",
+    "octo",
+  );
+  expect(invoke).toHaveBeenLastCalledWith("preview_github_repository", {
+    rule: {
+      repository: "github.com/northwind/web",
+      assignee: "octo",
+      labels: ["bug"],
+    },
+  });
+  expect(invoke).not.toHaveBeenCalledWith(
+    "save_github_repository",
+    expect.anything(),
+  );
+});
+
 test("Refresh now refreshes GitHub and displays the latest successful refresh time", async () => {
   const refresh = vi
     .spyOn(sourcesClient, "refresh")
