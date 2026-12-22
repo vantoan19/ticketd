@@ -153,8 +153,17 @@ export function NewChat({
   resting = false,
   focusRequest = 0,
   projects,
+  home,
 }: {
   projects?: readonly Project[] | undefined;
+  /** This first message starts a saved Agent's Home Chat, with its "Runs with". */
+  home?: {
+    agentId: string;
+    name: string;
+    replaces: string | null;
+    harness: string;
+    model: string | null;
+  };
   /**
    * Shown because no Chat is open (U1): nothing to close, and it waits for
    * the person instead of taking focus.
@@ -180,7 +189,9 @@ export function NewChat({
   const [usageView, setUsageView] = useState<string | null>(null);
   const [accountsOpen, setAccountsOpen] = useState(false);
   const beside = useContext(BesideTicket) !== null;
-  const draft = draftOf(client, NEW_CHAT);
+  // An Agent's unsent Home message is its own, apart from New Chat's.
+  const draftKey = home ? `agent:${home.agentId}` : NEW_CHAT;
+  const draft = draftOf(client, draftKey);
   // A prefill nobody edited is replaced; a draft someone typed is kept, with
   // the offered prompt one click away.
   const [prompt] = useState(() => {
@@ -200,7 +211,7 @@ export function NewChat({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [folderMissing, setFolderMissing] = useState(false);
   const [recent] = useState(recentFolders);
-  const { quotes, remove: removeQuote } = useQuotes(NEW_CHAT);
+  const { quotes, remove: removeQuote } = useQuotes(draftKey);
   const { checks, refresh, checkAgain } = useAgentChecks();
   const usage = useAgentUsage(checks.harnesses, false);
   const harnesses =
@@ -208,7 +219,9 @@ export function NewChat({
       ? checks.harnesses
       : null;
   const waitingHarnesses = useWaitingDelay(!harnesses);
-  const [harnessId, setHarnessId] = useState("");
+  const [harnessId, setHarnessId] = useState(() =>
+    pendingCreate ? "" : (home?.harness ?? ""),
+  );
   const [initialFolder] = useState(() => ({
     path: start
       ? start.folder
@@ -600,12 +613,18 @@ export function NewChat({
   // its listed defaults: what the picker shows is what the first turn runs on.
   const [picks, setPicks] = useState<Record<string, Pick>>({});
   // A pending create keeps its pick through automatic harness probes and reopening.
-  const [restoredPick, setRestoredPick] = useState(
-    () =>
-      pendingCreate && {
-        harnessId: pendingCreate.request.harness_id,
-        pick: pendingCreate.pick,
-      },
+  const [restoredPick, setRestoredPick] = useState(() =>
+    pendingCreate
+      ? {
+          harnessId: pendingCreate.request.harness_id,
+          pick: pendingCreate.pick,
+        }
+      : home?.model
+        ? {
+            harnessId: home.harness,
+            pick: { ...NO_PICK, model: home.model },
+          }
+        : null,
   );
   const restored =
     restoredPick?.harnessId === pickedHarness ? restoredPick?.pick : undefined;
@@ -704,7 +723,7 @@ export function NewChat({
       if (!draft.belongsToWorkspace()) return;
       if (options) rememberStart(created.chat_id, options, pick);
       if (request.folder) rememberFolder(request.folder);
-      clearQuotes(NEW_CHAT, quotes);
+      clearQuotes(draftKey, quotes);
       // The Chat exists but holds no message. Open it with the captured draft.
       if (created.send_error) {
         await draftOf(client, created.chat_id).recover({
@@ -769,9 +788,11 @@ export function NewChat({
             </IconButton>
           )}
           {crumb}
-          <h2 id="chat-heading" className="chat-head-title" tabIndex={-1}>
-            New Chat
-          </h2>
+          {!home && (
+            <h2 id="chat-heading" className="chat-head-title" tabIndex={-1}>
+              New Chat
+            </h2>
+          )}
         </div>
         <div className="detail-actions">
           {!beside &&
@@ -796,7 +817,11 @@ export function NewChat({
       <OverlayBoundary element={body}>
         <div ref={setBody} className="chat-new">
           <div>
-            <h2>What should we work on?</h2>
+            {home ? (
+              <h2 id="chat-heading">Message {home.name}</h2>
+            ) : (
+              <h2>What should we work on?</h2>
+            )}
             <div
               className="chat-new-composer"
               onKeyDown={(event) => {
@@ -929,6 +954,12 @@ export function NewChat({
                     links: firstMessageLinks(mentioned),
                     message,
                     ...(attachments && { attachments }),
+                    ...(home && {
+                      home: {
+                        agent_id: home.agentId,
+                        replaces: home.replaces,
+                      },
+                    }),
                   };
                   const previous = draft.snapshot().pendingCreate;
                   // An unchanged request can reconcile its original create after
