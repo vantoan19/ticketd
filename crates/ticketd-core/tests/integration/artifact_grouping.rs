@@ -461,6 +461,48 @@ fn undo_keeps_an_artifact_that_was_linked_pinned_or_accepted_since() {
 }
 
 #[test]
+fn undo_keeps_an_artifact_that_gained_a_contender_since() {
+    let mut desk = Desk::new();
+    let ticket = desk.ticket();
+    for stem in ["alpha", "beta"] {
+        desk.attached(&ticket, &format!("{stem}.txt"), "one");
+        desk.attached(&ticket, &format!("{stem}-v2.txt"), "two");
+    }
+    let proposals = desk.suggest().proposals;
+    let result = desk.confirm(proposals);
+    let contended = &result.groups[0];
+    let artifact_id = contended.artifact_id.clone().unwrap();
+    // Only competing saves from another computer write this row, and they also add a
+    // version. Written alone, it shows that the contender by itself keeps the Artifact.
+    Connection::open(desk.dir.path().join("workspace.sqlite3"))
+        .unwrap()
+        .execute(
+            "INSERT INTO artifact_contenders(artifact_id, version_id) VALUES (?1, ?2)",
+            [&artifact_id, contended.current_version_id.as_ref().unwrap()],
+        )
+        .unwrap();
+
+    let undone = desk
+        .workspace
+        .undo_artifact_grouping(&result.grouping_id.unwrap())
+        .unwrap();
+
+    let outcomes: Vec<_> = undone
+        .artifacts
+        .iter()
+        .map(|a| (a.status, a.reason.as_deref()))
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            (UndoStatus::Kept, Some("its current version is unresolved")),
+            (UndoStatus::Removed, None),
+        ]
+    );
+    assert!(desk.workspace.artifact(&artifact_id, None).is_ok());
+}
+
+#[test]
 fn suggestions_can_be_limited_to_a_ticket_plan_or_project() {
     let mut desk = Desk::new();
     let ticket = desk.ticket();
