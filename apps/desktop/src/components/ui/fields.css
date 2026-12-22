@@ -1,3 +1,15 @@
+.ui-input[data-variant="ticket-title"] {
+  width: calc(100% + 16px);
+  margin-inline: -8px;
+  padding: 0 8px;
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--text-ticket-title);
+  font-weight: 600;
+  line-height: var(--text-ticket-title-line);
+  letter-spacing: var(--text-ticket-title-tracking);
+}
+
 .ui-input:is([readonly], [aria-readonly="true"]):not(:disabled) {
   background: transparent;
   box-shadow: none;

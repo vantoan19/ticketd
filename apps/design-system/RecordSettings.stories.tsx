@@ -10,7 +10,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Use inline editing for a single setting with a short draft. Required — validate at the field, retain the draft during a save and require a choice if the saved value changed. Default — Enter submits once, Escape discards an unsaved draft and focus returns to Edit. Flexible — an independent switch changes immediately. Use [a dialog](./?path=/story/scenario-patterns-records--edit) when the task needs more context. [Source](https://github.com/vantoan19/ticketd/blob/main/apps/design-system/ReportPreferences.tsx)",
+          "Use Field and an inline Input for a single setting with a short draft. Validate at the field and keep the draft visible during saving or when the saved value changes. Enter submits once. Escape discards an unsaved draft and returns focus to Edit. Use [a dialog](./?path=/story/scenario-patterns-records--edit) for edits that need more context. [Field states](./?path=/story/components-fields-and-validation--validation) · [Source](https://github.com/vantoan19/ticketd/blob/main/apps/design-system/ReportPreferences.tsx)",
       },
     },
   },

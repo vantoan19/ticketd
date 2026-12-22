@@ -15,7 +15,13 @@ function Input({
   variant = "default",
   ...props
 }: React.ComponentProps<"input"> & {
-  variant?: "default" | "inline" | "title" | "document-title" | "capture-title";
+  variant?:
+    | "default"
+    | "inline"
+    | "title"
+    | "document-title"
+    | "capture-title"
+    | "ticket-title";
 }) {
   return (
     <input

@@ -11,13 +11,13 @@ import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { Input } from "@/components/ui/input";
 import { TITLE_MAX_LENGTH } from "@/lib/limits";
-import { Folder, Layers, Tags, Maximize2, Minimize2, Plus } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { DraftPropertyPicker, DraftBlockerPicker } from "./DraftPropertyPicker";
 import { TagChoiceIcon } from "./TagChoiceIcon";
 import { ticketTagChoices, useTicketTagVocabulary } from "./ticket-tag-choices";
 import { IconButton } from "@/components/ui/icon-button";
-import { matchesShortcut, shortcutLabel } from "@/lib/shortcuts";
+import { matchesShortcut } from "@/lib/shortcuts";
 import { Switch } from "@/components/ui/switch";
 import { client, type Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
@@ -129,7 +129,8 @@ function RecoveredCreateTicketDialog({
   const [error, setError] = useState<FailureDescription | null>(null);
   const workspaceBlocked = editingBlockedReason(useWorkspaceState());
   const [confirmNewTicket, setConfirmNewTicket] = useState(false);
-  const [pending, setPending] = useState(false);
+  const [pendingAction, setPendingAction] = useState<string | null>(null);
+  const pending = pendingAction !== null;
   const [completedCreation, setCompletedCreation] = useState<{
     reference: string;
     createMore: boolean;
@@ -260,7 +261,7 @@ function RecoveredCreateTicketDialog({
       return;
     setError(null);
     lock.current = true;
-    setPending(true);
+    setPendingAction(primaryLabel);
     let submittedCreation = completedCreation;
     let submission = currentDraft;
     let creationAttempted = false;
@@ -353,7 +354,7 @@ function RecoveredCreateTicketDialog({
       }
     } finally {
       lock.current = false;
-      setPending(false);
+      setPendingAction(null);
     }
   }
   async function editAsNewTicket() {
@@ -363,7 +364,7 @@ function RecoveredCreateTicketDialog({
     delete next.followCreated;
     delete next.createMore;
     lock.current = true;
-    setPending(true);
+    setPendingAction(primaryLabel);
     setError(null);
     try {
       recovery.retry();
@@ -380,16 +381,18 @@ function RecoveredCreateTicketDialog({
       });
     } finally {
       lock.current = false;
-      setPending(false);
+      setPendingAction(null);
     }
   }
   const hasSubmission = !!draft.requestId;
   const fieldsLocked = pending || hasSubmission || !!completedCreation;
-  const primaryLabel = completedCreation
-    ? "Finish cleanup"
-    : hasSubmission
-      ? "Retry safely"
-      : "Create ticket";
+  const primaryLabel =
+    pendingAction ??
+    (completedCreation
+      ? "Finish cleanup"
+      : hasSubmission
+        ? "Retry safely"
+        : "Create ticket");
   const blockedReason =
     !hasSubmission && !draft.title.trim()
       ? // Right after Create more, the result keeps the slot (list C-06).
@@ -415,7 +418,7 @@ function RecoveredCreateTicketDialog({
           label={expanded ? "Collapse" : "Expand"}
           onClick={() => setExpanded(!expanded)}
         >
-          {expanded ? <Minimize2 /> : <Maximize2 />}
+          <DesktopIcon name={expanded ? "Minimize2" : "Maximize2"} />
         </IconButton>
       }
       onKeyDownCapture={(event) => {
@@ -437,8 +440,7 @@ function RecoveredCreateTicketDialog({
         void submit();
       }}
       primaryLabel={primaryLabel}
-      primaryIcon={primaryLabel === "Create ticket" ? <Plus /> : null}
-      primaryHint={shortcutLabel("create-submit")}
+      primaryShortcut="create-submit"
       footerLeading={
         <label className="create-more">
           <Switch
@@ -487,7 +489,7 @@ function RecoveredCreateTicketDialog({
             <FieldLabel htmlFor="create-title">Title</FieldLabel>
             <Input
               id="create-title"
-              className="h-9"
+              variant="ticket-title"
               ref={titleRef}
               autoFocus
               placeholder="Ticket title"
@@ -562,7 +564,7 @@ function RecoveredCreateTicketDialog({
                 projects.find((project) => project.id === draft.project)
                   ?.name ?? "No project"
               }
-              icon={<Folder />}
+              icon={<DesktopIcon name="Folder" size={14} />}
               selected={draft.project}
               disabled={fieldsLocked}
               shortcut="ticket-project"
@@ -573,7 +575,7 @@ function RecoveredCreateTicketDialog({
                   .map((project) => ({
                     value: project.id,
                     label: project.name,
-                    icon: <Folder aria-hidden="true" />,
+                    icon: <DesktopIcon name="Folder" size={14} />,
                   })),
                 { value: "", label: "No project" },
               ]}
@@ -583,7 +585,7 @@ function RecoveredCreateTicketDialog({
               display={
                 plans.find((plan) => plan.id === draft.plan)?.name ?? "No Plan"
               }
-              icon={<Layers />}
+              icon={<DesktopIcon name="Layers" size={14} />}
               selected={draft.plan}
               disabled={fieldsLocked}
               shortcut="ticket-plan"
@@ -594,7 +596,7 @@ function RecoveredCreateTicketDialog({
                   .map((plan) => ({
                     value: plan.id,
                     label: plan.name,
-                    icon: <Layers aria-hidden="true" />,
+                    icon: <DesktopIcon name="Layers" size={14} />,
                   })),
                 { value: "", label: "No Plan" },
               ]}
@@ -602,7 +604,7 @@ function RecoveredCreateTicketDialog({
             <DraftPropertyPicker
               label="Tags"
               display={draft.tags.join(", ")}
-              icon={<Tags />}
+              icon={<DesktopIcon name="Tags" size={14} />}
               selected={tagChoices
                 .filter((option) => option.selected)
                 .map((option) => option.value)}
@@ -680,6 +682,7 @@ function RecoveredCreateTicketDialog({
           <FailureAlert ref={errorRef} size="compact" failure={error} />
         )}
         {hasSubmission &&
+          pendingAction !== "Create ticket" &&
           !completedCreation &&
           (confirmNewTicket ? (
             <div className="flex flex-col gap-2">
