@@ -125,3 +125,44 @@ test("the catalog inventory traces the checkout and restores exactly after tempo
   );
   assert.deepEqual(run().inventory, baseline);
 });
+
+test("the inventory recommends the approved Ticket status example and reports when it is unavailable", () => {
+  const source = desktop + "features/tickets/StatusIcon.tsx";
+  const storySource = source.replace(".tsx", ".stories.tsx");
+  const unrelated = "../desktop/src/components/ui/button.stories.tsx";
+  const files = new Map([
+    [main, 'import "./features/tickets/StatusIcon";'],
+    [source, "export function StatusIcon() { return <svg />; }"],
+    [storySource, 'import { StatusIcon } from "./StatusIcon";'],
+    [storyPath, 'import { Button } from "./button";'],
+  ]);
+  const comparison = {
+    ...story,
+    id: "product-components-status--comparison",
+    title: "Product Components/Status",
+    importPath: `../desktop/src/${storySource.slice(desktop.length)}`,
+  };
+  const lookup = (index) =>
+    audit(index, files, {}, undefined, {}).inventory.components.find((row) =>
+      row.parts.includes("StatusIcon"),
+    );
+
+  const reviewed = lookup([comparison]);
+  assert.equal(reviewed.owner, "features/tickets");
+  assert.equal(reviewed.level, 3);
+  assert.match(reviewed.responsibility, /Ticket status/i);
+  assert.equal(reviewed.example.source, storySource);
+  assert.match(reviewed.selectionGuidance, /PlanRing/);
+  assert.equal(
+    lookup([{ ...comparison, importPath: unrelated }]).example,
+    null,
+  );
+  for (const tag of ["deprecated", "experimental", "counterexample"]) {
+    const excluded = lookup([
+      { ...comparison, tags: [...comparison.tags, tag] },
+      { ...comparison, id: "product-components-status--other" },
+    ]);
+    assert.equal(excluded.example, null, tag);
+    assert.match(excluded.gaps[0].reason, /approved example/i, tag);
+  }
+});
