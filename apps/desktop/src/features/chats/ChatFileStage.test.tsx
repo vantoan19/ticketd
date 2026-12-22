@@ -523,7 +523,7 @@ test("InlineDiffView supports one-click Quote in composer without typing a comme
   });
 });
 
-test("a typed line comment survives closing and reopening the diff pane", () => {
+test("a typed line comment survives reopening the diff pane only for its Chat client", () => {
   const diff = {
     path: "src/checkout/retry.ts",
     binary: false,
@@ -540,8 +540,13 @@ test("a typed line comment survives closing and reopening the diff pane", () => 
       },
     ],
   };
-  const pane = <InlineDiffView chatId="current-chat" diff={diff} />;
-  const { unmount } = render(pane);
+  const pane = (client: ChatClient) => (
+    <ChatClientContext.Provider value={client}>
+      <InlineDiffView chatId="current-chat" diff={diff} />
+    </ChatClientContext.Provider>
+  );
+  const owner = createMockChatClient();
+  const { unmount } = render(pane(owner));
   fireEvent.click(
     screen.getByRole("button", {
       name: "Add review comment on line 20",
@@ -555,7 +560,15 @@ test("a typed line comment survives closing and reopening the diff pane", () => 
   );
   unmount();
 
-  const reopened = render(pane);
+  const other = render(pane(createMockChatClient()));
+  expect(screen.queryByRole("textbox")).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Add review comment on line 20" }),
+  );
+  expect(screen.getByRole("textbox")).toHaveProperty("value", "");
+  other.unmount();
+
+  const reopened = render(pane(owner));
   expect(
     screen.getByRole("textbox", {
       name: "Review comment for line 20",
@@ -563,7 +576,7 @@ test("a typed line comment survives closing and reopening the diff pane", () => 
   ).toHaveProperty("value", "Keep the original payment key.");
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   reopened.unmount();
-  render(pane);
+  render(pane(owner));
   expect(screen.queryByRole("textbox")).toBeNull();
 });
 

@@ -16,7 +16,7 @@ import {
   useSyntaxHighlighting,
 } from "@/features/markdown/use-syntax-highlighting";
 import { attachQuietScroll } from "@/features/tickets/detail-scroll";
-import type { ChatFileDiff } from "./client";
+import { useChatClient, type ChatClient, type ChatFileDiff } from "./client";
 import {
   addReviewComment,
   removeReviewComment,
@@ -51,7 +51,7 @@ type OpenDraft = {
 };
 
 // The Tabs panel unmounts its stages when returning to a one-pane Chat.
-const typedDrafts = new Map<string, OpenDraft>();
+const typedDraftsByClient = new WeakMap<ChatClient, Map<string, OpenDraft>>();
 
 function lineLocationLabel(line: number, side: DiffReviewSide) {
   return `Line ${line} (${side === "old" ? "removed" : "new"})`;
@@ -219,6 +219,7 @@ export function InlineDiffView({
   targetLine?: number | undefined;
   jumpId?: number | undefined;
 }) {
+  const client = useChatClient();
   const reviewEnabled = Boolean(chatId) && canReview;
   const containerRef = useRef<HTMLDivElement>(null);
   const attachScroller = useCallback((element: HTMLDivElement | null) => {
@@ -233,11 +234,13 @@ export function InlineDiffView({
   const draftInputRef = useRef<HTMLTextAreaElement>(null);
   const gutterRefs = useRef(new Map<string, HTMLButtonElement>());
   const scopeKey = `${chatId ?? ""}\0${diff.path}`;
-  const [draft, setDraft] = useState(() => typedDrafts.get(scopeKey) ?? null);
-  const [trackedScope, setTrackedScope] = useState(scopeKey);
-  if (trackedScope !== scopeKey) {
-    setTrackedScope(scopeKey);
-    setDraft(typedDrafts.get(scopeKey) ?? null);
+  const [draft, setDraft] = useState(
+    () => typedDraftsByClient.get(client)?.get(scopeKey) ?? null,
+  );
+  const [trackedScope, setTrackedScope] = useState({ client, scopeKey });
+  if (trackedScope.client !== client || trackedScope.scopeKey !== scopeKey) {
+    setTrackedScope({ client, scopeKey });
+    setDraft(typedDraftsByClient.get(client)?.get(scopeKey) ?? null);
   }
 
   const comments = useDiffReviewComments(reviewEnabled ? chatId : undefined);
@@ -337,7 +340,7 @@ export function InlineDiffView({
       if (event.defaultPrevented) return;
       if (containerRef.current?.closest("[hidden], [inert]")) return;
       event.preventDefault();
-      typedDrafts.delete(scopeKey);
+      typedDraftsByClient.get(client)?.delete(scopeKey);
       setDraft(null);
       gutterRefs.current.get(openDraftKey)?.focus({ preventScroll: true });
     };
@@ -351,10 +354,10 @@ export function InlineDiffView({
         onInspectorEscape,
       );
     };
-  }, [openDraftKey, scopeKey]);
+  }, [client, openDraftKey, scopeKey]);
 
   const dismissDraft = () => {
-    typedDrafts.delete(scopeKey);
+    typedDraftsByClient.get(client)?.delete(scopeKey);
     setDraft(null);
     if (openDraftKey) {
       gutterRefs.current.get(openDraftKey)?.focus({ preventScroll: true });
@@ -499,8 +502,14 @@ export function InlineDiffView({
                       onChangeBody={(body) => {
                         if (!draft) return;
                         const next = { ...draft, body };
-                        if (body) typedDrafts.set(scopeKey, next);
-                        else typedDrafts.delete(scopeKey);
+                        const drafts = typedDraftsByClient.get(client);
+                        if (!body) drafts?.delete(scopeKey);
+                        else if (drafts) drafts.set(scopeKey, next);
+                        else
+                          typedDraftsByClient.set(
+                            client,
+                            new Map([[scopeKey, next]]),
+                          );
                         setDraft(next);
                       }}
                       onCommit={commitDraft}
