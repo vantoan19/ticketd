@@ -338,90 +338,106 @@ describe("Chat header v4, Details > Context branch telemetry, and ⋯ menu", () 
 });
 
 describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", () => {
-  test("returns from a single-pane File to its Chat with the draft selection and transcript position", async () => {
-    const user = userEvent.setup();
-    renderChats([
-      {
-        chat: chatState({ id: "c-files", title: "Payment retries" }),
-        items: [
-          {
-            id: "receipt",
-            at: "2026-12-01T10:00:00Z",
-            kind: "response",
-            text: "[Notes](ticketd://attachment/workspace/att-1)",
-            state: "complete",
-          },
-        ],
-      },
-    ]);
-    await user.click(
-      await screen.findByRole("button", { name: /^Payment retries/ }),
-    );
-    const layout = document.querySelector(".chat-layout")!;
-    resize(layout, 1200);
-    const draft = screen.getByRole<HTMLTextAreaElement>("textbox", {
-      name: "Message Codex",
-    });
-    fireEvent.change(draft, { target: { value: "Check the receipt again" } });
-    expect(draft.value).toBe("Check the receipt again");
-    draft.setSelectionRange(10, 17);
+  test.each([
+    ["File", "ticketd://attachment/workspace/att-1"],
+    ["Document", "ticketd://document/doc-notes"],
+  ])(
+    "returns from a single-pane %s to its Chat with the draft selection and transcript position",
+    async (kind, target) => {
+      const user = userEvent.setup();
+      renderChats([
+        {
+          chat: chatState({
+            id: "c-files",
+            title: "Payment retries",
+            links:
+              kind === "Document"
+                ? [{ kind: "document", id: "doc-notes", title: "Notes" }]
+                : [],
+          }),
+          items: [
+            {
+              id: "receipt",
+              at: "2026-12-01T10:00:00Z",
+              kind: "response",
+              text: `[Notes](${target})`,
+              state: "complete",
+            },
+          ],
+        },
+      ]);
+      await user.click(
+        await screen.findByRole("button", { name: /^Payment retries/ }),
+      );
+      const layout = document.querySelector(".chat-layout")!;
+      resize(layout, 1200);
+      const draft = screen.getByRole<HTMLTextAreaElement>("textbox", {
+        name: "Message Codex",
+      });
+      fireEvent.change(draft, { target: { value: "Check the receipt again" } });
+      expect(draft.value).toBe("Check the receipt again");
+      draft.setSelectionRange(10, 17);
 
-    const opener = await screen.findByRole("button", {
-      name: /^(Open )?Notes$/,
-    });
-    const transcript = opener.closest<HTMLElement>(".chat-scroll")!;
-    transcript.scrollTop = 73;
-    opener.focus();
-    await user.keyboard("{Enter}");
-    await screen.findByRole("tab", { name: "Notes", selected: true });
-    expect(
-      screen.getByRole("heading", { name: "Payment retries" }),
-    ).toBeTruthy();
+      const opener = await screen.findByRole("button", {
+        name: /^(Open )?Notes$/,
+      });
+      const transcript = opener.closest<HTMLElement>(".chat-scroll")!;
+      transcript.scrollTop = 73;
+      opener.focus();
+      await user.keyboard("{Enter}");
+      await screen.findByRole("tab", { name: "Notes", selected: true });
+      expect(
+        screen.getByRole("heading", { name: "Payment retries" }),
+      ).toBeTruthy();
 
-    resize(layout, 480);
-    const back = screen.getByRole("button", {
-      name: "Back to Payment retries",
-    });
-    expect(screen.queryByRole("separator", { name: "Resize Tabs" })).toBeNull();
-    back.focus();
-    await user.keyboard("{Enter}");
+      resize(layout, 480);
+      const back = screen.getByRole("button", {
+        name: "Back to Payment retries",
+      });
+      expect(
+        screen.queryByRole("separator", { name: "Resize Tabs" }),
+      ).toBeNull();
+      back.focus();
+      await user.keyboard("{Enter}");
 
-    await waitFor(() => expect(document.activeElement).toBe(opener));
-    expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
-    expect(transcript.scrollTop).toBe(73);
-    const restoredDraft = screen.getByRole<HTMLTextAreaElement>("textbox", {
-      name: "Message Codex",
-    });
-    expect(restoredDraft).toBe(draft);
-    expect(restoredDraft.value).toBe("Check the receipt again");
-    expect([restoredDraft.selectionStart, restoredDraft.selectionEnd]).toEqual([
-      10, 17,
-    ]);
-    await user.click(screen.getByRole("button", { name: "Tabs" }));
-    expect(
-      screen.getByRole("tab", { name: "Notes", selected: true }),
-    ).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Close Notes" }));
-    await waitFor(() => expect(document.activeElement).toBe(opener));
-    expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
+      await waitFor(() => expect(document.activeElement).toBe(opener));
+      expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
+      expect(transcript.scrollTop).toBe(73);
+      const restoredDraft = screen.getByRole<HTMLTextAreaElement>("textbox", {
+        name: "Message Codex",
+      });
+      expect(restoredDraft).toBe(draft);
+      expect(restoredDraft.value).toBe("Check the receipt again");
+      expect([
+        restoredDraft.selectionStart,
+        restoredDraft.selectionEnd,
+      ]).toEqual([10, 17]);
+      await user.click(screen.getByRole("button", { name: "Tabs" }));
+      expect(
+        screen.getByRole("tab", { name: "Notes", selected: true }),
+      ).toBeTruthy();
+      await user.click(screen.getByRole("button", { name: "Close Notes" }));
+      await waitFor(() => expect(document.activeElement).toBe(opener));
+      expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
 
-    await user.keyboard("{Enter}");
-    const tab = await screen.findByRole("tab", {
-      name: "Notes",
-      selected: true,
-    });
-    transcript.scrollTop = 200;
-    tab.focus();
-    await user.keyboard(
-      isMacPlatform() ? "{Meta>}w{/Meta}" : "{Control>}w{/Control}",
-    );
-    expect(screen.queryByRole("tab", { name: "Notes" })).toBeNull();
-    expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
-    await waitFor(() => expect(document.activeElement).toBe(opener));
-    expect(transcript.scrollTop).toBe(73);
-    expect(draft.value).toBe("Check the receipt again");
-    expect([draft.selectionStart, draft.selectionEnd]).toEqual([10, 17]);
-  });
+      await user.keyboard("{Enter}");
+      const tab = await screen.findByRole("tab", {
+        name: "Notes",
+        selected: true,
+      });
+      transcript.scrollTop = 200;
+      tab.focus();
+      await user.keyboard(
+        isMacPlatform() ? "{Meta>}w{/Meta}" : "{Control>}w{/Control}",
+      );
+      expect(screen.queryByRole("tab", { name: "Notes" })).toBeNull();
+      expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
+      await waitFor(() => expect(document.activeElement).toBe(opener));
+      expect(transcript.scrollTop).toBe(73);
+      expect(draft.value).toBe("Check the receipt again");
+      expect([draft.selectionStart, draft.selectionEnd]).toEqual([10, 17]);
+    },
+  );
 
   const richItems: TranscriptItem[] = [
     {

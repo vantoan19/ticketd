@@ -174,11 +174,22 @@ export function TabsPanel({
   children?: ReactNode;
 }) {
   const baseId = useId();
+  const returnRef = useRef<HTMLDivElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
   const lastTapRef = useRef<{ key: string; at: number } | null>(null);
   const lastKeptRef = useRef<{ key: string; at: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [overflow, setOverflow] = useState({ start: false, end: false });
+
+  useLayoutEffect(() => {
+    if (!open || !returnTo) return;
+    const focused = document.activeElement;
+    if (focused === document.body || focused?.closest("[inert]")) {
+      returnRef.current
+        ?.querySelector("button")
+        ?.focus({ preventScroll: true });
+    }
+  }, [open, returnTo]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("tabs-resizing", dragging);
@@ -214,23 +225,30 @@ export function TabsPanel({
     updateOverflow();
   }, [open, tabs, clamped, expanded, updateOverflow]);
 
-  useEffect(() => {
-    if (!open) return;
-    const strip = stripRef.current;
-    if (!strip || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => updateOverflow());
-    observer.observe(strip);
-    return () => observer.disconnect();
-  }, [open, updateOverflow]);
-
-  useEffect(() => {
-    if (!open || !activeKey) return;
+  const revealActiveTab = useCallback(() => {
+    if (!activeKey) return;
     const strip = stripRef.current;
     const tab = Array.from(
       strip?.querySelectorAll<HTMLElement>("[data-tab-key]") ?? [],
     ).find((element) => element.dataset.tabKey === activeKey);
     tab?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
-  }, [open, activeKey, tabs.length]);
+  }, [activeKey]);
+
+  useLayoutEffect(() => {
+    if (open) revealActiveTab();
+  }, [open, revealActiveTab, tabs.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    const strip = stripRef.current;
+    if (!strip || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      revealActiveTab();
+      updateOverflow();
+    });
+    observer.observe(strip);
+    return () => observer.disconnect();
+  }, [open, revealActiveTab, updateOverflow]);
 
   const commitWidth = useCallback(
     (nextWidth: number) => {
@@ -391,6 +409,9 @@ export function TabsPanel({
           : undefined
       }
     >
+      <span id={`${baseId}-preview`} hidden>
+        Preview tab
+      </span>
       {!expanded && (
         <div
           role="separator"
@@ -409,7 +430,7 @@ export function TabsPanel({
       )}
       <div className="tph">
         {returnTo && (
-          <div className="self-center">
+          <div ref={returnRef} className="self-center">
             <ReturnCrumb
               origin={returnTo}
               onReturn={onToggleExpand}
@@ -442,6 +463,7 @@ export function TabsPanel({
                 tabIndex={isActive ? 0 : -1}
                 aria-selected={isActive}
                 aria-controls={panelBodyId}
+                aria-describedby={tab.preview ? `${baseId}-preview` : undefined}
                 className="tabs-tab-trigger"
                 onClick={(event) => {
                   const now = performance.now();

@@ -2248,6 +2248,23 @@ export function ChatDetail({
     });
     return false;
   }, [id]);
+  const rememberRecordOpener = useCallback(() => {
+    const element = document.activeElement;
+    if (
+      !(element instanceof HTMLElement) ||
+      !layout.current?.contains(element) ||
+      element.closest("[data-tabs-panel]")
+    )
+      return;
+    const scroller = element.closest<HTMLElement>(".chat-scroll");
+    fileOpener.current = {
+      chatId: id,
+      element,
+      ...(scroller && {
+        transcript: { element: scroller, top: scroller.scrollTop },
+      }),
+    };
+  }, [id]);
   const panelWidth = clampTabsPanelWidth(preferredPanelWidth, layoutWidth);
   const detailsDocked = isDetailsDockedPopover(
     layoutWidth,
@@ -2307,6 +2324,7 @@ export function ChatDetail({
           }
           return;
         }
+        rememberRecordOpener();
         tabs.open(
           {
             kind: "record",
@@ -2322,7 +2340,14 @@ export function ChatDetail({
       }
       outerOpenTicket?.(reference, options);
     },
-    [chatRecordTabsEnabled, mainTabs, outerOpenInAll, outerOpenTicket, tabs],
+    [
+      chatRecordTabsEnabled,
+      mainTabs,
+      outerOpenInAll,
+      outerOpenTicket,
+      rememberRecordOpener,
+      tabs,
+    ],
   );
   const openPlanFromChat = useCallback(
     (planId: string, options?: RecordClickOptions) => {
@@ -2345,6 +2370,7 @@ export function ChatDetail({
           }
           return;
         }
+        rememberRecordOpener();
         tabs.open(
           {
             kind: "record",
@@ -2359,7 +2385,13 @@ export function ChatDetail({
       }
       outerOpenPlan?.(planId, options);
     },
-    [chatRecordTabsEnabled, mainTabs, outerOpenPlan, tabs],
+    [
+      chatRecordTabsEnabled,
+      mainTabs,
+      outerOpenPlan,
+      rememberRecordOpener,
+      tabs,
+    ],
   );
   const [treeStateChatId, setTreeStateChatId] = useState(id);
   const [treeState, setTreeState] = useState<AgentTreeState>(() => ({
@@ -2434,6 +2466,7 @@ export function ChatDetail({
       );
       const title =
         options?.title?.trim() || linked?.title?.trim() || "Document";
+      rememberRecordOpener();
       tabs.open(
         { kind: "document", id: documentId, title },
         {
@@ -2443,7 +2476,7 @@ export function ChatDetail({
       );
       mainTabs?.registry.setPanelOpen(true);
     },
-    [snapshot?.chat.links, tabs, mainTabs],
+    [snapshot?.chat.links, tabs, mainTabs, rememberRecordOpener],
   );
 
   const activeTab = tabsPanelOpen
@@ -2492,28 +2525,31 @@ export function ChatDetail({
   if (!tabsPanelOpen && inspectorMaximized) {
     setInspectorMaximized(false);
   }
-  const singlePaneFile =
-    (activeTab?.kind === "attachment" ||
-      activeTab?.kind === "sent" ||
-      activeTab?.kind === "image") &&
-    !besideTicket?.reference &&
+  const singlePaneTabs =
+    tabsPanelOpen &&
     remainingMainWidth(layoutWidth, true, panelWidth, 0) < MIN_MAIN_WIDTH;
-  const maximized = tabsPanelOpen && (singlePaneFile || inspectorMaximized);
+  const maximized = tabsPanelOpen && (singlePaneTabs || inspectorMaximized);
   const pendingRestoreRef = useRef<
     "back" | "close" | "return-from-tabs" | null
   >(null);
+  function returnFromTabs() {
+    pendingRestoreRef.current = "return-from-tabs";
+    tabs.setPanelOpen(false);
+    mainTabs?.registry.setPanelOpen(false);
+  }
   function toggleTabsLayout() {
-    if (singlePaneFile) {
-      pendingRestoreRef.current = "return-from-tabs";
-      tabs.setPanelOpen(false);
-      mainTabs?.registry.setPanelOpen(false);
-    } else {
-      setInspectorMaximized((current) => !current);
-    }
+    if (singlePaneTabs) returnFromTabs();
+    else setInspectorMaximized((current) => !current);
   }
   function closeTab(key: string) {
     tabs.close(key);
-    if (singlePaneFile && tabs.snapshot().open.length === 0) toggleTabsLayout();
+    if (
+      tabsPanelOpen &&
+      !besideTicket?.reference &&
+      tabs.snapshot().open.length === 0
+    ) {
+      returnFromTabs();
+    }
   }
   useTabsShortcuts({
     enabled: visible && !beside && Boolean(snapshot),
@@ -3318,12 +3354,13 @@ export function ChatDetail({
           width={panelWidth}
           canvasWidth={layoutWidth}
           expanded={maximized}
-          returnTo={singlePaneFile ? snapshot.chat.title : undefined}
+          returnTo={singlePaneTabs ? snapshot.chat.title : undefined}
           onWidthChange={setPreferredPanelWidth}
           onToggleExpand={toggleTabsLayout}
           onCloseTab={closeTab}
           besideTicket={besideTicket}
           allowFloatingComposer={
+            !singlePaneTabs &&
             !view &&
             Boolean(chat?.has_composer) &&
             chat?.retention !== "trashed"

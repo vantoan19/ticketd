@@ -35,6 +35,7 @@ import {
 } from "@/features/tabs";
 import { WebLinkNavigationProvider } from "@/features/tabs/web-link-routing";
 import { RECORD_INSPECTOR_MIN_WIDTH } from "@/features/tabs/tabs-storage";
+import { useRecordTabsLayout } from "@/features/tabs/use-record-tabs-layout";
 import { TicketHeader } from "@/features/tickets/TicketHeader";
 import "@/features/tabs/record-tab.css";
 import { useBackLayer } from "@/lib/back-layers";
@@ -193,11 +194,16 @@ export function TicketDetails({
   const tabsPanelOpen = ticketMainActive && panelState.open;
   const panelWidth = clampTabsPanelWidth(panelState.width, layoutWidth);
   const ticketOwnerKey = selected ? mainObjectKey("ticket", selected) : null;
-  const [tabsExpanded, setTabsExpanded] = useState(false);
-  if ((!tabsPanelOpen || !ticketMainActive) && tabsExpanded) {
-    setTabsExpanded(false);
-  }
-  useBackLayer(ticketMainActive && tabsExpanded, () => setTabsExpanded(false));
+  const tabsLayout = useRecordTabsLayout({
+    store: ticketTabStore,
+    open: tabsPanelOpen,
+    canvasWidth: layoutWidth,
+    panelWidth,
+    mainRef: pane,
+    closePanel: () => mainTabs.registry.setPanelOpen(false),
+  });
+  const tabsExpanded = tabsLayout.expanded;
+  useBackLayer(tabsExpanded, tabsLayout.restore);
   const openAttachmentInTabs = useCallback<MainObjectAttachmentOpener>(
     (attachment, options) => {
       if (!ticketTabStore) return;
@@ -576,8 +582,11 @@ export function TicketDetails({
             canvasWidth={layoutWidth}
             expanded={tabsExpanded}
             onWidthChange={mainTabs.registry.setPanelWidth}
-            onToggleExpand={() => setTabsExpanded((current) => !current)}
-            onRestoreExpanded={() => setTabsExpanded(false)}
+            returnTo={
+              tabsLayout.singlePane ? ticket?.title || selected : undefined
+            }
+            onToggleExpand={tabsLayout.toggle}
+            onRestoreExpanded={tabsLayout.restore}
             onOpenPanel={() => mainTabs.registry.setPanelOpen(true)}
           />
         )}
@@ -592,6 +601,7 @@ export function TicketDetails({
       hidden={hidden}
       inert={leaving}
       data-tabs-expanded={tabsExpanded ? "" : undefined}
+      onFocusCapture={tabsLayout.rememberFocus}
     >
       <OverlayBoundary element={boundary}>
         <MainObjectOwnerKeyContext.Provider value={ticketOwnerKey}>

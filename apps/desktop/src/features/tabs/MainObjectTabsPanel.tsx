@@ -294,6 +294,7 @@ export function MainObjectTabsPanel({
   width,
   canvasWidth,
   expanded,
+  returnTo,
   onWidthChange,
   onToggleExpand,
   onRestoreExpanded,
@@ -305,6 +306,7 @@ export function MainObjectTabsPanel({
   width: number;
   canvasWidth: number;
   expanded: boolean;
+  returnTo?: string | undefined;
   onWidthChange: (width: number) => void;
   onToggleExpand: () => void;
   onRestoreExpanded?: (() => void) | undefined;
@@ -444,6 +446,7 @@ export function MainObjectTabsPanel({
         width={width}
         canvasWidth={canvasWidth}
         expanded={expanded}
+        returnTo={returnTo}
         onToggleExpand={onToggleExpand}
         onResizeWidth={onWidthChange}
         newTabControl={newTabControl}

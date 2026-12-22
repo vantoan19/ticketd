@@ -11,6 +11,8 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { TicketDetails } from "./TicketDetails";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import type { ChangeSignal } from "@/lib/workspace-reads";
 import type { Ticket } from "@/lib/api/client";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
 
@@ -127,6 +129,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   bridge.invoke.mockReset();
   expect(unknownCommands.splice(0)).toEqual([]);
 });
@@ -146,10 +149,14 @@ const ticket: Ticket = {
   children: [],
   prerequisites: [],
 };
-function renderDetails(item: Ticket = ticket, expanded = false) {
+function renderDetails(
+  item: Ticket = ticket,
+  expanded = false,
+  signal?: ChangeSignal,
+) {
   current = item;
   return render(
-    <TestReads primed={{ ticket: item }}>
+    <TestReads primed={{ ticket: item }} {...(signal && { signal })}>
       <TicketDetails
         mention={null}
         selected={item.reference}
@@ -175,6 +182,39 @@ function renderDetails(item: Ticket = ticket, expanded = false) {
     </TestReads>,
   );
 }
+
+test("a failed refresh keeps the ticket readable and Retry refreshes the same record", async () => {
+  const signal = fakeChangeSignal();
+  const defaultInvoke = bridge.invoke.getMockImplementation()!;
+  let fail = false;
+  bridge.invoke.mockImplementation(async (command: string, args?: object) => {
+    if (command === "show_ticket" && fail)
+      throw { code: "failed", message: "Cannot read the ticket." };
+    return defaultInvoke(command, args);
+  });
+  renderDetails(ticket, true, signal);
+  const description = await screen.findByText(ticket.body);
+
+  fail = true;
+  act(() => signal.change());
+  expect(await screen.findByText("Couldn't load T-KQ1")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: ticket.title })).toBeTruthy();
+  expect(screen.getByText(ticket.body)).toBe(description);
+
+  fail = false;
+  current = { ...ticket, title: "Updated rail" };
+  const retry = screen.getByRole("button", { name: "Retry" });
+  retry.focus();
+  fireEvent.click(retry);
+  expect(
+    await screen.findByRole("heading", { name: "Updated rail" }),
+  ).toBeTruthy();
+  expect(screen.queryByText("Couldn't load T-KQ1")).toBeNull();
+  expect(screen.getByText(ticket.body)).toBe(description);
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { name: ticket.reference }),
+  );
+});
 
 test("full width shows one set of labelled properties and returns them to the column when it narrows", async () => {
   reminder = "2030-01-01T12:00:00Z";
@@ -452,12 +492,33 @@ test("the full-width outline starts at three headings and can jump into a folded
   ).toBeTruthy();
   expect(screen.queryByRole("heading", { name: "Plan" })).toBeNull();
 
-  fireEvent.click(outline.getByRole("button", { name: "Plan" }));
-  const heading = await screen.findByRole("heading", { name: "Plan" });
-  expect(document.activeElement).toBe(heading);
-  expect(
-    outline.getByRole("button", { name: "Plan", current: "location" }),
-  ).toBeTruthy();
+  const heading = screen.getByText("Plan", { selector: "h2" });
+  // jsdom has no layout. Supply the target's rectangle after jumping to it.
+  vi.spyOn(heading, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 24, 300, 24),
+  );
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    fireEvent.click(outline.getByRole("button", { name: "Plan" }));
+    expect(await screen.findByRole("heading", { name: "Plan" })).toBe(heading);
+    expect(document.activeElement).toBe(heading);
+    expect(
+      outline.getByRole("button", { name: "Plan", current: "location" }),
+    ).toBeTruthy();
+
+    clock.mockReturnValue(now + 701);
+    fireEvent.scroll(heading.closest(".detail-scroll")!);
+    await act(
+      () =>
+        new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+    );
+    expect(
+      outline.getByRole("button", { name: "Plan", current: "location" }),
+    ).toBeTruthy();
+  } finally {
+    clock.mockRestore();
+  }
   expect(
     outline.getByRole("button", { name: "Acceptance criteria" }),
   ).toBeTruthy();
