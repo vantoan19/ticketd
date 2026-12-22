@@ -150,7 +150,7 @@ fn find_file(conn: &Connection, id: &str) -> Result<Option<Attachment>, Error> {
 
 /// Record what the person is looking at. `expected_locator` is the File locator they were
 /// shown, so a replacement made meanwhile is refused instead of being pinned unseen.
-fn pin(
+pub(crate) fn pin(
     conn: &Connection,
     attachment_id: &str,
     revision_id: Option<&str>,

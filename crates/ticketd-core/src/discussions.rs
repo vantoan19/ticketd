@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 mod files;
 pub use files::{FileAnchor, FileLocator, FileRevisionRef, REGION_SCALE};
+pub(crate) use files::pin as pin_file;
 
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 use crate::{Error, Workspace, read_scope};
@@ -543,6 +544,15 @@ fn comment_body(body: &str) -> Result<&str, Error> {
         return Err(Error::CommentTooLong);
     }
     Ok(body)
+}
+
+/// The anchor a discussion started on `selection` would get. Reads only.
+pub(crate) fn anchor_for(
+    conn: &Connection,
+    source: &DiscussionSource,
+    selection: &NewSelection,
+) -> Result<DiscussionAnchor, Error> {
+    writable_text(conn, &source.id)?.anchor(selection)
 }
 
 fn insert_entry(
