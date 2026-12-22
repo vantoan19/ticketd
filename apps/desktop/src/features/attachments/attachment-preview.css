@@ -205,29 +205,21 @@
   text-align: center;
   white-space: nowrap;
 }
+.attachment-preview > .ui-pane-header:has(.attachment-rename) {
+  height: auto;
+  min-height: var(--pane-header-height);
+  padding-block: 4px;
+}
 .attachment-rename {
-  position: relative;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   flex: 1 1 auto;
-  flex-wrap: nowrap;
   align-items: center;
   gap: 4px;
   min-width: 0;
 }
-.attachment-rename > input {
-  flex: 1 1 0;
-  min-width: 0;
-}
-.attachment-rename > button,
-.attachment-rename > span {
-  flex-shrink: 0;
-}
 .attachment-rename-failure {
-  position: absolute;
-  top: 100%;
-  inset-inline: 0;
-  margin-top: 8px;
-  z-index: 1;
+  grid-column: 1 / -1;
 }
 .attachment-preview-failure {
   flex: none;
@@ -482,7 +474,7 @@
 
 .attachment-comparison figcaption {
   flex: none;
-  width: min(100%, var(--comparison-image-width, 100%));
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
