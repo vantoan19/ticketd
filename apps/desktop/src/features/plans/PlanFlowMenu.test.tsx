@@ -147,6 +147,12 @@ test("follows a dependency and returns to the focused branch when Flow is reopen
   await user.keyboard("{ArrowRight}");
   const checkout = screen.getByRole("button", { name: "T-A3 Fix checkout" });
   expect(document.activeElement).toBe(checkout);
+  await user.tab();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Find in Flow" }),
+  );
+  await user.tab({ shift: true });
+  expect(document.activeElement).toBe(checkout);
   await user.click(screen.getByRole("button", { name: "Focus branch" }));
   expect(
     screen.queryByRole("button", { name: "T-A2 Unrelated receipt" }),
@@ -207,7 +213,10 @@ test("locates a Flow ticket by title or reference before opening it with Enter",
   );
   await user.keyboard("{Enter}");
   expect(document.activeElement).toBe(payment);
-  await user.click(screen.getByRole("button", { name: "Locate T-A1" }));
+  expect(screen.getByText("Selected T-A1")).toBeTruthy();
+  await user.click(
+    screen.getByRole("button", { name: "Locate selected ticket" }),
+  );
   expect(document.activeElement).toBe(payment);
 });
 
