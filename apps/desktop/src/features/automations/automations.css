@@ -814,6 +814,10 @@
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
+.ticket-notices .run-notice-message .ui-notice-title:last-child::after {
+  content: none;
+}
+
 .ticket-run-name {
   overflow: hidden;
   font-size: var(--text-ui);
