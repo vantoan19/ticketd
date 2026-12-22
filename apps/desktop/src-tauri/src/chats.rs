@@ -40,7 +40,9 @@ use crate::chat_view::{
 use crate::command_dispatch::blocking;
 use crate::folder_probe;
 
+mod participation;
 mod readiness;
+pub use participation::AgentSend;
 use crate::ticket_agents::{self, TicketAgentView};
 pub(crate) use readiness::HarnessReadiness;
 use readiness::Readiness;
@@ -1496,6 +1498,12 @@ impl Chats {
             self.adapters.clone(),
             self.context.clone(),
         )?;
+        // Which saved inputs are addressed to an Agent, and what to supply with them.
+        started.set_addressing(Arc::new(|workspace, chat, message| {
+            workspace
+                .address_chat_input(chat, message)
+                .map_err(|error| error.to_string())
+        }));
         *host = Some(started.clone());
         drop(host);
         self.wake_usage();
@@ -3827,6 +3835,8 @@ impl Chats {
     }
 
     pub async fn stop(&self, chat_id: &str) -> Outcome<()> {
+        // A Stop wins over a late answer: nothing of this Chat publishes after it.
+        self.workspace()?.stop_chat_agent_requests(chat_id)?;
         Ok(self.host()?.stop(chat_id).await?)
     }
 
