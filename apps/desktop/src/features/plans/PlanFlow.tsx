@@ -543,7 +543,7 @@ export function PlanFlow({
                           }
                           if (next) {
                             selectCard(next);
-                            focusCard(next);
+                            cards.current.get(next)?.focus();
                           }
                         }
                       }}
