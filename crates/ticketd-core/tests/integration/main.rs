@@ -9,6 +9,7 @@ mod support;
 mod artifact_conflicts;
 mod artifact_discovery;
 mod artifact_grouping;
+mod artifact_grouping_sync;
 mod artifact_links;
 mod artifact_review;
 mod artifact_revisions;

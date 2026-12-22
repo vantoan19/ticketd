@@ -23,6 +23,7 @@ use crate::{
     SyncRecord, SyncValue, Workspace, artifact_heads, artifacts, attachment_revisions, attachments,
     tags,
 };
+use artifacts::grouping;
 
 fn bad(reason: impl Into<String>) -> Error {
     Error::SyncFile(reason.into())
@@ -261,6 +262,11 @@ pub(crate) fn validate(record: &SyncRecord) -> Result<(), Error> {
         return Err(bad("an Artifact needs a version"));
     }
     links(&record.fields)?;
+    for part in &record.parts {
+        if part.kind == SyncPartKind::ArtifactGrouping {
+            grouping::sync::validate(part)?;
+        }
+    }
     let ids: HashSet<&String> = versions.iter().map(|version| &version.id).collect();
     for part in choice_parts(record) {
         let (chosen, contenders) = (
@@ -291,6 +297,12 @@ fn strings(connection: &Connection, sql: &str, id: &str) -> Result<Vec<String>, 
 
 /// One Artifact as its sync file's fields, or `None` when the Workspace does not hold it.
 pub(crate) fn read(connection: &Connection, id: &str) -> Result<Option<SyncRecord>, Error> {
+    let rows = read_rows(connection, id)?;
+    grouping::sync::extend(connection, id, rows)
+}
+
+/// The record of the Artifact the library holds, without its grouping facts.
+pub(crate) fn read_rows(connection: &Connection, id: &str) -> Result<Option<SyncRecord>, Error> {
     let Some((title, summary, artifact_type, origin, alternative_of)) = connection
         .query_row(
             "SELECT title, summary, type, origin, alternative_of_id FROM artifacts WHERE id = ?1",
@@ -426,8 +438,18 @@ pub(crate) fn read(connection: &Connection, id: &str) -> Result<Option<SyncRecor
 }
 
 /// Add what the record holds that the Workspace does not. Versions are immutable, so
-/// one already here is left as it is, and none is ever removed.
+/// one already here is left as it is, and none is ever removed: only the undo of a
+/// grouping removes an Artifact.
 pub(crate) fn apply(
+    connection: &Connection,
+    record: &SyncRecord,
+) -> Result<Vec<MissingTarget>, Error> {
+    let missing = apply_rows(connection, record)?;
+    grouping::sync::apply(connection, record)?;
+    Ok(missing)
+}
+
+pub(crate) fn apply_rows(
     connection: &Connection,
     record: &SyncRecord,
 ) -> Result<Vec<MissingTarget>, Error> {
@@ -478,7 +500,9 @@ pub(crate) fn apply(
             .optional()?;
         match owner {
             None => artifacts::insert_version(connection, &record.id, version)?,
-            Some(owner) if owner == record.id => {}
+            Some(owner) if owner == record.id => {
+                grouping::sync::adopt_twin(connection, record, version)?;
+            }
             Some(_) => return Err(bad("a version already belongs to another Artifact")),
         }
     }
@@ -609,7 +633,11 @@ pub(crate) fn upload_payloads(
     let (files, _) = workspace.published_attachments()?;
     let root = workspace.attachment_directory()?;
     let mut complete = true;
-    for member in members(&workspace.connection, Some(artifact_id))? {
+    let mut wanted = members(&workspace.connection, Some(artifact_id))?;
+    let removed = grouping::sync::removed_members(&workspace.connection, artifact_id)?;
+    let held = removed.is_empty();
+    wanted.extend(removed);
+    for member in wanted {
         // Another desktop lists an Artifact's members by the Files the manifest names.
         if !files.contains(&member.file_id) {
             complete = false;
@@ -646,7 +674,7 @@ pub(crate) fn upload_payloads(
         }
         stored.insert(member.payload_id);
     }
-    Ok(complete)
+    Ok(complete || !held)
 }
 
 impl Workspace {

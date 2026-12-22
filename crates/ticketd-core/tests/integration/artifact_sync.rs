@@ -292,7 +292,7 @@ fn a_member_that_fails_to_download_is_named_and_can_be_retried() {
 }
 
 #[test]
-fn a_grouped_artifact_syncs_with_its_history_and_undo_stays_on_this_desktop() {
+fn a_grouped_artifact_syncs_with_its_history_and_undo_reaches_the_other_desktop() {
     let remote = FakeRemote::new();
     let directory = tempfile::tempdir().unwrap();
     let desk = |name: &str| {
@@ -345,8 +345,6 @@ fn a_grouped_artifact_syncs_with_its_history_and_undo_stays_on_this_desktop() {
         vec![("pay-v2.txt".into(), "two".into())]
     );
 
-    // Deleting an Artifact has no sync path yet: undo removes it here only, and it
-    // neither blocks later runs nor comes back.
     let undone = origin
         .undo_artifact_grouping(&grouped.grouping_id.unwrap())
         .unwrap();
@@ -356,5 +354,5 @@ fn a_grouped_artifact_syncs_with_its_history_and_undo_stays_on_this_desktop() {
     sync(&mut origin);
     assert!(origin.artifact(&id, None).is_err());
     assert_eq!(origin.dirty_records().unwrap(), []);
-    assert_eq!(reader.artifact(&id, None).unwrap(), saved);
+    assert!(reader.artifact(&id, None).is_err());
 }

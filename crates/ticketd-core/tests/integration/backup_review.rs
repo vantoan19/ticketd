@@ -150,6 +150,9 @@ fn attachment_preview_backups_inspect_and_restore_with_their_chat_data() {
                  DROP TABLE artifact_kept_aside;
                  DROP TABLE artifact_contenders;
                  DROP TABLE artifact_references;
+                 DROP TABLE artifact_grouping_undos;
+                 DROP TABLE artifact_grouping_keeps;
+                 DROP TABLE artifact_retired;
                  DROP TABLE artifact_grouping_items;
                  DROP TABLE artifact_groupings;
                  DROP TABLE artifact_tags;

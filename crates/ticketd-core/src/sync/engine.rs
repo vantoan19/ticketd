@@ -1248,6 +1248,7 @@ fn merge_records(
                     SyncPartKind::ArtifactVersion
                         | SyncPartKind::ArtifactChoice
                         | SyncPartKind::ArtifactAcceptance
+                        | SyncPartKind::ArtifactGrouping
                 ) =>
             {
                 Some(kept)
@@ -1274,12 +1275,13 @@ fn merge_records(
         parts.extend(kept);
     }
     parts.sort_by(|a, b| a.order().cmp(&b.order()));
-    let merged = SyncRecord {
+    let mut merged = SyncRecord {
         kind: local.kind,
         id: local.id.clone(),
         fields: top.fields,
         parts,
     };
+    crate::artifacts::grouping::sync::merge_twins(local, remote, &mut merged, &mut conflicts);
     Ok((merged, conflicts))
 }
 
@@ -1729,6 +1731,9 @@ impl Workspace {
         let arrived = self.download(remote, folder, listing, &held)?;
         self.withdraw_agreed_conflicts()?;
         self.retry_waiting(&arrived)?;
+        self.applying_incoming(None, |workspace| {
+            crate::artifacts::grouping::sync::reconcile_all(&workspace.connection)
+        })?;
         let layout = layout_version
             .as_deref()
             .map(|version| ticket_tags::layout_status(&self.connection, version))
@@ -3047,11 +3052,9 @@ impl Workspace {
                 SyncKind::TicketTagLayout => "Ticket tag groups".into(),
                 SyncKind::WorkspaceInstructions => "Workflow guide".into(),
                 SyncKind::RecordOrigin => "Record origin".into(),
-                SyncKind::Artifact => self.connection.query_row(
-                    "SELECT title FROM artifacts WHERE id = ?1",
-                    [&id],
-                    |row| row.get(0),
-                )?,
+                SyncKind::Artifact => {
+                    crate::artifacts::grouping::sync::title(&self.connection, id)?
+                }
                 SyncKind::AttachmentTags => self.connection.query_row(
                     "SELECT display_name FROM attachments WHERE id = ?1",
                     [id],

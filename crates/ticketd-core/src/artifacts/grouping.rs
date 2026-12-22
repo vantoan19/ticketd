@@ -3,12 +3,14 @@
 //! A proposal names exact File revisions and fingerprints what the person reviewed.
 //! Confirming checks those fingerprints under the write lock. Undo removes only the
 //! Artifacts that nothing has changed, linked, pinned or accepted since, and never touches
-//! a File.
+//! a File. [`sync`] carries both to other desktops.
 //!
 //! **A later slice that lets something else change or point at an Artifact must add it
 //! to [`State`]**, or undo would remove it.
 
 use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) mod sync;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -172,6 +174,9 @@ pub struct GroupedArtifact {
     pub artifact_id: String,
     pub title: String,
     pub undone_at: Option<String>,
+    /// It was undone and its Artifact is here all the same: work done on it, or another
+    /// confirmation of the same grouping, holds it.
+    pub kept: bool,
 }
 
 /// One confirmed batch.
@@ -520,7 +525,10 @@ impl Workspace {
     pub fn artifact_groupings(&self) -> Result<Vec<ArtifactGrouping>, Error> {
         crate::read_scope::run(&self.connection, |tx| {
             let mut groupings = tx
-                .prepare("SELECT id, origin FROM artifact_groupings ORDER BY rowid DESC")?
+                .prepare(
+                    "SELECT id, origin FROM artifact_groupings
+                     ORDER BY json_extract(origin, '$.created_at') DESC, rowid DESC",
+                )?
                 .query_map([], |row| {
                     Ok(ArtifactGrouping {
                         id: row.get(0)?,
@@ -530,8 +538,10 @@ impl Workspace {
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
             let mut items = tx.prepare(
-                "SELECT artifact_id, title, undone_at FROM artifact_grouping_items
-                 WHERE grouping_id=?1 ORDER BY rowid",
+                "SELECT artifact_id, title, undone_at,
+                        undone_at IS NULL AND EXISTS(SELECT 1 FROM artifact_grouping_undos u
+                            WHERE u.grouping_id = i.grouping_id AND u.artifact_id = i.artifact_id)
+                 FROM artifact_grouping_items i WHERE grouping_id=?1 ORDER BY rowid",
             )?;
             for grouping in &mut groupings {
                 grouping.artifacts = items
@@ -540,6 +550,7 @@ impl Workspace {
                             artifact_id: row.get(0)?,
                             title: row.get(1)?,
                             undone_at: row.get(2)?,
+                            kept: row.get(3)?,
                         })
                     })?
                     .collect::<Result<_, _>>()?;
@@ -567,40 +578,34 @@ impl Workspace {
                     "grouping '{grouping_id}' was not found; use artifact groupings to list them"
                 )));
             }
-            let items: Vec<(String, String, String, Option<String>)> = tx
+            let items: Vec<(String, String)> = tx
                 .prepare(
-                    "SELECT artifact_id, title, created_state, undone_at FROM artifact_grouping_items
+                    "SELECT artifact_id, title FROM artifact_grouping_items
                      WHERE grouping_id=?1 ORDER BY rowid",
                 )?
-                .query_map([grouping_id], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-                })?
+                .query_map([grouping_id], |row| Ok((row.get(0)?, row.get(1)?)))?
                 .collect::<Result<_, _>>()?;
             let now = provenance::now(tx)?;
+            let origin = RecordOrigin::capture(tx, now.clone(), None, Some("Artifact"))?;
             // An alternative made by this same batch does not keep its source.
             let mut states = BTreeMap::new();
-            for (artifact_id, ..) in &items {
+            for (artifact_id, _) in &items {
                 states.insert(artifact_id.clone(), read_state(tx, artifact_id)?);
             }
             let mut artifacts = Vec::with_capacity(items.len());
-            for (artifact_id, title, created, undone_at) in items {
-                let current = states.remove(&artifact_id).flatten();
-                let (status, reason) = match current {
-                    Some(current) if undone_at.is_none() => {
-                        match changes(&serde_json::from_str(&created)?, &current) {
+            for (artifact_id, title) in items {
+                let (status, reason) = match states.remove(&artifact_id).flatten() {
+                    Some(current) => {
+                        match sync::deliberate_work(tx, &artifact_id, grouping_id, &current)? {
                             Some(reason) => (UndoStatus::Kept, Some(reason)),
                             None => {
-                                tx.execute("DELETE FROM artifacts WHERE id=?1", [&artifact_id])?;
-                                tx.execute(
-                                    "UPDATE artifact_grouping_items SET undone_at=?3
-                                     WHERE grouping_id=?1 AND artifact_id=?2",
-                                    params![grouping_id, artifact_id, now],
-                                )?;
+                                sync::record_undo(tx, &artifact_id, &now, &origin)?;
+                                sync::reconcile(tx, &artifact_id)?;
                                 (UndoStatus::Removed, None)
                             }
                         }
                     }
-                    _ => (UndoStatus::AlreadyRemoved, None),
+                    None => (UndoStatus::AlreadyRemoved, None),
                 };
                 artifacts.push(UndoneArtifact {
                     artifact_id,
@@ -648,12 +653,21 @@ fn create(
             versions.push(version);
         }
     }
+    let artifact_id = sync::identify(&mut versions)?;
+    // Grouped again after an undo: the removed Artifact returns under its own history.
+    if sync::revive(tx, &artifact_id)? {
+        tx.execute(
+            "UPDATE artifacts SET title = ?2, type = ?3 WHERE id = ?1",
+            params![artifact_id, ready.title, artifact_type.as_str()],
+        )?;
+        return read_artifact(tx, &artifact_id, None);
+    }
     let current = versions
         .last()
         .cloned()
         .ok_or_else(|| invalid("add at least one version"))?;
     let artifact = Artifact {
-        id: Uuid::new_v4().to_string(),
+        id: artifact_id,
         title: ready.title.clone(),
         summary: None,
         artifact_type,

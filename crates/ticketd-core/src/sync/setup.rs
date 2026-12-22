@@ -951,8 +951,9 @@ named_pending_records! {
         "SELECT reference, title FROM tickets WHERE id = ?1",
     Document("document", "d.id IN (SELECT id FROM documents)") =>
         "SELECT NULL, COALESCE(title, '') FROM documents WHERE id = ?1",
-    Artifact("artifact", "d.id IN (SELECT id FROM artifacts)") =>
-        "SELECT NULL, title FROM artifacts WHERE id = ?1",
+    Artifact("artifact", "d.id IN (SELECT id FROM artifacts UNION SELECT artifact_id FROM artifact_retired)") =>
+        "SELECT NULL, title FROM artifacts WHERE id = ?1
+         UNION ALL SELECT NULL, title FROM artifact_retired WHERE artifact_id = ?1",
     Plan("plan", "d.id IN (SELECT id FROM plans)") =>
         "SELECT NULL, name FROM plans WHERE id = ?1",
     Project("project", "d.id IN (SELECT id FROM projects)") =>
