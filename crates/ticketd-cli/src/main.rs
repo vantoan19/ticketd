@@ -600,6 +600,11 @@ enum Command {
         #[command(subcommand)]
         command: ReminderCommand,
     },
+    /// Suggest a change to a saved Agent or an Automation; the person accepts or declines it
+    Proposal {
+        #[command(subcommand)]
+        command: ProposalCommand,
+    },
     /// List personal inbox entries (newest first)
     Inbox {
         /// Return at most this many results (1-100)
@@ -1424,6 +1429,35 @@ enum PlanCommand {
     },
 }
 #[derive(Subcommand)]
+enum ProposalCommand {
+    /// Propose a change. Nothing changes until the person accepts it in ticketd
+    Add {
+        /// JSON, or - to read stdin. An Agent:
+        /// {"kind":"agent","agent_id":"ID","changes":{"instructions":"..."}} (omit agent_id
+        /// for a new Agent, which needs a name). An Automation:
+        /// {"kind":"automation","automation_id":"ID","definition":{...}} with the whole
+        /// definition (omit automation_id for a new one, which stays off)
+        #[arg(long, allow_hyphen_values = true)]
+        change: String,
+        /// Why you suggest it, for the person to read
+        #[arg(long, default_value = "", allow_hyphen_values = true)]
+        note: String,
+        #[arg(long)]
+        agent: Option<String>,
+        #[arg(long)]
+        request_id: Option<String>,
+    },
+    /// List proposals waiting for the person, newest first
+    List {
+        /// Include accepted and declined ones
+        #[arg(long)]
+        all: bool,
+    },
+    /// Show one proposal beside what it would replace
+    Show { id: String },
+}
+
+#[derive(Subcommand)]
 enum ProjectCommand {
     /// Create a project for a repository path
     Create {
@@ -1964,6 +1998,9 @@ impl Command {
                 command:
                     EvidenceCommand::Add { request_id, .. } | EvidenceCommand::Edit { request_id, .. },
             }
+            | Self::Proposal {
+                command: ProposalCommand::Add { request_id, .. },
+            }
             | Self::Document {
                 command:
                     DocumentCommand::Create { request_id, .. }
@@ -2446,6 +2483,34 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             let operations = parse_batch(&bytes)?;
             serde_json::to_string(&workspace.apply_batch(operations)?)?
         }
+        Command::Proposal { command } => match command {
+            ProposalCommand::Add {
+                change,
+                note,
+                agent,
+                request_id,
+            } => {
+                let change = if change == "-" {
+                    std::io::read_to_string(std::io::stdin())?
+                } else {
+                    change
+                };
+                let change = serde_json::from_str(&change)
+                    .map_err(|error| format!("--change is not a proposed change: {error}"))?;
+                output::bare(workspace.write(
+                    request_id.as_deref(),
+                    WriteRequest::ProposeChange {
+                        change,
+                        note,
+                        agent,
+                    },
+                )?)?
+            }
+            ProposalCommand::List { all } => serde_json::to_string(&workspace.proposals(all)?)?,
+            ProposalCommand::Show { id } => {
+                serde_json::to_string(&workspace.review_proposal(&id)?)?
+            }
+        },
         Command::Project { command } => match command {
             ProjectCommand::Create {
                 name,

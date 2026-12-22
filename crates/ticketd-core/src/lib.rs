@@ -220,6 +220,8 @@ pub use attachments::{
 pub use ticketd_s3 as s3;
 mod agent_home;
 mod agents;
+mod change_history;
+mod proposals;
 mod automation_advance;
 mod automation_agents;
 mod automation_background;
@@ -242,6 +244,10 @@ pub use activities::{
 };
 pub use agent_home::AgentHome;
 pub use agents::{Agent, AgentChanges, AgentSaved, RunsWith};
+pub use change_history::{Revision, RevisionCause};
+pub use proposals::{
+    AffectedAutomation, AppliedChange, Proposal, ProposalReview, ProposalState, ProposedChange,
+};
 pub use automation_advance::{AgentStart, RunAction, StartedBy, TicketData};
 pub use automation_agents::{
     AgentHarness, AutomationAgent, AutomationAgentSettings, AutomationAgentTools,
@@ -551,6 +557,16 @@ pub enum Error {
     InvalidAgent(String),
     #[error("This Agent already has another Home Chat. Open it, or start a new one from it.")]
     AgentHomeChanged,
+    #[error("proposal '{0}' was not found")]
+    ProposalNotFound(String),
+    #[error("This proposal was already accepted or declined.")]
+    ProposalDecided,
+    #[error("This changed since you reviewed it. Look at it again, then accept.")]
+    ProposalChanged,
+    #[error("invalid proposal: {0}")]
+    InvalidProposal(String),
+    #[error("earlier configuration '{0}' was not found")]
+    RevisionNotFound(String),
     #[error("invalid agent: {0}")]
     InvalidAutomationAgent(String),
     #[error("This agent is used by {0}. Change that step first.")]

@@ -77,6 +77,7 @@ mod plan_records_sync;
 mod plan_work;
 mod portable_export;
 mod project_remotes;
+mod proposals;
 mod provenance;
 mod publication;
 mod pull_request_sync;

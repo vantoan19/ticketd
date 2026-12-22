@@ -36,6 +36,14 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         restore_points::DailyRestorePointStatus,
     );
 
+    // Proposed changes to Agents and Automations, and their history.
+    export!(
+        core::Proposal,
+        core::ProposalReview,
+        core::AppliedChange,
+        core::Revision,
+    );
+
     // Tickets, activity and evidence, graph projections, and Inbox.
     export!(
         core::SidebarCounts,

@@ -35,6 +35,7 @@ const RECORDS: &[Storage] = &[
     crate::automation_agents::STORAGE,
     crate::automation_background::STORAGE,
     crate::automation_runs::STORAGE,
+    crate::proposals::STORAGE,
     crate::automations::STORAGE,
     crate::backlinks::STORAGE,
     crate::backup::STORAGE,

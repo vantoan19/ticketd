@@ -6,6 +6,7 @@ mod agent_skills;
 mod attachment_commands;
 mod attachment_media;
 mod automation_commands;
+mod proposal_commands;
 mod automation_runner;
 mod background_task_output;
 mod browser;
