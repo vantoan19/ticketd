@@ -10,6 +10,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) mod grouping;
+mod suggest;
+
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

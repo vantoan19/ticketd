@@ -6,6 +6,12 @@ pub use search::{
     MetadataSelection, TicketMetadata, TicketMetadataPage, TicketRowPage, TicketWithUpdate,
 };
 mod artifacts;
+pub use artifacts::grouping::{
+    ArtifactGrouping, ArtifactGroupingMember, ArtifactGroupingPlan, ArtifactGroupingResult,
+    ArtifactGroupingUndo, ArtifactProposal, ArtifactProposalInput, ArtifactProposalOwner,
+    ArtifactProposalVersion, ArtifactSuggestionScope, ArtifactSuggestions, ConfirmedGroup,
+    GroupStatus, GroupedArtifact, UndoStatus, UndoneArtifact,
+};
 pub use artifacts::{
     Artifact, ArtifactEdit, ArtifactHistoryEntry, ArtifactListing, ArtifactMember,
     ArtifactRevision, ArtifactSave, ArtifactSaveStatus, ArtifactSource, ArtifactStart,
