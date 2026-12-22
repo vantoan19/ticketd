@@ -523,6 +523,40 @@ test("Settings leaves Cmd+F to the focused dialog", async () => {
   expect(document.activeElement).toBe(editor);
 });
 
+test("the narrow Settings search shows results in its sheet until the user opens one", async () => {
+  onPlatform("Win32");
+  vi.spyOn(window, "matchMedia").mockImplementation(
+    (query: string) =>
+      ({
+        matches: query === "(max-width: 767px)",
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }) as unknown as MediaQueryList,
+  );
+  render(<Settings initial="about" />);
+  await act(async () => {});
+  fireEvent.keyDown(window, { key: "f", ctrlKey: true });
+  const sheet = await screen.findByRole("dialog", { name: "Settings" });
+  fireEvent.change(field(), { target: { value: "unmatchable" } });
+  expect(await within(sheet).findByText("No results.")).toBeTruthy();
+  fireEvent.keyDown(field(), { key: "Enter" });
+  expect(field()).toBeTruthy();
+  fireEvent.keyDown(field(), { key: "Escape" });
+  expect(field()).toHaveProperty("value", "");
+  expect(within(sheet).getByRole("button", { name: "About" })).toBeTruthy();
+  fireEvent.change(field(), { target: { value: "ticket" } });
+  const appearance = await within(sheet).findByRole("link", {
+    name: /Open tickets.*Appearance/,
+  });
+  fireEvent.click(appearance);
+  expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
+  await screen.findByRole("heading", { level: 1, name: "Appearance" });
+  await vi.waitFor(() =>
+    expect(found()?.textContent).toContain("Open tickets"),
+  );
+});
+
 test("typing in the search field shows the results in place of the page and selects no entry", async () => {
   render(<Settings initial="about" />);
   await act(async () => {});

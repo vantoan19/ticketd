@@ -65,7 +65,7 @@
 .settings-page-column {
   flex: 1;
   width: 100%;
-  max-width: 704px;
+  max-width: 784px;
   margin-inline: auto;
   padding: 36px 32px 80px;
 }
@@ -107,9 +107,9 @@
   margin: 0;
 }
 
-/* Sections: 32px apart, 12px from heading to content. */
+/* Sections: 24px apart, 12px from heading to content. */
 .settings-section {
-  margin-top: 32px;
+  margin-top: 24px;
 }
 .settings-section > [data-slot="section-header"] {
   margin-bottom: 12px;
@@ -120,9 +120,6 @@
   box-sizing: border-box;
   padding-inline-end: max(0px, calc(100% - 520px));
   margin-top: -6px;
-}
-.settings-page-header + .settings-section {
-  margin-top: 32px;
 }
 
 /* Lists: a surface with the panel radius and border ring, rows divided by a hairline. */
