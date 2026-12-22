@@ -15,6 +15,7 @@ export type BridgeCommand =
   | "agent_home"
   | "agent_list"
   | "agent_skills"
+  | "agent_templates"
   | "agent_update"
   | "all_documents"
   | "apply_ticket_tag_move"

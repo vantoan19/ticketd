@@ -1,6 +1,6 @@
 //! Commands for saved Agents. The rules live in the core; these translate.
 
-use ticketd_core::{Agent, AgentChanges, AgentHome, AgentSaved};
+use ticketd_core::{Agent, AgentChanges, AgentHome, AgentSaved, AgentTemplate};
 
 use crate::open_workspace;
 
@@ -32,9 +32,16 @@ pub fn agent_home(id: String) -> Result<AgentHome, String> {
         .map_err(|error| error.to_string())
 }
 
+/// The built-in starting points; reading them saves nothing.
+#[tauri::command]
+pub fn agent_templates() -> Vec<AgentTemplate> {
+    ticketd_core::agent_templates()
+}
+
 command_family![
     agent_list: blocking,
     agent_create: blocking,
     agent_update: blocking,
     agent_home: blocking,
+    agent_templates: blocking,
 ];

@@ -5,6 +5,7 @@ import type { Agent as WireAgent } from "@/lib/api/bindings/Agent";
 import type { AgentChanges } from "@/lib/api/bindings/AgentChanges";
 import type { AgentHome as WireHome } from "@/lib/api/bindings/AgentHome";
 import type { AgentSaved as WireSaved } from "@/lib/api/bindings/AgentSaved";
+import type { AgentTemplate as WireTemplate } from "@/lib/api/bindings/AgentTemplate";
 import type { BridgeCommand } from "@/lib/api/bridge-commands";
 import type { ValidatedWire } from "@/lib/api/validated-wire";
 
@@ -43,7 +44,21 @@ const homeSchema = z.object({
 });
 export type AgentHome = ValidatedWire<typeof homeSchema, WireHome>;
 
+const templateSchema = z.object({
+  id: z.string(),
+  profile: z.object({
+    name: z.string(),
+    avatar: z.string(),
+    description: z.string(),
+    instructions: z.string(),
+  }),
+});
+export type AgentTemplate = ValidatedWire<typeof templateSchema, WireTemplate>;
+
 export const agentsClient = {
+  async templates(): Promise<AgentTemplate[]> {
+    return z.array(templateSchema).parse(await invoke("agent_templates"));
+  },
   async list(): Promise<Agent[]> {
     return z.array(agentSchema).parse(await invoke("agent_list"));
   },
