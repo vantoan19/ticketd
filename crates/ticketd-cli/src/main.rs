@@ -7,10 +7,10 @@ use std::{
 use clap::{Args, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use std::io::{Read, Write};
 use ticketd_core::{
-    ActivityPatch, Availability, BatchOperation, ContextOptions, DocumentPatch, EvidenceInput,
-    EvidenceKind, LibraryTagFilter, ProjectRemoteChange, RestoreOutcome, Status, TagCollection,
-    TicketFilter, TicketPatch, TicketTagGroupFilter, TicketWorkAction, Workspace, WriteRequest,
-    WriteResult,
+    ActivityPatch, Availability, BatchOperation, ContextOptions, DiscussionSource, DocumentPatch,
+    EvidenceInput, EvidenceKind, LibraryTagFilter, NewSelection, ProjectRemoteChange,
+    RestoreOutcome, Status, TagCollection, TicketFilter, TicketPatch, TicketTagGroupFilter,
+    TicketWorkAction, Workspace, WriteRequest, WriteResult,
 };
 
 mod instructions;
@@ -422,6 +422,109 @@ enum AttachmentStateArg {
 }
 
 #[derive(Subcommand)]
+enum DiscussionCommand {
+    /// List a Document's discussions, oldest first
+    List {
+        /// The Document the discussions are on
+        #[arg(long)]
+        document: String,
+        /// Include resolved discussions
+        #[arg(long)]
+        resolved: bool,
+        /// Return at most this many results (1-100)
+        #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=100))]
+        limit: u32,
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
+    },
+    /// Show a discussion with a page of its comments, oldest first
+    Show {
+        id: String,
+        /// Return at most this many comments (1-200)
+        #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=200))]
+        limit: u32,
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
+    },
+    /// Start a discussion on a Document, or on a passage of it with --quote
+    Comment {
+        #[arg(long)]
+        document: String,
+        #[command(flatten)]
+        selection: SelectionArgs,
+        #[command(flatten)]
+        comment: CommentArgs,
+    },
+    /// Answer a discussion
+    Reply {
+        id: String,
+        /// The comment being answered
+        #[arg(long)]
+        parent: Option<String>,
+        #[command(flatten)]
+        comment: CommentArgs,
+    },
+    /// Mark a discussion resolved
+    Resolve { id: String },
+    /// Reopen a resolved discussion
+    Reopen { id: String },
+    /// Move a discussion to other words, or to the whole Document
+    #[command(group(clap::ArgGroup::new("target").required(true).args(["quote", "whole"])))]
+    Relocate {
+        id: String,
+        #[command(flatten)]
+        selection: SelectionArgs,
+        /// Attach to the whole Document
+        #[arg(long)]
+        whole: bool,
+    },
+}
+
+#[derive(clap::Args)]
+struct SelectionArgs {
+    /// The passage as it reads, without Markdown marks
+    #[arg(long, allow_hyphen_values = true)]
+    quote: Option<String>,
+    /// Text just before the passage, to pick one of several matches
+    #[arg(long, requires = "quote", allow_hyphen_values = true)]
+    prefix: Option<String>,
+    /// Text just after the passage, to pick one of several matches
+    #[arg(long, requires = "quote", allow_hyphen_values = true)]
+    suffix: Option<String>,
+}
+
+impl SelectionArgs {
+    fn selection(self) -> Option<NewSelection> {
+        self.quote.map(|quote| NewSelection {
+            quote,
+            prefix: self.prefix.unwrap_or_default(),
+            suffix: self.suffix.unwrap_or_default(),
+        })
+    }
+}
+
+#[derive(clap::Args)]
+struct CommentArgs {
+    /// The comment's Markdown text
+    #[arg(
+        long,
+        required_unless_present = "body_file",
+        conflicts_with = "body_file",
+        allow_hyphen_values = true
+    )]
+    body: Option<String>,
+    /// Read the comment from a file (- reads stdin)
+    #[arg(long)]
+    body_file: Option<String>,
+    /// The agent writing it; omit for the person
+    #[arg(long)]
+    agent: Option<String>,
+    /// Makes retries safe: repeating this ID with the same input returns the first result instead of writing again
+    #[arg(long)]
+    request_id: Option<String>,
+}
+
+#[derive(Subcommand)]
 enum DocumentCommand {
     /// List what an item (Document, ticket or Plan ID) links to: its outgoing references
     References {
@@ -595,6 +698,11 @@ enum Command {
         #[command(subcommand)]
         command: DocumentCommand,
     },
+    /// Comment on Documents and passages (no Chat is started)
+    Discussion {
+        #[command(subcommand)]
+        command: DiscussionCommand,
+    },
     /// Manage a personal ticket reminder (times require an RFC 3339 offset)
     Reminder {
         #[command(subcommand)]
@@ -663,6 +771,11 @@ enum Command {
     Batch {
         /// The JSON file of operations (- reads stdin)
         file: String,
+    },
+    /// Manage saved Agent profiles
+    Agent {
+        #[command(subcommand)]
+        command: AgentCommand,
     },
     /// Manage repository projects
     Project {
@@ -1424,6 +1537,65 @@ enum PlanCommand {
     },
 }
 #[derive(Subcommand)]
+enum AgentCommand {
+    /// List saved Agents, by name
+    List,
+    /// Show one Agent
+    Show {
+        /// The Agent's ID or handle
+        agent: String,
+    },
+    /// Create an Agent. It may only read when an Automation runs it
+    Create {
+        /// The Agent's name
+        name: String,
+        #[command(flatten)]
+        profile: AgentProfileArguments,
+    },
+    /// Change an Agent's profile; Automations that run it follow from their next run
+    Edit {
+        /// The Agent's ID or handle
+        agent: String,
+        /// The Agent's new name; its handle stays
+        #[arg(long)]
+        name: Option<String>,
+        #[command(flatten)]
+        profile: AgentProfileArguments,
+    },
+}
+
+#[derive(clap::Args)]
+struct AgentProfileArguments {
+    /// The name used to mention the Agent
+    #[arg(long)]
+    handle: Option<String>,
+    /// A short mark such as an emoji; empty shows initials
+    #[arg(long)]
+    avatar: Option<String>,
+    /// One line about what the Agent does
+    #[arg(long)]
+    description: Option<String>,
+    /// Markdown instructions
+    #[arg(long, conflicts_with = "instructions_file", allow_hyphen_values = true)]
+    instructions: Option<String>,
+    /// Read the instructions from a file (- reads stdin)
+    #[arg(long)]
+    instructions_file: Option<String>,
+    /// Markdown preferences for your own Chats with the Agent
+    #[arg(long, conflicts_with = "preferences_file", allow_hyphen_values = true)]
+    preferences: Option<String>,
+    /// Read the preferences from a file (- reads stdin)
+    #[arg(long)]
+    preferences_file: Option<String>,
+    /// The Chat app the Agent runs with, such as claude-code or codex
+    #[arg(long)]
+    runs_with: Option<String>,
+    /// The model the Agent runs with; empty for the Chat app's default
+    #[arg(long)]
+    model: Option<String>,
+}
+
+#[derive(Subcommand)]
 enum ProjectCommand {
     /// Create a project for a repository path
     Create {
@@ -1757,6 +1929,42 @@ fn read_content(
     })
 }
 
+/// `current` supplies what "Runs with" keeps when only one half of it is given.
+fn agent_changes(
+    current: Option<&ticketd_core::Agent>,
+    name: Option<String>,
+    profile: AgentProfileArguments,
+) -> Result<ticketd_core::AgentChanges, Box<dyn std::error::Error>> {
+    let runs_with = match (profile.runs_with, profile.model) {
+        (None, None) => None,
+        (harness, model) => {
+            let harness = match harness {
+                Some(harness) => harness.parse()?,
+                None => current
+                    .map(|agent| agent.runs_with.harness.clone())
+                    .unwrap_or_default(),
+            };
+            // Another Chat app has other models.
+            let kept = current
+                .filter(|agent| agent.runs_with.harness == harness)
+                .and_then(|agent| agent.runs_with.model.clone());
+            Some(ticketd_core::RunsWith {
+                harness,
+                model: model.or(kept),
+            })
+        }
+    };
+    Ok(ticketd_core::AgentChanges {
+        name,
+        handle: profile.handle,
+        avatar: profile.avatar,
+        description: profile.description,
+        instructions: read_content(profile.instructions, profile.instructions_file)?,
+        preferences: read_content(profile.preferences, profile.preferences_file)?,
+        runs_with,
+    })
+}
+
 fn read_file_or_stdin(path: &str) -> Result<String, Box<dyn std::error::Error>> {
     if path == "-" {
         let mut text = String::new();
@@ -1970,6 +2178,17 @@ impl Command {
                     | DocumentCommand::Change { request_id, .. }
                     | DocumentCommand::LinkTicket { request_id, .. }
                     | DocumentCommand::UnlinkTicket { request_id, .. },
+            }
+            | Self::Discussion {
+                command:
+                    DiscussionCommand::Comment {
+                        comment: CommentArgs { request_id, .. },
+                        ..
+                    }
+                    | DiscussionCommand::Reply {
+                        comment: CommentArgs { request_id, .. },
+                        ..
+                    },
             }
             | Self::Attachment {
                 command:
@@ -2340,6 +2559,68 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 )?)?
             }
         },
+        Command::Discussion { command } => match command {
+            DiscussionCommand::List {
+                document,
+                resolved,
+                limit,
+                offset,
+            } => serde_json::to_string(&workspace.discussions(
+                &DiscussionSource::document(document),
+                resolved,
+                limit,
+                offset,
+            )?)?,
+            DiscussionCommand::Show { id, limit, offset } => {
+                serde_json::to_string(&workspace.discussion(&id, limit, offset)?)?
+            }
+            DiscussionCommand::Comment {
+                document,
+                selection,
+                comment,
+            } => bare(retry::write(
+                &mut workspace,
+                comment.request_id.as_deref(),
+                WriteRequest::StartDiscussion {
+                    source: DiscussionSource::document(document),
+                    selection: selection.selection(),
+                    body: read_content(comment.body, comment.body_file)?.unwrap_or_default(),
+                    agent: comment.agent,
+                },
+            )?)?,
+            DiscussionCommand::Reply {
+                id,
+                parent,
+                comment,
+            } => bare(retry::write(
+                &mut workspace,
+                comment.request_id.as_deref(),
+                WriteRequest::ReplyToDiscussion {
+                    id,
+                    parent_id: parent,
+                    body: read_content(comment.body, comment.body_file)?.unwrap_or_default(),
+                    agent: comment.agent,
+                },
+            )?)?,
+            DiscussionCommand::Resolve { id } => bare(workspace.write(
+                None,
+                WriteRequest::SetDiscussionResolved { id, resolved: true },
+            )?)?,
+            DiscussionCommand::Reopen { id } => bare(workspace.write(
+                None,
+                WriteRequest::SetDiscussionResolved {
+                    id,
+                    resolved: false,
+                },
+            )?)?,
+            DiscussionCommand::Relocate { id, selection, .. } => bare(workspace.write(
+                None,
+                WriteRequest::RelocateDiscussion {
+                    id,
+                    selection: selection.selection(),
+                },
+            )?)?,
+        },
         Command::Reminder { command } => match command {
             ReminderCommand::Show { reference } => reminder_of(&workspace, &reference)?,
             ReminderCommand::Set { reference, due_at } => {
@@ -2445,6 +2726,32 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             }
             let operations = parse_batch(&bytes)?;
             serde_json::to_string(&workspace.apply_batch(operations)?)?
+        }
+        Command::Agent { command } => {
+            if origin.automation_run_id.is_some()
+                && matches!(command, AgentCommand::Create { .. } | AgentCommand::Edit { .. })
+            {
+                return Err("an Automation run cannot change Agent profiles".into());
+            }
+            match command {
+                AgentCommand::List => serde_json::to_string(&workspace.agents()?)?,
+                AgentCommand::Show { agent } => {
+                    serde_json::to_string(&workspace.find_agent(&agent)?)?
+                }
+                AgentCommand::Create { name, profile } => {
+                    let changes = agent_changes(None, Some(name), profile)?;
+                    serde_json::to_string(&workspace.create_agent(changes)?)?
+                }
+                AgentCommand::Edit {
+                    agent,
+                    name,
+                    profile,
+                } => {
+                    let current = workspace.find_agent(&agent)?;
+                    let changes = agent_changes(Some(&current), name, profile)?;
+                    serde_json::to_string(&workspace.update_agent(&current.id, changes)?)?
+                }
+            }
         }
         Command::Project { command } => match command {
             ProjectCommand::Create {

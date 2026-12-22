@@ -20,10 +20,12 @@ macro_rules! command_family {
 
 use crate::browser::manager::is_scratch_window_label;
 use crate::{
-    agent_skills, attachment_commands, automation_commands, browser_commands, chat_commands,
-    chat_drop, cli_status, codex_install_commands, codex_sign_in_commands, diagnostics_commands,
-    document_commands, drive_commands, github_commands, graph_commands, html_preview,
-    inbox_commands, instruction_commands, notification_permission, plan_commands,
+    agent_commands, agent_skills, attachment_commands, automation_commands, browser_commands,
+    chat_commands, chat_drop, cli_status, codex_install_commands, codex_sign_in_commands,
+    diagnostics_commands, discussion_commands, document_commands, drive_commands, github_commands,
+    graph_commands,
+    participation_commands,
+    html_preview, inbox_commands, instruction_commands, notification_permission, plan_commands,
     plan_record_commands, project_commands, pull_request_refresh, quick_capture,
     quick_capture_prefs, restore_points, review_commands, s3_commands, screen_capture,
     source_commands, sync_commands, tag_group_organizing_commands, terminal, ticket_commands,
@@ -32,6 +34,7 @@ use crate::{
 };
 
 const COMMAND_FAMILIES: &[CommandFamily] = &[
+    agent_commands::COMMAND_FAMILY,
     agent_skills::COMMAND_FAMILY,
     attachment_commands::COMMAND_FAMILY,
     automation_commands::COMMAND_FAMILY,
@@ -42,6 +45,8 @@ const COMMAND_FAMILIES: &[CommandFamily] = &[
     codex_install_commands::COMMAND_FAMILY,
     codex_sign_in_commands::COMMAND_FAMILY,
     diagnostics_commands::COMMAND_FAMILY,
+    discussion_commands::COMMAND_FAMILY,
+    participation_commands::COMMAND_FAMILY,
     document_commands::COMMAND_FAMILY,
     drive_commands::COMMAND_FAMILY,
     github_commands::COMMAND_FAMILY,

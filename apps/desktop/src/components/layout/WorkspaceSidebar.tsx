@@ -9,6 +9,7 @@ import {
   ListTodo,
   MessageSquarePlus,
   MessagesSquare,
+  Bot,
   Workflow,
   Trash2,
   SquarePen,
@@ -287,6 +288,7 @@ export type View =
   | "documents"
   | "attachments"
   | "chats"
+  | "agents"
   | "automations";
 export function WorkspaceSidebar({
   view: viewName,
@@ -715,6 +717,16 @@ export function WorkspaceSidebar({
                     )}
                   </SidebarMenuButton>
                 </SidebarNavMenu>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  isActive={view === "agents"}
+                  tooltip="Agents"
+                  onClick={() => setView("agents")}
+                >
+                  <Bot size={16} />{" "}
+                  <span className="sidebar-label">Agents</span>
+                </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
                 <SidebarMenuButton

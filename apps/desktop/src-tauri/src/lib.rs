@@ -2,6 +2,7 @@
 #[macro_use]
 mod command_dispatch;
 
+mod agent_commands;
 mod agent_skills;
 mod attachment_commands;
 mod attachment_media;
@@ -25,6 +26,8 @@ mod codex_sign_in_commands;
 #[cfg(test)]
 mod desktop_bindings;
 mod diagnostics_commands;
+mod discussion_commands;
+mod participation_commands;
 mod document_commands;
 mod drive_commands;
 mod folder_probe;

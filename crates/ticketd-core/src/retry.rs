@@ -137,6 +137,37 @@ write_requests! {
         summary.as_deref(),
         &body,
     )?),
+    StartDiscussion {
+        source: crate::DiscussionSource,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        selection: Option<crate::NewSelection>,
+        body: String,
+        agent: Option<String>,
+    } => WriteResult::Discussion(workspace.start_discussion(
+        &source,
+        selection.as_ref(),
+        &body,
+        agent.as_deref(),
+    )?),
+    ReplyToDiscussion {
+        id: String,
+        parent_id: Option<String>,
+        body: String,
+        agent: Option<String>,
+    } => WriteResult::DiscussionEntry(workspace.reply_to_discussion(
+        &id,
+        parent_id.as_deref(),
+        &body,
+        agent.as_deref(),
+    )?),
+    SetDiscussionResolved {
+        id: String,
+        resolved: bool,
+    } => WriteResult::Discussion(workspace.set_discussion_resolved(&id, resolved)?),
+    RelocateDiscussion {
+        id: String,
+        selection: Option<crate::NewSelection>,
+    } => WriteResult::Discussion(workspace.relocate_discussion(&id, selection.as_ref())?),
     [DesktopOnly] CreateWorkflowGuide => {
         WriteResult::Document(workspace.create_workflow_guide()?)
     },
@@ -729,6 +760,8 @@ pub enum WriteResult {
     TicketTag(crate::TicketTag),
     TicketTagMove(crate::AppliedTicketTagMove),
     Activity(Activity),
+    Discussion(crate::Discussion),
+    DiscussionEntry(crate::DiscussionEntry),
     PlanUpdate(crate::PlanUpdate),
     Evidence(Evidence),
     Project(Project),

@@ -78,6 +78,7 @@ import { DocumentRail } from "./DocumentRail";
 import { useSectionFolds } from "./section-folds";
 import { headingElement, useCurrentHeading } from "./use-current-heading";
 import { chatSource } from "@/features/chats/quotes";
+import { useDocumentDiscussions } from "@/features/discussions/use-document-discussions";
 import { LazyMarkdownEditor } from "@/features/markdown/LazyMarkdownEditor";
 import { useMarkdownExport } from "@/features/attachments/use-markdown-export";
 import { Kbd } from "@/components/ui/kbd";
@@ -1136,6 +1137,15 @@ function RecoveredDocumentEditor({
   const locked =
     trashed || transitioning || instructionLocked || !!readOnlyReason;
   const role = row ? row.role : reader?.role;
+  const [bodyElement, setBodyElement] = useState<HTMLDivElement | null>(null);
+  const discussions = useDocumentDiscussions({
+    documentId: reader?.id ?? null,
+    reloadKey: savedDocument?.updated_at ?? "",
+    body: bodyElement,
+    readOnly: locked,
+    beforeWrite: () => saveRef.current(),
+    compact,
+  });
   const roleMetadata =
     role?.kind === "instructions" ? (
       instructionProject ? (
@@ -2042,6 +2052,7 @@ function RecoveredDocumentEditor({
           </span>
           <div className="document-reader-bar-actions">
             {compactStatus}
+            {discussions.button}
             {actionsMenu}
             {!instructionLocked &&
               (writing ? (
@@ -2212,6 +2223,7 @@ function RecoveredDocumentEditor({
                 <Pin fill={pinned ? "currentColor" : "none"} />
               </IconButton>
             )}
+            {discussions.button}
             {actionsMenu}
           </div>
           {markdownExport.element}
@@ -2515,7 +2527,8 @@ function RecoveredDocumentEditor({
         <div
           className="document-body"
           data-wrap-placeholder={modalCapture?.placeholder ? "" : undefined}
-          {...(modalCapture && { ref: initialEditorFocus, tabIndex: -1 })}
+          ref={modalCapture ? initialEditorFocus : setBodyElement}
+          {...(modalCapture && { tabIndex: -1 })}
           {...(reader &&
             !writing &&
             chatSource(
@@ -2686,6 +2699,7 @@ function RecoveredDocumentEditor({
           </aside>
         )}
       </div>
+      {discussions.panel}
     </DocumentSurface>
   );
 }

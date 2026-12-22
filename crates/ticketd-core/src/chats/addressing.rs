@@ -52,6 +52,7 @@ pub(crate) const STORAGE: Storage = Storage {
     }],
 };
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ContextSectionKind {
@@ -85,6 +86,7 @@ impl ContextSectionKind {
 }
 
 /// One labelled part supplied to a Harness with an input.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContextSection {
     /// Stable across messages, such as `agent:<id>:defaults` or `memory:<id>`.
@@ -304,11 +306,11 @@ fn settled(
     else {
         use crate::ChatInputStanding as Standing;
         return Ok(match message.standing() {
-            Standing::Queued => ChatSettledResult::Waiting,
+            // Not sent, or in flight with its evidence still to come.
+            Standing::Queued | Standing::Sending | Standing::Delivered => ChatSettledResult::Waiting,
             Standing::SetAside => ChatSettledResult::SetAside,
-            Standing::Sending | Standing::Delivered | Standing::AwaitsDecision => {
-                ChatSettledResult::Unconfirmed
-            }
+            // Contact was lost: whether it arrived is for the person to decide.
+            Standing::AwaitsDecision => ChatSettledResult::Unconfirmed,
         });
     };
     let state: ChatTurnState = connection.query_row(

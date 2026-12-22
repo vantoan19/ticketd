@@ -87,6 +87,9 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::PlanFeedEntry,
         core::PlanUpdate,
         core::PlanTicketMove,
+        core::DiscussionPage,
+        core::DiscussionThread,
+        core::NewSelection,
     );
 
     // Sources, GitHub, and refresh events.
@@ -166,6 +169,16 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::WorktreeRemovalOutcome,
         worktree_storage_commands::WorktreeRunningTerminal,
         worktree_storage_commands::StorageWorktreeRemovalPreview,
+    );
+
+    // Saved Agents and their Home Chats.
+    export!(
+        core::Agent,
+        core::AgentChanges,
+        core::AgentSaved,
+        core::AgentHome,
+        core::AgentRequest,
+        core::ContextSection,
     );
 
     // Automation definitions, settings, and run summaries/details.
