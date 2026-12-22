@@ -271,6 +271,7 @@ async fn open_with(fixture: &str, session: SessionStart) -> (Peer, Result<Opened
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -1851,6 +1852,7 @@ async fn a_new_session_sends_the_chosen_model_and_effort_with_its_first_turn() {
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings {
             model: Some("gpt-b".to_owned()),
@@ -1894,6 +1896,7 @@ async fn full_access_goes_out_with_each_turn_and_leaving_it_restores_the_threads
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings {
             permission: Some("full-access".to_owned()),
@@ -2035,6 +2038,7 @@ async fn a_reopened_chat_shows_and_applies_the_choice_its_record_kept() {
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: Some(kept.to_string()),
         settings: StartSettings::default(),
     };
@@ -2067,6 +2071,7 @@ async fn a_resumed_chat_in_full_access_leaves_it_for_the_recorded_own_settings()
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: Some(json!({"model": "gpt-test", "own": own}).to_string()),
         settings: StartSettings::default(),
     };
@@ -2546,6 +2551,7 @@ async fn an_unattended_thread_never_asks_and_a_declined_tool_fails_its_turn() {
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -2576,6 +2582,7 @@ async fn open_unattended(fixture: &str) -> Result<OpenedRuntime, Problem> {
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -2737,6 +2744,7 @@ async fn open_with_ticketd_tool_at(
         ticketd_cli: Some(cli),
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -3072,6 +3080,7 @@ async fn a_taken_over_thread_is_resumed_with_its_configuration_read_first() {
         ticketd_cli: None,
         codex_account: None,
         taken_over: true,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -3103,6 +3112,7 @@ async fn a_taken_over_chat_still_answers_the_ticketd_tool() {
         ticketd_cli: Some(PathBuf::from("/bin/ticketd")),
         codex_account: None,
         taken_over: true,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -3182,6 +3192,7 @@ async fn settings_come_from_codex_lists_and_a_chosen_model_goes_out_with_the_nex
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -4502,6 +4513,7 @@ mod background_tasks {
             ticketd_cli: None,
             codex_account: None,
             taken_over: false,
+            isolate_memory: false,
             recorded_settings: None,
             settings: StartSettings::default(),
         };

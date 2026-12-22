@@ -387,6 +387,10 @@ fn is_slash_command(text: &str) -> bool {
     text.trim_start().starts_with('/')
 }
 
+/// Said in the Chat when a participant's session is replaced.
+const FRESH_SESSION: &str = "Started a fresh session for this Agent: a saved memory it had been \
+                             given is no longer used.";
+
 enum PreparedDispatch<T> {
     Ready(T),
     Skipped,
@@ -395,6 +399,8 @@ enum PreparedDispatch<T> {
     Held(String),
     /// Another participant's session has to be opened first.
     SwitchParticipant,
+    /// The participant's session was retired: a new one has to be opened first.
+    FreshSession,
 }
 
 enum DispatchProgress {
@@ -2592,6 +2598,7 @@ impl Supervisor {
             unattended: self.unattended.as_ref().map(|run| run.settings.clone()),
             ticketd_cli: None,
             taken_over: false,
+            isolate_memory: false,
         };
         let start_claimed = Arc::new(AtomicBool::new(false));
         let worker_start = start_claimed.clone();
@@ -2695,6 +2702,9 @@ impl Supervisor {
                     })
                     .await
                     .unwrap_or_default();
+                // A participant keeps its own saved facts, so its session stays out
+                // of the memory the Harness shares across sessions.
+                request.isolate_memory = participant.is_some();
                 if !lifecycle.serves_workspace_generation(workspace_generation)
                     || worker_start.swap(true, Ordering::SeqCst)
                 {
@@ -3520,22 +3530,33 @@ impl Supervisor {
         let (chat, message) = (self.chat_id.clone(), message_id.to_owned());
         let aligned = self
             .write_input_off_task(Duration::ZERO, move |core| {
-                let participant = match source(core, &chat, &message) {
-                    Ok(Addressing::Ordinary) => None,
-                    Ok(Addressing::Addressed(address)) => Some(address.participant),
+                let (participant, retire) = match source(core, &chat, &message) {
+                    Ok(Addressing::Ordinary) => (None, false),
+                    Ok(Addressing::Addressed(address)) => {
+                        (Some(address.participant), address.retire_session)
+                    }
                     Ok(Addressing::Held { reason }) | Err(reason) => return Ok(Err(reason)),
                 };
-                Ok(Ok(
-                    if core.set_chat_participant(&chat, participant.as_deref())? {
-                        Some(core.chat(&chat)?)
-                    } else {
-                        None
-                    },
-                ))
+                let mut changed = core.set_chat_participant(&chat, participant.as_deref())?;
+                if retire && let Some(participant) = &participant {
+                    core.retire_chat_participant_session(&chat, participant)?;
+                    changed = true;
+                }
+                let aligned = if changed {
+                    Some(core.chat(&chat)?)
+                } else {
+                    None
+                };
+                Ok(Ok((aligned, retire)))
             })
             .await;
         match aligned {
-            Ok(Ok(chat)) => Ok(chat),
+            Ok(Ok((chat, retired))) => {
+                if retired {
+                    self.notice(FRESH_SESSION.to_owned());
+                }
+                Ok(chat)
+            }
             Ok(Err(reason)) => Err(Unaligned::Held(reason)),
             Err(_) => Err(Unaligned::Later),
         }
@@ -3622,6 +3643,13 @@ impl Supervisor {
                         core.set_chat_participant(chat, participant)?;
                         return Ok(PreparedDispatch::SwitchParticipant);
                     }
+                    if let Some(to) = address.as_ref().filter(|to| to.retire_session) {
+                        if !starts_turn {
+                            return Ok(PreparedDispatch::NeedsNewTurn);
+                        }
+                        core.retire_chat_participant_session(chat, &to.participant)?;
+                        return Ok(PreparedDispatch::FreshSession);
+                    }
                     // A Steer is the person's correction only: any change of context
                     // needs a turn of its own.
                     if !starts_turn && section_versions(address.as_ref()) != turn_context {
@@ -3686,6 +3714,10 @@ impl Supervisor {
             }
             Ok(PreparedDispatch::NeedsNewTurn) => return DispatchProgress::Finished,
             Ok(PreparedDispatch::SwitchParticipant) => return DispatchProgress::Reopen,
+            Ok(PreparedDispatch::FreshSession) => {
+                self.notice(FRESH_SESSION.to_owned());
+                return DispatchProgress::Reopen;
+            }
             Ok(PreparedDispatch::Held(reason)) => {
                 self.hold_addressed(&reason);
                 return DispatchProgress::Finished;

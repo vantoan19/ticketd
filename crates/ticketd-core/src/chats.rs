@@ -3523,6 +3523,7 @@ pub(crate) fn delete_where(
         "chat_changes",
         "chat_context_receipts",
         "chat_participants",
+        "chat_session_resets",
         "chat_session_participants",
         "chat_background_tasks",
         "chat_sub_agent_runs",

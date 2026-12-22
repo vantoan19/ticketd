@@ -31,6 +31,7 @@ import { useKept } from "./kept";
 import { Composer } from "./Thread";
 
 const NOBODY = "";
+const WITHHELD_MEMORY = "memory:withheld";
 /** An "@" being typed at the end of the words. */
 const MENTION = /(?:^|\s)@([\p{L}\p{N}_-]*)$/u;
 
@@ -172,6 +173,7 @@ export function AskComposer({
               <>
                 <Context
                   target={target}
+                  question={value}
                   agentId={agent.id}
                   excluded={excluded}
                   onExclude={(ids) => setLeft({ agentId: agent.id, ids })}
@@ -199,11 +201,14 @@ export function AskComposer({
 /** What the next send would supply: the Agent's instructions apart from quoted text. */
 function Context({
   target,
+  question,
   agentId,
   excluded,
   onExclude,
 }: {
   target: AskTarget;
+  /** The words so far: saved memories are chosen by them. */
+  question: string;
   agentId: string;
   excluded: string[];
   onExclude: (ids: string[]) => void;
@@ -216,6 +221,7 @@ function Context({
   // Another recipient's context is never shown as this one's.
   const sections = loaded?.agentId === agentId ? loaded.sections : [];
   const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const [withheld, setWithheld] = useState(false);
   const { discussionId, documentId, selection } = target;
   const passage = JSON.stringify(selection);
 
@@ -230,11 +236,13 @@ function Context({
           selection: JSON.parse(passage) as AskTarget["selection"],
         },
         agentId,
+        question,
         [],
       )
       .then(
         (next) => {
           if (stale) return;
+          setWithheld(next.some((section) => section.id === WITHHELD_MEMORY));
           setLoaded({
             agentId,
             sections: next.filter((section) => section.body),
@@ -251,7 +259,7 @@ function Context({
     return () => {
       stale = true;
     };
-  }, [open, agentId, discussionId, documentId, passage]);
+  }, [open, agentId, question, discussionId, documentId, passage]);
 
   const group = (title: string, members: ContextSection[]) =>
     members.length > 0 && (
@@ -288,7 +296,16 @@ function Context({
           {failure && <p role="alert">{failure.title}</p>}
           {group(
             "Instructions",
-            sections.filter((section) => section.kind !== "task_context"),
+            sections.filter((section) => section.kind === "agent_defaults"),
+          )}
+          {group(
+            "Saved memory",
+            sections.filter((section) => section.kind === "memory"),
+          )}
+          {withheld && (
+            <p>
+              Saved memory is left out: this app can’t keep it to one Agent.
+            </p>
           )}
           {group(
             "Quoted from the Document",

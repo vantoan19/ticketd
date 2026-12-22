@@ -348,6 +348,7 @@ export function ProfileForm({
             <MemoryList
               agentId={agent.id}
               name={agent.name}
+              harness={agent.runs_with.harness}
               projects={projects}
             />
           )}

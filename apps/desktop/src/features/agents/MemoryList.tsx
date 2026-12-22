@@ -10,14 +10,19 @@ import {
 import { MemoryForm } from "@/features/agents/MemoryForm";
 import type { Project } from "@/lib/api/client";
 
+/** Mirrors `memory_recall_isolated` in the core. */
+const ISOLATED = ["claude-code", "codex"];
+
 type Props = {
   agentId: string;
   name: string;
+  /** What the Agent runs with: some apps cannot keep a saved memory to one Agent. */
+  harness: string;
   projects?: readonly Project[] | undefined;
 };
 
 /** What one Agent remembers: inspect, add, correct, forget. */
-export function MemoryList({ agentId, name, projects }: Props) {
+export function MemoryList({ agentId, name, harness, projects }: Props) {
   const { memories, failure, change } = useAgentMemories(agentId);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
@@ -52,6 +57,11 @@ export function MemoryList({ agentId, name, projects }: Props) {
         anyone with access to the sync folder can read them. Forgetting can’t
         remove earlier Chats or backups.
       </p>
+      {!ISOLATED.includes(harness) && (
+        <p className="agent-hint">
+          Not used with this app: it can’t keep memory to one Agent.
+        </p>
+      )}
       {failure && <FailureAlert size="compact" failure={failure} />}
       <ul className="agent-memories">
         {memories.map((memory) => (

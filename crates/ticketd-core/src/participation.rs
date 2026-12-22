@@ -16,7 +16,7 @@ use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::{
     AddressedInput, Addressing, Agent, AnchorState, ChatLink, ChatLinkKind, ChatSettledResult,
     ContextSection, ContextSectionKind, Discussion, DiscussionSource, DiscussionSourceKind, Error,
-    NewChat, NewSelection, Workspace,
+    MemoryRecall, NewChat, NewSelection, Workspace,
 };
 
 pub(crate) const STORAGE: Storage = Storage {
@@ -61,6 +61,9 @@ const PUBLISHED_CHARS: usize = 19_000;
 const EXCERPT_CHARS: usize = 2_000;
 /// Stands for the discussion in section IDs previewed before it exists.
 const NEW_DISCUSSION: &str = "new";
+const MEMORY_SECTION: &str = "memory:";
+/// Stands for saved facts left out because the Harness cannot keep them private.
+const WITHHELD_MEMORY: &str = "memory:withheld";
 
 /// An explicit send to a saved Agent from a discussion.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -209,21 +212,26 @@ fn approved(sections: &[ContextSection]) -> Result<String, Error> {
 }
 
 impl Workspace {
-    /// Exactly what a send to `agent_id` from this discussion would supply now, in order.
-    /// Sections named in `excluded` are left out. Reads only.
+    /// Exactly what sending `question` to `agent_id` from this discussion would supply
+    /// now, in order. Sections named in `excluded` are left out. Reads only.
     pub fn preview_agent_context(
         &self,
         discussion_id: &str,
         agent_id: &str,
+        question: &str,
         excluded: &[String],
     ) -> Result<Vec<ContextSection>, Error> {
-        self.read(|workspace| workspace.agent_context(discussion_id, agent_id, excluded))
+        self.read(|workspace| {
+            workspace.agent_context(discussion_id, agent_id, question, None, excluded)
+        })
     }
 
     fn agent_context(
         &self,
         discussion_id: &str,
         agent_id: &str,
+        question: &str,
+        harness: Option<&str>,
         excluded: &[String],
     ) -> Result<Vec<ContextSection>, Error> {
         let discussion: Discussion = self.discussion(discussion_id, 1, 0)?.discussion;
@@ -243,6 +251,8 @@ impl Workspace {
             &discussion.source.id,
             quote,
             agent_id,
+            question,
+            harness,
             excluded,
         )
     }
@@ -254,6 +264,7 @@ impl Workspace {
         document_id: &str,
         selection: Option<&NewSelection>,
         agent_id: &str,
+        question: &str,
         excluded: &[String],
     ) -> Result<Vec<ContextSection>, Error> {
         self.read(|workspace| {
@@ -268,6 +279,8 @@ impl Workspace {
                 document_id,
                 anchor.as_ref().map(|anchor| anchor.quote.as_str()),
                 agent_id,
+                question,
+                None,
                 excluded,
             )
         })
@@ -279,6 +292,8 @@ impl Workspace {
         document_id: &str,
         quote: Option<&str>,
         agent_id: &str,
+        question: &str,
+        harness: Option<&str>,
         excluded: &[String],
     ) -> Result<Vec<ContextSection>, Error> {
         let agent: Agent = self.agent(agent_id)?;
@@ -299,19 +314,18 @@ impl Workspace {
             "Document {title:?}. Read it with `ticketd document show {}`.",
             document.id
         );
-        let mut sections = vec![
-            section(
-                format!("agent:{}:defaults", agent.id),
-                ContextSectionKind::AgentDefaults,
-                defaults,
-            ),
-            // Saved facts are chosen by T-AX544; the typed section stays empty until then.
-            section(
-                format!("agent:{}:memories", agent.id),
-                ContextSectionKind::Memory,
-                String::new(),
-            ),
-        ];
+        let mut sections = vec![section(
+            format!("agent:{}:defaults", agent.id),
+            ContextSectionKind::AgentDefaults,
+            defaults,
+        )];
+        sections.extend(self.memory_sections(
+            &agent.id,
+            document.project_id.as_deref(),
+            harness.unwrap_or(agent.runs_with.harness.as_str()),
+            &format!("{question}\n{title}\n{}", quote.unwrap_or_default()),
+            Some(&format!("ticketd://document/{}", document.id)),
+        )?);
         let mut excerpt = None;
         if let Some(quote) = quote {
             passage.push_str("\n\nSelected passage:\n");
@@ -402,8 +416,13 @@ impl Workspace {
         request: &NewAgentRequest,
         question_entry_id: String,
     ) -> Result<AgentRequest, Error> {
-        let sections =
-            self.agent_context(&request.discussion_id, &request.agent_id, &request.excluded)?;
+        let sections = self.agent_context(
+            &request.discussion_id,
+            &request.agent_id,
+            &request.question,
+            None,
+            &request.excluded,
+        )?;
         let agent = self.agent(&request.agent_id)?;
         let chat_id = self.bind_discussion_chat(request, &agent)?;
         let generation = crate::chats::journal::workspace_generation(&self.connection)?;
@@ -552,14 +571,101 @@ impl Workspace {
         )?)
     }
 
-    /// The host's question about a saved input just before sending it. Chats without a
-    /// discussion answer [`Addressing::Ordinary`] after one lookup, reading no Agent.
+    /// The saved facts for one question, each its own section so that it can be left
+    /// out and so that receipts say which were supplied.
+    fn memory_sections(
+        &self,
+        agent_id: &str,
+        project_id: Option<&str>,
+        harness: &str,
+        query: &str,
+        source: Option<&str>,
+    ) -> Result<Vec<ContextSection>, Error> {
+        let memories = self.recall_agent_memories(&MemoryRecall {
+            agent_id,
+            project_id,
+            query,
+            source,
+            excluded: &[],
+        })?;
+        if !memories.is_empty() && !crate::memory_recall_isolated(harness) {
+            return Ok(vec![section(
+                WITHHELD_MEMORY.to_owned(),
+                ContextSectionKind::Memory,
+                String::new(),
+            )]);
+        }
+        Ok(memories
+            .into_iter()
+            .map(|memory| ContextSection {
+                id: format!("{MEMORY_SECTION}{}", memory.id),
+                version: memory.revision,
+                kind: ContextSectionKind::Memory,
+                body: memory.text,
+            })
+            .collect())
+    }
+
+    /// Whether the participant's session was given a fact that is now forgotten,
+    /// corrected, out of scope or left out of this message.
+    fn session_holds_withdrawn_memory(
+        &self,
+        chat_id: &str,
+        participant: &str,
+        project_id: Option<&str>,
+        excluded: &[String],
+    ) -> Result<bool, Error> {
+        for (section_id, version) in self.chat_session_memories(chat_id, participant)? {
+            let Some(memory_id) = section_id.strip_prefix(MEMORY_SECTION) else {
+                continue;
+            };
+            if section_id != WITHHELD_MEMORY
+                && (excluded.contains(&section_id)
+                    || self.memory_withdrawn(memory_id, &version, project_id)?)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// An Agent's Home Chat is addressed to it for its saved facts; its defaults are
+    /// sent by the host with every Turn.
+    fn address_home_input(&self, chat_id: &str, message_id: &str) -> Result<Addressing, Error> {
+        let Some(agent_id) = self.home_chat_agent(chat_id)? else {
+            return Ok(Addressing::Ordinary);
+        };
+        if let Err(Error::AutomationAgentNotFound(_)) = self.agent(&agent_id) {
+            return Ok(held("the Agent is no longer available"));
+        }
+        let project = self
+            .resolve_chat_project(chat_id)?
+            .map(|project| project.id);
+        let sections = self.memory_sections(
+            &agent_id,
+            project.as_deref(),
+            &self.chat(chat_id)?.harness,
+            &self.chat_input_text(message_id)?,
+            None,
+        )?;
+        let retire_session =
+            self.session_holds_withdrawn_memory(chat_id, &agent_id, project.as_deref(), &[])?;
+        Ok(Addressing::Addressed(AddressedInput {
+            participant: agent_id,
+            sections,
+            retire_session,
+        }))
+    }
+
+    /// The host's question about a saved input just before sending it. A Chat that is
+    /// neither a discussion's nor an Agent's Home answers [`Addressing::Ordinary`],
+    /// reading no Agent.
     /// Approved source material is checked again: if it changed or went away, the
     /// input is held for the person to review.
     pub fn address_chat_input(&self, chat_id: &str, message_id: &str) -> Result<Addressing, Error> {
         self.read(|workspace| {
             let Some(discussion_id) = workspace.chat_discussion(chat_id)? else {
-                return Ok(Addressing::Ordinary);
+                return workspace.address_home_input(chat_id, message_id);
             };
             let requests = stored(&workspace.connection, "chat_id = ?1", chat_id)?;
             let mut own = None;
@@ -576,29 +682,53 @@ impl Workspace {
             if own.is_some() && request.stopped {
                 return Ok(held("you stopped this request"));
             }
-            let excluded: Vec<String> = serde_json::from_str(&request.excluded)?;
-            let sections =
-                match workspace.agent_context(&discussion_id, &request.agent_id, &excluded) {
-                    Ok(sections) => sections,
-                    Err(Error::AutomationAgentNotFound(_)) => {
-                        return Ok(held("the Agent is no longer available"));
-                    }
-                    Err(Error::DocumentTrashed(_) | Error::DocumentNotFound(_)) => {
-                        return Ok(held("the Document is in Trash or gone"));
-                    }
-                    Err(Error::SelectionNotFound | Error::SelectionAmbiguous) => {
-                        return Ok(held("the passage it asked about can no longer be found"));
-                    }
-                    Err(error) => return Err(error),
-                };
+            let mut excluded: Vec<String> = serde_json::from_str(&request.excluded)?;
+            // A fact is left out of the one message the person removed it from.
+            if own.is_none() {
+                excluded.retain(|id| !id.starts_with(MEMORY_SECTION));
+            }
+            let question = workspace.chat_input_text(message_id)?;
+            let harness = workspace.chat(chat_id)?.harness;
+            let sections = match workspace.agent_context(
+                &discussion_id,
+                &request.agent_id,
+                &question,
+                Some(&harness),
+                &excluded,
+            ) {
+                Ok(sections) => sections,
+                Err(Error::AutomationAgentNotFound(_)) => {
+                    return Ok(held("the Agent is no longer available"));
+                }
+                Err(Error::DocumentTrashed(_) | Error::DocumentNotFound(_)) => {
+                    return Ok(held("the Document is in Trash or gone"));
+                }
+                Err(Error::SelectionNotFound | Error::SelectionAmbiguous) => {
+                    return Ok(held("the passage it asked about can no longer be found"));
+                }
+                Err(error) => return Err(error),
+            };
             if own.is_some() && approved(&sections)? != request.approved {
                 return Ok(held(
                     "the passage changed since you sent this; review it and send again",
                 ));
             }
+            let document_id = workspace
+                .discussion(&discussion_id, 1, 0)?
+                .discussion
+                .source
+                .id;
+            let project = workspace.show_document(&document_id)?.project_id;
+            let retire_session = workspace.session_holds_withdrawn_memory(
+                chat_id,
+                &request.agent_id,
+                project.as_deref(),
+                &excluded,
+            )?;
             Ok(Addressing::Addressed(AddressedInput {
                 participant: request.agent_id.clone(),
                 sections,
+                retire_session,
             }))
         })
     }

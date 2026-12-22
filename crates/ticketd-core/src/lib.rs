@@ -8,7 +8,7 @@ pub use search::{
 mod agent_memory;
 pub use agent_memory::{
     AgentMemory, MAX_MEMORY_CHARS, MemoryRecall, MemoryScope, MemoryStatus, MemoryVersion,
-    NewAgentMemory,
+    NewAgentMemory, memory_recall_isolated,
 };
 mod backlinks;
 pub use backlinks::{

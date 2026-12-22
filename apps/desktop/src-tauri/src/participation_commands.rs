@@ -22,15 +22,17 @@ fn agent_context_preview(
     document_id: String,
     selection: Option<NewSelection>,
     agent_id: String,
+    question: String,
     excluded: Vec<String>,
 ) -> Result<Vec<ContextSection>, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| match &discussion_id {
-            Some(id) => workspace.preview_agent_context(id, &agent_id, &excluded),
+            Some(id) => workspace.preview_agent_context(id, &agent_id, &question, &excluded),
             None => workspace.preview_new_discussion_context(
                 &document_id,
                 selection.as_ref(),
                 &agent_id,
+                &question,
                 &excluded,
             ),
         })

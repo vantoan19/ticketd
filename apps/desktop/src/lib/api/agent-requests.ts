@@ -57,11 +57,17 @@ export const agentRequests = {
     z
       .array(requestSchema)
       .parse(await invoke("discussion_agent_requests", { discussionId })),
-  preview: async (target: AskTarget, agentId: string, excluded: string[]) =>
+  preview: async (
+    target: AskTarget,
+    agentId: string,
+    question: string,
+    excluded: string[],
+  ) =>
     z.array(sectionSchema).parse(
       await invoke("agent_context_preview", {
         ...target,
         agentId,
+        question,
         excluded,
       }),
     ),

@@ -64,7 +64,12 @@ afterEach(cleanup);
 const show = () =>
   render(
     <TestReads>
-      <MemoryList agentId="a1" name="Scout" projects={projects} />
+      <MemoryList
+        agentId="a1"
+        name="Scout"
+        harness="codex"
+        projects={projects}
+      />
     </TestReads>,
   );
 const row = async (text: string) =>
@@ -162,7 +167,12 @@ test("a suggestion is saved only when accepted", async () => {
   bridge.memories = [{ ...saved, id: "s1", status: "suggested" }];
   render(
     <TestReads>
-      <HomeSuggestions agentId="a1" name="Scout" projects={projects} />
+      <HomeSuggestions
+        agentId="a1"
+        name="Scout"
+        harness="codex"
+        projects={projects}
+      />
     </TestReads>,
   );
   expect(await screen.findByText(/Scout suggests remembering/)).toBeTruthy();

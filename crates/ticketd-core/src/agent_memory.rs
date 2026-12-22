@@ -117,6 +117,13 @@ pub struct MemoryRecall<'a> {
     pub excluded: &'a [String],
 }
 
+/// Whether a Harness can keep the memory it shares across its own sessions out of one
+/// session. Saved facts are supplied only where it can; elsewhere they are left out.
+pub fn memory_recall_isolated(harness: &str) -> bool {
+    // Antigravity has no such switch for a single session.
+    matches!(harness, "claude-code" | "codex")
+}
+
 /// The columns both tables share, in the order [`row`] reads them.
 const SHARED: &str = "id, agent_id, project_id, all_projects, text, source, created_at";
 
@@ -423,6 +430,29 @@ impl Workspace {
         })
     }
 
+    fn memory_project<'a>(&self, id: Option<&'a str>) -> Result<Option<&'a str>, Error> {
+        Ok(match id {
+            Some(id) if project_exists(&self.connection, id)? => Some(id),
+            _ => None,
+        })
+    }
+
+    /// Whether the memory revision a session was given may no longer be there: it was
+    /// forgotten, corrected, disputed or does not apply to `project_id` any more.
+    pub(crate) fn memory_withdrawn(
+        &self,
+        id: &str,
+        revision: &str,
+        project_id: Option<&str>,
+    ) -> Result<bool, Error> {
+        let project = self.memory_project(project_id)?;
+        match self.agent_memory(id) {
+            Ok(memory) => Ok(memory.revision != revision || !recallable(&memory, project)),
+            Err(Error::AgentMemoryNotFound(_)) => Ok(true),
+            Err(error) => Err(error),
+        }
+    }
+
     /// The memories to send with one question: this Agent's saved facts in scope that
     /// match it, closest first, up to three within about 600 tokens.
     pub fn recall_agent_memories(
@@ -432,24 +462,13 @@ impl Workspace {
         if !owned_by_an_agent(&self.connection, recall.agent_id)? {
             return Ok(Vec::new());
         }
-        let in_project = match recall.project_id {
-            Some(id) => project_exists(&self.connection, id)?,
-            None => false,
-        };
+        let project = self.memory_project(recall.project_id)?;
         let asked = terms(recall.query);
         let mut matches: Vec<(usize, AgentMemory)> =
             saved(&self.connection, "agent_id", recall.agent_id)?
                 .into_iter()
                 .filter(|memory| {
-                    memory.status == MemoryStatus::Saved
-                        && !recall.excluded.contains(&memory.id)
-                        && match &memory.scope {
-                            Some(MemoryScope::AllProjects) => true,
-                            Some(MemoryScope::Project { project_id }) => {
-                                in_project && recall.project_id == Some(project_id)
-                            }
-                            None => false,
-                        }
+                    !recall.excluded.contains(&memory.id) && recallable(memory, project)
                 })
                 .filter_map(|memory| {
                     let words = terms(&memory.text);
@@ -481,6 +500,16 @@ impl Workspace {
             .take(RECALL_LIMIT)
             .collect())
     }
+}
+
+/// Saved, undisputed, and in scope where `project` is the question's existing Project.
+fn recallable(memory: &AgentMemory, project: Option<&str>) -> bool {
+    memory.status == MemoryStatus::Saved
+        && match &memory.scope {
+            Some(MemoryScope::AllProjects) => true,
+            Some(MemoryScope::Project { project_id }) => project == Some(project_id),
+            None => false,
+        }
 }
 
 fn forget(connection: &Connection, id: &str) -> Result<(), Error> {
