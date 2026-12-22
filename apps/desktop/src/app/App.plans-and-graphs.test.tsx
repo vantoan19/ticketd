@@ -2614,6 +2614,11 @@ test.each(["All tickets", "Plan"])(
       }),
     );
     await user.keyboard("{Escape}");
+    expect(document.activeElement).toBe(
+      screen.getByRole("menuitem", { name: /^Tags/ }),
+    );
+    expect(screen.queryByLabelText("Active filters")).toBeNull();
+    await user.keyboard("{Escape}");
     const bar = await screen.findByLabelText("Active filters");
     expect(bar.textContent).toContain("Tagsboard and ui");
     await vi.waitFor(() => {
@@ -2759,6 +2764,10 @@ test("filter drafts keep every tag and Status when keyboard selection closes a p
         .getByRole("menuitemcheckbox", { name: tag })
         .getAttribute("aria-checked"),
     ).toBe("true");
+  await user.keyboard("{Escape}");
+  expect(document.activeElement).toBe(
+    screen.getByRole("menuitem", { name: /^Tags/ }),
+  );
   await user.keyboard("{Escape}");
   await user.click(within(bar).getByRole("button", { name: "Clear filters" }));
   await screen.findByRole("button", { name: /Other draft row/ });

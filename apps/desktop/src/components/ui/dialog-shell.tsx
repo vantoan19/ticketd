@@ -21,6 +21,7 @@ import {
   ariaKeyShortcuts,
   matchesShortcut,
   shortcutLabel,
+  type ShortcutId,
 } from "@/lib/shortcuts";
 
 /**
@@ -68,7 +69,7 @@ export function DialogShell({
   footerLeading,
   footerNote,
   error,
-  primaryHint,
+  primaryShortcut,
   submitShortcut = false,
   showClose = true,
   initialFocus,
@@ -127,8 +128,8 @@ export function DialogShell({
    * described failure with Retry and Details.
    */
   error?: ReactNode;
-  /** The primary's shortcut, shown as a key inside it ("⌘↵"). */
-  primaryHint?: string;
+  /** Advertises a shortcut handled by the consumer. */
+  primaryShortcut?: ShortcutId;
   /** Enables the shared form submit shortcut and its primary button hint. */
   submitShortcut?: boolean;
   /** The corner Close button; off where the footer holds the only two ways out. */
@@ -167,9 +168,7 @@ export function DialogShell({
   const TitleIcon = titleIcon ?? (capture ? FilePlus2 : null);
   const canSubmit = !blocked && !busy;
   const canDismiss = !busy && !preventDismiss;
-  const submitHint = submitShortcut
-    ? shortcutLabel("dialog-submit-form")
-    : primaryHint;
+  const shortcut = submitShortcut ? "dialog-submit-form" : primaryShortcut;
   const header = (
     <div
       data-slot="dialog-shell-header"
@@ -218,9 +217,7 @@ export function DialogShell({
       // its width and focus; it does not drop out of the tab order.
       disabled={blocked && !busy}
       busy={busy}
-      aria-keyshortcuts={
-        submitShortcut ? ariaKeyShortcuts("dialog-submit-form") : undefined
-      }
+      aria-keyshortcuts={shortcut && ariaKeyShortcuts(shortcut)}
       {...(blocked && { "aria-describedby": reasonId })}
       // Submits here rather than through the form's default action, which an
       // ancestor in the React tree (a rich editor holding the opener) may
@@ -240,7 +237,7 @@ export function DialogShell({
         </span>
       )}
       {primaryLabel}
-      {submitHint && <ButtonKeyHint>{submitHint}</ButtonKeyHint>}
+      {shortcut && <ButtonKeyHint>{shortcutLabel(shortcut)}</ButtonKeyHint>}
     </Button>
   );
   return (
