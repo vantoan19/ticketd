@@ -29,7 +29,7 @@ const required = {
   "Scenario Patterns":
     "create-record edit-record delete-record open-and-dismiss-overlays destructive-actions start-agent-work resume-work agent-progress human-input review-changes approval send-back tool-calls-and-results interrupted-work failed-work verification-results compare",
   "Product Examples":
-    "tickets chats plans documents projects files inbox settings",
+    "tickets chats plans documents projects files inbox settings automations",
 };
 
 const shared = (path) =>
