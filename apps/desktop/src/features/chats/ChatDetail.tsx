@@ -2475,13 +2475,11 @@ export function ChatDetail({
     [snapshot?.chat.links, tabs, mainTabs],
   );
 
-  const activeChatDocumentId = useMemo(() => {
-    if (!tabsPanelOpen || !tabsSnapshot.active) return null;
-    const activeTab = tabsSnapshot.open.find(
-      (tab) => tab.key === tabsSnapshot.active,
-    );
-    return activeTab?.kind === "document" ? activeTab.id : null;
-  }, [tabsPanelOpen, tabsSnapshot.active, tabsSnapshot.open]);
+  const activeTab = tabsPanelOpen
+    ? tabsSnapshot.open.find((tab) => tab.key === tabsSnapshot.active)
+    : undefined;
+  const activeChatDocumentId =
+    activeTab?.kind === "document" ? activeTab.id : null;
 
   const compactLinks = useNarrowPane(layout, 561);
   const narrowLinksViewport = useNarrowLinksViewport();
@@ -2523,16 +2521,18 @@ export function ChatDetail({
   if (!tabsPanelOpen && inspectorMaximized) {
     setInspectorMaximized(false);
   }
-  const singlePaneTabs =
-    tabsPanelOpen &&
+  const singlePaneFile =
+    (activeTab?.kind === "attachment" ||
+      activeTab?.kind === "sent" ||
+      activeTab?.kind === "image") &&
     !besideTicket?.reference &&
     remainingMainWidth(layoutWidth, true, panelWidth, 0) < MIN_MAIN_WIDTH;
-  const maximized = tabsPanelOpen && (singlePaneTabs || inspectorMaximized);
+  const maximized = tabsPanelOpen && (singlePaneFile || inspectorMaximized);
   const pendingRestoreRef = useRef<
     "back" | "close" | "return-from-tabs" | null
   >(null);
   function toggleTabsLayout() {
-    if (singlePaneTabs) {
+    if (singlePaneFile) {
       pendingRestoreRef.current = "return-from-tabs";
       tabs.setPanelOpen(false);
       mainTabs?.registry.setPanelOpen(false);
@@ -3314,7 +3314,7 @@ export function ChatDetail({
           width={panelWidth}
           canvasWidth={layoutWidth}
           expanded={maximized}
-          returnTo={singlePaneTabs ? snapshot.chat.title : undefined}
+          returnTo={singlePaneFile ? snapshot.chat.title : undefined}
           onWidthChange={setPreferredPanelWidth}
           onToggleExpand={toggleTabsLayout}
           besideTicket={besideTicket}
