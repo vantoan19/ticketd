@@ -848,6 +848,9 @@ test("Files folds search in its header and shares the Documents navigator keys a
   fireEvent.change(palette, { target: { value: "attachments" } });
   expect(screen.getByRole("option", { name: /Back to Files/ })).toBeTruthy();
   fireEvent.keyDown(palette, { key: "Escape" });
+  expect(palette).toHaveProperty("value", "");
+  expect(document.activeElement).toBe(palette);
+  fireEvent.keyDown(palette, { key: "Escape" });
   await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(
     within(reopened)
