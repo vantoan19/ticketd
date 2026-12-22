@@ -552,6 +552,57 @@ test("a checkout remote mismatch warns without replacing the saved remote or blo
   });
 });
 
+test("only correcting the remote clears its refusal and the checkout hint stays", async () => {
+  const saved = { ...project, remote: "github.com/team/app" };
+  const refusal = "Project remote github.com/team/archive belongs to Archive.";
+  const hint = "Checkout remotes differ from the saved Project remote.";
+  const suggestion = "The checkout suggests github.com/team/fork.";
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "detect_project_remote")
+      return { suggested: "github.com/team/fork", candidates: [] };
+    if (command === "edit_project")
+      throw { code: "project_remote_taken", message: refusal };
+    return null;
+  });
+  render(<Projects {...props} projects={[saved]} />);
+  await chooseAction("Edit project…");
+  const dialog = within(screen.getByRole("dialog", { name: "Edit project" }));
+  const remote = dialog.getByRole("textbox", { name: "Project remote" });
+  const name = dialog.getByRole("textbox", {
+    name: "Project name",
+    description: "",
+  });
+  fireEvent.change(remote, { target: { value: "github.com/team/archive" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Save project" }));
+  await dialog.findByText(refusal);
+  expect(remote).toHaveProperty("value", "github.com/team/archive");
+  name.focus();
+  fireEvent.change(name, { target: { value: "Renamed" } });
+  remote.focus();
+  expect(document.activeElement).toBe(
+    dialog.getByRole("textbox", {
+      name: "Project remote",
+      description: `${refusal} ${hint} ${suggestion}`,
+    }),
+  );
+  expect(remote.getAttribute("aria-invalid")).toBe("true");
+  fireEvent.change(remote, { target: { value: "github.com/team/app" } });
+  expect(
+    dialog.getByRole("textbox", {
+      name: "Project remote",
+      description: `${hint} ${suggestion}`,
+    }),
+  ).toBe(remote);
+  expect(remote.getAttribute("aria-invalid")).toBeNull();
+  expect(dialog.queryByText(refusal)).toBeNull();
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "edit_project"),
+  ).toHaveLength(1);
+});
+
 test("the project remote can be changed to a checkout candidate or cleared after an inline refusal", async () => {
   const saved = { ...project, remote: "github.com/team/app" };
   vi.mocked(invoke).mockImplementation(async (command, args) => {

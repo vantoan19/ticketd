@@ -1,6 +1,7 @@
 import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -563,19 +564,62 @@ test("a failed evaluate clears the earlier lines and Apply waits for each answer
   ).toBeTruthy();
 });
 
-test("a reference that names no ticket says so in plain words on the field", async () => {
+test("refocusing an unknown canonical reference describes the current error until it is edited", async () => {
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "preview_duplicate_dependencies")
       throw { code: "not_found", message: "ticket 'T-ZZ99' was not found" };
     return [];
   });
   renderReview(vi.fn(async () => {}));
-  const input = screen.getByLabelText("Canonical ticket reference");
+  const name = "Canonical ticket reference";
+  const input = screen.getByRole("textbox", { name });
   fireEvent.change(input, { target: { value: "t-zz99" } });
   submitReview();
   expect(await screen.findByText("No ticket T-ZZ99.")).toBeTruthy();
+  screen.getByRole("button", { name: "Cancel" }).focus();
+  input.focus();
+  expect(document.activeElement).toBe(
+    screen.getByRole("textbox", {
+      name,
+      description: "No ticket T-ZZ99.",
+    }),
+  );
   expect(input.getAttribute("aria-invalid")).toBe("true");
   expect(screen.queryByText(/was not found/)).toBeNull();
+  expect(input).toHaveProperty("value", "t-zz99");
+  fireEvent.change(input, { target: { value: "T-KQ2" } });
+  expect(screen.getByRole("textbox", { name, description: "" })).toBe(input);
+  expect(input.getAttribute("aria-invalid")).toBeNull();
+  expect(screen.queryByText("No ticket T-ZZ99.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(
+    vi.mocked(invoke).mock.calls.map(([command]) => command),
+  ).not.toContain("mark_duplicate_reviewed");
+});
+
+test("a delayed unknown reference does not mark a newer draft invalid", async () => {
+  let rejectPreview!: (reason: unknown) => void;
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (
+      command === "preview_duplicate_dependencies" &&
+      args?.canonical === "T-OLD"
+    )
+      return new Promise((_, reject) => (rejectPreview = reject));
+    return base(command, args);
+  });
+  renderReview(vi.fn(async () => {}));
+  const input = screen.getByRole("textbox", {
+    name: "Canonical ticket reference",
+  });
+  fireEvent.change(input, { target: { value: "T-OLD" } });
+  submitReview();
+  fireEvent.change(input, { target: { value: "T-KQ2" } });
+  await act(async () => rejectPreview({ code: "not_found" }));
+  expect(input.getAttribute("aria-invalid")).toBeNull();
+  expect(screen.queryByText("No ticket T-OLD.")).toBeNull();
+  submitReview();
+  await screen.findByText("Dependencies to review");
 });
 
 test("Apply is disabled while the answer for the choices is on its way", async () => {
