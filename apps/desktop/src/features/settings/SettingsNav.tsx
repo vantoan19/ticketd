@@ -29,6 +29,7 @@ import {
   type SettingsPageId,
 } from "@/features/settings/settings-sections";
 import { useSettingsState } from "@/features/settings/use-settings-state";
+import { SettingsSearchResults } from "@/features/settings/pages/SearchPage";
 import { SetupRing } from "@/features/setup/SetupRing";
 import { useNeeds } from "@/features/settings/use-needs";
 import "@/features/settings/settings.css";
@@ -131,6 +132,12 @@ export function SettingsNav({
     setNavOpen(false);
     onSelect?.(page);
   };
+  const changeQuery = (value: string) => {
+    setQuery(value);
+    if (value.trim() && page !== "search") onSelect?.("search");
+    else if (!value.trim() && page === "search") onSelect?.(cameFrom.current);
+  };
+  const sheetSearch = mobile && page === "search" && !!query.trim();
   const content = (
     <>
       <div className="settings-nav-heading">
@@ -156,28 +163,20 @@ export function SettingsNav({
           </SheetClose>
         )}
       </div>
-      <nav aria-label="Settings sections">
-        {/* A field above the groups: typing shows the results in the page. */}
-        <div className="settings-nav-search">
-          <SearchInput
-            id={SEARCH_INPUT_ID}
-            data-responsive-navigation="settings-search"
-            fill
-            clearable={false}
-            aria-label="Search settings"
-            placeholder="Search settings"
-            value={query}
-            onValueChange={(value) => {
-              setQuery(value);
-              if (value.trim() && selected !== null) onSelect?.("search");
-              else if (!value.trim() && page === "search")
-                onSelect?.(cameFrom.current);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") setNavOpen(false);
-            }}
-          />
-        </div>
+      <div className="settings-nav-search">
+        <SearchInput
+          id={SEARCH_INPUT_ID}
+          data-responsive-navigation="settings-search"
+          fill
+          clearable={false}
+          aria-label="Search settings"
+          placeholder="Search settings"
+          value={query}
+          onValueChange={changeQuery}
+        />
+      </div>
+      {sheetSearch && <SettingsSearchResults />}
+      <nav aria-label="Settings sections" hidden={sheetSearch}>
         {setup && setupRow && (
           <div role="group" aria-label="Setup">
             <ul>
@@ -269,6 +268,12 @@ export function SettingsNav({
           size="nav"
           aria-label="Settings"
           data-settings-nav-sheet=""
+          onEscapeKeyDown={(event) => {
+            if (!sheetSearch) return;
+            event.preventDefault();
+            event.stopPropagation();
+            changeQuery("");
+          }}
         >
           <SheetTitle className="sr-only">Settings</SheetTitle>
           <SheetDescription className="sr-only">

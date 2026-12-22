@@ -159,12 +159,14 @@ export function AttentionCard() {
             variant="top"
             title="Chat notifications"
             titleId="notify-chats-label"
-            description="Approvals, questions, failures and finished turns. Mute one Chat from its menu."
+            description={`Approvals, questions, failures and finished turns. Mute one Chat from its menu.${permission && !allowed ? " Requires system notifications." : ""}`}
+            descriptionId="notify-chats-description"
             trailing={
               // Never a switch that promises what the system drops: until
               // notifications are allowed it reads off. The choice is kept.
               <Switch
                 aria-labelledby="notify-chats-label"
+                aria-describedby="notify-chats-description"
                 checked={allowed && notifyChats}
                 disabled={!allowed}
                 onCheckedChange={changeChats}
