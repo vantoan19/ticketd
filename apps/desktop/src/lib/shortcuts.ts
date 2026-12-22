@@ -443,9 +443,16 @@ export const SHORTCUTS = [
   },
   {
     id: "flow-move",
-    keys: [["J"], ["K"], ["↑"], ["↓"], ["←"], ["→"]],
+    keys: [["J"], ["K"], ["↑"], ["↓"], ["←"], ["→"], ["Home"], ["End"]],
     scope: "Plans",
     label: "Select a Flow ticket",
+    note: "While a Flow card has focus.",
+  },
+  {
+    id: "flow-find",
+    keys: [["/"]],
+    scope: "Plans",
+    label: "Find in Flow",
     note: "While a Flow card has focus.",
   },
   {

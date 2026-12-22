@@ -162,6 +162,7 @@ function Tooltip({
   disabled = false,
   overflowOnly = false,
   openOnPress = false,
+  deferKeyboardFocus = false,
   focusTarget,
   fallbackSide = "top",
 }: {
@@ -177,6 +178,8 @@ function Tooltip({
   overflowOnly?: boolean;
   /** Keeps an icon disclosure available to touch and pointer users on press. */
   openOnPress?: boolean;
+  /** Wait for focus to settle when cards are quickly traversed with the keyboard. */
+  deferKeyboardFocus?: boolean;
   /** Uses an existing focusable control while keeping the child as the hover anchor. */
   focusTarget?: (anchor: HTMLElement) => HTMLElement | null;
 }) {
@@ -200,6 +203,15 @@ function Tooltip({
     content === false ||
     content === "";
   const trigger = React.useRef<HTMLElement | null>(null);
+  const deferredFocus = React.useRef<number | undefined>(undefined);
+  const cancelDeferredFocus = React.useCallback(() => {
+    window.clearTimeout(deferredFocus.current);
+    deferredFocus.current = undefined;
+  }, []);
+  React.useEffect(
+    () => cancelDeferredFocus,
+    [cancelDeferredFocus, deferKeyboardFocus, disabled],
+  );
   const setTrigger = React.useCallback((node: HTMLElement | null) => {
     if (!node) setOpen(false);
     trigger.current = node;
@@ -253,6 +265,7 @@ function Tooltip({
       data-slot="tooltip"
       open={open && !disabled && (!overflowOnly || cut)}
       onOpenChange={(next) => {
+        if (deferKeyboardFocus) cancelDeferredFocus();
         if (next && (disabled || coveredByOverlay(trigger.current))) return;
         setOpen(next);
       }}
@@ -285,9 +298,29 @@ function Tooltip({
           // Inside a dialog the label never opens on focus: it would be the top
           // layer and take the Escape that should close the dialog (after Tab
           // to Close). The control keeps its accessible name.
-          if (!focusFromNavigation() || inDialog(event.currentTarget))
+          if (!focusFromNavigation() || inDialog(event.currentTarget)) {
             event.preventDefault();
+          } else if (deferKeyboardFocus) {
+            event.preventDefault();
+            if (disabled) return;
+            const target = event.currentTarget;
+            cancelDeferredFocus();
+            deferredFocus.current = window.setTimeout(() => {
+              deferredFocus.current = undefined;
+              if (
+                document.activeElement === target &&
+                !coveredByOverlay(target)
+              )
+                setOpen(true);
+            }, DELAY_MS);
+          }
         }}
+        {...(deferKeyboardFocus && {
+          onBlur: cancelDeferredFocus,
+          onKeyDown: (event: React.KeyboardEvent) => {
+            if (!NAVIGATION_KEYS.has(event.key)) cancelDeferredFocus();
+          },
+        })}
       >
         {children}
       </TooltipPrimitive.Trigger>

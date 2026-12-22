@@ -7,6 +7,26 @@ export type FlowBox = {
 };
 export type FlowPoint = { x: number; y: number };
 
+export function connectedFlowTickets(
+  origin: string,
+  edges: ReadonlyArray<{ blocker: string; dependent: string }>,
+) {
+  const links = new Map<string, string[]>();
+  for (const { blocker, dependent } of edges) {
+    const downstream = links.get(blocker);
+    if (downstream) downstream.push(dependent);
+    else links.set(blocker, [dependent]);
+    const upstream = links.get(dependent);
+    if (upstream) upstream.push(blocker);
+    else links.set(dependent, [blocker]);
+  }
+  const seen = new Set([origin]);
+  for (const reference of seen) {
+    for (const next of links.get(reference) ?? []) seen.add(next);
+  }
+  return [...seen];
+}
+
 /** How far under the lowest card a link that skips a lane runs. */
 const LANE_CLEARANCE = 6;
 const CORNER_RADIUS = 8;
