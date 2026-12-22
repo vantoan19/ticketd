@@ -3,6 +3,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useContext,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -15,6 +16,8 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { WaitingGate } from "@/components/ui/waiting";
+import { PlanDiscussions } from "@/features/discussions/PlanDiscussions";
+import { DocumentNavigation } from "@/features/documents/navigation";
 import type { Project } from "@/lib/api/client";
 import type { RecordClickOptions } from "@/features/tabs/record-tab-navigation";
 import { plansClient, type Plan } from "@/lib/api/plans";
@@ -115,6 +118,23 @@ export function PlanOverview({
     return () => observer.disconnect();
   }, [beside]);
   const current = view?.plan.id === plan.id ? view.plan : plan;
+  const openDocument = useContext(DocumentNavigation);
+  const spec =
+    view?.plan.id === plan.id
+      ? (view.documents.find((doc) => doc.id === view.plan.spec_document_id) ??
+        null)
+      : null;
+  const discussions = (
+    <PlanDiscussions
+      key={plan.id}
+      planId={plan.id}
+      spec={spec}
+      readOnly={current.archived}
+      onOpenSpec={() => {
+        if (spec) openDocument?.(spec.id, `Back to ${current.name}`);
+      }}
+    />
+  );
   // The title leads both panes; only the first carries the page's heading id.
   const doneCount = view?.counts.done ?? 0;
   const totalCount = view
@@ -214,7 +234,14 @@ export function PlanOverview({
                   <PlanRecordColumn
                     view={view}
                     state={state}
-                    head={planShown ? head(titleId) : null}
+                    head={
+                      planShown ? (
+                        <>
+                          {head(titleId)}
+                          {discussions}
+                        </>
+                      ) : null
+                    }
                     wrapUp={narrow ? wrapUp : null}
                     visible={shown && planShown}
                     shortcutsActive={shown && planShown && selected === null}

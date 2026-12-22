@@ -31,6 +31,7 @@ export function Thread({
   discussion,
   readOnly,
   selection,
+  canSelect = true,
   reloadKey,
   write,
   onShow,
@@ -38,6 +39,8 @@ export function Thread({
   discussion: Discussion;
   readOnly: boolean;
   selection: NewSelection | null;
+  /** False where the source's text is not on screen to select from. */
+  canSelect?: boolean;
   reloadKey: string;
   write: Write;
   onShow: () => void;
@@ -163,22 +166,25 @@ export function Thread({
         )}
         {!readOnly && changed && (
           <>
-            <Button
-              type="button"
-              variant="outline"
-              size="compact"
-              disabled={!selection}
-              title={selection ? undefined : "Select the new text first"}
-              onClick={() =>
-                void write(
-                  JSON.stringify(["relocate", id, selection]),
-                  "move the comment",
-                  (requestId) => discussions.relocate(id, selection, requestId),
-                )
-              }
-            >
-              Move to selection
-            </Button>
+            {canSelect && (
+              <Button
+                type="button"
+                variant="outline"
+                size="compact"
+                disabled={!selection}
+                title={selection ? undefined : "Select the new text first"}
+                onClick={() =>
+                  void write(
+                    JSON.stringify(["relocate", id, selection]),
+                    "move the comment",
+                    (requestId) =>
+                      discussions.relocate(id, selection, requestId),
+                  )
+                }
+              >
+                Move to selection
+              </Button>
+            )}
             <Button
               type="button"
               variant="ghost"

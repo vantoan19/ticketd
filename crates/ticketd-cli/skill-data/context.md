@@ -64,7 +64,7 @@ and pin commands are available under `document --help`.
 For retryable Activity and Document writes and guarded body edits, load
 `ticketd skills get writes`.
 
-## Discussions on Documents
+## Discussions on Documents and Plans
 
 ```sh
 ticketd discussion list --document DOCUMENT_ID
@@ -80,6 +80,10 @@ whole Document. The quote is the text as it reads, without Markdown marks; add
 `--prefix` or `--suffix` when it appears more than once. `anchor_state` is
 `attached`, `ambiguous` or `missing` after edits; relocate only when the person
 asks, to another quote or with `--whole`.
+
+`list` and `comment` take `--plan PLAN_ID` for a discussion about a whole Plan. Discuss
+a requirement on the Plan's spec Document (`spec_document_id` in `plan show`), so the
+Plan and the spec share one discussion. An archived Plan's discussions are read-only.
 
 ## Document and File tags
 

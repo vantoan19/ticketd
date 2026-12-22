@@ -25,7 +25,7 @@ export const discussionEntrySchema = lazySchema(() =>
 export const discussionSchema = lazySchema(() =>
   z.object({
     id: z.string(),
-    source: z.object({ kind: z.literal("document"), id: z.string() }),
+    source: z.object({ kind: z.enum(["document", "plan"]), id: z.string() }),
     anchor: z
       .object({
         quote: z.string(),
@@ -84,6 +84,14 @@ export const discussions = {
         includeResolved,
         offset,
       }),
+    ),
+  listPlan: async (planId: string, includeResolved: boolean, offset = 0) =>
+    pageSchema.parse(
+      await invoke("plan_discussions", { planId, includeResolved, offset }),
+    ),
+  startOnPlan: async (planId: string, body: string, requestId: string) =>
+    discussionSchema.parse(
+      await invoke("plan_discussion_start", { planId, body, requestId }),
     ),
   thread: async (id: string, offset = 0) =>
     threadSchema.parse(await invoke("discussion_thread", { id, offset })),

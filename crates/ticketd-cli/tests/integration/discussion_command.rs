@@ -91,3 +91,33 @@ fn comment_list_show_resolve_and_relocate_a_passage() {
         Some(2)
     );
 }
+
+#[test]
+fn discuss_a_plan_apart_from_its_spec() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let plan = run(dir, &["plan", "create", "Payments"]);
+    let id = plan["id"].as_str().unwrap();
+
+    let started = run(
+        dir,
+        &[
+            "discussion",
+            "comment",
+            "--plan",
+            id,
+            "--body",
+            "Right order?",
+        ],
+    );
+
+    assert_eq!(started["source"]["kind"], "plan");
+    let list = run(dir, &["discussion", "list", "--plan", id]);
+    assert_eq!(list["discussions"][0]["id"], started["id"]);
+    for refused in [
+        &["discussion", "list"][..],
+        &["discussion", "list", "--plan", id, "--document", id],
+    ] {
+        assert_eq!(invoke(dir, refused).status.code(), Some(2));
+    }
+}

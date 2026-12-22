@@ -423,11 +423,10 @@ enum AttachmentStateArg {
 
 #[derive(Subcommand)]
 enum DiscussionCommand {
-    /// List a Document's discussions, oldest first
+    /// List the discussions of a Document or Plan, oldest first
     List {
-        /// The Document the discussions are on
-        #[arg(long)]
-        document: String,
+        #[command(flatten)]
+        source: SourceArgs,
         /// Include resolved discussions
         #[arg(long)]
         resolved: bool,
@@ -446,10 +445,10 @@ enum DiscussionCommand {
         #[arg(long, default_value_t = 0)]
         offset: u32,
     },
-    /// Start a discussion on a Document, or on a passage of it with --quote
+    /// Start a discussion on a Document or Plan, or on a Document passage with --quote
     Comment {
-        #[arg(long)]
-        document: String,
+        #[command(flatten)]
+        source: SourceArgs,
         #[command(flatten)]
         selection: SelectionArgs,
         #[command(flatten)]
@@ -468,7 +467,7 @@ enum DiscussionCommand {
     Resolve { id: String },
     /// Reopen a resolved discussion
     Reopen { id: String },
-    /// Move a discussion to other words, or to the whole Document
+    /// Move a discussion to other words, or to the whole record
     #[command(group(clap::ArgGroup::new("target").required(true).args(["quote", "whole"])))]
     Relocate {
         id: String,
@@ -478,6 +477,27 @@ enum DiscussionCommand {
         #[arg(long)]
         whole: bool,
     },
+}
+
+#[derive(clap::Args)]
+#[group(required = true, multiple = false)]
+struct SourceArgs {
+    /// The Document the discussions are on
+    #[arg(long)]
+    document: Option<String>,
+    /// The Plan the discussions are on; a requirement in its spec is on the spec Document
+    #[arg(long)]
+    plan: Option<String>,
+}
+
+impl SourceArgs {
+    fn source(self) -> DiscussionSource {
+        match self.plan {
+            Some(id) => DiscussionSource::plan(id),
+            // The argument group guarantees one of the two.
+            None => DiscussionSource::document(self.document.unwrap_or_default()),
+        }
+    }
 }
 
 #[derive(clap::Args)]
@@ -2461,12 +2481,12 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         },
         Command::Discussion { command } => match command {
             DiscussionCommand::List {
-                document,
+                source,
                 resolved,
                 limit,
                 offset,
             } => serde_json::to_string(&workspace.discussions(
-                &DiscussionSource::document(document),
+                &source.source(),
                 resolved,
                 limit,
                 offset,
@@ -2475,14 +2495,14 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 serde_json::to_string(&workspace.discussion(&id, limit, offset)?)?
             }
             DiscussionCommand::Comment {
-                document,
+                source,
                 selection,
                 comment,
             } => bare(retry::write(
                 &mut workspace,
                 comment.request_id.as_deref(),
                 WriteRequest::StartDiscussion {
-                    source: DiscussionSource::document(document),
+                    source: source.source(),
                     selection: selection.selection(),
                     body: read_content(comment.body, comment.body_file)?.unwrap_or_default(),
                     agent: comment.agent,

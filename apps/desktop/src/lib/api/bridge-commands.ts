@@ -291,6 +291,8 @@ export type BridgeCommand =
   | "pinned_documents"
   | "plan_activity"
   | "plan_dependency_graph"
+  | "plan_discussion_start"
+  | "plan_discussions"
   | "plan_evidence_page"
   | "plan_files"
   | "plan_flow"

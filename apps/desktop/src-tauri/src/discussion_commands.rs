@@ -1,4 +1,4 @@
-//! Tauri commands for discussions on a Document. Reading or writing one never starts a
+//! Tauri commands for discussions on a Document or a Plan. Reading or writing one never starts a
 //! Chat or a Turn.
 
 use super::{BridgeFailure, open_workspace};
@@ -39,6 +39,41 @@ fn document_discussions(
             )
         })
         .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn plan_discussions(
+    plan_id: String,
+    include_resolved: bool,
+    offset: u32,
+) -> Result<DiscussionPage, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| {
+            workspace.discussions(
+                &DiscussionSource::plan(plan_id),
+                include_resolved,
+                THREADS_PER_PAGE,
+                offset,
+            )
+        })
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn plan_discussion_start(
+    plan_id: String,
+    body: String,
+    request_id: String,
+) -> Result<Discussion, BridgeFailure> {
+    discussion_of(write(
+        &request_id,
+        WriteRequest::StartDiscussion {
+            source: DiscussionSource::plan(plan_id),
+            selection: None,
+            body,
+            agent: None,
+        },
+    )?)
 }
 
 #[tauri::command]
@@ -113,6 +148,8 @@ fn discussion_relocate(
 
 command_family![
     document_discussions: blocking,
+    plan_discussions: blocking,
+    plan_discussion_start: blocking,
     discussion_thread: blocking,
     discussion_start: blocking,
     discussion_reply: blocking,

@@ -67,6 +67,7 @@ mod library_tag_filters;
 mod managed_worktree_removal;
 mod managed_worktrees;
 mod plan_activity;
+mod plan_discussions;
 mod plan_documents;
 mod plan_files;
 mod plan_moves;

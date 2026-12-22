@@ -77,12 +77,15 @@ const MAX_QUOTE_CHARS: usize = 2_000;
 #[serde(rename_all = "snake_case")]
 pub enum DiscussionSourceKind {
     Document,
+    /// The whole Plan. A requirement in its spec belongs to the spec Document.
+    Plan,
 }
 
 impl DiscussionSourceKind {
     fn as_str(self) -> &'static str {
         match self {
             Self::Document => "document",
+            Self::Plan => "plan",
         }
     }
 }
@@ -95,6 +98,13 @@ pub struct DiscussionSource {
 }
 
 impl DiscussionSource {
+    pub fn plan(id: impl Into<String>) -> Self {
+        Self {
+            kind: DiscussionSourceKind::Plan,
+            id: id.into(),
+        }
+    }
+
     pub fn document(id: impl Into<String>) -> Self {
         Self {
             kind: DiscussionSourceKind::Document,
@@ -338,7 +348,7 @@ fn visible_text(body: &str) -> String {
 
 const COLUMNS: &str = "d.id, d.source_id, d.quote, d.original_quote, d.prefix, d.suffix, \
     d.position, d.revision, d.resolved_at, d.created_at, d.updated_at, \
-    (SELECT count(*) FROM discussion_entries e WHERE e.discussion_id = d.id)";
+    (SELECT count(*) FROM discussion_entries e WHERE e.discussion_id = d.id), d.source_kind";
 
 const ENTRY_COLUMNS: &str =
     "id, discussion_id, parent_id, body, editing_agent, created_at, updated_at";
@@ -367,9 +377,16 @@ fn discussion_row(row: &Row<'_>) -> rusqlite::Result<Discussion> {
             revision: row.get(7)?,
         }),
     };
+    let kind = match row.get::<_, String>(12)?.as_str() {
+        "plan" => DiscussionSourceKind::Plan,
+        _ => DiscussionSourceKind::Document,
+    };
     Ok(Discussion {
         id: row.get(0)?,
-        source: DiscussionSource::document(row.get::<_, String>(1)?),
+        source: DiscussionSource {
+            kind,
+            id: row.get(1)?,
+        },
         anchor,
         anchor_state: AnchorState::Whole,
         resolved_at: row.get(8)?,
@@ -419,11 +436,19 @@ fn source_body(conn: &Connection, source: &DiscussionSource) -> Result<(String, 
             )
             .optional()?
             .ok_or_else(|| Error::DocumentNotFound(source.id.clone())),
+        // A Plan has no passages to select.
+        DiscussionSourceKind::Plan => {
+            crate::plans::get(conn, &source.id)?;
+            Ok((String::new(), false))
+        }
     }
 }
 
-/// The source's text for a write: Trash is read-only until restored.
+/// The source's text for a write: Trash and archived Plans are read-only until restored.
 fn writable_text(conn: &Connection, source: &DiscussionSource) -> Result<SourceText, Error> {
+    if source.kind == DiscussionSourceKind::Plan {
+        crate::plans::ensure_active(conn, &source.id)?;
+    }
     let (body, trashed) = source_body(conn, source)?;
     if trashed {
         return Err(Error::DocumentTrashed(source.id.clone()));
