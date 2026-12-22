@@ -452,6 +452,35 @@ fn one_artifact_is_found_from_each_owner_and_a_pinned_update_keeps_its_version()
 }
 
 #[test]
+fn contenders_are_empty_while_current_is_clear_and_choose_needs_what_was_seen() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("card.txt"), b"first").unwrap();
+    let saved = run(
+        root,
+        &[
+            "artifact",
+            "save",
+            "--title",
+            "Card",
+            "--member",
+            "screen=card.txt",
+        ],
+    );
+    let id = saved["id"].as_str().unwrap();
+    let version = saved["version"]["id"].as_str().unwrap();
+    let contenders = run(root, &["artifact", "contenders", id]);
+    assert_eq!(contenders["current_version_id"], version);
+    assert_eq!(contenders["contenders"], serde_json::json!([]));
+    assert!(
+        !output(root, &["artifact", "choose", id, "--version", version])
+            .status
+            .success(),
+        "--seen is required"
+    );
+}
+
+#[test]
 fn accept_keeps_the_exact_version_and_an_incomplete_one_is_named_and_refused() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

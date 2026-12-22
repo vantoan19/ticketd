@@ -21,6 +21,7 @@ const recordKindSchema = z.enum([
   "ticket_tag_layout",
   "ticket_tag_appearance",
   "attachment_tags",
+  "artifact",
   "record_origin",
 ]);
 export type RecordKind = z.infer<typeof recordKindSchema>;
@@ -61,7 +62,14 @@ const conflictSchema = conflictSummarySchema.extend({
       /** The Activity or Implementation evidence the field is inside, if any. */
       section: z
         .object({
-          kind: z.enum(["activity", "evidence", "plan_event"]),
+          kind: z.enum([
+            "activity",
+            "evidence",
+            "plan_event",
+            "artifact_version",
+            "artifact_choice",
+            "artifact_acceptance",
+          ]),
           /** When the Activity was reported. */
           reported_at: z.string().nullable(),
           /** What the Implementation evidence is named. */

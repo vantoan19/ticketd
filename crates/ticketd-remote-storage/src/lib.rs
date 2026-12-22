@@ -15,6 +15,7 @@ pub enum RemoteKind {
     TicketTagLayout,
     TicketTagAppearance,
     AttachmentTags,
+    Artifact,
     Ticket,
     Document,
     WorkspaceInstructions,
@@ -30,10 +31,11 @@ pub enum RemoteKind {
 }
 
 impl RemoteKind {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::TicketTagLayout,
         Self::TicketTagAppearance,
         Self::AttachmentTags,
+        Self::Artifact,
         Self::Ticket,
         Self::Document,
         Self::WorkspaceInstructions,
@@ -52,6 +54,7 @@ impl RemoteKind {
             Self::TicketTagLayout => "ticket_tag_layout",
             Self::TicketTagAppearance => "ticket_tag_appearance",
             Self::AttachmentTags => "attachment_tags",
+            Self::Artifact => "artifact",
             Self::Document => "document",
             Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plan",

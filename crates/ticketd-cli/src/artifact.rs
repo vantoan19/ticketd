@@ -179,6 +179,8 @@ pub enum ArtifactCommand {
     },
     #[command(flatten)]
     Links(crate::artifact_links::LinkCommand),
+    #[command(flatten)]
+    Choices(crate::artifact_choice::ChoiceCommand),
     /// List every version of an Artifact, including non-current conflicting saves
     History { id: String },
     /// Show an Artifact with its current version, or another of its versions, whether it
@@ -304,6 +306,7 @@ impl ArtifactCommand {
             | Self::Restore { request_id, .. }
             | Self::Accept { request_id, .. }
             | Self::Group { request_id, .. } => request_id.as_deref(),
+            Self::Choices(command) => command.request_id(),
             Self::Find { .. }
             | Self::Check { .. }
             | Self::Edit { .. }
@@ -423,6 +426,13 @@ fn report(outcome: &ArtifactSave, output: &mut impl Write) -> Result<String, Fai
         return Ok(text);
     }
     writeln!(output, "{text}")?;
+    if outcome.artifact.unresolved.is_some() {
+        return Err(format!(
+            "artifact: conflict: current is unresolved between offline saves; your set is kept as version {} and is not current. See artifact contenders {}",
+            outcome.artifact.version.id, outcome.artifact.id
+        )
+        .into());
+    }
     Err(format!(
         "artifact: conflict: current is version {}, not the expected {}; your set is kept as version {} and is not current",
         outcome.artifact.current_version_id,
@@ -577,6 +587,7 @@ pub fn run(
             serde_json::to_string(&workspace.artifact_history(&id)?)?
         }
         ArtifactCommand::Links(command) => crate::artifact_links::run(workspace, command)?,
+        ArtifactCommand::Choices(command) => crate::artifact_choice::run(workspace, command)?,
         ArtifactCommand::Show { id, version } => serde_json::to_string(&Shown {
             review: workspace.artifact_review(&id, version.as_deref())?,
             references: workspace.artifact_references(&id)?,

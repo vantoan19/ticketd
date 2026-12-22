@@ -576,7 +576,11 @@ impl Workspace {
                 }
                 let found = tx
                     .query_row(
-                        "SELECT title, type, current_version_id FROM artifacts WHERE id=?1",
+                        // While saves compete there is no current version to name.
+                        "SELECT title, type, CASE WHEN NOT EXISTS(
+                             SELECT 1 FROM artifact_contenders WHERE artifact_id=?1)
+                             THEN current_version_id END
+                         FROM artifacts WHERE id=?1",
                         [&id],
                         |row| {
                             Ok((
@@ -589,7 +593,7 @@ impl Workspace {
                     .optional()?;
                 let (title, artifact_type, current_version_id) = match found {
                     Some((title, artifact_type, current)) => {
-                        (Some(title), Some(artifact_type), Some(current))
+                        (Some(title), Some(artifact_type), current)
                     }
                     None => (None, None, None),
                 };

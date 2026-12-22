@@ -6,6 +6,7 @@ pub use search::{
     MetadataSelection, TicketMetadata, TicketMetadataPage, TicketRowPage, TicketWithUpdate,
 };
 mod artifact_discovery;
+mod artifact_heads;
 mod artifact_links;
 mod artifacts;
 pub use artifact_discovery::{
@@ -22,9 +23,9 @@ pub use artifacts::grouping::{
     GroupStatus, GroupedArtifact, UndoStatus, UndoneArtifact,
 };
 pub use artifacts::{
-    Artifact, ArtifactAcceptance, ArtifactAvailability, ArtifactEdit, ArtifactHistoryEntry,
-    ArtifactListing, ArtifactMember, ArtifactReview, ArtifactRevision, ArtifactSave,
-    ArtifactSaveStatus, ArtifactSource, ArtifactStart, ArtifactType, ArtifactVersion,
+    Artifact, ArtifactAcceptance, ArtifactAvailability, ArtifactConflict, ArtifactEdit,
+    ArtifactHistoryEntry, ArtifactListing, ArtifactMember, ArtifactReview, ArtifactRevision,
+    ArtifactSave, ArtifactSaveStatus, ArtifactSource, ArtifactStart, ArtifactType, ArtifactVersion,
     MissingArtifactMember, NewArtifact, NewArtifactMember,
 };
 mod backlinks;

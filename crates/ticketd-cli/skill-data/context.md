@@ -184,6 +184,20 @@ accepted, restored or fully exported; `artifact export ID NEW_FOLDER --member
 NAME` copies the available members. After the contents return, `artifact check
 ID --version VERSION_ID` verifies the same exact files again.
 
+Saves made apart, on computers that had not synced, can leave current
+unresolved: `artifact show` then carries `unresolved` with the contenders and
+the base they share, and links that follow current pick none. Read the set you
+need by version ID. Ask the person which to keep, then record it against
+everything you showed them:
+
+```sh
+ticketd artifact contenders ID
+ticketd artifact choose ID --version VERSION_ID --seen VERSION_ID --seen OTHER_ID
+```
+
+Choosing adds no version and keeps the others in history. Combining them is a
+new `revise` after the choice.
+
 Group older Files only when the person asks. `artifact suggest
 [--ticket REF|--plan ID|--project ID]` previews and writes nothing. Show the
 person each proposal's members, order and current version (the last one).

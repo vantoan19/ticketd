@@ -17,6 +17,7 @@ Workspace sync writes every ticket, Document, Plan, project, Automation and Auto
 | Ticket tag appearance   | `ticket_tag_appearances/` | The stored tag name                                   |
 | Managed Attachment tags | `attachment_tags/`        | The Attachment GUID with a `.md` extension            |
 | Record origin           | `record_origins/`         | The record kind and origin GUID                       |
+| Artifact                | `artifacts/`              | The title                                             |
 
 The file name is a readable label. Characters a file system or a Drive listing would not show as typed (`/ \ : * ? " < > |` and control characters) are dropped, each run of them and of spaces becomes one space, and a name longer than 80 characters is cut at a word and ends with `…`. It changes when the title does, may repeat, and is never used to find a record. A record's identity is its GUID, which never changes: it is the `id` field of the header, and ticketd also sets it as a property on the Drive file, which is how a file is found. A file that has no such property, such as one created by hand in the folder, is not a record.
 
@@ -354,6 +355,20 @@ recorded. This also converges if the `"trashed <GUID>"` choice arrives before
 the Document's Trash. The choice suppresses the guide immediately and enables
 Restore when the matching trashed Document arrives. A plain Restore makes the
 guide available to choose again.
+
+### Artifact
+
+An Artifact file is format 13. Its header carries `title`, `summary`, `type`, `origin`, `alternative_of`, `tags` and `links`. `links` is a set of JSON strings, one for each explicit link: the owner's kind and GUID, the pinned version GUID (empty follows current) and the link's origin. Links written in text travel with that text.
+
+After the header comes one `artifact_version` section for each version: `number` (a display label), `predecessor`, `starting_version`, `restored_from`, `kept_aside` (a stale save that never asked to be current), `created_at`, `primary`, `origin` and `members`, the JSON list of each member's name, role, File GUID, payload ID, file name, size and SHA-256. `origin` records the author and device of a save.
+
+An `artifact_choice` section records a person settling versions saved apart: `chosen`, `contenders` (the versions they chose between), `seen` (earlier choices already known), `created_at` and `origin`.
+
+An `artifact_acceptance` section records who accepted one exact version: `version`, `created_at` and `origin`.
+
+A version, a choice and an acceptance never change, so two desktops combine their sections by ID and none is removed. Which version is current is not stored: each desktop derives it from the sections. Versions saved apart from the same base leave it unresolved until a choice names them all.
+
+Every payload a version names is stored in `attachments/` under its payload ID before the file that names it is written, and the File's identity is in `attachments.json`. A file whose payloads cannot be offered from a desktop waits there. A desktop that downloads Files automatically fetches the payloads it is missing and checks each against its SHA-256. Older desktops do not read `artifacts/`. No Chat, draft or path on a disk is written.
 
 ### Automation agent
 

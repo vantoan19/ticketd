@@ -52,7 +52,7 @@ const PENDING_PAGE: usize = 50;
 /// a higher number is not rewritten from here.
 const SHARED_FORMAT: u64 = 1;
 /// The `sync_files.kind` values of records, as opposed to the shared files.
-const RECORDS: &str = "('ticket', 'document', 'plan', 'project', 'automation_agent', 'automation', 'ticket_tag_layout', 'ticket_tag_appearance', 'attachment_tags', 'record_origin')";
+const RECORDS: &str = "('ticket', 'document', 'plan', 'project', 'automation_agent', 'automation', 'ticket_tag_layout', 'ticket_tag_appearance', 'attachment_tags', 'artifact', 'record_origin')";
 
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch(
@@ -951,6 +951,8 @@ named_pending_records! {
         "SELECT reference, title FROM tickets WHERE id = ?1",
     Document("document", "d.id IN (SELECT id FROM documents)") =>
         "SELECT NULL, COALESCE(title, '') FROM documents WHERE id = ?1",
+    Artifact("artifact", "d.id IN (SELECT id FROM artifacts)") =>
+        "SELECT NULL, title FROM artifacts WHERE id = ?1",
     Plan("plan", "d.id IN (SELECT id FROM plans)") =>
         "SELECT NULL, name FROM plans WHERE id = ?1",
     Project("project", "d.id IN (SELECT id FROM projects)") =>
@@ -1976,6 +1978,7 @@ impl Workspace {
         let attach_downloads_started = Instant::now();
         if state.attachment_download == AttachmentDownload::Automatic {
             self.download_attachments(remote, folder)?;
+            self.download_artifact_payloads(remote, folder)?;
         }
         let attachment_downloads_ms = crate::elapsed_ms(attach_downloads_started);
         Ok(SyncRunStats {

@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use crate::{
     Attachment, AttachmentKind, AttachmentPurgeState, Error, RecordOrigin, Workspace,
-    attachment_revisions, attachments, backup, backup_archive,
+    artifact_heads, attachment_revisions, attachments, backup, backup_archive,
     format::{ChangeToken::Moves, Storage, Table, named::Migration},
     provenance::{self, Kind},
     tags, write_scope,
@@ -139,7 +139,7 @@ pub enum ArtifactType {
 }
 
 impl ArtifactType {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Design => "design",
             Self::Image => "image",
@@ -297,7 +297,19 @@ pub struct Artifact {
     pub alternative_of: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Present while offline saves compete. `current_version_id` and, when no version
+    /// was asked for, `version` then hold the base the contenders share.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unresolved: Option<ArtifactConflict>,
     pub version: ArtifactVersion,
+}
+
+/// Versions saved apart that wait for a person to choose one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactConflict {
+    pub base_version_id: String,
+    /// In a stable order that says nothing about which to pick.
+    pub contenders: Vec<ArtifactVersion>,
 }
 
 /// One row of the Artifact list.
@@ -312,6 +324,9 @@ pub struct ArtifactListing {
     pub number: u32,
     pub primary: String,
     pub member_count: u32,
+    /// Offline saves compete; the fields above describe their shared base.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unresolved: bool,
 }
 
 const TITLE_LIMIT: usize = 1000;
@@ -410,7 +425,7 @@ pub(crate) fn retained_locators(connection: &Connection) -> Result<Vec<(String, 
         .collect::<Result<_, _>>()?)
 }
 
-fn locator(file_id: &str, payload_id: &str, filename: &str) -> String {
+pub(crate) fn locator(file_id: &str, payload_id: &str, filename: &str) -> String {
     format!(
         "{}/bytes/{filename}",
         attachment_revisions::payload_directory(file_id, payload_id)
@@ -629,6 +644,7 @@ impl Workspace {
                 current_version_id: version.id.clone(),
                 alternative_of: start.map(|start| start.artifact_id.clone()),
                 tags: Vec::new(),
+                unresolved: None,
                 version,
             };
             tx.execute(
@@ -708,10 +724,12 @@ impl Workspace {
                 expected_version_id: expected.clone(),
                 artifact,
             };
-            if version_key(&current.version) == submitted {
+            let unresolved = current.unresolved.is_some();
+            if !unresolved && version_key(&current.version) == submitted {
                 return Ok(outcome(ArtifactSaveStatus::Unchanged, current));
             }
-            let stale = current.current_version_id != expected;
+            // While saves compete nothing else can take current: choose first.
+            let stale = unresolved || current.current_version_id != expected;
             if stale {
                 for id in submissions_from(tx, artifact_id, &expected)? {
                     let kept = read_artifact(tx, artifact_id, Some(&id))?;
@@ -740,7 +758,12 @@ impl Workspace {
                 members,
             };
             insert_version(tx, artifact_id, &version)?;
-            if !stale {
+            if stale {
+                tx.execute(
+                    "INSERT INTO artifact_kept_aside(version_id, artifact_id) VALUES (?1, ?2)",
+                    params![version.id, artifact_id],
+                )?;
+            } else {
                 set_current(tx, artifact_id, &version.id)?;
             }
             let status = if stale {
@@ -789,6 +812,11 @@ impl Workspace {
                 expected_version_id: expected_version_id.to_owned(),
                 artifact,
             };
+            if current.unresolved.is_some() {
+                return Err(invalid(
+                    "conflict: current is unresolved; choose a version first. Nothing was restored",
+                ));
+            }
             if current.current_version_id != expected_version_id {
                 // The same restore, already applied by an independent repeat.
                 if current.version.restored_from_id.as_deref() == Some(version_id)
@@ -875,7 +903,9 @@ impl Workspace {
     /// Every version, oldest first.
     pub fn artifact_history(&self, id: &str) -> Result<Vec<ArtifactHistoryEntry>, Error> {
         crate::read_scope::run(&self.connection, |tx| {
-            let current = read_artifact(tx, id, None)?.current_version_id;
+            let artifact = read_artifact(tx, id, None)?;
+            let current = artifact.current_version_id;
+            let unresolved = artifact.unresolved.is_some();
             let mut statement = tx.prepare(
                 "SELECT id, number, predecessor_id, starting_version_id, restored_from_id, origin
                  FROM artifact_versions WHERE artifact_id=?1 ORDER BY rowid",
@@ -884,7 +914,7 @@ impl Workspace {
                 .query_map([id], |row| {
                     let id: String = row.get(0)?;
                     Ok(ArtifactHistoryEntry {
-                        current: id == current,
+                        current: !unresolved && id == current,
                         id,
                         number: row.get(1)?,
                         predecessor_id: row.get(2)?,
@@ -1150,7 +1180,7 @@ impl Workspace {
                  FROM artifacts a JOIN artifact_versions v ON v.id = a.current_version_id
                  ORDER BY a.rowid DESC LIMIT ?1 OFFSET ?2",
             )?;
-            Ok(statement
+            statement
                 .query_map(params![limit.min(1000), offset], |row| {
                     Ok(ArtifactListing {
                         id: row.get(0)?,
@@ -1161,9 +1191,18 @@ impl Workspace {
                         number: row.get(5)?,
                         primary: row.get(6)?,
                         member_count: row.get(7)?,
+                        unresolved: false,
                     })
                 })?
-                .collect::<Result<_, _>>()?)
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .map(|mut listing| {
+                    listing.unresolved = !artifact_heads::heads(tx, &listing.id)?
+                        .contenders
+                        .is_empty();
+                    Ok(listing)
+                })
+                .collect::<Result<_, Error>>()
         })
     }
 
@@ -1192,6 +1231,11 @@ impl Workspace {
             return Err(Error::FileExists(destination.into()));
         }
         let artifact = self.artifact(id, version)?;
+        if version.is_none() && artifact.unresolved.is_some() {
+            return Err(invalid(format!(
+                "current is unresolved; export one version by ID, or choose first (artifact contenders {id})"
+            )));
+        }
         let members = &artifact.version.members;
         if let Some(name) = names
             .iter()
@@ -1335,7 +1379,7 @@ fn commit_member(
     }
 }
 
-fn insert_version(
+pub(crate) fn insert_version(
     tx: &Connection,
     artifact_id: &str,
     version: &ArtifactVersion,
@@ -1389,7 +1433,11 @@ pub(crate) fn artifact_type(row: &Row<'_>, index: usize) -> rusqlite::Result<Art
     })
 }
 
-fn read_artifact(tx: &Connection, id: &str, version: Option<&str>) -> Result<Artifact, Error> {
+pub(crate) fn read_artifact(
+    tx: &Connection,
+    id: &str,
+    version: Option<&str>,
+) -> Result<Artifact, Error> {
     let (title, summary, artifact_type, origin, current_version_id, alternative_of) = tx
         .query_row(
             "SELECT title, summary, type, origin, current_version_id, alternative_of_id
@@ -1412,7 +1460,45 @@ fn read_artifact(tx: &Connection, id: &str, version: Option<&str>) -> Result<Art
                 "'{id}' was not found; use artifact list to find an Artifact ID"
             ))
         })?;
-    let version_id = version.unwrap_or(&current_version_id);
+    let version = read_version(tx, id, version.unwrap_or(&current_version_id))?;
+    let heads = artifact_heads::heads(tx, id)?;
+    let unresolved = if heads.contenders.is_empty() {
+        None
+    } else {
+        Some(ArtifactConflict {
+            base_version_id: heads.resting,
+            contenders: heads
+                .contenders
+                .iter()
+                .map(|contender| read_version(tx, id, contender))
+                .collect::<Result<_, _>>()?,
+        })
+    };
+    let tags = tx
+        .prepare_cached(
+            "SELECT tag_name FROM artifact_tags WHERE artifact_id=?1 ORDER BY tag_name",
+        )?
+        .query_map([id], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(Artifact {
+        id: id.to_owned(),
+        title,
+        summary,
+        artifact_type,
+        origin,
+        current_version_id,
+        alternative_of,
+        tags,
+        unresolved,
+        version,
+    })
+}
+
+pub(crate) fn read_version(
+    tx: &Connection,
+    id: &str,
+    version_id: &str,
+) -> Result<ArtifactVersion, Error> {
     let mut version = tx
         .query_row(
             "SELECT id, number, predecessor_id, origin, primary_member, starting_version_id,
@@ -1452,23 +1538,7 @@ fn read_artifact(tx: &Connection, id: &str, version: Option<&str>) -> Result<Art
             })
         })?
         .collect::<Result<_, _>>()?;
-    let tags = tx
-        .prepare_cached(
-            "SELECT tag_name FROM artifact_tags WHERE artifact_id=?1 ORDER BY tag_name",
-        )?
-        .query_map([id], |row| row.get(0))?
-        .collect::<Result<_, _>>()?;
-    Ok(Artifact {
-        id: id.to_owned(),
-        title,
-        summary,
-        artifact_type,
-        origin,
-        current_version_id,
-        alternative_of,
-        tags,
-        version,
-    })
+    Ok(version)
 }
 
 /// Remove a folder that a save published and never committed. The caller holds the upload
