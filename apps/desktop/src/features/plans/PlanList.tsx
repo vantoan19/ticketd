@@ -3,6 +3,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -14,6 +15,10 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { ManagementPage, PageHeader } from "@/components/ui/page-header";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useStatusLine } from "@/components/ui/use-status-line";
+import {
+  useGroupedListFocus,
+  type GroupedListItemProps,
+} from "@/components/ui/use-grouped-list";
 import { useOwnerEndingGuard } from "@/features/tabs/owner-ending";
 import { WaitingGate } from "@/components/ui/waiting";
 import { describeFailure } from "@/lib/api/describe-failure";
@@ -271,6 +276,8 @@ function PlanIndexRows({
     ...pinnedOrder.filter((id) => current.has(id)),
     ...arrived.map((plan) => plan.id),
   ];
+  const list = useRef<HTMLUListElement>(null);
+  const focus = useGroupedListFocus(list, order, "list-move");
   const failed = plans.flatMap((plan) => {
     const row = observations.get(plan.id);
     return row?.failure ? [{ failure: row.failure, retry: row.retry }] : [];
@@ -289,6 +296,7 @@ function PlanIndexRows({
         />
       )}
       <ul
+        ref={list}
         className={loading ? undefined : "plan-index-list"}
         hidden={loading}
         role="list"
@@ -303,6 +311,7 @@ function PlanIndexRows({
               plan={plan}
               step={index + 1}
               onOpen={() => onOpen(id)}
+              focus={focus.item(id)}
               observe={observe}
             >
               {archived && (
@@ -338,12 +347,14 @@ function ReadPlanIndexRow({
   plan,
   step,
   onOpen,
+  focus,
   observe,
   children,
 }: {
   plan: Plan;
   step: number;
   onOpen: () => void;
+  focus: GroupedListItemProps;
   observe: (id: string, row: RowObservation) => void;
   children: ReactNode;
 }) {
@@ -369,6 +380,7 @@ function ReadPlanIndexRow({
             plan={plan}
             data={value ?? unknownPlanData}
             onOpen={onOpen}
+            focus={focus}
           >
             {children}
           </PlanIndexRow>
