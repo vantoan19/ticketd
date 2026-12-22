@@ -1881,10 +1881,14 @@ test("an approval's reason sets its `code spans` in mono, without the backticks"
   );
 });
 
-test("a pending approval shows its command below the reason in the dock", async () => {
+test("a pending approval shows its command and working folder below the reason in the dock", async () => {
   await open(
     one({ id: "c1", title: "Limiter", activity: "waiting" }, [
-      { ...approval, reason: "Allow installing the PagerDuty client?" },
+      {
+        ...approval,
+        reason: "Allow installing the PagerDuty client?",
+        folder: "/workspace/payment-retries/checks",
+      },
     ]),
   );
   const request = screen.getByRole("group", {
@@ -1892,6 +1896,9 @@ test("a pending approval shows its command below the reason in the dock", async 
   });
   const command = within(request).getByText("npm install @pagerduty/pdjs");
   expect(command.closest("pre")).toBeTruthy();
+  expect(
+    within(request).getByText("Working folder").parentElement?.textContent,
+  ).toContain("/workspace/payment-retries/checks");
   expect(
     within(request).getByRole("heading", {
       name: "Codex wants to run",
@@ -3717,7 +3724,7 @@ test("Antigravity's native quota diagnostic is shown once with both failure stat
     ),
   );
 
-  const notice = screen.getByRole("alert");
+  const notice = await screen.findByRole("alert");
   const pane = notice.closest(".chat-body");
   expect(pane?.textContent?.split(diagnostic.trim())).toHaveLength(2);
   expect(conversation().getByText(diagnostic.trim())).toBeTruthy();
