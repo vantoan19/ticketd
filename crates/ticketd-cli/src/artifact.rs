@@ -200,7 +200,7 @@ pub enum ArtifactCommand {
         #[arg(long)]
         request_id: Option<String>,
     },
-    /// Undo a grouping. Artifacts changed since are kept and reported; Files stay as they are
+    /// Undo a grouping. Artifacts changed, linked or accepted since are kept; Files stay as they are
     Ungroup {
         /// The grouping ID that `artifact group` printed
         grouping: String,

@@ -337,7 +337,7 @@ fn record_of(tx: &Connection, kind: &str, id: &str) -> Result<Option<String>, Er
 }
 
 /// References matching `filter`, oldest first, without those whose owner is gone.
-fn references(
+pub(crate) fn references(
     tx: &Connection,
     filter: &str,
     values: impl rusqlite::Params,

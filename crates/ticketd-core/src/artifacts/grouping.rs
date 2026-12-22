@@ -2,7 +2,8 @@
 //!
 //! A proposal names exact File revisions and fingerprints what the person reviewed.
 //! Confirming checks those fingerprints under the write lock. Undo removes only the
-//! Artifacts that nothing has changed since, and never touches a File.
+//! Artifacts that nothing has changed, linked, pinned or accepted since, and never touches
+//! a File.
 //!
 //! **A later slice that lets something else change or point at an Artifact must add it
 //! to [`State`]**, or undo would remove it.
@@ -20,7 +21,7 @@ use super::{
     read_artifact, version_key,
 };
 use crate::{
-    Error, RecordOrigin, Workspace, attachment_revisions, attachments,
+    Error, RecordOrigin, Workspace, artifact_links, attachment_revisions, attachments,
     format::{ChangeToken::Moves, Storage, Table, named::Migration},
     provenance, write_scope,
 };
@@ -214,6 +215,10 @@ struct State {
     version_ids: BTreeSet<String>,
     tags: BTreeSet<String>,
     alternatives: BTreeSet<String>,
+    /// Links and pins whose owner still exists.
+    references: BTreeSet<(String, String, Option<String>, String)>,
+    acceptances: BTreeSet<String>,
+    contenders: BTreeSet<String>,
 }
 
 fn read_state(tx: &Connection, id: &str) -> Result<Option<State>, Error> {
@@ -240,6 +245,21 @@ fn read_state(tx: &Connection, id: &str) -> Result<Option<State>, Error> {
         version_ids: ids("SELECT id FROM artifact_versions WHERE artifact_id=?1")?,
         tags: artifact.tags.into_iter().collect(),
         alternatives: ids("SELECT id FROM artifacts WHERE alternative_of_id=?1")?,
+        references: artifact_links::references(tx, "artifact_id=?1", [id])?
+            .into_iter()
+            .map(|(_, reference)| {
+                let owner = reference.owner;
+                (
+                    owner.kind,
+                    owner.id,
+                    reference.pinned_version_id,
+                    reference.via,
+                )
+            })
+            .collect(),
+        acceptances: ids("SELECT a.id FROM artifact_acceptances a
+             JOIN artifact_versions v ON v.id = a.version_id WHERE v.artifact_id=?1")?,
+        contenders: ids("SELECT version_id FROM artifact_contenders WHERE artifact_id=?1")?,
     }))
 }
 
@@ -259,6 +279,15 @@ fn changes(created: &State, now: &State) -> Option<String> {
     }
     if !now.alternatives.is_subset(&created.alternatives) {
         found.push("an alternative started from it");
+    }
+    if !now.references.is_subset(&created.references) {
+        found.push("it was linked or pinned from other work");
+    }
+    if !now.acceptances.is_subset(&created.acceptances) {
+        found.push("a version was accepted");
+    }
+    if !now.contenders.is_subset(&created.contenders) {
+        found.push("its current version is unresolved");
     }
     if found.is_empty() && now != created {
         found.push("it changed");
@@ -519,8 +548,8 @@ impl Workspace {
         })
     }
 
-    /// Remove the Artifacts of a batch that nothing has changed since. The others are
-    /// kept and reported. No File, revision or link is touched.
+    /// Remove the Artifacts of a batch that nothing has changed, linked, pinned or accepted
+    /// since. The others are kept and reported. No File, revision or link is touched.
     pub fn undo_artifact_grouping(
         &mut self,
         grouping_id: &str,

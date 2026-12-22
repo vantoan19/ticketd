@@ -4,9 +4,9 @@ use std::fs;
 
 use rusqlite::Connection;
 use ticketd_core::{
-    ArtifactEdit, ArtifactGroupingPlan, ArtifactProposal, ArtifactRevision, ArtifactSource,
-    ArtifactSuggestionScope, ArtifactSuggestions, ArtifactType, Attachment, GroupStatus,
-    NewArtifactMember, UndoStatus, Workspace,
+    ArtifactEdit, ArtifactGroupingPlan, ArtifactOwner, ArtifactPin, ArtifactProposal,
+    ArtifactRevision, ArtifactSource, ArtifactSuggestionScope, ArtifactSuggestions, ArtifactType,
+    Attachment, GroupStatus, NewArtifactMember, UndoStatus, Workspace,
 };
 
 struct Desk {
@@ -404,6 +404,60 @@ fn undo_keeps_an_artifact_that_was_revised_or_edited_since() {
         pairs(&[("alpha-v2.txt", "later work")])
     );
     assert_eq!(desk.workspace.artifacts(10, 0).unwrap().len(), 2);
+}
+
+#[test]
+fn undo_keeps_an_artifact_that_was_linked_pinned_or_accepted_since() {
+    let mut desk = Desk::new();
+    let ticket = desk.ticket();
+    for stem in ["alpha", "beta", "gamma", "omega"] {
+        desk.attached(&ticket, &format!("{stem}.txt"), "one");
+        desk.attached(&ticket, &format!("{stem}-v2.txt"), "two");
+    }
+    let proposals = desk.suggest().proposals;
+    let result = desk.confirm(proposals);
+    let made: Vec<_> = result
+        .groups
+        .iter()
+        .map(|g| {
+            (
+                g.artifact_id.clone().unwrap(),
+                g.current_version_id.clone().unwrap(),
+            )
+        })
+        .collect();
+    let owner = ArtifactOwner::Ticket(ticket);
+    desk.workspace
+        .link_artifact(&made[0].0, &owner, &ArtifactPin::Default, None)
+        .unwrap();
+    desk.workspace
+        .link_artifact(&made[1].0, &owner, &ArtifactPin::Current, None)
+        .unwrap();
+    desk.workspace
+        .accept_artifact("accept", &made[2].0, &made[2].1, None)
+        .unwrap();
+
+    let undone = desk
+        .workspace
+        .undo_artifact_grouping(&result.grouping_id.unwrap())
+        .unwrap();
+    let outcomes: Vec<_> = undone
+        .artifacts
+        .iter()
+        .map(|a| (a.status, a.reason.as_deref()))
+        .collect();
+    let linked = Some("it was linked or pinned from other work");
+    assert_eq!(
+        outcomes,
+        [
+            (UndoStatus::Kept, linked),
+            (UndoStatus::Kept, linked),
+            (UndoStatus::Kept, Some("a version was accepted")),
+            (UndoStatus::Removed, None),
+        ]
+    );
+    assert_eq!(desk.workspace.linked_artifacts(&owner).unwrap().len(), 2);
+    assert_eq!(desk.workspace.artifacts(10, 0).unwrap().len(), 3);
 }
 
 #[test]
