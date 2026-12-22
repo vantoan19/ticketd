@@ -28,11 +28,14 @@ export function FlowView({
   shape,
   selected,
   start,
+  followSelection = false,
 }: {
   shape: string;
   selected: string | null;
   /** What to show first while nothing is selected, as the steps a run reached. */
   start?: string[];
+  /** Reveals a card selected from outside the canvas, such as a timeline. */
+  followSelection?: boolean;
 }) {
   const flow = useReactFlow();
   const width = useStore((state) => state.width);
@@ -105,6 +108,9 @@ export function FlowView({
   // leaves the view where the person put it.
   const refit = useEffectEvent(fit);
   useEffect(() => refit(), [shape, width, height]);
+  useEffect(() => {
+    if (followSelection && selected) refit();
+  }, [followSelection, selected]);
   // The canvas is moved by a transform, not scrolled, so the browser does not
   // bring a focused card or + into view by itself.
   useEffect(() => {

@@ -108,19 +108,21 @@ export function RunNotices({
             aria-label={`${nameOf(run)} needs attention`}
             className="mb-6"
           >
-            <AlertTitle>
-              {nameOf(run)} needs attention · {chatTime(run.created_at)}
-            </AlertTitle>
-            {(run.reason || run.automation_deleted) && (
-              <AlertDescription>
-                {[
-                  run.reason,
-                  run.automation_deleted && "Its Automation was deleted.",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-              </AlertDescription>
-            )}
+            <div data-ticket-notice-message className="run-notice-message">
+              <AlertTitle>
+                {nameOf(run)} needs attention · {chatTime(run.created_at)}
+              </AlertTitle>
+              {(run.reason || run.automation_deleted) && (
+                <AlertDescription>
+                  {[
+                    run.reason,
+                    run.automation_deleted && "Its Automation was deleted.",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                </AlertDescription>
+              )}
+            </div>
             <AlertActions
               leading={
                 <Button

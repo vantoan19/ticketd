@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -313,10 +314,24 @@ export function AutomationsView({
       ? automations?.find((a) => a.id === openId)
       : undefined;
   const listedRun = tab === "runs" ? openId : null;
+  const returningToRun = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const id = returningToRun.current;
+    if (listedRun || !id) return;
+    returningToRun.current = null;
+    const rows =
+      workspaceRef.current?.querySelectorAll<HTMLButtonElement>(
+        "[data-run-id]",
+      );
+    Array.from(rows ?? [])
+      .find((row) => row.dataset.runId === id)
+      ?.focus();
+  }, [listedRun]);
   /** The page's run navigation; without it (the view alone) the run opens here. */
   const navigate = use(RunNavigation);
   const openListedRun = (id: string) => (navigate ?? setOpenId)(id);
   const close = () => {
+    returningToRun.current = listedRun;
     setExpanded(false);
     setOpenId(null);
   };

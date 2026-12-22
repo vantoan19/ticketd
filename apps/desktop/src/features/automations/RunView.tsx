@@ -13,6 +13,8 @@ import {
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
+import { Item } from "@/components/ui/item";
+import { useGroupedListFocus } from "@/components/ui/use-grouped-list";
 import { conditionsLine } from "@/features/automations/automation-text";
 import { TRIGGER_ID } from "@/features/automations/canvas-layout";
 import {
@@ -42,10 +44,12 @@ import { StepPanel } from "@/features/automations/StepPanel";
 import { TakenOverLine } from "@/features/automations/TakenOver";
 import { ChatDetail } from "@/features/chats/ChatDetail";
 import { duration } from "@/features/chats/model";
+import { useChatFeature } from "@/features/chats/use-chats";
 import { useWaitingDelay } from "@/lib/waiting";
 import { client, type Project } from "@/lib/api/client";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { useVisible } from "@/lib/workspace-reads";
+import "./run-view.css";
 
 const runPhase = (status: AutomationRunDetail["status"]) =>
   status === "queued" ? 0 : status === "running" ? 1 : 2;
@@ -151,6 +155,9 @@ function RunPanel({
             <StepMark state={state} />
             {state === "failed" ? <strong>{label}</strong> : label}
           </p>
+          {state === "not_run" && (
+            <p className="flow-panel-note">This run did not reach this step.</p>
+          )}
           {record?.reason && <p className="run-reason">{record.reason}</p>}
           {handled && (
             <p className="flow-panel-note">
@@ -209,6 +216,70 @@ function RunPanel({
   );
 }
 
+function RunTimeline({
+  run,
+  agents,
+  selected,
+  onSelect,
+}: {
+  run: AutomationRunDetail;
+  agents: AutomationAgent[];
+  selected: string | null;
+  onSelect: (id: string, opener: HTMLButtonElement) => void;
+}) {
+  const timeline = useRef<HTMLOListElement>(null);
+  const steps = new Map(
+    everyStep(run.definition.steps).map((step) => [step.id, step]),
+  );
+  const entries = [
+    { id: TRIGGER_ID, card: triggerCard(run.definition.trigger), record: null },
+    ...run.steps.flatMap((record) => {
+      const step = steps.get(record.step_id);
+      return step
+        ? [{ id: step.id, card: stepCard(step, agents), record }]
+        : [];
+    }),
+  ];
+  const focus = useGroupedListFocus(
+    timeline,
+    entries.map((entry) => entry.id),
+    "list-move",
+    selected ?? undefined,
+  );
+  return (
+    <div className="run-timeline q-scroll">
+      <h3 className="text-sm font-medium">Execution timeline</h3>
+      <ol ref={timeline} aria-label="Execution timeline">
+        {entries.map(({ id, card, record }) => (
+          <li key={id}>
+            <Item asChild variant="navigator">
+              <button
+                type="button"
+                className="run-entry"
+                aria-pressed={id === selected}
+                data-open={id === selected || undefined}
+                {...focus.item(id)}
+                onClick={(event) => onSelect(id, event.currentTarget)}
+              >
+                <span>{cardName(card)}</span>
+                {record && (
+                  <span className="flow-card-status">
+                    <StepMark state={record.status} />
+                    {STEP_STATE_LABELS[record.status]}
+                    {record.ended_at &&
+                      record.started_at &&
+                      ` · ${duration(Date.parse(record.ended_at) - Date.parse(record.started_at))}`}
+                  </span>
+                )}
+              </button>
+            </Item>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
 /**
  * One run on the read-only canvas. It follows the Workspace, so each step's
  * status changes as the run goes. A run in progress can be stopped; a finished
@@ -242,6 +313,9 @@ export function RunView({
   onRead: ReportRead;
 }) {
   const catalog = useHarnessCatalog();
+  const { requestChat } = useChatFeature();
+  const untilTakenOver = useRef<string | null>(null);
+  const panelOpener = useRef<HTMLButtonElement | null>(null);
   const { entries: sources } = useSources();
   const headingId = useId();
   const [run, setRun] = useState<AutomationRunDetail | null>(null);
@@ -353,7 +427,22 @@ export function RunView({
         ? ` and ${harness?.name} uses your own approval settings`
         : "";
 
+  useEffect(() => {
+    if (
+      !visible ||
+      !chat ||
+      untilTakenOver.current !== chat ||
+      ownedStep ||
+      run?.status !== "taken_over"
+    )
+      return;
+    untilTakenOver.current = null;
+    setChat(null);
+    requestChat({ kind: "open", chatId: chat, retention: "active" });
+  }, [chat, ownedStep, requestChat, run, visible]);
+
   const viewRun = () => {
+    untilTakenOver.current = null;
     setChat(null);
     if (visible) void load();
   };
@@ -416,7 +505,9 @@ export function RunView({
     const card = selected;
     setSelected(null);
     // Back to the card the panel was opened from.
-    if (card) focusCard(card);
+    if (panelOpener.current?.isConnected) panelOpener.current.focus();
+    else if (card) focusCard(card);
+    panelOpener.current = null;
   };
   const active = run?.status === "queued" || run?.status === "running";
   const panel = run && selected && (
@@ -424,13 +515,28 @@ export function RunView({
       run={run}
       agents={agents}
       selected={selected}
-      onOpenChat={setChat}
+      onOpenChat={(chatId) => {
+        untilTakenOver.current = run.steps.some(
+          (step) => step.chat_id === chatId && step.chat_owned,
+        )
+          ? chatId
+          : null;
+        setChat(chatId);
+      }}
       onClose={closePanel}
     />
   );
   return (
-    <section className="ticket-detail chat-pane" aria-labelledby={headingId}>
-      <div className="detail-header">
+    <section
+      className="ticket-detail chat-pane run-view"
+      aria-labelledby={headingId}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.defaultPrevented) return;
+        event.stopPropagation();
+        onBack();
+      }}
+    >
+      <div className="detail-header run-header">
         <div className="detail-title-group">
           <IconButton label="Back to runs" onClick={onBack}>
             <ArrowLeft aria-hidden />
@@ -548,15 +654,35 @@ export function RunView({
         {ended}
       </p>
       {run && (
-        <div className="flow-body" data-panel={panel ? undefined : "none"}>
+        <div className="run-body">
           <RunCanvas
             run={run}
             agents={agents}
             only={conditionsLine(run.definition.conditions, projects, sources)}
             selected={(panel && selected) || null}
-            onSelect={setSelected}
+            onSelect={(step) => {
+              panelOpener.current = null;
+              setSelected(step);
+            }}
           />
-          {panel}
+          <div className="run-history" data-inspecting={!!panel}>
+            <RunTimeline
+              run={run}
+              agents={agents}
+              selected={(panel && selected) || null}
+              onSelect={(id, opener) => {
+                panelOpener.current = opener;
+                if (id === selected) {
+                  opener
+                    .closest(".run-history")
+                    ?.querySelector<HTMLElement>(".flow-panel")
+                    ?.focus();
+                }
+                setSelected(id);
+              }}
+            />
+            {panel}
+          </div>
         </div>
       )}
     </section>
