@@ -2668,6 +2668,7 @@ test.each(["ArrowLeft", "Escape"])(
       fireEvent.keyDown(choice, { key: exitKey });
       expect(screen.queryByRole("menu", { name: "Tags" })).toBeNull();
       expect(document.activeElement).toBe(tags);
+      fireEvent.keyDown(tags, { key: "ArrowLeft" });
       // The old hover timer must not reopen a submenu the person just left.
       await act(async () => {
         await vi.advanceTimersByTimeAsync(101);

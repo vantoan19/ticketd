@@ -402,19 +402,36 @@ function DropdownMenuSubTrigger({
       {...props}
       onClick={(event) => {
         onClick?.(event);
-        if (!event.defaultPrevented) submenu?.renewOpenIntent();
+        if (!event.defaultPrevented && !props.disabled)
+          submenu?.renewOpenIntent();
       }}
       onKeyDown={(event) => {
         onKeyDown?.(event);
         if (
-          !event.defaultPrevented &&
-          ["ArrowLeft", "ArrowRight", "Enter", " "].includes(event.key)
+          event.defaultPrevented ||
+          props.disabled ||
+          event.target !== event.currentTarget
+        )
+          return;
+        const dir = event.currentTarget
+          .closest('[role="menu"]')
+          ?.getAttribute("dir");
+        const openArrow = dir === "rtl" ? "ArrowLeft" : "ArrowRight";
+        if (
+          event.key === openArrow ||
+          event.key === "Enter" ||
+          event.key === " "
         )
           submenu?.renewOpenIntent();
       }}
       onPointerMove={(event) => {
         onPointerMove?.(event);
-        if (!event.defaultPrevented) submenu?.renewOpenIntent();
+        if (
+          !event.defaultPrevented &&
+          !props.disabled &&
+          event.pointerType === "mouse"
+        )
+          submenu?.renewOpenIntent();
       }}
     >
       {children}
