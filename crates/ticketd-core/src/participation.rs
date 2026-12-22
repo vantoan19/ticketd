@@ -303,6 +303,7 @@ impl Workspace {
     pub fn preview_new_file_discussion_context(
         &self,
         attachment_id: &str,
+        revision_id: Option<&str>,
         locator: &FileLocator,
         expected_locator: Option<&str>,
         agent_id: &str,
@@ -312,7 +313,7 @@ impl Workspace {
             let pinned = crate::discussions::pin_file(
                 &workspace.connection,
                 attachment_id,
-                None,
+                revision_id,
                 locator,
                 expected_locator,
             )?;
@@ -451,10 +452,11 @@ impl Workspace {
     }
 
     /// [`Workspace::request_agent_in_new_discussion`] on a location in the current
-    /// revision of a File.
+    /// revision of a File. An earlier `revision_id` is refused, and nothing is saved.
     pub fn request_agent_in_new_file_discussion(
         &mut self,
         attachment_id: &str,
+        revision_id: Option<&str>,
         locator: &FileLocator,
         expected_locator: Option<&str>,
         mut request: NewAgentRequest,
@@ -467,7 +469,7 @@ impl Workspace {
             }
             let discussion = workspace.start_file_discussion(
                 attachment_id,
-                None,
+                revision_id,
                 locator,
                 expected_locator,
                 &request.question,

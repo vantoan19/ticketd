@@ -8,10 +8,15 @@ import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { discussions, type NewSelection } from "@/lib/api/discussions";
+import { agentRequests } from "@/lib/api/agent-requests";
+import { useChatFeature } from "@/features/chats/use-chats";
+import { AskComposer } from "./AskComposer";
+import { useKept } from "./kept";
 import { showPassage, useMarks } from "./marks";
 import { readSelection } from "./passage";
+import { returned, useReturnedDiscussion } from "./return-to";
 import { useDiscussionList } from "./use-discussion-list";
-import { Composer, Thread } from "./Thread";
+import { Thread } from "./Thread";
 import "./discussions.css";
 
 export function useDocumentDiscussions({
@@ -32,9 +37,12 @@ export function useDocumentDiscussions({
   beforeWrite: () => Promise<void>;
   compact?: boolean;
 }) {
+  // Also moves when an Agent's Chat does, so pickup is shown as it happens.
+  const { revision } = useChatFeature();
   const [open, setOpen] = useState(false);
   const [selection, setSelection] = useState<NewSelection | null>(null);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useKept(`comment:${documentId}`, "");
+  const back = useReturnedDiscussion(documentId);
   const toggle = useRef<HTMLButtonElement>(null);
   const {
     items,
@@ -70,6 +78,15 @@ export function useDocumentDiscussions({
 
   useMarks(body, items);
 
+  // Coming back from the Chat: the panel opens at the passage it is about.
+  if (back && !open) setOpen(true);
+  useEffect(() => {
+    const item = items.find((candidate) => candidate.id === back);
+    if (!item || !body) return;
+    showPassage(body, item);
+    returned();
+  }, [back, items, body]);
+
   const start = async () => {
     const words = draft.trim();
     if (!documentId || !words) return;
@@ -83,6 +100,26 @@ export function useDocumentDiscussions({
       setDraft("");
       setSelection(null);
     }
+  };
+
+  const ask = async (agentId: string, excluded: string[]) => {
+    const words = draft.trim();
+    if (!documentId || !words) return false;
+    const passage = selection;
+    const sent = await write(
+      JSON.stringify(["ask", passage, agentId, excluded, words]),
+      "send to the Agent",
+      (requestId) =>
+        agentRequests.send(
+          { discussionId: null, documentId, selection: passage },
+          { requestId, agentId, question: words, excluded },
+        ),
+    );
+    if (sent) {
+      setDraft("");
+      setSelection(null);
+    }
+    return sent;
   };
 
   const close = () => {
@@ -134,12 +171,15 @@ export function useDocumentDiscussions({
         <FailureAlert size="compact" failure={failure} onRetry={reload} />
       )}
       {!readOnly && (
-        <Composer
+        <AskComposer
+          keptKey={`document:${documentId}`}
+          target={{ discussionId: null, documentId, selection }}
           label="New comment"
-          submit="Comment"
+          comment="Comment"
           value={draft}
           onChange={setDraft}
-          onSubmit={start}
+          onComment={start}
+          onAsk={ask}
           placeholder={
             selection
               ? "Comment on this passage"
@@ -158,7 +198,7 @@ export function useDocumentDiscussions({
               </IconButton>
             </div>
           )}
-        </Composer>
+        </AskComposer>
       )}
       <ul className="document-discussions-list">
         {items.map((item) => (
@@ -167,7 +207,7 @@ export function useDocumentDiscussions({
             discussion={item}
             readOnly={readOnly}
             selection={selection}
-            reloadKey={threadKey}
+            reloadKey={`${threadKey}:${revision}`}
             write={write}
             onShow={() => showPassage(body, item)}
           />

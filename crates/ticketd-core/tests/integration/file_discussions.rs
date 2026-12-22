@@ -119,7 +119,13 @@ fn a_region_is_refused_for_the_wrong_file_bounds_or_a_stale_view() {
             .is_err()
     );
     let source = DiscussionSource::attachment(&image.id);
-    assert!(workspace.discussions(&source, true, 50, 0).unwrap().discussions.is_empty());
+    assert!(
+        workspace
+            .discussions(&source, true, 50, 0)
+            .unwrap()
+            .discussions
+            .is_empty()
+    );
 }
 
 #[test]

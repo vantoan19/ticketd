@@ -88,11 +88,8 @@ impl FileView {
         }
         let opens = |revision: &Revision| {
             revision.available()
-                && crate::attachment_previews::open_snapshot(
-                    conn,
-                    &revision.snapshot(file.clone()),
-                )
-                .is_ok()
+                && crate::attachment_previews::open_snapshot(conn, &revision.snapshot(file.clone()))
+                    .is_ok()
         };
         let reviewed = revisions
             .iter()
@@ -185,7 +182,9 @@ pub(crate) fn pin(
             height,
         } => {
             let inside = |start: u32, size: u32| {
-                start.checked_add(size).is_some_and(|end| end <= REGION_SCALE)
+                start
+                    .checked_add(size)
+                    .is_some_and(|end| end <= REGION_SCALE)
             };
             if !inside(x, width) || !inside(y, height) {
                 return Err(Error::FileLocation("the region is outside the image"));

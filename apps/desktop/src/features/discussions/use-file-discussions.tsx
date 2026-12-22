@@ -2,7 +2,7 @@
  * Discussions on a File: the viewer's button, the panel beside the File and the pins on a
  * picture. Writing a comment starts no Chat.
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MessageSquare, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,9 +13,14 @@ import {
   type Discussion,
   type FileLocator,
 } from "@/lib/api/discussions";
+import { agentRequests } from "@/lib/api/agent-requests";
+import { useChatFeature } from "@/features/chats/use-chats";
+import { AskComposer } from "./AskComposer";
+import { useKept } from "./kept";
 import { RegionLayer, type Pin } from "./RegionLayer";
 import type { Region } from "./region";
-import { Composer, Thread } from "./Thread";
+import { returned, useReturnedDiscussion } from "./return-to";
+import { Thread } from "./Thread";
 import { useDiscussionList } from "./use-discussion-list";
 import "./discussions.css";
 
@@ -38,18 +43,16 @@ export function useFileDiscussions({
   picture: boolean;
   onViewRevision?: ((revisionId: string) => void) | undefined;
 }) {
+  // Also moves when an Agent's Chat does, so pickup is shown as it happens.
+  const { revision } = useChatFeature();
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState("");
+  // Words typed about one File are never sent to another.
+  const [draft, setDraft] = useKept(`file:${fileId}`, "");
+  const back = useReturnedDiscussion(fileId);
   const [region, setRegion] = useState<Region | null>(null);
   const [picking, setPicking] = useState(false);
   const [active, setActive] = useState<string | null>(null);
   const toggle = useRef<HTMLButtonElement>(null);
-  // Words typed about one File are never sent to another.
-  const [draftedOn, setDraftedOn] = useState(fileId);
-  if (draftedOn !== fileId) {
-    setDraftedOn(fileId);
-    setDraft("");
-  }
   const list = useDiscussionList({
     sourceId: fileId,
     load: discussions.listFile,
@@ -65,6 +68,14 @@ export function useFileDiscussions({
     setPicking(false);
     setActive(null);
   }
+
+  // Coming back from the Chat: the panel opens at the pin it is about.
+  if (back && !open) setOpen(true);
+  if (back && active !== back) setActive(back);
+  const found = items.some((item) => item.id === back);
+  useEffect(() => {
+    if (found) returned();
+  }, [found]);
 
   const target = (locator: FileLocator) => ({
     revisionId: revisionId ?? null,
@@ -98,6 +109,33 @@ export function useFileDiscussions({
       setDraft("");
       setRegion(null);
     }
+  };
+  const askAbout = (to: ReturnType<typeof target>) => ({
+    discussionId: null,
+    documentId: null,
+    selection: null,
+    ...(fileId && { file: { attachmentId: fileId, ...to } }),
+  });
+  const ask = async (agentId: string, excluded: string[]) => {
+    const words = draft.trim();
+    if (!fileId || !words) return false;
+    const to = target(region ?? WHOLE);
+    const sent = await write(
+      JSON.stringify(["ask", to, agentId, excluded, words]),
+      "send to the Agent",
+      (requestId) =>
+        agentRequests.send(askAbout(to), {
+          requestId,
+          agentId,
+          question: words,
+          excluded,
+        }),
+    );
+    if (sent) {
+      setDraft("");
+      setRegion(null);
+    }
+    return sent;
   };
   const move = (item: Discussion, locator: FileLocator) => {
     const to = target(locator);
@@ -164,12 +202,16 @@ export function useFileDiscussions({
           onRetry={list.reload}
         />
       )}
-      <Composer
+      <AskComposer
+        keptKey={`file:${fileId}`}
+        target={askAbout(target(region ?? WHOLE))}
         label="New comment"
-        submit="Comment"
+        comment="Comment"
+        quotedFrom="About this File"
         value={draft}
         onChange={setDraft}
-        onSubmit={start}
+        onComment={start}
+        onAsk={ask}
         placeholder={
           region ? "Comment on this region" : "Comment on the whole File"
         }
@@ -196,7 +238,7 @@ export function useFileDiscussions({
             )}
           </div>
         )}
-      </Composer>
+      </AskComposer>
       <ul className="document-discussions-list">
         {items.map((item, index) => {
           const anchor = item.file;
@@ -210,7 +252,7 @@ export function useFileDiscussions({
               discussion={item}
               readOnly={false}
               selection={null}
-              reloadKey={list.reloadKey}
+              reloadKey={`${list.reloadKey}:${revision}`}
               write={write}
               location={
                 <div
