@@ -1158,7 +1158,7 @@ function InboxContent({
             <EmptyState
               size="inline"
               plain
-              className="px-4 py-3"
+                className="mx-4 my-3"
               title="Your Inbox is empty"
               action={
                 <Button variant="outline" size="sm" onClick={onBrowse}>
