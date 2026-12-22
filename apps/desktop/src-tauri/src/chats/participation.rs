@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use ticketd_chat_host::{SendMode, StartSettings};
-use ticketd_core::{AgentRequest, AgentRequestState, NewAgentRequest, NewChat};
+use ticketd_core::{AgentRequest, AgentRequestState, NewAgentRequest, NewChat, NewSelection};
 
 use super::{Chats, Outcome, blocking, failed, managed_chat_folders};
 
@@ -12,7 +12,11 @@ use super::{Chats, Outcome, blocking, failed, managed_chat_folders};
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct AgentSend {
     pub request_id: String,
-    pub discussion_id: String,
+    /// `None` starts a new discussion with the question, on `selection` or the whole
+    /// Document.
+    pub discussion_id: Option<String>,
+    pub document_id: String,
+    pub selection: Option<NewSelection>,
     pub agent_id: String,
     pub question: String,
     pub excluded: Vec<String>,
@@ -39,12 +43,19 @@ impl Chats {
                 return Err(failed(chats.unavailable(&harness)));
             }
             let folder = managed_chat_folders(&workspace)?.join(&send.request_id);
-            let discussion = workspace.discussion(&send.discussion_id, 1, 0)?.discussion;
-            let document = workspace.show_document(&discussion.source.id)?;
-            let title = format!("{} on {}", agent.name, document.title.unwrap_or(document.heading));
-            let request = workspace.request_agent(NewAgentRequest {
+            let document_id = match &send.discussion_id {
+                Some(id) => workspace.discussion(id, 1, 0)?.discussion.source.id,
+                None => send.document_id,
+            };
+            let document = workspace.show_document(&document_id)?;
+            let title = format!(
+                "{} on {}",
+                agent.name,
+                document.title.unwrap_or(document.heading)
+            );
+            let draft = NewAgentRequest {
                 request_id: send.request_id,
-                discussion_id: send.discussion_id,
+                discussion_id: send.discussion_id.clone().unwrap_or_default(),
                 agent_id: send.agent_id,
                 question: send.question,
                 excluded: send.excluded,
@@ -55,13 +66,27 @@ impl Chats {
                     folder_managed: true,
                     links: Vec::new(),
                 },
-            })?;
+            };
+            let request = if send.discussion_id.is_some() {
+                workspace.request_agent(draft)?
+            } else {
+                workspace.request_agent_in_new_discussion(
+                    &document_id,
+                    send.selection.as_ref(),
+                    draft,
+                )?
+            };
             let chat = workspace.chat(&request.chat_id)?;
             if chat.folder_managed {
-                std::fs::create_dir_all(&chat.execution_folder)
-                    .map_err(|error| failed(format!("could not create the Chat's folder: {error}")))?;
+                std::fs::create_dir_all(&chat.execution_folder).map_err(|error| {
+                    failed(format!("could not create the Chat's folder: {error}"))
+                })?;
             }
-            Ok((request, agent.runs_with.model, chat.native_session_id.is_none()))
+            Ok((
+                request,
+                agent.runs_with.model,
+                chat.native_session_id.is_none(),
+            ))
         })
         .await
         .map_err(|error| failed(error.to_string()))??;
@@ -75,8 +100,13 @@ impl Chats {
             )
             .await?;
         }
-        host.send(&request.chat_id, Some(&request_id), &question, SendMode::Auto)
-            .await?;
+        host.send(
+            &request.chat_id,
+            Some(&request_id),
+            &question,
+            SendMode::Auto,
+        )
+        .await?;
         let chats = Arc::clone(self);
         blocking(move || chats.agent_request(&request.discussion_id, &request_id))
             .await

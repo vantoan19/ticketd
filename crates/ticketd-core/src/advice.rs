@@ -640,20 +640,23 @@ impl Workspace {
     /// The desktop is quitting, or started after it did: keep the answers that arrived,
     /// mark the rest interrupted and pause both Chats' queues.
     pub fn interrupt_advice(&mut self) -> Result<(), Error> {
-        self.in_immediate_write(|workspace| {
+        let chats = self.in_immediate_write(|workspace| {
+            let mut chats = Vec::new();
             for request in stored(&workspace.connection, "r.state = ?1", "open")? {
                 let id = request.advice.id.clone();
                 match workspace.advice_answer(&request)? {
                     Some(Some(answer)) => workspace.save_advice_answer(&id, &answer)?,
                     _ => workspace.set_advice_state(&id, AdviceState::Interrupted)?,
                 }
-                workspace.set_chat_queue_paused(&request.advice.lead_chat_id, true)?;
-                if let Some(chat) = &request.advice.chat_id {
-                    workspace.set_chat_queue_paused(chat, true)?;
-                }
+                chats.push(request.advice.lead_chat_id);
+                chats.extend(request.advice.chat_id);
             }
-            Ok(())
-        })
+            Ok(chats)
+        })?;
+        for chat in chats {
+            self.set_chat_queue_paused(&chat, true)?;
+        }
+        Ok(())
     }
 
     /// The person resumes a lead's Chat. An answer that arrived is supplied with the next
