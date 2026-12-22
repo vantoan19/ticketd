@@ -28,7 +28,9 @@ export function InboxTriageProvider({
   const inInboxVisit = active || preserveSelection;
   const [wasInInboxVisit, setWasInInboxVisit] = useState(inInboxVisit);
   const [selection, setSelection] = useState<TriageSelection | null>(null);
+  const selectionVersion = useRef(0);
   const choose = (next: TriageSelection | null) => {
+    selectionVersion.current += 1;
     if (next === null) onDismiss?.();
     setSelection(next);
   };
@@ -66,6 +68,7 @@ export function InboxTriageProvider({
     <InboxTriageContext
       value={{
         selection: active ? selection : null,
+        getSelectionVersion: () => selectionVersion.current,
         line,
         choose,
         chatId: active && selection?.kind === "chat" ? selection.chat.id : null,

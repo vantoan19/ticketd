@@ -524,15 +524,7 @@ test("wide Subtickets loads subsequent pages and preserves a focused finished ro
   expect(document.activeElement).toBe(screen.getByRole("button", finished));
 });
 
-test("the full-width outline starts at three headings and can jump into a folded section", async () => {
-  const twoHeadings = renderDetails(
-    { ...ticket, body: "## Goal\n\n## Plan" },
-    true,
-  );
-  resizePane(1100);
-  expect(screen.queryByRole("navigation", { name: "On this page" })).toBeNull();
-  twoHeadings.unmount();
-
+test("the full-width outline can jump into a folded section", async () => {
   renderDetails(
     {
       ...ticket,

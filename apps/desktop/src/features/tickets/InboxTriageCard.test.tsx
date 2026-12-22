@@ -80,6 +80,7 @@ function attentionFor(selected: Entry, record: Ticket): Attention {
     statuses: new Map([[record.reference, record.status]]),
     reminders: new Map(),
     latestStatusChanges: new Map([[record.reference, selected]]),
+    reviewEntryIds: new Map([[record.reference, selected.id]]),
     reviewHistoryNumbers: new Map(
       record.status_history_number === undefined
         ? []
@@ -436,6 +437,83 @@ test("an earlier Inbox review keeps its own event and cannot act on the next rev
   ).toBeTruthy();
 });
 
+test("an unbound Inbox entry cannot use the current status history guard", async () => {
+  const selection = entry({
+    kind: "status",
+    from_value: "In progress",
+    to_value: "In review",
+  });
+  const current = ticket(false, {
+    status: "In review",
+    status_history_number: 42,
+  });
+  const ambiguous = {
+    ...attentionFor(selection, current),
+    reviewEntryIds: new Map(),
+  };
+  bridge.invoke.mockResolvedValue(null);
+  render(card(selection, current, null, undefined, ambiguous));
+  const done = await screen.findByRole("button", { name: "Move to Done" });
+  expect(done).toHaveProperty("disabled", true);
+  expect(screen.queryByRole("button", { name: "Send back" })).toBeNull();
+  fireEvent.keyDown(document.body, { key: "b" });
+  fireEvent.keyDown(document.body, { key: "Enter", ctrlKey: true });
+  expect(
+    screen.queryByRole("textbox", { name: "What needs to change?" }),
+  ).toBeNull();
+  expect(
+    bridge.invoke.mock.calls.some(([command]) => command === "change_ticket"),
+  ).toBe(false);
+});
+
+test("a current status-only review keeps decisions without borrowing an earlier note", async () => {
+  const selection = entry({
+    kind: "status",
+    from_value: "In progress",
+    to_value: "In review",
+    editing_agent: "codex",
+    timestamp: "2026-12-01T12:00:00Z",
+  });
+  const current = ticket(false, {
+    status: "In review",
+    status_history_number: 42,
+  });
+  const earlier: LatestUpdate = {
+    activity_id: "earlier-cycle",
+    brief: { text: "Report from the earlier review", truncated: false },
+    reported_at: "2026-12-01T10:00:00Z",
+    updated_at: "2026-12-01T10:00:00Z",
+    editing_agent: "claude-code",
+    supporting_document_id: null,
+  };
+  bridge.invoke.mockImplementation(
+    async (
+      command: string,
+      input?: { expectedStatusHistoryNumber?: number },
+    ) => {
+      if (command === "latest_review_report")
+        return input?.expectedStatusHistoryNumber === 42 ? null : earlier;
+      if (command === "show_ticket") return current;
+      if (command === "list_evidence") return [];
+      return null;
+    },
+  );
+
+  render(card(selection, current, earlier));
+  await waitFor(() =>
+    expect(bridge.invoke).toHaveBeenCalledWith("latest_review_report", {
+      reference: current.reference,
+      expectedStatusHistoryNumber: 42,
+    }),
+  );
+  expect(screen.queryByText("Report from the earlier review")).toBeNull();
+  const region = screen.getByRole("region", { name: "Inbox triage" });
+  expect(region.querySelector("time")?.dateTime).toBe(selection.timestamp);
+  expect(
+    within(region).getByRole("button", { name: "Move to Done" }),
+  ).toHaveProperty("disabled", false);
+});
+
 test("an already-resolved review disables Move to Done while keeping Reply and Mark read available", async () => {
   bridge.invoke.mockResolvedValue([]);
   render(
@@ -612,8 +690,26 @@ test("T-UB731: In review entry uses paper for Move to Done while blockers remain
 });
 
 test("6D slim review triage strips Open checks prose from the preview summary", async () => {
-  bridge.invoke.mockResolvedValue([]);
-
+  const report: LatestUpdate = {
+    activity_id: "upd-open-checks",
+    brief: {
+      text: [
+        "Implemented the tray framing and focus ring.",
+        "",
+        "## Open checks",
+        "",
+        "- [ ] Verify macOS build",
+      ].join("\n"),
+      truncated: false,
+    },
+    reported_at: "2026-11-28T03:00:00Z",
+    updated_at: "2026-11-28T03:00:00Z",
+    editing_agent: "codex",
+    supporting_document_id: null,
+  };
+  bridge.invoke.mockImplementation(async (command: string) =>
+    command === "latest_review_report" ? report : [],
+  );
   render(
     card(
       entry({
@@ -622,23 +718,6 @@ test("6D slim review triage strips Open checks prose from the preview summary", 
         to_value: "In review",
       }),
       ticket(false, { status: "In review", status_history_number: 42 }),
-      {
-        activity_id: "upd-open-checks",
-        brief: {
-          text: [
-            "Implemented the tray framing and focus ring.",
-            "",
-            "## Open checks",
-            "",
-            "- [ ] Verify macOS build",
-          ].join("\n"),
-          truncated: false,
-        },
-        reported_at: "2026-11-28T03:00:00Z",
-        updated_at: "2026-11-28T03:00:00Z",
-        editing_agent: "codex",
-        supporting_document_id: null,
-      },
     ),
   );
 

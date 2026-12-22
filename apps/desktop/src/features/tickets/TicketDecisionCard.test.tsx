@@ -965,7 +965,9 @@ test("update proof leads with the pull request, then verification, then more evi
         group.getByRole("button", { name: "Regression suite" }),
       ) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
-  fireEvent.click(group.getByRole("button", { name: "Regression suite" }));
+  const verification = group.getByRole("button", { name: "Regression suite" });
+  expect(within(verification).getByText("· 23 tests passed.")).toBeTruthy();
+  fireEvent.click(verification);
   expect(
     within(
       await screen.findByRole("dialog", { name: "Regression suite" }),

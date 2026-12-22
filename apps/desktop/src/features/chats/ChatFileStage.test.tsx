@@ -647,6 +647,53 @@ test("a changed diff keeps an unsent comment recoverable without adopting the re
   ).toHaveProperty("value", "Keep this comment.");
 });
 
+test.each([
+  { state: "binary", patch: { binary: true } },
+  { state: "missing baseline", patch: { baseline_missing: true } },
+  { state: "empty", patch: { hunks: [] } },
+])(
+  "discarding a detached comment after a $state refresh focuses the same diff",
+  ({ patch }) => {
+    const client = createMockChatClient();
+    const diff = {
+      path: "retry.ts",
+      binary: false,
+      hunks: [
+        {
+          old_start: 1,
+          old_count: 0,
+          new_start: 1,
+          new_count: 1,
+          lines: [{ kind: "add" as const, text: "Retry this call." }],
+        },
+      ],
+    };
+    const pane = (value: typeof diff & { baseline_missing?: boolean }) => (
+      <ChatClientContext.Provider value={client}>
+        <InlineDiffView chatId="current-chat" diff={value} />
+      </ChatClientContext.Provider>
+    );
+    const view = render(pane(diff));
+    const region = screen.getByRole("region", {
+      name: "Unified diff for retry.ts",
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add review comment on line 1" }),
+    );
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "Unsaved comment." },
+    });
+    view.rerender(pane({ ...diff, ...patch }));
+    const discard = screen.getByRole("button", { name: "Discard draft" });
+    discard.focus();
+    fireEvent.click(discard);
+    expect(document.activeElement).toBe(region);
+    expect(
+      screen.getByRole("region", { name: "Unified diff for retry.ts" }),
+    ).toBe(region);
+  },
+);
+
 test("DiffStage re-fetches fileDiff immediately when a git commit is recorded", async () => {
   const fileDiff = vi
     .fn<ChatClient["fileDiff"]>()

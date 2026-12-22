@@ -859,6 +859,16 @@ function InboxContent({
     ),
   ];
   const selectionVersion = useRef(0);
+  function guardSelection() {
+    const visit = activeVisit.current;
+    const version = selectionVersion.current;
+    const getTriageVersion = triage?.getSelectionVersion;
+    const triageVersion = getTriageVersion?.();
+    return () =>
+      activeVisit.current === visit &&
+      selectionVersion.current === version &&
+      getTriageVersion?.() === triageVersion;
+  }
   function openSelection(
     selection: TriageSelection,
     fresh = attention,
@@ -899,10 +909,7 @@ function InboxContent({
     restored.current = true;
     const place = places?.recall("inbox", "inbox");
     if (!place?.selected) return;
-    const visit = activeVisit.current;
-    const version = selectionVersion.current;
-    const isCurrentVisit = () =>
-      activeVisit.current === visit && selectionVersion.current === version;
+    const isCurrentVisit = guardSelection();
     async function restore(left: string, neighbors: string[]) {
       const fresh =
         (await attention.readLatest?.(isCurrentVisit).catch(() => attention)) ??
@@ -948,9 +955,9 @@ function InboxContent({
     });
   });
   async function walk(direction: 1 | -1, focusRow = false) {
-    const visit = activeVisit.current;
-    if (visit === null) return;
-    const isCurrentVisit = () => activeVisit.current === visit;
+    if (activeVisit.current === null) return;
+    selectionVersion.current += 1;
+    const isCurrentVisit = guardSelection();
     const selected = triage?.selection;
     const index = selected
       ? queue.findIndex((entry) => triageId(entry) === triageId(selected))
@@ -1247,7 +1254,8 @@ function InboxContent({
                         else if (e.reference) {
                           // This Ticket replaces the entry read before it:
                           // that entry's triage card and Chat do not stay.
-                          selectionVersion.current += 1;
+                          if (!triage?.selectionVersion)
+                            selectionVersion.current += 1;
                           triage?.choose(null);
                           select(e.reference);
                         }
