@@ -1474,6 +1474,8 @@ test.each([false, true])(
 );
 
 test("scrolling Inbox group headings preserves the focused triage entry and keyboard navigation", async () => {
+  const user = userEvent.setup();
+  const setInboxRead = vi.fn();
   const due = "2020-01-01T00:00:00Z";
   await renderReviewApp({
     inbox_attention: {
@@ -1485,7 +1487,7 @@ test("scrolling Inbox group headings preserves the focused triage entry and keyb
         from_value: "",
         to_value: due,
         timestamp: due,
-        read: false,
+        read: true,
         editing_agent: null,
       })),
       reviews: [],
@@ -1495,7 +1497,7 @@ test("scrolling Inbox group headings preserves the focused triage entry and keyb
       })),
     },
     reminder: due,
-    set_inbox_read: () => null,
+    set_inbox_read: setInboxRead,
     find_tickets: [bulkTicket(1), bulkTicket(2)],
     show_ticket: ({ reference }: { reference: string }) =>
       bulkTicket(reference === "T-KQ1" ? 1 : 2),
@@ -1537,13 +1539,19 @@ test("scrolling Inbox group headings preserves the focused triage entry and keyb
         "true",
       );
     }
-    fireEvent.keyDown(first, { key: "j" });
-    await waitFor(() =>
+    await user.keyboard("j");
+    await waitFor(() => {
       expect(second.closest(".inbox-entry")?.getAttribute("aria-current")).toBe(
         "true",
+      );
+      expect(document.activeElement).toBe(second);
+    });
+    await user.keyboard("e");
+    await waitFor(() =>
+      expect(setInboxRead).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ ids: [2], read: false }),
       ),
     );
-    expect(document.activeElement).toBe(first);
   } finally {
     geometry.mockRestore();
   }
