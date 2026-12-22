@@ -503,8 +503,14 @@ test("a failed skill can be retried while the setup readings still show complete
       "done",
     ),
   );
+  cleanup();
+  render(<Settings />);
+  await settle();
+  expect(step("Agents can use ticketd").getAttribute("data-state")).toBe(
+    "done",
+  );
   expect(cliClient.install).toHaveBeenCalledTimes(1);
-  expect(agentSkillsClient.install.mock.calls).toEqual([
+  expect(vi.mocked(agentSkillsClient.install).mock.calls).toEqual([
     ["claude-code", false],
     ["codex", false],
     ["codex", false],

@@ -182,11 +182,10 @@ function AgentsStep({ step, state }: { step: SetupStep; state: SetupState }) {
             <FailureAlert
               size="compact"
               failure={failure}
-              onRetry={
-                !busy && action?.kind === "install"
-                  ? () => void run(action)
-                  : undefined
-              }
+              {...(!busy &&
+                action?.kind === "install" && {
+                  onRetry: () => void run(action),
+                })}
             />
           )}
           {skillFailures.map(({ skill, failure }) => (
@@ -194,11 +193,11 @@ function AgentsStep({ step, state }: { step: SetupStep; state: SetupState }) {
               key={skill.id}
               size="compact"
               failure={failure}
-              onRetry={
-                busy || step.done
-                  ? undefined
-                  : () => void run({ fix: null, skills: [skill] }, false, true)
-              }
+              {...(!busy &&
+                !step.done && {
+                  onRetry: () =>
+                    void run({ fix: null, skills: [skill] }, false, true),
+                })}
             />
           ))}
         </>
