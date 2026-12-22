@@ -33,7 +33,18 @@ test("rename preserves the draft and request identity after a lost response", as
   render(
     <RenameAttachment file={file} onClose={() => {}} onRenamed={changed} />,
   );
-  fireEvent.change(screen.getByRole("textbox", { name: "Display name" }), {
+  const name = screen.getByRole("textbox", { name: "Display name" });
+  fireEvent.change(name, { target: { value: "  " } });
+  expect(screen.getByRole("alert").textContent).toBe("Enter a name.");
+  expect(name.getAttribute("aria-describedby")).toBe(
+    screen.getByRole("alert").id,
+  );
+  expect(screen.getByRole("button", { name: "Save name" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  expect(invoke).not.toHaveBeenCalled();
+  fireEvent.change(name, {
     target: { value: "Readable trace" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Save name" }));

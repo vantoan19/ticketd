@@ -9,19 +9,24 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
 import { MotionProvider } from "@/components/ui/motion";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { planFlowFixture } from "@/test/plan-work-fixture";
 import { PlanFlow } from "./PlanFlow";
+import type { FlowPlace } from "@/features/tickets/tickets-place";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => bridge);
 
 const writeText = vi.fn(async () => undefined);
 beforeEach(() => {
-  Object.assign(navigator, { clipboard: { writeText } });
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
   bridge.invoke.mockImplementation(async (command: string) =>
     command === "plan_flow"
       ? planFlowFixture(
@@ -43,6 +48,7 @@ beforeEach(() => {
     "ResizeObserver",
     class {
       observe() {}
+      unobserve() {}
       disconnect() {}
     },
   );
@@ -84,6 +90,137 @@ test("right-clicking a Flow card offers Open and the Copy rows, keeping the card
   fireEvent.contextMenu(card);
   fireEvent.click(screen.getByRole("menuitem", { name: /^Open/ }));
   expect(onOpen).toHaveBeenCalledWith("T-A1");
+});
+
+function traceableFlow(
+  readPlace?: () => FlowPlace | undefined,
+  onPlaceChange?: (place: FlowPlace) => void,
+) {
+  bridge.invoke.mockImplementation(async (command: string) =>
+    command === "plan_flow"
+      ? planFlowFixture(
+          [
+            { reference: "T-A1", title: "Review payments", status: "Todo" },
+            { reference: "T-A2", title: "Unrelated receipt", status: "Todo" },
+            { reference: "T-A3", title: "Fix checkout", status: "Todo" },
+            { reference: "T-A4", title: "Ship release", status: "Todo" },
+          ],
+          [["T-A1", "T-A2"], ["T-A3"], ["T-A4"]],
+          [
+            { blocker: "T-A1", dependent: "T-A3" },
+            { blocker: "T-A3", dependent: "T-A4" },
+          ],
+        )
+      : null,
+  );
+  const onOpen = vi.fn();
+  const result = render(
+    <TestReads>
+      <MotionProvider>
+        <TooltipProvider>
+          <PlanFlow
+            id="p1"
+            onOpen={onOpen}
+            {...(readPlace && { readPlace })}
+            {...(onPlaceChange && { onPlaceChange })}
+          />
+        </TooltipProvider>
+      </MotionProvider>
+    </TestReads>,
+  );
+  return { ...result, onOpen };
+}
+
+test("follows a dependency and returns to the focused branch when Flow is reopened", async () => {
+  const user = userEvent.setup();
+  let place: FlowPlace | undefined;
+  const first = traceableFlow(
+    () => place,
+    (next) => {
+      place = next;
+    },
+  );
+  const payment = await screen.findByRole("button", {
+    name: "T-A1 Review payments",
+  });
+  const checkout = screen.getByRole("button", { name: "T-A3 Fix checkout" });
+  const reveal = vi.fn();
+  Object.defineProperty(checkout, "scrollIntoView", { value: reveal });
+  await user.click(payment);
+  await user.keyboard("{ArrowRight}");
+  expect(document.activeElement).toBe(checkout);
+  expect(reveal).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+  await user.tab();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Find in Flow" }),
+  );
+  await user.tab({ shift: true });
+  expect(document.activeElement).toBe(checkout);
+  await user.click(screen.getByRole("button", { name: "Focus branch" }));
+  expect(
+    screen.queryByRole("button", { name: "T-A2 Unrelated receipt" }),
+  ).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "T-A4 Ship release" }),
+  ).toBeTruthy();
+  await user.keyboard("{Enter}");
+  expect(first.onOpen).toHaveBeenCalledWith("T-A3");
+  first.unmount();
+
+  traceableFlow(() => place);
+  expect(
+    (
+      await screen.findByRole("button", { name: "T-A3 Fix checkout" })
+    ).getAttribute("aria-pressed"),
+  ).toBe("true");
+  expect(
+    screen.queryByRole("button", { name: "T-A2 Unrelated receipt" }),
+  ).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Show all" }));
+  expect(
+    await screen.findByRole("button", { name: "T-A2 Unrelated receipt" }),
+  ).toBeTruthy();
+});
+
+test("locates a Flow ticket by title or reference before opening it with Enter", async () => {
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+    configurable: true,
+    value: vi.fn(),
+  });
+  const user = userEvent.setup();
+  const { onOpen } = traceableFlow();
+  const payment = await screen.findByRole("button", {
+    name: "T-A1 Review payments",
+  });
+  await user.click(payment);
+  await user.keyboard("{End}");
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "T-A4 Ship release" }),
+  );
+  await user.keyboard("/");
+  const search = await screen.findByRole("combobox", { name: "Find in Flow" });
+  await user.type(search, "checkout");
+  expect(
+    screen.getByRole("option", { name: /T-A3.*Fix checkout/ }),
+  ).toBeTruthy();
+  await user.keyboard("{Enter}");
+  const checkout = screen.getByRole("button", { name: "T-A3 Fix checkout" });
+  expect(document.activeElement).toBe(checkout);
+  expect(onOpen).not.toHaveBeenCalled();
+  await user.keyboard("{Enter}");
+  expect(onOpen).toHaveBeenCalledWith("T-A3");
+  await user.keyboard("/");
+  await user.type(
+    await screen.findByRole("combobox", { name: "Find in Flow" }),
+    "T-A1",
+  );
+  await user.keyboard("{Enter}");
+  expect(document.activeElement).toBe(payment);
+  expect(screen.getByText("Selected T-A1")).toBeTruthy();
+  await user.click(
+    screen.getByRole("button", { name: "Locate selected ticket" }),
+  );
+  expect(document.activeElement).toBe(payment);
 });
 
 test("keeps Flow cards on screen with Retry when a background refresh fails", async () => {
