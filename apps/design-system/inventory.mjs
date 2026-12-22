@@ -434,7 +434,7 @@ export function buildInventory(entries, files, report, checkout) {
         "Popover added its pane-edge state without claiming a second approved reference.",
       ],
       equivalentCoverage:
-        "Handoff groups map to current production counterparts and an approved representative example. Canvas covers the Automations graph pattern. Files, Canvas, and comparison examples cover parts of Artifact review, and supporting pane examples cover tool layout. Full feature journeys remain with their adoption owners.",
+        "Handoff groups map to current production counterparts and an approved representative example. Automations shows production run inspection with synthetic history. Files, Canvas, and comparison examples cover parts of Artifact review, and supporting pane examples cover tool layout. Full feature journeys remain with their adoption owners.",
       catalogDefects: report.errors,
     },
     cleanup: {
