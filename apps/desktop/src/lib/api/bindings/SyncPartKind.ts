@@ -3,4 +3,4 @@
 /**
  * The records kept as sections of their ticket's file.
  */
-export type SyncPartKind = "activity" | "evidence" | "plan_event" | "artifact_version" | "artifact_choice" | "artifact_acceptance";
+export type SyncPartKind = "activity" | "evidence" | "plan_event" | "artifact_version" | "artifact_choice" | "artifact_acceptance" | "artifact_release";

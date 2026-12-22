@@ -122,6 +122,8 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Artifact acceptance** is a record that a person or Agent accepted one exact **Artifact version**, and when. It is optional, never moves to another version, and is separate from any tag.
 
+**Artifact release** is a person's explicit decision to stop keeping the contents of one historical **Artifact version**. The version keeps its identity and reads as released. It is never automatic.
+
 **Artifact revision request** is a person's explicit instruction in a discussion for one designated Agent to revise one **Artifact** from a particular **Artifact version**. An advice request leaves the decision to revise open.
 
 **File home** is the first live owner of a **File** in this order — direct link, ticket description, update or details, then Document, with the earliest reference breaking ties. Trash, drafts and Undo confer no home, so a File with only these references is unused.

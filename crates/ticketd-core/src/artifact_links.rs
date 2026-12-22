@@ -16,7 +16,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use crate::{
-    ArtifactType, Error, RecordOrigin, Workspace, backup, embedded_attachments,
+    ArtifactType, Error, RecordOrigin, Workspace, artifacts, backup, embedded_attachments,
     format::{ChangeToken::Moves, Storage, Table, named::Migration},
     provenance, read_scope, relationships, write_scope,
 };
@@ -96,6 +96,11 @@ pub struct ArtifactCandidate {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum ArtifactTarget {
     Version {
+        version_id: String,
+        number: u32,
+    },
+    /// Cleanup released this version: its identity remains, its contents do not.
+    Released {
         version_id: String,
         number: u32,
     },
@@ -228,6 +233,9 @@ fn resolve(
         }
     };
     Ok(match version_number(tx, artifact_id, &version_id)? {
+        Some(number) if artifacts::release::ensure_retained(tx, &version_id).is_err() => {
+            ArtifactTarget::Released { version_id, number }
+        }
         Some(number) => ArtifactTarget::Version { version_id, number },
         None => ArtifactTarget::Missing,
     })
@@ -245,7 +253,7 @@ fn pin_current(tx: &Connection, artifact_id: &str) -> Result<String, Error> {
                 .collect::<Vec<_>>()
                 .join(", ")
         ))),
-        ArtifactTarget::Missing => Err(missing(artifact_id)),
+        ArtifactTarget::Released { .. } | ArtifactTarget::Missing => Err(missing(artifact_id)),
     }
 }
 
@@ -260,12 +268,13 @@ fn check_target(tx: &Connection, artifact_id: &str, version: Option<&str>) -> Re
     if current_version(tx, artifact_id)?.is_none() {
         return Err(missing(artifact_id));
     }
-    if let Some(version) = version
-        && version_number(tx, artifact_id, version)?.is_none()
-    {
-        return Err(invalid(format!(
-            "Artifact {artifact_id} has no version '{version}'"
-        )));
+    if let Some(version) = version {
+        if version_number(tx, artifact_id, version)?.is_none() {
+            return Err(invalid(format!(
+                "Artifact {artifact_id} has no version '{version}'"
+            )));
+        }
+        artifacts::release::ensure_retained(tx, version)?;
     }
     Ok(())
 }
@@ -466,6 +475,51 @@ pub(crate) fn index(
     Ok(())
 }
 
+/// Who pins exactly this version. A record that is gone still counts: its pin may
+/// have arrived from sync before the record did.
+pub(crate) fn pinned_by(
+    tx: &Connection,
+    artifact_id: &str,
+    version_id: &str,
+) -> Result<Vec<String>, Error> {
+    let owners = tx
+        .prepare_cached(
+            "SELECT DISTINCT owner_kind, owner_id FROM artifact_references
+             WHERE artifact_id=?1 AND version_id=?2 ORDER BY owner_kind, owner_id",
+        )?
+        .query_map([artifact_id, version_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    owners
+        .into_iter()
+        .map(|(kind, id)| {
+            let name = kind.replace('_', " ");
+            Ok(match record_of(tx, &kind, &id)? {
+                Some(record) if record == id => format!("{name} {id}"),
+                Some(record) => format!("{name} {id} ({record})"),
+                None => format!("{name} {id}, which is not here"),
+            })
+        })
+        .collect()
+}
+
+/// The versions that recoverable drafts on this computer link, as (Artifact, version).
+pub(crate) fn draft_pins(tx: &Connection) -> Result<BTreeSet<(String, String)>, Error> {
+    let prefix = uri_prefix(tx)?;
+    let drafts = tx
+        .prepare_cached("SELECT markdown FROM attachment_drafts")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut pins = BTreeSet::new();
+    for draft in drafts {
+        for body in serde_json::from_str::<Vec<String>>(&draft)? {
+            pins.extend(text_links(&body, &prefix));
+        }
+    }
+    Ok(pins)
+}
+
 impl Workspace {
     /// The link to write in Markdown: it follows current, or pins the named version.
     pub fn artifact_uri(&self, id: &str, pin: &ArtifactPin) -> Result<String, Error> {
@@ -582,13 +636,7 @@ impl Workspace {
                              THEN current_version_id END
                          FROM artifacts WHERE id=?1",
                         [&id],
-                        |row| {
-                            Ok((
-                                row.get(0)?,
-                                crate::artifacts::artifact_type(row, 1)?,
-                                row.get(2)?,
-                            ))
-                        },
+                        |row| Ok((row.get(0)?, artifacts::artifact_type(row, 1)?, row.get(2)?)),
                     )
                     .optional()?;
                 let (title, artifact_type, current_version_id) = match found {

@@ -157,6 +157,8 @@ pub enum ArtifactCommand {
     Links(crate::artifact_links::LinkCommand),
     #[command(flatten)]
     Choices(crate::artifact_choice::ChoiceCommand),
+    #[command(flatten)]
+    Cleanup(crate::artifact_cleanup::CleanupCommand),
     /// List every version of an Artifact, including non-current conflicting saves
     History { id: String },
     /// Show an Artifact with its current version, or another of its versions, whether it
@@ -213,6 +215,7 @@ impl ArtifactCommand {
             | Self::Restore { request_id, .. }
             | Self::Accept { request_id, .. } => request_id.as_deref(),
             Self::Choices(command) => command.request_id(),
+            Self::Cleanup(command) => command.request_id(),
             Self::Check { .. }
             | Self::Edit { .. }
             | Self::History { .. }
@@ -475,6 +478,9 @@ pub fn run(
         }
         ArtifactCommand::Links(command) => crate::artifact_links::run(workspace, command)?,
         ArtifactCommand::Choices(command) => crate::artifact_choice::run(workspace, command)?,
+        ArtifactCommand::Cleanup(command) => {
+            crate::artifact_cleanup::run(workspace, command, output)?
+        }
         ArtifactCommand::Show { id, version } => serde_json::to_string(&Shown {
             artifact: workspace.artifact_review(&id, version.as_deref())?,
             references: workspace.artifact_references(&id)?,

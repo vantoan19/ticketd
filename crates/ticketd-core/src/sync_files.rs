@@ -159,6 +159,8 @@ pub enum SyncPartKind {
     ArtifactChoice,
     /// One acceptance of an exact version; only an Artifact's file has them.
     ArtifactAcceptance,
+    /// One release of a version's contents; only an Artifact's file has them.
+    ArtifactRelease,
 }
 
 impl SyncPartKind {
@@ -170,6 +172,7 @@ impl SyncPartKind {
             Self::ArtifactVersion => "artifact_version",
             Self::ArtifactChoice => "artifact_choice",
             Self::ArtifactAcceptance => "artifact_acceptance",
+            Self::ArtifactRelease => "artifact_release",
         }
     }
 }
@@ -205,7 +208,8 @@ impl SyncPart {
             SyncPartKind::PlanEvent => "occurred_at",
             SyncPartKind::ArtifactVersion
             | SyncPartKind::ArtifactChoice
-            | SyncPartKind::ArtifactAcceptance => "created_at",
+            | SyncPartKind::ArtifactAcceptance
+            | SyncPartKind::ArtifactRelease => "created_at",
         };
         (self.kind, text(&self.fields, time).unwrap_or(""), &self.id)
     }
@@ -489,6 +493,11 @@ const ARTIFACT_ACCEPTANCE: &[Field] = &[
     ("created_at", Type::Time, true),
     ("origin", Type::Text, true),
 ];
+const ARTIFACT_RELEASE: &[Field] = &[
+    ("version", Type::Id, true),
+    ("created_at", Type::Time, true),
+    ("origin", Type::Text, true),
+];
 const PLAN: &[Field] = &[
     ("name", Type::Name, true),
     ("archived", Type::Flag, false),
@@ -613,6 +622,7 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         Block::Part(SyncPartKind::ArtifactVersion) => (ARTIFACT_VERSION, false),
         Block::Part(SyncPartKind::ArtifactChoice) => (ARTIFACT_CHOICE, false),
         Block::Part(SyncPartKind::ArtifactAcceptance) => (ARTIFACT_ACCEPTANCE, false),
+        Block::Part(SyncPartKind::ArtifactRelease) => (ARTIFACT_RELEASE, false),
     };
     let versioned_fields = match block {
         Block::Record(SyncKind::Ticket) if format < FILE_FORMAT_WITH_TYPED_SOURCE => {
@@ -1347,6 +1357,9 @@ fn blocks(file: &str) -> Result<Vec<(Option<SyncPartKind>, String)>, Error> {
             "<!-- ticketd:artifact_acceptance -->" => {
                 blocks.push((Some(SyncPartKind::ArtifactAcceptance), String::new()));
             }
+            "<!-- ticketd:artifact_release -->" => {
+                blocks.push((Some(SyncPartKind::ArtifactRelease), String::new()));
+            }
             "<!-- ticketd:artifact_choice -->" => {
                 blocks.push((Some(SyncPartKind::ArtifactChoice), String::new()));
             }
@@ -1701,7 +1714,8 @@ impl SyncRecord {
                 SyncPartKind::PlanEvent => self.kind == SyncKind::Plan,
                 SyncPartKind::ArtifactVersion
                 | SyncPartKind::ArtifactChoice
-                | SyncPartKind::ArtifactAcceptance => self.kind == SyncKind::Artifact,
+                | SyncPartKind::ArtifactAcceptance
+                | SyncPartKind::ArtifactRelease => self.kind == SyncKind::Artifact,
             };
             if !allowed {
                 return Err(bad(
@@ -2006,6 +2020,7 @@ fn part_table(record: SyncKind, part: SyncPartKind) -> (&'static str, &'static s
             "artifact_acceptances",
             "(SELECT artifact_id FROM artifact_versions v WHERE v.id = version_id)",
         ),
+        (_, SyncPartKind::ArtifactRelease) => ("artifact_releases", "artifact_id"),
     }
 }
 
@@ -2947,7 +2962,8 @@ impl Apply<'_> {
         match part.kind {
             SyncPartKind::ArtifactVersion
             | SyncPartKind::ArtifactChoice
-            | SyncPartKind::ArtifactAcceptance => {
+            | SyncPartKind::ArtifactAcceptance
+            | SyncPartKind::ArtifactRelease => {
                 // Artifact files are applied by their own module.
             }
             SyncPartKind::Activity => {
@@ -3454,7 +3470,8 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             | SyncPartKind::PlanEvent
             | SyncPartKind::ArtifactVersion
             | SyncPartKind::ArtifactChoice
-            | SyncPartKind::ArtifactAcceptance => {}
+            | SyncPartKind::ArtifactAcceptance
+            | SyncPartKind::ArtifactRelease => {}
         }
         let format_3 = FORMAT_1.replace(
             "source_state source_closure_reason source_updated_at",
@@ -3507,7 +3524,8 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             "artifact: title summary type origin alternative_of tags links\nproject: name archived workflow_guide\n",
         ) + "<!-- ticketd:artifact_version -->: number predecessor starting_version restored_from kept_aside created_at primary origin members\n\
              <!-- ticketd:artifact_choice -->: chosen contenders seen created_at origin\n\
-             <!-- ticketd:artifact_acceptance -->: version created_at origin\n";
+             <!-- ticketd:artifact_acceptance -->: version created_at origin\n\
+             <!-- ticketd:artifact_release -->: version created_at origin\n";
         assert_eq!(LATEST_FILE_FORMAT, 13);
         for (format, expected) in [
             (1, FORMAT_1),
@@ -3531,6 +3549,7 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
                 SyncPartKind::ArtifactVersion,
                 SyncPartKind::ArtifactChoice,
                 SyncPartKind::ArtifactAcceptance,
+                SyncPartKind::ArtifactRelease,
             ];
             let blocks = SyncKind::ALL
                 .into_iter()

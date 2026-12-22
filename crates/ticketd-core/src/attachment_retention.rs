@@ -278,6 +278,7 @@ impl Workspace {
 
 /// The cleanup protections for rows in the caller's CTE, which exposes attachment_id.
 pub(crate) fn protection_cte(ids: &str) -> String {
+    let released = crate::artifacts::release::released_versions!();
     format!(
         "attachment_protections(attachment_id, kind, owner, ticket_id, trashed) AS (
             SELECT a.attachment_id, 'ticket_attachment', t.id, t.id, t.trashed
@@ -307,6 +308,7 @@ pub(crate) fn protection_cte(ids: &str) -> String {
             SELECT DISTINCT held.attachment_id, 'artifact_member', version.artifact_id, NULL, 0
             FROM {ids} f JOIN artifact_members held ON held.attachment_id = f.attachment_id
             JOIN artifact_versions version ON version.id = held.version_id
+            WHERE held.version_id NOT IN ({released})
             UNION ALL
             SELECT a.attachment_id, d.kind, d.owner, NULL, 0
             FROM {ids} f JOIN attachment_draft_references a ON a.attachment_id = f.attachment_id
