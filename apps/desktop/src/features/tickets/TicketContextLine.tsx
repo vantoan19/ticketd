@@ -26,7 +26,6 @@ import {
 import { TicketTagPill, TicketTagsOverflowPopover } from "./TicketTagPill";
 import { useTicketTagDisplay } from "./ticket-tag-display";
 import { useNarrowPane } from "./useNarrowPane";
-import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -36,6 +35,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Kbd } from "@/components/ui/kbd";
 import {
   Popover,
@@ -330,21 +330,23 @@ export function TicketContextLine({
       trigger={
         <RailRow
           icon={<StatusIcon status={ticket.status} decorative />}
+          className={rail ? "ticket-rail-field" : undefined}
           aria-label={`Status: ${ticket.status}`}
           aria-keyshortcuts={ariaKeyShortcuts("ticket-status")}
           disabled={readOnly}
           readOnly={readOnly}
           title={`Change status (${shortcutLabel("ticket-status")})`}
           // Design v4: the status chip shows it opens a menu.
-          {...(!rail &&
-            openPlan && {
-              trailing: (
-                <ChevronDown
-                  aria-hidden="true"
-                  className="ticket-context-chevron"
-                />
-              ),
-            })}
+          {...((rail ? !readOnly : openPlan) && {
+            trailing: rail ? (
+              <DesktopIcon name="ChevronDown" size={14} />
+            ) : (
+              <ChevronDown
+                aria-hidden="true"
+                className="ticket-context-chevron"
+              />
+            ),
+          })}
         >
           <CrossfadeText>{ticket.status}</CrossfadeText>
         </RailRow>
@@ -386,16 +388,19 @@ export function TicketContextLine({
           trigger={
             <RailRow
               icon={<Icon aria-hidden="true" />}
+              className="ticket-rail-field"
               aria-label={`${scope}: ${name}`}
               aria-keyshortcuts={ariaKeyShortcuts(shortcut)}
               disabled={readOnly}
               readOnly={readOnly}
+              trailing={
+                !readOnly && <DesktopIcon name="ChevronDown" size={14} />
+              }
             >
               <CrossfadeText>{name}</CrossfadeText>
             </RailRow>
           }
         />,
-        scope === "Plan" ? "muted" : undefined,
       );
     }
   } else if (openPlan && plan) {
@@ -646,9 +651,13 @@ export function TicketContextLine({
       picker={picker}
       trigger={
         rail ? (
-          <Button ref={bindAddButton} type="button" variant="ghost" size="xs">
-            <Plus aria-hidden="true" /> Add property
-          </Button>
+          <IconButton
+            ref={bindAddButton}
+            label="Add property"
+            size="icon-compact"
+          >
+            <DesktopIcon name="Plus" />
+          </IconButton>
         ) : (
           <IconButton
             ref={bindAddButton}
@@ -731,12 +740,14 @@ export function TicketContextLine({
       role="group"
       aria-label="Ticket properties"
     >
-      {chips}
-      {add && (
-        <span className={rail ? "ticket-rail-add" : "ticket-context-add"}>
+      {rail && (
+        <div className="ticket-rail-properties-header">
+          <h2 className="ticket-rail-heading">Properties</h2>
           {add}
-        </span>
+        </div>
       )}
+      {chips}
+      {!rail && add && <span className="ticket-context-add">{add}</span>}
     </div>
   );
 }

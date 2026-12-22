@@ -59,21 +59,28 @@
   display: grid;
   gap: 16px;
   min-width: 0;
-  margin-top: var(--ticket-rail-inset);
+  margin-top: 12px;
   padding: 0 12px 2px;
   overflow: visible;
 }
 .ticket-rail-properties {
   display: grid;
-  gap: 1px;
-  padding: 8px 8px 6px;
+  gap: 6px;
+}
+.ticket-rail-properties-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--control-height);
+  margin-block-end: 6px;
+  padding-inline-start: 10px;
 }
 .ticket-rail-property {
   display: grid;
-  grid-template-columns: 74px minmax(0, 1fr);
+  grid-template-columns: 80px minmax(0, 1fr);
   align-items: start;
   min-width: 0;
-  padding-inline: 2px;
+  padding-inline-start: 10px;
 }
 .ticket-rail-label {
   display: flex;
@@ -179,18 +186,8 @@
   > svg:last-child {
   display: none;
 }
-.ticket-rail-add {
-  display: flex;
-  margin-top: 6px;
-  padding-top: 5px;
-  margin-inline-start: 0;
-}
-.ticket-rail-add > button {
-  width: 100%;
-  justify-content: start;
-  height: 26px;
-  padding-inline: 7px;
-  gap: 5px;
+.ticket-rail-field .rail-row-trailing {
+  margin-inline-start: auto;
 }
 .ticket-rail-property > .ticket-rail-label {
   grid-column: 1;
@@ -219,7 +216,12 @@
 }
 .ticket-detail-rail > :is(.ticket-outline, .linked-work) {
   min-width: 0;
-  padding-inline: 4px;
+  padding: 12px 0 0 10px;
+}
+.ticket-outline li > .ui-button {
+  margin-inline-start: 8px;
+  width: calc(100% - 8px);
+  min-height: var(--control-height);
 }
 .ticket-detail-rail .linked-work > .ui-section-header {
   min-height: 24px;

@@ -572,10 +572,11 @@ export function Evidence({
           />
           {items.length > 0 && (
             <>
-              <div className="evidence-tray-subheading">
-                Verifications &amp; Git artifacts ({ordinaryTotal})
-              </div>
-              <ol id={artifactsId} className="evidence-list">
+              <ol
+                id={artifactsId}
+                className="evidence-list"
+                aria-label={`Verifications & Git artifacts (${ordinaryTotal})`}
+              >
                 {visibleItems.map(evidenceRow)}
               </ol>
               {expanded && read.more && (

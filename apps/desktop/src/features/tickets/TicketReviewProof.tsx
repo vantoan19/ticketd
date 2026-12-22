@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Separator } from "@/components/ui/separator";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -118,7 +119,11 @@ export function TicketReviewProof({
         const Icon = evidenceIcons[kind];
         const content = (
           <>
-            <Icon aria-hidden="true" />
+            {kind === "verification" ? (
+              <DesktopIcon name="CheckCheck" />
+            ) : (
+              <Icon aria-hidden="true" />
+            )}
             <span className="truncate">{item.name}</span>
           </>
         );
@@ -126,7 +131,7 @@ export function TicketReviewProof({
           <Button
             key={item.id}
             asChild
-            variant="outline"
+            variant="ghost"
             size="compact"
             className="min-w-0 max-w-full"
           >
@@ -138,11 +143,12 @@ export function TicketReviewProof({
           <Popover key={item.id}>
             <PopoverTrigger asChild>
               <Button
-                variant="outline"
+                variant="ghost"
                 size="compact"
                 className="min-w-0 max-w-full"
               >
                 {content}
+                <DesktopIcon name="ChevronRight" size={14} />
               </Button>
             </PopoverTrigger>
             <PopoverContent align="start" aria-label={item.name}>

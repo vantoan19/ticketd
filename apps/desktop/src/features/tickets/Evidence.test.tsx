@@ -419,7 +419,9 @@ test("Show more evidence reads one more page and lists it after the first", asyn
   });
   render(<OpenEvidence reference="T-KQ9" />);
   expect(
-    await screen.findByText("Verifications & Git artifacts (51)"),
+    await screen.findByRole("list", {
+      name: "Verifications & Git artifacts (51)",
+    }),
   ).toBeTruthy();
   expect(screen.getByText("first-3")).toBeTruthy();
   expect(screen.queryByText("first-4")).toBeNull();
@@ -442,7 +444,7 @@ test("Show more evidence reads one more page and lists it after the first", asyn
   ).toHaveLength(2);
 });
 
-test("caps Verifications & Git artifacts at 4 inside the unified Proof Tray and toggles Show N more artifacts", async () => {
+test("caps Verifications & Git artifacts at 4 and toggles Show N more artifacts", async () => {
   const { invoke } = await import("@tauri-apps/api/core");
   const mock = vi.mocked(invoke);
   mock.mockClear();
@@ -469,7 +471,9 @@ test("caps Verifications & Git artifacts at 4 inside the unified Proof Tray and 
     </div>,
   );
   expect(
-    await screen.findByText("Verifications & Git artifacts (6)"),
+    await screen.findByRole("list", {
+      name: "Verifications & Git artifacts (6)",
+    }),
   ).toBeTruthy();
   expect(container.querySelector(".evidence-proof-tray")).not.toBeNull();
   expect(screen.getByText("Artifact 4")).toBeTruthy();
