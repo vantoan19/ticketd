@@ -157,6 +157,7 @@ export type BridgeCommand =
   | "chat_set_pinned"
   | "chat_set_retention"
   | "chat_set_sub_agent_ticket_link"
+  | "chat_agents"
   | "chat_source"
   | "chat_step_output"
   | "chat_stop"

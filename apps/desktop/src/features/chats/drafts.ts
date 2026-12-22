@@ -49,6 +49,8 @@ export type PendingCreate = {
 type QueuedDraft = {
   text: string;
   attachments: ChatAttachmentInput[];
+  /** Who the queued message was for; absent leaves the draft's choice. */
+  recipient?: AgentChoice | null;
 };
 
 type QueueSave = {
@@ -379,6 +381,9 @@ export class ComposerDraft {
       this.state = {
         ...this.state,
         queueEdits: [...this.state.queueEdits, queuedId],
+        ...(payload.recipient !== undefined && {
+          recipient: payload.recipient,
+        }),
       };
       this.append(payload);
     }
