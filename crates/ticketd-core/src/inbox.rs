@@ -60,7 +60,7 @@ pub struct ReviewState {
     pub reference: String,
     pub status: crate::Status,
     pub latest_status_change: Option<crate::HistoryEntry>,
-    // The write guard for this transition when it still anchors the Ticket's status.
+    /// The write guard for this transition when it still anchors the Ticket's status.
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status_history_number: Option<i64>,

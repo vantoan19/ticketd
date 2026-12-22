@@ -2,4 +2,8 @@
 import type { HistoryEntry } from "./HistoryEntry";
 import type { Status } from "./Status";
 
-export type ReviewState = { reference: string, status: Status, latest_status_change: HistoryEntry | null, status_history_number?: number, };
+export type ReviewState = { reference: string, status: Status, latest_status_change: HistoryEntry | null,
+/**
+ * The write guard for this transition when it still anchors the Ticket's status.
+ */
+status_history_number?: number, };
