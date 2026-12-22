@@ -198,9 +198,10 @@ enum Work {
     Edit,
     Tag,
     Alternative,
+    Release,
 }
 
-const WORK: [Work; 8] = [
+const WORK: [Work; 9] = [
     Work::Revise,
     Work::Link,
     Work::Pin,
@@ -209,6 +210,7 @@ const WORK: [Work; 8] = [
     Work::Edit,
     Work::Tag,
     Work::Alternative,
+    Work::Release,
 ];
 
 fn work(world: &mut World<'_>, desk: usize, artifact: &str, kind: Work) {
@@ -281,6 +283,13 @@ fn work(world: &mut World<'_>, desk: usize, artifact: &str, kind: Work) {
                         ..Default::default()
                     },
                 )
+                .unwrap();
+        }
+        Work::Release => {
+            // The grouped history's first version is neither current nor protected.
+            let first = workspace.artifact_history(artifact).unwrap()[0].id.clone();
+            workspace
+                .release_artifact_versions("release", artifact, &[first], None)
                 .unwrap();
         }
         Work::Alternative => {
@@ -419,7 +428,7 @@ fn offline_work_wins_over_an_undo_in_either_order() {
 
 #[test]
 fn offline_work_wins_over_an_undo_through_s3() {
-    for kind in [Work::Revise, Work::TextLink, Work::Accept] {
+    for kind in [Work::Revise, Work::TextLink, Work::Accept, Work::Release] {
         for undo_first in [false, true] {
             s3(|remote, connect| undo_against_offline_work(remote, connect, kind, undo_first));
         }

@@ -445,6 +445,7 @@ fn conflicts(workspace: &Workspace) -> Result<Vec<ConflictSummary>, Error> {
                     Some(SyncPartKind::ArtifactChoice) => "artifact_choice".to_owned(),
                     Some(SyncPartKind::ArtifactAcceptance) => "artifact_acceptance".to_owned(),
                     Some(SyncPartKind::ArtifactGrouping) => "artifact_grouping".to_owned(),
+                    Some(SyncPartKind::ArtifactRelease) => "artifact_release".to_owned(),
                     None => field.field,
                 };
                 if !fields.contains(&name) {

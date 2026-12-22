@@ -757,3 +757,82 @@ fn two_agents_hand_one_prototype_on_as_one_artifact_and_stop_when_it_is_ambiguou
     assert_eq!(chosen["outcome"], "continue");
     assert_eq!(chosen["candidates"][0]["number"], 3);
 }
+
+#[test]
+fn cleanup_explains_each_version_and_releases_only_an_eligible_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("card.txt"), b"first").unwrap();
+    let saved = run(
+        root,
+        &[
+            "artifact",
+            "save",
+            "--title",
+            "Card",
+            "--member",
+            "card=card.txt",
+        ],
+    );
+    let id = saved["id"].as_str().unwrap();
+    let v1 = saved["version"]["id"].as_str().unwrap();
+    std::fs::write(root.join("second.txt"), b"second").unwrap();
+    let revised = run(
+        root,
+        &[
+            "artifact",
+            "revise",
+            id,
+            "--expect",
+            v1,
+            "--replace",
+            "card.txt=second.txt",
+        ],
+    );
+    let v2 = revised["version"]["id"].as_str().unwrap();
+
+    let cleanup = run(root, &["artifact", "cleanup", id]);
+    assert_eq!(cleanup["versions"][0]["status"], "eligible");
+    assert_eq!(
+        cleanup["versions"][0]["reclaimable"],
+        serde_json::json!(["card.txt"])
+    );
+    assert_eq!(cleanup["versions"][0]["kept"], serde_json::json!([]));
+    assert_eq!(cleanup["versions"][1]["status"], "protected");
+    assert_eq!(cleanup["versions"][1]["reasons"][0]["code"], "current");
+
+    let refused = output(
+        root,
+        &["artifact", "release", id, "--version", v1, "--version", v2],
+    );
+    assert_eq!(refused.status.code(), Some(1));
+    let outcome: serde_json::Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(outcome["status"], "refused");
+    assert_eq!(outcome["released"], serde_json::json!([]));
+    assert_eq!(outcome["refused"][0]["reasons"][0]["code"], "current");
+    let why = String::from_utf8_lossy(&refused.stderr);
+    assert!(why.contains("is the current version"), "{why}");
+
+    let release = [
+        "artifact",
+        "release",
+        id,
+        "--version",
+        v1,
+        "--agent",
+        "Ari",
+        "--request-id",
+        "r1",
+    ];
+    let released = run(root, &release);
+    assert_eq!(released["status"], "released");
+    assert_eq!(run(root, &release), released);
+    let history = run(root, &["artifact", "history", id]);
+    assert_eq!(history[0]["released"]["by"], "Ari");
+    let shown = run(root, &["artifact", "show", id, "--version", v1]);
+    assert_eq!(shown["complete"], false);
+    assert_eq!(shown["released"]["by"], "Ari");
+    let gone = output(root, &["artifact", "export", id, "old", "--version", v1]);
+    assert_eq!(gone.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&gone.stderr).contains("released"));
+}

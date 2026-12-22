@@ -25,7 +25,13 @@ use crate::{
     tags, write_scope,
 };
 
+pub(crate) mod release;
 mod review;
+pub use release::{
+    ArtifactCleanup, ArtifactCleanupStatus, ArtifactKeptMember, ArtifactProtection,
+    ArtifactProtectionCode, ArtifactRelease, ArtifactReleaseOutcome, ArtifactReleaseStatus,
+    ArtifactVersionCleanup,
+};
 pub use review::{ArtifactAcceptance, ArtifactAvailability, ArtifactReview, MissingArtifactMember};
 
 pub(crate) const STORAGE: Storage = Storage {
@@ -120,6 +126,7 @@ pub(crate) const STORAGE: Storage = Storage {
             ],
         },
         review::ACCEPTANCES,
+        release::RELEASES,
     ],
 };
 
@@ -252,6 +259,9 @@ pub struct ArtifactHistoryEntry {
     pub acceptances: Vec<ArtifactAcceptance>,
     /// The version of the Artifact's most recent acceptance.
     pub latest_accepted: bool,
+    /// Present once cleanup released this version's contents.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub released: Option<ArtifactRelease>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -396,8 +406,18 @@ pub(crate) fn protected_payloads(
     if !backup::table_exists(connection, "artifact_members")? {
         return Ok(BTreeSet::new());
     }
-    let mut statement = connection
-        .prepare_cached("SELECT payload_id FROM artifact_members WHERE attachment_id=?1")?;
+    // A released version holds nothing.
+    let mut statement =
+        connection.prepare_cached(if backup::table_exists(connection, "artifact_releases")? {
+            concat!(
+                "SELECT payload_id FROM artifact_members WHERE attachment_id=?1
+                 AND version_id NOT IN (",
+                release::released_versions!(),
+                ")"
+            )
+        } else {
+            "SELECT payload_id FROM artifact_members WHERE attachment_id=?1"
+        })?;
     Ok(statement
         .query_map([attachment_id], |row| row.get(0))?
         .collect::<Result<_, _>>()?)
@@ -408,9 +428,17 @@ pub(crate) fn retained_locators(connection: &Connection) -> Result<Vec<(String, 
     if !backup::table_exists(connection, "artifact_members")? {
         return Ok(Vec::new());
     }
-    let mut statement = connection.prepare(
-        "SELECT DISTINCT attachment_id, payload_id, filename, size_bytes FROM artifact_members",
-    )?;
+    let mut statement =
+        connection.prepare(if backup::table_exists(connection, "artifact_releases")? {
+            concat!(
+                "SELECT DISTINCT attachment_id, payload_id, filename, size_bytes
+                 FROM artifact_members WHERE version_id NOT IN (",
+                release::released_versions!(),
+                ")"
+            )
+        } else {
+            "SELECT DISTINCT attachment_id, payload_id, filename, size_bytes FROM artifact_members"
+        })?;
     Ok(statement
         .query_map([], |row| {
             Ok((
@@ -924,6 +952,7 @@ impl Workspace {
                         in_current_history: false,
                         acceptances: Vec::new(),
                         latest_accepted: false,
+                        released: None,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -941,8 +970,10 @@ impl Workspace {
             }
             let accepted = review::acceptances(tx, id)?;
             let latest = accepted.last().map(|accepted| accepted.version_id.clone());
+            let mut released = release::releases(tx, id)?;
             for entry in &mut entries {
                 entry.in_current_history = line.contains(&entry.id);
+                entry.released = released.remove(&entry.id);
                 entry.latest_accepted = latest.as_ref() == Some(&entry.id);
                 entry.acceptances = accepted
                     .iter()
@@ -1053,6 +1084,9 @@ impl Workspace {
                     self.existing_member(id, revision.as_deref())?
                 }
                 ArtifactSource::Member(source) => {
+                    if let Some(version) = base {
+                        release::ensure_retained(&self.connection, &version.id)?;
+                    }
                     let kept = base_member(source).ok_or_else(|| {
                         invalid(format!("the starting version has no member '{source}'"))
                     })?;
@@ -1236,6 +1270,7 @@ impl Workspace {
                 "current is unresolved; export one version by ID, or choose first (artifact contenders {id})"
             )));
         }
+        release::ensure_retained(&self.connection, &artifact.version.id)?;
         let members = &artifact.version.members;
         if let Some(name) = names
             .iter()

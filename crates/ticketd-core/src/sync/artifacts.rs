@@ -234,6 +234,13 @@ fn set(part: &SyncPart, name: &str) -> BTreeSet<String> {
     }
 }
 
+fn release_parts(record: &SyncRecord) -> impl Iterator<Item = &SyncPart> {
+    record
+        .parts
+        .iter()
+        .filter(|part| part.kind == SyncPartKind::ArtifactRelease)
+}
+
 /// The versions with every predecessor before the versions that follow it.
 fn ordered(versions: Vec<ArtifactVersion>) -> Result<Vec<ArtifactVersion>, Error> {
     let mut pending = versions;
@@ -283,6 +290,12 @@ pub(crate) fn validate(record: &SyncRecord) -> Result<(), Error> {
             return Err(bad(
                 "an acceptance names a version that the file does not hold",
             ));
+        }
+    }
+    for part in release_parts(record) {
+        let version = required(part, "version")?;
+        if !ids.iter().any(|id| id.as_str() == version) {
+            return Err(bad("a release names a version that the file does not hold"));
         }
     }
     Ok(())
@@ -428,6 +441,29 @@ pub(crate) fn read_rows(connection: &Connection, id: &str) -> Result<Option<Sync
             fields,
         });
     }
+    let mut statement = connection
+        .prepare("SELECT id, version_id, origin FROM artifact_releases WHERE artifact_id = ?1")?;
+    let releases = statement
+        .query_map([id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (release, version, origin) in releases {
+        let mut fields = BTreeMap::new();
+        field(&mut fields, "version", version);
+        let made: RecordOrigin = serde_json::from_str(&origin)?;
+        field(&mut fields, "created_at", made.created_at);
+        field(&mut fields, "origin", origin);
+        parts.push(SyncPart {
+            kind: SyncPartKind::ArtifactRelease,
+            id: release,
+            fields,
+        });
+    }
     parts.sort_by(|a, b| a.order().cmp(&b.order()));
     Ok(Some(SyncRecord {
         kind: SyncKind::Artifact,
@@ -479,9 +515,15 @@ pub(crate) fn apply_rows(
     )?;
     replace_tags(connection, &record.id, &record.fields)?;
     replace_links(connection, &record.id, &record.fields)?;
+    let released = release_parts(record)
+        .map(|part| required(part, "version"))
+        .collect::<Result<HashSet<_>, _>>()?;
     let mut missing = BTreeSet::new();
     for version in &versions {
         for member in &version.members {
+            if released.contains(version.id.as_str()) {
+                record_purged_file(connection, member)?;
+            }
             let known: bool = connection.query_row(
                 "SELECT EXISTS(SELECT 1 FROM attachments WHERE id = ?1)",
                 [&member.file_id],
@@ -538,6 +580,20 @@ pub(crate) fn apply_rows(
             params![part.id, required(part, "version")?, required(part, "origin")?],
         )?;
     }
+    // A release is only ever added, so a desktop that still holds the version cannot
+    // undo one.
+    for part in release_parts(record) {
+        connection.execute(
+            "INSERT OR IGNORE INTO artifact_releases(id, artifact_id, version_id, origin)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                part.id,
+                record.id,
+                required(part, "version")?,
+                required(part, "origin")?
+            ],
+        )?;
+    }
     artifact_heads::settle(connection, &record.id)?;
     Ok(missing
         .into_iter()
@@ -546,6 +602,23 @@ pub(crate) fn apply_rows(
             id,
         })
         .collect())
+}
+
+/// A released version's File can have been purged before it ever reached sync storage.
+/// The version still needs a File to name, so it is recorded as what it is: purged.
+fn record_purged_file(connection: &Connection, member: &ArtifactMember) -> Result<(), Error> {
+    connection.execute(
+        "INSERT INTO attachments(id, display_name, original_filename, size_bytes, kind, locator, quarantined, purge_state)
+         VALUES (?1, ?2, ?2, ?3, 'local_snapshot', ?4, 1, 'purged')
+         ON CONFLICT(id) DO NOTHING",
+        params![
+            member.file_id,
+            member.filename,
+            member.size_bytes,
+            artifacts::locator(&member.file_id, &member.file_id, &member.filename)
+        ],
+    )?;
+    Ok(())
 }
 
 /// The merged record holds the tags this Artifact should have.
@@ -595,16 +668,18 @@ pub(crate) fn stored_payloads(
     Ok(payloads)
 }
 
-/// Every member of every version of an Artifact.
+/// Every member of every version of an Artifact that is still kept.
 fn members(
     connection: &Connection,
     artifact_id: Option<&str>,
 ) -> Result<Vec<ArtifactMember>, Error> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare(concat!(
         "SELECT DISTINCT m.attachment_id, m.payload_id, m.filename, m.size_bytes, m.sha256
          FROM artifact_members m JOIN artifact_versions v ON v.id = m.version_id
-         WHERE ?1 IS NULL OR v.artifact_id = ?1",
-    )?;
+         WHERE (?1 IS NULL OR v.artifact_id = ?1) AND v.id NOT IN (",
+        artifacts::release::released_versions!(),
+        ")"
+    ))?;
     Ok(statement
         .query_map([artifact_id], |row| {
             Ok(ArtifactMember {
@@ -702,6 +777,7 @@ impl Workspace {
             Error::Sync("this Workspace is not connected to a sync folder".into())
         })?;
         let version = self.artifact(id, version)?.version;
+        artifacts::release::ensure_retained(&self.connection, &version.id)?;
         self.fetch_members(remote, &folder, version.members)
     }
 

@@ -503,6 +503,43 @@ fn undo_keeps_an_artifact_that_gained_a_contender_since() {
 }
 
 #[test]
+fn undo_keeps_an_artifact_with_a_released_version() {
+    let mut desk = Desk::new();
+    let ticket = desk.ticket();
+    for stem in ["alpha", "beta"] {
+        desk.attached(&ticket, &format!("{stem}.txt"), "one");
+        desk.attached(&ticket, &format!("{stem}-v2.txt"), "two");
+    }
+    let proposals = desk.suggest().proposals;
+    let result = desk.confirm(proposals);
+    let released = result.groups[0].artifact_id.clone().unwrap();
+    let first = desk.workspace.artifact_history(&released).unwrap()[0]
+        .id
+        .clone();
+    desk.workspace
+        .release_artifact_versions("release", &released, std::slice::from_ref(&first), None)
+        .unwrap();
+
+    let undone = desk
+        .workspace
+        .undo_artifact_grouping(&result.grouping_id.unwrap())
+        .unwrap();
+    let outcomes: Vec<_> = undone
+        .artifacts
+        .iter()
+        .map(|a| (a.status, a.reason.as_deref()))
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            (UndoStatus::Kept, Some("a version was released")),
+            (UndoStatus::Removed, None),
+        ]
+    );
+    assert_eq!(desk.workspace.artifact_history(&released).unwrap().len(), 2);
+}
+
+#[test]
 fn suggestions_can_be_limited_to_a_ticket_plan_or_project() {
     let mut desk = Desk::new();
     let ticket = desk.ticket();

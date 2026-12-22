@@ -23,10 +23,12 @@ pub use artifacts::grouping::{
     GroupStatus, GroupedArtifact, UndoStatus, UndoneArtifact,
 };
 pub use artifacts::{
-    Artifact, ArtifactAcceptance, ArtifactAvailability, ArtifactConflict, ArtifactEdit,
-    ArtifactHistoryEntry, ArtifactListing, ArtifactMember, ArtifactReview, ArtifactRevision,
-    ArtifactSave, ArtifactSaveStatus, ArtifactSource, ArtifactStart, ArtifactType, ArtifactVersion,
-    MissingArtifactMember, NewArtifact, NewArtifactMember,
+    Artifact, ArtifactAcceptance, ArtifactAvailability, ArtifactCleanup, ArtifactCleanupStatus,
+    ArtifactConflict, ArtifactEdit, ArtifactHistoryEntry, ArtifactKeptMember, ArtifactListing,
+    ArtifactMember, ArtifactProtection, ArtifactProtectionCode, ArtifactRelease,
+    ArtifactReleaseOutcome, ArtifactReleaseStatus, ArtifactReview, ArtifactRevision, ArtifactSave,
+    ArtifactSaveStatus, ArtifactSource, ArtifactStart, ArtifactType, ArtifactVersion,
+    ArtifactVersionCleanup, MissingArtifactMember, NewArtifact, NewArtifactMember,
 };
 mod backlinks;
 pub use backlinks::{

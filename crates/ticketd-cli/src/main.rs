@@ -15,6 +15,7 @@ use ticketd_core::{
 
 mod artifact;
 mod artifact_choice;
+mod artifact_cleanup;
 mod artifact_links;
 mod instructions;
 mod output;

@@ -162,6 +162,8 @@ pub enum SyncPartKind {
     /// A confirmation that grouped older Files into the Artifact, its undo, or an undo
     /// that later work overrode; only an Artifact's file has them.
     ArtifactGrouping,
+    /// One release of a version's contents; only an Artifact's file has them.
+    ArtifactRelease,
 }
 
 impl SyncPartKind {
@@ -174,6 +176,7 @@ impl SyncPartKind {
             Self::ArtifactChoice => "artifact_choice",
             Self::ArtifactAcceptance => "artifact_acceptance",
             Self::ArtifactGrouping => "artifact_grouping",
+            Self::ArtifactRelease => "artifact_release",
         }
     }
 }
@@ -210,7 +213,8 @@ impl SyncPart {
             SyncPartKind::ArtifactVersion
             | SyncPartKind::ArtifactChoice
             | SyncPartKind::ArtifactAcceptance
-            | SyncPartKind::ArtifactGrouping => "created_at",
+            | SyncPartKind::ArtifactGrouping
+            | SyncPartKind::ArtifactRelease => "created_at",
         };
         (self.kind, text(&self.fields, time).unwrap_or(""), &self.id)
     }
@@ -504,6 +508,11 @@ const ARTIFACT_GROUPING: &[Field] = &[
     ("created_at", Type::Time, true),
     ("origin", Type::Text, false),
 ];
+const ARTIFACT_RELEASE: &[Field] = &[
+    ("version", Type::Id, true),
+    ("created_at", Type::Time, true),
+    ("origin", Type::Text, true),
+];
 const PLAN: &[Field] = &[
     ("name", Type::Name, true),
     ("archived", Type::Flag, false),
@@ -629,6 +638,7 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         Block::Part(SyncPartKind::ArtifactChoice) => (ARTIFACT_CHOICE, false),
         Block::Part(SyncPartKind::ArtifactAcceptance) => (ARTIFACT_ACCEPTANCE, false),
         Block::Part(SyncPartKind::ArtifactGrouping) => (ARTIFACT_GROUPING, false),
+        Block::Part(SyncPartKind::ArtifactRelease) => (ARTIFACT_RELEASE, false),
     };
     let versioned_fields = match block {
         Block::Record(SyncKind::Ticket) if format < FILE_FORMAT_WITH_TYPED_SOURCE => {
@@ -1366,6 +1376,9 @@ fn blocks(file: &str) -> Result<Vec<(Option<SyncPartKind>, String)>, Error> {
             "<!-- ticketd:artifact_grouping -->" => {
                 blocks.push((Some(SyncPartKind::ArtifactGrouping), String::new()));
             }
+            "<!-- ticketd:artifact_release -->" => {
+                blocks.push((Some(SyncPartKind::ArtifactRelease), String::new()));
+            }
             "<!-- ticketd:artifact_choice -->" => {
                 blocks.push((Some(SyncPartKind::ArtifactChoice), String::new()));
             }
@@ -1721,7 +1734,8 @@ impl SyncRecord {
                 SyncPartKind::ArtifactVersion
                 | SyncPartKind::ArtifactChoice
                 | SyncPartKind::ArtifactAcceptance
-                | SyncPartKind::ArtifactGrouping => self.kind == SyncKind::Artifact,
+                | SyncPartKind::ArtifactGrouping
+                | SyncPartKind::ArtifactRelease => self.kind == SyncKind::Artifact,
             };
             if !allowed {
                 return Err(bad(
@@ -2027,6 +2041,7 @@ fn part_table(record: SyncKind, part: SyncPartKind) -> (&'static str, &'static s
             "artifact_acceptances",
             "(SELECT artifact_id FROM artifact_versions v WHERE v.id = version_id)",
         ),
+        (_, SyncPartKind::ArtifactRelease) => ("artifact_releases", "artifact_id"),
     }
 }
 
@@ -2969,7 +2984,8 @@ impl Apply<'_> {
             SyncPartKind::ArtifactVersion
             | SyncPartKind::ArtifactChoice
             | SyncPartKind::ArtifactAcceptance
-            | SyncPartKind::ArtifactGrouping => {
+            | SyncPartKind::ArtifactGrouping
+            | SyncPartKind::ArtifactRelease => {
                 // Artifact files are applied by their own module.
             }
             SyncPartKind::Activity => {
@@ -3480,7 +3496,8 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             | SyncPartKind::ArtifactVersion
             | SyncPartKind::ArtifactChoice
             | SyncPartKind::ArtifactAcceptance
-            | SyncPartKind::ArtifactGrouping => {}
+            | SyncPartKind::ArtifactGrouping
+            | SyncPartKind::ArtifactRelease => {}
         }
         let format_3 = FORMAT_1.replace(
             "source_state source_closure_reason source_updated_at",
@@ -3534,7 +3551,8 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
         ) + "<!-- ticketd:artifact_version -->: number predecessor starting_version restored_from kept_aside created_at primary origin members\n\
              <!-- ticketd:artifact_choice -->: chosen contenders seen created_at origin\n\
              <!-- ticketd:artifact_acceptance -->: version created_at origin\n\
-             <!-- ticketd:artifact_grouping -->: fact grouping proposal title created undo created_at origin\n";
+             <!-- ticketd:artifact_grouping -->: fact grouping proposal title created undo created_at origin\n\
+             <!-- ticketd:artifact_release -->: version created_at origin\n";
         assert_eq!(LATEST_FILE_FORMAT, 13);
         for (format, expected) in [
             (1, FORMAT_1),
@@ -3559,6 +3577,7 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
                 SyncPartKind::ArtifactChoice,
                 SyncPartKind::ArtifactAcceptance,
                 SyncPartKind::ArtifactGrouping,
+                SyncPartKind::ArtifactRelease,
             ];
             let blocks = SyncKind::ALL
                 .into_iter()
@@ -3584,6 +3603,7 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
                                     | SyncPartKind::ArtifactChoice
                                     | SyncPartKind::ArtifactAcceptance
                                     | SyncPartKind::ArtifactGrouping
+                                    | SyncPartKind::ArtifactRelease
                             )
                         )
                 });

@@ -1241,7 +1241,7 @@ fn merge_records(
             part(Some(remote), id),
         );
         let kept = match (b, l, r) {
-            // Versions, choices and acceptances are never removed: a side without one has not seen it.
+            // Artifact sections are never removed: a side without one has not seen it.
             (_, Some(kept), None) | (_, None, Some(kept))
                 if matches!(
                     kept.kind,
@@ -1249,6 +1249,7 @@ fn merge_records(
                         | SyncPartKind::ArtifactChoice
                         | SyncPartKind::ArtifactAcceptance
                         | SyncPartKind::ArtifactGrouping
+                        | SyncPartKind::ArtifactRelease
                 ) =>
             {
                 Some(kept)

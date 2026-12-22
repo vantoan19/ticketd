@@ -160,7 +160,10 @@ impl Saved {
                     (Some(version_id), Some(number), Vec::new())
                 }
                 ArtifactTarget::Unresolved { candidates } => (None, None, candidates),
-                ArtifactTarget::Missing => (None, None, Vec::new()),
+                // Current is never released.
+                ArtifactTarget::Released { .. } | ArtifactTarget::Missing => {
+                    (None, None, Vec::new())
+                }
             };
         Ok(ArtifactMatch {
             artifact_id: self.id,

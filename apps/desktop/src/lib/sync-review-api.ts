@@ -70,6 +70,7 @@ const conflictSchema = conflictSummarySchema.extend({
             "artifact_choice",
             "artifact_acceptance",
             "artifact_grouping",
+            "artifact_release",
           ]),
           /** When the Activity was reported. */
           reported_at: z.string().nullable(),

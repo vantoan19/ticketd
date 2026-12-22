@@ -7,7 +7,10 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{Artifact, ArtifactMember, ArtifactVersion, invalid, json_column, read_artifact};
+use super::{
+    Artifact, ArtifactMember, ArtifactRelease, ArtifactVersion, invalid, json_column,
+    read_artifact, release,
+};
 use crate::{
     Error, RecordOrigin, Workspace,
     format::{ChangeToken::Moves, Table, named::Migration},
@@ -76,6 +79,9 @@ pub struct ArtifactReview {
     pub acceptances: Vec<ArtifactAcceptance>,
     /// The most recent acceptance of any version. It need not be current.
     pub latest_accepted: Option<ArtifactAcceptance>,
+    /// Present once cleanup released the shown version's contents.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub released: Option<ArtifactRelease>,
 }
 
 /// Every acceptance of the Artifact, oldest first.
@@ -183,8 +189,10 @@ impl Workspace {
         id: &str,
         version: Option<&str>,
     ) -> Result<ArtifactReview, Error> {
-        let (artifact, mut all) = crate::read_scope::run(&self.connection, |tx| {
-            Ok((read_artifact(tx, id, version)?, acceptances(tx, id)?))
+        let (artifact, mut all, released) = crate::read_scope::run(&self.connection, |tx| {
+            let artifact = read_artifact(tx, id, version)?;
+            let released = release::releases(tx, id)?.remove(&artifact.version.id);
+            Ok((artifact, acceptances(tx, id)?, released))
         })?;
         let latest_accepted = all.last().cloned();
         all.retain(|accepted| accepted.version_id == artifact.version.id);
@@ -195,15 +203,21 @@ impl Workspace {
             missing,
             acceptances: all,
             latest_accepted,
+            released,
         })
     }
 
+    /// Every member of a released version counts as missing: it is no longer kept.
     fn missing_members(&self, version: &ArtifactVersion) -> Vec<MissingArtifactMember> {
+        let released = release::ensure_retained(&self.connection, &version.id).err();
         version
             .members
             .iter()
             .filter_map(|member| {
-                let error = self.open_member(member).err()?;
+                let error = match &released {
+                    Some(released) => invalid(released.to_string()),
+                    None => self.open_member(member).err()?,
+                };
                 Some(missing(member, error))
             })
             .collect()
@@ -211,6 +225,7 @@ impl Workspace {
 
     /// Refuse an action that needs the whole version, naming every unavailable member.
     pub(super) fn require_complete(&self, version: &ArtifactVersion) -> Result<(), Error> {
+        release::ensure_retained(&self.connection, &version.id)?;
         let missing = self.missing_members(version);
         if missing.is_empty() {
             return Ok(());
