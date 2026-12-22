@@ -304,6 +304,10 @@ pub(crate) fn protection_cte(ids: &str) -> String {
             FROM {ids} f JOIN embedded_attachments a ON a.attachment_id = f.attachment_id
             JOIN plan_updates u ON u.id = a.source_id
             UNION ALL
+            SELECT DISTINCT held.attachment_id, 'artifact_member', version.artifact_id, NULL, 0
+            FROM {ids} f JOIN artifact_members held ON held.attachment_id = f.attachment_id
+            JOIN artifact_versions version ON version.id = held.version_id
+            UNION ALL
             SELECT a.attachment_id, d.kind, d.owner, NULL, 0
             FROM {ids} f JOIN attachment_draft_references a ON a.attachment_id = f.attachment_id
             JOIN attachment_drafts d ON d.owner = a.owner

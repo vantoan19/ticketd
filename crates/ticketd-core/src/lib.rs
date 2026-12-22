@@ -5,6 +5,11 @@ pub mod terminal_ipc;
 pub use search::{
     MetadataSelection, TicketMetadata, TicketMetadataPage, TicketRowPage, TicketWithUpdate,
 };
+mod artifacts;
+pub use artifacts::{
+    Artifact, ArtifactListing, ArtifactMember, ArtifactSource, ArtifactType, ArtifactVersion,
+    NewArtifact, NewArtifactMember,
+};
 mod backlinks;
 pub use backlinks::{
     Backlink, MentionPassage, MentionPassagePage, MentioningTicket, TicketMentions,
@@ -321,6 +326,8 @@ pub enum Error {
     Drive(#[from] drive::DriveError),
     #[error("attachment: {0}")]
     Attachment(String),
+    #[error("artifact: {0}")]
+    Artifact(String),
     /// A published upload folder whose recovery record cannot be used. Its bytes are kept.
     #[error(
         "attachment: damaged upload {id} ({reason}). Its files were kept; repair or remove the folder named {id} in the Workspace's attachments folder, then try again"

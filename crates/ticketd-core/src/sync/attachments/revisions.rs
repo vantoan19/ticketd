@@ -588,6 +588,7 @@ mod tests {
                         label: None,
                         current: !expired,
                         merged_source: None,
+                        pinned: false,
                     },
                 },
                 object,
