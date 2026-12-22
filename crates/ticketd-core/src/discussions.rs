@@ -611,6 +611,15 @@ fn comment_body(body: &str) -> Result<&str, Error> {
     Ok(body)
 }
 
+/// The anchor a discussion started now would get. Reads only.
+pub(crate) fn preview_anchor(
+    conn: &Connection,
+    source: &DiscussionSource,
+    selection: Option<&NewSelection>,
+) -> Result<Option<DiscussionAnchor>, Error> {
+    anchor_for(source, &writable_source(conn, source)?, selection)
+}
+
 fn insert_entry(
     conn: &Connection,
     discussion_id: &str,

@@ -445,6 +445,77 @@ fn a_chat_without_a_discussion_is_ordinary_and_typing_in_one_publishes_nothing()
     assert_eq!(f.entries().len(), 2);
 }
 
+#[test]
+fn a_new_comment_can_be_previewed_and_sent_to_an_agent_without_a_second_entry() {
+    let mut f = fixture();
+    let selection = NewSelection {
+        quote: "Refunds are manual.".into(),
+        prefix: String::new(),
+        suffix: String::new(),
+    };
+    let preview = f
+        .workspace
+        .preview_new_discussion_context(
+            &DiscussionSource::document(&f.document),
+            Some(&selection),
+            &f.agent,
+            &[],
+        )
+        .unwrap();
+    assert!(preview[2].body.ends_with("> Refunds are manual."));
+    let left_out = preview[3].id.clone();
+
+    let mut draft = f.draft("request-new", "Who approves a refund?");
+    draft.excluded = vec![left_out];
+    let request = f
+        .workspace
+        .request_agent_in_new_discussion(
+            &DiscussionSource::document(&f.document),
+            Some(&selection),
+            draft.clone(),
+        )
+        .unwrap();
+    let again = f
+        .workspace
+        .request_agent_in_new_discussion(
+            &DiscussionSource::document(&f.document),
+            Some(&selection),
+            draft,
+        )
+        .unwrap();
+    assert_eq!(again, request);
+    assert_ne!(request.discussion_id, f.discussion);
+    let thread = f
+        .workspace
+        .discussion(&request.discussion_id, 50, 0)
+        .unwrap();
+    assert_eq!(thread.entries.len(), 1);
+    assert_eq!(thread.entries[0].body, "Who approves a refund?");
+    assert_eq!(thread.entries[0].id, request.question_entry_id);
+
+    let message = f
+        .workspace
+        .save_chat_input(
+            Some("request-new"),
+            &request.chat_id,
+            "Who approves a refund?",
+        )
+        .unwrap();
+    let Addressing::Addressed(input) = f
+        .workspace
+        .address_chat_input(&request.chat_id, &message.id)
+        .unwrap()
+    else {
+        panic!("the request should be addressed");
+    };
+    let ids: Vec<&str> = input.sections.iter().map(|s| s.id.as_str()).collect();
+    assert!(
+        !ids.iter().any(|id| id.ends_with(":surrounding")),
+        "{ids:?}"
+    );
+    assert!(ids.iter().any(|id| id.ends_with(":passage")), "{ids:?}");
+}
+
 impl Fixture {
     /// Point the fixture at a new thread on `source`.
     fn discuss(&mut self, source: &DiscussionSource, quote: Option<&str>) {
@@ -570,4 +641,31 @@ fn a_trashed_ticket_holds_the_send_and_keeps_the_answer_unpublished() {
         .set_trashed(&ticket.reference, false, None)
         .unwrap();
     assert_eq!(f.workspace.publish_agent_answers().unwrap().len(), 1);
+}
+
+#[test]
+fn a_new_comment_on_an_update_can_be_previewed_and_sent_to_an_agent() {
+    let mut f = fixture();
+    let ticket = f.ticket();
+    let update = f
+        .workspace
+        .add_activity(&ticket.reference, "Added a retry queue.", None)
+        .unwrap();
+    let source = DiscussionSource::ticket_update(&ticket.id, &update.id);
+
+    let preview = f
+        .workspace
+        .preview_new_discussion_context(&source, None, &f.agent, &[])
+        .unwrap();
+    assert!(preview[2].body.ends_with("> Added a retry queue."));
+    let request = f
+        .workspace
+        .request_agent_in_new_discussion(&source, None, f.draft("request-new", "Bounded?"))
+        .unwrap();
+    let thread = f
+        .workspace
+        .discussion(&request.discussion_id, 50, 0)
+        .unwrap();
+    assert_eq!(thread.discussion.source, source);
+    assert_eq!(thread.entries.len(), 1);
 }
