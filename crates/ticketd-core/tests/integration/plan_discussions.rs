@@ -2,7 +2,10 @@
 
 //! Discussions on a Plan, and the spec Document's discussions reached from it.
 
-use ticketd_core::{AnchorState, DiscussionSource, Error, NewSelection, Workspace};
+use ticketd_core::{
+    Addressing, AgentChanges, AnchorState, DiscussionSource, Error, NewAgentRequest, NewChat,
+    NewSelection, Workspace,
+};
 
 fn workspace() -> (tempfile::TempDir, Workspace) {
     let dir = tempfile::tempdir().unwrap();
@@ -97,4 +100,116 @@ fn an_archived_plan_keeps_its_discussions_read_only() {
             .len(),
         1
     );
+}
+
+/// A Plan with a spec, a question on it and an Agent to ask.
+fn invitable() -> (tempfile::TempDir, Workspace, Invited) {
+    let (dir, mut workspace) = workspace();
+    let plan = workspace.create_plan("Payments").unwrap();
+    workspace
+        .set_plan_purpose(&plan.id, "Make retries safe.")
+        .unwrap();
+    let spec = workspace
+        .create_document(Some("Payments spec"), "Retry automatically.")
+        .unwrap();
+    workspace.set_plan_spec(&plan.id, Some(&spec.id)).unwrap();
+    let discussion = workspace
+        .start_discussion(
+            &DiscussionSource::plan(&plan.id),
+            None,
+            "Is this the right order?",
+            None,
+        )
+        .unwrap();
+    let agent = workspace
+        .create_agent(AgentChanges {
+            name: Some("Reviewer".into()),
+            ..AgentChanges::default()
+        })
+        .unwrap()
+        .agent;
+    let ids = Invited {
+        plan: plan.id,
+        spec: spec.id,
+        discussion: discussion.id,
+        agent: agent.id,
+    };
+    (dir, workspace, ids)
+}
+
+struct Invited {
+    plan: String,
+    spec: String,
+    discussion: String,
+    agent: String,
+}
+
+impl Invited {
+    fn request(&self) -> NewAgentRequest {
+        NewAgentRequest {
+            request_id: "r1".into(),
+            discussion_id: self.discussion.clone(),
+            agent_id: self.agent.clone(),
+            question: "What if payment succeeded?".into(),
+            excluded: Vec::new(),
+            chat: NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: "/work/here".into(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        }
+    }
+}
+
+#[test]
+fn an_agent_invited_on_a_plan_is_given_the_plan_and_its_spec() {
+    let (_dir, workspace, ids) = invitable();
+
+    let sections = workspace
+        .preview_agent_context(&ids.discussion, &ids.agent, &[])
+        .unwrap();
+
+    let passage = format!("discussion:{}:passage", ids.discussion);
+    let surrounding = format!("discussion:{}:surrounding", ids.discussion);
+    let body = |id: &str| &sections.iter().find(|s| s.id == id).unwrap().body;
+    assert!(body(&passage).contains(&format!("ticketd plan show {}", ids.plan)));
+    assert!(body(&passage).contains(&format!("ticketd document show {}", ids.spec)));
+    assert!(body(&surrounding).contains("> Make retries safe."));
+    let without = workspace
+        .preview_agent_context(&ids.discussion, &ids.agent, &[surrounding.clone()])
+        .unwrap();
+    assert!(without.iter().all(|s| s.id != surrounding));
+}
+
+#[test]
+fn a_plan_invitation_has_one_chat_that_leads_back_and_holds_after_a_change() {
+    let (_dir, mut workspace, ids) = invitable();
+
+    let request = workspace.request_agent(ids.request()).unwrap();
+
+    assert_eq!(
+        workspace.chat_discussion(&request.chat_id).unwrap(),
+        Some(ids.discussion.clone())
+    );
+    let message = workspace
+        .save_chat_input(Some("r1"), &request.chat_id, "What if payment succeeded?")
+        .unwrap();
+    let addressing = |workspace: &Workspace| {
+        workspace
+            .address_chat_input(&request.chat_id, &message.id)
+            .unwrap()
+    };
+    assert!(matches!(addressing(&workspace), Addressing::Addressed(_)));
+    workspace
+        .set_plan_purpose(&ids.plan, "Ship it fast.")
+        .unwrap();
+    assert!(matches!(addressing(&workspace), Addressing::Held { .. }));
+    workspace.change_plan(&ids.plan, None, Some(true)).unwrap();
+    assert!(matches!(addressing(&workspace), Addressing::Held { .. }));
+    assert!(matches!(
+        workspace.preview_agent_context(&ids.discussion, &ids.agent, &[]),
+        Err(Error::PlanArchived)
+    ));
 }

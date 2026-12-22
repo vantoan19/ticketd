@@ -178,6 +178,10 @@ fn section(id: String, kind: ContextSectionKind, body: String) -> ContextSection
     }
 }
 
+fn cut(text: &str) -> String {
+    text.chars().take(EXCERPT_CHARS).collect()
+}
+
 fn quoted(text: &str) -> String {
     text.lines()
         .map(|line| format!("> {line}"))
@@ -216,18 +220,6 @@ impl Workspace {
     ) -> Result<Vec<ContextSection>, Error> {
         let agent: Agent = self.agent(agent_id)?;
         let discussion: Discussion = self.discussion(discussion_id, 1, 0)?.discussion;
-        let DiscussionSourceKind::Document = discussion.source.kind;
-        let document = self.show_document(&discussion.source.id)?;
-        if document.trashed {
-            return Err(Error::DocumentTrashed(document.id));
-        }
-        if matches!(
-            discussion.anchor_state,
-            AnchorState::Missing | AnchorState::Ambiguous
-        ) {
-            return Err(Error::SelectionNotFound);
-        }
-
         let mut defaults = format!("You are {}.", agent.name);
         for part in [&agent.instructions, &agent.preferences] {
             if !part.trim().is_empty() {
@@ -235,11 +227,6 @@ impl Workspace {
                 defaults.push_str(part.trim());
             }
         }
-        let title = document.title.as_deref().unwrap_or(&document.heading);
-        let mut passage = format!(
-            "Document {title:?}. Read it with `ticketd document show {}`.",
-            document.id
-        );
         let mut sections = vec![
             section(
                 format!("agent:{}:defaults", agent.id),
@@ -253,13 +240,10 @@ impl Workspace {
                 String::new(),
             ),
         ];
-        let mut excerpt = None;
-        if let Some(anchor) = &discussion.anchor {
-            passage.push_str("\n\nSelected passage:\n");
-            passage.push_str(&quoted(&anchor.quote));
-            excerpt = crate::discussions::paragraph_around(&document.body, &anchor.quote)
-                .map(|text| text.chars().take(EXCERPT_CHARS).collect::<String>());
-        }
+        let (passage, excerpt) = match discussion.source.kind {
+            DiscussionSourceKind::Document => self.document_passage(&discussion)?,
+            DiscussionSourceKind::Plan => self.plan_passage(&discussion.source.id)?,
+        };
         sections.push(section(
             format!("discussion:{discussion_id}:passage"),
             ContextSectionKind::TaskContext,
@@ -269,11 +253,57 @@ impl Workspace {
             sections.push(section(
                 format!("discussion:{discussion_id}:surrounding"),
                 ContextSectionKind::TaskContext,
-                format!("Surrounding paragraph:\n{}", quoted(&excerpt)),
+                excerpt,
             ));
         }
         sections.retain(|section| !excluded.contains(&section.id));
         Ok(sections)
+    }
+
+    /// The words a question on a Document is about, and the paragraph around them.
+    fn document_passage(&self, discussion: &Discussion) -> Result<(String, Option<String>), Error> {
+        let document = self.show_document(&discussion.source.id)?;
+        if document.trashed {
+            return Err(Error::DocumentTrashed(document.id));
+        }
+        if matches!(
+            discussion.anchor_state,
+            AnchorState::Missing | AnchorState::Ambiguous
+        ) {
+            return Err(Error::SelectionNotFound);
+        }
+        let title = document.title.as_deref().unwrap_or(&document.heading);
+        let mut passage = format!(
+            "Document {title:?}. Read it with `ticketd document show {}`.",
+            document.id
+        );
+        let mut excerpt = None;
+        if let Some(anchor) = &discussion.anchor {
+            passage.push_str("\n\nSelected passage:\n");
+            passage.push_str(&quoted(&anchor.quote));
+            excerpt = crate::discussions::paragraph_around(&document.body, &anchor.quote)
+                .map(|text| format!("Surrounding paragraph:\n{}", quoted(&cut(&text))));
+        }
+        Ok((passage, excerpt))
+    }
+
+    /// What a question on a whole Plan is about. A requirement is asked about on the
+    /// spec Document, so only its reference is given here.
+    fn plan_passage(&self, plan_id: &str) -> Result<(String, Option<String>), Error> {
+        let plan = crate::plans::ensure_active(&self.connection, plan_id)?;
+        let mut passage = format!(
+            "Plan {:?}. Read it with `ticketd plan show {}`.",
+            plan.name, plan.id
+        );
+        if let Some(spec) = &plan.spec_document_id {
+            passage.push_str(&format!(
+                "\nIts spec: read it with `ticketd document show {spec}`."
+            ));
+        }
+        let purpose = plan.purpose.trim();
+        let excerpt =
+            (!purpose.is_empty()).then(|| format!("Plan purpose:\n{}", quoted(&cut(purpose))));
+        Ok((passage, excerpt))
     }
 
     /// Record a person's explicit send: the question in the discussion, the request and,
@@ -357,12 +387,21 @@ impl Workspace {
         let mut chat = request.chat.clone();
         chat.harness = harness.to_owned();
         let discussion = self.discussion(&request.discussion_id, 1, 0)?.discussion;
-        let link = ChatLink {
-            kind: ChatLinkKind::Document,
-            id: discussion.source.id,
+        let document = match discussion.source.kind {
+            DiscussionSourceKind::Document => Some(discussion.source.id),
+            // A Chat cannot link a Plan; its spec is the record it can.
+            DiscussionSourceKind::Plan => {
+                crate::plans::get(&self.connection, &discussion.source.id)?.spec_document_id
+            }
         };
-        if !chat.links.contains(&link) {
-            chat.links.push(link);
+        if let Some(id) = document {
+            let link = ChatLink {
+                kind: ChatLinkKind::Document,
+                id,
+            };
+            if !chat.links.contains(&link) {
+                chat.links.push(link);
+            }
         }
         let chat = crate::chats::create_chat_in(&self.connection, None, chat)?;
         self.connection.execute(
@@ -460,11 +499,7 @@ impl Workspace {
     /// discussion answer [`Addressing::Ordinary`] after one lookup, reading no Agent.
     /// Approved source material is checked again: if it changed or went away, the
     /// input is held for the person to review.
-    pub fn address_chat_input(
-        &self,
-        chat_id: &str,
-        message_id: &str,
-    ) -> Result<Addressing, Error> {
+    pub fn address_chat_input(&self, chat_id: &str, message_id: &str) -> Result<Addressing, Error> {
         self.read(|workspace| {
             let Some(discussion_id) = workspace.chat_discussion(chat_id)? else {
                 return Ok(Addressing::Ordinary);
@@ -494,6 +529,8 @@ impl Workspace {
                     Err(Error::DocumentTrashed(_) | Error::DocumentNotFound(_)) => {
                         return Ok(held("the Document is in Trash or gone"));
                     }
+                    Err(Error::PlanArchived) => return Ok(held("the Plan is archived")),
+                    Err(Error::PlanNotFound(_)) => return Ok(held("the Plan is gone")),
                     Err(Error::SelectionNotFound | Error::SelectionAmbiguous) => {
                         return Ok(held("the passage it asked about can no longer be found"));
                     }
@@ -501,7 +538,7 @@ impl Workspace {
                 };
             if own.is_some() && approved(&sections)? != request.approved {
                 return Ok(held(
-                    "the passage changed since you sent this; review it and send again",
+                    "what you asked about changed since you sent this; review it and send again",
                 ));
             }
             Ok(Addressing::Addressed(AddressedInput {
@@ -557,8 +594,13 @@ impl Workspace {
             match self.publish_answer(&id) {
                 Ok(Some(request)) => published.push(request),
                 Ok(None) => {}
-                // The Document is read-only in Trash: the request stays open.
-                Err(Error::DocumentTrashed(_) | Error::DocumentNotFound(_)) => {}
+                // The source is read-only for now: the request stays open.
+                Err(
+                    Error::DocumentTrashed(_)
+                    | Error::DocumentNotFound(_)
+                    | Error::PlanArchived
+                    | Error::PlanNotFound(_),
+                ) => {}
                 Err(error) => return Err(error),
             }
         }

@@ -27,16 +27,22 @@ export function PlanDiscussions({
   onOpenSpec: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [resolved, setResolved] = useState(false);
   const [draft, setDraft] = useState("");
   const toggle = useRef<HTMLButtonElement>(null);
   const panelId = useId();
-  const onPlan = useDiscussionList(planId, resolved, discussions.listPlan);
-  const onSpec = useDiscussionList(
-    spec?.id ?? null,
-    resolved,
-    discussions.list,
-  );
+  const onPlan = useDiscussionList({
+    sourceId: planId,
+    load: discussions.listPlan,
+  });
+  const onSpec = useDiscussionList({
+    sourceId: spec?.id ?? null,
+    load: discussions.list,
+  });
+  const resolved = onPlan.resolved;
+  const toggleResolved = () => {
+    onPlan.setResolved(!resolved);
+    onSpec.setResolved(!resolved);
+  };
   const unresolved = onPlan.unresolved + onSpec.unresolved;
   const more = onPlan.next !== null || onSpec.next !== null;
   const count = more ? `${unresolved}+` : String(unresolved);
@@ -84,7 +90,7 @@ export function PlanDiscussions({
             variant="ghost"
             size="compact"
             aria-pressed={resolved}
-            onClick={() => setResolved((value) => !value)}
+            onClick={toggleResolved}
           >
             Show resolved
           </Button>

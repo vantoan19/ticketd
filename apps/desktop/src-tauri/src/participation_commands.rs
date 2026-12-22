@@ -3,17 +3,19 @@
 
 use serde::Serialize;
 use tauri::State;
-use ticketd_core::{AgentRequest, ContextSection};
+use ticketd_core::{AgentRequest, ContextSection, DiscussionSource, DiscussionSourceKind};
 
 use super::{BridgeFailure, open_workspace};
 use crate::chat_commands::ChatBridge;
 use crate::chats::{AgentSend, ChatFailure};
 
-/// The Chat a discussion answers in, and the passage it leads back to.
+/// The discussion a Chat answers, and the record it leads back to.
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatSource {
     pub discussion_id: String,
-    pub document_id: String,
+    pub source: DiscussionSource,
+    /// Set when the source is a Document.
+    pub document_id: Option<String>,
 }
 
 #[tauri::command]
@@ -51,7 +53,9 @@ fn chat_source(chat_id: String) -> Result<Option<ChatSource>, BridgeFailure> {
             let discussion = workspace.discussion(&discussion_id, 1, 0)?.discussion;
             Ok(Some(ChatSource {
                 discussion_id,
-                document_id: discussion.source.id,
+                document_id: (discussion.source.kind == DiscussionSourceKind::Document)
+                    .then(|| discussion.source.id.clone()),
+                source: discussion.source,
             }))
         })
         .map_err(BridgeFailure::from)

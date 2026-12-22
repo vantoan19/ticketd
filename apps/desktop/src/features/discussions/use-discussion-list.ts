@@ -1,4 +1,4 @@
-/** A page-by-page list of one source's discussions, and writes that retry safely. */
+/** One source's discussions: loading them, paging them and writing to them. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Discussion, DiscussionPage } from "@/lib/api/discussions";
 import {
@@ -7,28 +7,44 @@ import {
 } from "@/lib/api/describe-failure";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 
-export function useDiscussionList(
-  /** Null while there is no source to read. */
-  sourceId: string | null,
-  includeResolved: boolean,
+export function useDiscussionList({
+  sourceId,
+  load,
+  reloadKey = "",
+  beforeWrite,
+}: {
+  /** Null while there is nothing to discuss. */
+  sourceId: string | null;
   load: (
     sourceId: string,
     includeResolved: boolean,
     offset: number,
-  ) => Promise<DiscussionPage>,
-) {
+  ) => Promise<DiscussionPage>;
+  /** Changes when the source does, so pins are looked for again. */
+  reloadKey?: string;
+  /** Saves what is on screen, so a write sees the same source. */
+  beforeWrite?: () => Promise<void>;
+}) {
   const changes = useWorkspaceChange();
+  const [resolved, setResolved] = useState(false);
   const [items, setItems] = useState<Discussion[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [version, setVersion] = useState(0);
   const request = useRef<{ key: string; id: string } | null>(null);
   const reload = useCallback(() => setVersion((value) => value + 1), []);
+  const [shownSource, setShownSource] = useState(sourceId);
+  if (shownSource !== sourceId) {
+    setShownSource(sourceId);
+    setItems([]);
+    setNext(null);
+    setFailure(null);
+  }
 
   useEffect(() => {
     if (!sourceId) return;
     let stale = false;
-    load(sourceId, includeResolved, 0).then(
+    load(sourceId, resolved, 0).then(
       (page) => {
         if (stale) return;
         setItems(page.discussions);
@@ -42,18 +58,7 @@ export function useDiscussionList(
     return () => {
       stale = true;
     };
-  }, [sourceId, includeResolved, load, changes, version]);
-
-  const loadMore = async () => {
-    if (!sourceId || next === null) return;
-    try {
-      const page = await load(sourceId, includeResolved, next);
-      setItems((current) => [...current, ...page.discussions]);
-      setNext(page.next_offset);
-    } catch (reason) {
-      setFailure(describeFailure(reason, "load the comments"));
-    }
-  };
+  }, [sourceId, load, resolved, reloadKey, changes, version]);
 
   /** Runs one write. A retry of the same words reuses its request ID. */
   const write = async (
@@ -64,6 +69,7 @@ export function useDiscussionList(
     if (request.current?.key !== key)
       request.current = { key, id: crypto.randomUUID() };
     try {
+      await beforeWrite?.();
       await run(request.current.id);
       request.current = null;
       setFailure(null);
@@ -75,17 +81,29 @@ export function useDiscussionList(
     }
   };
 
-  const unresolved = sourceId
-    ? items.filter((item) => !item.resolved_at).length
-    : 0;
+  const loadMore = async () => {
+    if (!sourceId || next === null) return;
+    try {
+      const page = await load(sourceId, resolved, next);
+      setItems((current) => [...current, ...page.discussions]);
+      setNext(page.next_offset);
+    } catch (reason) {
+      setFailure(describeFailure(reason, "load the comments"));
+    }
+  };
+
+  const unresolved = items.filter((item) => !item.resolved_at).length;
   return {
-    items: sourceId ? items : [],
-    next: sourceId ? next : null,
-    unresolved,
+    items,
+    next,
     failure,
+    resolved,
+    setResolved,
     reload,
-    loadMore,
-    write,
     reloadKey: `${changes}:${version}`,
+    write,
+    loadMore,
+    unresolved,
+    count: next === null ? String(unresolved) : `${unresolved}+`,
   };
 }
