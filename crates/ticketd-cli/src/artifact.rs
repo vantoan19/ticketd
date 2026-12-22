@@ -1,10 +1,11 @@
 use std::{io::Write, path::PathBuf};
 
 use clap::{Subcommand, ValueEnum};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ticketd_core::{
-    ArtifactEdit, ArtifactReference, ArtifactReview, ArtifactRevision, ArtifactSave,
-    ArtifactSaveStatus, ArtifactSource, ArtifactStart, ArtifactType, NewArtifact,
+    ArtifactEdit, ArtifactGroupingPlan, ArtifactLookup, ArtifactProposal, ArtifactReference,
+    ArtifactReview, ArtifactRevision, ArtifactSave, ArtifactSaveStatus, ArtifactSource,
+    ArtifactStart, ArtifactSuggestionScope, ArtifactType, GroupStatus, NewArtifact,
     NewArtifactMember, Workspace,
 };
 
@@ -37,6 +38,29 @@ impl From<TypeArg> for ArtifactType {
 
 #[derive(Subcommand)]
 pub enum ArtifactCommand {
+    /// Find the Artifact to continue before saving: from the person's exact target, or
+    /// from the named ticket, Plan or Document and words for the outcome. Writes nothing
+    Find {
+        /// An Artifact ID, version ID or ticketd://artifact/ link the person chose
+        /// (repeatable); nothing else is searched
+        #[arg(long, value_name = "ID_OR_LINK")]
+        target: Vec<String>,
+        /// The ticket the work is for
+        #[arg(long, value_name = "REFERENCE")]
+        ticket: Option<String>,
+        /// The Plan the work is for
+        #[arg(long, value_name = "ID")]
+        plan: Option<String>,
+        /// The Document the work is for
+        #[arg(long, value_name = "ID")]
+        document: Option<String>,
+        /// Words for the intended outcome, matched against titles, summaries and tags
+        #[arg(long)]
+        query: Option<String>,
+        /// The deliverable type wanted
+        #[arg(long = "type", value_enum)]
+        artifact_type: Option<TypeArg>,
+    },
     /// Save a new Artifact: one complete, immutable first version of one or more Files
     Save {
         #[arg(long)]
@@ -176,6 +200,41 @@ pub enum ArtifactCommand {
         #[arg(long, default_value_t = 0)]
         offset: u32,
     },
+    /// Preview how older Files could be grouped into Artifacts. Writes nothing. Save the
+    /// output, edit it, then confirm it with `artifact group`
+    Suggest {
+        /// Only Files of this ticket
+        #[arg(long, value_name = "REFERENCE", conflicts_with_all = ["plan", "project"])]
+        ticket: Option<String>,
+        /// Only Files of this Plan and its tickets
+        #[arg(long, value_name = "ID", conflicts_with = "project")]
+        plan: Option<String>,
+        /// Only Files of this project's tickets
+        #[arg(long, value_name = "ID")]
+        project: Option<String>,
+    },
+    /// Make Artifacts from reviewed proposals. A group whose Files or links changed since
+    /// the preview is refused and the command exits with an error; the others are made
+    Group {
+        /// The reviewed output of `artifact suggest` (- reads stdin)
+        #[arg(long)]
+        file: String,
+        /// Confirm only this proposal ID (repeatable). Naming an uncertain one promotes
+        /// it. Without it, every entry of `proposals` is confirmed
+        #[arg(long, value_name = "ID")]
+        only: Vec<String>,
+        #[arg(long)]
+        agent: Option<String>,
+        #[arg(long)]
+        request_id: Option<String>,
+    },
+    /// Undo a grouping. Artifacts changed, linked or accepted since are kept; Files stay as they are
+    Ungroup {
+        /// The grouping ID that `artifact group` printed
+        grouping: String,
+    },
+    /// List confirmed groupings, newest first
+    Groupings,
     /// Copy every member of a version into a new folder, named by member name
     Export {
         id: String,
@@ -191,13 +250,47 @@ pub enum ArtifactCommand {
     },
 }
 
-/// An Artifact and every reference to any of its versions.
+/// A version's review state and every reference to any version of its Artifact.
 #[derive(Serialize)]
 struct Shown {
     #[serde(flatten)]
-    artifact: ArtifactReview,
+    review: ArtifactReview,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     references: Vec<ArtifactReference>,
+}
+
+/// The output of `suggest`, possibly edited.
+#[derive(Deserialize)]
+struct Reviewed {
+    proposals: Vec<ArtifactProposal>,
+    #[serde(default)]
+    uncertain: Vec<ArtifactProposal>,
+}
+
+fn chosen(file: &str, only: &[String]) -> Result<Vec<ArtifactProposal>, Failure> {
+    let text = if file == "-" {
+        std::io::read_to_string(std::io::stdin())?
+    } else {
+        std::fs::read_to_string(file).map_err(|error| format!("could not read {file}: {error}"))?
+    };
+    let reviewed: Reviewed = serde_json::from_str(&text)
+        .map_err(|error| format!("{file} is not an edited `artifact suggest` output: {error}"))?;
+    if only.is_empty() {
+        return Ok(reviewed.proposals);
+    }
+    let all: Vec<_> = reviewed
+        .proposals
+        .into_iter()
+        .chain(reviewed.uncertain)
+        .collect();
+    only.iter()
+        .map(|id| {
+            all.iter()
+                .find(|proposal| proposal.id == *id)
+                .cloned()
+                .ok_or_else(|| format!("{file} has no proposal '{id}'").into())
+        })
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -213,11 +306,16 @@ impl ArtifactCommand {
             Self::Save { request_id, .. }
             | Self::Revise { request_id, .. }
             | Self::Restore { request_id, .. }
-            | Self::Accept { request_id, .. } => request_id.as_deref(),
+            | Self::Accept { request_id, .. }
+            | Self::Group { request_id, .. } => request_id.as_deref(),
             Self::Choices(command) => command.request_id(),
             Self::Cleanup(command) => command.request_id(),
-            Self::Check { .. }
+            Self::Find { .. }
+            | Self::Check { .. }
             | Self::Edit { .. }
+            | Self::Suggest { .. }
+            | Self::Ungroup { .. }
+            | Self::Groupings
             | Self::History { .. }
             | Self::Show { .. }
             | Self::List { .. }
@@ -357,6 +455,21 @@ pub fn run(
     output: &mut impl Write,
 ) -> Result<String, Failure> {
     Ok(match command {
+        ArtifactCommand::Find {
+            target,
+            ticket,
+            plan,
+            document,
+            query,
+            artifact_type,
+        } => serde_json::to_string(&workspace.find_artifact(&ArtifactLookup {
+            targets: target,
+            ticket,
+            plan,
+            document,
+            query,
+            artifact_type: artifact_type.map(Into::into),
+        })?)?,
         ArtifactCommand::Save {
             title,
             summary,
@@ -482,12 +595,61 @@ pub fn run(
             crate::artifact_cleanup::run(workspace, command, output)?
         }
         ArtifactCommand::Show { id, version } => serde_json::to_string(&Shown {
-            artifact: workspace.artifact_review(&id, version.as_deref())?,
+            review: workspace.artifact_review(&id, version.as_deref())?,
             references: workspace.artifact_references(&id)?,
         })?,
         ArtifactCommand::List { limit, offset } => {
             serde_json::to_string(&workspace.artifacts(limit, offset)?)?
         }
+        ArtifactCommand::Suggest {
+            ticket,
+            plan,
+            project,
+        } => {
+            let scope = if let Some(ticket) = ticket {
+                ArtifactSuggestionScope::Ticket(ticket)
+            } else if let Some(plan) = plan {
+                ArtifactSuggestionScope::Plan(plan)
+            } else if let Some(project) = project {
+                ArtifactSuggestionScope::Project(project)
+            } else {
+                ArtifactSuggestionScope::Workspace
+            };
+            serde_json::to_string(&workspace.suggest_artifact_groups(&scope)?)?
+        }
+        ArtifactCommand::Group {
+            file,
+            only,
+            agent,
+            request_id,
+        } => {
+            let proposals = chosen(&file, &only)?;
+            let outcome = workspace.confirm_artifact_groups(
+                &request_or_new(request_id),
+                ArtifactGroupingPlan { proposals },
+                agent.as_deref(),
+            )?;
+            let text = serde_json::to_string(&outcome)?;
+            let refused = outcome
+                .groups
+                .iter()
+                .filter(|group| group.status == GroupStatus::Refused)
+                .count();
+            if refused == 0 {
+                text
+            } else {
+                writeln!(output, "{text}")?;
+                return Err(format!(
+                    "artifact: {refused} of {} groups were refused; see each reason",
+                    outcome.groups.len()
+                )
+                .into());
+            }
+        }
+        ArtifactCommand::Ungroup { grouping } => {
+            serde_json::to_string(&workspace.undo_artifact_grouping(&grouping)?)?
+        }
+        ArtifactCommand::Groupings => serde_json::to_string(&workspace.artifact_groupings()?)?,
         ArtifactCommand::Export {
             id,
             path,

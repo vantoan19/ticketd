@@ -124,6 +124,8 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Artifact release** is a person's explicit decision to stop keeping the contents of one historical **Artifact version**. The version keeps its identity and reads as released. It is never automatic.
 
+**Artifact grouping** is one confirmed batch that made **Artifacts** from older **Files** after a person reviewed the proposals. It is what undo reverses.
+
 **Artifact revision request** is a person's explicit instruction in a discussion for one designated Agent to revise one **Artifact** from a particular **Artifact version**. An advice request leaves the decision to revise open.
 
 **File home** is the first live owner of a **File** in this order — direct link, ticket description, update or details, then Document, with the earliest reference breaking ties. Trash, drafts and Undo confer no home, so a File with only these references is unused.

@@ -92,6 +92,31 @@ An Artifact is a deliverable saved on purpose: one ID and a complete, immutable
 version listing exact Files, their roles and the member that opens first. Raw
 inputs stay ordinary Files unless you include them.
 
+Look up first, every time, before saving:
+
+```sh
+ticketd artifact find --ticket T-KQ12 --query "card checkout prototype" --type design
+ticketd artifact find --target ID_OR_LINK
+```
+
+Pass what the person named: `--target` for an Artifact, version or link they
+chose, otherwise `--ticket`, `--plan` or `--document`, plus `--query` with words
+for the outcome. `--type` narrows the match. Act on `outcome`:
+
+| `outcome`           | Do this                                                                                                                                                                                                       |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `continue`          | `artifact revise ARTIFACT_ID --expect EXPECTED_VERSION_ID`, using `artifact_id` and `expected_version_id`. If its title and summary describe a different outcome, ask first.                                  |
+| `choose`, `suggest` | Ask the person, showing each candidate's title, summary, type, number and reason, with "create a new one" as a choice. One related hit still needs their answer. Then run `find --target` with the chosen ID. |
+| `unresolved`        | Ask which of `versions` to continue. There is no starting version; do not pick one.                                                                                                                           |
+| `missing`           | Say the named target is not here. Do not use another Artifact.                                                                                                                                                |
+| `incomplete`        | Follow `reason`, such as adding `--query`, or explain the gap. Do not save a new Artifact.                                                                                                                    |
+| `new`               | Save a new Artifact, then `artifact link` it to the work.                                                                                                                                                     |
+
+Write nothing until the answer is settled. A shared filename does not make two
+deliverables the same. Keep titles free of version suffixes ("v2", "final"):
+versions are numbered for you. Continuing never needs another Chat's
+transcript or private Files; the lookup reads saved Workspace outputs only.
+
 ```sh
 ticketd artifact save --title "Card checkout" --type design \
   --member before=before.png --member after=after.png --member log=run.log \
@@ -128,6 +153,25 @@ version unless they ask. `artifact history ID` lists every version.
 For a competing option, use `artifact save ... --alternative-of ID
 --from-version VERSION_ID`.
 
+Refer to an Artifact from the work it serves instead of saving it again:
+
+```sh
+ticketd artifact link ID --ticket T-KQ12 --agent NAME
+ticketd artifact links --ticket T-KQ12
+ticketd artifact uri ID --pin
+ticketd artifact resolve 'ticketd://artifact/WORKSPACE_ID/ID~VERSION_ID'
+```
+
+The owner is `--ticket`, `--plan`, `--document`, `--activity` (also a Plan
+update) or `--evidence`. A ticket, Plan or Document follows current; add `--pin`
+or `--version VERSION_ID` to fix one. An Activity or evidence item always pins.
+In Markdown, `ticketd://artifact/WORKSPACE_ID/ID` follows current and
+`...ID~VERSION_ID` pins; an Activity or Plan update accepts only the pinned
+form. A ticket's link is not its Plan's. `links` lists what one record itself
+refers to, and `show` lists every reference. A target with
+`"state":"unresolved"` has competing versions: show the person the candidates
+and do not pick one. `ticketd://attachment/` links still mean a File.
+
 `artifact accept ID --version VERSION_ID --agent NAME` records who accepted that
 exact version; run it only when asked. Omit `--agent` for the person. A new or
 restored version starts unaccepted, and a tag such as `approved` accepts nothing.
@@ -161,24 +205,20 @@ ticketd artifact choose ID --version VERSION_ID --seen VERSION_ID --seen OTHER_I
 Choosing adds no version and keeps the others in history. Combining them is a
 new `revise` after the choice.
 
-Refer to an Artifact from the work it serves instead of saving it again:
+Group older Files only when the person asks. `artifact suggest
+[--ticket REF|--plan ID|--project ID]` previews and writes nothing. Show the
+person each proposal's members, order and current version (the last one).
+`uncertain` entries stay out unless they choose them. After their review:
 
 ```sh
-ticketd artifact link ID --ticket T-KQ12 --agent NAME
-ticketd artifact links --ticket T-KQ12
-ticketd artifact uri ID --pin
-ticketd artifact resolve 'ticketd://artifact/WORKSPACE_ID/ID~VERSION_ID'
+ticketd artifact group --file suggest.json --only PROPOSAL_ID --agent NAME
+ticketd artifact ungroup GROUPING_ID
 ```
 
-The owner is `--ticket`, `--plan`, `--document`, `--activity` (also a Plan
-update) or `--evidence`. A ticket, Plan or Document follows current; add `--pin`
-or `--version VERSION_ID` to fix one. An Activity or evidence item always pins.
-In Markdown, `ticketd://artifact/WORKSPACE_ID/ID` follows current and
-`...ID~VERSION_ID` pins; an Activity or Plan update accepts only the pinned
-form. A ticket's link is not its Plan's. `links` lists what one record itself
-refers to, and `show` lists every reference. A target with
-`"state":"unresolved"` has competing versions: show the person the candidates
-and do not pick one. `ticketd://attachment/` links still mean a File.
+Edit titles, primary, members or version order in the saved file. Without
+`--only`, every entry of `proposals` is confirmed. A refused group changed since
+the preview: suggest again. `ungroup` keeps any Artifact changed, linked, pinned or
+accepted since and says why; `artifact groupings` lists the IDs. Tags such as `approved` are not approval.
 
 ## Write Documents people can skim
 

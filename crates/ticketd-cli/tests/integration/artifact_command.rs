@@ -579,6 +579,183 @@ fn accept_keeps_the_exact_version_and_an_incomplete_one_is_named_and_refused() {
 }
 
 #[test]
+fn older_files_are_suggested_grouped_and_ungrouped_from_the_command_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let ticket = run(root, &["create", "Checkout"]);
+    let ticket = ticket["reference"].as_str().unwrap();
+    for (name, text) in [
+        ("pay.txt", "one"),
+        ("pay-v2.txt", "two"),
+        ("notes.txt", "note"),
+    ] {
+        std::fs::write(root.join(name), text).unwrap();
+        run(root, &["attachment", "add", name, "--ticket", ticket]);
+    }
+    let suggested = run(root, &["artifact", "suggest", "--ticket", ticket]);
+    assert_eq!(suggested["proposals"].as_array().unwrap().len(), 1);
+    std::fs::write(root.join("plan.json"), suggested.to_string()).unwrap();
+
+    // Naming an uncertain entry promotes it.
+    let lone = suggested["uncertain"][0]["id"].as_str().unwrap();
+    let sure = suggested["proposals"][0]["id"].as_str().unwrap();
+    let group = [
+        "artifact",
+        "group",
+        "--file",
+        "plan.json",
+        "--only",
+        sure,
+        "--only",
+        lone,
+        "--request-id",
+        "group-1",
+    ];
+    let grouped = run(root, &group);
+    assert_eq!(run(root, &group), grouped);
+    let grouping = grouped["grouping_id"].as_str().unwrap();
+    assert_eq!(grouped["groups"][1]["status"], "created");
+    assert_eq!(run(root, &["artifact", "groupings"])[0]["id"], grouping);
+
+    // The same Files cannot be grouped twice: a refusal prints the result and fails.
+    let again = output(root, &["artifact", "group", "--file", "plan.json"]);
+    assert!(!again.status.success());
+    let refused: serde_json::Value = serde_json::from_slice(&again.stdout).unwrap();
+    assert_eq!(refused["groups"][0]["status"], "refused");
+    assert!(refused["grouping_id"].is_null());
+
+    let undone = run(root, &["artifact", "ungroup", grouping]);
+    assert_eq!(undone["artifacts"][0]["status"], "removed");
+    assert_eq!(undone["artifacts"][1]["status"], "removed");
+    assert!(
+        run(root, &["artifact", "list"])
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn two_agents_hand_one_prototype_on_as_one_artifact_and_stop_when_it_is_ambiguous() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let ticket = run(root, &["create", "Card checkout"]);
+    let ticket = ticket["reference"].as_str().unwrap();
+    let find = || {
+        run(
+            root,
+            &[
+                "artifact",
+                "find",
+                "--ticket",
+                ticket,
+                "--query",
+                "card checkout prototype",
+            ],
+        )
+    };
+    let write = |name: &str, contents: &str| std::fs::write(root.join(name), contents).unwrap();
+
+    // Ari finds nothing, saves and links.
+    assert_eq!(find()["outcome"], "new");
+    write("index.html", "first");
+    let saved = run(
+        root,
+        &[
+            "artifact",
+            "save",
+            "--title",
+            "Card checkout prototype",
+            "--member",
+            "screen=index.html",
+            "--agent",
+            "ari",
+        ],
+    );
+    let id = saved["id"].as_str().unwrap();
+    run(
+        root,
+        &["artifact", "link", id, "--ticket", ticket, "--agent", "ari"],
+    );
+
+    // Bo, then Ari again, continue from what the lookup returns.
+    for (agent, contents) in [("bo", "second"), ("ari", "third")] {
+        let found = find();
+        assert_eq!(found["outcome"], "continue", "{found}");
+        assert_eq!(found["candidates"][0]["title"], "Card checkout prototype");
+        write("index.html", contents);
+        let revised = run(
+            root,
+            &[
+                "artifact",
+                "revise",
+                found["artifact_id"].as_str().unwrap(),
+                "--expect",
+                found["expected_version_id"].as_str().unwrap(),
+                "--replace",
+                "index.html=index.html",
+                "--agent",
+                agent,
+            ],
+        );
+        assert_eq!(revised["status"], "saved");
+    }
+    let listed = run(root, &["artifact", "list"]);
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(listed[0]["title"], "Card checkout prototype");
+    assert_eq!(listed[0]["number"], 3);
+    assert_eq!(
+        run(root, &["artifact", "history", id])
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+
+    // A genuinely different option, with the same filename, has its own identity.
+    write("index.html", "one page");
+    let other = run(
+        root,
+        &[
+            "artifact",
+            "save",
+            "--title",
+            "Card checkout on one page",
+            "--member",
+            "screen=index.html",
+            "--alternative-of",
+            id,
+            "--from-version",
+            saved["version"]["id"].as_str().unwrap(),
+            "--agent",
+            "bo",
+        ],
+    );
+    assert_ne!(other["id"], saved["id"]);
+    run(
+        root,
+        &[
+            "artifact",
+            "link",
+            other["id"].as_str().unwrap(),
+            "--ticket",
+            ticket,
+        ],
+    );
+
+    // Now the lookup offers both and no starting version, so there is nothing to write.
+    let found = find();
+    assert_eq!(found["outcome"], "choose");
+    assert_eq!(found["candidates"].as_array().unwrap().len(), 2);
+    assert_eq!(found["artifact_id"], serde_json::Value::Null);
+    assert_eq!(found["expected_version_id"], serde_json::Value::Null);
+
+    let chosen = run(root, &["artifact", "find", "--target", id]);
+    assert_eq!(chosen["outcome"], "continue");
+    assert_eq!(chosen["candidates"][0]["number"], 3);
+}
+
+#[test]
 fn cleanup_explains_each_version_and_releases_only_an_eligible_selection() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

@@ -5,12 +5,22 @@ pub mod terminal_ipc;
 pub use search::{
     MetadataSelection, TicketMetadata, TicketMetadataPage, TicketRowPage, TicketWithUpdate,
 };
+mod artifact_discovery;
 mod artifact_heads;
 mod artifact_links;
 mod artifacts;
+pub use artifact_discovery::{
+    ArtifactDiscovery, ArtifactLookup, ArtifactLookupOutcome, ArtifactMatch, ArtifactMatchKind,
+};
 pub use artifact_links::{
     ArtifactCandidate, ArtifactOwner, ArtifactPin, ArtifactReference, ArtifactReferenceOwner,
     ArtifactResolution, ArtifactTarget, LinkedArtifact,
+};
+pub use artifacts::grouping::{
+    ArtifactGrouping, ArtifactGroupingMember, ArtifactGroupingPlan, ArtifactGroupingResult,
+    ArtifactGroupingUndo, ArtifactProposal, ArtifactProposalInput, ArtifactProposalOwner,
+    ArtifactProposalVersion, ArtifactSuggestionScope, ArtifactSuggestions, ConfirmedGroup,
+    GroupStatus, GroupedArtifact, UndoStatus, UndoneArtifact,
 };
 pub use artifacts::{
     Artifact, ArtifactAcceptance, ArtifactAvailability, ArtifactCleanup, ArtifactCleanupStatus,

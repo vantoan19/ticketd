@@ -158,7 +158,7 @@ fn invalid(message: impl Into<String>) -> Error {
     Error::Artifact(message.into())
 }
 
-fn uri_prefix(tx: &Connection) -> Result<String, Error> {
+pub(crate) fn uri_prefix(tx: &Connection) -> Result<String, Error> {
     Ok(format!(
         "ticketd://artifact/{}/",
         embedded_attachments::workspace_id(tx)?
@@ -172,7 +172,7 @@ fn uri(prefix: &str, artifact_id: &str, version: Option<&str>) -> String {
     }
 }
 
-fn split(target: &str) -> (&str, Option<&str>) {
+pub(crate) fn split(target: &str) -> (&str, Option<&str>) {
     target
         .split_once('~')
         .map_or((target, None), |(id, version)| (id, Some(version)))
@@ -188,7 +188,7 @@ fn current_version(tx: &Connection, artifact_id: &str) -> Result<Option<String>,
         .optional()?)
 }
 
-fn version_number(
+pub(crate) fn version_number(
     tx: &Connection,
     artifact_id: &str,
     version_id: &str,
@@ -202,7 +202,7 @@ fn version_number(
         .optional()?)
 }
 
-fn resolve(
+pub(crate) fn resolve(
     tx: &Connection,
     artifact_id: &str,
     pinned: Option<&str>,
@@ -284,7 +284,7 @@ fn exists(tx: &Connection, sql: &str, id: &str) -> Result<bool, Error> {
 }
 
 /// The stored kind and ID of an owner that exists. A write also needs it out of Trash.
-fn owner_key(
+pub(crate) fn owner_key(
     tx: &Connection,
     owner: &ArtifactOwner,
     for_write: bool,
@@ -346,7 +346,7 @@ fn record_of(tx: &Connection, kind: &str, id: &str) -> Result<Option<String>, Er
 }
 
 /// References matching `filter`, oldest first, without those whose owner is gone.
-fn references(
+pub(crate) fn references(
     tx: &Connection,
     filter: &str,
     values: impl rusqlite::Params,
