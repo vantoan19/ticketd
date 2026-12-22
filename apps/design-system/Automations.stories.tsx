@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { useLayoutEffect } from "react";
-import { within } from "storybook/test";
+import { expect, within } from "storybook/test";
 import { AutomationsView } from "@/features/automations/AutomationsView";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { bridgeDefault } from "@/test/bridge-defaults";
@@ -103,17 +103,22 @@ export const InspectCompletedRun: StoryObj<typeof meta> = {
     "check:apps/desktop/src/features/automations/AutomationsView.test.tsx",
     "check:apps/desktop/src/features/automations/RunView.test.tsx",
   ],
-  play: async ({ canvasElement, userEvent }) => {
-    const preview = within(canvasElement);
-    const list = preview.getByRole("region", { name: "Automation list" });
-    await userEvent.click(
-      within(list).getByRole("button", { name: "Automations" }),
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const list = canvas.getByRole("region", { name: "Automation list" });
+    const trigger = within(list).getByRole("button", { name: "Automations" });
+    trigger.focus();
+    await userEvent.keyboard("{Enter}");
+    const runs = await within(canvasElement.ownerDocument.body).findByRole(
+      "menuitemradio",
+      { name: "Runs" },
     );
-    await userEvent.click(
-      await within(canvasElement.ownerDocument.body).findByRole(
-        "menuitemradio",
-        { name: "Runs" },
-      ),
-    );
+    runs.focus();
+    await userEvent.keyboard("{Enter}");
+    const runList = await canvas.findByRole("region", { name: "Run list" });
+    await expect(
+      await within(runList).findByRole("button", {
+        name: /T-HL1\b.*Completed/,
+      }),
+    ).toBeVisible();
   },
 };
