@@ -152,6 +152,10 @@ impl Workspace {
                     let _ = write!(text, "\n\n{label}:\n{}", value.trim());
                 }
             }
+            text.push_str(
+                "\n\nTo suggest a change to these defaults or to an Automation, run \
+                 `ticketd proposal add --help`. The person decides whether it applies.",
+            );
             text.push_str("\n\nEnd of Agent defaults.");
             Ok(Some(text))
         })

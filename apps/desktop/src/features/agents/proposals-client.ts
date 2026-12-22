@@ -1,7 +1,12 @@
 import { invoke as tauriInvoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { z } from "zod";
 import { automationDefinitionSchema } from "@/features/automations/client";
+import type { AppliedChange as WireApplied } from "@/lib/api/bindings/AppliedChange";
+import type { Proposal as WireProposal } from "@/lib/api/bindings/Proposal";
+import type { ProposalReview as WireReview } from "@/lib/api/bindings/ProposalReview";
+import type { Revision as WireRevision } from "@/lib/api/bindings/Revision";
 import type { BridgeCommand } from "@/lib/api/bridge-commands";
+import type { ValidatedWire } from "@/lib/api/validated-wire";
 
 const invoke: <T>(command: BridgeCommand, args?: InvokeArgs) => Promise<T> =
   tauriInvoke;
@@ -41,7 +46,7 @@ const proposalSchema = z.object({
   state: z.enum(["pending", "accepted", "declined"]),
   created_at: z.string(),
 });
-export type Proposal = z.infer<typeof proposalSchema>;
+export type Proposal = ValidatedWire<typeof proposalSchema, WireProposal>;
 
 const reviewSchema = z.object({
   proposal: proposalSchema,
@@ -53,13 +58,13 @@ const reviewSchema = z.object({
   changed_since: z.boolean(),
   seen: z.string(),
 });
-export type ProposalReview = z.infer<typeof reviewSchema>;
+export type ProposalReview = ValidatedWire<typeof reviewSchema, WireReview>;
 
 const appliedSchema = z.object({
   target_id: z.string(),
   unattended_kept: z.string().nullable(),
 });
-export type AppliedChange = z.infer<typeof appliedSchema>;
+export type AppliedChange = ValidatedWire<typeof appliedSchema, WireApplied>;
 
 const revisionSchema = z.object({
   id: z.string(),
@@ -67,7 +72,7 @@ const revisionSchema = z.object({
   cause: z.enum(["edit", "automation_editor", "proposal", "restore"]),
   replaced_at: z.string(),
 });
-export type Revision = z.infer<typeof revisionSchema>;
+export type Revision = ValidatedWire<typeof revisionSchema, WireRevision>;
 
 export const proposalsClient = {
   /** Those waiting for a decision, newest first. */

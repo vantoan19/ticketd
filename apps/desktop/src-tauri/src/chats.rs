@@ -296,9 +296,24 @@ fn queue_edit_save_id(command_id: &str) -> Outcome<String> {
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentHomeStart {
+    pub agent_id: String,
+    /// The Home Chat this one follows, when the person started a successor.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub replaces: Option<String>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewChatInput {
+    /// Set when this first message starts a saved Agent's Home Chat.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub home: Option<AgentHomeStart>,
     /// A UUID the interface makes once per New Chat attempt and repeats on a retry, so
     /// a retry finds the Chat and the message the first try saved.
     pub command_id: String,
@@ -2326,6 +2341,12 @@ impl Chats {
         }
         let saved_account = self.workspace()?.chat_creation_account(&create)?;
         let has_receipt = saved_account.is_some();
+        // A retry already has its Chat, which may itself be the Home by now.
+        if let Some(home) = input.home.as_ref().filter(|_| !has_receipt) {
+            self.workspace()?
+                .check_agent_home_start(&home.agent_id, home.replaces.as_deref())?;
+        }
+        let home = input.home.clone();
         let live_codex_account = |id| {
             ticketd_chat_host::CodexAccounts::local()
                 .and_then(|accounts| accounts.binding(id).ok().flatten())
@@ -2596,6 +2617,11 @@ impl Chats {
             .await
             .map_err(|error| failed(error.to_string()))??
         };
+        // Bound before the first send, so the first Turn carries the Agent's defaults.
+        if let Some(home) = home {
+            self.workspace()?
+                .set_agent_home(&home.agent_id, &chat.id, home.replaces.as_deref())?;
+        }
         let created = |send_error| Created {
             chat_id: chat.id.clone(),
             send_error,
