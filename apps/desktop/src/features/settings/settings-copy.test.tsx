@@ -196,7 +196,7 @@ test("Agents show harness names only in the agents list", async () => {
   );
   const harnessNames = /Claude Code|Codex|Antigravity/i;
   await screen.findByText("Ready");
-  const checked = screen.getByRole("list", { name: "Agents" });
+  const checked = screen.getByRole("list", { name: "Chat apps" });
   expect(screen.getAllByText(harnessNames)).toEqual([
     within(checked).getByText("Antigravity"),
   ]);
