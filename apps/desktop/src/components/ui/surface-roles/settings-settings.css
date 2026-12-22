@@ -64,9 +64,6 @@ body:has(.workspace.settings-open) {
 .cli-details dt {
   color: var(--muted-foreground);
 }
-.command-part {
-  white-space: nowrap;
-}
 .agent-skill-folder-label {
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);

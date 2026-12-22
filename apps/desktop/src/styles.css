@@ -275,7 +275,7 @@
   --violet: #7820bc;
   --teal: #067a6e;
   --pink: #ea3e83;
-  /* Compatibility for code that still reads the legacy shadow role. */
+  /* Compatibility-only shadow. Draw keyboard focus with an outline and --ring. */
   --focus-ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--ring);
   --dur-1: 80ms;
   --dur-2: 140ms;
