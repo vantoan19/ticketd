@@ -2528,10 +2528,12 @@ export function ChatDetail({
     !besideTicket?.reference &&
     remainingMainWidth(layoutWidth, true, panelWidth, 0) < MIN_MAIN_WIDTH;
   const maximized = tabsPanelOpen && (singlePaneTabs || inspectorMaximized);
-  const pendingRestoreRef = useRef<"back" | "close" | null>(null);
+  const pendingRestoreRef = useRef<
+    "back" | "close" | "return-from-tabs" | null
+  >(null);
   function toggleTabsLayout() {
     if (singlePaneTabs) {
-      pendingRestoreRef.current = "close";
+      pendingRestoreRef.current = "return-from-tabs";
       tabs.setPanelOpen(false);
       mainTabs?.registry.setPanelOpen(false);
     } else {
@@ -2542,6 +2544,16 @@ export function ChatDetail({
     if (inspecting) return;
     const pendingRestore = pendingRestoreRef.current;
     if (!pendingRestore) return;
+    if (pendingRestore === "return-from-tabs") {
+      // The Chat list restores its split width on the first frame after Tabs closes.
+      let frame = window.requestAnimationFrame(() => {
+        frame = window.requestAnimationFrame(() => {
+          pendingRestoreRef.current = null;
+          restoreFileFocus();
+        });
+      });
+      return () => window.cancelAnimationFrame(frame);
+    }
     if (pendingRestore === "back") {
       // The inspector drawer and the details rail use different breakpoints.
       const frame = window.requestAnimationFrame(() => {
