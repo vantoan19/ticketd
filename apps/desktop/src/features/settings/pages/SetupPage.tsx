@@ -94,7 +94,7 @@ export function SetupPage() {
         ) : undefined
       }
     >
-      <section className="settings-section">
+      <section className="settings-section setup-checklist">
         <SetupChecklist />
         {finished && <SupportLine />}
       </section>

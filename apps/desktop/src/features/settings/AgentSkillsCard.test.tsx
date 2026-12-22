@@ -257,11 +257,23 @@ test("an edited copy is left alone and is replaced only through the review, whic
   expect(
     screen.queryByRole("button", { name: /^(Install|Update) for/ }),
   ).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Replace for Codex" }));
+  const replace = screen.getByRole("button", { name: "Replace for Codex" });
+  replace.focus();
+  fireEvent.click(replace);
+  const review = await screen.findByRole("dialog", {
+    name: "Replace the Codex skill?",
+  });
+  const cancel = within(review).getByRole("button", { name: "Cancel" });
+  expect(document.activeElement).toBe(cancel);
+  expect(review.textContent).toContain("~/.agents/skills/ticketd/SKILL.md");
+  expect(review.textContent).toContain("current SKILL.md is saved beside it");
+  fireEvent.click(cancel);
+  await waitFor(() => expect(document.activeElement).toBe(replace));
   expect(invoke).not.toHaveBeenCalledWith(
     "install_agent_skill",
     expect.anything(),
   );
+  fireEvent.click(replace);
   fireEvent.click(await screen.findByRole("button", { name: "Replace" }));
   expect((await screen.findByRole("status")).textContent).toContain(
     "~/.agents/skills/ticketd/SKILL.md.backup-1",
@@ -411,7 +423,7 @@ test("with no supported agent on this computer the status says what to do and ev
   expect(screen.queryByRole("button", { name: /^Install for/ })).toBeNull();
 });
 
-test("the Replace review shows the folder, and the footer links open Command line and Agents", async () => {
+test("the Replace review shows the file, and the footer links open Command line and Agents", async () => {
   bridge([
     [
       { ...claude, state: "edited" },
@@ -428,9 +440,7 @@ test("the Replace review shows the folder, and the footer links open Command lin
     await screen.findByRole("button", { name: "Replace for Claude Code" }),
   );
   const dialog = await screen.findByRole("dialog");
-  // The folder as PathText: its last folder on line one, the rest under it.
-  expect(within(dialog).getByText("ticketd")).toBeTruthy();
-  expect(dialog.textContent).toContain(".claude/skills");
+  expect(dialog.textContent).toContain("~/.claude/skills/ticketd/SKILL.md");
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   const agents = screen.getByRole("region", {
     name: "Agents on this computer",
