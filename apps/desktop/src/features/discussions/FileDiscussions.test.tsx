@@ -277,9 +277,7 @@ describe("File discussions", () => {
     await user.click(
       screen.getByRole("button", { name: "Designer @designer" }),
     );
-    await user.click(
-      screen.getByRole("button", { name: "Send to Designer" }),
-    );
+    await user.click(screen.getByRole("button", { name: "Send to Designer" }));
 
     expect(agentRequests.send).toHaveBeenCalledWith(
       {
