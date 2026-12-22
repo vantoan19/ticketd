@@ -1194,7 +1194,10 @@ test("Plan Flow uses all members, selects only incident edges, opens tickets and
   const returned = screen.getByRole("button", { name: /^T-KQ14 / });
   expect(returned.getAttribute("aria-pressed")).toBe("true");
   expect(document.activeElement).toBe(returned);
-  expect(screen.getByRole("button", { name: "Flow" })).toBeTruthy();
+  expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
+  expect(
+    screen.getByRole("radio", { name: "Flow", checked: true }),
+  ).toBeTruthy();
   const cardBeforeNavigation = await screen.findByRole("button", {
     name: "T-KQ15 Drop indicator",
   });
@@ -1286,7 +1289,10 @@ test("A Flow card opens beside the Flow, and the close button returns to the ful
       screen.queryByRole("button", { name: "Open T-KQ2 as main view" }),
     ).toBeNull(),
   );
-  expect(screen.getByRole("button", { name: "Flow" })).toBeTruthy();
+  expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
+  expect(
+    screen.getByRole("radio", { name: "Flow", checked: true }),
+  ).toBeTruthy();
   expect(
     screen
       .getByRole("button", { name: "T-KQ2 Second" })
@@ -2338,28 +2344,32 @@ test("reading a ticket’s latest update preserves the unseen state of its idle 
 });
 
 test.each([null, "codex"])(
-  "a Todo ticket does not show an idle update card (attribution: %s)",
+  "a Todo ticket leads with its latest report (attribution: %s)",
   async (editing_agent) => {
     const tickets = paletteTickets();
-    bridge.invoke.mockImplementation((command: string, args: unknown) =>
-      command === "find_tickets"
-        ? tickets
-        : command === "show_ticket"
-          ? tickets[1]
-          : command === "latest_update"
-            ? {
-                activity_id: "update",
-                editing_agent,
-                brief: {
-                  text: "Kept the description steady",
-                  truncated: false,
-                },
-                reported_at: "2026-11-16T00:00:00Z",
-                updated_at: "2026-11-16T00:00:00Z",
-                supporting_document_id: null,
-              }
-            : bridgeDefault(command, args as undefined),
-    );
+    const report = "Kept the description steady";
+    const activity = {
+      id: "update",
+      ticket_id: tickets[1]!.id,
+      editing_agent,
+      brief: report,
+      reported_at: "2026-11-16T00:00:00Z",
+      updated_at: "2026-11-16T00:00:00Z",
+      supporting_document_id: null,
+    };
+    bridge.invoke.mockImplementation((command: string, args: unknown) => {
+      if (command === "find_tickets") return tickets;
+      if (command === "show_ticket") return tickets[1];
+      if (command === "latest_update")
+        return {
+          ...activity,
+          activity_id: activity.id,
+          brief: { text: report, truncated: false },
+        };
+      if (command === "activity_feed") return [{ type: "authored", activity }];
+      if (command === "get_activity") return activity;
+      return bridgeDefault(command, args as undefined);
+    });
     render(<App />);
     fireEvent.click(
       await screen.findByRole("button", { name: /Focused Ticket/ }),
@@ -2370,7 +2380,19 @@ test.each([null, "codex"])(
         screen.queryByRole("status", { name: "Loading ticket agent context" }),
       ).toBeNull(),
     );
-    expect(screen.queryByRole("region", { name: "Latest update" })).toBeNull();
+    const card = within(
+      await screen.findByRole("region", { name: "Latest update" }),
+    );
+    expect(await card.findByText(report)).toBeTruthy();
+    expect(card.getByText(editing_agent ?? "You")).toBeTruthy();
+    expect(card.getByRole("button", { name: "Reply" })).toBeTruthy();
+    expect(
+      await screen.findByRole("button", { name: /Latest update.*shown above/ }),
+    ).toBeTruthy();
+    expect(screen.getAllByText(report)).toHaveLength(1);
+    expect(
+      screen.queryByRole("button", { name: /^(Move to Done|Send back)$/ }),
+    ).toBeNull();
   },
 );
 
