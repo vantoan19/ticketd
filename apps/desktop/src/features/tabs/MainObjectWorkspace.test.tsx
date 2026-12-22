@@ -5,10 +5,11 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -41,6 +42,7 @@ import type { PlanFeedEntry, PlanRecord } from "@/lib/api/plan-records";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { planWorkFixture } from "@/test/plan-work-fixture";
+import { useRecordTabsLayout } from "./use-record-tabs-layout";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => bridge);
@@ -342,7 +344,15 @@ function PlanWorkspaceHarness() {
       defaultOpen: false,
       enabled: true,
     });
-  const [expanded, setExpanded] = useState(false);
+  const mainRef = useRef<HTMLDivElement>(null);
+  const tabsLayout = useRecordTabsLayout({
+    store,
+    open: panelState.open,
+    canvasWidth: width,
+    panelWidth,
+    mainRef,
+    closePanel: () => mainTabs.registry.setPanelOpen(false),
+  });
   const planHeaderState = usePlanHeaderState(samplePlan.id);
   const planState = {
     view: planViewData,
@@ -359,7 +369,7 @@ function PlanWorkspaceHarness() {
       className="main-object-workspace"
       data-testid="plan-workspace-harness"
     >
-      <div className="main-object-main">
+      <div ref={mainRef} className="main-object-main">
         <MainObjectAttachmentOpenerContext.Provider
           value={(file) =>
             store.open({
@@ -426,10 +436,11 @@ function PlanWorkspaceHarness() {
         open={panelState.open}
         width={panelWidth}
         canvasWidth={width}
-        expanded={expanded}
+        expanded={tabsLayout.expanded}
+        returnTo={tabsLayout.singlePane ? samplePlan.name : undefined}
         onWidthChange={mainTabs.registry.setPanelWidth}
-        onToggleExpand={() => setExpanded((current) => !current)}
-        onRestoreExpanded={() => setExpanded(false)}
+        onToggleExpand={tabsLayout.toggle}
+        onRestoreExpanded={tabsLayout.restore}
         onOpenPanel={() => mainTabs.registry.setPanelOpen(true)}
       />
     </div>
@@ -544,6 +555,25 @@ describe("Main objects: Ticket, Plan, and Chat Details + Tabs", () => {
     expect(secondTab.closest(".tabs-tab")?.classList.contains("preview")).toBe(
       true,
     );
+
+    setElementWidth(workspaceEl, 480);
+    const back = screen.getByRole("button", {
+      name: `Back to ${ticketAlpha.title}`,
+    });
+    expect(screen.queryByRole("separator", { name: "Resize Tabs" })).toBeNull();
+    await user.click(back);
+    expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
+    const toggle = within(header).getByRole("button", { name: "Tabs" });
+    await user.click(toggle);
+    expect(screen.getByRole("tab", { name: "ticket-spec.md" })).toBeTruthy();
+    await user.click(
+      screen.getByRole("button", { name: "Close ticket-trace.log" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Close ticket-spec.md" }),
+    );
+    expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(toggle));
   });
 
   test("Plan has Progress/Spec/Latest update/Recent changes/Files from tickets Details, ADR 0043 separation, Plan|Tickets accessibility, and its own File preview tabs", async () => {
@@ -665,6 +695,16 @@ describe("Main objects: Ticket, Plan, and Chat Details + Tabs", () => {
       within(planHeader).getByRole("button", { name: "Details" }),
     );
     expect(await screen.findByRole("dialog", { name: "Details" })).toBeTruthy();
+
+    await user.keyboard("{Escape}");
+    setElementWidth(workspaceEl, 480);
+    await user.click(
+      screen.getByRole("button", { name: `Back to ${samplePlan.name}` }),
+    );
+    expect(
+      screen.getByRole("radio", { name: "Plan", checked: true }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
   });
 
   test("moving across Chat, Ticket, and Plan keeps Tabs open with independent per-owner tabs; ordinary pages close it; restart restores tabs while ADR 0039 history stays session-only", async () => {

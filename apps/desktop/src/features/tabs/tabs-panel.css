@@ -14,7 +14,7 @@
   display: flex;
   flex-direction: column;
   background: var(--surface);
-  border-left: 1px solid var(--border);
+  border-left: 1px solid var(--header-boundary);
 }
 
 .tabs-panel[data-expanded] {
@@ -62,7 +62,7 @@
   align-items: stretch;
   padding: 0 8px;
   background: var(--surface);
-  box-shadow: inset 0 -1px 0 var(--border);
+  box-shadow: inset 0 -1px 0 var(--header-boundary);
   min-width: 0;
   container-type: inline-size;
 }
