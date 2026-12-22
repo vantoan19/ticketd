@@ -67,7 +67,7 @@ type CreateTicketDialogProps = {
    */
   seed?: { key: number; body: string; project: string | null };
   onOpenChange: (open: boolean) => void;
-  triggerRef: RefObject<HTMLButtonElement | null>;
+  triggerRef: RefObject<HTMLElement | null>;
   navigation: { project: string; plan: string };
   projects: Project[];
   plans: Plan[];
