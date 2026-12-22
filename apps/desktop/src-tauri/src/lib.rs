@@ -26,6 +26,7 @@ mod codex_sign_in_commands;
 #[cfg(test)]
 mod desktop_bindings;
 mod diagnostics_commands;
+mod discussion_commands;
 mod document_commands;
 mod drive_commands;
 mod folder_probe;
