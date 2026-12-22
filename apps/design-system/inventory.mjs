@@ -161,6 +161,8 @@ export function buildInventory(entries, files, report, checkout) {
     const local = source.slice(desktop.length);
     const catalogRow = coverage.get(source);
     const decision = catalogRow && sharedDecisions.get(catalogRow.label);
+    const key = catalogRow?.label ?? local;
+    const evidence = runtimeEvidence[key];
     const isTsx = source.endsWith(".tsx");
     const uses = consumers.get(source) ?? [];
     const directImporters = uses.filter(({ source }) =>
@@ -247,7 +249,23 @@ export function buildInventory(entries, files, report, checkout) {
     const owner =
       decision?.owner ??
       (catalogRow ? "T-UB872" : local.split("/").slice(0, 2).join("/"));
-    const example = reference(catalogRow ? catalogRow.id : candidate) ?? null;
+    const preferred = preferredExamples[key];
+    const recommendation = evidence?.exampleGap
+      ? null
+      : reference(preferred ?? catalogRow?.id ?? candidate);
+    const example =
+      recommendation && (!preferred || impact.has(recommendation.source))
+        ? recommendation
+        : null;
+    const experienceChecks =
+      evidence?.checks.filter((path) => files.has(path)) ?? [];
+    const gaps = [];
+    if (!example && (catalogRow || preferred || evidence?.exampleGap))
+      gaps.push({
+        owner,
+        reason:
+          evidence?.exampleGap ?? "Restore the preferred approved example.",
+      });
     const row = {
       source,
       level,
@@ -258,23 +276,24 @@ export function buildInventory(entries, files, report, checkout) {
       reachedFromAppEntry: reachable.has(source),
       example,
       checks,
+      ...(evidence && {
+        runtimeEvidence: { usage: evidence.usage, checks: experienceChecks },
+      }),
+      ...(evidence?.states && {
+        responsibility: decision?.responsibility ?? evidence.responsibility,
+        states: evidence.states,
+        selectionGuidance: evidence.guidance,
+        publicEntry: "@/" + local.replace(/\.tsx$/, ""),
+        dependencies: [...new Set(module.edges.map(({ from }) => from))].sort(),
+        gaps,
+      }),
     };
     if (catalogRow) {
-      const evidence = runtimeEvidence[catalogRow.label];
-      const experienceChecks =
-        evidence?.checks.filter((path) => files.has(path)) ?? [];
-      const gaps = [];
       if (!decision)
         gaps.push({
           owner,
           reason: "Confirm the family responsibility and change owner.",
         });
-      if (
-        !example ||
-        (preferredExamples[catalogRow.label] &&
-          preferredExamples[catalogRow.label] !== example.id)
-      )
-        gaps.push({ owner, reason: "Restore the preferred approved example." });
       if (!catalogRow.states.length)
         gaps.push({ owner, reason: "Record demonstrated states." });
       if (!module.variants.length && !evidence?.variants)
@@ -305,9 +324,7 @@ export function buildInventory(entries, files, report, checkout) {
         ]
           .filter((id) => id !== example?.id)
           .sort(),
-        runtimeEvidence: evidence
-          ? { usage: evidence.usage, checks: experienceChecks }
-          : null,
+        runtimeEvidence: row.runtimeEvidence ?? null,
         gaps,
       });
       const reached = directImporters.filter(({ source }) =>
