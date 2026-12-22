@@ -128,6 +128,21 @@ version unless they ask. `artifact history ID` lists every version.
 For a competing option, use `artifact save ... --alternative-of ID
 --from-version VERSION_ID`.
 
+Group older Files only when the person asks. `artifact suggest
+[--ticket REF|--plan ID|--project ID]` previews and writes nothing. Show the
+person each proposal's members, order and current version (the last one).
+`uncertain` entries stay out unless they choose them. After their review:
+
+```sh
+ticketd artifact group --file suggest.json --only PROPOSAL_ID --agent NAME
+ticketd artifact ungroup GROUPING_ID
+```
+
+Edit titles, primary, members or version order in the saved file. Without
+`--only`, every entry of `proposals` is confirmed. A refused group changed since
+the preview: suggest again. `ungroup` keeps any Artifact changed since and says
+why; `artifact groupings` lists the IDs. Tags such as `approved` are not approval.
+
 ## Write Documents people can skim
 
 People decide in seconds whether to read a Document, so make the point easy to find.

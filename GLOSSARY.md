@@ -118,6 +118,8 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Artifact version** is one complete handoff of an **Artifact**. It fixes the set of member **Files**, each member's contents and role, and the choice of primary preview. A pin identifies the version someone reviewed even after a later handoff becomes current.
 
+**Artifact grouping** is one confirmed batch that made **Artifacts** from older **Files** after a person reviewed the proposals. It is what undo reverses.
+
 **Artifact revision request** is a person's explicit instruction in a discussion for one designated Agent to revise one **Artifact** from a particular **Artifact version**. An advice request leaves the decision to revise open.
 
 **File home** is the first live owner of a **File** in this order — direct link, ticket description, update or details, then Document, with the earliest reference breaking ties. Trash, drafts and Undo confer no home, so a File with only these references is unused.
