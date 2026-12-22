@@ -125,8 +125,14 @@ it("retains the full title on selection and bounds zoom", async () => {
     screen.getByRole("heading", { name: /Publish the weekly report/ }),
   ).toBeDefined();
   const plus = region.getByRole("button", { name: "Zoom in" });
-  await userEvent.click(plus);
-  expect(plus.hasAttribute("disabled")).toBe(true);
+  plus.focus();
+  await userEvent.keyboard("{Enter}");
+  expect(plus.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(plus);
+  await userEvent.keyboard("{Enter}");
+  expect(
+    region.getByRole("button", { name: "Zoom 120%, zoom to 100%" }),
+  ).toBeDefined();
 });
 
 it("changes the words immediately under zero-duration motion", async () => {
