@@ -319,10 +319,10 @@ export function AutomationsView({
     const id = returningToRun.current;
     if (listedRun || !id) return;
     returningToRun.current = null;
-    if (document.activeElement !== document.body) return;
-    const rows = workspaceRef.current?.querySelectorAll<HTMLButtonElement>(
-      "[data-run-id]",
-    );
+    const rows =
+      workspaceRef.current?.querySelectorAll<HTMLButtonElement>(
+        "[data-run-id]",
+      );
     Array.from(rows ?? [])
       .find((row) => row.dataset.runId === id)
       ?.focus();
