@@ -537,7 +537,7 @@ export const handoff = [
     "automations",
     "Automations & Runs",
     "features/automations/AutomationsView.tsx graph-kit",
-    "layout-patterns-canvas--inspect",
+    "product-examples-automations--inspect-completed-run",
   ],
   [
     "workspace",

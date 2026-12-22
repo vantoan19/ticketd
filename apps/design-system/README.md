@@ -17,6 +17,20 @@ checks. Run `npm run build:design-system` to build the local site in
 `dist/revision.txt`. Local uncommitted edits appear in the build but have no
 commit of their own. Neither the desktop build nor the public docs publish it.
 
+## Destination examples
+
+Product Examples covers Tickets, Chats, Plans, Documents, Projects, Files,
+Inbox, Settings, and Automations. Archived Plans and archived Projects are
+scopes within their respective destinations. The catalog audit requires an
+approved example for each destination.
+
+| Example         | What the catalog renders                                                                                                                                          | App workflow checks                                                                                                                                                                       |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Board           | The Board layout example uses `ReleaseBoard` with local ordering. The Tickets and Plans examples also render the production Board in their own record workspaces. | [Board, Ticket, and return (S12)](ticketd://ticket/T-UB881) · [Ticket Board](../desktop/src/features/tickets/TicketBoard.test.tsx)                                                        |
+| Inbox and Chats | Both examples use `InboxChat`. It mounts the production `Inbox` and `ActivityDock` around local question and reply state.                                         | [Inbox decisions (A09)](ticketd://ticket/T-UB893) · [Chat interruption (A13)](ticketd://ticket/T-UB897) · [App navigation and Places](../desktop/src/app/App.history-and-places.test.tsx) |
+| Settings        | The example mounts the production `TagsPage` and its group form with synthetic saves.                                                                             | [Finding settings and verifying effects (A25)](ticketd://ticket/T-UB909) · [Settings navigation](../desktop/src/features/settings/SettingsView.test.tsx)                                  |
+| Automations     | The preview mounts the production `AutomationsView`, run list, and `RunView` over read-only synthetic run history.                                                | [Automation editing (A23)](ticketd://ticket/T-UB907) · [App run inspection and Chat takeover (A24)](ticketd://ticket/T-UB908)                                                             |
+
 ## Component inventory and affected checks
 
 From a clean checkout with dependencies installed, run:
