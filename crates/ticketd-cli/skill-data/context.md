@@ -128,6 +128,25 @@ version unless they ask. `artifact history ID` lists every version.
 For a competing option, use `artifact save ... --alternative-of ID
 --from-version VERSION_ID`.
 
+Refer to an Artifact from the work it serves instead of saving it again:
+
+```sh
+ticketd artifact link ID --ticket T-KQ12 --agent NAME
+ticketd artifact links --ticket T-KQ12
+ticketd artifact uri ID --pin
+ticketd artifact resolve 'ticketd://artifact/WORKSPACE_ID/ID~VERSION_ID'
+```
+
+The owner is `--ticket`, `--plan`, `--document`, `--activity` (also a Plan
+update) or `--evidence`. A ticket, Plan or Document follows current; add `--pin`
+or `--version VERSION_ID` to fix one. An Activity or evidence item always pins.
+In Markdown, `ticketd://artifact/WORKSPACE_ID/ID` follows current and
+`...ID~VERSION_ID` pins; an Activity or Plan update accepts only the pinned
+form. A ticket's link is not its Plan's. `links` lists what one record itself
+refers to, and `show` lists every reference. A target with
+`"state":"unresolved"` has competing versions: show the person the candidates
+and do not pick one. `ticketd://attachment/` links still mean a File.
+
 ## Write Documents people can skim
 
 People decide in seconds whether to read a Document, so make the point easy to find.

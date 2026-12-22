@@ -14,6 +14,7 @@ use ticketd_core::{
 };
 
 mod artifact;
+mod artifact_links;
 mod instructions;
 mod output;
 mod retry;
