@@ -91,3 +91,40 @@ fn comment_list_show_resolve_and_relocate_a_passage() {
         Some(2)
     );
 }
+
+#[test]
+fn a_ticket_from_a_discussion_is_made_once_and_links_both_ways() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let document = run(
+        dir,
+        &["document", "create", "--body", "Retry automatically."],
+    );
+    let id = document["id"].as_str().unwrap();
+    let started = run(
+        dir,
+        &["discussion", "comment", "--document", id, "--body", "Safe?"],
+    );
+    let discussion = started["id"].as_str().unwrap();
+    assert_eq!(run(dir, &["discussion", "outcome", "a1"]), Value::Null);
+    let create = [
+        "discussion",
+        "ticket",
+        discussion,
+        "--title",
+        "Guard retries",
+        "--body",
+        "Check first.",
+        "--request-id",
+        "a1",
+    ];
+    let ticket = run(dir, &create);
+    assert_eq!(run(dir, &create), ticket);
+    assert_eq!(ticket["body"], "Check first.");
+
+    let outcome = run(dir, &["discussion", "outcome", "a1"]);
+    assert_eq!(outcome["target"]["reference"], ticket["reference"]);
+    let reference = ticket["reference"].as_str().unwrap();
+    let origins = run(dir, &["discussion", "origins", reference]);
+    assert_eq!(origins[0]["discussion"]["id"], discussion);
+}

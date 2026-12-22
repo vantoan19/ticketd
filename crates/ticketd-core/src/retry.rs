@@ -168,6 +168,16 @@ write_requests! {
         id: String,
         selection: Option<crate::NewSelection>,
     } => WriteResult::Discussion(workspace.relocate_discussion(&id, selection.as_ref())?),
+    CreateTicketFromDiscussion {
+        /// Names this outcome forever: repeating it returns the ticket already made.
+        action_id: String,
+        discussion_id: String,
+        ticket: crate::OutcomeTicket,
+    } => WriteResult::Ticket(workspace.create_ticket_from_discussion(
+        &action_id,
+        &discussion_id,
+        &ticket,
+    )?),
     [DesktopOnly] CreateWorkflowGuide => {
         WriteResult::Document(workspace.create_workflow_guide()?)
     },

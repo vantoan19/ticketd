@@ -15,6 +15,7 @@ import { CheckCheck, FileText, Paperclip } from "lucide-react";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Evidence } from "@/features/tickets/Evidence";
 import type { MentionTarget } from "@/features/tickets/Backlinks";
+import { TicketOrigins } from "@/features/discussions/TicketOrigins";
 import { RailPlacement } from "@/features/tickets/rail-placement";
 import { TicketClosingLine, TicketParentLine } from "./TicketPageLines";
 import { TicketContextLine, TicketBlockersPopover } from "./TicketContextLine";
@@ -653,6 +654,12 @@ export function TicketPage({
         {/* Crossing the Board breakpoint must keep open file viewers mounted. */}
         <RailPlacement value="column">
           <div className="detail-connected">
+            {active && !peeking && (
+              <TicketOrigins
+                reference={ticket.reference}
+                revision={revision}
+              />
+            )}
             {runs}
             {files}
           </div>

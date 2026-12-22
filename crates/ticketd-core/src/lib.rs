@@ -45,8 +45,9 @@ mod change_requests;
 pub use change_requests::ChangeRequest;
 pub use current_work::{CurrentWork, CurrentWorkGroup, CurrentWorkPlan};
 pub use discussions::{
-    AnchorState, Discussion, DiscussionAnchor, DiscussionEntry, DiscussionPage, DiscussionSource,
-    DiscussionSourceKind, DiscussionThread, NewSelection,
+    AnchorState, Discussion, DiscussionAnchor, DiscussionEntry, DiscussionOutcome,
+    DiscussionOutcomeKind, DiscussionPage, DiscussionSource, DiscussionSourceKind,
+    DiscussionThread, NewSelection, OutcomeTarget, OutcomeTicket, TicketDiscussionOrigin,
 };
 pub use participation::{AgentRequest, AgentRequestState, NewAgentRequest};
 mod documents;

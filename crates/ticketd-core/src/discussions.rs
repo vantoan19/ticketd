@@ -5,6 +5,8 @@
 //! this storage. A passage keeps the words the person selected; where it is now is worked
 //! out on every read, so an edit can never move a discussion to different content.
 
+pub(crate) mod outcomes;
+
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -13,6 +15,11 @@ use uuid::Uuid;
 
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 use crate::{Error, Workspace, read_scope};
+
+pub(crate) use outcomes::STORAGE as OUTCOME_STORAGE;
+pub use outcomes::{
+    DiscussionOutcome, DiscussionOutcomeKind, OutcomeTarget, OutcomeTicket, TicketDiscussionOrigin,
+};
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
@@ -158,6 +165,8 @@ pub struct Discussion {
     pub entry_count: u32,
     /// The comment that started the thread, so a list reads without opening each one.
     pub first_entry: Option<DiscussionEntry>,
+    /// What was made from the conclusion, oldest first.
+    pub outcomes: Vec<DiscussionOutcome>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -386,6 +395,7 @@ fn discussion_row(row: &Row<'_>) -> rusqlite::Result<Discussion> {
         updated_at: row.get(10)?,
         entry_count: row.get(11)?,
         first_entry: None,
+        outcomes: Vec::new(),
     })
 }
 
@@ -414,6 +424,7 @@ fn complete(
         discussion.anchor_state = text.locate(anchor);
     }
     discussion.first_entry = entries(conn, &discussion.id, 1, 0)?.pop();
+    discussion.outcomes = outcomes::of_discussion(conn, &discussion.id)?;
     Ok(())
 }
 

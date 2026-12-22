@@ -8,9 +8,9 @@ use clap::{Args, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use std::io::{Read, Write};
 use ticketd_core::{
     ActivityPatch, Availability, BatchOperation, ContextOptions, DiscussionSource, DocumentPatch,
-    EvidenceInput, EvidenceKind, LibraryTagFilter, NewSelection, ProjectRemoteChange,
-    RestoreOutcome, Status, TagCollection, TicketFilter, TicketPatch, TicketTagGroupFilter,
-    TicketWorkAction, Workspace, WriteRequest, WriteResult,
+    EvidenceInput, EvidenceKind, LibraryTagFilter, NewSelection, OutcomeTicket,
+    ProjectRemoteChange, RestoreOutcome, Status, TagCollection, TicketFilter, TicketPatch,
+    TicketTagGroupFilter, TicketWorkAction, Workspace, WriteRequest, WriteResult,
 };
 
 mod instructions;
@@ -455,6 +455,30 @@ enum DiscussionCommand {
         #[command(flatten)]
         comment: CommentArgs,
     },
+    /// Create a ticket from a discussion's conclusion and link the two
+    Ticket {
+        id: String,
+        #[arg(long, allow_hyphen_values = true)]
+        title: String,
+        /// The ticket's Markdown description
+        #[arg(long, conflicts_with = "body_file", allow_hyphen_values = true)]
+        body: Option<String>,
+        /// Read the description from a file (- reads stdin)
+        #[arg(long)]
+        body_file: Option<String>,
+        #[arg(long)]
+        project: Option<String>,
+        /// The agent creating it; omit for the person
+        #[arg(long)]
+        agent: Option<String>,
+        /// Names this outcome: repeating it returns the ticket already made
+        #[arg(long)]
+        request_id: String,
+    },
+    /// Show what an action made, to check before trying it again
+    Outcome { action_id: String },
+    /// List the discussions a ticket was created from
+    Origins { reference: String },
     /// Answer a discussion
     Reply {
         id: String,
@@ -2163,6 +2187,9 @@ fn conformance_skip(raw: &str) -> Result<(String, String), String> {
 impl Command {
     fn replayable_request_id(&self) -> Option<&str> {
         match self {
+            Self::Discussion {
+                command: DiscussionCommand::Ticket { request_id, .. },
+            } => Some(request_id),
             Self::Write { request_id, .. }
             | Self::Activity {
                 command:
@@ -2588,6 +2615,35 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     agent: comment.agent,
                 },
             )?)?,
+            DiscussionCommand::Ticket {
+                id,
+                title,
+                body,
+                body_file,
+                project,
+                agent,
+                request_id,
+            } => bare(retry::write(
+                &mut workspace,
+                Some(&request_id),
+                WriteRequest::CreateTicketFromDiscussion {
+                    action_id: request_id.clone(),
+                    discussion_id: id,
+                    ticket: OutcomeTicket {
+                        title,
+                        body: read_content(body, body_file)?.unwrap_or_default(),
+                        project_id: project,
+                        agent,
+                        follow: false,
+                    },
+                },
+            )?)?,
+            DiscussionCommand::Outcome { action_id } => {
+                serde_json::to_string(&workspace.discussion_outcome(&action_id)?)?
+            }
+            DiscussionCommand::Origins { reference } => {
+                serde_json::to_string(&workspace.ticket_discussion_origins(&reference)?)?
+            }
             DiscussionCommand::Reply {
                 id,
                 parent,
