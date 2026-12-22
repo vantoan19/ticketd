@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used)] // Setup and assertions that fail fail the test.
+#![allow(clippy::unwrap_used, clippy::panic)] // Setup and assertions that fail fail the test.
 
 use std::{fs, path::Path};
 
