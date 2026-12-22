@@ -3574,6 +3574,7 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
                                 SyncPartKind::ArtifactVersion
                                     | SyncPartKind::ArtifactChoice
                                     | SyncPartKind::ArtifactAcceptance
+                                    | SyncPartKind::ArtifactRelease
                             )
                         )
                 });
