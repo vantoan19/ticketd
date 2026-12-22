@@ -44,7 +44,9 @@ export function TicketOrigins({
       },
       (reason: unknown) => {
         if (!stale)
-          setFailure(describeFailure(reason, "load the originating discussion"));
+          setFailure(
+            describeFailure(reason, "load the originating discussion"),
+          );
       },
     );
     return () => {

@@ -130,3 +130,7 @@
 .document-discussion-changes li ul {
   color: var(--muted-foreground);
 }
+.document-discussions-composer > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

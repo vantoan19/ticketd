@@ -688,3 +688,61 @@ fn a_partial_implementation_is_linked_as_partial() {
     );
     assert!(outcome.partial);
 }
+
+#[test]
+fn a_new_comment_can_be_previewed_and_sent_to_an_agent_without_a_second_entry() {
+    let mut f = fixture();
+    let selection = NewSelection {
+        quote: "Refunds are manual.".into(),
+        prefix: String::new(),
+        suffix: String::new(),
+    };
+    let preview = f
+        .workspace
+        .preview_new_discussion_context(&f.document, Some(&selection), &f.agent, &[])
+        .unwrap();
+    assert!(preview[2].body.ends_with("> Refunds are manual."));
+    let left_out = preview[3].id.clone();
+
+    let mut draft = f.draft("request-new", "Who approves a refund?");
+    draft.excluded = vec![left_out];
+    let request = f
+        .workspace
+        .request_agent_in_new_discussion(&f.document, Some(&selection), draft.clone())
+        .unwrap();
+    let again = f
+        .workspace
+        .request_agent_in_new_discussion(&f.document, Some(&selection), draft)
+        .unwrap();
+    assert_eq!(again, request);
+    assert_ne!(request.discussion_id, f.discussion);
+    let thread = f
+        .workspace
+        .discussion(&request.discussion_id, 50, 0)
+        .unwrap();
+    assert_eq!(thread.entries.len(), 1);
+    assert_eq!(thread.entries[0].body, "Who approves a refund?");
+    assert_eq!(thread.entries[0].id, request.question_entry_id);
+
+    let message = f
+        .workspace
+        .save_chat_input(
+            Some("request-new"),
+            &request.chat_id,
+            "Who approves a refund?",
+        )
+        .unwrap();
+    let Addressing::Addressed(input) = f
+        .workspace
+        .address_chat_input(&request.chat_id, &message.id)
+        .unwrap()
+    else {
+        panic!("the request should be addressed");
+    };
+    let ids: Vec<&str> = input.sections.iter().map(|s| s.id.as_str()).collect();
+    assert!(
+        !ids.iter().any(|id| id.ends_with(":surrounding")),
+        "{ids:?}"
+    );
+    assert!(ids.iter().any(|id| id.ends_with(":passage")), "{ids:?}");
+}

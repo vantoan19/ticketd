@@ -8,7 +8,10 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DocumentNavigation } from "@/features/documents/navigation";
-import { discussions, type TicketDiscussionOrigin } from "@/lib/api/discussions";
+import {
+  discussions,
+  type TicketDiscussionOrigin,
+} from "@/lib/api/discussions";
 import { pendingDiscussionRequest, takeDiscussionRequest } from "./focus";
 import { TicketOrigins } from "./TicketOrigins";
 

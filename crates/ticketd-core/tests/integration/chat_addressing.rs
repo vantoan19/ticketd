@@ -1,8 +1,8 @@
 //! Participants' native sessions, context receipts and the settled result of an input.
 use ticketd_core::{
-    AddressedInput, ChatMessage, ChatObservation, ChatOwner, ChatSessionOrigin,
-    ChatSettledResult, ChatSubmissionIntent, ChatToolState, ChatTurnState, ContextSection,
-    ContextSectionKind, NewChat, Workspace,
+    AddressedInput, ChatMessage, ChatObservation, ChatOwner, ChatSessionOrigin, ChatSettledResult,
+    ChatSubmissionIntent, ChatToolState, ChatTurnState, ContextSection, ContextSectionKind,
+    NewChat, Workspace,
 };
 
 struct Fixture {
@@ -57,7 +57,12 @@ impl Fixture {
             .save_chat_input(None, &self.chat, text)
             .unwrap();
         self.workspace
-            .record_chat_submission(&self.chat, &message.id, attempt, ChatSubmissionIntent::NewTurn)
+            .record_chat_submission(
+                &self.chat,
+                &message.id,
+                attempt,
+                ChatSubmissionIntent::NewTurn,
+            )
             .unwrap()
     }
 
@@ -120,18 +125,30 @@ fn each_participant_resumes_its_own_session_and_the_ordinary_one_is_kept() {
     let mut f = fixture();
     f.session("ordinary-1");
 
-    assert!(f.workspace.set_chat_participant(&f.chat, Some("a")).unwrap());
+    assert!(
+        f.workspace
+            .set_chat_participant(&f.chat, Some("a"))
+            .unwrap()
+    );
     assert_eq!(f.native(), None);
     f.session("agent-a-1");
     assert_eq!(f.native().as_deref(), Some("agent-a-1"));
 
-    f.workspace.set_chat_participant(&f.chat, Some("b")).unwrap();
+    f.workspace
+        .set_chat_participant(&f.chat, Some("b"))
+        .unwrap();
     assert_eq!(f.native(), None);
     f.workspace.set_chat_participant(&f.chat, None).unwrap();
     assert_eq!(f.native().as_deref(), Some("ordinary-1"));
-    f.workspace.set_chat_participant(&f.chat, Some("a")).unwrap();
+    f.workspace
+        .set_chat_participant(&f.chat, Some("a"))
+        .unwrap();
     assert_eq!(f.native().as_deref(), Some("agent-a-1"));
-    assert!(!f.workspace.set_chat_participant(&f.chat, Some("a")).unwrap());
+    assert!(
+        !f.workspace
+            .set_chat_participant(&f.chat, Some("a"))
+            .unwrap()
+    );
 }
 
 #[test]
@@ -201,7 +218,10 @@ fn a_turn_that_ends_on_a_step_or_fails_has_no_established_answer() {
     for (state, observations) in [
         (
             ChatTurnState::Completed,
-            vec![said("turn-1", "m-1", "Checking."), step("turn-1", "t", "Bash")],
+            vec![
+                said("turn-1", "m-1", "Checking."),
+                step("turn-1", "t", "Bash"),
+            ],
         ),
         (
             ChatTurnState::Failed,

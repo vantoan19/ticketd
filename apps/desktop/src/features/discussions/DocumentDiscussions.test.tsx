@@ -349,8 +349,6 @@ describe("Creating a ticket from a discussion", () => {
     expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
     vi.mocked(discussions.outcome).mockResolvedValue(null);
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));
-    expect(
-      await screen.findByRole("button", { name: "Create" }),
-    ).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Create" })).toBeTruthy();
   });
 });

@@ -23,6 +23,7 @@ import {
 } from "@/lib/api/describe-failure";
 import { Changes } from "./Changes";
 import { CreateTicketForm, Outcomes } from "./Outcomes";
+import { RequestChange } from "./RequestChange";
 
 export type Write = (
   key: string,
@@ -55,6 +56,8 @@ export function Thread({
   const [opened, setExpanded] = useState(false);
   const expanded = opened || focused;
   const [creating, setCreating] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [asked, setAsked] = useState(0);
   const row = useRef<HTMLLIElement>(null);
   useEffect(() => {
     if (focused) row.current?.scrollIntoView?.({ block: "nearest" });
@@ -146,14 +149,11 @@ export function Thread({
       <Changes
         discussionId={id}
         outcomes={discussion.outcomes}
-        reloadKey={reloadKey}
+        reloadKey={`${reloadKey}:${asked}`}
         readOnly={readOnly}
         onRecorded={onSaved}
       />
-      <Outcomes
-        outcomes={discussion.outcomes}
-        onOpenTicket={onOpenTicket}
-      />
+      <Outcomes outcomes={discussion.outcomes} onOpenTicket={onOpenTicket} />
       <div className="document-discussion-actions">
         {!expanded && (hidden > 0 || !readOnly) && (
           <Button
@@ -186,6 +186,16 @@ export function Thread({
             }
           >
             {discussion.resolved_at ? "Reopen" : "Resolve"}
+          </Button>
+        )}
+        {!readOnly && !asking && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            onClick={() => setAsking(true)}
+          >
+            Request change
           </Button>
         )}
         {!readOnly && !creating && (
@@ -233,6 +243,18 @@ export function Thread({
           </>
         )}
       </div>
+      {asking && !readOnly && (
+        <RequestChange
+          discussionId={id}
+          documentId={discussion.source.id}
+          onCancel={() => setAsking(false)}
+          onSaved={() => {
+            setAsking(false);
+            setAsked((value) => value + 1);
+            onSaved();
+          }}
+        />
+      )}
       {creating && !readOnly && (
         <CreateTicketForm
           discussionId={id}

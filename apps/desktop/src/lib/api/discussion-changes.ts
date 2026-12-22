@@ -45,6 +45,18 @@ const changeSchema = lazySchema(() =>
 
 const changesSchema = lazySchema(() => z.array(changeSchema));
 
+export type ChangeTarget = ChangeRequest["target"];
+
+/** What `agent_request_send` takes for a change. */
+export type NewChange = {
+  request_id: string;
+  discussion_id: string;
+  agent_id: string;
+  question: string;
+  excluded: string[];
+  target: ChangeTarget;
+};
+
 export type ChangeRequest = ValidatedWire<typeof changeSchema, WireChange>;
 
 export const changes = {
@@ -52,6 +64,10 @@ export const changes = {
     changesSchema.parse(
       await invoke("discussion_change_requests", { discussionId }),
     ),
+  /** The person's explicit send. Repeating `request_id` cannot send it twice. */
+  request: async (send: NewChange): Promise<void> => {
+    await invoke("agent_request_send", { send });
+  },
   /** The person's confirmation of the revision they were shown. */
   record: async (
     requestId: string,
