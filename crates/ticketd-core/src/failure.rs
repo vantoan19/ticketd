@@ -138,6 +138,8 @@ impl Error {
             Self::InstalledWorkspaceUnavailable { .. } => "installed_workspace_unavailable",
             Self::InstructionTargetChanged => "instruction_target_changed",
             Self::InstructionsRequireDesktop => "instructions_require_desktop",
+            Self::AgentHomeChanged => "agent_home_changed",
+            Self::InvalidAgent(_) => "invalid_agent",
             Self::InvalidAutomation(_) => "invalid_automation",
             Self::InvalidAutomationAgent(_) => "invalid_automation_agent",
             Self::InvalidBatch(_) => "invalid_batch",
@@ -345,6 +347,8 @@ impl Error {
             | Self::RelationshipSelfLink
             | Self::ReviewSameTicket => FailureKind::Cycle,
             Self::Attachment(_)
+            | Self::AgentHomeChanged
+            | Self::InvalidAgent(_)
             | Self::InvalidAutomationAgent(_)
             | Self::InvalidAgentMemory(_)
             | Self::AutomationAgentInUse(_)

@@ -55,7 +55,12 @@ Workspace content in a visible folder it creates in your own Google Drive, or un
 prefix you choose in your own S3 bucket: one Markdown file for every ticket (with its
 authored Activities and Implementation evidence), Document, Plan and project,
 including tags, relationships, follows, reminders and external-source provenance,
-plus your managed Attachment files.
+plus your managed Attachment files. It also
+holds one file for each memory you saved for an Agent, with its text. Anyone who can
+read the folder can read those memories. Suggestions you have not accepted stay on
+the computer that offered them. Forgetting a memory replaces its file with a marker
+without the text once your computers sync, but earlier versions can remain in the
+storage provider's history, in backups and in past Chats.
 
 The folder also holds the name of each desktop you sync from. The name is your
 computer's name unless you change it in the sync settings, and it is written to

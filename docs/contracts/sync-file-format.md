@@ -1,6 +1,6 @@
 # Sync file format
 
-Workspace sync writes every ticket, Document, Plan, project, Automation and Automation agent as one Markdown file. A Workspace with tag groups or customized tags also writes its group layout and individual tag appearance files. A managed Attachment with tags has a separate assignment record. The Workspace's workflow guide choice and recorded creation origins have their own files. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
+Workspace sync writes every ticket, Document, Plan, project, Automation, Automation agent and saved Agent memory as one Markdown file. A Workspace with tag groups or customized tags also writes its group layout and individual tag appearance files. A managed Attachment with tags has a separate assignment record. The Workspace's workflow guide choice and recorded creation origins have their own files. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
 
 ## Files
 
@@ -13,6 +13,7 @@ Workspace sync writes every ticket, Document, Plan, project, Automation and Auto
 | Project                 | `projects/`               | The name                                              |
 | Automation              | `automations/`            | The name, or `Untitled.md`                            |
 | Automation agent        | `automation_agents/`      | The name, or `Untitled.md`                            |
+| Agent memory            | `agent_memories/`         | `Agent memory <GUID>.md`                              |
 | Ticket tag layout       | `ticket_tag_layouts/`     | `Ticket tag groups.md`                                |
 | Ticket tag appearance   | `ticket_tag_appearances/` | The stored tag name                                   |
 | Managed Attachment tags | `attachment_tags/`        | The Attachment GUID with a `.md` extension            |
@@ -416,9 +417,25 @@ The block is one field. A change to it on one desktop replaces it on the others,
 
 Deleting an Automation or an agent sets `trashed`; the file stays, as sync deletes none. An agent can be deleted on one desktop while another desktop adds a step that runs it. Both changes are kept: the step then has no agent, and the Automation cannot be switched on until the step is given one.
 
+### Agent memory
+
+One file per saved memory, in format 14. The text after the header is what the Agent remembers.
+
+| Field          | Value                                                                        |
+| -------------- | ---------------------------------------------------------------------------- |
+| `agent`        | Required. The Agent's GUID.                                                  |
+| `project`      | GUID of the Project the memory applies to.                                   |
+| `all_projects` | Whether it applies to all of this Agent's Projects. Never set with `project`. |
+| `source`       | A `ticketd://` link to where it was taught. It may not open elsewhere.       |
+| `created_at`   | Required.                                                                    |
+| `forgotten`    | The person forgot it. The file then has no text, scope or source.            |
+| `alternatives` | The competing versions of a memory changed differently on two desktops.      |
+
+A memory with neither `project` nor `all_projects`, or whose Agent or Project is not on the desktop, is kept and never recalled. Forgetting wins over every other change to the same GUID, and an older copy of the file is replaced again. A change to the text or scope on two desktops is not sent to Needs review: both versions are kept in `alternatives`, every desktop holds the memory back from recall, and editing it on any desktop settles it.
+
 ## What stays on the device
 
-These are never written to a sync file: Project checkout folders and remotes, Attention inbox entries and their read state, recently opened Documents, credentials, source connection settings, the conversation and refresh state fetched from an external source, publication attempts, automatic history entries, the time a ticket or Document last changed, whether an Automation is on, how far it has read the Workspace event log, Workspace events, and Automation runs.
+These are never written to a sync file: Project checkout folders and remotes, Attention inbox entries and their read state, recently opened Documents, credentials, source connection settings, the conversation and refresh state fetched from an external source, publication attempts, automatic history entries, the time a ticket or Document last changed, whether an Automation is on, how far it has read the Workspace event log, Workspace events, Automation runs, and memory suggestions the person has not accepted.
 
 Ordinary tags with no assignments and no appearance record stay on the device. Group membership and customized appearances travel even when no ticket uses the tag.
 

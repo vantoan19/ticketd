@@ -139,7 +139,11 @@ const FILE_FORMAT_WITH_PROJECT_INSTRUCTIONS: i64 = 11;
 const FILE_FORMAT_WITH_EVIDENCE_VERSIONS: i64 = 12;
 /// The highest format this version reads. A file that says a higher number
 /// is left alone until this desktop runs a ticketd that reads it.
-const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_EVIDENCE_VERSIONS;
+/// An Automation agent file that carries the saved Agent's profile.
+const FILE_FORMAT_WITH_AGENT_PROFILE: i64 = 13;
+/// An Agent memory file. A desktop that does not know the kind never lists its folder.
+const FILE_FORMAT_WITH_AGENT_MEMORY: i64 = 14;
+const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_AGENT_MEMORY;
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The records kept as sections of their ticket's file.
@@ -471,6 +475,15 @@ const AUTOMATION_AGENT: &[Field] = &[
     ("use_web", Type::Flag, false),
     ("trashed", Type::Flag, false),
 ];
+/// The saved Agent's profile, from format 13. An absent field is an empty one.
+const AGENT_PROFILE: &[Field] = &[
+    ("handle", Type::Text, false),
+    ("avatar", Type::Text, false),
+    ("description", Type::Text, false),
+    ("preferences", Type::Text, false),
+    ("chat_harness", Type::Text, false),
+    ("chat_model", Type::Text, false),
+];
 /// The text after the header is the trigger, conditions and steps: one block of
 /// JSON, because steps nest and a header does not. It is one field, so it merges
 /// and goes to review as a whole.
@@ -611,9 +624,16 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         }
         _ => &[],
     };
+    let agent_profile = match block {
+        Block::Record(SyncKind::AutomationAgent) if format >= FILE_FORMAT_WITH_AGENT_PROFILE => {
+            AGENT_PROFILE
+        }
+        _ => &[],
+    };
     (
         fields
             .iter()
+            .chain(agent_profile)
             .chain(versioned_fields)
             .chain(presentation)
             .chain(project_instructions)
@@ -1041,6 +1061,14 @@ fn write_block(
         Block::Record(SyncKind::Document) if fields.contains_key("summary") => {
             FILE_FORMAT_WITH_DOCUMENT_SUMMARY
         }
+        Block::Record(SyncKind::AutomationAgent)
+            if AGENT_PROFILE
+                .iter()
+                .any(|(name, ..)| fields.contains_key(*name)) =>
+        {
+            FILE_FORMAT_WITH_AGENT_PROFILE
+        }
+        Block::Record(SyncKind::AgentMemory) => FILE_FORMAT_WITH_AGENT_MEMORY,
         _ => 1,
     }
     .max(at_least);
@@ -2189,7 +2217,7 @@ fn read_record_before_source_presentation(
             &["agent", "project", "all_projects", "source", "created_at", "forgotten", "body"],
         )],
         SyncKind::AutomationAgent => &[(
-            "SELECT name, harness, model, CAST(turn_limit AS TEXT), CAST(time_limit_minutes AS TEXT), read_files, edit_files, run_commands, any_command, allowed_commands, use_web, instructions, trashed FROM automation_agents WHERE id = ?1",
+            "SELECT name, harness, model, CAST(turn_limit AS TEXT), CAST(time_limit_minutes AS TEXT), read_files, edit_files, run_commands, any_command, allowed_commands, use_web, instructions, trashed, NULLIF(handle, ''), NULLIF(avatar, ''), NULLIF(description, ''), NULLIF(preferences, ''), chat_harness, chat_model FROM automation_agents WHERE id = ?1",
             &[
                 "name",
                 "harness",
@@ -2204,6 +2232,12 @@ fn read_record_before_source_presentation(
                 "use_web",
                 "body",
                 "trashed",
+                "handle",
+                "avatar",
+                "description",
+                "preferences",
+                "chat_harness",
+                "chat_model",
             ],
         )],
         SyncKind::Automation => &[(
@@ -2709,6 +2743,12 @@ impl Apply<'_> {
                 )?;
             }
             (SyncKind::AutomationAgent, "harness") => put(c, table, field, id, &value)?,
+            (SyncKind::AutomationAgent, "handle" | "avatar" | "description" | "preferences") => {
+                put(c, table, field, id, &value.unwrap_or(""))?;
+            }
+            (SyncKind::AutomationAgent, "chat_harness" | "chat_model") => {
+                put(c, table, field, id, &value)?;
+            }
             (SyncKind::AutomationAgent, "turn_limit" | "time_limit_minutes") => {
                 put(c, table, field, id, &count(fields, field))?;
             }
@@ -3424,7 +3464,19 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             "<!-- ticketd:evidence -->: kind name value created_at updated_at agent\n",
             "<!-- ticketd:evidence -->: kind name value created_at updated_at agent versions\n",
         );
-        assert_eq!(LATEST_FILE_FORMAT, 12);
+        // Format 13: the saved Agent's profile in its Automation agent file.
+        let format_13 = format_12.replace(
+            "use_web trashed\n",
+            "use_web trashed handle avatar description preferences chat_harness chat_model\n",
+        );
+        assert_ne!(format_13, format_12);
+        // Format 14: Agent memory files.
+        let format_14 = format_13.replace(
+            "automation: name trashed\n",
+            "automation: name trashed\nagent_memory: agent project all_projects source created_at forgotten alternatives\n",
+        );
+        assert_ne!(format_14, format_13);
+        assert_eq!(LATEST_FILE_FORMAT, 14);
         for (format, expected) in [
             (1, FORMAT_1),
             (2, FORMAT_1),
@@ -3438,6 +3490,8 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             (10, format_10.as_str()),
             (11, format_11.as_str()),
             (12, format_12.as_str()),
+            (13, format_13.as_str()),
+            (14, format_14.as_str()),
         ] {
             let parts = [
                 SyncPartKind::Activity,
@@ -3447,6 +3501,7 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             let blocks = SyncKind::ALL
                 .into_iter()
                 .filter(|kind| *kind != SyncKind::WorkspaceInstructions || format >= 6)
+                .filter(|kind| *kind != SyncKind::AgentMemory || format >= 14)
                 .map(|kind| (kind.name().to_owned(), Block::Record(kind)))
                 .chain(parts.into_iter().map(|kind| {
                     (

@@ -8,6 +8,7 @@ mod support;
 
 mod agent_memory;
 mod agent_memory_sync;
+mod agents;
 mod attachment_backups;
 mod attachment_browse;
 mod attachment_cleanup;
