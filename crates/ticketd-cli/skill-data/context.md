@@ -92,6 +92,31 @@ An Artifact is a deliverable saved on purpose: one ID and a complete, immutable
 version listing exact Files, their roles and the member that opens first. Raw
 inputs stay ordinary Files unless you include them.
 
+Look up first, every time, before saving:
+
+```sh
+ticketd artifact find --ticket T-KQ12 --query "card checkout prototype" --type design
+ticketd artifact find --target ID_OR_LINK
+```
+
+Pass what the person named: `--target` for an Artifact, version or link they
+chose, otherwise `--ticket`, `--plan` or `--document`, plus `--query` with words
+for the outcome. `--type` narrows the match. Act on `outcome`:
+
+| `outcome` | Do this |
+| --- | --- |
+| `continue` | `artifact revise ARTIFACT_ID --expect EXPECTED_VERSION_ID`, using `artifact_id` and `expected_version_id`. If its title and summary describe a different outcome, ask first. |
+| `choose`, `suggest` | Ask the person, showing each candidate's title, summary, type, number and reason, with "create a new one" as a choice. One related hit still needs their answer. Then run `find --target` with the chosen ID. |
+| `unresolved` | Ask which of `versions` to continue. There is no starting version; do not pick one. |
+| `missing` | Say the named target is not here. Do not use another Artifact. |
+| `incomplete` | Follow `reason`, such as adding `--query`, or explain the gap. Do not save a new Artifact. |
+| `new` | Save a new Artifact, then `artifact link` it to the work. |
+
+Write nothing until the answer is settled. A shared filename does not make two
+deliverables the same. Keep titles free of version suffixes ("v2", "final"):
+versions are numbered for you. Continuing never needs another Chat's
+transcript or private Files; the lookup reads saved Workspace outputs only.
+
 ```sh
 ticketd artifact save --title "Card checkout" --type design \
   --member before=before.png --member after=after.png --member log=run.log \

@@ -5,8 +5,12 @@ pub mod terminal_ipc;
 pub use search::{
     MetadataSelection, TicketMetadata, TicketMetadataPage, TicketRowPage, TicketWithUpdate,
 };
+mod artifact_discovery;
 mod artifact_links;
 mod artifacts;
+pub use artifact_discovery::{
+    ArtifactDiscovery, ArtifactLookup, ArtifactLookupOutcome, ArtifactMatch, ArtifactMatchKind,
+};
 pub use artifact_links::{
     ArtifactCandidate, ArtifactOwner, ArtifactPin, ArtifactReference, ArtifactReferenceOwner,
     ArtifactResolution, ArtifactTarget, LinkedArtifact,

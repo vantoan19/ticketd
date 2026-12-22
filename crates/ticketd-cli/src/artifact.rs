@@ -3,9 +3,10 @@ use std::{io::Write, path::PathBuf};
 use clap::{Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 use ticketd_core::{
-    ArtifactEdit, ArtifactGroupingPlan, ArtifactProposal, ArtifactReference, ArtifactReview,
-    ArtifactRevision, ArtifactSave, ArtifactSaveStatus, ArtifactSource, ArtifactStart,
-    ArtifactSuggestionScope, ArtifactType, GroupStatus, NewArtifact, NewArtifactMember, Workspace,
+    ArtifactEdit, ArtifactGroupingPlan, ArtifactLookup, ArtifactProposal, ArtifactReference,
+    ArtifactReview, ArtifactRevision, ArtifactSave, ArtifactSaveStatus, ArtifactSource,
+    ArtifactStart, ArtifactSuggestionScope, ArtifactType, GroupStatus, NewArtifact,
+    NewArtifactMember, Workspace,
 };
 
 pub(crate) type Failure = Box<dyn std::error::Error>;
@@ -37,6 +38,29 @@ impl From<TypeArg> for ArtifactType {
 
 #[derive(Subcommand)]
 pub enum ArtifactCommand {
+    /// Find the Artifact to continue before saving: from the person's exact target, or
+    /// from the named ticket, Plan or Document and words for the outcome. Writes nothing
+    Find {
+        /// An Artifact ID, version ID or ticketd://artifact/ link the person chose
+        /// (repeatable); nothing else is searched
+        #[arg(long, value_name = "ID_OR_LINK")]
+        target: Vec<String>,
+        /// The ticket the work is for
+        #[arg(long, value_name = "REFERENCE")]
+        ticket: Option<String>,
+        /// The Plan the work is for
+        #[arg(long, value_name = "ID")]
+        plan: Option<String>,
+        /// The Document the work is for
+        #[arg(long, value_name = "ID")]
+        document: Option<String>,
+        /// Words for the intended outcome, matched against titles, summaries and tags
+        #[arg(long)]
+        query: Option<String>,
+        /// The deliverable type wanted
+        #[arg(long = "type", value_enum)]
+        artifact_type: Option<TypeArg>,
+    },
     /// Save a new Artifact: one complete, immutable first version of one or more Files
     Save {
         #[arg(long)]
@@ -280,7 +304,8 @@ impl ArtifactCommand {
             | Self::Restore { request_id, .. }
             | Self::Accept { request_id, .. }
             | Self::Group { request_id, .. } => request_id.as_deref(),
-            Self::Check { .. }
+            Self::Find { .. }
+            | Self::Check { .. }
             | Self::Edit { .. }
             | Self::Suggest { .. }
             | Self::Ungroup { .. }
@@ -417,6 +442,21 @@ pub fn run(
     output: &mut impl Write,
 ) -> Result<String, Failure> {
     Ok(match command {
+        ArtifactCommand::Find {
+            target,
+            ticket,
+            plan,
+            document,
+            query,
+            artifact_type,
+        } => serde_json::to_string(&workspace.find_artifact(&ArtifactLookup {
+            targets: target,
+            ticket,
+            plan,
+            document,
+            query,
+            artifact_type: artifact_type.map(Into::into),
+        })?)?,
         ArtifactCommand::Save {
             title,
             summary,
