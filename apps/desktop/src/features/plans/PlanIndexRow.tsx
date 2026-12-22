@@ -5,6 +5,7 @@ import { Card, CardFooter } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Time } from "@/components/ui/time";
+import type { GroupedListItemProps } from "@/components/ui/use-grouped-list";
 import { usePreferences } from "@/lib/preferences";
 import type { Plan } from "@/lib/api/plans";
 import { PlanSplitBar } from "./PlanProgress";
@@ -39,11 +40,13 @@ export function PlanIndexRow({
   plan,
   data,
   onOpen,
+  focus,
   children,
 }: {
   plan: Plan;
   data: PlanIndexData;
   onOpen: () => void;
+  focus: GroupedListItemProps;
   children?: ReactNode;
 }) {
   const { planLastLook } = usePreferences();
@@ -100,6 +103,7 @@ export function PlanIndexRow({
           <>
             {children}
             <Button
+              {...focus}
               data-plan-index-open
               variant="ghost"
               size="compact"

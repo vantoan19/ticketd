@@ -105,6 +105,18 @@ function installPlan() {
           };
         case "mark_plan_updates_read":
           return null;
+        case "plan_dependency_graph":
+          return {
+            nodes: members.map((ticket) => ({ ...ticket, boundary: false })),
+            edges: [],
+            max_nodes: 50,
+            max_depth: 1,
+            max_edges: 300,
+            max_work: 3000,
+            omitted_neighbors: false,
+            omitted_edges: false,
+            truncated: false,
+          };
         case "plan_files":
           return [
             {
@@ -197,6 +209,7 @@ const meta = {
         component: [
           "Review the Desktop release Plan. Its latest update belongs to the Plan record. The Keyboard checklist belongs to a member ticket and appears in Ticket files.",
           "Choose Review keyboard access to open the ticket beside the navigator. Press Escape to return to the overview. Below 800px of panel width, use Plan and Tickets to move between the same two panes. In the desktop shell, the Details column needs 920px of work area. Below that threshold, use the header to open Details for the same Plan.",
+          "Choose Manage dependencies from Plan actions to inspect the Plan's dependencies. Back to Desktop release restores focus to Plan actions.",
           "[Overview source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/plans/PlanOverview.tsx) · [Plan record](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/plans/record/PlanRecordColumn.tsx) · [Tickets rail](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/plans/PlanTicketsRail.tsx)",
         ].join("\n\n"),
       },

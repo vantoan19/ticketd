@@ -79,6 +79,7 @@ export function PlanHeader({
   mode,
   onModeChange,
   onShowTicketView,
+  onManageDependencies,
   controls,
   compact = false,
   narrow = false,
@@ -101,6 +102,7 @@ export function PlanHeader({
   mode: PlanMode;
   onModeChange: (mode: PlanMode) => void;
   onShowTicketView: () => void;
+  onManageDependencies?: (opener: HTMLButtonElement) => void;
   /** Filter and Display controls, reached through More. */
   controls?: ReactNode;
   /**
@@ -155,7 +157,9 @@ export function PlanHeader({
   const nameInput = useRef<HTMLInputElement>(null);
   const actionsButton = useRef<HTMLButtonElement>(null);
   // What a menu item opened, so the menu does not take focus back from it.
-  const afterMenu = useRef<"rename" | "link" | "options" | null>(null);
+  const afterMenu = useRef<
+    "rename" | "link" | "options" | "dependencies" | null
+  >(null);
   function startRename() {
     setName(current.name);
     setNameError("");
@@ -422,12 +426,18 @@ export function PlanHeader({
                   <DropdownMenuContent
                     align="end"
                     onCloseAutoFocus={(event) => {
-                      // Rename and Link move focus to what they opened.
+                      // The next surface takes focus after the menu releases it.
                       if (!afterMenu.current) return;
                       event.preventDefault();
                       if (afterMenu.current === "rename") {
                         nameInput.current?.focus();
                         nameInput.current?.select();
+                      }
+                      if (
+                        afterMenu.current === "dependencies" &&
+                        actionsButton.current
+                      ) {
+                        onManageDependencies?.(actionsButton.current);
                       }
                       afterMenu.current = null;
                     }}
@@ -437,20 +447,32 @@ export function PlanHeader({
                         ...(openGraph && {
                           onOpenGraph: () => openGraph(plan.id),
                         }),
-                        ...(controls && {
-                          extra: (
-                            <DropdownMenuItem
-                              onSelect={() => {
-                                afterMenu.current = "options";
-                                onShowTicketView();
-                                setOptionsOpen(true);
-                              }}
-                            >
-                              <SlidersHorizontal aria-hidden="true" />
-                              Filter and display…
-                            </DropdownMenuItem>
-                          ),
-                        }),
+                        extra: (onManageDependencies || controls) && (
+                          <>
+                            {onManageDependencies && (
+                              <DropdownMenuItem
+                                onSelect={() => {
+                                  afterMenu.current = "dependencies";
+                                }}
+                              >
+                                <Network aria-hidden="true" />
+                                Manage dependencies…
+                              </DropdownMenuItem>
+                            )}
+                            {controls && (
+                              <DropdownMenuItem
+                                onSelect={() => {
+                                  afterMenu.current = "options";
+                                  onShowTicketView();
+                                  setOptionsOpen(true);
+                                }}
+                              >
+                                <SlidersHorizontal aria-hidden="true" />
+                                Filter and display…
+                              </DropdownMenuItem>
+                            )}
+                          </>
+                        ),
                         rename: {
                           disabled: pending,
                           inline: { shortcut: shortcutLabel("plan-rename") },

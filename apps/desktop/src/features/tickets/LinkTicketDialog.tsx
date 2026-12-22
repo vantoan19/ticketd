@@ -34,7 +34,7 @@ export function LinkTicketDialog({
   onLinked: () => Promise<void>;
   resolveReturnFocus?: () => HTMLElement | null;
 }) {
-  const [kind, setKind] = useState<AddableKind>("related");
+  const [kind, setKind] = useState<AddableKind>(initialKind ?? "related");
   const [query, setQuery] = useState("");
   const [chosen, setChosen] = useState<Ticket | null>(null);
   const [error, setError] = useState<FailureDescription | null>(null);

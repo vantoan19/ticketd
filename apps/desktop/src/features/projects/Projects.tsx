@@ -11,14 +11,13 @@ import {
   ArchiveRestore,
   ChevronRight,
   Folder,
-  FolderOpen,
   MoreHorizontal,
   Plus,
-  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Count } from "@/components/ui/count";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import {
   DropdownMenu,
@@ -146,13 +145,15 @@ function CheckoutRow({
         ),
       );
   return (
-    <li className="checkout-row">
-      <Folder aria-hidden="true" className="checkout-icon" />
+    <li className="checkout-row group/checkout">
+      <span className="shrink-0 text-muted-foreground">
+        <DesktopIcon name="Folder" />
+      </span>
       <span className="checkout-path">
         <PathText path={path} layout="inline" />
       </span>
       {first && <span className="checkout-note">First checkout</span>}
-      <span className="checkout-actions">
+      <span className="checkout-actions opacity-0 group-focus-within/checkout:opacity-100 group-hover/checkout:opacity-100 [@media(hover:none)]:opacity-100">
         <CopyButton
           label="Copy path"
           subject={path}
@@ -160,11 +161,12 @@ function CheckoutRow({
           disabled={disabled}
         />
         <IconButton
-          label={`Show in ${manager}`}
+          label={`Show in ${manager}: ${path}`}
+          tooltipLabel={`Show in ${manager}`}
           onClick={reveal}
           disabled={disabled}
         >
-          <FolderOpen />
+          <DesktopIcon name="FolderOpen" />
         </IconButton>
         {onRemove && (
           <IconButton
@@ -172,7 +174,7 @@ function CheckoutRow({
             onClick={onRemove}
             disabled={disabled}
           >
-            <X />
+            <DesktopIcon name="X" />
           </IconButton>
         )}
       </span>
@@ -671,14 +673,21 @@ export function Projects({
                                 size={20}
                               />
                               <span className="project-row-text">
-                                <span
-                                  className={
-                                    archived
-                                      ? "project-row-name text-muted-foreground"
-                                      : "project-row-name"
-                                  }
-                                >
-                                  {item.name}
+                                <span className="flex min-w-0 items-baseline gap-2">
+                                  <span
+                                    className={
+                                      archived
+                                        ? "project-row-name text-muted-foreground"
+                                        : "project-row-name"
+                                    }
+                                  >
+                                    {item.name}
+                                  </span>
+                                  {item.remote && (
+                                    <span className="project-row-meta min-w-0 flex-1">
+                                      {item.remote}
+                                    </span>
+                                  )}
                                 </span>
                                 <span className="project-row-meta">
                                   {changing && !archived
@@ -746,6 +755,17 @@ export function Projects({
                           className="project-checkouts"
                           hidden={!isOpen}
                         >
+                          {item.remote && (
+                            <SettingsSection
+                              title="Project remote"
+                              level={3}
+                              className="mb-3"
+                            >
+                              <p className="wrap-anywhere text-sm text-muted-foreground">
+                                {item.remote}
+                              </p>
+                            </SettingsSection>
+                          )}
                           <div className="mb-3">
                             <SettingsSection title="Checkouts" level={3}>
                               {item.paths.length === 0 && archived ? (

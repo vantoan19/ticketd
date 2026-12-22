@@ -195,7 +195,11 @@ test("with nothing to draw, Add blocker… opens the Link ticket dialog on Block
     await within(panel).findByRole("button", { name: "Add blocker…" }),
   );
   const dialog = await screen.findByRole("dialog");
-  expect(within(dialog).getByText("is blocked by")).toBeTruthy();
+  expect(
+    within(dialog).getByRole("combobox", {
+      name: "Relationship: is blocked by",
+    }),
+  ).toBeTruthy();
 });
 
 test("an archived Plan reads its blockers without add or remove controls", async () => {
