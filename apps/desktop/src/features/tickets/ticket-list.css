@@ -416,6 +416,15 @@
   padding: 8px 8px 0;
 }
 
+.ticket-availability {
+  display: flex;
+  align-items: center;
+}
+
+.ticket-list > .ticket-availability {
+  padding: 8px 8px 0;
+}
+
 .source-refresh {
   max-width: 130px;
   overflow: hidden;

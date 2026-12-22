@@ -281,6 +281,18 @@ test("Storage compares owned worktrees and opens a checkout folder", async () =>
             },
           },
         ];
+      case "worktree_storage_preview_removal":
+        return {
+          path: "/workspace/moved",
+          branch: null,
+          commit: null,
+          size_bytes: null,
+          clean: null,
+          ignored_paths: [],
+          related_chats: [],
+          blocker: "moved",
+          review: null,
+        };
       case "attachment_upload_destination":
         return { kind: "local" };
       default:
@@ -348,6 +360,21 @@ test("Storage compares owned worktrees and opens a checkout folder", async () =>
   });
   expect(disabled.getAttribute("aria-disabled")).toBe("true");
   expect(within(disabled).getByText("Folder moved")).toBeTruthy();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Review removal…" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Can’t remove moved-work",
+  });
+  expect(within(dialog).getByText("Example")).toBeTruthy();
+  expect(within(dialog).getByText("/workspace/moved")).toBeTruthy();
+  expect(
+    within(dialog).getByText("Recorded branch").nextElementSibling?.textContent,
+  ).toBe("moved-work");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      within(table).getByRole("button", { name: "Actions for moved-work" }),
+    ),
+  );
 });
 
 test("Storage keeps last readings during a refresh and identifies incomplete results", async () => {
@@ -582,6 +609,7 @@ test("Storage clears ignored-file approval when removal needs a fresh review", a
   const dialog = await screen.findByRole("dialog");
   expect(dialog.getAttribute("data-size")).toBe("sm");
   await within(dialog).findByText(".env.local");
+  expect(within(dialog).getByText("Example")).toBeTruthy();
   expect(within(dialog).getByText(path)).toBeTruthy();
   expect(within(dialog).getByText("21 B")).toBeTruthy();
   expect(document.activeElement).toBe(

@@ -60,6 +60,8 @@ function installTicketFixture(longDescription: boolean) {
         const matches = tickets.filter(
           (ticket) =>
             (!filter.status || ticket.status === filter.status) &&
+            (!filter.availability ||
+              ticket.availability === filter.availability) &&
             ticket.title.toLowerCase().includes(filter.query.toLowerCase()),
         );
         if (command === "count_tickets") {
