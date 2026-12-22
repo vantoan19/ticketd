@@ -6,20 +6,29 @@ import type { RecordOrigin } from "./RecordOrigin";
 /**
  * A file shown on a ticket and the independent origins of its registration and link.
  */
-export type TicketFile = { origin?: RecordOrigin, link_origin?: RecordOrigin, id: string, display_name: string, original_filename: string,
-/**
- * Always known for local snapshots; providers may omit a native file's size.
- */
-size_bytes: number | null, kind: AttachmentKind,
-/**
- * Upload provenance is independent of the provider's current content or availability.
- */
-uploaded_copy: boolean,
-/**
- * A local relative path or opaque provider locator; never a credential.
- */
-locator: string, quarantined: boolean, purge_state: AttachmentPurgeState,
-/**
- * First registration, unknown for legacy records without timestamp evidence.
- */
-added_at: string | null, };
+export type TicketFile = {
+  origin?: RecordOrigin;
+  link_origin?: RecordOrigin;
+  id: string;
+  display_name: string;
+  original_filename: string;
+  /**
+   * Always known for local snapshots; providers may omit a native file's size.
+   */
+  size_bytes: number | null;
+  kind: AttachmentKind;
+  /**
+   * Upload provenance is independent of the provider's current content or availability.
+   */
+  uploaded_copy: boolean;
+  /**
+   * A local relative path or opaque provider locator; never a credential.
+   */
+  locator: string;
+  quarantined: boolean;
+  purge_state: AttachmentPurgeState;
+  /**
+   * First registration, unknown for legacy records without timestamp evidence.
+   */
+  added_at: string | null;
+};

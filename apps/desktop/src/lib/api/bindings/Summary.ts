@@ -7,32 +7,54 @@ import type { LinkedSubAgentView } from "./LinkedSubAgentView";
 import type { ProjectRef } from "./ProjectRef";
 import type { TicketRef } from "./TicketRef";
 
-export type Summary = { id: string, title: string, harness_id: string, harness_name: string, folder_name: string | null, model?: string, turn_running: boolean, tracked_main_turn: boolean, legacy_ticket_request: ChatInteractionKind | null, first_ticket: string | null,
-/**
- * The Chat's Project, as the header names its folder's Project.
- */
-project: ProjectRef | null,
-/**
- * The linked tickets, in link order.
- */
-tickets: Array<TicketRef>, retention: string, activity: string, needs_you: boolean, problem: ChatProblemKind | null,
-/**
- * `problem` is why the last turn stopped, not a condition observed now.
- */
-problem_past: boolean, interruption: string | null,
-/**
- * The first change the agent made in ticketd in its latest turn.
- */
-first_change: ChatAgentChange | null, preview: string | null, created_at: string, updated_at: string,
-/**
- * The ranked status every Chat surface shows (spec 21.3).
- */
-status: ChatAttentionStatus,
-/**
- * The current Main Chat Step, when the harness reports one.
- */
-current_step?: string, muted: boolean, sub_agent?: LinkedSubAgentView, pinned?: boolean,
-/**
- * Running monitor and daemon tasks: a quiet count beside Done or Idle, never a status.
- */
-quiet_tasks?: number, };
+export type Summary = {
+  id: string;
+  title: string;
+  harness_id: string;
+  harness_name: string;
+  folder_name: string | null;
+  model?: string;
+  turn_running: boolean;
+  tracked_main_turn: boolean;
+  legacy_ticket_request: ChatInteractionKind | null;
+  first_ticket: string | null;
+  /**
+   * The Chat's Project, as the header names its folder's Project.
+   */
+  project: ProjectRef | null;
+  /**
+   * The linked tickets, in link order.
+   */
+  tickets: Array<TicketRef>;
+  retention: string;
+  activity: string;
+  needs_you: boolean;
+  problem: ChatProblemKind | null;
+  /**
+   * `problem` is why the last turn stopped, not a condition observed now.
+   */
+  problem_past: boolean;
+  interruption: string | null;
+  /**
+   * The first change the agent made in ticketd in its latest turn.
+   */
+  first_change: ChatAgentChange | null;
+  preview: string | null;
+  created_at: string;
+  updated_at: string;
+  /**
+   * The ranked status every Chat surface shows (spec 21.3).
+   */
+  status: ChatAttentionStatus;
+  /**
+   * The current Main Chat Step, when the harness reports one.
+   */
+  current_step?: string;
+  muted: boolean;
+  sub_agent?: LinkedSubAgentView;
+  pinned?: boolean;
+  /**
+   * Running monitor and daemon tasks: a quiet count beside Done or Idle, never a status.
+   */
+  quiet_tasks?: number;
+};

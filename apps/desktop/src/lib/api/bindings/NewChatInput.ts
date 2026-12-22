@@ -5,24 +5,33 @@ import type { LinkRef } from "./LinkRef";
 import type { NewManagedWorktree } from "./NewManagedWorktree";
 
 export type NewChatInput = {
-/**
- * Set when this first message starts a saved Agent's Home Chat.
- */
-home?: AgentHomeStart | null,
-/**
- * A UUID the interface makes once per New Chat attempt and repeats on a retry, so
- * a retry finds the Chat and the message the first try saved.
- */
-command_id: string, harness_id: string, codex_account_id?: string | null,
-/**
- * `None` asks for a managed folder.
- */
-folder: string | null, new_worktree?: NewManagedWorktree | null,
-/**
- * The stable ID of an existing managed worktree selected in Folder.
- */
-worktree_id?: string | null, links: Array<LinkRef>, message: string, attachments?: Array<AttachmentInput>,
-/**
- * New Chat's picks: option ids the harness listed. Unset keeps its own setting.
- */
-model?: string | null, effort?: string | null, permission?: string | null, };
+  /**
+   * Set when this first message starts a saved Agent's Home Chat.
+   */
+  home?: AgentHomeStart | null;
+  /**
+   * A UUID the interface makes once per New Chat attempt and repeats on a retry, so
+   * a retry finds the Chat and the message the first try saved.
+   */
+  command_id: string;
+  harness_id: string;
+  codex_account_id?: string | null;
+  /**
+   * `None` asks for a managed folder.
+   */
+  folder: string | null;
+  new_worktree?: NewManagedWorktree | null;
+  /**
+   * The stable ID of an existing managed worktree selected in Folder.
+   */
+  worktree_id?: string | null;
+  links: Array<LinkRef>;
+  message: string;
+  attachments?: Array<AttachmentInput>;
+  /**
+   * New Chat's picks: option ids the harness listed. Unset keeps its own setting.
+   */
+  model?: string | null;
+  effort?: string | null;
+  permission?: string | null;
+};

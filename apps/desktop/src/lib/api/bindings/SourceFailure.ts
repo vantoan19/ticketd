@@ -3,4 +3,4 @@
 /**
  * A failed refresh as recorded for freshness. Never contains a credential.
  */
-export type SourceFailure = { code: string, message: string, };
+export type SourceFailure = { code: string; message: string };

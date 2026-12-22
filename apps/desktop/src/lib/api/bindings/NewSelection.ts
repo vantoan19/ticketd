@@ -3,4 +3,4 @@
 /**
  * A passage a person selected, as it reads on screen, with the text around it.
  */
-export type NewSelection = { quote: string, prefix: string, suffix: string, };
+export type NewSelection = { quote: string; prefix: string; suffix: string };

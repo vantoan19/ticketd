@@ -4,8 +4,17 @@ import type { DiscussionAnchor } from "./DiscussionAnchor";
 import type { DiscussionEntry } from "./DiscussionEntry";
 import type { DiscussionSource } from "./DiscussionSource";
 
-export type Discussion = { id: string, source: DiscussionSource, anchor: DiscussionAnchor | null, anchor_state: AnchorState, resolved_at: string | null, created_at: string, updated_at: string, entry_count: number,
-/**
- * The comment that started the thread, so a list reads without opening each one.
- */
-first_entry: DiscussionEntry | null, };
+export type Discussion = {
+  id: string;
+  source: DiscussionSource;
+  anchor: DiscussionAnchor | null;
+  anchor_state: AnchorState;
+  resolved_at: string | null;
+  created_at: string;
+  updated_at: string;
+  entry_count: number;
+  /**
+   * The comment that started the thread, so a list reads without opening each one.
+   */
+  first_entry: DiscussionEntry | null;
+};

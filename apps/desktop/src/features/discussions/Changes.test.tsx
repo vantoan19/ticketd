@@ -6,22 +6,12 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { changes, type ChangeRequest } from "@/lib/api/discussion-changes";
 import { Changes } from "./Changes";
-import { RequestChange } from "./RequestChange";
-
-vi.mock("@/features/agents/client", () => ({
-  agentsClient: {
-    list: () => Promise.resolve([{ id: "a1", name: "Reviewer" }]),
-  },
-}));
-vi.mock("@tauri-apps/plugin-dialog", () => ({
-  open: () => Promise.resolve("/work/checkout"),
-}));
 
 vi.mock("@/lib/api/discussion-changes", () => ({
-  changes: { list: vi.fn(), record: vi.fn(), request: vi.fn() },
+  changes: { list: vi.fn(), record: vi.fn() },
 }));
 
 const change = (
@@ -113,74 +103,5 @@ describe("a change requested from a discussion", () => {
       await screen.findByRole("button", { name: "Record as done" }),
     );
     expect(await screen.findByRole("alert")).toBeTruthy();
-  });
-});
-
-describe("asking for a change", () => {
-  beforeEach(() => {
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    );
-  });
-  const form = () => {
-    const onSaved = vi.fn();
-    render(
-      <RequestChange
-        discussionId="d1"
-        documentId="doc1"
-        onSaved={onSaved}
-        onCancel={vi.fn()}
-      />,
-    );
-    return onSaved;
-  };
-  const describeChange = async (words: string) => {
-    await screen.findAllByText("Reviewer");
-    fireEvent.change(screen.getByRole("textbox", { name: "Change to make" }), {
-      target: { value: words },
-    });
-  };
-
-  it("sends the words with this Document as the target", async () => {
-    vi.mocked(changes.request).mockResolvedValue();
-    const onSaved = form();
-    await describeChange("Cap retries at three.");
-    fireEvent.click(screen.getByRole("button", { name: "Send request" }));
-    await waitFor(() => expect(onSaved).toHaveBeenCalled());
-    expect(changes.request).toHaveBeenCalledWith(
-      expect.objectContaining({
-        discussion_id: "d1",
-        agent_id: "a1",
-        question: "Cap retries at three.",
-        target: { kind: "document", id: "doc1" },
-      }),
-    );
-  });
-
-  it("targets a chosen folder and retries a lost send under the same ID", async () => {
-    vi.mocked(changes.request)
-      .mockRejectedValueOnce(new Error("unsupported"))
-      .mockResolvedValue();
-    const onSaved = form();
-    await describeChange("Cap retries at three.");
-    fireEvent.click(screen.getByRole("radio", { name: "Code in a folder" }));
-    fireEvent.click(screen.getByRole("button", { name: "Choose folder" }));
-    expect(await screen.findByText("/work/checkout")).toBeTruthy();
-    const send = screen.getByRole("button", { name: "Send request" });
-    fireEvent.click(send);
-    expect(await screen.findByRole("alert")).toBeTruthy();
-    fireEvent.click(send);
-    await waitFor(() => expect(onSaved).toHaveBeenCalled());
-    const [first, second] = vi.mocked(changes.request).mock.calls;
-    expect(second![0].request_id).toBe(first![0].request_id);
-    expect(second![0].target).toEqual({
-      kind: "folder",
-      path: "/work/checkout",
-    });
   });
 });

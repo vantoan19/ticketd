@@ -10,11 +10,18 @@ import {
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { discussions, type Discussion } from "@/lib/api/discussions";
+import { forgetKept } from "./kept";
 import { useDocumentDiscussions } from "./use-document-discussions";
 
 // No change was asked for in these discussions.
 vi.mock("@/lib/api/discussion-changes", () => ({
   changes: { list: () => Promise.resolve([]) },
+}));
+vi.mock("@/features/agents/client", () => ({
+  agentsClient: { list: vi.fn(async () => []) },
+}));
+vi.mock("@/lib/api/agent-requests", () => ({
+  agentRequests: { list: vi.fn(async () => []) },
 }));
 vi.mock("@/lib/api/discussions", () => ({
   discussions: {
@@ -114,6 +121,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  forgetKept();
   window.getSelection()!.removeAllRanges();
   vi.clearAllMocks();
 });

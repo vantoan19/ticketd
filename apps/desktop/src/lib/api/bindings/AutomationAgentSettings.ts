@@ -5,20 +5,24 @@ import type { HarnessKey } from "./HarnessKey";
 /**
  * Everything a person sets on an Automation agent.
  */
-export type AutomationAgentSettings = { name: string, harness: HarnessKey,
-/**
- * `None` is the harness's own default model.
- */
-model: string | null,
-/**
- * The first message of every run, before the ticket.
- */
-instructions: string, tools: AutomationAgentTools,
-/**
- * How many turns one step may take.
- */
-turn_limit: number,
-/**
- * How long one step may run.
- */
-time_limit_minutes: number, };
+export type AutomationAgentSettings = {
+  name: string;
+  harness: HarnessKey;
+  /**
+   * `None` is the harness's own default model.
+   */
+  model: string | null;
+  /**
+   * The first message of every run, before the ticket.
+   */
+  instructions: string;
+  tools: AutomationAgentTools;
+  /**
+   * How many turns one step may take.
+   */
+  turn_limit: number;
+  /**
+   * How long one step may run.
+   */
+  time_limit_minutes: number;
+};

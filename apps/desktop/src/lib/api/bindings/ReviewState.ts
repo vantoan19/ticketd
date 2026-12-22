@@ -2,4 +2,8 @@
 import type { HistoryEntry } from "./HistoryEntry";
 import type { Status } from "./Status";
 
-export type ReviewState = { reference: string, status: Status, latest_status_change: HistoryEntry | null, };
+export type ReviewState = {
+  reference: string;
+  status: Status;
+  latest_status_change: HistoryEntry | null;
+};

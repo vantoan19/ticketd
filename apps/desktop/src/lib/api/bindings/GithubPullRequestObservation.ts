@@ -3,4 +3,11 @@ import type { GithubPullRequestChecks } from "./GithubPullRequestChecks";
 import type { GithubPullRequestReview } from "./GithubPullRequestReview";
 import type { GithubPullRequestState } from "./GithubPullRequestState";
 
-export type GithubPullRequestObservation = { title: string, state: GithubPullRequestState, ended_at: string | null, last_checked_at: string, review: GithubPullRequestReview | null, checks: GithubPullRequestChecks | null, };
+export type GithubPullRequestObservation = {
+  title: string;
+  state: GithubPullRequestState;
+  ended_at: string | null;
+  last_checked_at: string;
+  review: GithubPullRequestReview | null;
+  checks: GithubPullRequestChecks | null;
+};
