@@ -11,6 +11,7 @@ import { MIN_MAIN_WIDTH, remainingMainWidth } from "./tabs-storage";
 
 const NOOP_SUBSCRIBE = () => () => {};
 const EMPTY_COUNT = () => 0;
+const TABS_TOGGLE = 'button[aria-label="Tabs"]';
 
 export function useRecordTabsLayout({
   store,
@@ -19,6 +20,7 @@ export function useRecordTabsLayout({
   panelWidth,
   mainRef,
   closePanel,
+  preserveOpenerOnReopen = false,
 }: {
   store: OwnerTabs | null;
   open: boolean;
@@ -26,6 +28,7 @@ export function useRecordTabsLayout({
   panelWidth: number;
   mainRef: RefObject<HTMLElement | null>;
   closePanel: () => void;
+  preserveOpenerOnReopen?: boolean;
 }) {
   const [manuallyExpanded, setManuallyExpanded] = useState(false);
   if (!open && manuallyExpanded) setManuallyExpanded(false);
@@ -71,7 +74,7 @@ export function useRecordTabsLayout({
       if (document.activeElement === target) return;
     }
     main
-      ?.querySelector<HTMLElement>('button[aria-label="Tabs"]')
+      ?.querySelector<HTMLElement>(TABS_TOGGLE)
       ?.focus({ preventScroll: true });
   }, [store, count, open, mainRef, closePanel]);
 
@@ -84,7 +87,12 @@ export function useRecordTabsLayout({
       if (
         event.target instanceof HTMLElement &&
         event.currentTarget.contains(event.target) &&
-        !event.target.closest("[data-tabs-panel]")
+        !event.target.closest("[data-tabs-panel]") &&
+        !(
+          preserveOpenerOnReopen &&
+          count > 0 &&
+          event.target.matches(TABS_TOGGLE)
+        )
       )
         origin.current = event.target;
     },
