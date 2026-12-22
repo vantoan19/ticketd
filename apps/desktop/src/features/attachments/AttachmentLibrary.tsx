@@ -94,6 +94,7 @@ import {
 import { useFileActions } from "./use-file-actions";
 import { AttachmentRow } from "./AttachmentRow";
 import { PurgeAttachment } from "./PurgeAttachment";
+import { restoreQuarantinedFile } from "./preview-actions";
 import { RemoveRemoteAttachment } from "./RemoveRemoteAttachment";
 import { FILE_TYPE_LABELS, purged } from "./file-words";
 import {
@@ -791,18 +792,8 @@ function Library({
         : stackFallback,
   );
   function restore(file: Attachment) {
-    void attachments
-      .restore(file.id, crypto.randomUUID())
-      .then(() => {
-        changed();
-        statusLine.show({
-          message: `Restored ${file.display_name}`,
-          undo: async () => {
-            await attachments.quarantine(file.id, crypto.randomUUID());
-            changed();
-          },
-        });
-      })
+    void restoreQuarantinedFile(file, changed)
+      .then((outcome) => statusLine.show(outcome))
       .catch((reason: unknown) => {
         const failure = describeFailure(reason, `restore ${file.display_name}`);
         statusLine.show({
@@ -1702,6 +1693,7 @@ function Library({
       )}
       {purging && (
         <PurgeAttachment
+          key={purging.id}
           file={purging}
           onClose={() => setPurging(null)}
           onChanged={changed}

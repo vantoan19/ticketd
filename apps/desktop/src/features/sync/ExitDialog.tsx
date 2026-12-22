@@ -123,7 +123,6 @@ export function ExitDialog() {
       primaryVariant="destructive"
       cancelLabel="Keep open"
       showClose={false}
-      initialFocus="primary"
       blockedReason={null}
       size="sm"
       onSubmit={() => void windowClient.quit()}

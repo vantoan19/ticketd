@@ -14,6 +14,12 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  overflow-wrap: anywhere;
+}
+.sync-compare-device {
+  display: none;
+  overflow-wrap: anywhere;
+  margin-bottom: 4px;
 }
 .sync-compare-field {
   padding-top: 12px;
@@ -25,6 +31,9 @@
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+}
+.sync-compare-choices > [data-slot="choice-tiles"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 /* A value is the tile's title: long text reads at body weight. */
 .sync-value {
@@ -137,10 +146,34 @@
 
 /* Preserve readable comparison columns on the narrow dialog. */
 @media (max-width: 720px) {
+  .sync-compare {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sync-compare-spacer {
+    display: none;
+  }
+  .sync-compare-field,
+  .sync-compare-choices {
+    grid-column: 1 / -1;
+  }
+  .sync-compare-field {
+    padding-top: 0;
+  }
   .sync-history {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: 128px minmax(0, 1fr);
     height: 360px;
+  }
+}
+@media (max-width: 420px) {
+  .sync-compare-choices > [data-slot="choice-tiles"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sync-compare-head {
+    display: none;
+  }
+  .sync-compare-device {
+    display: block;
   }
 }
 
