@@ -620,7 +620,6 @@ function TicketListBody({
         <PaneHeader
           title={scopeName}
           titleId="tickets-heading"
-          className="ticket-collection-header"
           variant={availabilityShortcuts ? "responsive" : "default"}
           count={
             // First run (S20): the title alone over an empty workspace, and while

@@ -354,21 +354,23 @@
   --ticket-peek-width: min(728px, calc(100% - 300px));
 }
 /* The columns hold their width behind the peek, while the controls stay reachable. */
-.ticket-workspace[data-peek] .ticket-collection-header,
+.ticket-workspace[data-peek] header:has(#tickets-heading),
 .ticket-workspace[data-peek] .ticket-list .filter-chips {
   max-inline-size: calc(100% - var(--ticket-peek-width));
 }
-.ticket-workspace[data-peek] .ticket-collection-header {
+.ticket-workspace[data-peek] header:has(#tickets-heading) {
   flex-wrap: wrap;
   height: auto;
   min-height: var(--pane-header-height);
   padding-block: 8px;
 }
-.ticket-workspace[data-peek] .ticket-collection-header > .ui-pane-header-title {
+.ticket-workspace[data-peek]
+  header:has(#tickets-heading)
+  > .ui-pane-header-title {
   flex: 1 1 100%;
 }
 .ticket-workspace[data-peek]
-  .ticket-collection-header
+  header:has(#tickets-heading)
   > .ui-pane-header-actions {
   flex-basis: 100%;
   justify-content: flex-end;
