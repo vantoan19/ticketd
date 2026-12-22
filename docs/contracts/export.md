@@ -113,6 +113,8 @@ the exact files alongside their queued and sent Chat messages.
 
 Managed file history is included in `attachment_revisions`. Entries carry the stable Attachment ID, revision and immutable payload IDs, filename, size, first and latest save times, author, kept label, and replacement and expiry times. The Attachment row identifies the current payload. A complete Workspace backup carries the locally held history bytes. The `attachment_merges` records preserve each source identity, target kept revision, frozen source payload and the original upload date and tags. Reversed merges retain their kept links and record the reversal. Expired entries remain in histories after their local payload has been reclaimed.
 
+Saved Artifacts are in `artifacts`, `artifact_versions` and `artifact_members`. Each member names the File and the revision, immutable payload ID, filename, size and SHA-256 that its version opens. `origin` columns hold the JSON origin of the Artifact or version.
+
 The root object has integer `format_version` 3 and arrays named `projects`,
 `project_checkouts`, `plans`, `plan_documents`, `ticket_documents`, `tickets`, `documents`, `workspace_instructions`, `document_opens`, `document_pins`, `document_tags`, `entities`, `context_mentions`, `numeric_mentions`, `activity_mentions`, `activities`, `evidence`, `ticket_history`, `record_origins`,
 `ticket_follows`, `inbox_entries`, `tags`, `ticket_tags`, `dependencies`,

@@ -48,6 +48,10 @@ pub struct AttachmentRevision {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged_source: Option<MergedAttachmentSource>,
+    /// An Artifact version opens these exact bytes, so they never expire. Read from this
+    /// Workspace's Artifacts; never stored or synced with the revision.
+    #[serde(skip)]
+    pub(crate) pinned: bool,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -132,14 +136,17 @@ pub(crate) fn expired_revision() -> Error {
 
 impl Revision {
     pub(crate) fn expired(&self) -> bool {
-        !self.entry.current && self.entry.label.is_none() && self.entry.expired_at.is_some()
+        !self.entry.current
+            && self.entry.label.is_none()
+            && !self.entry.pinned
+            && self.entry.expired_at.is_some()
     }
 
     fn available(&self) -> bool {
         !self.expired() && retention::age_expiry(&self.entry, Utc::now()).is_none()
     }
 
-    fn ensure_available(&self) -> Result<(), Error> {
+    pub(crate) fn ensure_available(&self) -> Result<(), Error> {
         if !self.available() {
             return Err(expired_revision());
         }
@@ -212,6 +219,7 @@ fn revision_from_row(row: &Row<'_>) -> rusqlite::Result<Revision> {
             label: row.get(7)?,
             current: false,
             merged_source: None,
+            pinned: false,
         },
     })
 }
@@ -229,14 +237,14 @@ fn legacy_revision(tx: &Connection, file: &Attachment) -> Result<Revision, Error
                 "SELECT (SELECT actor FROM record_origins WHERE kind = 'attachment' AND record_id = ?1
                  ORDER BY created_at LIMIT 1)", [&file.id], |row| row.get(0),
             )?,
-            label: None, current: true, merged_source: None,
+            label: None, current: true, merged_source: None, pinned: false,
         },
     })
 }
 
 fn mark_current(revision: &mut Revision, file: &Attachment) {
     revision.entry.current = revision.locator(&file.id) == file.locator;
-    if revision.entry.current || revision.entry.label.is_some() {
+    if revision.entry.current || revision.entry.label.is_some() || revision.entry.pinned {
         revision.entry.expired_at = None;
     }
 }
@@ -254,7 +262,9 @@ pub(crate) fn history(tx: &Connection, file: &Attachment) -> Result<Vec<Revision
     if revisions.is_empty() {
         revisions.push(legacy_revision(tx, file)?);
     }
+    let pinned = crate::artifacts::protected_payloads(tx, &file.id)?;
     for revision in &mut revisions {
+        revision.entry.pinned = pinned.contains(&revision.payload_id);
         mark_current(revision, file);
     }
     revisions.sort_by_key(|revision| !revision.entry.current);
@@ -299,6 +309,8 @@ fn recorded_revision(
         }
         None => return Err(Error::NotFound(revision_id.to_owned())),
     };
+    revision.entry.pinned =
+        crate::artifacts::protected_payloads(tx, id)?.contains(&revision.payload_id);
     mark_current(&mut revision, &file);
     Ok(revision.available().then(|| revision.snapshot(file)))
 }
@@ -312,6 +324,36 @@ pub(crate) fn kept_revision(
         .into_iter()
         .find(|revision| revision.entry.id == version && revision.entry.label.is_some())
         .ok_or_else(|| Error::Attachment("Keep this revision before copying a link to it.".into()))
+}
+
+/// The revision an Artifact member may pin: the current one, or the one named.
+pub(crate) fn pinnable_revision(
+    tx: &Connection,
+    id: &str,
+    revision_id: Option<&str>,
+) -> Result<(Attachment, Revision), Error> {
+    merge::ensure_unmerged(tx, id)?;
+    let file = attachments::read_attachment(tx, id)?;
+    if file.kind != AttachmentKind::LocalSnapshot {
+        return Err(Error::Artifact(format!(
+            "'{}' is a live external file; download it and save the member from that path, so ticketd keeps a managed snapshot",
+            file.display_name
+        )));
+    }
+    if file.quarantined || file.purge_state != AttachmentPurgeState::Retained {
+        return Err(Error::Artifact(format!(
+            "File {id} is quarantined or purged; restore it before saving it in an Artifact"
+        )));
+    }
+    let revision = history(tx, &file)?
+        .into_iter()
+        .find(|revision| match revision_id {
+            Some(wanted) => revision.entry.id == wanted,
+            None => revision.entry.current,
+        })
+        .ok_or_else(|| Error::Artifact(format!("File {id} has no such revision")))?;
+    revision.ensure_available()?;
+    Ok((file, revision))
 }
 
 fn active_file(tx: &Connection, id: &str) -> Result<Attachment, Error> {
@@ -434,6 +476,7 @@ fn keep_revision(
             label: Some(label),
             current: false,
             merged_source: None,
+            pinned: false,
         },
         payload_id,
     };
@@ -674,6 +717,7 @@ impl Workspace {
             let merge = current.entry.id != id
                 && label.is_none()
                 && current.entry.label.is_none()
+                && !current.entry.pinned
                 && current.entry.author == author
                 && current
                     .entry
@@ -728,6 +772,7 @@ impl Workspace {
                     label,
                     current: true,
                     merged_source: None,
+                    pinned: false,
                 },
                 payload_id,
             };
@@ -892,6 +937,7 @@ fn copy_forward(
             label: None,
             current: true,
             merged_source: None,
+            pinned: false,
         },
         payload_id,
     };

@@ -4,6 +4,7 @@
 //! test executables on every build while keeping each suite in its own module.
 
 mod argument_validation;
+mod artifact_command;
 mod attachment_command;
 mod github_cli;
 mod hosted_agent;
