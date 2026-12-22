@@ -34,7 +34,6 @@ export function AddTicketsDialog({
   const [failed, setFailed] = useState(false);
   const { pending, actionError, run } = state;
   const statusLine = useStatusLine();
-  const nameOf = (id: string) => plans.find((item) => item.id === id)?.name;
   const discard = () => {
     setQuery("");
     setPicked([]);
@@ -147,8 +146,9 @@ export function AddTicketsDialog({
         accept={(ticket) => ticket.plan_id !== plan.id && !ticket.trashed}
         selected={picked.map((ticket) => ticket.reference)}
         caption={(ticket) => {
-          const from = ticket.plan_id && nameOf(ticket.plan_id);
-          return from ? `In ${from}` : undefined;
+          if (!ticket.plan_id) return;
+          const from = plans.find((item) => item.id === ticket.plan_id)?.name;
+          return from ? `In ${from}` : "In another Plan";
         }}
         onPick={(ticket) =>
           setPicked((current) =>
