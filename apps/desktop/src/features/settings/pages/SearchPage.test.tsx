@@ -84,7 +84,9 @@ test("results are one flat list under a count, with the page of each as Group �
   expect(screen.getByRole("heading", { level: 2 }).textContent).toMatch(
     /^\d+ settings match “report”$/,
   );
-  expect(screen.getByText("Enter opens the first one.")).toBeTruthy();
+  expect(
+    screen.getByText("Use arrow keys to choose a result, then press Enter."),
+  ).toBeTruthy();
   const star = results().find((link) =>
     link.textContent?.includes("Report an issue"),
   );

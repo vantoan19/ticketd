@@ -9,15 +9,15 @@
   padding: 8px 12px 12px;
   overflow-y: auto;
 }
-/* Every entry is one 32px row: icon, label, then an optional dot. Hover is --recessed on the canvas, the open page --accent. */
+/* A 29px row with a 1px gap gives the Settings nav its 30px pitch. */
 .settings-back,
 .settings-nav-row {
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
-  height: 32px;
-  min-height: 32px;
+  height: 29px;
+  min-height: 29px;
   flex: none;
   padding: 0 8px;
 }
@@ -32,10 +32,12 @@
 .settings-back {
   gap: 8px;
 }
-.settings-nav-heading {
+.settings-nav > .settings-nav-heading {
   display: flex;
   align-items: center;
   gap: 4px;
+  margin: 0;
+  padding: 0;
 }
 .settings-nav-heading > .settings-back {
   flex: 1;
@@ -97,6 +99,13 @@
   width: 100%;
   height: 100%;
   padding: 12px;
+}
+.settings-nav-sheet .settings-search-body .settings-section {
+  margin-top: 16px;
+}
+.settings-nav-sheet .settings-search-result {
+  gap: 8px;
+  padding-inline: 12px;
 }
 
 .settings-hint {
