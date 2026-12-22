@@ -2839,6 +2839,12 @@ test("Unlocks pairs a prerequisite outside the Board with its dependent and name
   await showBoard();
 
   const trigger = screen.getByRole("button", { name: "Unlocks" });
+  const filters = screen.getByRole("button", { name: "Filters" });
+  const header = screen
+    .getByRole("heading", { name: "All tickets" })
+    .closest("header")!;
+  const actions = within(header).getAllByRole("button");
+  expect(actions[actions.indexOf(filters) + 1]).toBe(trigger);
   act(() => trigger.focus());
   fireEvent.click(trigger);
   const popover = screen.getByRole("dialog", { name: "Unlocks" });

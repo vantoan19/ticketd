@@ -254,11 +254,6 @@
 .board-card-container:has(.board-card-tags) > .board-card-plan {
   max-width: calc((100% - 24px) / 2);
 }
-.board-unlocks {
-  display: flex;
-  justify-content: flex-end;
-  padding: 4px 12px 0;
-}
 .board-unlocks-content {
   display: grid;
   gap: 8px;

@@ -1,6 +1,7 @@
 import { memo } from "react";
-import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Disclosure } from "@/components/ui/disclosure";
+import { PaneHeaderButton } from "@/components/ui/list-header";
 import {
   Popover,
   PopoverContent,
@@ -47,68 +48,66 @@ export const BoardUnlocks = memo(function BoardUnlocks({
   if (!groups.size) return null;
 
   return (
-    <div className="board-unlocks">
-      <Popover>
-        <PopoverTrigger asChild>
-          <Button variant="ghost" size="compact">
-            Unlocks
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent align="end" aria-label="Unlocks">
-          <div className="board-unlocks-content q-scroll">
-            <PopoverHeader>
-              <PopoverTitle>Unlocks</PopoverTitle>
-              <PopoverDescription>
-                First unresolved prerequisite for each loaded blocked ticket.
-              </PopoverDescription>
-            </PopoverHeader>
-            {[...groups.values()].map(({ prerequisite, dependents }) => {
-              const column = columns.find(
-                ({ status }) => status === prerequisite.status,
-              );
-              const loaded = loadedReferences.has(prerequisite.reference);
-              const note = prerequisite.trashed
-                ? "In Trash"
-                : loaded
-                  ? null
-                  : column?.current && !column.hasNextPage && !column.loading
-                    ? "Outside the current Board results"
-                    : "Not among the loaded cards";
-              return (
-                <div key={prerequisite.reference}>
-                  <Disclosure
-                    variant="caption"
-                    label={
-                      <>
-                        <Reference>{prerequisite.reference}</Reference>{" "}
-                        {prerequisite.title}
-                      </>
-                    }
-                    count={dependents.length}
-                  >
-                    <ul className="board-unlocks-dependents">
-                      {dependents.map(({ ticket, remaining }) => (
-                        <li key={ticket.id}>
-                          <Reference>{ticket.reference}</Reference>{" "}
-                          {ticket.title}
-                          {remaining > 0 && (
-                            <PopoverDescription>
-                              {remaining === 1
-                                ? "1 other prerequisite remains"
-                                : `${remaining} other prerequisites remain`}
-                            </PopoverDescription>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  </Disclosure>
-                  {note && <PopoverDescription>{note}</PopoverDescription>}
-                </div>
-              );
-            })}
-          </div>
-        </PopoverContent>
-      </Popover>
-    </div>
+    <Popover>
+      <PopoverTrigger asChild>
+        <PaneHeaderButton
+          icon={<DesktopIcon name="LockOpen" />}
+          label="Unlocks"
+        />
+      </PopoverTrigger>
+      <PopoverContent align="end" aria-label="Unlocks">
+        <div className="board-unlocks-content q-scroll">
+          <PopoverHeader>
+            <PopoverTitle>Unlocks</PopoverTitle>
+            <PopoverDescription>
+              First unresolved prerequisite for each loaded blocked ticket.
+            </PopoverDescription>
+          </PopoverHeader>
+          {[...groups.values()].map(({ prerequisite, dependents }) => {
+            const column = columns.find(
+              ({ status }) => status === prerequisite.status,
+            );
+            const loaded = loadedReferences.has(prerequisite.reference);
+            const note = prerequisite.trashed
+              ? "In Trash"
+              : loaded
+                ? null
+                : column?.current && !column.hasNextPage && !column.loading
+                  ? "Outside the current Board results"
+                  : "Not among the loaded cards";
+            return (
+              <div key={prerequisite.reference}>
+                <Disclosure
+                  variant="caption"
+                  label={
+                    <>
+                      <Reference>{prerequisite.reference}</Reference>{" "}
+                      {prerequisite.title}
+                    </>
+                  }
+                  count={dependents.length}
+                >
+                  <ul className="board-unlocks-dependents">
+                    {dependents.map(({ ticket, remaining }) => (
+                      <li key={ticket.id}>
+                        <Reference>{ticket.reference}</Reference> {ticket.title}
+                        {remaining > 0 && (
+                          <PopoverDescription>
+                            {remaining === 1
+                              ? "1 other prerequisite remains"
+                              : `${remaining} other prerequisites remain`}
+                          </PopoverDescription>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </Disclosure>
+                {note && <PopoverDescription>{note}</PopoverDescription>}
+              </div>
+            );
+          })}
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 });

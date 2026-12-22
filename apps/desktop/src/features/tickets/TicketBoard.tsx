@@ -103,7 +103,6 @@ import { columnArrivals } from "./column-motion";
 import "./ticket-board.css";
 import { TicketContextTarget } from "./TicketContextTarget";
 import type { PlanChoice } from "./ticket-actions-support";
-import { BoardUnlocks } from "./BoardUnlocks";
 
 /** Cards the board reads per column at a time (useTicketBoard). */
 const BOARD_PAGE = 50;
@@ -542,7 +541,6 @@ export function TicketBoard({
         </div>
       )}
       {empty && <div className="ticket-scroll">{empty}</div>}
-      {!empty && <BoardUnlocks columns={workspace.board.columns} />}
       <div
         ref={boardRef}
         hidden={Boolean(empty)}
