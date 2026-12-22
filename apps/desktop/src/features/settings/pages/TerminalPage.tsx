@@ -237,6 +237,9 @@ export function TerminalPage({
                       </Button>
                     )}
                     <Button
+                      data-focus-target={
+                        defaultFolder === null ? "" : undefined
+                      }
                       type="button"
                       variant="outline"
                       size="sm"

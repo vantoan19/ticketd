@@ -544,20 +544,31 @@ export function TerminalTabView({
     setSpawnError(null);
     const generation = ++generationRef.current;
     autoClosedIdRef.current = null;
-    xterm?.reset();
     const size = xterm
       ? xterm.fit()
       : { cols: DEFAULT_COLS, rows: DEFAULT_ROWS };
     lastSizeRef.current = size;
 
     try {
+      let resetPending = true;
+      // Keep the previous output until the bridge starts the replacement shell.
+      const resetOutput = () => {
+        if (!resetPending) return;
+        resetPending = false;
+        xterm?.reset();
+      };
       const restarted = await client.restart(
         current.id,
         size.cols,
         size.rows,
-        (event) => handleStreamEvent(generation, event),
+        (event) => {
+          if (generation !== generationRef.current) return;
+          resetOutput();
+          handleStreamEvent(generation, event);
+        },
       );
       if (generation !== generationRef.current) return;
+      resetOutput();
       notifyInfo(restarted, false);
       notifyOwnerTerminalsChanged({ kind: ownerKind, id: ownerId });
       xterm?.focus();
@@ -602,7 +613,11 @@ export function TerminalTabView({
             type="button"
             variant="outline"
             size="compact"
-            onClick={() => void connectSession(infoRef.current?.id)}
+            onClick={() =>
+              void (exitedCode === null
+                ? connectSession(infoRef.current?.id)
+                : handleRestart())
+            }
           >
             <RotateCw size={13} aria-hidden="true" />
             <span>Retry</span>

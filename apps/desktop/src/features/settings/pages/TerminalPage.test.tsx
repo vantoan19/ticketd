@@ -203,12 +203,16 @@ test("Change… opens directory picker, saves chosen folder, and Use home folder
   // Resetting with Use home folder sends null and restores the default Home state.
   const resetButton = screen.getByRole("button", { name: "Use home folder" });
   expect(resetButton.getAttribute("data-variant")).toBe("ghost");
+  resetButton.focus();
   fireEvent.click(resetButton);
   await waitFor(() =>
     expect(setSettings).toHaveBeenCalledWith({ default_folder: null }),
   );
   expect(await screen.findByText("Home folder")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Use home folder" })).toBeNull();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Change…" }),
+  );
 });
 
 test("shows inline load error with retry and compact save error while preserving previous value", async () => {

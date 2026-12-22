@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
@@ -270,6 +271,39 @@ describe("TerminalTabView", () => {
     expect(fakeXterm.getResetCount()).toBe(1);
     expect(screen.queryByText("Shell exited with code 2")).toBeNull();
     expect(screen.getByText("~/project")).toBeTruthy();
+  });
+
+  test("failed restart keeps the previous output and Retry starts a fresh shell", async () => {
+    const fakeXterm = createFakeXterm();
+    const mock = createMockTerminalClient(baseInfo);
+    vi.mocked(mock.client.restart).mockRejectedValueOnce(
+      new Error("folder unavailable"),
+    );
+    render(
+      <TerminalTabView
+        owner={owner}
+        active
+        client={mock.client}
+        createHandle={fakeXterm.factory}
+      />,
+    );
+    await screen.findByText("~/project");
+    mock.emit({
+      kind: "output",
+      id: "term-1",
+      data_base64: btoa("Previous output\r\n"),
+    });
+    mock.emit({ kind: "exit", id: "term-1", code: 2 });
+
+    fireEvent.click(screen.getByRole("button", { name: "Restart" }));
+    const failure = await screen.findByRole("alert");
+    expect(fakeXterm.getResetCount()).toBe(0);
+
+    fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+    await screen.findByText("~/project");
+    expect(mock.client.restart).toHaveBeenCalledTimes(2);
+    expect(mock.client.write).not.toHaveBeenCalled();
+    expect(fakeXterm.getResetCount()).toBe(1);
   });
 
   test("unmounting keeps shell running and remounting reattaches via terminal_attach", async () => {
