@@ -47,10 +47,10 @@ export type AgentHome = ValidatedWire<typeof homeSchema, WireHome>;
 const templateSchema = z.object({
   id: z.string(),
   profile: z.object({
-    name: z.string(),
-    avatar: z.string(),
-    description: z.string(),
-    instructions: z.string(),
+    name: z.string().optional(),
+    avatar: z.string().optional(),
+    description: z.string().optional(),
+    instructions: z.string().optional(),
   }),
 });
 export type AgentTemplate = ValidatedWire<typeof templateSchema, WireTemplate>;

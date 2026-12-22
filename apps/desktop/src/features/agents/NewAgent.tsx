@@ -90,7 +90,7 @@ export function NewAgent({
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => propose(template.profile)}
+              onClick={() => propose(template.profile as AgentChanges)}
             >
               {template.profile.name}
             </Button>

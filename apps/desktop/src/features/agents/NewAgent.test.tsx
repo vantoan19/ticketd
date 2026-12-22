@@ -22,7 +22,7 @@ const bridge = vi.hoisted(() => ({ calls: [] as [string, unknown][] }));
 
 vi.mock("@tauri-apps/api/core", () => {
   return {
-    invoke: async (command: string, args: { changes: { name: string } }) => {
+    invoke: async (command: string, args: never) => {
       bridge.calls.push([command, args]);
       if (command === "agent_list") return [];
       if (command === "agent_templates")
@@ -48,7 +48,7 @@ vi.mock("@tauri-apps/api/core", () => {
             instructions: "",
             preferences: "",
             runs_with: { harness: "claude-code", model: null },
-            ...args.changes,
+            ...(args as { changes: object }).changes,
           },
           automations: [],
           unattended_kept: null,
