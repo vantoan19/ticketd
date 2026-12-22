@@ -13,7 +13,7 @@ import {
   type WorktreeRemovalPreview,
   type WorktreeRunningTerminal,
 } from "@/lib/api/worktree-storage";
-import { homeRelative, withoutVerbatim } from "@/lib/paths";
+import { withoutVerbatim } from "@/lib/paths";
 import { worktreeName } from "@/lib/worktree-name";
 import { formatBytes } from "../settings-format";
 
@@ -208,12 +208,13 @@ export function WorktreeRemovalDialog({
     }
   }
 
-  const name = worktreeName(preview?.branch ?? worktree.branch);
+  const branch = preview?.branch ?? worktree.branch;
+  const name = worktreeName(branch);
   const currentPreview =
     state.kind === "preview" || state.kind === "removing"
       ? state.preview
       : null;
-  const path = homeRelative(withoutVerbatim(preview?.path ?? worktree.path));
+  const path = withoutVerbatim(preview?.path ?? worktree.path);
   const pathParts = path.split(/(?<=[\\/])/);
   let blockedReason: string | null = null;
   if (state.kind === "removing") blockedReason = "Removing the checkout…";
@@ -287,6 +288,8 @@ export function WorktreeRemovalDialog({
           </Alert>
         )}
       <dl className="worktree-removal-details text-sm">
+        <dt>Project</dt>
+        <dd>{worktree.project_name ?? "—"}</dd>
         <dt>Folder</dt>
         <dd>
           <code>
@@ -298,8 +301,16 @@ export function WorktreeRemovalDialog({
             ))}
           </code>
         </dd>
-        <dt>{currentPreview ? "Branch kept" : "Branch"}</dt>
-        <dd>{preview?.branch ? <code>{preview.branch}</code> : "—"}</dd>
+        <dt>
+          {!preview?.branch
+            ? "Recorded branch"
+            : canDelete
+              ? "Branch kept"
+              : "Branch"}
+        </dt>
+        <dd>
+          <code>{branch}</code>
+        </dd>
         <dt>Size</dt>
         <dd>
           {currentPreview?.size_bytes != null
