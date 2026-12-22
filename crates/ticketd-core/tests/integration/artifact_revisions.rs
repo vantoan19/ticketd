@@ -471,3 +471,25 @@ fn a_portable_restore_keeps_history_conflicts_tags_and_links() {
         rows(&[("a.txt", "a", "a1"), ("b.txt", "b", "stale")])
     );
 }
+
+#[test]
+fn tag_usage_counts_artifacts() {
+    let mut desk = desk();
+    let v1 = desk.save();
+    let edit = ArtifactEdit {
+        add_tags: vec!["payments".into()],
+        ..ArtifactEdit::default()
+    };
+    desk.workspace.edit_artifact(&v1.id, edit).unwrap();
+
+    let count = |workspace: &Workspace| {
+        workspace.ticket_tag_vocabulary().unwrap().tags[0].artifact_usage_count
+    };
+    assert_eq!(count(&desk.workspace), 1);
+    let edit = ArtifactEdit {
+        remove_tags: vec!["payments".into()],
+        ..ArtifactEdit::default()
+    };
+    desk.workspace.edit_artifact(&v1.id, edit).unwrap();
+    assert_eq!(count(&desk.workspace), 0);
+}
