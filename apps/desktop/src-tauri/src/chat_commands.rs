@@ -757,6 +757,7 @@ pub fn chat_close(bridge: State<'_, ChatBridge>, subscription: u64) {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // Named IPC fields and the injected state handle.
 pub async fn chat_send(
     bridge: State<'_, ChatBridge>,
     chat_id: String,

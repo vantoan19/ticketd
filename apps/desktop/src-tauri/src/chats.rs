@@ -3515,6 +3515,7 @@ impl Chats {
 
     /// Saves a message or queued edit with the records it mentions or quotes, so the
     /// harness is told about the links with this message (spec 21.4).
+    #[cfg(test)]
     pub async fn send_linking(
         &self,
         chat_id: &str,
@@ -3528,7 +3529,7 @@ impl Chats {
             .await
     }
 
-    /// [`Self::send_linking`] for a saved Agent when `recipient` names one. Who it is
+    /// Sends a message, for a saved Agent when `recipient` names one. Who it is
     /// for is recorded with the input's ID before the input exists, so it cannot be
     /// sent to anyone else.
     #[allow(clippy::too_many_arguments)]
