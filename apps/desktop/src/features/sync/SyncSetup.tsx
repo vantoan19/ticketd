@@ -627,7 +627,11 @@ export function Choose({
           open={confirming}
           onOpenChange={setConfirming}
           title="Replace this Workspace?"
-          description={`Downloads “${download.folder_name}” from ${place}.`}
+          description={
+            status.s3
+              ? `Downloads “${download.folder_name}” from S3 using ${account}.`
+              : `Downloads “${download.folder_name}” from ${status.account ? `${status.account}’s ` : ""}Google Drive.`
+          }
           primaryLabel="Replace Workspace"
           primaryIcon={<Download />}
           primaryVariant="destructive"
@@ -666,6 +670,14 @@ export function Choose({
             </AlertDescription>
           </Alert>
           <dl className="sync-summary">
+            {status.s3 && (
+              <>
+                <dt>Storage</dt>
+                <dd className="wrap-anywhere">
+                  {`s3://${status.s3.bucket}/${status.s3.prefix}${download.folder_id}`}
+                </dd>
+              </>
+            )}
             <dt>From {place}</dt>
             <dd>{contents(download.counts)}</dd>
             <dt>Replaced here</dt>

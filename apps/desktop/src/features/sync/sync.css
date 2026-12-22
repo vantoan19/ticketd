@@ -66,6 +66,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+@media (max-width: 767px) {
+  .sync-track-label {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 .sync-block {
   margin-top: 24px;
 }

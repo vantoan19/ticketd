@@ -71,6 +71,7 @@ export function ConflictReview({
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   // A failure in plain words, or what the review found; shown above the footer.
   const [error, setError] = useState<FailureDescription | string>("");
+  const [refreshRequired, setRefreshRequired] = useState(false);
   const [busy, setBusy] = useState(false);
   // Set at once, where `busy` waits for a render: a second submit finds it.
   const saving = useRef(false);
@@ -104,11 +105,17 @@ export function ConflictReview({
       compare.current?.querySelector<HTMLElement>('[role="radio"]')?.focus();
   }, [conflict]);
   const choiceOf = (field: string): Choice => choices[field] ?? "local";
-  async function save() {
+  async function submit() {
     if (!conflict || saving.current) return;
     saving.current = true;
     setBusy(true);
     setError("");
+    if (refreshRequired) {
+      await reload();
+      saving.current = false;
+      setBusy(false);
+      return;
+    }
     const resolutions = conflict.fields.map(
       ({ field, detected_at }): Resolution => {
         const choice = choiceOf(field);
@@ -137,6 +144,7 @@ export function ConflictReview({
   async function reload() {
     try {
       setConflict(await syncReview.conflict({ kind, id }));
+      setRefreshRequired(false);
       // A side was picked on a value that is no longer the one shown.
       setChoices((made) =>
         Object.fromEntries(
@@ -146,8 +154,15 @@ export function ConflictReview({
       setError(
         "The values changed while you were reviewing. Check them and save again.",
       );
-    } catch {
+    } catch (reason) {
+      const failure = toFailure(reason);
+      if (failure.code !== "not_found") {
+        setRefreshRequired(true);
+        setError(describeFailure(failure, "refresh the comparison"));
+        return;
+      }
       setConflict(null);
+      setRefreshRequired(false);
       setError(
         "Nothing is left to review here: the values were settled meanwhile.",
       );
@@ -167,13 +182,13 @@ export function ConflictReview({
       description={[summary.reference, summary.title]
         .filter(Boolean)
         .join(" · ")}
-      primaryLabel="Save"
+      primaryLabel={refreshRequired ? "Refresh comparison" : "Save"}
       cancelLabel={withdrawn ? "Close" : "Later"}
       blockedReason={
         withdrawn ? "" : conflict ? null : error ? "" : "Loading both versions…"
       }
       footerNote="This desktop’s version is used until you save or a newer change arrives."
-      onSubmit={() => void save()}
+      onSubmit={() => void submit()}
       size="lg"
       busy={busy}
       primaryFirst
@@ -195,7 +210,7 @@ export function ConflictReview({
       ) : null}
       {conflict && !withdrawn && (
         <div className="sync-compare" ref={compare}>
-          <span />
+          <span className="sync-compare-spacer" />
           <div className="sync-compare-head">
             <strong>This desktop</strong>
             <span>
@@ -252,12 +267,20 @@ export function ConflictReview({
                       )}
                       aria-label={`${label} from this desktop${body ? "" : `: ${local || "empty"}`}`}
                       title={
-                        <FieldValue
-                          field={field}
-                          value={local}
-                          against={remote}
-                          imagePng={entry.local_image_png}
-                        />
+                        <>
+                          <span
+                            className="sync-compare-device"
+                            aria-hidden="true"
+                          >
+                            This desktop · {conflict.local_device}
+                          </span>
+                          <FieldValue
+                            field={field}
+                            value={local}
+                            against={remote}
+                            imagePng={entry.local_image_png}
+                          />
+                        </>
                       }
                     />
                     <ChoiceTile
@@ -270,17 +293,26 @@ export function ConflictReview({
                       )}
                       aria-label={`${label} from ${remote_device}${body ? "" : `: ${remote || "empty"}`}`}
                       title={
-                        <FieldValue
-                          field={field}
-                          value={remote}
-                          against={local}
-                          imagePng={entry.remote_image_png}
-                        />
+                        <>
+                          <span
+                            className="sync-compare-device"
+                            aria-hidden="true"
+                          >
+                            {remote_device}
+                          </span>
+                          <FieldValue
+                            field={field}
+                            value={remote}
+                            against={local}
+                            imagePng={entry.remote_image_png}
+                          />
+                        </>
                       }
                     />
                     {body && choice === "edited" && (
                       <ChoiceTile
                         value="edited"
+                        className="col-span-full"
                         aria-label={`Your edited ${label.toLowerCase()}`}
                         title="Your edit"
                       />
