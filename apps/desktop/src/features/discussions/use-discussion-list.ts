@@ -40,6 +40,7 @@ export function useDiscussionList({
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [version, setVersion] = useState(0);
   const request = useRef<{ key: string; id: string } | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const reload = useCallback(() => setVersion((value) => value + 1), []);
   const [shownSource, setShownSource] = useState(sourceId);
   if (shownSource !== sourceId) {
@@ -47,6 +48,7 @@ export function useDiscussionList({
     setItems([]);
     setNext(null);
     setFailure(null);
+    setLoaded(false);
   }
 
   useEffect(() => {
@@ -58,6 +60,7 @@ export function useDiscussionList({
         setItems(page.discussions);
         setNext(page.next_offset);
         setFailure(null);
+        setLoaded(true);
       },
       (reason: unknown) => {
         if (!stale) setFailure(describeFailure(reason, "load the comments"));
@@ -112,6 +115,7 @@ export function useDiscussionList({
 
   const unresolved = items.filter((item) => !item.resolved_at).length;
   return {
+    loaded,
     items,
     next,
     failure,

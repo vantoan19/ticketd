@@ -230,6 +230,8 @@ export type BridgeCommand =
   | "diagnostics_save_report"
   | "diagnostics_start_report"
   | "discussion_agent_requests"
+  | "discussion_change_requests"
+  | "discussion_record_change"
   | "discussion_chat"
   | "discussions_seen"
   | "discussion_create_ticket"

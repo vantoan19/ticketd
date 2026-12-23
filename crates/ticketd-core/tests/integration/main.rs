@@ -39,6 +39,7 @@ mod aws_cli;
 mod background_tasks;
 mod backup_review;
 mod backup_safety;
+mod change_checks;
 mod change_token;
 mod chat_addressing;
 mod chat_credit;

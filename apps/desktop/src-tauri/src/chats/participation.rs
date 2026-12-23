@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use ticketd_chat_host::{SendMode, StartSettings};
 use ticketd_core::{
-    AgentRequest, AgentRequestState, DiscussionSource, DiscussionSourceKind, FileLocator,
-    NewAgentRequest, NewChat, NewSelection,
+    AgentRequest, AgentRequestState, ChangeTarget, DiscussionSource, DiscussionSourceKind,
+    FileLocator, NewAgentRequest, NewChat, NewSelection,
 };
 
 use super::{Chats, Outcome, blocking, failed, managed_chat_folders};
@@ -39,6 +39,9 @@ pub struct AgentSend {
     pub agent_id: String,
     pub question: String,
     pub excluded: Vec<String>,
+    /// Present when the send asks for a change: what its result is read from.
+    #[serde(default)]
+    pub change: Option<ChangeTarget>,
 }
 
 /// The record a new discussion is on.
@@ -102,16 +105,20 @@ impl Chats {
                     links: Vec::new(),
                 },
             };
-            let request = match (&send.discussion_id, &send.file) {
-                (Some(_), _) => workspace.request_agent(draft)?,
-                (None, Some(file)) => workspace.request_agent_in_new_file_discussion(
+            let request = match (&send.change, &send.discussion_id, &send.file) {
+                (Some(change), Some(_), _) => workspace.request_change(draft, change)?,
+                (Some(_), None, _) => {
+                    return Err(failed("add the comment before asking for a change"));
+                }
+                (None, Some(_), _) => workspace.request_agent(draft)?,
+                (None, None, Some(file)) => workspace.request_agent_in_new_file_discussion(
                     &file.attachment_id,
                     file.revision_id.as_deref(),
                     &file.locator,
                     file.expected_locator.as_deref(),
                     draft,
                 )?,
-                (None, None) => workspace.request_agent_in_new_discussion(
+                (None, None, None) => workspace.request_agent_in_new_discussion(
                     &source,
                     send.selection.as_ref(),
                     draft,

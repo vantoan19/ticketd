@@ -21,9 +21,15 @@ export function Outcomes({
   if (!outcomes.length) return null;
   return (
     <ul className="document-discussion-outcomes">
-      {outcomes.map(({ id, target }) => (
+      {outcomes.map(({ id, kind, partial, target }) => (
         <li key={id}>
-          {target ? (
+          {kind !== "ticket" ? (
+            <span>
+              {kind === "document" ? "Document updated" : "Implemented in "}
+              {kind === "implementation" && target?.reference}
+              {partial ? " (partly)" : ""}
+            </span>
+          ) : target ? (
             <Button
               type="button"
               variant="link"

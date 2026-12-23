@@ -21,6 +21,8 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import type { ChangeTarget } from "@/lib/api/discussion-changes";
+import { Changes } from "./Changes";
 import { agentRequests, type AgentRequest } from "@/lib/api/agent-requests";
 import { AskComposer } from "./AskComposer";
 import { askOn } from "./surface";
@@ -145,11 +147,15 @@ export function Thread({
       setReply("");
   };
 
-  const ask = async (agentId: string, excluded: string[]) => {
+  const ask = async (
+    agentId: string,
+    excluded: string[],
+    change: ChangeTarget | null,
+  ) => {
     const words = reply.trim();
     if (!words) return false;
     const sent = await write(
-      JSON.stringify(["ask", id, agentId, excluded, words]),
+      JSON.stringify(["ask", id, agentId, excluded, change, words]),
       "send to the Agent",
       (requestId) =>
         agentRequests.send(target, {
@@ -157,6 +163,7 @@ export function Thread({
           agentId,
           question: words,
           excluded,
+          change,
         }),
     );
     if (sent) setReply("");
@@ -213,6 +220,13 @@ export function Thread({
           More replies
         </Button>
       )}
+      <Changes
+        discussionId={id}
+        outcomes={discussion.outcomes}
+        reloadKey={reloadKey}
+        readOnly={readOnly}
+        onRecorded={onSaved}
+      />
       <Outcomes outcomes={discussion.outcomes} onOpenTicket={onOpenTicket} />
       <div className="document-discussion-actions">
         {!showAll && (hidden > 0 || !readOnly) && (
@@ -316,6 +330,7 @@ export function Thread({
       {showAll && !readOnly && (
         <AskComposer
           keptKey={id}
+          changeDocumentId={target.documentId}
           target={target}
           defaultAgentId={requests.at(-1)?.agent_id ?? null}
           label="Your reply"

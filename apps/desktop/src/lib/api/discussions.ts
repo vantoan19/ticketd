@@ -48,6 +48,23 @@ const fileLocatorSchema = lazySchema(() =>
       width: z.number().int().nonnegative(),
       height: z.number().int().nonnegative(),
     }),
+    z.object({
+      kind: z.literal("pdf_region"),
+      page: z.number().int().positive(),
+      x: z.number().int().nonnegative(),
+      y: z.number().int().nonnegative(),
+      width: z.number().int().nonnegative(),
+      height: z.number().int().nonnegative(),
+      excerpt: z.string(),
+    }),
+    z.object({
+      kind: z.literal("html_passage"),
+      page: z.string(),
+      selector: z.string(),
+      quote: z.string(),
+      heading: z.string(),
+      excerpt: z.string(),
+    }),
   ]),
 );
 
@@ -64,7 +81,9 @@ export const discussionOutcomeSchema = lazySchema(() =>
   z.object({
     id: z.string(),
     discussion_id: z.string(),
-    kind: z.literal("ticket"),
+    kind: z.enum(["ticket", "document", "implementation"]),
+    revision: z.string().nullable(),
+    partial: z.boolean(),
     target_id: z.string(),
     quote: z.string().nullable(),
     editing_agent: z.string().nullable(),
