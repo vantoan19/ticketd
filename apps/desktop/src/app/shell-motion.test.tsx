@@ -323,7 +323,7 @@ it("what the rail drops stays hidden until the width has opened", () => {
     ".sidebar-wordmark",
     ".sidebar-heading",
     ".sidebar-count",
-    ".sidebar-jump kbd",
+    ".sidebar-jump .ui-button-key-hint",
   ])
     expect(rules).toContain(part);
   expect(rules).toMatch(/\.sidebar:not\(\[data-collapsed\]\)/);
