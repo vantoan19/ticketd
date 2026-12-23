@@ -335,6 +335,8 @@ describe("File discussions", () => {
             id: "o1",
             discussion_id: "d1",
             kind: "ticket",
+            revision: null,
+            partial: false,
             target_id: "t1",
             quote: null,
             editing_agent: null,
