@@ -66,6 +66,16 @@ fn a_shorter_replacement_leaves_the_time_on_the_reviewed_bytes() {
     let after = workspace.discussion(&started.id, 50, 0).unwrap().discussion;
     assert_eq!(after.anchor_state, AnchorState::Changed);
     assert_eq!(after.file.unwrap().pinned, reviewed);
+
+    workspace
+        .relocate_file_discussion(&started.id, None, &MOMENT, None)
+        .unwrap();
+    drop(workspace);
+    let workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let moved = workspace.discussion(&started.id, 50, 0).unwrap().discussion;
+    let anchor = moved.file.unwrap();
+    assert_eq!(anchor.pinned.locator, MOMENT);
+    assert_eq!(anchor.original, reviewed);
 }
 
 #[test]

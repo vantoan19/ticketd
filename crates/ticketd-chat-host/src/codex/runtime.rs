@@ -340,6 +340,15 @@ impl AppServer {
             let config = self.effective_config(&cwd).await;
             merge(&mut params, super::own_approvals(config.as_ref()));
         }
+        if request.isolate_memory {
+            merge(
+                &mut params,
+                json!({"config": {
+                    "memories.use_memories": false,
+                    "memories.generate_memories": false,
+                }}),
+            );
+        }
         // A Chat taken over from a run resumes a thread that was started with the
         // tool, which Codex may still offer its model: answer it, as the person's
         // own Chat (no run).

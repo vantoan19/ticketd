@@ -139,3 +139,125 @@
   width: min(320px, 100%);
   z-index: 2;
 }
+.document-discussions-excerpt {
+  flex-basis: 100%;
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+.document-discussion-outcomes {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+}
+
+.ticket-origins {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.ticket-origins li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+}
+.document-discussion-changes p,
+.document-discussion-changes ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.document-discussion-changes li ul {
+  color: var(--muted-foreground);
+}
+.document-discussions-composer > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.document-discussions-submit {
+  justify-content: flex-end;
+  align-self: stretch;
+}
+.document-discussions-mentions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.document-discussions-context {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: min(60vh, 420px);
+  overflow-y: auto;
+}
+.document-discussions-context h3 {
+  margin: 0 0 4px;
+  font-size: var(--text-ui);
+  font-weight: 600;
+}
+.document-discussions-context label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.document-discussions-context label span {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.document-discussion-requests,
+.document-discussion-requests ul {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan-discussions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.plan-discussions-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-self: stretch;
+}
+
+.plan-discussions-spec {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+/* On a Ticket the panel sits in the rail, or under its button when there is none. */
+.ticket-discussions > .document-discussions,
+.ticket-detail-rail > .document-discussions {
+  flex: none;
+  margin-top: 8px;
+  padding: 0;
+  overflow: visible;
+  border-left: 0;
+}
+.detail-document ::highlight(document-discussion) {
+  background-color: var(--accent);
+  color: var(--accent-foreground);
+}

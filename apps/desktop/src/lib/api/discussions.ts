@@ -5,11 +5,19 @@ import type { Discussion as WireDiscussion } from "./bindings/Discussion";
 import type { DiscussionEntry as WireEntry } from "./bindings/DiscussionEntry";
 import type { DiscussionPage as WirePage } from "./bindings/DiscussionPage";
 import type { DiscussionThread as WireThread } from "./bindings/DiscussionThread";
+import type { DiscussionSource } from "./bindings/DiscussionSource";
 import type { FileLocator } from "./bindings/FileLocator";
+import type { DiscussionOutcome as WireOutcome } from "./bindings/DiscussionOutcome";
 import type { NewSelection } from "./bindings/NewSelection";
+import type { OutcomeTicket } from "./bindings/OutcomeTicket";
+import type { TicketDiscussionOrigin as WireOrigin } from "./bindings/TicketDiscussionOrigin";
 import type { ValidatedWire } from "./validated-wire";
 
-export type { FileLocator, NewSelection };
+export type { DiscussionSource, FileLocator, NewSelection };
+
+const createdTicketSchema = lazySchema(() =>
+  z.object({ reference: z.string() }),
+);
 
 export const discussionEntrySchema = lazySchema(() =>
   z.object({
@@ -20,6 +28,13 @@ export const discussionEntrySchema = lazySchema(() =>
     editing_agent: z.string().nullable(),
     created_at: z.string(),
     updated_at: z.string(),
+  }),
+);
+
+export const discussionSourceSchema = lazySchema(() =>
+  z.object({
+    kind: z.enum(["document", "ticket", "ticket_update", "attachment", "plan"]),
+    id: z.string(),
   }),
 );
 
@@ -38,6 +53,23 @@ const fileLocatorSchema = lazySchema(() =>
       start_ms: z.number().int().nonnegative(),
       end_ms: z.number().int().nonnegative().nullable(),
     }),
+    z.object({
+      kind: z.literal("pdf_region"),
+      page: z.number().int().positive(),
+      x: z.number().int().nonnegative(),
+      y: z.number().int().nonnegative(),
+      width: z.number().int().nonnegative(),
+      height: z.number().int().nonnegative(),
+      excerpt: z.string(),
+    }),
+    z.object({
+      kind: z.literal("html_passage"),
+      page: z.string(),
+      selector: z.string(),
+      quote: z.string(),
+      heading: z.string(),
+      excerpt: z.string(),
+    }),
   ]),
 );
 
@@ -50,13 +82,30 @@ const fileRevisionSchema = lazySchema(() =>
   }),
 );
 
+export const discussionOutcomeSchema = lazySchema(() =>
+  z.object({
+    id: z.string(),
+    discussion_id: z.string(),
+    kind: z.enum(["ticket", "document", "implementation"]),
+    revision: z.string().nullable(),
+    partial: z.boolean(),
+    target_id: z.string(),
+    quote: z.string().nullable(),
+    editing_agent: z.string().nullable(),
+    created_at: z.string(),
+    target: z
+      .object({
+        reference: z.string(),
+        title: z.string(),
+        trashed: z.boolean(),
+      })
+      .nullable(),
+  }),
+);
 export const discussionSchema = lazySchema(() =>
   z.object({
     id: z.string(),
-    source: z.object({
-      kind: z.enum(["document", "attachment"]),
-      id: z.string(),
-    }),
+    source: discussionSourceSchema,
     anchor: z
       .object({
         quote: z.string(),
@@ -90,7 +139,19 @@ export const discussionSchema = lazySchema(() =>
     updated_at: z.string(),
     entry_count: z.number().int().nonnegative(),
     first_entry: discussionEntrySchema.nullable(),
+    outcomes: z.array(discussionOutcomeSchema),
   }),
+);
+
+const originsSchema = lazySchema(() =>
+  z.array(
+    z.object({
+      outcome: discussionOutcomeSchema,
+      discussion: discussionSchema,
+      source_title: z.string(),
+      source_ticket_reference: z.string().nullable(),
+    }),
+  ),
 );
 
 const pageSchema = lazySchema(() =>
@@ -113,14 +174,26 @@ export type DiscussionEntry = ValidatedWire<
   WireEntry
 >;
 export type Discussion = ValidatedWire<typeof discussionSchema, WireDiscussion>;
+export type DiscussionOutcome = ValidatedWire<
+  typeof discussionOutcomeSchema,
+  WireOutcome
+>;
+export type TicketDiscussionOrigin = ValidatedWire<
+  typeof originsSchema,
+  WireOrigin[]
+>[number];
 export type DiscussionPage = ValidatedWire<typeof pageSchema, WirePage>;
 export type DiscussionThread = ValidatedWire<typeof threadSchema, WireThread>;
 
 export const discussions = {
-  list: async (documentId: string, includeResolved: boolean, offset = 0) =>
+  list: async (
+    source: DiscussionSource,
+    includeResolved: boolean,
+    offset = 0,
+  ) =>
     pageSchema.parse(
-      await invoke("document_discussions", {
-        documentId,
+      await invoke("source_discussions", {
+        source,
         includeResolved,
         offset,
       }),
@@ -128,14 +201,14 @@ export const discussions = {
   thread: async (id: string, offset = 0) =>
     threadSchema.parse(await invoke("discussion_thread", { id, offset })),
   start: async (
-    documentId: string,
+    source: DiscussionSource,
     selection: NewSelection | null,
     body: string,
     requestId: string,
   ) =>
     discussionSchema.parse(
       await invoke("discussion_start", {
-        documentId,
+        source,
         selection,
         body,
         requestId,
@@ -153,6 +226,23 @@ export const discussions = {
   setResolved: async (id: string, resolved: boolean, requestId: string) =>
     discussionSchema.parse(
       await invoke("discussion_set_resolved", { id, resolved, requestId }),
+    ),
+  /** `actionId` names the outcome: repeating it cannot make a second ticket. */
+  createTicket: async (
+    id: string,
+    actionId: string,
+    ticket: OutcomeTicket,
+  ): Promise<{ reference: string }> =>
+    createdTicketSchema.parse(
+      await invoke("discussion_create_ticket", { id, actionId, ticket }),
+    ),
+  outcome: async (actionId: string) =>
+    discussionOutcomeSchema
+      .nullable()
+      .parse(await invoke("discussion_outcome", { actionId })),
+  ticketOrigins: async (reference: string) =>
+    originsSchema.parse(
+      await invoke("ticket_discussion_origins", { reference }),
     ),
   relocate: async (
     id: string,

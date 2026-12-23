@@ -2,7 +2,11 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { agentsClient } from "@/features/agents/client";
+import { agentRequests } from "@/lib/api/agent-requests";
 import { discussions, type Discussion } from "@/lib/api/discussions";
+import { forgetKept } from "./kept";
+import { returned, returnToDiscussion } from "./return-to";
 import { useFileDiscussions } from "./use-file-discussions";
 
 vi.mock("@/lib/api/discussions", () => ({
@@ -14,6 +18,17 @@ vi.mock("@/lib/api/discussions", () => ({
     reply: vi.fn(),
     setResolved: vi.fn(),
   },
+}));
+vi.mock("@/lib/api/agent-requests", () => ({
+  agentRequests: {
+    list: vi.fn(),
+    preview: vi.fn(),
+    send: vi.fn(),
+    stop: vi.fn(),
+  },
+}));
+vi.mock("@/features/agents/client", () => ({
+  agentsClient: { list: vi.fn() },
 }));
 
 const range = { kind: "time" as const, start_ms: 83_000, end_ms: 95_000 };
@@ -44,6 +59,7 @@ function discussion(patch: Partial<Discussion> = {}): Discussion {
       created_at: "2026-12-22T10:00:00.000Z",
       updated_at: "2026-12-22T10:00:00.000Z",
     },
+    outcomes: [],
     ...patch,
   };
 }
@@ -51,12 +67,12 @@ function discussion(patch: Partial<Discussion> = {}): Discussion {
 let duration = 200;
 
 function Harness({ revisionId }: { revisionId?: string }) {
-  const { button, panel, mediaRef } = useFileDiscussions({
+  const { button, panel, media } = useFileDiscussions({
     fileId: "f1",
     revisionId,
     shownLocator: "f1/bytes/call.mp3",
     picture: false,
-    media: true,
+    places: "media",
   });
   return (
     <>
@@ -77,7 +93,7 @@ function Harness({ revisionId }: { revisionId?: string }) {
             });
             node.pause = () => undefined;
           }
-          mediaRef(node);
+          media?.onPlayer(node);
         }}
       />
       {panel}
@@ -101,6 +117,28 @@ async function openPanel(user: ReturnType<typeof userEvent.setup>) {
 beforeEach(() => {
   duration = 200;
   vi.resetAllMocks();
+  forgetKept();
+  returned();
+  vi.mocked(agentsClient.list).mockResolvedValue([
+    {
+      id: "a1",
+      name: "Designer",
+      handle: "designer",
+      handle_ambiguous: false,
+      avatar: "",
+      description: "",
+      instructions: "",
+      preferences: "",
+      runs_with: { harness: "codex", model: null },
+    },
+  ]);
+  vi.mocked(agentRequests.list).mockResolvedValue([]);
+  vi.mocked(agentRequests.preview).mockResolvedValue([]);
+  vi.mocked(discussions.thread).mockResolvedValue({
+    discussion: discussion(),
+    entries: [],
+    next_offset: null,
+  });
   listed();
   vi.mocked(discussions.startFile).mockResolvedValue(discussion());
   vi.mocked(discussions.relocateFile).mockResolvedValue(discussion());
@@ -191,5 +229,50 @@ describe("Audio and video discussions", () => {
       await screen.findByRole("button", { name: "Play 1:23–1:35" }),
     );
     await waitFor(() => expect(player().currentTime).toBe(83));
+  });
+
+  test("asks an Agent about the picked moment", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await openPanel(user);
+    player().currentTime = 83;
+    await user.click(screen.getByRole("button", { name: "Use current time" }));
+    await user.type(screen.getByLabelText("New comment"), "@des");
+    await user.click(
+      screen.getByRole("button", { name: "Designer @designer" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Send to Designer" }));
+
+    expect(agentRequests.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        file: {
+          attachmentId: "f1",
+          revisionId: null,
+          locator: { kind: "time", start_ms: 83_000, end_ms: null },
+          expectedLocator: "f1/bytes/call.mp3",
+        },
+      }),
+      expect.objectContaining({ agentId: "a1" }),
+    );
+  });
+
+  test("coming back from the Chat stops the player at the time", async () => {
+    listed(discussion());
+    returnToDiscussion({ sourceId: "f1", discussionId: "d1" });
+    render(<Harness />);
+
+    await waitFor(() => expect(player().currentTime).toBe(83));
+    expect(
+      screen.getByRole("complementary", { name: "Comments" }),
+    ).toBeDefined();
+  });
+
+  test("coming back to replaced media does not move the player", async () => {
+    listed(discussion({ anchor_state: { state: "changed" } }));
+    returnToDiscussion({ sourceId: "f1", discussionId: "d1" });
+    render(<Harness />);
+
+    expect(await screen.findByText("File changed")).toBeDefined();
+    expect(player().currentTime).toBe(0);
   });
 });

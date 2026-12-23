@@ -1,10 +1,11 @@
-//! Tauri commands for discussions on a Document or a File. Reading or writing one never starts a
-//! Chat or a Turn.
+//! Tauri commands for discussions on a Document, Ticket, update, File or Plan. Reading or
+//! writing one never starts a Chat or a Turn.
 
 use super::{BridgeFailure, open_workspace};
 use ticketd_core::{
-    Discussion, DiscussionEntry, DiscussionPage, DiscussionSource, DiscussionThread, FileLocator,
-    NewSelection, WriteRequest, WriteResult,
+    Discussion, DiscussionEntry, DiscussionOutcome, DiscussionPage, DiscussionSource,
+    DiscussionThread, FileLocator, NewSelection, OutcomeTicket, Ticket, TicketDiscussionOrigin,
+    WriteRequest, WriteResult,
 };
 
 const THREADS_PER_PAGE: u32 = 50;
@@ -24,19 +25,14 @@ fn discussion_of(result: WriteResult) -> Result<Discussion, BridgeFailure> {
 }
 
 #[tauri::command]
-fn document_discussions(
-    document_id: String,
+fn source_discussions(
+    source: DiscussionSource,
     include_resolved: bool,
     offset: u32,
 ) -> Result<DiscussionPage, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| {
-            workspace.discussions(
-                &DiscussionSource::document(document_id),
-                include_resolved,
-                THREADS_PER_PAGE,
-                offset,
-            )
+            workspace.discussions(&source, include_resolved, THREADS_PER_PAGE, offset)
         })
         .map_err(BridgeFailure::from)
 }
@@ -50,7 +46,7 @@ fn discussion_thread(id: String, offset: u32) -> Result<DiscussionThread, Bridge
 
 #[tauri::command]
 fn discussion_start(
-    document_id: String,
+    source: DiscussionSource,
     selection: Option<NewSelection>,
     body: String,
     request_id: String,
@@ -58,7 +54,7 @@ fn discussion_start(
     discussion_of(write(
         &request_id,
         WriteRequest::StartDiscussion {
-            source: DiscussionSource::document(document_id),
+            source,
             selection,
             body,
             agent: None,
@@ -170,8 +166,44 @@ fn discussion_relocate(
     )?)
 }
 
+/// `action_id` names the outcome, so repeating it returns the ticket already made.
+#[tauri::command]
+fn discussion_create_ticket(
+    id: String,
+    action_id: String,
+    ticket: OutcomeTicket,
+) -> Result<Ticket, BridgeFailure> {
+    match write(
+        &action_id,
+        WriteRequest::CreateTicketFromDiscussion {
+            action_id: action_id.clone(),
+            discussion_id: id,
+            ticket,
+        },
+    )? {
+        WriteResult::Ticket(ticket) => Ok(ticket),
+        _ => Err("Unexpected ticket result".into()),
+    }
+}
+
+#[tauri::command]
+fn discussion_outcome(action_id: String) -> Result<Option<DiscussionOutcome>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.discussion_outcome(&action_id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn ticket_discussion_origins(
+    reference: String,
+) -> Result<Vec<TicketDiscussionOrigin>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.ticket_discussion_origins(&reference))
+        .map_err(BridgeFailure::from)
+}
+
 command_family![
-    document_discussions: blocking,
+    source_discussions: blocking,
     discussion_thread: blocking,
     discussion_start: blocking,
     discussion_reply: blocking,
@@ -180,4 +212,7 @@ command_family![
     file_discussions: blocking,
     file_discussion_start: blocking,
     file_discussion_relocate: blocking,
+    discussion_create_ticket: blocking,
+    discussion_outcome: blocking,
+    ticket_discussion_origins: blocking,
 ];

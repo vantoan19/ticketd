@@ -10,8 +10,19 @@ import {
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { discussions, type Discussion } from "@/lib/api/discussions";
+import { forgetKept } from "./kept";
 import { useDocumentDiscussions } from "./use-document-discussions";
 
+// No change was asked for in these discussions.
+vi.mock("@/lib/api/discussion-changes", () => ({
+  changes: { list: () => Promise.resolve([]) },
+}));
+vi.mock("@/features/agents/client", () => ({
+  agentsClient: { list: vi.fn(async () => []) },
+}));
+vi.mock("@/lib/api/agent-requests", () => ({
+  agentRequests: { list: vi.fn(async () => []) },
+}));
 vi.mock("@/lib/api/discussions", () => ({
   discussions: {
     list: vi.fn(),
@@ -20,6 +31,8 @@ vi.mock("@/lib/api/discussions", () => ({
     reply: vi.fn(),
     setResolved: vi.fn(),
     relocate: vi.fn(),
+    createTicket: vi.fn(),
+    outcome: vi.fn(),
   },
 }));
 
@@ -51,10 +64,13 @@ const discussion = (patch: Partial<Discussion> = {}): Discussion => ({
   updated_at: "2026-01-01T00:00:00.000Z",
   entry_count: 1,
   first_entry: entry("Is this safe?"),
+  outcomes: [],
   ...patch,
 });
 
 const beforeWrite = vi.fn(async () => {});
+
+const openTicket = vi.fn();
 
 function Harness({ readOnly = false }: { readOnly?: boolean }) {
   const [body, setBody] = useState<HTMLDivElement | null>(null);
@@ -64,6 +80,7 @@ function Harness({ readOnly = false }: { readOnly?: boolean }) {
     body,
     readOnly,
     beforeWrite,
+    onOpenTicket: openTicket,
   });
   return (
     <>
@@ -105,6 +122,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  forgetKept();
   window.getSelection()!.removeAllRanges();
   vi.clearAllMocks();
 });
@@ -119,7 +137,7 @@ describe("Document discussions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Comment" }));
     await waitFor(() =>
       expect(discussions.start).toHaveBeenCalledWith(
-        "doc",
+        { kind: "document", id: "doc" },
         null,
         "Who owns this?",
         expect.any(String),
@@ -139,7 +157,7 @@ describe("Document discussions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Comment" }));
     await waitFor(() =>
       expect(discussions.start).toHaveBeenCalledWith(
-        "doc",
+        { kind: "document", id: "doc" },
         { quote: "retried", prefix: "It is ", suffix: " automatically." },
         "Always?",
         expect.any(String),
@@ -238,5 +256,130 @@ describe("Document discussions", () => {
     expect(await screen.findByText("Is this safe?")).toBeTruthy();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
+  });
+});
+
+const made = (id = "a1") => ({
+  id,
+  discussion_id: "d1",
+  kind: "ticket" as const,
+  revision: null,
+  partial: false,
+  target_id: "t1",
+  quote: "retried",
+  editing_agent: null,
+  created_at: "2026-01-02T00:00:00.000Z",
+  target: { reference: "T-1", title: "Guard retries", trashed: false },
+});
+
+describe("Creating a ticket from a discussion", () => {
+  beforeEach(() => {
+    vi.mocked(discussions.list).mockResolvedValue(page(discussion()));
+  });
+
+  const fill = async (title: string) => {
+    render(<Harness />);
+    await open();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Create ticket" }),
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Ticket title" }), {
+      target: { value: title },
+    });
+  };
+  const submit = () =>
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+  const actionIds = () =>
+    vi.mocked(discussions.createTicket).mock.calls.map((call) => call[1]);
+
+  it("starts the description from the comment and shows the linked ticket", async () => {
+    vi.mocked(discussions.createTicket).mockImplementation(async () => {
+      vi.mocked(discussions.list).mockResolvedValue(
+        page(discussion({ outcomes: [made()] })),
+      );
+      return { reference: "T-1" };
+    });
+    await fill("Guard retries");
+    submit();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /T-1.*Guard retries/ }),
+    );
+    expect(openTicket).toHaveBeenCalledWith("T-1");
+    expect(discussions.createTicket).toHaveBeenCalledWith(
+      "d1",
+      expect.any(String),
+      expect.objectContaining({
+        title: "Guard retries",
+        body: "Is this safe?",
+      }),
+    );
+    expect(screen.queryByRole("textbox", { name: "Ticket title" })).toBeNull();
+  });
+
+  it("looks for the ticket before reporting a lost reply", async () => {
+    vi.mocked(discussions.createTicket).mockRejectedValueOnce(
+      new Error("connection closed"),
+    );
+    vi.mocked(discussions.outcome).mockResolvedValue(made());
+    await fill("Guard retries");
+    submit();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("textbox", { name: "Ticket title" }),
+      ).toBeNull(),
+    );
+    expect(discussions.outcome).toHaveBeenCalledWith(actionIds()[0]);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(discussions.createTicket).toHaveBeenCalledTimes(1);
+  });
+
+  it("says why when nothing was saved and retries the same action", async () => {
+    vi.mocked(discussions.createTicket).mockRejectedValueOnce(
+      new Error("a ticket title must be one line"),
+    );
+    vi.mocked(discussions.outcome).mockResolvedValue(null);
+    vi.mocked(discussions.createTicket).mockResolvedValue({ reference: "T-1" });
+    await fill("Guard retries");
+    submit();
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    submit();
+    await waitFor(() => expect(actionIds()).toHaveLength(2));
+    expect(actionIds()[1]).toBe(actionIds()[0]);
+  });
+
+  it("does not offer another try while it cannot tell what was saved", async () => {
+    vi.mocked(discussions.createTicket).mockRejectedValueOnce(
+      new Error("connection closed"),
+    );
+    vi.mocked(discussions.outcome).mockRejectedValue(new Error("locked"));
+    await fill("Guard retries");
+    submit();
+    expect(
+      await screen.findByText(/may or may not have been created/),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
+    vi.mocked(discussions.outcome).mockResolvedValue(null);
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByRole("button", { name: "Create" })).toBeTruthy();
+  });
+
+  it("starts from the latest reply without opening the thread first", async () => {
+    vi.mocked(discussions.list).mockResolvedValue(
+      page(discussion({ entry_count: 2 })),
+    );
+    vi.mocked(discussions.thread).mockResolvedValue({
+      discussion: discussion(),
+      entries: [entry("Is this safe?"), entry("Guard the retry.")],
+      next_offset: null,
+    });
+    render(<Harness />);
+    await open();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Create ticket" }),
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Ticket description",
+    });
+    expect(box.value).toBe("Guard the retry.");
   });
 });

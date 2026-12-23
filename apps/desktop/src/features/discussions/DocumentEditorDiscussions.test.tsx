@@ -17,6 +17,10 @@ window.ResizeObserver ??= class {
   unobserve() {}
   disconnect() {}
 };
+// No change was asked for in these discussions.
+vi.mock("@/lib/api/discussion-changes", () => ({
+  changes: { list: () => Promise.resolve([]) },
+}));
 vi.mock("@/lib/sync-review-api", () => ({
   syncReview: { conflicts: vi.fn(async () => []) },
 }));
@@ -66,7 +70,10 @@ it("offers comments beside the saved Document, read-only while it is in Trash", 
   );
   fireEvent.click(await screen.findByRole("button", { name: "Comments" }));
   expect(screen.getByRole("textbox", { name: "New comment" })).toBeTruthy();
-  expect(discussions.list).toHaveBeenCalledWith("d1", false);
+  expect(discussions.list).toHaveBeenCalledWith(
+    { kind: "document", id: "d1" },
+    false,
+  );
 
   fireEvent.pointerDown(
     screen.getByRole("button", { name: "Document actions" }),

@@ -19,7 +19,7 @@ use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use crate::AddressSource;
 use crate::StopReason;
-use crate::supervisor::{Command, CommandSender, Reply, Supervisor, bounded_close};
+use crate::supervisor::{Command, CommandSender, Reply, Sources, Supervisor, bounded_close};
 use crate::unattended::{UnattendedChat, set_aside_first_message};
 use crate::usage_cache::{HarnessUsageUpdate, UsageCache};
 use crate::{
@@ -1121,6 +1121,30 @@ impl ChatHost {
         .await
     }
 
+    /// As [`Self::send_linking`], under an ID the caller chose, so that what it recorded
+    /// under that ID beforehand, such as a recipient, belongs to this input.
+    pub async fn send_identified(
+        &self,
+        chat_id: &str,
+        command_id: &str,
+        text: &str,
+        mode: SendMode,
+        attachments: Vec<ChatAttachmentContent>,
+        links: Vec<ChatLink>,
+    ) -> Result<ChatMessage, HostError> {
+        self.send_with_change(
+            chat_id,
+            Some(command_id),
+            text,
+            mode,
+            attachments,
+            (!links.is_empty()).then_some(ChatInputChange::Link(links)),
+        )
+        .await?
+        .into_message()
+        .map_err(HostError::from)
+    }
+
     /// Saves a person's links with their input before updating the harness context.
     pub async fn send_linking(
         &self,
@@ -1948,11 +1972,13 @@ impl ChatHost {
             chat,
             self.inner.persistence.clone(),
             adapter,
-            self.inner.context.clone(),
+            Sources {
+                context: self.inner.context.clone(),
+                addressing: self.inner.addressing.get().cloned(),
+            },
             self.inner.board.clone(),
             unattended,
             self.inner.lifecycle.clone(),
-            self.inner.addressing.get().cloned(),
         )
     }
 

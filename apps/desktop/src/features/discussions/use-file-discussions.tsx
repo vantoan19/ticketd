@@ -2,7 +2,7 @@
  * Discussions on a File: the viewer's button, the panel beside the File and the pins on a
  * picture. Writing a comment starts no Chat.
  */
-import { useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { MessageSquare, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,13 +13,18 @@ import {
   type Discussion,
   type FileLocator,
 } from "@/lib/api/discussions";
-import { currentMs, seekTo } from "./media-player";
-import { formatTime, type TimeSpan } from "./media-time";
+import { agentRequests } from "@/lib/api/agent-requests";
+import { useChatFeature } from "@/features/chats/use-chats";
+import { TicketNavigation } from "@/features/tickets/navigation";
+import { AskComposer } from "./AskComposer";
+import { useKept } from "./kept";
+import { placeName } from "./place-words";
 import { RegionLayer, type Pin } from "./RegionLayer";
 import type { Region } from "./region";
-import { Composer, Thread } from "./Thread";
-import { TimePicker } from "./TimePicker";
+import { returned, useReturnedDiscussion } from "./return-to";
+import { Thread } from "./Thread";
 import { useDiscussionList } from "./use-discussion-list";
+import { usePreviewPlaces, type PreviewPlaceKind } from "./use-preview-places";
 import "./discussions.css";
 
 const WHOLE: FileLocator = { kind: "whole" };
@@ -29,8 +34,9 @@ export function useFileDiscussions({
   revisionId,
   shownLocator,
   picture,
-  media = false,
   onViewRevision,
+  places = null,
+  onLeave,
 }: {
   /** Null while there is no File to discuss. */
   fileId: string | null;
@@ -40,25 +46,23 @@ export function useFileDiscussions({
   shownLocator: string | null;
   /** Whether a picture is showing, which is what can hold a region. */
   picture: boolean;
-  /** Whether audio or video is showing, which is what can hold a time. */
-  media?: boolean;
   onViewRevision?: ((revisionId: string) => void) | undefined;
+  /** Set when the preview on screen can hold regions, passages or times. */
+  places?: PreviewPlaceKind | null | undefined;
+  /** Closes a viewer that would cover the ticket being opened. */
+  onLeave?: (() => void) | undefined;
 }) {
+  // Also moves when an Agent's Chat does, so pickup is shown as it happens.
+  const { revision } = useChatFeature();
+  const openTicket = useContext(TicketNavigation);
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState("");
+  // Words typed about one File are never sent to another.
+  const [draft, setDraft] = useKept(`file:${fileId}`, "");
+  const back = useReturnedDiscussion(fileId);
   const [region, setRegion] = useState<Region | null>(null);
   const [picking, setPicking] = useState(false);
-  const [time, setTime] = useState<TimeSpan | null>(null);
-  const [player, setPlayer] = useState<HTMLMediaElement | null>(null);
-  const [pastEnd, setPastEnd] = useState<string | null>(null);
   const [active, setActive] = useState<string | null>(null);
   const toggle = useRef<HTMLButtonElement>(null);
-  // Words typed about one File are never sent to another.
-  const [draftedOn, setDraftedOn] = useState(fileId);
-  if (draftedOn !== fileId) {
-    setDraftedOn(fileId);
-    setDraft("");
-  }
   const list = useDiscussionList({
     sourceId: fileId,
     load: discussions.listFile,
@@ -73,12 +77,22 @@ export function useFileDiscussions({
     setRegion(null);
     setPicking(false);
     setActive(null);
-    setTime(null);
-    setPastEnd(null);
   }
-  const picked: FileLocator | null = media
-    ? time && { kind: "time", ...time }
-    : region;
+
+  // Coming back from the Chat: the panel opens at the pin it is about.
+  if (back && !open) setOpen(true);
+  if (back && active !== back) {
+    setActive(back);
+    // The one asked for may be resolved.
+    list.setResolved(true);
+  }
+  const found = items.some((item) => item.id === back);
+  // A resolved discussion is not listed until asked for.
+  const { loaded, resolved, setResolved } = list;
+  if (back && loaded && !found && !resolved) setResolved(true);
+  useEffect(() => {
+    if (found) returned();
+  }, [found]);
 
   const target = (locator: FileLocator) => ({
     revisionId: revisionId ?? null,
@@ -90,6 +104,30 @@ export function useFileDiscussions({
     (revisionId
       ? item.file.pinned.revision_id === revisionId
       : item.anchor_state.state === "attached");
+  const preview = usePreviewPlaces({
+    kind: places,
+    shown,
+    items,
+    onScreen,
+    active,
+    onActive: setActive,
+    onPin: (id) => {
+      setActive(id);
+      setOpen(true);
+    },
+  });
+  // Coming back also scrolls there, once a preview that can is on screen.
+  const [asked, setAsked] = useState<string | null>(null);
+  const [returning, setReturning] = useState<string | null>(null);
+  if (back !== asked) {
+    setAsked(back);
+    if (back) setReturning(back);
+  }
+  const goal = places && items.find((item) => item.id === returning);
+  if (goal) {
+    setReturning(null);
+    preview.show(goal);
+  }
   const pins: Pin[] = items.flatMap((item, index) => {
     const locator = item.file?.pinned.locator;
     return locator?.kind === "image_region" &&
@@ -102,7 +140,7 @@ export function useFileDiscussions({
   const start = async () => {
     const words = draft.trim();
     if (!fileId || !words) return;
-    const to = target(picked ?? WHOLE);
+    const to = target(region ?? preview.draft ?? WHOLE);
     const saved = await write(
       JSON.stringify(["start", to, words]),
       "add the comment",
@@ -111,8 +149,36 @@ export function useFileDiscussions({
     if (saved) {
       setDraft("");
       setRegion(null);
-      setTime(null);
+      preview.clear();
     }
+  };
+  const askAbout = (to: ReturnType<typeof target>) => ({
+    discussionId: null,
+    documentId: null,
+    selection: null,
+    ...(fileId && { file: { attachmentId: fileId, ...to } }),
+  });
+  const ask = async (agentId: string, excluded: string[]) => {
+    const words = draft.trim();
+    if (!fileId || !words) return false;
+    const to = target(region ?? preview.draft ?? WHOLE);
+    const sent = await write(
+      JSON.stringify(["ask", to, agentId, excluded, words]),
+      "send to the Agent",
+      (requestId) =>
+        agentRequests.send(askAbout(to), {
+          requestId,
+          agentId,
+          question: words,
+          excluded,
+        }),
+    );
+    if (sent) {
+      setDraft("");
+      setRegion(null);
+      preview.clear();
+    }
+    return sent;
   };
   const move = (item: Discussion, locator: FileLocator) => {
     const to = target(locator);
@@ -122,15 +188,10 @@ export function useFileDiscussions({
       (requestId) => discussions.relocateFile(item.id, to, requestId),
     );
   };
-  const play = async (id: string, span: TimeSpan) => {
-    if (!player) return;
-    setPastEnd(null);
-    if (await seekTo(player, span)) player.focus();
-    else setPastEnd(id);
-  };
   const close = () => {
     setOpen(false);
     setPicking(false);
+    preview.stopPicking();
     toggle.current?.focus();
   };
 
@@ -185,27 +246,27 @@ export function useFileDiscussions({
           onRetry={list.reload}
         />
       )}
-      <Composer
+      <AskComposer
+        keptKey={`file:${fileId}`}
+        target={askAbout(target(region ?? preview.draft ?? WHOLE))}
         label="New comment"
-        submit="Comment"
+        comment="Comment"
+        quotedFrom="About this File"
         value={draft}
         onChange={setDraft}
-        onSubmit={start}
+        onComment={start}
+        onAsk={ask}
         placeholder={
-          picked
-            ? media
-              ? "Comment on this time"
-              : "Comment on this region"
-            : "Comment on the whole File"
+          region
+            ? "Comment on this region"
+            : preview.draft
+              ? preview.draft.kind === "time"
+                ? "Comment on this time"
+                : "Comment on this place"
+              : "Comment on the whole File"
         }
       >
-        {media && (
-          <TimePicker
-            value={time}
-            onChange={setTime}
-            currentMs={() => (player ? currentMs(player) : null)}
-          />
-        )}
+        {preview.controls}
         {picture && (
           <div className="document-discussions-target">
             <Button
@@ -228,7 +289,7 @@ export function useFileDiscussions({
             )}
           </div>
         )}
-      </Composer>
+      </AskComposer>
       <ul className="document-discussions-list">
         {items.map((item, index) => {
           const anchor = item.file;
@@ -242,38 +303,28 @@ export function useFileDiscussions({
               discussion={item}
               readOnly={false}
               selection={null}
-              reloadKey={list.reloadKey}
+              reloadKey={`${list.reloadKey}:${revision}`}
               write={write}
+              focused={item.id === active}
+              onSaved={list.reload}
+              onOpenTicket={
+                openTicket
+                  ? (reference) => {
+                      onLeave?.();
+                      openTicket(reference);
+                    }
+                  : undefined
+              }
               location={
                 <div
                   className="document-discussions-target"
                   aria-current={item.id === active || undefined}
                 >
-                  {pinned.locator.kind === "time" && onScreen(item) ? (
-                    <Button
-                      type="button"
-                      variant="link"
-                      size="inline"
-                      aria-label={`Play ${formatTime(pinned.locator)}`}
-                      onClick={() => {
-                        if (pinned.locator.kind === "time")
-                          void play(item.id, pinned.locator);
-                      }}
-                    >
-                      {formatTime(pinned.locator)}
-                    </Button>
-                  ) : (
-                    <span className="document-discussion-author">
-                      {pinned.locator.kind === "time"
-                        ? formatTime(pinned.locator)
-                        : pinned.locator.kind === "image_region"
-                          ? `Region ${index + 1}`
-                          : "Whole File"}
-                    </span>
-                  )}
-                  {item.id === pastEnd && (
-                    <span role="status">Past the end of this File</span>
-                  )}
+                  <span className="document-discussion-author">
+                    {pinned.locator.kind === "image_region"
+                      ? `Region ${index + 1}`
+                      : placeName(pinned.locator)}
+                  </span>
                   {state === "changed" && (
                     <Badge variant="filled">File changed</Badge>
                   )}
@@ -295,6 +346,7 @@ export function useFileDiscussions({
                       Show region
                     </Button>
                   )}
+                  {preview.reference(item)}
                   {state === "changed" &&
                     anchor.reviewed_available &&
                     pinned.revision_id &&
@@ -322,17 +374,22 @@ export function useFileDiscussions({
                       type="button"
                       variant="outline"
                       size="compact"
-                      disabled={!picked}
+                      disabled={!(picture ? region : preview.draft)}
                       title={
-                        picked
+                        (picture ? region : preview.draft)
                           ? undefined
-                          : media
-                            ? "Pick a time first"
-                            : "Pick a region first"
+                          : `Pick a ${picture ? "region" : places === "media" ? "time" : "place"} first`
                       }
-                      onClick={() => picked && move(item, picked)}
+                      onClick={() => {
+                        const to = picture ? region : preview.draft;
+                        if (to) move(item, to);
+                      }}
                     >
-                      {media ? "Move to picked time" : "Move to picked region"}
+                      {picture
+                        ? "Move to picked region"
+                        : places === "media"
+                          ? "Move to picked time"
+                          : "Move to picked place"}
                     </Button>
                     <Button
                       type="button"
@@ -384,12 +441,14 @@ export function useFileDiscussions({
     button,
     panel,
     overlay,
-    /** Given to the audio or video player, so a pinned time can be returned to. */
-    mediaRef: setPlayer,
+    pdf: preview.pdf,
+    html: preview.html,
+    media: preview.media,
     open,
     hide: () => {
       setOpen(false);
       setPicking(false);
+      preview.stopPicking();
     },
   };
 }

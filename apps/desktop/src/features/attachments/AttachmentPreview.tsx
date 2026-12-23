@@ -134,11 +134,14 @@ function showsPicture({ info, file }: Preview) {
   );
 }
 
-function showsMedia({ info }: Preview) {
-  return (
-    info?.status === "available" &&
-    /^(audio|video)\//.test(info.media_type ?? "")
-  );
+/** What kind of places the stage's preview can hold, beyond a picture's regions. */
+function previewPlaces({ info }: Preview) {
+  if (info?.status !== "available") return null;
+  if (info.pdf) return "pdf";
+  if (/^(audio|video)\//.test(info.media_type ?? "")) return "media";
+  return info.html || info.html_bundle || info.html_bundle_pending
+    ? "html"
+    : null;
 }
 
 function usePreviewDetails(showOnOpen = false) {
@@ -638,7 +641,8 @@ export function AttachmentPreview({
     revisionId: historical?.id,
     shownLocator: shownPreview.info?.attachment.locator ?? null,
     picture: showsPicture(shownPreview),
-    media: showsMedia(shownPreview),
+    places: previewPlaces(shownPreview),
+    onLeave: onClose,
     onViewRevision: (revisionId) =>
       void preview.action("open the reviewed version", async () => {
         const revisions = await attachments.history(file!.id);
@@ -1246,7 +1250,9 @@ export function AttachmentPreview({
                 <PreviewBody
                   preview={shownPreview}
                   pictureOverlay={comments.overlay}
-                  playerRef={comments.mediaRef}
+                  pdfPlacing={comments.pdf}
+                  htmlPlacing={comments.html}
+                  mediaPlacing={comments.media}
                   sidePanel={
                     comments.panel ||
                     (historyShown && managed ? (
@@ -1514,7 +1520,7 @@ export function AttachmentPreviewPane({
     fileId: file && !preview.gone ? file.id : null,
     shownLocator: info?.attachment.locator ?? null,
     picture: showsPicture(preview),
-    media: showsMedia(preview),
+    places: previewPlaces(preview),
   });
   const at = browse?.files.findIndex((file) => file.id === initial.id) ?? -1;
   const position: Position | undefined =
@@ -1649,7 +1655,9 @@ export function AttachmentPreviewPane({
       <PreviewBody
         preview={preview}
         pictureOverlay={comments.overlay}
-        playerRef={comments.mediaRef}
+        pdfPlacing={comments.pdf}
+        htmlPlacing={comments.html}
+        mediaPlacing={comments.media}
         sidePanel={
           comments.panel ||
           (details.shown ? <PreviewDetails preview={preview} /> : null)

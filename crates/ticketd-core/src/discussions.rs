@@ -1,9 +1,11 @@
-//! Discussions: comment threads owned by a source record, attached to the whole record or
-//! to a passage in it. Reading or writing a discussion never creates a Chat or a Turn.
+//! Discussions: comment threads owned by a source record (a Document, a Ticket or one of its
+//! updates), attached to the whole record or to a passage in it. Reading or writing a discussion never creates a Chat or a Turn.
 //!
 //! The source is a `(kind, id)` pair so other records can own discussions without changing
 //! this storage. A passage keeps the words the person selected; where it is now is worked
 //! out on every read, so an edit can never move a discussion to different content.
+
+pub(crate) mod outcomes;
 
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
@@ -12,10 +14,16 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 mod files;
+pub(crate) use files::pin as pin_file;
 pub use files::{FileAnchor, FileLocator, FileRevisionRef, REGION_SCALE};
 
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 use crate::{Error, Workspace, read_scope};
+
+pub(crate) use outcomes::STORAGE as OUTCOME_STORAGE;
+pub use outcomes::{
+    DiscussionOutcome, DiscussionOutcomeKind, OutcomeTarget, OutcomeTicket, TicketDiscussionOrigin,
+};
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
@@ -99,21 +107,36 @@ const MAX_QUOTE_CHARS: usize = 2_000;
 #[serde(rename_all = "snake_case")]
 pub enum DiscussionSourceKind {
     Document,
+    /// A Ticket or a passage of its description.
+    Ticket,
+    /// One authored update on a Ticket.
+    TicketUpdate,
     Attachment,
+    /// The whole Plan. A requirement in its spec belongs to the spec Document.
+    Plan,
 }
 
 impl DiscussionSourceKind {
     fn as_str(self) -> &'static str {
         match self {
             Self::Document => "document",
+            Self::Ticket => "ticket",
+            Self::TicketUpdate => "ticket_update",
             Self::Attachment => "attachment",
+            Self::Plan => "plan",
         }
     }
 
     fn parse(value: &str) -> Option<Self> {
-        [Self::Document, Self::Attachment]
-            .into_iter()
-            .find(|kind| kind.as_str() == value)
+        [
+            Self::Document,
+            Self::Ticket,
+            Self::TicketUpdate,
+            Self::Attachment,
+            Self::Plan,
+        ]
+        .into_iter()
+        .find(|kind| kind.as_str() == value)
     }
 }
 
@@ -129,6 +152,44 @@ impl DiscussionSource {
         Self {
             kind: DiscussionSourceKind::Document,
             id: id.into(),
+        }
+    }
+
+    pub fn plan(id: impl Into<String>) -> Self {
+        Self {
+            kind: DiscussionSourceKind::Plan,
+            id: id.into(),
+        }
+    }
+
+    pub fn ticket(ticket_id: impl Into<String>) -> Self {
+        Self {
+            kind: DiscussionSourceKind::Ticket,
+            id: ticket_id.into(),
+        }
+    }
+
+    /// The id keeps the Ticket with the update, so a deleted update's threads stay with it.
+    pub fn ticket_update(ticket_id: &str, activity_id: &str) -> Self {
+        Self {
+            kind: DiscussionSourceKind::TicketUpdate,
+            id: format!("{ticket_id}/{activity_id}"),
+        }
+    }
+
+    /// The Ticket a source is on, for sources on one.
+    pub fn ticket_id(&self) -> Option<&str> {
+        match self.kind {
+            DiscussionSourceKind::Ticket => Some(&self.id),
+            _ => self.update_ids().map(|ids| ids.0),
+        }
+    }
+
+    /// The Ticket and Activity ids of an update source.
+    pub fn update_ids(&self) -> Option<(&str, &str)> {
+        match self.kind {
+            DiscussionSourceKind::TicketUpdate => self.id.split_once('/'),
+            _ => None,
         }
     }
 
@@ -201,6 +262,8 @@ pub struct Discussion {
     pub entry_count: u32,
     /// The comment that started the thread, so a list reads without opening each one.
     pub first_entry: Option<DiscussionEntry>,
+    /// What was made from the conclusion, oldest first.
+    pub outcomes: Vec<DiscussionOutcome>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -436,6 +499,7 @@ fn discussion_row(row: &Row<'_>) -> rusqlite::Result<Discussion> {
         updated_at: row.get(10)?,
         entry_count: row.get(11)?,
         first_entry: None,
+        outcomes: Vec::new(),
     })
 }
 
@@ -458,6 +522,8 @@ fn entries(
 enum SourceView {
     Document(SourceText),
     File(files::FileView),
+    /// A Plan has no passages to check.
+    Plan,
 }
 
 /// Read a source. A missing Document is an error. A missing File is not, because its
@@ -468,8 +534,15 @@ fn view(conn: &Connection, source: &DiscussionSource) -> Result<SourceView, Erro
             let (body, _) = document_body(conn, &source.id)?;
             Ok(SourceView::Document(SourceText::of_markdown(&body)))
         }
+        DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate => {
+            Ok(SourceView::Document(source_record(conn, source)?.text()))
+        }
         DiscussionSourceKind::Attachment => {
             files::FileView::read(conn, &source.id).map(SourceView::File)
+        }
+        DiscussionSourceKind::Plan => {
+            crate::plans::get(conn, &source.id)?;
+            Ok(SourceView::Plan)
         }
     }
 }
@@ -487,9 +560,24 @@ fn complete(
             }
         }
         SourceView::File(file) => file.complete(conn, discussion)?,
+        SourceView::Plan => {}
     }
     discussion.first_entry = entries(conn, &discussion.id, 1, 0)?.pop();
+    discussion.outcomes = outcomes::of_discussion(conn, &discussion.id)?;
     Ok(())
+}
+
+/// A source as it reads now, for sources that have text.
+struct SourceRecord {
+    /// None when the source was deleted and its threads outlive it, as an update can be.
+    body: Option<String>,
+    trashed: bool,
+}
+
+impl SourceRecord {
+    fn text(&self) -> SourceText {
+        SourceText::of_markdown(self.body.as_deref().unwrap_or_default())
+    }
 }
 
 /// A Document's current Markdown and whether it is in Trash.
@@ -503,20 +591,118 @@ fn document_body(conn: &Connection, id: &str) -> Result<(String, bool), Error> {
     .ok_or_else(|| Error::DocumentNotFound(id.to_owned()))
 }
 
-/// The Document's text for a write: Trash is read-only until restored.
-fn writable_text(conn: &Connection, id: &str) -> Result<SourceText, Error> {
-    let (body, trashed) = document_body(conn, id)?;
-    if trashed {
-        return Err(Error::DocumentTrashed(id.to_owned()));
+/// The source's current Markdown. A missing Document or Ticket is an error, not an empty
+/// text.
+fn source_record(conn: &Connection, source: &DiscussionSource) -> Result<SourceRecord, Error> {
+    let read = |sql: &str, id: &str| {
+        conn.query_row(sql, [id], |row| {
+            Ok(SourceRecord {
+                body: row.get(0)?,
+                trashed: row.get(1)?,
+            })
+        })
+        .optional()
+    };
+    const TICKET: &str = "SELECT body, trashed FROM tickets WHERE id = ?1";
+    match source.kind {
+        DiscussionSourceKind::Document => {
+            let (body, trashed) = document_body(conn, &source.id)?;
+            Ok(SourceRecord {
+                body: Some(body),
+                trashed,
+            })
+        }
+        DiscussionSourceKind::Ticket => {
+            read(TICKET, &source.id)?.ok_or_else(|| Error::NotFound(source.id.clone()))
+        }
+        DiscussionSourceKind::TicketUpdate => {
+            let (ticket, activity) = source
+                .update_ids()
+                .ok_or_else(|| Error::ActivityNotFound(source.id.clone()))?;
+            let owner = read(TICKET, ticket)?.ok_or_else(|| Error::NotFound(ticket.to_owned()))?;
+            let brief = conn
+                .query_row(
+                    "SELECT brief FROM activities WHERE ticket_id = ?1 AND id = ?2",
+                    [ticket, activity],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            Ok(SourceRecord {
+                body: brief,
+                trashed: owner.trashed,
+            })
+        }
+        DiscussionSourceKind::Attachment => Err(Error::FileLocation("a File has no text")),
+        // Only a whole Plan is discussed, so no passage is ever found in one.
+        DiscussionSourceKind::Plan => Ok(SourceRecord {
+            body: None,
+            trashed: crate::plans::get(conn, &source.id)?.archived,
+        }),
     }
-    Ok(SourceText::of_markdown(&body))
 }
 
-/// Whether comments and resolution may change. A File that is gone keeps its thread open.
+/// The source for a write: Trash is read-only until restored.
+fn writable_source(conn: &Connection, source: &DiscussionSource) -> Result<SourceRecord, Error> {
+    let record = source_record(conn, source)?;
+    if record.trashed {
+        return Err(match source.kind {
+            DiscussionSourceKind::Document => Error::DocumentTrashed(source.id.clone()),
+            DiscussionSourceKind::Attachment => Error::FileLocation("a File has no text"),
+            DiscussionSourceKind::Plan => Error::PlanArchived,
+            DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate => {
+                let ticket = source.update_ids().map_or(source.id.as_str(), |ids| ids.0);
+                Error::Trashed(conn.query_row(
+                    "SELECT reference FROM tickets WHERE id = ?1",
+                    [ticket],
+                    |row| row.get(0),
+                )?)
+            }
+        });
+    }
+    Ok(record)
+}
+
+/// The words an anchor on the whole of `source` keeps. An update keeps all it said, so an
+/// edit or removal shows as a changed source; other sources are just themselves.
+fn anchor_for(
+    source: &DiscussionSource,
+    record: &SourceRecord,
+    selection: Option<&NewSelection>,
+) -> Result<Option<DiscussionAnchor>, Error> {
+    if source.kind != DiscussionSourceKind::TicketUpdate {
+        return selection.map(|s| record.text().anchor(s)).transpose();
+    }
+    let Some(brief) = record.body.as_deref() else {
+        let id = source.update_ids().map_or(source.id.as_str(), |ids| ids.1);
+        return Err(Error::ActivityNotFound(id.to_owned()));
+    };
+    let text = record.text();
+    if let Some(selection) = selection {
+        return text.anchor(selection).map(Some);
+    }
+    let said: String = visible_text(brief)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(MAX_QUOTE_CHARS)
+        .collect();
+    if said.is_empty() {
+        return Ok(None);
+    }
+    text.anchor(&NewSelection {
+        quote: said,
+        ..Default::default()
+    })
+    .map(Some)
+}
+
+/// Whether comments and resolution may change. A File that is gone keeps its thread open;
+/// an archived Plan is read-only.
 fn ensure_writable(conn: &Connection, source: &DiscussionSource) -> Result<(), Error> {
     match source.kind {
-        DiscussionSourceKind::Document => writable_text(conn, &source.id).map(drop),
         DiscussionSourceKind::Attachment => Ok(()),
+        _ => writable_source(conn, source).map(drop),
     }
 }
 
@@ -548,6 +734,15 @@ fn comment_body(body: &str) -> Result<&str, Error> {
     Ok(body)
 }
 
+/// The anchor a discussion started now would get. Reads only.
+pub(crate) fn preview_anchor(
+    conn: &Connection,
+    source: &DiscussionSource,
+    selection: Option<&NewSelection>,
+) -> Result<Option<DiscussionAnchor>, Error> {
+    anchor_for(source, &writable_source(conn, source)?, selection)
+}
+
 fn insert_entry(
     conn: &Connection,
     discussion_id: &str,
@@ -577,6 +772,24 @@ fn touch(conn: &Connection, id: &str) -> Result<(), Error> {
 }
 
 impl Workspace {
+    /// The reference to open a source's Ticket by, for sources on one.
+    pub fn discussion_ticket_reference(
+        &self,
+        source: &DiscussionSource,
+    ) -> Result<Option<String>, Error> {
+        let Some(ticket) = source.ticket_id() else {
+            return Ok(None);
+        };
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT reference FROM tickets WHERE id = ?1",
+                [ticket],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     /// Start a discussion on a record, or on a passage of it when `selection` is given.
     pub fn start_discussion(
         &mut self,
@@ -595,8 +808,8 @@ impl Workspace {
                 let whole = FileLocator::Whole;
                 return files::start(conn, &source.id, None, &whole, None, body, agent);
             }
-            let text = writable_text(conn, &source.id)?;
-            let anchor = selection.map(|s| text.anchor(s)).transpose()?;
+            let record = writable_source(conn, source)?;
+            let anchor = anchor_for(source, &record, selection)?;
             let id = Uuid::new_v4().to_string();
             let anchor = anchor.as_ref();
             conn.execute(
@@ -686,8 +899,8 @@ impl Workspace {
                 }
                 return files::relocate(conn, &discussion, None, &FileLocator::Whole, None);
             }
-            let text = writable_text(conn, &discussion.source.id)?;
-            let anchor = selection.map(|s| text.anchor(s)).transpose()?;
+            let record = writable_source(conn, &discussion.source)?;
+            let anchor = anchor_for(&discussion.source, &record, selection)?;
             let original = discussion.anchor.map(|a| a.original_quote);
             let anchor = anchor.as_ref();
             conn.execute(
@@ -709,7 +922,8 @@ impl Workspace {
         })
     }
 
-    /// The discussions of one source, oldest first. Resolved ones only when asked for.
+    /// The discussions of one source, oldest first. A Ticket's include those on its
+    /// updates. Resolved ones only when asked for.
     pub fn discussions(
         &self,
         source: &DiscussionSource,
@@ -722,7 +936,10 @@ impl Workspace {
             let limit = limit.clamp(1, 100);
             let mut statement = conn.prepare_cached(&format!(
                 "SELECT {COLUMNS} FROM discussions d
-                 WHERE d.source_kind = ?1 AND d.source_id = ?2 AND (?3 OR d.resolved_at IS NULL)
+                 WHERE ((d.source_kind = ?1 AND d.source_id = ?2)
+                     OR (?1 = 'ticket' AND d.source_kind = 'ticket_update'
+                         AND d.source_id >= ?2 || '/' AND d.source_id < ?2 || '0'))
+                   AND (?3 OR d.resolved_at IS NULL)
                  ORDER BY d.created_at, d.id LIMIT ?4 OFFSET ?5"
             ))?;
             let mut discussions = statement
@@ -746,7 +963,12 @@ impl Workspace {
                 return Err(Error::NotFound(source.id.clone()));
             }
             for discussion in &mut discussions {
-                complete(conn, discussion, &view)?;
+                if discussion.source == *source {
+                    complete(conn, discussion, &view)?;
+                } else {
+                    let own = self::view(conn, &discussion.source)?;
+                    complete(conn, discussion, &own)?;
+                }
             }
             Ok(DiscussionPage {
                 discussions,

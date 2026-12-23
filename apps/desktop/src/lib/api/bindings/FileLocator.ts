@@ -3,4 +3,4 @@
 /**
  * A location inside a File. Later File types add their own kinds here.
  */
-export type FileLocator = { "kind": "whole" } | { "kind": "image_region", x: number, y: number, width: number, height: number, };
+export type FileLocator = { "kind": "whole" } | { "kind": "image_region", x: number, y: number, width: number, height: number, } | { "kind": "pdf_region", page: number, x: number, y: number, width: number, height: number, excerpt: string, } | { "kind": "html_passage", page: string, selector: string, quote: string, heading: string, excerpt: string, } | { "kind": "time", start_ms: number, end_ms: number | null, };

@@ -168,6 +168,8 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Agent memory** is a fact or preference a person saves for one **Agent** in a single **Project** or across Projects. It belongs to that Agent across the person's synced desktops.
 
+**Proposal** (shown as a **suggestion**) is a change to an Agent or an Automation that waits for the person. It changes nothing until accepted, and earlier settings can be restored on the desktop that changed them.
+
 **Home Chat** is the Agent's ongoing personal conversation with its owner. Asking that Agent in a different conversation keeps Home history separate.
 
 **Discussion** is a thread attached to a source record or a location in it. It can contain comments alone. After an invitation, one visible Chat can show replies from several Agents running in separate sessions.

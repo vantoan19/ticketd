@@ -54,6 +54,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { WaitingGate } from "@/components/ui/waiting";
 import { useWaitingDelay } from "@/lib/waiting";
+import { AutomationHistory } from "@/features/agents/AutomationHistory";
 import { AgentForm } from "@/features/automations/AgentForm";
 import {
   TRIGGER_ID,
@@ -703,6 +704,14 @@ export function AutomationEditor({
           />
         </div>
         <div className="detail-actions">
+          <AutomationHistory
+            key={automation.id}
+            automationId={automation.id}
+            names={{
+              agent: (id) =>
+                agents.find((agent) => agent.id === id)?.name ?? id,
+            }}
+          />
           {left > 0 && (
             <span id={`${headingId}-left`} className="auto-left">
               {leftText}

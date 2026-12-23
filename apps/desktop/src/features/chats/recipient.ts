@@ -1,0 +1,73 @@
+import type { ComposerControls } from "@/features/chats/model";
+
+/** A saved Agent the composer can address. Harness sub-agents are never offered. */
+export type AgentChoice = { id: string; name: string; handle: string };
+
+/** What a Chat's composer can address, and which saved inputs were for whom. */
+export type ChatAgents = {
+  choices: AgentChoice[];
+  inputs: { message_id: string; agent_id: string; agent_name: string }[];
+};
+
+/** Who each addressed input was for, by message ID. */
+export function recipientsByMessage(agents: ChatAgents | undefined) {
+  return new Map(
+    agents?.inputs.map((input) => [
+      input.message_id,
+      { id: input.agent_id, name: input.agent_name },
+    ]),
+  );
+}
+
+/**
+ * {@link recipientsByMessage} carried on to the items that answered each message,
+ * so a reply names who gave it. A Turn nobody sent a message for names nobody.
+ */
+export function addressedItems(
+  items: readonly { id: string; kind: string; origin?: unknown }[],
+  byMessage: ReadonlyMap<string, { id: string; name: string }>,
+) {
+  const addressed = new Map(byMessage);
+  let asked: { id: string; name: string } | undefined;
+  for (const item of items) {
+    if (item.kind === "user") asked = byMessage.get(item.id);
+    else if (item.kind === "turn" && item.origin) asked = undefined;
+    else if (asked) addressed.set(item.id, asked);
+  }
+  return addressed;
+}
+
+export function matchingAgents(agents: AgentChoice[], query: string) {
+  const wanted = query.toLowerCase();
+  return agents.filter(
+    (agent) =>
+      agent.handle.toLowerCase().includes(wanted) ||
+      agent.name.toLowerCase().includes(wanted),
+  );
+}
+
+/**
+ * What the composer may do with a message for `recipient` (null is the Chat's
+ * own Harness) while a turn answers `turnRecipient`. A missing Agent is never
+ * replaced by another, and a Turn takes Steer only from its own recipient.
+ */
+export function addressedControls(
+  controls: ComposerControls,
+  recipient: string | null,
+  turnRecipient: string | null | undefined,
+  available: boolean,
+): ComposerControls {
+  if (!available)
+    return {
+      ...controls,
+      enabled: false,
+      ...(controls.queues !== undefined && { queues: false }),
+      ...(controls.steers !== undefined && { steers: false }),
+    };
+  if (turnRecipient === undefined || turnRecipient === recipient)
+    return controls;
+  return {
+    ...controls,
+    ...(controls.steers !== undefined && { steers: false }),
+  };
+}

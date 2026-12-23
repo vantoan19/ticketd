@@ -1,6 +1,11 @@
 /** Reading the time of an audio or video player, and returning it to a pinned one. */
 import type { TimeSpan } from "./media-time";
 
+/** What the player on screen hands to the comments beside it. */
+export type MediaPlacing = {
+  onPlayer: (player: HTMLMediaElement | null) => void;
+};
+
 export function currentMs(element: HTMLMediaElement) {
   return Math.round(element.currentTime * 1000);
 }

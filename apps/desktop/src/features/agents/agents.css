@@ -62,6 +62,12 @@
   gap: 8px;
   min-width: 0;
 }
+.agent-starts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 .agent-home-name {
   overflow: hidden;
   white-space: nowrap;
@@ -72,4 +78,18 @@
   overflow: auto;
   white-space: pre-wrap;
   color: var(--muted-foreground);
+}
+.agent-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+.agent-memories {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.agent-memory-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

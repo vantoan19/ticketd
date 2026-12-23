@@ -81,7 +81,12 @@ impl Error {
     pub fn diagnostic_name(&self) -> &'static str {
         match self {
             Self::ActivityNotFound(_) => "activity_not_found",
+            Self::AgentMemoryNotFound(_) => "agent_memory_not_found",
+            Self::InvalidAgentMemory(_) => "invalid_agent_memory",
+            Self::NoHomeChat => "no_home_chat",
             Self::DiscussionNotFound(_) => "discussion_not_found",
+            Self::ChangeNotVerified(_) => "change_not_verified",
+            Self::ChangeTargetNotAvailable => "change_target_not_available",
             Self::CommentNotFound(_) => "comment_not_found",
             Self::EmptyComment => "empty_comment",
             Self::CommentTooLong => "comment_too_long",
@@ -148,6 +153,11 @@ impl Error {
             Self::InvalidAgent(_) => "invalid_agent",
             Self::InvalidAutomation(_) => "invalid_automation",
             Self::InvalidAutomationAgent(_) => "invalid_automation_agent",
+            Self::ProposalNotFound(_) => "proposal_not_found",
+            Self::ProposalDecided => "proposal_decided",
+            Self::ProposalChanged => "proposal_changed",
+            Self::InvalidProposal(_) => "invalid_proposal",
+            Self::RevisionNotFound(_) => "revision_not_found",
             Self::InvalidBatch(_) => "invalid_batch",
             Self::InvalidChatLinkTarget(_) => "invalid_chat_link_target",
             Self::InvalidCheckoutPath => "invalid_checkout_path",
@@ -341,11 +351,16 @@ impl Error {
             | Self::ProjectNotFound(_)
             | Self::EvidenceNotFound(_)
             | Self::ActivityNotFound(_)
+            | Self::AgentMemoryNotFound(_)
             | Self::DiscussionNotFound(_)
+            | Self::ChangeNotVerified(_)
+            | Self::ChangeTargetNotAvailable
             | Self::CommentNotFound(_)
             | Self::AutomationAgentNotFound(_)
             | Self::AutomationNotFound(_)
             | Self::AutomationRunNotFound(_)
+            | Self::ProposalNotFound(_)
+            | Self::RevisionNotFound(_)
             | Self::InboxEntryNotFound(_) => FailureKind::NotFound,
             Self::DependencyCycle { .. }
             | Self::DependencySelf(_)
@@ -356,7 +371,12 @@ impl Error {
             Self::Attachment(_)
             | Self::AgentHomeChanged
             | Self::InvalidAgent(_)
+            | Self::ProposalDecided
+            | Self::ProposalChanged
+            | Self::InvalidProposal(_)
             | Self::InvalidAutomationAgent(_)
+            | Self::InvalidAgentMemory(_)
+            | Self::NoHomeChat
             | Self::AutomationAgentInUse(_)
             | Self::AutomationRun(_)
             | Self::AutomationRunAutomationDeleted

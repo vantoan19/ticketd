@@ -1,11 +1,13 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
   type RefObject,
 } from "react";
 import { ChevronDown, ChevronUp, ZoomIn, ZoomOut } from "lucide-react";
@@ -19,6 +21,7 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import { excerptAt } from "./pdf-excerpt";
 import { openPdf, PdfUnreadable, type PdfDocument } from "./pdf-document";
 import {
   COLUMN_PADDING,
@@ -52,6 +55,24 @@ export type PdfReadingPosition = {
 
 export type CapturePdfPosition = RefObject<(() => PdfReadingPosition) | null>;
 
+export type PdfReader = {
+  excerpt: (
+    page: number,
+    region: { y: number; height: number },
+  ) => Promise<string>;
+};
+
+/** What a discussion asks of the pages: draw on them, read them, scroll to a place. */
+export type PdfPlacing = {
+  /** Drawn over a page; `current` is the page in view. */
+  overlay: (page: number, current: boolean) => ReactNode;
+  /** Given a way to read the pages while a PDF is open, then null. */
+  onReader: (reader: PdfReader | null) => void;
+  /** A new object scrolls there again. `y` is in parts of 10,000 of the page. */
+  show: { page: number; y: number } | null;
+  onShown: (found: boolean) => void;
+};
+
 /**
  * A stored PDF: its pages as one scrolling column of paper (DESIGN.md section
  * 10), with a view bar for the page and the zoom. The bytes come from one
@@ -68,6 +89,7 @@ export function PdfStage({
   keysRef,
   capturePosition,
   readingPosition,
+  placing,
 }: StageSource<Uint8Array> & {
   /** Bumped by Retry: the PDF is read again. */
   attempt: number;
@@ -77,6 +99,7 @@ export function PdfStage({
   keysRef: StageKeys;
   capturePosition?: CapturePdfPosition | undefined;
   readingPosition?: PdfReadingPosition | undefined;
+  placing?: PdfPlacing | undefined;
 }) {
   const key = `${workspace}/${file.id}/${attempt}`;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -124,6 +147,13 @@ export function PdfStage({
     };
   }, [key, workspace, content, file.id]);
   const current = loaded?.key === key ? loaded : null;
+  // A PDF that cannot be opened has no place to scroll to.
+  const unopened = !!current && !("document" in current);
+  const reportUnshown = useEffectEvent(() => placing?.onShown(false));
+  const wanted = placing?.show;
+  useEffect(() => {
+    if (unopened && wanted) reportUnshown();
+  }, [unopened, wanted]);
   if (!current) return <PreviewLoading shape="page" />;
   if ("failure" in current)
     return (
@@ -150,6 +180,7 @@ export function PdfStage({
       keysRef={keysRef}
       capturePosition={capturePosition}
       readingPosition={readingPosition}
+      placing={placing}
     />
   );
 }
@@ -160,12 +191,14 @@ function PdfPages({
   keysRef,
   capturePosition,
   readingPosition,
+  placing,
 }: {
   document: PdfDocument;
   scrollerRef: RefObject<HTMLElement | null>;
   keysRef: StageKeys;
   capturePosition: CapturePdfPosition | undefined;
   readingPosition: PdfReadingPosition | undefined;
+  placing: PdfPlacing | undefined;
 }) {
   const { pages } = document;
   const columnRef = useRef<HTMLDivElement>(null);
@@ -296,6 +329,40 @@ function PdfPages({
       (stage.scrollTop - origin(stage) + stage.clientHeight / 2) / layout.total;
   }, [layout, origin, pages.length, scale, scrollerRef, width]);
 
+  const onReader = placing?.onReader;
+  useEffect(() => {
+    if (!onReader) return;
+    onReader({
+      excerpt: async (number, region) =>
+        excerptAt(await document.text(number - 1), region),
+    });
+    return () => onReader(null);
+  }, [onReader, document]);
+
+  const show = placing?.show ?? null;
+  const shown = useRef<typeof show>(null);
+  useLayoutEffect(() => {
+    const stage = scrollerRef.current;
+    if (!show || shown.current === show || !stage) return;
+    // Fit needs the measured width before the pages have their heights.
+    if (stage.clientWidth && width !== stage.clientWidth) return;
+    shown.current = show;
+    const index = show.page - 1;
+    if (index >= pages.length) {
+      placing?.onShown(false);
+      return;
+    }
+    stage.scrollTop =
+      origin(stage) +
+      layout.tops[index]! +
+      (show.y / 10_000) * layout.heights[index]! -
+      stage.clientHeight / 2;
+    jumped.current = { index, top: stage.scrollTop };
+    // The page number follows, even when the place was already in view.
+    stage.dispatchEvent(new Event("scroll"));
+    placing?.onShown(true);
+  }, [show, width, layout, origin, pages.length, placing, scrollerRef]);
+
   useImperativeHandle(
     capturePosition,
     () => () => {
@@ -368,6 +435,9 @@ function PdfPages({
             scale={scale}
             height={layout.heights[index]!}
             scrollerRef={scrollerRef}
+            {...(placing && {
+              overlay: placing.overlay(index + 1, page === index + 1),
+            })}
           />
         ))}
       </div>
@@ -456,6 +526,7 @@ function PdfPage({
   scale,
   height,
   scrollerRef,
+  overlay,
 }: {
   document: PdfDocument;
   index: number;
@@ -463,6 +534,7 @@ function PdfPage({
   scale: number;
   height: number;
   scrollerRef: RefObject<HTMLElement | null>;
+  overlay?: ReactNode;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const observed = typeof IntersectionObserver !== "undefined";
@@ -501,7 +573,7 @@ function PdfPage({
       render.cancel();
     };
   }, [near, document, index, size, scale]);
-  return (
+  const sheet = (
     <div
       ref={host}
       className="attachment-pdf-page"
@@ -510,5 +582,14 @@ function PdfPage({
       data-page={index + 1}
       style={{ width: Math.round(size.width * scale), height }}
     />
+  );
+  // The overlay sits beside the page, whose own content is one picture.
+  return overlay === undefined ? (
+    sheet
+  ) : (
+    <div className="relative flex-none">
+      {sheet}
+      {overlay}
+    </div>
   );
 }

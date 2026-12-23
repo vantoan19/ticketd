@@ -118,6 +118,12 @@ write_requests! {
         &previous_id,
         &replacement_id,
     )?),
+    ProposeChange {
+        change: crate::ProposedChange,
+        #[serde(default)]
+        note: String,
+        agent: Option<String>,
+    } => WriteResult::Proposal(workspace.propose_change(change, &note, agent.as_deref())?),
     CreateTicketFromDocument {
         id: String,
         title: String,
@@ -197,6 +203,16 @@ write_requests! {
         revision_id.as_deref(),
         &locator,
         expected_locator.as_deref(),
+    )?),
+    CreateTicketFromDiscussion {
+        /// Names this outcome forever: repeating it returns the ticket already made.
+        action_id: String,
+        discussion_id: String,
+        ticket: crate::OutcomeTicket,
+    } => WriteResult::Ticket(workspace.create_ticket_from_discussion(
+        &action_id,
+        &discussion_id,
+        &ticket,
     )?),
     [DesktopOnly] CreateWorkflowGuide => {
         WriteResult::Document(workspace.create_workflow_guide()?)
@@ -790,6 +806,7 @@ pub enum WriteResult {
     TicketTag(crate::TicketTag),
     TicketTagMove(crate::AppliedTicketTagMove),
     Activity(Activity),
+    Proposal(crate::Proposal),
     Discussion(crate::Discussion),
     DiscussionEntry(crate::DiscussionEntry),
     PlanUpdate(crate::PlanUpdate),

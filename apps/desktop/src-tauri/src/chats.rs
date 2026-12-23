@@ -43,7 +43,7 @@ use crate::folder_probe;
 mod participation;
 mod readiness;
 use crate::ticket_agents::{self, TicketAgentView};
-pub use participation::AgentSend;
+pub use participation::{AgentSend, FileAsk, asked_on};
 pub(crate) use readiness::HarnessReadiness;
 use readiness::Readiness;
 use ticketd_chat_host::attention::Rank;
@@ -3515,6 +3515,7 @@ impl Chats {
 
     /// Saves a message or queued edit with the records it mentions or quotes, so the
     /// harness is told about the links with this message (spec 21.4).
+    #[cfg(test)]
     pub async fn send_linking(
         &self,
         chat_id: &str,
@@ -3524,6 +3525,24 @@ impl Chats {
         files: Vec<AttachmentInput>,
         queue_edit: Option<QueueEditSave>,
     ) -> Outcome<()> {
+        self.send_linking_to(chat_id, text, mode, links, files, queue_edit, None)
+            .await
+    }
+
+    /// Sends a message, for a saved Agent when `recipient` names one. Who it is
+    /// for is recorded with the input's ID before the input exists, so it cannot be
+    /// sent to anyone else.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_linking_to(
+        &self,
+        chat_id: &str,
+        text: &str,
+        mode: SendMode,
+        links: &[LinkRef],
+        files: Vec<AttachmentInput>,
+        queue_edit: Option<QueueEditSave>,
+        recipient: Option<&str>,
+    ) -> Outcome<()> {
         let host = self.host()?;
         let links: Vec<_> = links.iter().cloned().map(ChatLink::from).collect();
         if let Some(edit) = queue_edit {
@@ -3531,6 +3550,10 @@ impl Chats {
                 return Err(failed("choose a queued message to edit"));
             }
             let command_id = queue_edit_save_id(&edit.command_id)?;
+            if let Some(agent) = recipient {
+                self.workspace()?
+                    .address_chat_agent(&command_id, chat_id, agent)?;
+            }
             let edit = ChatQueueEdit {
                 replaces: edit.message_ids,
                 links,
@@ -3574,6 +3597,14 @@ impl Chats {
             self.workspace()?.attachment_upload_limit()?
         };
         let attachments = Self::decode_message_attachments(text, files, limit)?;
+        if let Some(agent) = recipient {
+            let command_id = uuid::Uuid::new_v4().to_string();
+            self.workspace()?
+                .address_chat_agent(&command_id, chat_id, agent)?;
+            host.send_identified(chat_id, &command_id, text, mode, attachments, links)
+                .await?;
+            return Ok(());
+        }
         if attachments.is_empty() && links.is_empty() {
             return self.send(chat_id, text, mode).await;
         }
@@ -3835,8 +3866,14 @@ impl Chats {
     }
 
     pub async fn stop(&self, chat_id: &str) -> Outcome<()> {
-        // A Stop wins over a late answer: nothing of this Chat publishes after it.
-        self.workspace()?.stop_chat_agent_requests(chat_id)?;
+        // A Stop wins over a late answer: nothing of this Chat publishes after it. An
+        // unwritable Workspace never delays the Stop; an interrupted Turn publishes nothing.
+        let revoked = self
+            .workspace()
+            .and_then(|mut workspace| Ok(workspace.stop_chat_agent_requests(chat_id)?));
+        if let Err(error) = revoked {
+            tracing::warn!(error_code = error.code, "could not stop Agent requests");
+        }
         Ok(self.host()?.stop(chat_id).await?)
     }
 

@@ -8,7 +8,12 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { agentsClient, type Agent } from "@/features/agents/client";
+import { agentRequests } from "@/lib/api/agent-requests";
 import { discussions, type Discussion } from "@/lib/api/discussions";
+import { TicketNavigation } from "@/features/tickets/navigation";
+import { DiscussionCrumb } from "./DiscussionCrumb";
+import { forgetKept } from "./kept";
 import { useFileDiscussions } from "./use-file-discussions";
 
 vi.mock("@/lib/api/discussions", () => ({
@@ -21,6 +26,35 @@ vi.mock("@/lib/api/discussions", () => ({
     setResolved: vi.fn(),
   },
 }));
+
+vi.mock("@/lib/api/agent-requests", () => ({
+  agentRequests: {
+    list: vi.fn(),
+    preview: vi.fn(),
+    send: vi.fn(),
+    stop: vi.fn(),
+  },
+}));
+vi.mock("@/features/agents/client", () => ({
+  agentsClient: { list: vi.fn() },
+}));
+vi.mock("@/features/attachments/AttachmentPreview", () => ({
+  AttachmentPreview: ({ target }: { target: { id: string } }) => (
+    <div role="dialog" aria-label={`File ${target.id}`} />
+  ),
+}));
+
+const agent: Agent = {
+  id: "a1",
+  name: "Designer",
+  handle: "designer",
+  handle_ambiguous: false,
+  avatar: "",
+  description: "",
+  instructions: "",
+  preferences: "",
+  runs_with: { harness: "codex", model: null },
+};
 
 const region = {
   kind: "image_region" as const,
@@ -56,11 +90,13 @@ function discussion(patch: Partial<Discussion> = {}): Discussion {
       created_at: "2026-12-22T10:00:00.000Z",
       updated_at: "2026-12-22T10:00:00.000Z",
     },
+    outcomes: [],
     ...patch,
   };
 }
 
 const onViewRevision = vi.fn();
+const onLeave = vi.fn();
 
 function Harness({ revisionId }: { revisionId?: string }) {
   const { button, panel, overlay } = useFileDiscussions({
@@ -69,6 +105,7 @@ function Harness({ revisionId }: { revisionId?: string }) {
     shownLocator: "f1/bytes/screen.png",
     picture: true,
     onViewRevision,
+    onLeave,
   });
   return (
     <>
@@ -92,7 +129,15 @@ async function openPanel(user: ReturnType<typeof userEvent.setup>) {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  forgetKept();
   listed();
+  vi.mocked(agentsClient.list).mockResolvedValue([]);
+  vi.mocked(agentRequests.list).mockResolvedValue([]);
+  vi.mocked(discussions.thread).mockImplementation(async () => ({
+    discussion: discussion(),
+    entries: [discussion().first_entry!],
+    next_offset: null,
+  }));
   vi.mocked(discussions.startFile).mockResolvedValue(discussion());
   vi.mocked(discussions.relocateFile).mockResolvedValue(discussion());
 });
@@ -228,5 +273,89 @@ describe("File discussions", () => {
     expect(
       screen.queryByRole("button", { name: "View reviewed version" }),
     ).toBeNull();
+  });
+
+  test("an Agent is asked about the picked region of the bytes on screen", async () => {
+    const user = userEvent.setup();
+    vi.mocked(agentsClient.list).mockResolvedValue([agent]);
+    render(<Harness />);
+    await openPanel(user);
+    await user.click(screen.getByRole("button", { name: "Pick a region" }));
+    await user.keyboard("{Enter}");
+    await user.type(screen.getByLabelText("New comment"), "@des");
+    await user.click(
+      screen.getByRole("button", { name: "Designer @designer" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Send to Designer" }));
+
+    expect(agentRequests.send).toHaveBeenCalledWith(
+      {
+        discussionId: null,
+        documentId: null,
+        selection: null,
+        file: {
+          attachmentId: "f1",
+          revisionId: null,
+          locator: expect.objectContaining({ kind: "image_region" }),
+          expectedLocator: "f1/bytes/screen.png",
+        },
+      },
+      expect.objectContaining({ agentId: "a1", question: "@designer" }),
+    );
+    expect(discussions.startFile).not.toHaveBeenCalled();
+  });
+
+  test("a File's Chat leads back to the File at its pin", async () => {
+    const user = userEvent.setup();
+    listed(discussion());
+    const chat = render(
+      <DiscussionCrumb
+        source={{
+          discussion_id: "d1",
+          source: { kind: "attachment", id: "f1" },
+          ticket_reference: null,
+        }}
+        openTicket={null}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Back to the File" }));
+    expect(screen.getByRole("dialog", { name: "File f1" })).toBeTruthy();
+    chat.unmount();
+    render(<Harness />);
+
+    expect(await screen.findByText("This button")).toBeTruthy();
+    expect(agentRequests.send).not.toHaveBeenCalled();
+  });
+
+  test("a ticket made from a comment opens and leaves the viewer", async () => {
+    const user = userEvent.setup();
+    const openTicket = vi.fn();
+    listed(
+      discussion({
+        outcomes: [
+          {
+            id: "o1",
+            discussion_id: "d1",
+            kind: "ticket",
+            revision: null,
+            partial: false,
+            target_id: "t1",
+            quote: null,
+            editing_agent: null,
+            created_at: "2026-12-22T10:00:00.000Z",
+            target: { reference: "T-1", title: "Enlarge it", trashed: false },
+          },
+        ],
+      }),
+    );
+    render(
+      <TicketNavigation.Provider value={openTicket}>
+        <Harness />
+      </TicketNavigation.Provider>,
+    );
+    await openPanel(user);
+    await user.click(await screen.findByRole("button", { name: /T-1/ }));
+    expect(onLeave).toHaveBeenCalled();
+    expect(openTicket).toHaveBeenCalledWith("T-1");
   });
 });

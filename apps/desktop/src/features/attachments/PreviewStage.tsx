@@ -20,11 +20,16 @@ import {
 } from "@/lib/api/attachments";
 import { syncApi } from "@/lib/sync-api";
 import { DriveAccessRecovery } from "./DriveAccessRecovery";
-import { HtmlStage, type HtmlStageCommands } from "./HtmlStage";
+import {
+  HtmlStage,
+  type HtmlPlacing,
+  type HtmlStageCommands,
+} from "./HtmlStage";
 import { ImageStage } from "./ImageStage";
 import {
   PdfStage,
   type CapturePdfPosition,
+  type PdfPlacing,
   type PdfReadingPosition,
   type StageKeys,
 } from "./PdfStage";
@@ -36,6 +41,7 @@ import { extensionLabel, fileType } from "./file-words";
 import { formatProgress, formatSize } from "./format-size";
 import { openBlocked } from "./preview-actions";
 import type { Preview } from "./use-attachment-preview";
+import type { MediaPlacing } from "@/features/discussions/media-player";
 
 /** The largest file the app previews at all (100 MiB); a picture under it that is too large has too many pixels. */
 const PREVIEW_BYTES = 100 * 1024 * 1024;
@@ -45,21 +51,22 @@ function Media({
   mime,
   url,
   onError,
-  playerRef,
+  placing,
 }: {
-  playerRef?: ((node: HTMLMediaElement | null) => void) | undefined;
+  placing?: MediaPlacing | undefined;
   file: Attachment;
   mime: string;
   url: string;
   onError: () => void;
 }) {
   const media = useRef<HTMLMediaElement>(null);
+  const onPlayer = placing?.onPlayer;
   const attach = useCallback(
     (node: HTMLMediaElement | null) => {
       media.current = node;
-      playerRef?.(node);
+      onPlayer?.(node);
     },
-    [playerRef],
+    [onPlayer],
   );
   useEffect(() => {
     const element = media.current;
@@ -107,7 +114,9 @@ export function PreviewStage({
   imageControls,
   narrowPicture = false,
   pictureOverlay,
-  playerRef,
+  pdfPlacing,
+  htmlPlacing,
+  mediaPlacing,
 }: {
   preview: Preview;
   /** The viewer's stage takes focus when it opens, so the reading keys work at once. */
@@ -131,8 +140,10 @@ export function PreviewStage({
   imageControls?: ReactNode;
   /** Pins drawn over a picture. */
   pictureOverlay?: ReactNode;
-  /** The audio or video player, while one is showing. */
-  playerRef?: ((node: HTMLMediaElement | null) => void) | undefined;
+  /** A discussion's places on PDF pages and in HTML reports. */
+  pdfPlacing?: PdfPlacing | undefined;
+  htmlPlacing?: HtmlPlacing | undefined;
+  mediaPlacing?: MediaPlacing | undefined;
   narrowPicture?: boolean;
   renaming: boolean;
 }) {
@@ -433,7 +444,7 @@ export function PreviewStage({
           mime={info.media_type}
           url={mediaUrl}
           onError={preview.mediaFailed}
-          playerRef={playerRef}
+          placing={mediaPlacing}
         />
       );
   } else if (info?.status === "unavailable")
@@ -467,6 +478,7 @@ export function PreviewStage({
         keysRef={stageKeys}
         capturePosition={capturePdfPosition}
         readingPosition={pdfReadingPosition}
+        placing={pdfPlacing}
       />
     );
   } else if (
@@ -486,6 +498,7 @@ export function PreviewStage({
           setArchiveFallback({ previewKey, result })
         }
         commands={htmlStageCommands}
+        placing={htmlPlacing}
       />
     );
   } else if (

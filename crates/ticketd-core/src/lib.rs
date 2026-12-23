@@ -5,6 +5,11 @@ pub mod terminal_ipc;
 pub use search::{
     MetadataSelection, TicketMetadata, TicketMetadataPage, TicketRowPage, TicketWithUpdate,
 };
+mod agent_memory;
+pub use agent_memory::{
+    AgentMemory, MAX_MEMORY_CHARS, MemoryRecall, MemoryScope, MemoryStatus, MemoryVersion,
+    NewAgentMemory, memory_recall_isolated,
+};
 mod backlinks;
 pub use backlinks::{
     Backlink, MentionPassage, MentionPassagePage, MentioningTicket, TicketMentions,
@@ -40,13 +45,19 @@ pub use document_links::{
 mod current_work;
 mod discussions;
 mod participation;
+pub use change_checks::{ChangeBaseline, ChangeCheck, ChangeTarget};
+mod change_requests;
+pub use change_requests::ChangeRequest;
 pub use current_work::{CurrentWork, CurrentWorkGroup, CurrentWorkPlan};
 pub use discussions::{
-    AnchorState, Discussion, DiscussionAnchor, DiscussionEntry, DiscussionPage, DiscussionSource,
-    DiscussionSourceKind, DiscussionThread, FileAnchor, FileLocator, FileRevisionRef, NewSelection,
-    REGION_SCALE,
+    AnchorState, Discussion, DiscussionAnchor, DiscussionEntry, DiscussionOutcome,
+    DiscussionOutcomeKind, DiscussionPage, DiscussionSource, DiscussionSourceKind,
+    DiscussionThread, FileAnchor, FileLocator, FileRevisionRef, NewSelection, OutcomeTarget,
+    OutcomeTicket, REGION_SCALE, TicketDiscussionOrigin,
 };
-pub use participation::{AgentRequest, AgentRequestState, NewAgentRequest};
+pub use participation::{
+    AgentRequest, AgentRequestState, ChatAgentChoice, ChatAgentInput, ChatAgents, NewAgentRequest,
+};
 mod documents;
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,
@@ -227,10 +238,13 @@ pub use attachments::{
 };
 pub use ticketd_s3 as s3;
 mod agent_home;
+mod agent_templates;
 mod agents;
 mod automation_advance;
 mod automation_agents;
 mod automation_background;
+mod change_history;
+mod proposals;
 pub use automation_background::{DEFAULT_AUTOMATION_RUNS_AT_ONCE, MOST_AUTOMATION_RUNS_AT_ONCE};
 mod automation_endings;
 mod automation_examples;
@@ -240,6 +254,7 @@ mod automation_runs;
 mod automation_schedule;
 mod automation_steps;
 mod automations;
+mod change_checks;
 mod change_token;
 mod chat_suggestions;
 mod chats;
@@ -249,6 +264,7 @@ pub use activities::{
     UpdateBrief,
 };
 pub use agent_home::AgentHome;
+pub use agent_templates::{AgentTemplate, agent_templates};
 pub use agents::{Agent, AgentChanges, AgentSaved, RunsWith};
 pub use automation_advance::{AgentStart, RunAction, StartedBy, TicketData};
 pub use automation_agents::{
@@ -266,6 +282,7 @@ pub use automations::{
     AUTOMATION_TRIGGER_ID, Automation, AutomationDefinition, AutomationProblem, Check, Condition,
     NotifyTarget, Schedule, Step, StepAction, StepChange, Trigger, Weekday,
 };
+pub use change_history::{Revision, RevisionCause};
 pub use chat_suggestions::{ChatSuggestion, SuggestedTicket};
 pub use chats::addressing::{
     AddressedInput, Addressing, ChatContextReceipt, ChatSettledResult, ContextSection,
@@ -304,6 +321,9 @@ pub use project_remote::{ProjectRemoteCandidate, ProjectRemoteDetection, detect_
 pub use projects::{
     CheckoutRegistration, CheckoutRemoteMismatch, Project, ProjectArchiveOutcome,
     ProjectRemoteChange,
+};
+pub use proposals::{
+    AffectedAutomation, AppliedChange, Proposal, ProposalReview, ProposalState, ProposedChange,
 };
 pub use readiness::Readiness;
 
@@ -557,12 +577,28 @@ pub enum Error {
     },
     #[error("The connection preview changed. Preview again before confirming.")]
     ConnectSourceChanged,
+    #[error("memory '{0}' was not found")]
+    AgentMemoryNotFound(String),
+    #[error("Only an Agent's Home Chat can offer a memory.")]
+    NoHomeChat,
+    #[error("invalid memory: {0}")]
+    InvalidAgentMemory(String),
     #[error("agent '{0}' was not found")]
     AutomationAgentNotFound(String),
     #[error("{0}")]
     InvalidAgent(String),
     #[error("This Agent already has another Home Chat. Open it, or start a new one from it.")]
     AgentHomeChanged,
+    #[error("proposal '{0}' was not found")]
+    ProposalNotFound(String),
+    #[error("This proposal was already accepted or declined.")]
+    ProposalDecided,
+    #[error("This changed since you reviewed it. Look at it again, then accept.")]
+    ProposalChanged,
+    #[error("invalid proposal: {0}")]
+    InvalidProposal(String),
+    #[error("earlier configuration '{0}' was not found")]
+    RevisionNotFound(String),
     #[error("invalid agent: {0}")]
     InvalidAutomationAgent(String),
     #[error("This agent is used by {0}. Change that step first.")]
@@ -684,6 +720,12 @@ pub enum Error {
     EmptyActivityBrief,
     #[error("activity '{0}' was not found")]
     ActivityNotFound(String),
+    #[error(
+        "this discussion is not on a Document, so ticketd cannot confirm a Document change from it; ask for a change in a folder instead"
+    )]
+    ChangeTargetNotAvailable,
+    #[error("the change was not recorded: {0}")]
+    ChangeNotVerified(String),
     #[error("discussion '{0}' was not found")]
     DiscussionNotFound(String),
     #[error("comment '{0}' is not part of this discussion")]

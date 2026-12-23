@@ -111,6 +111,7 @@ fn files_live_in_a_visible_folder_identified_by_properties_with_readable_names()
         "projects",
         "automations",
         "automation_agents",
+        "agent_memories",
         "ticket_tag_layouts",
         "ticket_tag_appearances",
         "attachment_tags",
@@ -120,8 +121,8 @@ fn files_live_in_a_visible_folder_identified_by_properties_with_readable_names()
     }
     assert_eq!(
         items.len(),
-        15,
-        "one folder, twelve subfolders and two files"
+        16,
+        "one folder, thirteen subfolders and two files"
     );
 }
 

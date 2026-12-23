@@ -1,21 +1,54 @@
-//! Invitations from a Document discussion: the desktop's part. The core owns requests,
+//! Invitations from a discussion: the desktop's part. The core owns requests,
 //! the discussion's Chat and publication; this only runs what the person asked for.
 
 use std::sync::Arc;
 
 use ticketd_chat_host::{SendMode, StartSettings};
-use ticketd_core::{AgentRequest, AgentRequestState, NewAgentRequest, NewChat};
+use ticketd_core::{
+    AgentRequest, AgentRequestState, ChangeTarget, DiscussionSource, DiscussionSourceKind,
+    FileLocator, NewAgentRequest, NewChat, NewSelection,
+};
 
 use super::{Chats, Outcome, blocking, failed, managed_chat_folders};
+
+/// The location in a File a first question is about.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct FileAsk {
+    pub attachment_id: String,
+    /// The earlier revision on screen; asking about one is refused.
+    pub revision_id: Option<String>,
+    pub locator: FileLocator,
+    /// The stored bytes on screen, so a replacement is never pinned unseen.
+    pub expected_locator: Option<String>,
+}
 
 /// What the discussion composer sends.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct AgentSend {
     pub request_id: String,
-    pub discussion_id: String,
+    /// `None` starts a new discussion with the question: on `file`, on `source`, or on
+    /// `selection` or the whole of `document_id`.
+    pub discussion_id: Option<String>,
+    pub document_id: Option<String>,
+    /// A Ticket, one of its updates or a Plan, for a new discussion there.
+    #[serde(default)]
+    pub source: Option<DiscussionSource>,
+    pub selection: Option<NewSelection>,
+    #[serde(default)]
+    pub file: Option<FileAsk>,
     pub agent_id: String,
     pub question: String,
     pub excluded: Vec<String>,
+    /// Present when the send asks for a change: what its result is read from.
+    #[serde(default)]
+    pub change: Option<ChangeTarget>,
+}
+
+/// The record a new discussion is on.
+pub fn asked_on(document_id: Option<&str>, source: Option<&DiscussionSource>) -> DiscussionSource {
+    source
+        .cloned()
+        .unwrap_or_else(|| DiscussionSource::document(document_id.unwrap_or_default()))
 }
 
 impl Chats {
@@ -39,16 +72,28 @@ impl Chats {
                 return Err(failed(chats.unavailable(&harness)));
             }
             let folder = managed_chat_folders(&workspace)?.join(&send.request_id);
-            let discussion = workspace.discussion(&send.discussion_id, 1, 0)?.discussion;
-            let document = workspace.show_document(&discussion.source.id)?;
-            let title = format!(
-                "{} on {}",
-                agent.name,
-                document.title.unwrap_or(document.heading)
-            );
-            let request = workspace.request_agent(NewAgentRequest {
+            let source = match (&send.discussion_id, &send.file) {
+                (Some(id), _) => workspace.discussion(id, 1, 0)?.discussion.source,
+                (None, Some(file)) => DiscussionSource::attachment(&file.attachment_id),
+                (None, None) => asked_on(send.document_id.as_deref(), send.source.as_ref()),
+            };
+            let ticket = workspace
+                .discussion_ticket_reference(&source)?
+                .unwrap_or_default();
+            let subject = match source.kind {
+                DiscussionSourceKind::Document => {
+                    let document = workspace.show_document(&source.id)?;
+                    document.title.unwrap_or(document.heading)
+                }
+                DiscussionSourceKind::Ticket => ticket,
+                DiscussionSourceKind::TicketUpdate => format!("an update on {ticket}"),
+                DiscussionSourceKind::Attachment => workspace.attachment(&source.id)?.display_name,
+                DiscussionSourceKind::Plan => workspace.show_plan(&source.id)?.plan.name,
+            };
+            let title = format!("{} on {subject}", agent.name);
+            let draft = NewAgentRequest {
                 request_id: send.request_id,
-                discussion_id: send.discussion_id,
+                discussion_id: send.discussion_id.clone().unwrap_or_default(),
                 agent_id: send.agent_id,
                 question: send.question,
                 excluded: send.excluded,
@@ -59,7 +104,26 @@ impl Chats {
                     folder_managed: true,
                     links: Vec::new(),
                 },
-            })?;
+            };
+            let request = match (&send.change, &send.discussion_id, &send.file) {
+                (Some(change), Some(_), _) => workspace.request_change(draft, change)?,
+                (Some(_), None, _) => {
+                    return Err(failed("add the comment before asking for a change"));
+                }
+                (None, Some(_), _) => workspace.request_agent(draft)?,
+                (None, None, Some(file)) => workspace.request_agent_in_new_file_discussion(
+                    &file.attachment_id,
+                    file.revision_id.as_deref(),
+                    &file.locator,
+                    file.expected_locator.as_deref(),
+                    draft,
+                )?,
+                (None, None, None) => workspace.request_agent_in_new_discussion(
+                    &source,
+                    send.selection.as_ref(),
+                    draft,
+                )?,
+            };
             let chat = workspace.chat(&request.chat_id)?;
             if chat.folder_managed {
                 std::fs::create_dir_all(&chat.execution_folder).map_err(|error| {
