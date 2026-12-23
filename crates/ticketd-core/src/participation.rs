@@ -561,6 +561,42 @@ impl Workspace {
         }
     }
 
+    /// [`Workspace::discussion_project`], or none when its source cannot be read.
+    fn readable_discussion_project(&self, discussion_id: &str) -> Result<Option<String>, Error> {
+        match self.discussion_project(discussion_id) {
+            Err(error) if unreadable_source(&error).is_some() => Ok(None),
+            project => project,
+        }
+    }
+
+    /// What goes with words typed in a discussion's Chat once its source changed or went
+    /// away: the Agent's own sections, and that the earlier excerpt may be out of date.
+    fn context_without_source(
+        &self,
+        discussion_id: &str,
+        agent_id: &str,
+        asked: Asked<'_>,
+    ) -> Result<Vec<ContextSection>, Error> {
+        let agent = self.agent(agent_id)?;
+        let mut sections = vec![defaults_section(&agent)];
+        sections.extend(self.memory_sections(
+            &agent.id,
+            self.readable_discussion_project(discussion_id)?.as_deref(),
+            asked.harness.unwrap_or(agent.runs_with.harness.as_str()),
+            asked.question,
+            None,
+        )?);
+        sections.retain(|section| !asked.excluded.contains(&section.id));
+        sections.push(section(
+            format!("discussion:{discussion_id}:source-changed"),
+            ContextSectionKind::TaskContext,
+            "The source this discussion is about has changed or is gone. An excerpt of it \
+             given earlier in this conversation may be out of date."
+                .to_owned(),
+        ));
+        Ok(sections)
+    }
+
     /// The Agent's own sections, then where the question was asked.
     fn context_sections(
         &self,
@@ -1043,36 +1079,31 @@ impl Workspace {
                 Some(request) => workspace.change_instruction(&request.id)?,
                 None => None,
             };
-            let sections = match workspace.agent_context(
-                &discussion_id,
-                &request.agent_id,
-                Asked {
-                    question: &question,
-                    harness: Some(&harness),
-                    excluded: &excluded,
-                    change: change.as_deref(),
-                },
-            ) {
+            let asked = Asked {
+                question: &question,
+                harness: Some(&harness),
+                excluded: &excluded,
+                change: change.as_deref(),
+            };
+            let sections =
+                match workspace.agent_context(&discussion_id, &request.agent_id, asked) {
+                    Ok(sections) => Ok(sections),
+                    Err(error) => match unreadable_source(&error) {
+                        // Only a send from the discussion is about its source. Words typed
+                        // in the Chat go on without it.
+                        Some(_) if own.is_none() => workspace.context_without_source(
+                            &discussion_id,
+                            &request.agent_id,
+                            asked,
+                        ),
+                        Some(reason) => return Ok(held(reason)),
+                        None => Err(error),
+                    },
+                };
+            let sections = match sections {
                 Ok(sections) => sections,
                 Err(Error::AutomationAgentNotFound(_)) => {
                     return Ok(held("the Agent is no longer available"));
-                }
-                Err(Error::DocumentTrashed(_) | Error::DocumentNotFound(_)) => {
-                    return Ok(held("the Document is in Trash or gone"));
-                }
-                Err(Error::PlanArchived) => return Ok(held("the Plan is archived")),
-                Err(Error::PlanNotFound(_)) => return Ok(held("the Plan is gone")),
-                Err(Error::Trashed(_) | Error::NotFound(_)) => {
-                    return Ok(held("the Ticket is in Trash or gone"));
-                }
-                Err(Error::ActivityNotFound(_)) => {
-                    return Ok(held("the update it asked about is gone"));
-                }
-                Err(Error::SelectionNotFound | Error::SelectionAmbiguous) => {
-                    return Ok(held("the passage it asked about can no longer be found"));
-                }
-                Err(Error::FileLocation(_)) => {
-                    return Ok(held("the File it asked about changed or cannot be read"));
                 }
                 Err(error) => return Err(error),
             };
@@ -1081,7 +1112,7 @@ impl Workspace {
                     "what you asked about changed since you sent this; review it and send again",
                 ));
             }
-            let project = workspace.discussion_project(&discussion_id)?;
+            let project = workspace.readable_discussion_project(&discussion_id)?;
             let retire_session = workspace.session_holds_withdrawn_memory(
                 chat_id,
                 &request.agent_id,
@@ -1379,6 +1410,24 @@ fn file_words(pinned: &FileRevisionRef) -> (Option<String>, Option<String>) {
         }
         FileLocator::PdfRegion { excerpt, .. } => (kept(excerpt), None),
         FileLocator::HtmlPassage { quote, excerpt, .. } => (kept(quote), kept(excerpt)),
+    }
+}
+
+/// Why a discussion's source cannot be quoted now, or `None` for any other failure.
+fn unreadable_source(error: &Error) -> Option<&'static str> {
+    match error {
+        Error::DocumentTrashed(_) | Error::DocumentNotFound(_) => {
+            Some("the Document is in Trash or gone")
+        }
+        Error::PlanArchived => Some("the Plan is archived"),
+        Error::PlanNotFound(_) => Some("the Plan is gone"),
+        Error::Trashed(_) | Error::NotFound(_) => Some("the Ticket is in Trash or gone"),
+        Error::ActivityNotFound(_) => Some("the update it asked about is gone"),
+        Error::SelectionNotFound | Error::SelectionAmbiguous => {
+            Some("the passage it asked about can no longer be found")
+        }
+        Error::FileLocation(_) => Some("the File it asked about changed or cannot be read"),
+        _ => None,
     }
 }
 

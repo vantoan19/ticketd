@@ -386,6 +386,68 @@ fn a_changed_or_removed_passage_holds_the_waiting_input() {
 }
 
 #[test]
+fn words_typed_in_the_chat_are_not_held_when_the_source_changed_or_went_away() {
+    for gone in [
+        "# Checkout\n\nNothing about it now.",
+        "trash the Document",
+    ] {
+        let mut f = fixture();
+        let request = f.ask("request-1", "Can it charge twice?");
+        f.send(&request, "Can it charge twice?");
+        f.answer(&request, "turn-1", "Yes.");
+        f.workspace.publish_agent_answers().unwrap();
+        if gone == "trash the Document" {
+            f.workspace
+                .set_document_trashed(&f.document, true)
+                .unwrap();
+        } else {
+            edit(&mut f, gone);
+        }
+
+        let typed = f
+            .workspace
+            .save_chat_input(None, &request.chat_id, "thanks, one more thing")
+            .unwrap();
+        let Addressing::Addressed(input) = f
+            .workspace
+            .address_chat_input(&request.chat_id, &typed.id)
+            .unwrap()
+        else {
+            panic!("typed words go on: {gone}");
+        };
+        assert_eq!(input.participant, f.agent);
+        assert!(input.sections[0].body.contains("Find duplicate charges."));
+        let task: Vec<_> = input
+            .sections
+            .iter()
+            .filter(|section| section.kind == ContextSectionKind::TaskContext)
+            .collect();
+        assert_eq!(task.len(), 1, "{task:?}");
+        assert!(task[0].body.contains("changed or is gone"), "{task:?}");
+        assert!(task[0].body.contains("out of date"), "{task:?}");
+        assert!(!task[0].body.contains("retry"), "{task:?}");
+    }
+}
+
+#[test]
+fn typed_words_wait_when_the_agent_is_gone_as_well_as_the_source() {
+    let mut f = fixture();
+    let request = f.ask("request-1", "Can it charge twice?");
+    edit(&mut f, "# Checkout\n\nNothing about it now.");
+    f.workspace.delete_automation_agent(&f.agent).unwrap();
+    let typed = f
+        .workspace
+        .save_chat_input(None, &request.chat_id, "one more thing")
+        .unwrap();
+    assert!(matches!(
+        f.workspace
+            .address_chat_input(&request.chat_id, &typed.id)
+            .unwrap(),
+        Addressing::Held { reason } if reason.contains("Agent")
+    ));
+}
+
+#[test]
 fn an_edit_to_the_agents_defaults_applies_without_holding() {
     let mut f = fixture();
     let request = f.ask("request-1", "Can it charge twice?");
@@ -1362,15 +1424,16 @@ fn a_trashed_ticket_holds_the_send_and_keeps_the_answer_unpublished() {
     f.answer(&request, "turn-1", "No.");
 
     assert!(f.workspace.publish_agent_answers().unwrap().is_empty());
+    // Words typed in the Chat are not about the source, so they still go.
     let message = f
         .workspace
-        .save_chat_input(Some("request-2"), &request.chat_id, "Sure?")
+        .save_chat_input(None, &request.chat_id, "Sure?")
         .unwrap();
     assert!(matches!(
         f.workspace
             .address_chat_input(&request.chat_id, &message.id)
             .unwrap(),
-        Addressing::Held { .. }
+        Addressing::Addressed(_)
     ));
     f.workspace
         .set_trashed(&ticket.reference, false, None)
