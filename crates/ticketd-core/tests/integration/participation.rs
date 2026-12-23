@@ -599,6 +599,70 @@ fn the_harness_is_told_the_target_only_for_a_change_request() {
 }
 
 #[test]
+fn the_preview_of_a_change_request_is_what_is_sent() {
+    let mut f = fixture();
+    let adviser = f
+        .workspace
+        .create_agent(AgentChanges {
+            name: Some("Ledger".into()),
+            ..AgentChanges::default()
+        })
+        .unwrap()
+        .agent
+        .id;
+    f.workspace
+        .update_agent(
+            &f.agent,
+            AgentChanges {
+                advisers: Some(vec![adviser]),
+                ..AgentChanges::default()
+            },
+        )
+        .unwrap();
+    // The discussion's Chat exists, which the advisers' instructions name.
+    f.ask("request-1", "Is it safe?");
+    let target = ChangeTarget::Document {
+        id: f.document.clone(),
+    };
+    let excluded = vec![format!("discussion:{}:surrounding", f.discussion)];
+    let preview = f
+        .workspace
+        .preview_agent_context(&f.discussion, &f.agent, "Cap retries.", &excluded)
+        .and_then(|sections| {
+            f.workspace.complete_context_preview(
+                sections,
+                Some(&f.discussion),
+                &f.agent,
+                Some(&target),
+            )
+        })
+        .unwrap();
+
+    let mut draft = f.draft("change-1", "Cap retries.");
+    draft.excluded = excluded;
+    let request = f.workspace.request_change(draft, &target).unwrap();
+    let message = f
+        .workspace
+        .save_chat_input(Some("change-1"), &request.chat_id, "Cap retries.")
+        .unwrap();
+    let addressing = f
+        .workspace
+        .address_chat_input(&request.chat_id, &message.id)
+        .unwrap();
+    let Addressing::Addressed(sent) = f
+        .workspace
+        .extend_lead_addressing(&request.chat_id, addressing)
+        .unwrap()
+    else {
+        panic!("the request should be addressed");
+    };
+
+    assert_eq!(preview, sent.sections);
+    assert!(preview.iter().any(|s| s.id.ends_with(":change")));
+    assert!(preview.iter().any(|s| s.id.ends_with(":advisers")));
+}
+
+#[test]
 fn a_request_id_names_one_change_and_an_unreadable_target_creates_nothing() {
     let mut f = fixture();
     f.ask("request-1", "Is it safe?");

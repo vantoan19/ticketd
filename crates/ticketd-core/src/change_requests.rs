@@ -166,19 +166,22 @@ impl Workspace {
 
     /// What the Harness is told about where a requested change belongs.
     pub(crate) fn change_instruction(&self, request_id: &str) -> Result<Option<String>, Error> {
-        Ok(self.change_baseline(request_id)?.map(|baseline| {
-            let place = match &baseline.target {
-                ChangeTarget::Document { id } => format!(
-                    "Edit the Document `{id}` with `ticketd document` commands. Read it first."
-                ),
-                ChangeTarget::Folder { path } => {
-                    format!("Make the change in the folder {path:?}.")
-                }
-            };
-            format!(
-                "The person asks for a change.\n{place}\nticketd reads that target itself to \
-                 see what changed. If you cannot make all of it, say what is left."
-            )
-        }))
+        Ok(self
+            .change_baseline(request_id)?
+            .map(|baseline| instruction(&baseline.target)))
     }
+}
+
+/// What a request for a change tells the Harness about its target.
+pub(crate) fn instruction(target: &ChangeTarget) -> String {
+    let place = match target {
+        ChangeTarget::Document { id } => {
+            format!("Edit the Document `{id}` with `ticketd document` commands. Read it first.")
+        }
+        ChangeTarget::Folder { path } => format!("Make the change in the folder {path:?}."),
+    };
+    format!(
+        "The person asks for a change.\n{place}\nticketd reads that target itself to see what \
+         changed. If you cannot make all of it, say what is left."
+    )
 }

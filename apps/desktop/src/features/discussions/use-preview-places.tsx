@@ -37,9 +37,14 @@ export function usePreviewPlaces({
   active,
   onActive,
   onPin,
+  draft,
+  setDraft,
 }: {
+  /** The place picked for the comment being written, kept by the caller. */
+  draft: FileLocator | null;
+  setDraft: (draft: FileLocator | null) => void;
   kind: PreviewPlaceKind | null;
-  /** The bytes on screen: a place drafted on others is dropped. */
+  /** The bytes on screen: picking on others is abandoned. */
   shown: string;
   items: Discussion[];
   onScreen: (item: Discussion) => boolean;
@@ -47,7 +52,6 @@ export function usePreviewPlaces({
   onActive: (id: string) => void;
   onPin: (id: string) => void;
 }) {
-  const [draft, setDraft] = useState<FileLocator | null>(null);
   const [picking, setPicking] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [reader, setReader] = useState<PdfReader | null>(null);
@@ -72,7 +76,6 @@ export function usePreviewPlaces({
   const [seen, setSeen] = useState(shown);
   if (seen !== shown) {
     setSeen(shown);
-    setDraft(null);
     setPicking(false);
     setNote(null);
     setSeek(null);
@@ -276,14 +279,12 @@ export function usePreviewPlaces({
   };
 
   return {
-    draft,
     pdf,
     html,
     media,
     controls,
     reference,
     show,
-    clear: () => setDraft(null),
     stopPicking: () => setPicking(false),
   };
 }

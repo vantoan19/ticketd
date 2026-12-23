@@ -202,14 +202,73 @@ afterEach(() => {
 
 describe("asking a saved Agent from a discussion", () => {
   it("sends nothing until Send, even for a pasted handle", async () => {
+    vi.mocked(discussions.start).mockResolvedValue(discussion);
     render(<Wrapped />);
     await openPanel();
     await screen.findByRole("button", { name: "Ask an Agent" });
     type("New comment", "@payment-reviewer run it");
-    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+    expect(agentRequests.send).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Comment only" }));
     await waitFor(() => expect(discussions.start).toHaveBeenCalled());
     expect(agentRequests.send).not.toHaveBeenCalled();
   });
+
+  it("asks the Agent whose complete handle begins the words", async () => {
+    render(<Wrapped />);
+    await openPanel();
+    await screen.findByRole("button", { name: "Ask an Agent" });
+    type("New comment", "@release-helper is this safe?");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Send to Release Helper" }),
+    );
+    await waitFor(() =>
+      expect(agentRequests.send).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          agentId: "a2",
+          question: "@release-helper is this safe?",
+        }),
+      ),
+    );
+    expect(discussions.start).not.toHaveBeenCalled();
+  });
+
+  it("keeps an unknown @word an ordinary comment", async () => {
+    vi.mocked(discussions.start).mockResolvedValue(discussion);
+    render(<Wrapped />);
+    await openPanel();
+    await screen.findByRole("button", { name: "Ask an Agent" });
+    type("New comment", "@sam can you look?");
+    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+    await waitFor(() => expect(discussions.start).toHaveBeenCalled());
+  });
+
+  it.each([
+    ["was deleted", () => Promise.resolve([])],
+    ["cannot be loaded", () => Promise.reject(new Error("unreadable"))],
+  ])(
+    "keeps a follow-up and says why when its Agent %s",
+    async (_case, list) => {
+      vi.mocked(agentsClient.list).mockImplementation(list);
+      vi.mocked(discussions.list).mockResolvedValue(page(discussion));
+      vi.mocked(agentRequests.list).mockResolvedValue([
+        request({ state: "answered" }),
+      ]);
+      vi.mocked(discussions.reply).mockResolvedValue(entry("Noted"));
+      render(<Wrapped />);
+      await openPanel();
+      await screen.findByRole("textbox", { name: "Your reply" });
+      type("Your reply", "And refunds?");
+      await screen.findByText(/can’t be sent to an Agent/);
+      const box = screen.getByRole("textbox", { name: "Your reply" });
+      fireEvent.keyDown(box, { key: "Enter", metaKey: true });
+      expect(discussions.reply).not.toHaveBeenCalled();
+      expect((box as HTMLTextAreaElement).value).toBe("And refunds?");
+      fireEvent.click(screen.getByRole("button", { name: "Comment only" }));
+      await waitFor(() => expect(discussions.reply).toHaveBeenCalled());
+      expect(agentRequests.send).not.toHaveBeenCalled();
+    },
+  );
 
   it("picks a mentioned Agent and sends the words as written", async () => {
     render(<Wrapped />);
@@ -371,6 +430,85 @@ describe("asking a saved Agent from a discussion", () => {
           change: { kind: "folder", path: "/work/checkout" },
         }),
       ),
+    );
+  });
+
+  it("keeps a skipped item and the change target with the draft until it is sent", async () => {
+    vi.mocked(discussions.list).mockResolvedValue(page(discussion));
+    vi.mocked(agentRequests.list).mockResolvedValue([
+      request({ state: "answered" }),
+    ]);
+    render(<Wrapped />);
+    await openPanel();
+    await screen.findByRole("button", { name: "Send to Payment Reviewer" });
+    type("Your reply", "Cap retries.");
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Reply only" }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    fireEvent.click(
+      await screen.findByRole("menuitemradio", {
+        name: "Change this Document",
+      }),
+    );
+    // The reply's Context, below the new comment's own composer.
+    fireEvent.click(screen.getByRole("button", { name: "Context" }));
+    const quoted = await screen.findByRole("region", {
+      name: "Quoted from the Document",
+    });
+    fireEvent.click(quoted.querySelector("input")!);
+    fireEvent.click(screen.getByRole("button", { name: "Close comments" }));
+    await openPanel();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Send to Payment Reviewer" }),
+    );
+    await waitFor(() =>
+      expect(agentRequests.send).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          excluded: ["discussion:new:passage"],
+          change: { kind: "document", id: "doc" },
+        }),
+      ),
+    );
+    // Both were for that one message.
+    await screen.findByRole("button", { name: "Reply only" });
+  });
+
+  it("previews the change being asked for, which cannot be left out", async () => {
+    vi.mocked(agentRequests.preview).mockResolvedValue([
+      {
+        id: "discussion:d1:change",
+        version: "1",
+        kind: "task_context",
+        body: "The person asks for a change.",
+      },
+    ]);
+    vi.mocked(discussions.list).mockResolvedValue(page(discussion));
+    vi.mocked(agentRequests.list).mockResolvedValue([
+      request({ state: "answered" }),
+    ]);
+    render(<Wrapped />);
+    await openPanel();
+    await screen.findByRole("button", { name: "Send to Payment Reviewer" });
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Reply only" }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    fireEvent.click(
+      await screen.findByRole("menuitemradio", {
+        name: "Change this Document",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Context" }));
+    const asked = await screen.findByRole("region", { name: "Change request" });
+    expect(asked.querySelector("input")).toBeNull();
+    expect(agentRequests.preview).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "a1",
+      "",
+      [],
+      { kind: "document", id: "doc" },
     );
   });
 });

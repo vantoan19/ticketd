@@ -411,6 +411,52 @@ impl Workspace {
         })
     }
 
+    /// What the send adds to a previewed context: the change it asks for and the
+    /// Agent's advisers. `discussion_id` is `None` for a comment not yet written. Reads
+    /// only.
+    pub fn complete_context_preview(
+        &self,
+        sections: Vec<ContextSection>,
+        discussion_id: Option<&str>,
+        agent_id: &str,
+        change: Option<&crate::ChangeTarget>,
+    ) -> Result<Vec<ContextSection>, Error> {
+        let mut sections = sections;
+        let id = discussion_id.unwrap_or(NEW_DISCUSSION);
+        if let Some(target) = change {
+            // Where `context_sections` puts it: before the quoted words.
+            let at = sections
+                .iter()
+                .position(|section| section.kind == ContextSectionKind::TaskContext)
+                .unwrap_or(sections.len());
+            sections.insert(
+                at,
+                section(
+                    format!("discussion:{id}:change"),
+                    ContextSectionKind::TaskContext,
+                    crate::change_requests::instruction(target),
+                ),
+            );
+        }
+        // A Chat not created yet has no ID to name.
+        let chat = match discussion_id {
+            Some(discussion_id) => self.discussion_chat(discussion_id)?,
+            None => None,
+        };
+        let chat = chat.as_deref().unwrap_or(NEW_DISCUSSION);
+        let addressing = Addressing::Addressed(AddressedInput {
+            participant: agent_id.to_owned(),
+            sections,
+            retire_session: false,
+        });
+        match self.extend_lead_addressing(chat, addressing)? {
+            Addressing::Addressed(input) => Ok(input.sections),
+            Addressing::Ordinary | Addressing::Held { .. } => {
+                Err(Error::Chat("the context could not be previewed".to_owned()))
+            }
+        }
+    }
+
     /// A question on a whole Plan. A requirement is asked about on the spec Document, so
     /// only its reference is given here.
     fn plan_place(&self, plan_id: &str) -> Result<Place, Error> {

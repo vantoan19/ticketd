@@ -23,7 +23,9 @@ export function AdviceNotes({
   reloadKey,
   unanswered = false,
   resumable = false,
+  onLeave,
 }: {
+  onLeave?: (() => void) | undefined;
   /** The discussion's Chat, where the lead asked. */
   chatId: string;
   requestId: string;
@@ -79,13 +81,15 @@ export function AdviceNotes({
           : advice.with_next_message
             ? `Advice from ${advice.adviser_name} arrived. It goes with your next message`
             : STATUS[advice.state]?.(advice.adviser_name);
-        const open = () =>
-          advice.chat_id &&
+        const open = () => {
+          if (!advice.chat_id) return;
+          onLeave?.();
           requestChat({
             kind: "open",
             chatId: advice.chat_id,
             retention: "active",
           });
+        };
         return (
           <li key={advice.id} className="document-discussion-actions">
             {status && (

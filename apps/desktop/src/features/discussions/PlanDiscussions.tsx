@@ -72,7 +72,7 @@ export function PlanDiscussions({
 
   const start = async () => {
     const words = draft.trim();
-    if (!words) return;
+    if (!words) return false;
     const saved = await onPlan.write(
       JSON.stringify(["start", words]),
       "add the comment",
@@ -80,6 +80,7 @@ export function PlanDiscussions({
         discussions.start({ kind: "plan", id: planId }, null, words, requestId),
     );
     if (saved) setDraft("");
+    return saved;
   };
 
   const ask = async (agentId: string, excluded: string[]) => {
