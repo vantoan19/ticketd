@@ -10,6 +10,7 @@ use std::fmt::Write;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
 
+use crate::chats::addressing::ParticipantKey;
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 use crate::{Error, Workspace};
 
@@ -84,6 +85,16 @@ fn read_home(connection: &Connection, agent_id: &str) -> Result<AgentHome, Error
     })
 }
 
+fn home_agent_of(connection: &Connection, chat_id: &str) -> Result<Option<String>, Error> {
+    Ok(connection
+        .query_row(
+            "SELECT agent_id FROM agent_home_chats WHERE chat_id = ?1",
+            [chat_id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
 impl Workspace {
     pub fn agent_home(&self, agent_id: &str) -> Result<AgentHome, Error> {
         crate::read_scope::run(&self.connection, |connection| {
@@ -106,7 +117,7 @@ impl Workspace {
             while let Some(row) = rows.next()? {
                 // A guest's session is kept per Project, as `<agent>/project:<id>`.
                 let participant: String = row.get(0)?;
-                let agent_id = participant.split('/').next().unwrap_or_default();
+                let agent_id = ParticipantKey::parse(&participant).agent_id;
                 by_agent
                     .entry(agent_id.to_owned())
                     .or_default()
@@ -151,13 +162,7 @@ impl Workspace {
         replaces: Option<&str>,
     ) -> Result<(), Error> {
         crate::write_scope::run(&self.connection, |tx| {
-            let bound: Option<String> = tx
-                .query_row(
-                    "SELECT agent_id FROM agent_home_chats WHERE chat_id = ?1",
-                    [chat_id],
-                    |row| row.get(0),
-                )
-                .optional()?;
+            let bound = home_agent_of(tx, chat_id)?;
             if let Some(owner) = bound {
                 return if owner == agent_id {
                     Ok(())
@@ -179,14 +184,7 @@ impl Workspace {
 
     /// The Agent this Chat is, or was, a Home of.
     pub fn home_chat_agent(&self, chat_id: &str) -> Result<Option<String>, Error> {
-        Ok(self
-            .connection
-            .query_row(
-                "SELECT agent_id FROM agent_home_chats WHERE chat_id = ?1",
-                [chat_id],
-                |row| row.get(0),
-            )
-            .optional()?)
+        home_agent_of(&self.connection, chat_id)
     }
 
     /// What a new Turn in this Chat carries about its saved Agent: `None` for a Chat
@@ -194,14 +192,7 @@ impl Workspace {
     /// It is read for each Turn, so an edit applies from the next one.
     pub fn agent_turn_context(&self, chat_id: &str) -> Result<Option<String>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            let agent_id: Option<String> = connection
-                .query_row(
-                    "SELECT agent_id FROM agent_home_chats WHERE chat_id = ?1",
-                    [chat_id],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let Some(agent_id) = agent_id else {
+            let Some(agent_id) = home_agent_of(connection, chat_id)? else {
                 return Ok(None);
             };
             let agent = crate::agents::read_agent(connection, &agent_id)?;

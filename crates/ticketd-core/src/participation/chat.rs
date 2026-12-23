@@ -9,6 +9,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use super::{defaults_section, held, input_of, stored};
+use crate::chats::addressing::ParticipantKey;
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::{AddressedInput, Addressing, Error, Workspace};
 
@@ -218,7 +219,11 @@ impl Workspace {
             Some(discussion) => (agent.id.clone(), self.discussion_project(&discussion)?),
             None => match self.resolve_chat_project(chat_id)? {
                 Some(project) => (
-                    format!("{}/project:{}", agent.id, project.id),
+                    ParticipantKey {
+                        agent_id: &agent.id,
+                        project_id: Some(&project.id),
+                    }
+                    .to_string(),
                     Some(project.id),
                 ),
                 None => (agent.id.clone(), None),

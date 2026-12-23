@@ -8,9 +8,9 @@
 //! [`Workspace::address_chat_input`] and publication is decided from committed Chat
 //! facts by [`Workspace::publish_agent_answers`].
 
+use crate::chats::addressing::quoted;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 pub(crate) mod chat;
 pub use chat::{ChatAgentChoice, ChatAgentInput, ChatAgents};
@@ -219,26 +219,16 @@ fn input_of(connection: &Connection, request_id: &str) -> Result<Option<String>,
         )
         .optional()?
         .flatten();
-    let command = command.as_deref().unwrap_or(request_id);
-    Ok(crate::write_scope::request_outcome(connection, command)?
+    saved_input(connection, command.as_deref().unwrap_or(request_id))
+}
+
+/// The Chat input the host saved under a command ID, if it has.
+pub(crate) fn saved_input(
+    connection: &Connection,
+    command_id: &str,
+) -> Result<Option<String>, Error> {
+    Ok(crate::write_scope::request_outcome(connection, command_id)?
         .and_then(|(_, outcome)| serde_json::from_str::<String>(&outcome).ok()))
-}
-
-fn version(body: &str) -> String {
-    Sha256::digest(body.as_bytes())
-        .iter()
-        .take(8)
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
-fn section(id: String, kind: ContextSectionKind, body: String) -> ContextSection {
-    ContextSection {
-        id,
-        version: version(&body),
-        kind,
-        body,
-    }
 }
 
 /// Section IDs chosen before the discussion existed, under its own ID.
@@ -251,23 +241,21 @@ fn in_discussion(sections: &[String], discussion_id: &str) -> Vec<String> {
         .collect()
 }
 
-fn quoted(text: &str) -> String {
-    text.lines()
-        .map(|line| format!("> {line}"))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 /// Who the Agent is, sent with every Turn addressed to it.
 fn defaults_section(agent: &Agent) -> ContextSection {
-    let mut defaults = format!("You are {}.", agent.name);
+    profile_section(agent, format!("You are {}.", agent.name))
+}
+
+/// An Agent's defaults: `opening`, then its instructions and preferences.
+pub(crate) fn profile_section(agent: &Agent, opening: String) -> ContextSection {
+    let mut defaults = opening;
     for part in [&agent.instructions, &agent.preferences] {
         if !part.trim().is_empty() {
             defaults.push_str("\n\n");
             defaults.push_str(part.trim());
         }
     }
-    section(
+    ContextSection::new(
         format!("agent:{}:defaults", agent.id),
         ContextSectionKind::AgentDefaults,
         defaults,
@@ -591,7 +579,7 @@ impl Workspace {
             None,
         )?);
         sections.retain(|section| !asked.excluded.contains(&section.id));
-        sections.push(section(
+        sections.push(ContextSection::new(
             format!("discussion:{discussion_id}:source-changed"),
             ContextSectionKind::TaskContext,
             "The source this discussion is about has changed or is gone. An excerpt of it \
@@ -638,20 +626,20 @@ impl Workspace {
         // Before the quoted words, and never left out: it is what was asked for.
         sections.retain(|section| !asked.excluded.contains(&section.id));
         if let Some(change) = asked.change {
-            sections.push(section(
+            sections.push(ContextSection::new(
                 format!("discussion:{discussion_id}:change"),
                 ContextSectionKind::TaskContext,
                 change.to_owned(),
             ));
         }
         let kept = sections.len();
-        sections.push(section(
+        sections.push(ContextSection::new(
             format!("discussion:{discussion_id}:passage"),
             ContextSectionKind::TaskContext,
             passage,
         ));
         if let Some(excerpt) = excerpt {
-            sections.push(section(
+            sections.push(ContextSection::new(
                 format!("discussion:{discussion_id}:surrounding"),
                 ContextSectionKind::TaskContext,
                 format!("Surrounding paragraph:\n{}", quoted(&excerpt)),
@@ -978,7 +966,7 @@ impl Workspace {
             excluded: &[],
         })?;
         if !memories.is_empty() && !crate::memory_recall_isolated(harness) {
-            return Ok(vec![section(
+            return Ok(vec![ContextSection::new(
                 WITHHELD_MEMORY.to_owned(),
                 ContextSectionKind::Memory,
                 String::new(),

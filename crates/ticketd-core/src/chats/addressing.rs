@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::{ChatDelivery, ChatMessage, ChatRole, ChatTurnState, Error, Workspace};
@@ -114,6 +115,58 @@ pub struct ContextSection {
     pub version: String,
     pub kind: ContextSectionKind,
     pub body: String,
+}
+
+impl ContextSection {
+    /// A section versioned by its own words.
+    pub(crate) fn new(id: String, kind: ContextSectionKind, body: String) -> Self {
+        let version = Sha256::digest(body.as_bytes())
+            .iter()
+            .take(8)
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        Self {
+            id,
+            version,
+            kind,
+            body,
+        }
+    }
+}
+
+/// Words from a record, marked as quoted in what a Harness receives.
+pub(crate) fn quoted(text: &str) -> String {
+    text.lines()
+        .map(|line| format!("> {line}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Whose session an addressed input goes to: an Agent's, or its session for one Project,
+/// written `<agent>` or `<agent>/project:<id>`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ParticipantKey<'a> {
+    pub agent_id: &'a str,
+    pub project_id: Option<&'a str>,
+}
+
+impl<'a> ParticipantKey<'a> {
+    pub(crate) fn parse(key: &'a str) -> Self {
+        let (agent_id, scope) = key.split_once('/').unwrap_or((key, ""));
+        Self {
+            agent_id,
+            project_id: scope.strip_prefix("project:"),
+        }
+    }
+}
+
+impl std::fmt::Display for ParticipantKey<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.project_id {
+            Some(project) => write!(f, "{}/project:{project}", self.agent_id),
+            None => f.write_str(self.agent_id),
+        }
+    }
 }
 
 /// An input addressed to a participant.

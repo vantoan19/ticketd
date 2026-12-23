@@ -9,9 +9,10 @@
 
 use std::fmt::Write;
 
+use crate::chats::addressing::{ParticipantKey, quoted};
+use crate::participation::{profile_section, saved_input};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
@@ -241,55 +242,16 @@ fn direct_question(adviser: &Agent) -> String {
     )
 }
 
-/// The saved Chat input of an attempt: the host records it under the command ID.
-fn input_of(connection: &Connection, command_id: &str) -> Result<Option<String>, Error> {
-    Ok(crate::write_scope::request_outcome(connection, command_id)?
-        .and_then(|(_, outcome)| serde_json::from_str::<String>(&outcome).ok()))
-}
-
-fn section(id: String, kind: ContextSectionKind, body: String) -> ContextSection {
-    let version = Sha256::digest(body.as_bytes())
-        .iter()
-        .take(8)
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    ContextSection {
-        id,
-        version,
-        kind,
-        body,
-    }
-}
-
-fn quoted(text: &str) -> String {
-    text.lines()
-        .map(|line| format!("> {line}"))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// A participant is an Agent, or an Agent's session for one Project.
-fn agent_of(participant: &str) -> &str {
-    participant
-        .split_once('/')
-        .map_or(participant, |(agent, _)| agent)
-}
-
 impl Workspace {
     /// The Agent that answers in this Chat: the addressed participant, or the Agent whose
     /// Home it is.
     fn lead_of(&self, chat_id: &str) -> Result<Option<String>, Error> {
         if let Some(participant) = self.chat_participant(chat_id)? {
-            return Ok(Some(agent_of(&participant).to_owned()));
+            return Ok(Some(
+                ParticipantKey::parse(&participant).agent_id.to_owned(),
+            ));
         }
-        Ok(self
-            .connection
-            .query_row(
-                "SELECT agent_id FROM agent_home_chats WHERE chat_id = ?1",
-                [chat_id],
-                |row| row.get(0),
-            )
-            .optional()?)
+        self.home_chat_agent(chat_id)
     }
 
     /// The advice whose adviser answers in this Chat, if it is an advice Chat.
@@ -424,7 +386,7 @@ impl Workspace {
     fn advice_view(&self, request: Stored) -> Result<Advice, Error> {
         let mut advice = request.advice;
         let sent = match &request.command_id {
-            Some(command) => input_of(&self.connection, command)?,
+            Some(command) => saved_input(&self.connection, command)?,
             None => None,
         };
         advice.state = match request.state.as_str() {
@@ -497,7 +459,7 @@ impl Workspace {
                 }
                 let (chat_id, command_id) = match (request.advice.chat_id, request.command_id) {
                     (Some(chat), Some(command)) => {
-                        if input_of(&workspace.connection, &command)?.is_some() {
+                        if saved_input(&workspace.connection, &command)?.is_some() {
                             continue;
                         }
                         (chat, command)
@@ -560,7 +522,7 @@ impl Workspace {
         let (Some(chat_id), Some(command)) = (&request.advice.chat_id, &request.command_id) else {
             return Ok(None);
         };
-        let Some(message) = input_of(&self.connection, command)? else {
+        let Some(message) = saved_input(&self.connection, command)? else {
             return Ok(None);
         };
         Ok(match self.chat_settled_result(chat_id, &message) {
@@ -792,22 +754,12 @@ impl Workspace {
                     reason: direct_question(&adviser),
                 }));
             }
-            let mut defaults = format!(
+            let opening = format!(
                 "You are {}. Another Agent asked you for advice. Answer its question; it stays \
                  responsible for what is published, and you cannot ask anyone else.",
                 adviser.name
             );
-            for part in [&adviser.instructions, &adviser.preferences] {
-                if !part.trim().is_empty() {
-                    defaults.push_str("\n\n");
-                    defaults.push_str(part.trim());
-                }
-            }
-            let mut sections = vec![section(
-                format!("agent:{}:defaults", adviser.id),
-                ContextSectionKind::AgentDefaults,
-                defaults,
-            )];
+            let mut sections = vec![profile_section(&adviser, opening)];
             // The adviser recalls its own memories, in the scope of the lead's work.
             let lead_chat = &request.advice.lead_chat_id;
             let project = match workspace.chat_discussion(lead_chat)? {
@@ -889,7 +841,7 @@ impl Workspace {
             return Ok(base);
         };
         self.read(|workspace| {
-            let lead = workspace.agent(agent_of(&address.participant))?;
+            let lead = workspace.agent(ParticipantKey::parse(&address.participant).agent_id)?;
             // An input without its recipient's defaults is a Home Chat's, whose defaults
             // carry the advisers. Adding a defaults section here would replace them.
             let carries_defaults = address
@@ -897,7 +849,7 @@ impl Workspace {
                 .iter()
                 .any(|section| section.kind == ContextSectionKind::AgentDefaults);
             if carries_defaults && let Some(guide) = workspace.adviser_guide(chat_id, &lead)? {
-                address.sections.push(section(
+                address.sections.push(ContextSection::new(
                     format!("agent:{}:advisers", lead.id),
                     ContextSectionKind::AgentDefaults,
                     guide,
@@ -916,13 +868,13 @@ impl Workspace {
                     } else {
                         format!("Advice {name} gave before the interruption")
                     };
-                    address.sections.push(section(
+                    address.sections.push(ContextSection::new(
                         id,
                         ContextSectionKind::TaskContext,
                         format!("{when}:\n{}", quoted(answer)),
                     ));
                 } else if request.state == "open" {
-                    address.sections.push(section(
+                    address.sections.push(ContextSection::new(
                         format!("{id}:pending"),
                         ContextSectionKind::TaskContext,
                         format!(
