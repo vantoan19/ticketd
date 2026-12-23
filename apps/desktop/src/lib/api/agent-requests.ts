@@ -31,7 +31,7 @@ const requestSchema = lazySchema(() =>
   }),
 );
 
-const sectionSchema = lazySchema(() =>
+export const sectionSchema = lazySchema(() =>
   z.object({
     id: z.string(),
     version: z.string(),

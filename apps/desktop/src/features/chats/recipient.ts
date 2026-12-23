@@ -1,4 +1,6 @@
+import type { LinkRef } from "@/features/chats/client";
 import type { ComposerControls } from "@/features/chats/model";
+import type { ContextSection } from "@/lib/api/agent-requests";
 
 /** A saved Agent the composer can address. Harness sub-agents are never offered. */
 export type AgentChoice = { id: string; name: string; handle: string };
@@ -7,6 +9,37 @@ export type AgentChoice = { id: string; name: string; handle: string };
 export type ChatAgents = {
   choices: AgentChoice[];
   inputs: { message_id: string; agent_id: string; agent_name: string }[];
+  /** Agents that cannot be asked here, with why. */
+  elsewhere?: (AgentChoice & { reason: string })[] | undefined;
+  /** Who answers words with no recipient; null in an ordinary Chat. */
+  answering?: AgentChoice | null | undefined;
+  /** Saved inputs that leave context out. */
+  skipped?: { message_id: string; excluded: string[] }[] | undefined;
+};
+
+/** What a composer shows of the context its next message would be given. */
+export type ComposerContext = {
+  /** Who answers with no recipient chosen; null is the Chat's own Harness. */
+  answering: AgentChoice | null;
+  load: (
+    recipient: string | undefined,
+    text: string,
+    links: LinkRef[],
+  ) => Promise<ContextSection[]>;
+};
+
+/** Where a previewed message would go: a Chat, or a Home Chat not created yet. */
+export type ContextAsk = {
+  chatId?: string;
+  home?: {
+    agent_id: string;
+    harness_id: string;
+    folder: string | null;
+    worktree_id?: string;
+  };
+  recipient?: string;
+  text: string;
+  links: LinkRef[];
 };
 
 /** Who each addressed input was for, by message ID. */
@@ -37,7 +70,10 @@ export function addressedItems(
   return addressed;
 }
 
-export function matchingAgents(agents: AgentChoice[], query: string) {
+export function matchingAgents<Choice extends AgentChoice>(
+  agents: Choice[],
+  query: string,
+) {
   const wanted = query.toLowerCase();
   return agents.filter(
     (agent) =>

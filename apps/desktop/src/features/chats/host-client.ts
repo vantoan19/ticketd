@@ -5,6 +5,7 @@ import { z } from "zod";
 import { rawBytes } from "@/lib/api/attachments";
 import { chatFailureCodes } from "@/lib/api/bridge-failure";
 import type { BridgeCommand } from "@/lib/api/bridge-commands";
+import { sectionSchema } from "@/lib/api/agent-requests";
 import { ticketAgentsSchema } from "@/features/chats/ticket-agents";
 import { chatOverviewSchema } from "@/features/chats/chat-overview";
 import {
@@ -94,10 +95,21 @@ export type HostBridge = {
   saveFile(name: string): Promise<string | null>;
 };
 
+const agentChoiceSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  handle: z.string(),
+});
+
 const chatAgentsSchema = z.object({
-  choices: z.array(
-    z.object({ id: z.string(), name: z.string(), handle: z.string() }),
-  ),
+  choices: z.array(agentChoiceSchema),
+  elsewhere: z
+    .array(agentChoiceSchema.extend({ reason: z.string() }))
+    .optional(),
+  answering: agentChoiceSchema.nullish(),
+  skipped: z
+    .array(z.object({ message_id: z.string(), excluded: z.array(z.string()) }))
+    .optional(),
   inputs: z.array(
     z.object({
       message_id: z.string(),
@@ -450,7 +462,7 @@ export function createHostChatClient(
         close(feed);
       };
     },
-    send: (id, text, links = [], attachments, queueEdit, recipient) =>
+    send: (id, text, links = [], attachments, queueEdit, recipient, excluded) =>
       run("chat_send", {
         chatId: id,
         text,
@@ -459,9 +471,20 @@ export function createHostChatClient(
         ...(attachments && { attachments }),
         ...(queueEdit && { queueEdit }),
         ...(recipient && { recipient }),
+        ...(excluded?.length && { excluded }),
       }),
     agents: async (chatId) =>
       chatAgentsSchema.parse(await call("chat_agents", { chatId })),
+    previewContext: async ({ chatId, home, recipient, text, links }) =>
+      z.array(sectionSchema).parse(
+        await call("chat_context_preview", {
+          ...(chatId && { chatId }),
+          ...(home && { home }),
+          ...(recipient && { recipient }),
+          text,
+          links,
+        }),
+      ),
     async captureAttachment(file) {
       const limit = z
         .number()
@@ -519,7 +542,15 @@ export function createHostChatClient(
           destination,
         });
     },
-    queue: (id, text, links = [], attachments, queueEdit, recipient) =>
+    queue: (
+      id,
+      text,
+      links = [],
+      attachments,
+      queueEdit,
+      recipient,
+      excluded,
+    ) =>
       run("chat_send", {
         chatId: id,
         text,
@@ -528,6 +559,7 @@ export function createHostChatClient(
         ...(attachments && { attachments }),
         ...(queueEdit && { queueEdit }),
         ...(recipient && { recipient }),
+        ...(excluded?.length && { excluded }),
       }),
     linkedTo: async (link) =>
       z.array(chatSummarySchema).parse(await call("chat_linked_to", { link })),

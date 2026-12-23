@@ -59,6 +59,8 @@ export type ComposerMentions = {
   commands?: ComposerCommand[] | undefined;
   /** Saved Agents this composer can address; absent or empty offers none. */
   agents?: AgentChoice[] | undefined;
+  /** Agents that cannot be asked here: listed with why, never chosen. */
+  elsewhere?: (AgentChoice & { reason: string })[] | undefined;
   skills?: ReturnType<typeof codexSkillSearch> | undefined;
   harness: string;
 };
@@ -69,6 +71,8 @@ type Option = {
   group: string;
   run?: (() => void) | undefined;
   agent?: AgentChoice;
+  /** Why this one cannot be chosen. */
+  unavailable?: string;
 };
 /** A search's answer, for the trigger `key` it was asked for. */
 type Answer = {
@@ -426,16 +430,31 @@ export function ComposerField({
           run: () => onAgent(agent),
         }))
       : [];
+  const elsewhereOptions: Option[] =
+    open?.char === "@" && onAgent
+      ? matchingAgents(mentions?.elsewhere ?? [], query).map((agent) => ({
+          id: `agent:${agent.id}`,
+          group: "agent",
+          agent,
+          insert: { kind: "command", text: "" },
+          unavailable: agent.reason,
+        }))
+      : [];
   const shown =
     open &&
     !(open.char === "/" && !commandsListed) &&
     !(open.char === "$" && !searchingSkills) &&
-    !(open.char === "@" && !mentions?.folder && agentOptions.length === 0)
+    !(
+      open.char === "@" &&
+      !mentions?.folder &&
+      agentOptions.length + elsewhereOptions.length === 0
+    )
       ? {
           trigger: open,
           options: [
             ...agentOptions,
             ...(atHand ?? matches ?? linkedFirst ?? []),
+            ...elsewhereOptions,
           ],
           state:
             atHand ||
@@ -485,7 +504,7 @@ export function ComposerField({
 
   const pick = (option: Option) => {
     const textarea = box.current;
-    if (!textarea || !open) return;
+    if (!textarea || !open || option.unavailable) return;
     const caret = textarea.selectionStart;
     if (option.run) {
       replaceRange(textarea, open.start, caret, "", () => {
@@ -606,10 +625,13 @@ export function ComposerField({
     });
   else if (shown) {
     const items = options.map((option, index) => ({ option, index }));
-    const agents = items.filter(({ option }) => option.agent);
+    const agents = items.filter(
+      ({ option }) => option.agent && !option.unavailable,
+    );
+    const elsewhere = items.filter(({ option }) => option.unavailable);
     const others = items.filter(({ option }) => !option.agent);
     if (agents.length) groups.push({ name: "Agents", items: agents });
-    if (others.length || !agents.length)
+    if (others.length || !(agents.length + elsewhere.length))
       groups.push({
         name:
           shown.trigger.char === "@"
@@ -617,6 +639,8 @@ export function ComposerField({
             : `${mentions?.harness ?? "Harness"} ${shown.trigger.char === "$" ? "skills" : "commands"}`,
         items: others,
       });
+    if (elsewhere.length)
+      groups.push({ name: "Unavailable Agents", items: elsewhere });
   }
   const empty =
     shown && shown.state !== "searching" && options.length === 0
@@ -667,6 +691,7 @@ export function ComposerField({
                       id={optionId(index)}
                       role="option"
                       aria-selected={index === active}
+                      aria-disabled={option.unavailable ? true : undefined}
                       className="chat-menu-option"
                       onMouseDown={(event) => {
                         // Keeps focus, and the caret, in the message box.
@@ -676,6 +701,11 @@ export function ComposerField({
                       onMouseEnter={() => setActive(index)}
                     >
                       <OptionLabel option={option} />
+                      {option.unavailable && (
+                        <span className="chat-menu-detail">
+                          {option.unavailable}
+                        </span>
+                      )}
                       {(option.insert.kind === "command" ||
                         option.insert.kind === "skill") &&
                         option.group && (

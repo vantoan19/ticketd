@@ -2,7 +2,7 @@
  * The comment box when a saved Agent can be asked: pick or mention one, see what would
  * be supplied, then send, or keep the words as a comment. Nothing starts until Send.
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Button } from "@/components/ui/button";
 import {
@@ -280,7 +280,7 @@ function ChangeChoice({
   );
 }
 
-/** What the next send would supply: the Agent's instructions apart from quoted text. */
+/** What the next send from the discussion would supply. */
 function Context({
   target,
   question,
@@ -297,26 +297,14 @@ function Context({
   excluded: string[];
   onExclude: (ids: string[]) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const [loaded, setLoaded] = useState<{
-    agentId: string;
-    sections: ContextSection[];
-  } | null>(null);
-  // Another recipient's context is never shown as this one's.
-  const sections = loaded?.agentId === agentId ? loaded.sections : [];
-  const [failure, setFailure] = useState<FailureDescription | null>(null);
-  const [withheld, setWithheld] = useState(false);
   const { discussionId, documentId, selection } = target;
   const kind = target.source?.kind ?? "document";
   const sourceId = target.source?.id;
   const passage = JSON.stringify(selection);
   const file = JSON.stringify(target.file ?? null);
-
-  useEffect(() => {
-    if (!open) return;
-    let stale = false;
-    agentRequests
-      .preview(
+  const load = useCallback(
+    () =>
+      agentRequests.preview(
         {
           discussionId,
           documentId,
@@ -329,56 +317,98 @@ function Context({
         agentId,
         question,
         [],
-      )
-      .then(
-        (next) => {
-          if (stale) return;
-          setWithheld(next.some((section) => section.id === WITHHELD_MEMORY));
-          setLoaded({
-            agentId,
-            sections: next.filter((section) => section.body),
-          });
-          setFailure(null);
-        },
-        (reason: unknown) => {
-          if (!stale)
-            setFailure(
-              describeFailure(reason, "show the context", { readable: true }),
-            );
-        },
-      );
+      ),
+    [
+      agentId,
+      question,
+      discussionId,
+      documentId,
+      kind,
+      sourceId,
+      passage,
+      file,
+    ],
+  );
+  return (
+    <ContextList
+      owner={agentId}
+      load={load}
+      quotedFrom={quotedFrom}
+      excluded={excluded}
+      onExclude={onExclude}
+    />
+  );
+}
+
+/** What the next send would supply: the Agent's instructions apart from quoted text. */
+export function ContextList({
+  owner,
+  load,
+  quotedFrom,
+  fixedInstructions = false,
+  excluded,
+  onExclude,
+}: {
+  /** Who would be sent to: another recipient's context is never shown as theirs. */
+  owner: string;
+  /** Read each time the list is open and this changes. */
+  load: () => Promise<ContextSection[]>;
+  quotedFrom: string;
+  /** Instructions that cannot be left out are listed without a box. */
+  fixedInstructions?: boolean;
+  excluded: string[];
+  onExclude: (ids: string[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [loaded, setLoaded] = useState<{
+    owner: string;
+    sections: ContextSection[];
+  } | null>(null);
+  const shown = loaded?.owner === owner ? loaded.sections : [];
+  const withheld = shown.some((section) => section.id === WITHHELD_MEMORY);
+  const sections = shown.filter((section) => section.body);
+  const [failure, setFailure] = useState<FailureDescription | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let stale = false;
+    load().then(
+      (next) => {
+        if (stale) return;
+        setLoaded({ owner, sections: next });
+        setFailure(null);
+      },
+      (reason: unknown) => {
+        if (!stale)
+          setFailure(
+            describeFailure(reason, "show the context", { readable: true }),
+          );
+      },
+    );
     return () => {
       stale = true;
     };
-  }, [
-    open,
-    agentId,
-    question,
-    discussionId,
-    documentId,
-    kind,
-    sourceId,
-    passage,
-    file,
-  ]);
+  }, [open, owner, load]);
 
-  const group = (title: string, members: ContextSection[]) =>
+  const group = (title: string, members: ContextSection[], fixed = false) =>
     members.length > 0 && (
       <section aria-label={title}>
         <h3>{title}</h3>
         {members.map((section) => (
           <label key={section.id}>
-            <input
-              type="checkbox"
-              checked={!excluded.includes(section.id)}
-              onChange={(event) =>
-                onExclude(
-                  event.target.checked
-                    ? excluded.filter((id) => id !== section.id)
-                    : [...excluded, section.id],
-                )
-              }
-            />
+            {!fixed && (
+              <input
+                type="checkbox"
+                checked={!excluded.includes(section.id)}
+                onChange={(event) =>
+                  onExclude(
+                    event.target.checked
+                      ? excluded.filter((id) => id !== section.id)
+                      : [...excluded, section.id],
+                  )
+                }
+              />
+            )}
             <span>{section.body}</span>
           </label>
         ))}
@@ -398,6 +428,7 @@ function Context({
           {group(
             "Instructions",
             sections.filter((section) => section.kind === "agent_defaults"),
+            fixedInstructions,
           )}
           {group(
             "Saved memory",

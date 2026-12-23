@@ -34,6 +34,8 @@ type Snapshot = {
   queueEdits: string[];
   /** The saved Agent the next message is for; null is the Chat's own Harness. */
   recipient: AgentChoice | null;
+  /** Context sections the next message leaves out. */
+  skipped: string[];
 };
 export type PendingCreate = {
   request: Parameters<ChatClient["createChat"]>[0];
@@ -51,6 +53,8 @@ type QueuedDraft = {
   attachments: ChatAttachmentInput[];
   /** Who the queued message was for; absent leaves the draft's choice. */
   recipient?: AgentChoice | null;
+  /** What the queued message leaves out. */
+  excluded?: string[] | undefined;
 };
 
 type QueueSave = {
@@ -99,6 +103,7 @@ export class ComposerDraft {
       restored: false,
       queueEdits: [],
       recipient: null,
+      skipped: [],
     };
     this.view = this.state;
     if (attachments !== NO_ATTACHMENTS)
@@ -162,6 +167,11 @@ export class ComposerDraft {
     if (!this.locked()) this.update({ recipient });
   }
 
+  /** Kept with the draft until it is sent. */
+  setSkipped(skipped: string[]) {
+    if (!this.locked()) this.update({ skipped });
+  }
+
   setPendingCreate(pendingCreate: PendingCreate | null) {
     this.update({ pendingCreate });
   }
@@ -182,6 +192,7 @@ export class ComposerDraft {
       current.text !== submitted.text ||
       current.tokens !== submitted.tokens ||
       current.items !== submitted.items ||
+      current.skipped !== submitted.skipped ||
       current.queueEdits !== submitted.queueEdits
     );
   }
@@ -205,6 +216,7 @@ export class ComposerDraft {
           restored: false,
           failedAction: null,
           queueEdits: [],
+          skipped: [],
         };
         this.removeAttachmentCards(this.state.items);
       } catch {
@@ -218,6 +230,7 @@ export class ComposerDraft {
   settleCreateInput({ text, tokens, items }: PendingCreate["submitted"]) {
     this.clearAcceptedCaption(text.trim(), JSON.stringify(linksOf(tokens)));
     this.removeAttachmentCards(items);
+    this.update({ skipped: [] });
   }
 
   private removeAttachmentCards(items: Snapshot["items"]) {
@@ -231,8 +244,13 @@ export class ComposerDraft {
     if (this.current) this.append(payload);
   }
 
-  private append({ text, attachments }: QueuedDraft) {
-    this.state = { ...this.state, ...this.appendedText(text) };
+  private append({ text, attachments, excluded = [] }: QueuedDraft) {
+    this.state = {
+      ...this.state,
+      ...this.appendedText(text),
+      // Merged drafts leave out what either of them did.
+      skipped: [...new Set([...this.state.skipped, ...excluded])],
+    };
     this.attachments.addCaptured(attachments);
   }
 
@@ -281,7 +299,7 @@ export class ComposerDraft {
       JSON.stringify(linksOf(this.state.tokens)) === linkKey
     ) {
       this.prefilled = null;
-      this.update({ text: "", tokens: [], restored: false });
+      this.update({ text: "", tokens: [], restored: false, skipped: [] });
     }
   }
 

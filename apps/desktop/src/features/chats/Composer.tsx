@@ -22,7 +22,12 @@ import {
   type ComposerMentions,
 } from "@/features/chats/ComposerField";
 import type { ComposerControls } from "@/features/chats/model";
-import { addressedControls } from "@/features/chats/recipient";
+import {
+  addressedControls,
+  type ComposerContext,
+} from "@/features/chats/recipient";
+import { ContextList } from "@/features/discussions/AskComposer";
+import "@/features/discussions/discussions.css";
 import { SendButton } from "@/features/chats/SendButton";
 import {
   NO_ATTACHMENTS,
@@ -42,6 +47,8 @@ type Submit = (
   files?: ChatAttachmentInput[],
   /** The saved Agent this message is for, fixed when it was submitted. */
   recipient?: string,
+  /** Context sections this one message leaves out. */
+  excluded?: string[],
 ) => Promise<SaveResult>;
 
 const NO_TOKENS: Token[] = [];
@@ -63,6 +70,7 @@ export function Composer({
   onText,
   answeringQuestion,
   mentions,
+  context,
   turnRecipient,
   queue,
   above,
@@ -99,6 +107,8 @@ export function Composer({
   onText?: (text: string, tokens: Token[]) => void;
   /** The `#`, `@` and `/` menus; without it the box is plain text. */
   mentions?: ComposerMentions | undefined;
+  /** Offers the Context list where a saved Agent would answer. */
+  context?: ComposerContext | undefined;
   /**
    * Who the running turn answers: an Agent ID, or null for the Chat's own
    * Harness. Absent while no turn runs.
@@ -150,6 +160,7 @@ export function Composer({
     saving,
     transfer,
     recipient: chosen,
+    skipped,
   } = useSyncExternalStore(draft.subscribe, draft.snapshot);
   const { questions } = draft;
   const answers = useSyncExternalStore(questions.subscribe, questions.snapshot);
@@ -164,6 +175,15 @@ export function Composer({
   const tokens = answeringQuestion
     ? (answer?.tokens ?? NO_TOKENS)
     : draftTokens;
+  const answeredBy = answeringQuestion
+    ? null
+    : (recipient ?? context?.answering ?? null);
+  const load = context?.load;
+  const loadContext = useCallback(
+    async () =>
+      (await load?.(recipient?.id, text.trim(), linksOf(tokens))) ?? [],
+    [load, recipient?.id, text, tokens],
+  );
   const busy = saving || transfer !== null;
   const filePicker = useRef<HTMLInputElement>(null);
   const clipboardFilePicker = useRef<HTMLInputElement>(null);
@@ -238,14 +258,24 @@ export function Composer({
         : current.tokens,
     );
     const to = answeringQuestion ? undefined : current.recipient?.id;
+    // Words no Agent answers are given nothing to leave out.
+    const leftOut = answeredBy && !unavailable ? current.skipped : [];
     draft.save(
       action === onQueue ? "queue" : "send",
       () =>
-        to
-          ? action(message, links, selected.length ? selected : undefined, to)
-          : selected.length
-            ? action(message, links, selected)
-            : action(message, links),
+        leftOut.length
+          ? action(
+              message,
+              links,
+              selected.length ? selected : undefined,
+              to,
+              leftOut,
+            )
+          : to
+            ? action(message, links, selected.length ? selected : undefined, to)
+            : selected.length
+              ? action(message, links, selected)
+              : action(message, links),
       Boolean(answeringQuestion),
     );
   };
@@ -465,34 +495,53 @@ export function Composer({
         {leading}
         <div className="chat-composer-end">
           {beforeStop}
-          {!answeringQuestion && Boolean(agents?.length) && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <IconButton
-                  type="button"
-                  variant="ghost"
-                  size="icon-compact"
-                  label="Ask an Agent"
-                  disabled={busy}
-                >
-                  <AtSign aria-hidden />
-                </IconButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {agents?.map((agent) => (
-                  <DropdownMenuItem
-                    key={agent.id}
-                    onSelect={() => draft.setRecipient(agent)}
-                  >
-                    {agent.name}
-                    <span className="text-muted-foreground">
-                      @{agent.handle}
-                    </span>
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
+          {answeredBy && !unavailable && (
+            <ContextList
+              owner={answeredBy.id}
+              load={loadContext}
+              quotedFrom="Quoted from the source"
+              fixedInstructions
+              excluded={skipped}
+              onExclude={(ids) => draft.setSkipped(ids)}
+            />
           )}
+          {!answeringQuestion &&
+            Boolean(agents?.length || mentions?.elsewhere?.length) && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <IconButton
+                    type="button"
+                    variant="ghost"
+                    size="icon-compact"
+                    label="Ask an Agent"
+                    disabled={busy}
+                  >
+                    <AtSign aria-hidden />
+                  </IconButton>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {mentions?.elsewhere?.map((agent) => (
+                    <DropdownMenuItem key={agent.id} disabled>
+                      {agent.name}
+                      <span className="text-muted-foreground">
+                        {agent.reason}
+                      </span>
+                    </DropdownMenuItem>
+                  ))}
+                  {agents?.map((agent) => (
+                    <DropdownMenuItem
+                      key={agent.id}
+                      onSelect={() => draft.setRecipient(agent)}
+                    >
+                      {agent.name}
+                      <span className="text-muted-foreground">
+                        @{agent.handle}
+                      </span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
           {attachments !== NO_ATTACHMENTS && (
             <>
               <input

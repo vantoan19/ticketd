@@ -115,6 +115,7 @@ import { DockSlot } from "@/features/chats/DockSlot";
 import {
   ChatError,
   useChatClient,
+  type ChatClient,
   type ChatSnapshot,
   type ChatState,
   type LinkRef,
@@ -159,6 +160,7 @@ import { AddressedContext } from "@/features/chats/recipient-context";
 import {
   addressedItems,
   recipientsByMessage,
+  type ComposerContext,
 } from "@/features/chats/recipient";
 import { useChatAgents } from "@/features/chats/use-chat-agents";
 import type { ComposerMentions } from "@/features/chats/ComposerField";
@@ -550,7 +552,38 @@ const queueRequestKey = (
     attachmentIds: draft.items.map((item) => item.id),
     messageIds,
     recipient: draft.recipient?.id,
+    ...(draft.skipped.length && { excluded: draft.skipped }),
   });
+
+/**
+ * Queues a removed message again for whoever it was for, leaving out what it did.
+ * Read now, so words meant for an Agent are never queued for anyone else.
+ */
+async function queueAgain(
+  client: ChatClient,
+  chatId: string,
+  queuedId: string,
+  text: string,
+) {
+  const agents = await client.agents?.(chatId);
+  const recipient = agents?.inputs.find(
+    (input) => input.message_id === queuedId,
+  )?.agent_id;
+  const excluded = agents?.skipped?.find(
+    (skip) => skip.message_id === queuedId,
+  )?.excluded;
+  if (recipient || excluded)
+    await client.queue(
+      chatId,
+      text,
+      undefined,
+      undefined,
+      undefined,
+      recipient,
+      excluded,
+    );
+  else await client.queue(chatId, text);
+}
 
 const previousSave =
   "The earlier message was already saved. Your edited draft is ready to send.";
@@ -594,6 +627,8 @@ function createInspectorComposerBridge() {
     | "denied"
     | "stopping"
     | "accountNotice"
+    | "agents"
+    | "context"
   >;
   let handlers: BridgeHandlers | null = null;
   let current: InspectorComposerBridge | null = null;
@@ -635,6 +670,9 @@ function createInspectorComposerBridge() {
         current.denied === state.denied &&
         current.stopping === state.stopping &&
         current.accountNotice === state.accountNotice &&
+        current.context === state.context &&
+        current.agents?.agents === state.agents?.agents &&
+        current.agents?.elsewhere === state.agents?.elsewhere &&
         Boolean(current.onStop) === hasStop
       ) {
         return;
@@ -983,6 +1021,7 @@ function Conversation({
   const mentions = useMemo<ComposerMentions>(
     () => ({
       agents: chatAgents?.choices,
+      elsewhere: chatAgents?.elsewhere,
       records: (query) => client.searchRecords(query),
       linked: links,
       ...(!folder.missing && {
@@ -1011,6 +1050,22 @@ function Conversation({
       chat.codex_account?.id,
       harness,
     ],
+  );
+  const answeringAgent = chatAgents?.answering ?? null;
+  const context = useMemo<ComposerContext | undefined>(
+    () =>
+      client.previewContext && {
+        answering: answeringAgent,
+        load: (recipient, text, mentioned) =>
+          // The words and links a send would save.
+          client.previewContext?.({
+            chatId: id,
+            ...(recipient && { recipient }),
+            text: quotedMessage(quotes, text),
+            links: [...mentioned, ...quoteLinks(quotes)],
+          }) ?? Promise.resolve([]),
+      },
+    [client, id, quotes, answeringAgent],
   );
   // A sub-agent's request is answered here too until its view takes it.
   const pending = prioritizeRequest(
@@ -1259,12 +1314,16 @@ function Conversation({
             return;
           }
           const payload = await client.editQueued(id, queuedId);
+          const excluded = chatAgents?.skipped?.find(
+            (skip) => skip.message_id === queuedId,
+          )?.excluded;
           const choice = chatAgents?.choices.find(
             (agent) => agent.id === original?.id,
           );
           return (
             payload && {
               ...payload,
+              excluded,
               // A removed Agent stays named, so the edit cannot go elsewhere.
               recipient: original
                 ? (choice ?? { ...original, handle: "" })
@@ -1358,6 +1417,7 @@ function Conversation({
     links: LinkRef[],
     attachments?: ChatAttachmentInput[],
     recipient?: string,
+    excluded?: string[],
   ) => {
     if (recoverAccount) return "keep_draft" as const;
     const outgoingText = quotedMessage(quotes, text);
@@ -1397,7 +1457,17 @@ function Conversation({
         queueEdit = { commandId: draft.requestId(key), messageIds };
         draft.rememberQueueSave(queueEdit, key, attemptedDraft, quotes);
       }
-      if (recipient) {
+      if (excluded) {
+        await client[action](
+          id,
+          outgoingText,
+          outgoingLinks,
+          attachments,
+          queueEdit,
+          recipient,
+          excluded,
+        );
+      } else if (recipient) {
         await client[action](
           id,
           outgoingText,
@@ -1445,6 +1515,7 @@ function Conversation({
     linksToSend: LinkRef[],
     attachmentsToSend?: ChatAttachmentInput[],
     recipient?: string,
+    excluded?: string[],
   ) => {
     if (recoverAccount) return "keep_draft" as const;
     if (!answering || !question || attachmentsToSend?.length)
@@ -1454,6 +1525,7 @@ function Conversation({
         linksToSend,
         attachmentsToSend,
         recipient,
+        excluded,
       );
     const response = { text };
     if (!questionDrafts.begin(question.id, response, true))
@@ -1474,7 +1546,16 @@ function Conversation({
     linksToSend: LinkRef[],
     attachmentsToSend?: ChatAttachmentInput[],
     recipient?: string,
-  ) => submitMessage("queue", text, linksToSend, attachmentsToSend, recipient);
+    excluded?: string[],
+  ) =>
+    submitMessage(
+      "queue",
+      text,
+      linksToSend,
+      attachmentsToSend,
+      recipient,
+      excluded,
+    );
   const canStopFromComposer =
     isLive(chat) || chat.can_retry_stop || liveTasks(chat).length > 0;
   const changeSetting = (
@@ -1504,6 +1585,11 @@ function Conversation({
         onChangeSetting: changeSetting,
       },
       {
+        agents: {
+          agents: chatAgents?.choices,
+          elsewhere: chatAgents?.elsewhere,
+        },
+        context,
         answering,
         ...(answering &&
           question?.id !== undefined && {
@@ -1868,6 +1954,7 @@ function Conversation({
                   draft={draft}
                   answeringQuestion={answering ? question?.id : undefined}
                   mentions={mentions}
+                  context={context}
                   turnRecipient={turnRecipient}
                   queue={
                     <ChatQueueSection
@@ -1912,7 +1999,13 @@ function Conversation({
                               if (removed?.text && !removed.attachments?.length)
                                 statusLine.show({
                                   message: "Removed the message from the queue",
-                                  undo: () => client.queue(id, removed.text),
+                                  undo: () =>
+                                    queueAgain(
+                                      client,
+                                      id,
+                                      removed.id,
+                                      removed.text,
+                                    ),
                                 });
                               if (
                                 document.activeElement === origin ||

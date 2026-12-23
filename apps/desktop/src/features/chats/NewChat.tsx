@@ -81,6 +81,7 @@ import {
 } from "@/features/chats/composer-settings";
 import { codexSkillSearch } from "@/features/chats/composer-skills";
 import type { ComposerMentions } from "@/features/chats/ComposerField";
+import type { ComposerContext } from "@/features/chats/recipient";
 import { ComposerQuotes } from "@/features/chats/ComposerQuote";
 import { arrivals, draftOf, type PendingCreate } from "@/features/chats/drafts";
 import {
@@ -695,6 +696,23 @@ export function NewChat({
       ({ kind }) => kind === "project" || kind === "ticket",
     ),
   };
+  const homeContext: ComposerContext | undefined =
+    home && client.previewContext
+      ? {
+          answering: { id: home.agentId, name: home.name, handle: "" },
+          load: (_, text, mentioned) =>
+            client.previewContext?.({
+              home: {
+                agent_id: home.agentId,
+                harness_id: harness?.id ?? home.harness,
+                folder: selectedWorktree?.path ?? folder,
+                ...(selectedWorktree && { worktree_id: selectedWorktree.id }),
+              },
+              text: quotedMessage(quotes, text),
+              links: firstMessageLinks(mentioned),
+            }) ?? Promise.resolve([]),
+        }
+      : undefined;
   const mentions = useMemo<ComposerMentions>(
     () => ({
       records: (query) => client.searchRecords(query),
@@ -737,6 +755,7 @@ export function NewChat({
         await draftOf(client, created.chat_id).recover({
           text: request.message,
           attachments: request.attachments ?? [],
+          excluded: request.home?.excluded,
         });
         if (!draft.belongsToWorkspace()) return;
         arrivals.set(
@@ -861,6 +880,7 @@ export function NewChat({
                   }
                 }}
                 mentions={mentions}
+                context={homeContext}
                 above={
                   <ComposerQuotes quotes={quotes} onRemove={removeQuote} />
                 }
@@ -939,7 +959,7 @@ export function NewChat({
                     />
                   )
                 }
-                onSend={async (typed, mentioned, attachments) => {
+                onSend={async (typed, mentioned, attachments, _, excluded) => {
                   if (!ready || !harness) return;
                   const quoted = quotedMessage(quotes, typed);
                   const message = compose?.message(quoted) ?? quoted;
@@ -967,6 +987,7 @@ export function NewChat({
                       home: {
                         agent_id: home.agentId,
                         replaces: home.replaces,
+                        ...(excluded && { excluded }),
                       },
                     }),
                   };
