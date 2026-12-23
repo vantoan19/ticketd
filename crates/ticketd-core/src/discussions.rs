@@ -181,7 +181,10 @@ impl DiscussionSource {
     pub fn ticket_id(&self) -> Option<&str> {
         match self.kind {
             DiscussionSourceKind::Ticket => Some(&self.id),
-            _ => self.update_ids().map(|ids| ids.0),
+            DiscussionSourceKind::TicketUpdate => self.update_ids().map(|ids| ids.0),
+            DiscussionSourceKind::Document
+            | DiscussionSourceKind::Attachment
+            | DiscussionSourceKind::Plan => None,
         }
     }
 
@@ -189,7 +192,10 @@ impl DiscussionSource {
     pub fn update_ids(&self) -> Option<(&str, &str)> {
         match self.kind {
             DiscussionSourceKind::TicketUpdate => self.id.split_once('/'),
-            _ => None,
+            DiscussionSourceKind::Document
+            | DiscussionSourceKind::Ticket
+            | DiscussionSourceKind::Attachment
+            | DiscussionSourceKind::Plan => None,
         }
     }
 
@@ -702,7 +708,10 @@ fn anchor_for(
 fn ensure_writable(conn: &Connection, source: &DiscussionSource) -> Result<(), Error> {
     match source.kind {
         DiscussionSourceKind::Attachment => Ok(()),
-        _ => writable_source(conn, source).map(drop),
+        DiscussionSourceKind::Document
+        | DiscussionSourceKind::Ticket
+        | DiscussionSourceKind::TicketUpdate
+        | DiscussionSourceKind::Plan => writable_source(conn, source).map(drop),
     }
 }
 

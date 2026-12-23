@@ -172,6 +172,12 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Home Chat** is the Agent's ongoing personal conversation with its owner. Asking that Agent in a different conversation keeps Home history separate.
 
+**Advice** is an answer one **Agent** asks of another on its allowed list while it is replying, one level deep, in a separate Chat. It informs the reply and is never published by itself.
+
+**Adviser** is the Agent asked for **Advice**. It sees only the question and the source material the person approved, and cannot ask anyone else.
+
+**Lead** is the Agent that asked for **Advice**, and stays responsible for the published reply. It is a role in that exchange, not the Harness's **Main agent**.
+
 **Discussion** is a thread attached to a source record or a location in it. It can contain comments alone. After an invitation, one visible Chat can show replies from several Agents running in separate sessions.
 
 **Main agent / Sub-agent**: The primary agent receiving Main Chat messages (`Main agent` — _Avoid_: parent, lead) vs. a sub-agent spawned by the harness under the same session/billing (`Sub-agent` — _Avoid_: subagent, helper, child, task, thread, worker), with its own transcript and direct input where confirmed.
