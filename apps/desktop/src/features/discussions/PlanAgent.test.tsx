@@ -22,10 +22,8 @@ import { returned, returnToDiscussion } from "./return-to";
 vi.mock("@/lib/api/discussions", () => ({
   discussions: {
     list: vi.fn(),
-    listPlan: vi.fn(),
     thread: vi.fn(),
     start: vi.fn(),
-    startOnPlan: vi.fn(),
     reply: vi.fn(),
     setResolved: vi.fn(),
     relocate: vi.fn(),
@@ -83,7 +81,7 @@ const show = () =>
   );
 
 beforeEach(() => {
-  vi.mocked(discussions.listPlan).mockResolvedValue(none);
+  vi.mocked(discussions.list).mockResolvedValue(none);
   vi.mocked(discussions.thread).mockResolvedValue({
     discussion: onPlan,
     entries: [],
@@ -121,7 +119,7 @@ describe("Agents on a Plan", () => {
         {
           discussionId: null,
           documentId: null,
-          planId: "plan-1",
+          source: { kind: "plan", id: "plan-1" },
           selection: null,
         },
         {
@@ -135,7 +133,7 @@ describe("Agents on a Plan", () => {
   });
 
   it("opens on the discussion the person came back to from its Chat", async () => {
-    vi.mocked(discussions.listPlan).mockResolvedValue({
+    vi.mocked(discussions.list).mockResolvedValue({
       discussions: [onPlan],
       next_offset: null,
     });
@@ -158,9 +156,11 @@ describe("Agents on a Plan", () => {
       <DocumentNavigation.Provider value={openDocument}>
         <PlanNavigation.Provider value={openPlan}>
           <DiscussionCrumb
+            openTicket={null}
             source={{
               discussion_id: "d1",
               source: { kind: "plan", id: "plan-1" },
+              ticket_reference: null,
             }}
           />
         </PlanNavigation.Provider>

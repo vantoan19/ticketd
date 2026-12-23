@@ -1,7 +1,7 @@
 /** The way back from a discussion's Chat to the place it is about. */
 import { useSyncExternalStore } from "react";
 
-/** `sourceId` is the Document or File the discussion is on. */
+/** `sourceId` is the Document, Ticket or File the discussion is on. */
 type Return = { sourceId: string; discussionId: string };
 
 let pending: Return | null = null;

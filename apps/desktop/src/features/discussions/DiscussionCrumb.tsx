@@ -9,10 +9,18 @@ import {
 } from "@/features/documents/navigation";
 import type { ChatSource } from "@/lib/api/agent-requests";
 import { returnToDiscussion } from "./return-to";
+import { recordOf } from "./surface";
 
-export function DiscussionCrumb({ source }: { source: ChatSource }) {
+export function DiscussionCrumb({
+  source,
+  openTicket,
+}: {
+  source: ChatSource;
+  openTicket: ((reference: string) => void) | null;
+}) {
   const openDocument = useContext(DocumentNavigation);
   const openPlan = useContext(PlanNavigation);
+  const reference = source.ticket_reference;
   const [viewing, setViewing] = useState(false);
   const { kind, id } = source.source;
   const file = kind === "attachment";
@@ -26,16 +34,17 @@ export function DiscussionCrumb({ source }: { source: ChatSource }) {
         aria-label={file ? "Back to the File" : passage}
         onClick={() => {
           returnToDiscussion({
-            sourceId: id,
+            sourceId: recordOf(source.source),
             discussionId: source.discussion_id,
           });
           if (file) setViewing(true);
           else if (plan) openPlan?.(id);
+          else if (reference) openTicket?.(reference);
           else openDocument?.(id);
         }}
       >
         <ArrowLeft aria-hidden />
-        {file ? "File" : plan ? "Plan" : "Document"}
+        {reference ?? (file ? "File" : plan ? "Plan" : "Document")}
         <span aria-hidden="true">/</span>
       </Button>
       {viewing && (

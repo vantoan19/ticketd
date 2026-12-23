@@ -15,10 +15,8 @@ import { PlanDiscussions } from "./PlanDiscussions";
 vi.mock("@/lib/api/discussions", () => ({
   discussions: {
     list: vi.fn(),
-    listPlan: vi.fn(),
     thread: vi.fn(),
     start: vi.fn(),
-    startOnPlan: vi.fn(),
     reply: vi.fn(),
     setResolved: vi.fn(),
     relocate: vi.fn(),
@@ -77,6 +75,16 @@ const page = (...items: Discussion[]) => ({
   next_offset: null,
 });
 
+/** The Plan has one comment of its own; `onSpec` is what its spec has. */
+const listed = (onSpec: Discussion) =>
+  vi
+    .mocked(discussions.list)
+    .mockImplementation(async ({ kind }) =>
+      kind === "plan"
+        ? page(discussion("d1", "Is this the right order?"))
+        : page(onSpec),
+    );
+
 const openSpec = vi.fn();
 const show = (props: Partial<Parameters<typeof PlanDiscussions>[0]> = {}) =>
   render(
@@ -93,11 +101,8 @@ const open = async () =>
   fireEvent.click(await screen.findByRole("button", { name: /^Comments/ }));
 
 beforeEach(() => {
-  vi.mocked(discussions.listPlan).mockResolvedValue(
-    page(discussion("d1", "Is this the right order?")),
-  );
-  vi.mocked(discussions.list).mockResolvedValue(page(requirement));
-  vi.mocked(discussions.startOnPlan).mockResolvedValue(
+  listed(requirement);
+  vi.mocked(discussions.start).mockResolvedValue(
     discussion("d3", "Who owns this?"),
   );
 });
@@ -120,7 +125,11 @@ describe("Plan discussions", () => {
     const spec = screen.getByRole("region", { name: "On Payments spec" });
     within(spec).getByText("What if payment succeeded?");
     within(spec).getByText("Retry automatically");
-    expect(discussions.list).toHaveBeenCalledWith("spec", false);
+    expect(discussions.list).toHaveBeenCalledWith(
+      { kind: "document", id: "spec" },
+      false,
+      undefined,
+    );
     fireEvent.click(within(spec).getByRole("button", { name: "Show passage" }));
     expect(openSpec).toHaveBeenCalled();
   });
@@ -134,13 +143,18 @@ describe("Plan discussions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Comment" }));
 
     await waitFor(() =>
-      expect(discussions.startOnPlan).toHaveBeenCalledWith(
-        "plan-1",
+      expect(discussions.start).toHaveBeenCalledWith(
+        { kind: "plan", id: "plan-1" },
+        null,
         "Who owns this?",
         expect.any(String),
       ),
     );
-    expect(discussions.list).not.toHaveBeenCalled();
+    expect(discussions.list).not.toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "document" }),
+      expect.anything(),
+      undefined,
+    );
   });
 
   it("resolves a requirement's discussion from the Plan", async () => {
@@ -159,9 +173,7 @@ describe("Plan discussions", () => {
   });
 
   it("points a changed passage back to the spec", async () => {
-    vi.mocked(discussions.list).mockResolvedValue(
-      page({ ...requirement, anchor_state: { state: "missing" } }),
-    );
+    listed({ ...requirement, anchor_state: { state: "missing" } });
     show();
     await open();
     const spec = screen.getByRole("region", { name: "On Payments spec" });

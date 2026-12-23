@@ -228,7 +228,9 @@ function Context({
   const sections = loaded?.agentId === agentId ? loaded.sections : [];
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [withheld, setWithheld] = useState(false);
-  const { discussionId, documentId, planId, selection } = target;
+  const { discussionId, documentId, selection } = target;
+  const kind = target.source?.kind ?? "document";
+  const sourceId = target.source?.id;
   const passage = JSON.stringify(selection);
   const file = JSON.stringify(target.file ?? null);
 
@@ -240,7 +242,7 @@ function Context({
         {
           discussionId,
           documentId,
-          ...(planId && { planId }),
+          ...(sourceId && { source: { kind, id: sourceId } }),
           selection: JSON.parse(passage) as AskTarget["selection"],
           ...(file !== "null" && {
             file: JSON.parse(file) as NonNullable<AskTarget["file"]>,
@@ -276,7 +278,8 @@ function Context({
     question,
     discussionId,
     documentId,
-    planId,
+    kind,
+    sourceId,
     passage,
     file,
   ]);

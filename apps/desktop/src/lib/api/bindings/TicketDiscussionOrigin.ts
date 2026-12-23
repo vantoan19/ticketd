@@ -9,4 +9,8 @@ export type TicketDiscussionOrigin = { outcome: DiscussionOutcome, discussion: D
 /**
  * The heading of the record the discussion is on.
  */
-source_title: string, };
+source_title: string,
+/**
+ * Set when the discussion is on a Ticket, which opens by reference.
+ */
+source_ticket_reference: string | null, };

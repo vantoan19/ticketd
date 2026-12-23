@@ -7,17 +7,23 @@ import { MessageSquare } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { useChatFeature } from "@/features/chats/use-chats";
-import { agentRequests } from "@/lib/api/agent-requests";
+import { agentRequests, type AskTarget } from "@/lib/api/agent-requests";
 import { discussions } from "@/lib/api/discussions";
 import type { View } from "@/lib/api/plans";
 import { AskComposer } from "./AskComposer";
 import { useKept } from "./kept";
 import { returned, useReturnedDiscussion } from "./return-to";
+import { askOn } from "./surface";
 import { Thread } from "./Thread";
 import { useDiscussionList } from "./use-discussion-list";
 import "./discussions.css";
 
 type List = ReturnType<typeof useDiscussionList>;
+
+const listPlan = (id: string, includeResolved: boolean, offset?: number) =>
+  discussions.list({ kind: "plan", id }, includeResolved, offset);
+const listSpec = (id: string, includeResolved: boolean, offset?: number) =>
+  discussions.list({ kind: "document", id }, includeResolved, offset);
 
 export function PlanDiscussions({
   planId,
@@ -34,6 +40,11 @@ export function PlanDiscussions({
   onOpenTicket?: ((reference: string) => void) | undefined;
 }) {
   const [open, setOpen] = useState(false);
+  const target: AskTarget = {
+    discussionId: null,
+    ...askOn({ kind: "plan", id: planId }),
+    selection: null,
+  };
   const [draft, setDraft] = useKept(`comment:${planId}`, "");
   const back = useReturnedDiscussion(planId);
   // Also moves when an Agent's Chat does, so pickup is shown as it happens.
@@ -42,11 +53,11 @@ export function PlanDiscussions({
   const panelId = useId();
   const onPlan = useDiscussionList({
     sourceId: planId,
-    load: discussions.listPlan,
+    load: listPlan,
   });
   const onSpec = useDiscussionList({
     sourceId: spec?.id ?? null,
-    load: discussions.list,
+    load: listSpec,
   });
   const resolved = onPlan.resolved;
   const toggleResolved = () => {
@@ -63,7 +74,8 @@ export function PlanDiscussions({
     const saved = await onPlan.write(
       JSON.stringify(["start", words]),
       "add the comment",
-      (requestId) => discussions.startOnPlan(planId, words, requestId),
+      (requestId) =>
+        discussions.start({ kind: "plan", id: planId }, null, words, requestId),
     );
     if (saved) setDraft("");
   };
@@ -75,10 +87,12 @@ export function PlanDiscussions({
       JSON.stringify(["ask", agentId, excluded, words]),
       "send to the Agent",
       (requestId) =>
-        agentRequests.send(
-          { discussionId: null, documentId: null, planId, selection: null },
-          { requestId, agentId, question: words, excluded },
-        ),
+        agentRequests.send(target, {
+          requestId,
+          agentId,
+          question: words,
+          excluded,
+        }),
     );
     if (sent) setDraft("");
     return sent;
@@ -136,12 +150,7 @@ export function PlanDiscussions({
           {!readOnly && (
             <AskComposer
               keptKey={`plan:${planId}`}
-              target={{
-                discussionId: null,
-                documentId: null,
-                planId,
-                selection: null,
-              }}
+              target={target}
               label="New comment"
               comment="Comment"
               value={draft}

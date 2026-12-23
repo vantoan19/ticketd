@@ -218,7 +218,11 @@ describe("asking a saved Agent from a discussion", () => {
     );
     await waitFor(() =>
       expect(agentRequests.send).toHaveBeenCalledWith(
-        { discussionId: null, documentId: "doc", selection: null },
+        {
+          discussionId: null,
+          documentId: "doc",
+          selection: null,
+        },
         {
           requestId: expect.any(String) as string,
           agentId: "a1",
@@ -287,7 +291,11 @@ describe("asking a saved Agent from a discussion", () => {
     );
     await waitFor(() =>
       expect(agentRequests.send).toHaveBeenCalledWith(
-        { discussionId: "d1", documentId: "doc", selection: null },
+        {
+          discussionId: "d1",
+          documentId: "doc",
+          selection: null,
+        },
         expect.objectContaining({ agentId: "a1", question: "And refunds?" }),
       ),
     );

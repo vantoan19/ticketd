@@ -93,6 +93,86 @@ fn comment_list_show_resolve_and_relocate_a_passage() {
 }
 
 #[test]
+fn comment_on_a_ticket_and_on_one_of_its_updates_by_reference() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let ticket = run(dir, &["create", "Payments"]);
+    let reference = ticket["reference"].as_str().unwrap();
+    run(
+        dir,
+        &["change", reference, "--body", "Retry automatically."],
+    );
+    let update = run(
+        dir,
+        &[
+            "activity",
+            "add",
+            reference,
+            "--brief",
+            "Shipped the queue.",
+        ],
+    );
+    let update = update["id"].as_str().unwrap();
+
+    let on_passage = run(
+        dir,
+        &[
+            "discussion",
+            "comment",
+            "--ticket",
+            reference,
+            "--quote",
+            "Retry",
+            "--body",
+            "Why?",
+        ],
+    );
+    assert_eq!(on_passage["source"]["kind"], "ticket");
+    let on_update = run(
+        dir,
+        &[
+            "discussion",
+            "comment",
+            "--ticket",
+            reference,
+            "--update",
+            update,
+            "--body",
+            "Which?",
+        ],
+    );
+    assert_eq!(on_update["source"]["kind"], "ticket_update");
+    let all = run(dir, &["discussion", "list", "--ticket", reference]);
+    assert_eq!(all["discussions"].as_array().unwrap().len(), 2);
+    let one = run(
+        dir,
+        &[
+            "discussion",
+            "list",
+            "--ticket",
+            reference,
+            "--update",
+            update,
+        ],
+    );
+    assert_eq!(one["discussions"][0]["id"], on_update["id"]);
+    for args in [
+        &["discussion", "list"][..],
+        &["discussion", "list", "--update", update],
+        &[
+            "discussion",
+            "list",
+            "--ticket",
+            reference,
+            "--document",
+            "x",
+        ],
+    ] {
+        assert_eq!(invoke(dir, args).status.code(), Some(2), "{args:?}");
+    }
+}
+
+#[test]
 fn comment_on_an_image_region_and_relocate_it_to_the_whole_file() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
