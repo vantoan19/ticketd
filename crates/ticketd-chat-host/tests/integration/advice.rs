@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use ticketd_chat_host::{
     AddressSource, AdviceCoordinator, ChatHost, DeliveryEvidence, EventKind, NativeItemId,
-    NativeSessionId, NativeTurnId, Problem, ProblemKind, SendMode, Submission, TurnOutcome,
-    WorkspaceOpener, with_advice,
+    NativeSessionId, NativeTurnId, Problem, ProblemKind, SendMode, Submission, ToolStatus,
+    TurnOutcome, WorkspaceOpener, with_advice,
 };
 use ticketd_core::{
     ADVICE_TIMEOUT_MS, AddressedInput, Addressing, Advice, AdviceState, AgentChanges, AgentHarness,
@@ -492,6 +492,33 @@ async fn an_intermediate_update_or_a_failed_partial_reply_is_not_advice() {
     )
     .await;
     f.tick().await;
+    assert_eq!(f.state("a1"), AdviceState::Failed);
+    assert_eq!(f.core().advice("a1").unwrap().answer, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_turn_that_only_ran_tools_is_not_advice() {
+    let f = Fixture::new();
+    f.ask_lead().await;
+    f.request("a1").unwrap();
+    f.dispatch("turn-1").await;
+
+    say(&f.adviser, "turn-1", "Checking the ledger.").await;
+    assert!(
+        f.adviser
+            .emit(EventKind::ToolUpdated {
+                turn: NativeTurnId::new("turn-1"),
+                item: NativeItemId::new("search"),
+                title: "Search".into(),
+                status: ToolStatus::Succeeded,
+                output: Some("nothing".into()),
+                detail: None,
+            })
+            .await
+    );
+    end(&f.adviser, "turn-1", TurnOutcome::Completed).await;
+    f.tick().await;
+
     assert_eq!(f.state("a1"), AdviceState::Failed);
     assert_eq!(f.core().advice("a1").unwrap().answer, None);
 }
