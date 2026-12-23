@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 use tauri::State;
-use ticketd_core::{AgentRequest, ContextSection};
+use ticketd_core::{AgentRequest, ContextSection, DiscussionHistory};
 
 use super::{BridgeFailure, open_workspace};
 use crate::chat_commands::ChatBridge;
@@ -38,6 +38,13 @@ fn discussion_agent_requests(discussion_id: String) -> Result<Vec<AgentRequest>,
 fn discussion_chat(discussion_id: String) -> Result<Option<String>, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| workspace.discussion_chat(&discussion_id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn discussion_history(discussion_id: String) -> Result<DiscussionHistory, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.discussion_history(&discussion_id))
         .map_err(BridgeFailure::from)
 }
 
@@ -77,6 +84,7 @@ command_family![
     agent_context_preview: blocking,
     discussion_agent_requests: blocking,
     discussion_chat: blocking,
+    discussion_history: blocking,
     chat_source: blocking,
     agent_request_send,
     agent_request_stop,

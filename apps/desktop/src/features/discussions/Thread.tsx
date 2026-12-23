@@ -20,6 +20,7 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import { ContinuationNotice } from "./ContinuationNotice";
 
 export type Write = (
   key: string,
@@ -121,6 +122,7 @@ export function Thread({
           </li>
         ))}
       </ol>
+      <ContinuationNotice discussionId={id} reloadKey={reloadKey} />
       {failure && <FailureAlert size="compact" failure={failure} />}
       {next !== null && expanded && (
         <Button type="button" variant="ghost" size="compact" onClick={more}>

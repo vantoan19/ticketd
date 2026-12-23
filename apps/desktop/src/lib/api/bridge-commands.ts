@@ -222,6 +222,7 @@ export type BridgeCommand =
   | "diagnostics_start_report"
   | "discussion_agent_requests"
   | "discussion_chat"
+  | "discussion_history"
   | "discussion_relocate"
   | "discussion_reply"
   | "discussion_set_resolved"

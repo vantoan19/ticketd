@@ -7,6 +7,7 @@
 mod support;
 
 mod agents;
+mod discussion_continuation;
 mod discussion_sync;
 mod attachment_backups;
 mod attachment_browse;

@@ -99,6 +99,8 @@ export function bridgeDefault(
     case "chat_source":
     case "discussion_chat":
       return null;
+    case "discussion_history":
+      return "no_agent";
     case "document_discussions":
       return { discussions: [], next_offset: null };
     case "document_context_links":
