@@ -93,6 +93,7 @@ impl Workspace {
                 "SELECT agent_id, chat_id FROM agent_home_chats
                  UNION SELECT participant, chat_id FROM chat_session_participants
                  UNION SELECT participant, chat_id FROM chat_participants",
+                 UNION SELECT agent_id, chat_id FROM agent_requests
             )?;
             let mut rows = statement.query([])?;
             while let Some(row) = rows.next()? {

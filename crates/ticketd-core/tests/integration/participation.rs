@@ -544,3 +544,15 @@ impl Fixture {
             .chat_shown_by_discussion(&self.discussion)
             .unwrap()
     }
+
+#[test]
+fn a_request_is_found_under_its_agent_before_any_session_exists() {
+    let mut f = fixture();
+    let request = f.ask("request-1", "Can it charge twice?");
+
+    let listed = f.workspace.agent_chats().unwrap();
+
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].agent_id, f.agent);
+    assert_eq!(listed[0].chat_ids, [request.chat_id]);
+}
