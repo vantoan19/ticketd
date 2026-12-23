@@ -80,6 +80,31 @@ pub struct RunsWith {
     pub model: Option<String>,
 }
 
+impl RunsWith {
+    /// What "Runs with" becomes when a change names the app, the model or both; `None`
+    /// when it names neither. Another Chat app has other models, so changing the app
+    /// drops the model.
+    pub fn changed(
+        current: Option<&Self>,
+        harness: Option<AgentHarness>,
+        model: Option<String>,
+    ) -> Option<Self> {
+        if harness.is_none() && model.is_none() {
+            return None;
+        }
+        let harness = harness
+            .or_else(|| current.map(|current| current.harness.clone()))
+            .unwrap_or_default();
+        let kept = current
+            .filter(|current| current.harness == harness)
+            .and_then(|current| current.model.clone());
+        Some(Self {
+            model: model.or(kept),
+            harness,
+        })
+    }
+}
+
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Agent {
