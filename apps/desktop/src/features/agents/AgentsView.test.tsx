@@ -157,6 +157,30 @@ test("a directory row opens the Home Chat, and its first message starts it", asy
   });
 });
 
+test("the first words of a Home Chat show saved memory and leave out what is unticked", async () => {
+  const memory = {
+    id: "memory:m1",
+    version: "1",
+    kind: "memory" as const,
+    body: "Limits are per account.",
+  };
+  client.previewContext = async () => [memory];
+  show();
+  await openScout();
+  fireEvent.click(await screen.findByRole("button", { name: "Context" }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: memory.body }));
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "Describe a task or ask a question" }),
+    { target: { value: "Where is the limiter?" } },
+  );
+  const send = screen.getByRole("button", { name: "Start Chat", hidden: true });
+  await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(send);
+
+  await waitFor(() => expect(client.created).toHaveLength(1));
+  expect(client.created[0]?.home).toMatchObject({ excluded: [memory.id] });
+});
+
 test("the profile control shows Runs with and names the Automations a save reaches", async () => {
   show();
   await openScout();
