@@ -54,6 +54,7 @@ const agent: Agent = {
   instructions: "",
   preferences: "",
   runs_with: { harness: "codex", model: null },
+  advisers: [],
 };
 
 const region = {
