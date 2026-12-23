@@ -90,6 +90,11 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::DiscussionPage,
         core::DiscussionThread,
         core::NewSelection,
+        core::DiscussionOutcome,
+        core::DiscussionOutcomeKind,
+        core::OutcomeTarget,
+        core::OutcomeTicket,
+        core::TicketDiscussionOrigin,
     );
 
     // Sources, GitHub, and refresh events.
@@ -180,6 +185,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::AgentRequest,
         core::ChangeRequest,
         core::ContextSection,
+        core::AgentTemplate,
     );
 
     // Automation definitions, settings, and run summaries/details.

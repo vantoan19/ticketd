@@ -14,7 +14,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { useWorkspaceChange } from "@/lib/workspace-change";
-import { requestDiscussion } from "./focus";
+import { returnToDiscussion } from "./return-to";
 import "./discussions.css";
 
 export function TicketOrigins({
@@ -81,7 +81,7 @@ export function TicketOrigins({
                 size="inline"
                 disabled={!openDocument}
                 onClick={() => {
-                  requestDiscussion({
+                  returnToDiscussion({
                     documentId: discussion.source.id,
                     discussionId: discussion.id,
                   });

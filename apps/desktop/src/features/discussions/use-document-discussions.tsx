@@ -2,13 +2,7 @@
  * Discussions on a Document: the bar button, the panel beside the text and the marks on
  * commented passages. Writing a comment starts no Chat.
  */
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { MessageSquare, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -23,11 +17,6 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { useWorkspaceChange } from "@/lib/workspace-change";
-import {
-  onDiscussionRequest,
-  pendingDiscussionRequest,
-  takeDiscussionRequest,
-} from "./focus";
 import { agentRequests } from "@/lib/api/agent-requests";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { AskComposer } from "./AskComposer";
@@ -59,25 +48,10 @@ export function useDocumentDiscussions({
   onOpenTicket?: ((reference: string) => void) | undefined;
 }) {
   const changes = useWorkspaceChange();
-  const requested = useSyncExternalStore(
-    onDiscussionRequest,
-    pendingDiscussionRequest,
-  );
   // Also moves when an Agent's Chat does, so pickup is shown as it happens.
   const { revision } = useChatFeature();
   const [open, setOpen] = useState(false);
   const [resolved, setResolved] = useState(false);
-  const [focus, setFocus] = useState<string | null>(null);
-  if (requested && requested.documentId === documentId) {
-    setFocus(requested.discussionId);
-    setOpen(true);
-    // The one asked for may be resolved.
-    setResolved(true);
-  }
-  useEffect(() => {
-    if (requested && requested.documentId === documentId)
-      takeDiscussionRequest();
-  }, [requested, documentId]);
   const [items, setItems] = useState<Discussion[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
@@ -85,6 +59,7 @@ export function useDocumentDiscussions({
   const [selection, setSelection] = useState<NewSelection | null>(null);
   const [draft, setDraft] = useKept(`comment:${documentId}`, "");
   const back = useReturnedDiscussion(documentId);
+  const [focus, setFocus] = useState<string | null>(null);
   const request = useRef<{ key: string; id: string } | null>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const reload = useCallback(() => setVersion((value) => value + 1), []);
@@ -124,6 +99,11 @@ export function useDocumentDiscussions({
   useMarks(body, items);
 
   // Coming back from the Chat: the panel opens at the passage it is about.
+  if (back && back !== focus) {
+    setFocus(back);
+    // The one asked for may be resolved.
+    setResolved(true);
+  }
   if (back && !open) setOpen(true);
   useEffect(() => {
     const item = items.find((candidate) => candidate.id === back);

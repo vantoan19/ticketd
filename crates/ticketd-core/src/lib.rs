@@ -230,6 +230,7 @@ pub use attachments::{
 };
 pub use ticketd_s3 as s3;
 mod agent_home;
+mod agent_templates;
 mod agents;
 mod automation_advance;
 mod automation_agents;
@@ -253,6 +254,7 @@ pub use activities::{
     UpdateBrief,
 };
 pub use agent_home::AgentHome;
+pub use agent_templates::{AgentTemplate, agent_templates};
 pub use agents::{Agent, AgentChanges, AgentSaved, RunsWith};
 pub use automation_advance::{AgentStart, RunAction, StartedBy, TicketData};
 pub use automation_agents::{

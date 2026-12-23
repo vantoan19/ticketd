@@ -23,11 +23,11 @@ import {
 } from "@/lib/api/describe-failure";
 import type { ChangeTarget } from "@/lib/api/discussion-changes";
 import { Changes } from "./Changes";
-import { CreateTicketForm, Outcomes } from "./Outcomes";
 import { agentRequests, type AgentRequest } from "@/lib/api/agent-requests";
 import { AskComposer } from "./AskComposer";
 import { useKept } from "./kept";
 import { RequestStatus } from "./RequestStatus";
+import { CreateTicketForm, Outcomes } from "./Outcomes";
 
 export type Write = (
   key: string,
@@ -57,8 +57,7 @@ export function Thread({
   onSaved: () => void;
   onOpenTicket?: ((reference: string) => void) | undefined;
 }) {
-  const [opened, setExpanded] = useState(false);
-  const expanded = opened || focused;
+  const [expanded, setExpanded] = useState(false);
   const [creating, setCreating] = useState(false);
   const row = useRef<HTMLLIElement>(null);
   useEffect(() => {
@@ -71,7 +70,7 @@ export function Thread({
   const [reply, setReply] = useKept(`reply:${id}`, "");
   const [requests, setRequests] = useState<AgentRequest[]>([]);
   // A discussion with an Agent stays open, so its reply is seen when it arrives.
-  const showAll = expanded || requests.length > 0;
+  const showAll = expanded || requests.length > 0 || focused;
   const changed = state.state === "ambiguous" || state.state === "missing";
 
   useEffect(() => {
@@ -247,7 +246,11 @@ export function Thread({
             type="button"
             variant="ghost"
             size="compact"
-            onClick={() => setCreating(true)}
+            onClick={() => {
+              // The latest reply is the conclusion the ticket starts from.
+              setExpanded(true);
+              setCreating(true);
+            }}
           >
             Create ticket
           </Button>
@@ -287,7 +290,7 @@ export function Thread({
           </>
         )}
       </div>
-      {creating && !readOnly && (
+      {creating && !readOnly && (hidden <= 0 || entries.length > 0) && (
         <CreateTicketForm
           discussionId={id}
           conclusion={shown.at(-1)?.body ?? ""}

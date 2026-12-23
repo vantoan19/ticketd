@@ -3,6 +3,7 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
 } from "@testing-library/react";
@@ -12,7 +13,7 @@ import {
   discussions,
   type TicketDiscussionOrigin,
 } from "@/lib/api/discussions";
-import { pendingDiscussionRequest, takeDiscussionRequest } from "./focus";
+import { returned, useReturnedDiscussion } from "./return-to";
 import { TicketOrigins } from "./TicketOrigins";
 
 vi.mock("@/lib/api/discussions", () => ({
@@ -65,7 +66,7 @@ const show = () =>
 
 afterEach(() => {
   cleanup();
-  takeDiscussionRequest();
+  returned();
   vi.clearAllMocks();
 });
 
@@ -82,10 +83,8 @@ describe("A ticket's originating discussion", () => {
     expect(screen.getByText("Source changed")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Payments/ }));
     expect(openDocument).toHaveBeenCalledWith("doc");
-    expect(pendingDiscussionRequest()).toEqual({
-      documentId: "doc",
-      discussionId: "d1",
-    });
+    const asked = renderHook(() => useReturnedDiscussion("doc"));
+    expect(asked.result.current).toBe("d1");
   });
 
   it("takes no room on a ticket made some other way", async () => {
