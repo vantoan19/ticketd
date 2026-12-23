@@ -241,6 +241,32 @@ describe("Document discussions", () => {
     );
   });
 
+  it("keeps the passage with unsent words when a discussion's own is shown", async () => {
+    const elsewhere = { ...discussion().anchor!, quote: "automatically" };
+    vi.mocked(discussions.list).mockResolvedValue(
+      page(discussion({ anchor: elsewhere })),
+    );
+    render(<Harness />);
+    await open();
+    selectText("retried");
+    fireEvent.change(screen.getByRole("textbox", { name: "New comment" }), {
+      target: { value: "Always?" },
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Show passage" }),
+    );
+    expect(window.getSelection()!.toString()).toBe("automatically");
+    act(() => {
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+    await waitFor(() =>
+      expect(vi.mocked(discussions.start).mock.calls[0]?.[1]?.quote).toBe(
+        "retried",
+      ),
+    );
+  });
+
   it("replies, resolves and lists resolved discussions on request", async () => {
     vi.mocked(discussions.list).mockImplementation(async (_id, resolved) =>
       page(
