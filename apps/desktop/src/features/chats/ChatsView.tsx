@@ -84,6 +84,7 @@ import { ProjectIcon } from "@/features/projects/ProjectIcon";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { chatTime, emphasised, isLive, needsYou } from "@/features/chats/model";
 import { NewChat } from "@/features/chats/NewChat";
+import { useAgentFilter } from "@/features/agents/use-agent-filter";
 import { useChatFeature, useChatList } from "@/features/chats/use-chats";
 
 /** The title names the scope once and is its menu's trigger (CH-04). */
@@ -520,10 +521,11 @@ export function ChatsView({
     setNewFocus((count) => count + 1);
   }
   const list = useChatList(scope, active);
+  const agent = useAgentFilter(list?.chats);
   const rootChats = (list?.chats ?? []).filter((chat) => !chat.sub_agent);
   const term = query.trim().toLowerCase();
   const placed = rootChats
-    .filter((chat) => matchesChat(chat, term, filter))
+    .filter((chat) => matchesChat(chat, term, filter) && agent.matches(chat))
     .map((chat) => {
       const group =
         chat.pinned && chat.retention === "active"
@@ -782,6 +784,7 @@ export function ChatsView({
                 onValueChange={(next) => {
                   setScope(next as Retention);
                   setFilter("all");
+                  agent.reset();
                   show(null);
                 }}
               >
@@ -873,6 +876,7 @@ export function ChatsView({
             value={filter}
             onValueChange={setFilter}
           />
+          {agent.control}
         </div>
       )}
       {failure && (

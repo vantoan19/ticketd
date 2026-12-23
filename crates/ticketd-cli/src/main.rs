@@ -7,11 +7,11 @@ use std::{
 use clap::{Args, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use std::io::{Read, Write};
 use ticketd_core::{
-    ActivityPatch, Availability, BatchOperation, ContextOptions, DiscussionSource, DocumentPatch,
-    EvidenceInput, EvidenceKind, FileLocator, LibraryTagFilter, MemoryScope, NewAgentMemory,
-    NewSelection, OutcomeTicket, ProjectRemoteChange, RestoreOutcome, Status, TagCollection,
-    TicketFilter, TicketPatch, TicketTagGroupFilter, TicketWorkAction, Workspace, WriteRequest,
-    WriteResult,
+    ActivityPatch, AdviceState, Availability, BatchOperation, ContextOptions, DiscussionSource,
+    DocumentPatch, EvidenceInput, EvidenceKind, FileLocator, LibraryTagFilter, MemoryScope,
+    NewAdvice, NewAgentMemory, NewSelection, OutcomeTicket, ProjectRemoteChange, RestoreOutcome,
+    Status, TagCollection, TicketFilter, TicketPatch, TicketTagGroupFilter, TicketWorkAction,
+    Workspace, WriteRequest, WriteResult,
 };
 
 mod instructions;
@@ -505,8 +505,8 @@ enum DiscussionCommand {
         #[arg(long, default_value_t = 0)]
         offset: u32,
     },
-    /// Start a discussion on a Document, Ticket or update (--quote for a passage), on a File
-    /// or a region of an image (--region), or on a Plan
+    /// Start a discussion on a Document, Ticket or update (--quote for a passage), on a File,
+    /// a region of an image (--region) or a time in audio or video (--time), or on a Plan
     Comment {
         #[command(flatten)]
         source: SourceArgs,
@@ -554,8 +554,8 @@ enum DiscussionCommand {
     Resolve { id: String },
     /// Reopen a resolved discussion
     Reopen { id: String },
-    /// Move a discussion to other words, another image region, or the whole record
-    #[command(group(clap::ArgGroup::new("target").required(true).args(["quote", "whole", "region"])))]
+    /// Move a discussion to other words, another region or time, or the whole record
+    #[command(group(clap::ArgGroup::new("target").required(true).args(["quote", "whole", "region", "time"])))]
     Relocate {
         id: String,
         #[command(flatten)]
@@ -610,12 +610,16 @@ impl SourceArgs {
 }
 
 #[derive(clap::Args)]
+#[command(group(clap::ArgGroup::new("location").args(["region", "time"])))]
 struct RegionArgs {
     /// An image region as x,y,width,height in parts of 10000 of the picture
     #[arg(long, conflicts_with = "quote", value_parser = parse_region)]
     region: Option<FileLocator>,
+    /// A moment of audio or video (1:23), or a range (1:23-1:35)
+    #[arg(long, conflicts_with = "quote", value_parser = parse_time)]
+    time: Option<FileLocator>,
     /// The reviewed File revision; defaults to the current one
-    #[arg(long, requires = "region")]
+    #[arg(long, requires = "location")]
     revision: Option<String>,
 }
 
@@ -633,6 +637,48 @@ fn parse_region(value: &str) -> Result<FileLocator, String> {
         y,
         width,
         height,
+    })
+}
+
+impl RegionArgs {
+    fn locator(&self) -> Option<FileLocator> {
+        self.region.clone().or_else(|| self.time.clone())
+    }
+}
+
+/// `[[hours:]minutes:]seconds[.fraction]`, as milliseconds from the start.
+fn parse_clock(value: &str) -> Option<u32> {
+    let parts: Vec<&str> = value.trim().split(':').collect();
+    let (seconds, larger) = parts.split_last()?;
+    if larger.len() > 2 {
+        return None;
+    }
+    let (seconds, fraction) = seconds.split_once('.').unwrap_or((seconds, ""));
+    if fraction.len() > 3 || !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let total = larger
+        .iter()
+        .chain([&seconds])
+        .try_fold(0_u32, |total, part| {
+            total.checked_mul(60)?.checked_add(part.parse().ok()?)
+        })?;
+    total
+        .checked_mul(1000)?
+        .checked_add(format!("{fraction:0<3}").parse().ok()?)
+}
+
+fn parse_time(value: &str) -> Result<FileLocator, String> {
+    let invalid = || "give a time such as 1:23, or a range such as 1:23-1:35".to_owned();
+    let (start, end) = match value.split_once('-') {
+        Some((start, end)) => (start, Some(end)),
+        None => (value, None),
+    };
+    Ok(FileLocator::Time {
+        start_ms: parse_clock(start).ok_or_else(invalid)?,
+        end_ms: end
+            .map(|end| parse_clock(end).ok_or_else(invalid))
+            .transpose()?,
     })
 }
 
@@ -942,6 +988,11 @@ enum Command {
     Agent {
         #[command(subcommand)]
         command: AgentCommand,
+    },
+    /// Ask an Agent on your list of advisers, from the Chat you are answering in
+    Advice {
+        #[command(subcommand)]
+        command: AdviceCommand,
     },
     /// Manage repository projects
     Project {
@@ -1703,6 +1754,34 @@ enum PlanCommand {
     },
 }
 #[derive(Subcommand)]
+enum AdviceCommand {
+    /// Ask one question. The desktop sends it to the adviser in a Chat of its own
+    Ask {
+        /// The adviser's ID or handle
+        adviser: String,
+        /// The Chat you are answering in
+        #[arg(long)]
+        chat: String,
+        #[arg(long, allow_hyphen_values = true)]
+        question: String,
+        /// Repeat with the same ID to get the same request
+        #[arg(long)]
+        request_id: Option<String>,
+    },
+    /// Wait until the advice is answered, timed out, failed or stopped
+    Wait {
+        id: String,
+        /// Stop waiting after this long and print where it stands
+        #[arg(long, default_value_t = 660)]
+        seconds: u64,
+    },
+    /// Show one request for advice
+    Show { id: String },
+    /// Ask again after a timeout or a failure
+    Retry { id: String },
+}
+
+#[derive(Subcommand)]
 enum AgentCommand {
     /// List saved Agents, by name
     List,
@@ -2157,6 +2236,8 @@ fn agent_changes(
         instructions: read_content(profile.instructions, profile.instructions_file)?,
         preferences: read_content(profile.preferences, profile.preferences_file)?,
         runs_with,
+        // Who may be asked is chosen in the app.
+        advisers: None,
     })
 }
 
@@ -2868,7 +2949,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             } => {
                 let body = read_content(comment.body, comment.body_file)?.unwrap_or_default();
                 let source = source.source(&workspace)?;
-                let request = match region.region {
+                let request = match region.locator() {
                     Some(locator) => WriteRequest::StartFileDiscussion {
                         attachment_id: source.id,
                         revision_id: region.revision,
@@ -2951,7 +3032,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 ..
             } => bare(workspace.write(
                 None,
-                match region.region {
+                match region.locator() {
                     Some(locator) => WriteRequest::RelocateFileDiscussion {
                         id,
                         revision_id: region.revision,
@@ -3124,6 +3205,39 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     serde_json::to_string(&workspace.update_agent(&current.id, changes)?)?
                 }
             }
+        }
+        Command::Advice { command } => {
+            if origin.automation_run_id.is_some() {
+                return Err("an Automation run cannot ask for advice".into());
+            }
+            let advice = match command {
+                AdviceCommand::Ask {
+                    adviser,
+                    chat,
+                    question,
+                    request_id,
+                } => workspace.request_advice(NewAdvice {
+                    request_id: request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+                    lead_chat_id: chat,
+                    adviser,
+                    question,
+                })?,
+                AdviceCommand::Wait { id, seconds } => {
+                    let until = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+                    loop {
+                        let advice = workspace.advice(&id)?;
+                        if !matches!(advice.state, AdviceState::Waiting | AdviceState::Asking)
+                            || std::time::Instant::now() >= until
+                        {
+                            break advice;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                    }
+                }
+                AdviceCommand::Show { id } => workspace.advice(&id)?,
+                AdviceCommand::Retry { id } => workspace.retry_advice(&id)?,
+            };
+            serde_json::to_string(&advice)?
         }
         Command::Project { command } => match command {
             ProjectCommand::Create {

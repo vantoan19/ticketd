@@ -18,6 +18,7 @@ import { useFileDiscussions } from "./use-file-discussions";
 
 vi.mock("@/lib/api/discussions", () => ({
   discussions: {
+    seen: vi.fn(async () => {}),
     listFile: vi.fn(),
     startFile: vi.fn(),
     relocateFile: vi.fn(),
@@ -54,6 +55,7 @@ const agent: Agent = {
   instructions: "",
   preferences: "",
   runs_with: { harness: "codex", model: null },
+  advisers: [],
 };
 
 const region = {

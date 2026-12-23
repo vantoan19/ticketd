@@ -4,6 +4,7 @@
 //! test executables on every build while keeping each suite in its own module.
 
 mod addressed;
+mod advice;
 #[cfg(unix)]
 mod antigravity;
 mod chat_guests;

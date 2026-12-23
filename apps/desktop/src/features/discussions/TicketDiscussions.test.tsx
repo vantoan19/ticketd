@@ -19,6 +19,7 @@ import { useTicketDiscussions } from "./use-ticket-discussions";
 
 vi.mock("@/lib/api/discussions", () => ({
   discussions: {
+    seen: vi.fn(async () => {}),
     list: vi.fn(),
     thread: vi.fn(),
     start: vi.fn(),
@@ -147,6 +148,7 @@ beforeEach(() => {
       instructions: "",
       preferences: "",
       runs_with: { harness: "codex", model: null },
+      advisers: [],
     },
   ]);
   vi.mocked(agentRequests.list).mockResolvedValue([]);

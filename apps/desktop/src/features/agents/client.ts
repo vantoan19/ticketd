@@ -3,6 +3,7 @@ import { z } from "zod";
 import { automationsClient } from "@/features/automations/client";
 import type { Agent as WireAgent } from "@/lib/api/bindings/Agent";
 import type { AgentChanges } from "@/lib/api/bindings/AgentChanges";
+import type { AgentChats as WireChats } from "@/lib/api/bindings/AgentChats";
 import type { AgentHome as WireHome } from "@/lib/api/bindings/AgentHome";
 import type { AgentSaved as WireSaved } from "@/lib/api/bindings/AgentSaved";
 import type { AgentTemplate as WireTemplate } from "@/lib/api/bindings/AgentTemplate";
@@ -27,6 +28,7 @@ const agentSchema = z.object({
     harness: z.string().min(1),
     model: z.string().nullable(),
   }),
+  advisers: z.array(z.string()),
 });
 export type Agent = ValidatedWire<typeof agentSchema, WireAgent>;
 
@@ -44,6 +46,14 @@ const homeSchema = z.object({
 });
 export type AgentHome = ValidatedWire<typeof homeSchema, WireHome>;
 
+const chatsSchema = z.object({
+  agent_id: z.string(),
+  name: z.string(),
+  harness: z.string(),
+  chat_ids: z.array(z.string()),
+});
+export type AgentChats = ValidatedWire<typeof chatsSchema, WireChats>;
+
 const templateSchema = z.object({
   id: z.string(),
   profile: z.object({
@@ -56,6 +66,10 @@ const templateSchema = z.object({
 export type AgentTemplate = ValidatedWire<typeof templateSchema, WireTemplate>;
 
 export const agentsClient = {
+  /** The saved Agents that have a Chat on this computer. */
+  async chats(): Promise<AgentChats[]> {
+    return z.array(chatsSchema).parse(await invoke("agent_chats"));
+  },
   async templates(): Promise<AgentTemplate[]> {
     return z.array(templateSchema).parse(await invoke("agent_templates"));
   },

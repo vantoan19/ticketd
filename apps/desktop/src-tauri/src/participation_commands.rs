@@ -81,6 +81,8 @@ fn discussion_history(discussion_id: String) -> Result<DiscussionHistory, Bridge
 fn chat_source(chat_id: String) -> Result<Option<ChatSource>, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| {
+            // An adviser's Chat leads back to the lead's source.
+            let chat_id = workspace.advice_lead_chat(&chat_id)?.unwrap_or(chat_id);
             let Some(discussion_id) = workspace.chat_discussion(&chat_id)? else {
                 return Ok(None);
             };
@@ -119,6 +121,16 @@ async fn agent_request_stop(
     bridge.chats().stop_agent_request(&request_id).await
 }
 
+/// The person is reading these discussions: an answer shown there is read in its Chat
+/// too, so both views carry one unread state.
+#[tauri::command]
+async fn discussions_seen(
+    bridge: State<'_, ChatBridge>,
+    discussion_ids: Vec<String>,
+) -> Result<(), ChatFailure> {
+    bridge.chats().discussions_seen(discussion_ids).await
+}
+
 #[tauri::command]
 fn discussion_change_requests(discussion_id: String) -> Result<Vec<ChangeRequest>, BridgeFailure> {
     open_workspace()
@@ -149,4 +161,5 @@ command_family![
     chat_agents: blocking,
     agent_request_send,
     agent_request_stop,
+    discussions_seen,
 ];

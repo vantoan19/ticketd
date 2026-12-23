@@ -22,6 +22,24 @@ const AVATAR_LIMIT: usize = 8;
 const DESCRIPTION_LIMIT: usize = 200;
 const MARKDOWN_LIMIT: usize = 20_000;
 
+/// Who an Agent may ask for advice. A column of its own, so a profile saved before it
+/// keeps its place in the ledger.
+pub(crate) const ADVISERS: Migration = Migration {
+    id: "agent-advisers",
+    requires: &["agent-profiles"],
+    apply: |tx| {
+        tx.execute_batch(
+            "ALTER TABLE automation_agents ADD COLUMN advisers TEXT NOT NULL DEFAULT '[]'",
+        )?;
+        Ok(())
+    },
+    tables: &[Table::exported(
+        "automation_agents",
+        "id, name, harness, model, instructions, read_files, edit_files, run_commands, allowed_commands, use_web, turn_limit, time_limit_minutes, any_command, trashed, created_at, handle, avatar, description, preferences, chat_harness, chat_model, advisers",
+        Moves,
+    )],
+};
+
 pub(crate) const PROFILES: Migration = Migration {
     id: "agent-profiles",
     requires: &[],
@@ -81,6 +99,8 @@ pub struct Agent {
     /// Markdown the person's own Chats carry; unattended runs never do.
     pub preferences: String,
     pub runs_with: RunsWith,
+    /// The IDs of the Agents this one may ask for advice, one level deep.
+    pub advisers: Vec<String>,
 }
 
 /// What to set on an Agent. An absent field is left as it is.
@@ -109,6 +129,8 @@ pub struct AgentChanges {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runs_with: Option<RunsWith>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub advisers: Option<Vec<String>>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -253,7 +275,7 @@ fn read_agents(connection: &Connection) -> Result<Vec<Agent>, Error> {
     }
     let mut statement = connection.prepare_cached(
         "SELECT id, name, avatar, description, instructions, preferences,
-                harness, model, chat_harness, chat_model
+                harness, model, chat_harness, chat_model, advisers
          FROM automation_agents WHERE trashed = 0 ORDER BY name COLLATE NOCASE, id",
     )?;
     let mut rows = statement.query([])?;
@@ -281,6 +303,11 @@ fn read_agents(connection: &Connection) -> Result<Vec<Agent>, Error> {
             instructions: row.get(4)?,
             preferences: row.get(5)?,
             runs_with,
+            // Kept as saved, so an Agent that has not synced yet is not dropped.
+            advisers: serde_json::from_str::<Vec<String>>(&row.get::<_, String>(10)?)?
+                .into_iter()
+                .filter(|adviser| handles.contains_key(adviser))
+                .collect(),
             id,
         });
     }
@@ -345,6 +372,22 @@ fn apply(connection: &Connection, id: &str, changes: AgentChanges) -> Result<Age
     if let Some(preferences) = changes.preferences {
         bounded(&preferences, MARKDOWN_LIMIT, "preferences")?;
         text("preferences", &preferences)?;
+    }
+    if let Some(advisers) = changes.advisers {
+        let live = handles(connection)?;
+        let mut chosen = Vec::new();
+        for adviser in advisers {
+            if adviser == id {
+                return Err(invalid("an Agent cannot be its own adviser"));
+            }
+            if !live.contains_key(&adviser) {
+                return Err(invalid("an adviser must be a saved Agent"));
+            }
+            if !chosen.contains(&adviser) {
+                chosen.push(adviser);
+            }
+        }
+        text("advisers", &serde_json::to_string(&chosen)?)?;
     }
     let mut unattended_kept = None;
     if let Some(runs_with) = changes.runs_with

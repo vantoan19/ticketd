@@ -1459,3 +1459,96 @@ fn a_document_change_is_refused_from_a_file_discussion_and_nothing_is_saved() {
             .is_empty()
     );
 }
+
+#[test]
+fn a_published_answer_is_readable_at_the_source_until_the_chat_moves_on() {
+    let mut f = fixture();
+    let request = f.ask("request-1", "Can it charge twice?");
+    let chat = request.chat_id.clone();
+    f.send(&request, "Can it charge twice?");
+    f.answer(&request, "turn-1", "Yes, without a key.");
+    // Settled but not yet in the discussion: reading the source has shown nothing.
+    assert_eq!(f.shown(), None);
+
+    f.workspace.publish_agent_answers().unwrap();
+    assert_eq!(f.shown(), Some(chat.clone()));
+
+    // A later Turn the discussion never received is only readable in the Chat.
+    f.observe(
+        &chat,
+        vec![
+            ChatObservation::TurnStarted {
+                turn_id: "turn-2".into(),
+                native_turn_id: None,
+                origin: None,
+            },
+            ChatObservation::TurnEnded {
+                turn_id: "turn-2".into(),
+                state: ChatTurnState::Failed,
+                detail: None,
+                problem: None,
+                problem_resets_at: None,
+                ending: None,
+            },
+        ],
+    );
+    assert_eq!(f.shown(), None);
+}
+
+impl Fixture {
+    fn shown(&self) -> Option<String> {
+        self.workspace
+            .chat_shown_by_discussion(&self.discussion)
+            .unwrap()
+    }
+}
+
+#[test]
+fn a_request_is_found_under_its_agent_before_any_session_exists() {
+    let mut f = fixture();
+    let request = f.ask("request-1", "Can it charge twice?");
+
+    let listed = f.workspace.agent_chats().unwrap();
+
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].agent_id, f.agent);
+    assert_eq!(listed[0].chat_ids, [request.chat_id]);
+}
+
+#[test]
+fn an_agent_is_given_the_moment_or_range_of_a_recording() {
+    let mut f = fixture();
+    let file = f
+        .workspace
+        .import_attachment_bytes("upload", "call.mp3", b"sound", |_, _| true)
+        .unwrap();
+    for (end_ms, expected) in [
+        (None, "at 1:23 (83000 ms)"),
+        (
+            Some(3_605_500),
+            "from 1:23 (83000 ms) to 1:00:05.500 (3605500 ms)",
+        ),
+    ] {
+        let time = FileLocator::Time {
+            start_ms: 83_000,
+            end_ms,
+        };
+        let discussion = f
+            .workspace
+            .start_file_discussion(&file.id, None, &time, None, "Why?", None)
+            .unwrap()
+            .id;
+
+        let sections = f
+            .workspace
+            .preview_agent_context(&discussion, &f.agent, "Why?", &[])
+            .unwrap();
+
+        let passage = &sections
+            .iter()
+            .find(|section| section.id.ends_with(":passage"))
+            .unwrap()
+            .body;
+        assert!(passage.contains(expected), "{passage}");
+    }
+}

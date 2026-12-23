@@ -96,14 +96,17 @@ export function bridgeDefault(
     case "get_activity":
     case "classify_github_pull_request":
       return null;
+    case "chat_advice":
     case "ticket_discussion_origins":
       return [];
     case "discussion_agent_requests":
     case "discussion_change_requests":
     case "agent_context_preview":
+    case "agent_chats":
       return [];
     case "chat_source":
     case "discussion_chat":
+    case "discussions_seen":
       return null;
     case "discussion_history":
       return "no_agent";

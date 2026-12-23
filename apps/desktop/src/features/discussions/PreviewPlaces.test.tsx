@@ -15,6 +15,7 @@ import { useFileDiscussions } from "./use-file-discussions";
 
 vi.mock("@/lib/api/discussions", () => ({
   discussions: {
+    seen: vi.fn(async () => {}),
     listFile: vi.fn(),
     startFile: vi.fn(),
     relocateFile: vi.fn(),
@@ -222,6 +223,20 @@ test("coming back from the Chat opens the thread and shows its place", async () 
   );
   expect(screen.getByRole("complementary", { name: "Comments" })).toBeTruthy();
 });
+
+test.each([
+  ["html", htmlPlace],
+  ["pdf", pdfPlace],
+] as const)(
+  "coming back to a replaced %s opens the thread without scrolling the new one",
+  async (places, place) => {
+    listed(discussion(place, { anchor_state: { state: "changed" } }));
+    render(<Harness places={places} />);
+    act(() => returnToDiscussion({ sourceId: "f1", discussionId: "d1" }));
+    expect(await screen.findByText("File changed")).toBeTruthy();
+    expect((places === "html" ? html : pdf)!.show).toBeNull();
+  },
+);
 
 test("coming back to a resolved discussion lists it, with or without a preview", async () => {
   const done = discussion(htmlPlace, {

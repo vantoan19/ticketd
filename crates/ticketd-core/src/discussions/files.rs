@@ -47,6 +47,11 @@ pub enum FileLocator {
         heading: String,
         excerpt: String,
     },
+    /// A moment of audio or video, or the range up to `end_ms`, from its start.
+    Time {
+        start_ms: u32,
+        end_ms: Option<u32>,
+    },
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -102,7 +107,8 @@ impl FileView {
             FileLocator::Whole => AnchorState::Whole,
             FileLocator::ImageRegion { .. }
             | FileLocator::PdfRegion { .. }
-            | FileLocator::HtmlPassage { .. } => AnchorState::Attached { occurrence: 0 },
+            | FileLocator::HtmlPassage { .. }
+            | FileLocator::Time { .. } => AnchorState::Attached { occurrence: 0 },
         };
         if file.kind != AttachmentKind::LocalSnapshot {
             return (unchanged(), false);
@@ -239,6 +245,20 @@ pub(crate) fn pin(
             }
             if !readable() {
                 return Err(Error::FileLocation("the image cannot be read"));
+            }
+        }
+        &FileLocator::Time { start_ms, end_ms } => {
+            if end_ms.is_some_and(|end| end <= start_ms) {
+                return Err(Error::FileLocation("the range ends before it starts"));
+            }
+            if !matches!(
+                AttachmentFamily::from_extension(&extension),
+                AttachmentFamily::Audio | AttachmentFamily::Video
+            ) {
+                return Err(Error::FileLocation("only audio and video have times"));
+            }
+            if !readable() {
+                return Err(Error::FileLocation("the media cannot be read"));
             }
         }
         FileLocator::PdfRegion {

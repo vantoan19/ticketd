@@ -362,6 +362,7 @@ fn workspace_configuration(agent: &str, text: &str) -> ProposedChange {
                 harness: AgentHarness::ClaudeCode,
                 model: None,
             }),
+            advisers: Some(Vec::new()),
         },
     }
 }

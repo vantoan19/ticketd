@@ -49,6 +49,11 @@ const fileLocatorSchema = lazySchema(() =>
       height: z.number().int().nonnegative(),
     }),
     z.object({
+      kind: z.literal("time"),
+      start_ms: z.number().int().nonnegative(),
+      end_ms: z.number().int().nonnegative().nullable(),
+    }),
+    z.object({
       kind: z.literal("pdf_region"),
       page: z.number().int().positive(),
       x: z.number().int().nonnegative(),
@@ -193,6 +198,10 @@ export const discussions = {
         offset,
       }),
     ),
+  /** The person is reading these: their Chats' published answers are read. */
+  seen: async (discussionIds: string[]) => {
+    await invoke("discussions_seen", { discussionIds });
+  },
   thread: async (id: string, offset = 0) =>
     threadSchema.parse(await invoke("discussion_thread", { id, offset })),
   start: async (

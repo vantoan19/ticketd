@@ -65,6 +65,7 @@ pub(crate) fn profile(agent: &Agent) -> AgentChanges {
         instructions: Some(agent.instructions.clone()),
         preferences: Some(agent.preferences.clone()),
         runs_with: Some(agent.runs_with.clone()),
+        advisers: Some(agent.advisers.clone()),
     }
 }
 

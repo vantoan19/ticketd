@@ -54,10 +54,12 @@ export function PlanDiscussions({
   const onPlan = useDiscussionList({
     sourceId: planId,
     load: listPlan,
+    onScreen: open,
   });
   const onSpec = useDiscussionList({
     sourceId: spec?.id ?? null,
     load: listSpec,
+    onScreen: open,
   });
   const resolved = onPlan.resolved;
   const toggleResolved = () => {

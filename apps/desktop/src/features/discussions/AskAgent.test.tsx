@@ -22,6 +22,7 @@ import { useDocumentDiscussions } from "./use-document-discussions";
 
 vi.mock("@/lib/api/discussions", () => ({
   discussions: {
+    seen: vi.fn(async () => {}),
     list: vi.fn(),
     thread: vi.fn(),
     start: vi.fn(),
@@ -59,6 +60,7 @@ const agent = (id: string, name: string, handle: string): Agent => ({
   instructions: "",
   preferences: "",
   runs_with: { harness: "codex", model: null },
+  advisers: [],
 });
 
 const entry = (body: string, author: string | null = null) => ({

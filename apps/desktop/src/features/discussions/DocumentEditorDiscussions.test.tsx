@@ -37,7 +37,12 @@ vi.mock("@/features/documents/api", () => ({
   },
 }));
 vi.mock("@/lib/api/discussions", () => ({
-  discussions: { list: vi.fn(), thread: vi.fn(), start: vi.fn() },
+  discussions: {
+    seen: vi.fn(async () => {}),
+    list: vi.fn(),
+    thread: vi.fn(),
+    start: vi.fn(),
+  },
 }));
 
 const document = {

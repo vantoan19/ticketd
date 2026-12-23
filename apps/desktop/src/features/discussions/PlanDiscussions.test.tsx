@@ -14,6 +14,7 @@ import { PlanDiscussions } from "./PlanDiscussions";
 
 vi.mock("@/lib/api/discussions", () => ({
   discussions: {
+    seen: vi.fn(async () => {}),
     list: vi.fn(),
     thread: vi.fn(),
     start: vi.fn(),
@@ -132,6 +133,17 @@ describe("Plan discussions", () => {
     );
     fireEvent.click(within(spec).getByRole("button", { name: "Show passage" }));
     expect(openSpec).toHaveBeenCalled();
+  });
+
+  it("reads the Plan's and the spec's answers in their Chats once shown", async () => {
+    show();
+    await screen.findByRole("button", { name: "Comments (2)" });
+    expect(discussions.seen).not.toHaveBeenCalled();
+
+    await open();
+
+    await waitFor(() => expect(discussions.seen).toHaveBeenCalledWith(["d2"]));
+    expect(discussions.seen).toHaveBeenCalledWith(["d1"]);
   });
 
   it("comments on the whole Plan", async () => {

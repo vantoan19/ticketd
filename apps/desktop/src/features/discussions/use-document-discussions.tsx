@@ -40,6 +40,8 @@ export function useDocumentDiscussions({
   /** Saves what is on screen, so a selection can be found in the stored text. */
   beforeWrite: () => Promise<void>;
   compact?: boolean;
+  /** False while the Document is kept mounted out of view. */
+  active?: boolean;
   onOpenTicket?: ((reference: string) => void) | undefined;
 }) {
   const source = useMemo<DiscussionSource | null>(
@@ -72,6 +74,7 @@ export function useDiscussions({
   readOnly,
   beforeWrite,
   compact = false,
+  active = true,
   onReturnToUpdate,
   onOpenTicket,
 }: {
@@ -88,6 +91,7 @@ export function useDiscussions({
   readOnly: boolean;
   beforeWrite: () => Promise<void>;
   compact?: boolean;
+  active?: boolean;
   onOpenTicket?: ((reference: string) => void) | undefined;
 }) {
   // Also moves when an Agent's Chat does, so pickup is shown as it happens.
@@ -121,6 +125,7 @@ export function useDiscussions({
     load,
     reloadKey,
     beforeWrite,
+    onScreen: open && active,
   });
 
   // The last passage selected in the body stays chosen while the person types here.

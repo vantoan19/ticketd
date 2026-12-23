@@ -98,14 +98,31 @@ again. `null` means nothing was saved.
 ticketd discussion list --attachment ATTACHMENT_ID
 ticketd discussion comment --attachment ATTACHMENT_ID --body "Which build is this?" --agent agent-name
 ticketd discussion comment --attachment ATTACHMENT_ID --region 1000,2000,500,250 --body "This button" --agent agent-name
+ticketd discussion comment --attachment ATTACHMENT_ID --time 1:23-1:35 --body "This part" --agent agent-name
 ```
 
-`--region` is x,y,width,height in parts of 10000 of an image. A File discussion is
+`--region` is x,y,width,height in parts of 10000 of an image. `--time` is a moment
+(`1:23`) or a range (`1:23-1:35`) of audio or video. A File discussion is
 pinned to the revision and bytes reviewed: `anchor_state` becomes `changed` after a
 replacement and `unavailable` when those bytes cannot be read. Relocate only when
-the person asks, with `--region` or `--whole`; `file.original` keeps the first pin.
+the person asks, with `--region`, `--time` or `--whole`; `file.original` keeps the first pin.
 A location picked in a preview reads as `pdf_region` (page, region, `excerpt`) or
 `html_passage` (page, `selector`, `quote`, `heading`, `excerpt`); only the desktop picks them.
+
+## Advice between Agents
+
+When your Chat's context names advisers, you may ask one of them one question:
+
+```sh
+ticketd advice ask @payments --chat CHAT_ID --question "Is the retry idempotent?"
+ticketd advice wait ADVICE_ID
+ticketd advice retry ADVICE_ID
+```
+
+The command in your context has the Chat ID. Send only the question: ticketd adds the
+approved excerpts, and the adviser answers in a Chat of its own. You stay responsible
+for the answer. When the state is `timed_out` or `failed`, say what is missing and offer
+a retry. An adviser cannot ask anyone else.
 
 ## Document and File tags
 

@@ -47,7 +47,7 @@ export function useFileDiscussions({
   /** Whether a picture is showing, which is what can hold a region. */
   picture: boolean;
   onViewRevision?: ((revisionId: string) => void) | undefined;
-  /** Set when the preview on screen can hold pages' regions or a report's passages. */
+  /** Set when the preview on screen can hold regions, passages or times. */
   places?: PreviewPlaceKind | null | undefined;
   /** Closes a viewer that would cover the ticket being opened. */
   onLeave?: (() => void) | undefined;
@@ -67,6 +67,7 @@ export function useFileDiscussions({
     sourceId: fileId,
     load: discussions.listFile,
     reloadKey: shownLocator ?? "",
+    onScreen: open,
   });
   const { items, write } = list;
   // A region belongs to the bytes it was picked on.
@@ -260,7 +261,9 @@ export function useFileDiscussions({
           region
             ? "Comment on this region"
             : preview.draft
-              ? "Comment on this place"
+              ? preview.draft.kind === "time"
+                ? "Comment on this time"
+                : "Comment on this place"
               : "Comment on the whole File"
         }
       >
@@ -376,7 +379,7 @@ export function useFileDiscussions({
                       title={
                         (picture ? region : preview.draft)
                           ? undefined
-                          : `Pick a ${picture ? "region" : "place"} first`
+                          : `Pick a ${picture ? "region" : places === "media" ? "time" : "place"} first`
                       }
                       onClick={() => {
                         const to = picture ? region : preview.draft;
@@ -385,7 +388,9 @@ export function useFileDiscussions({
                     >
                       {picture
                         ? "Move to picked region"
-                        : "Move to picked place"}
+                        : places === "media"
+                          ? "Move to picked time"
+                          : "Move to picked place"}
                     </Button>
                     <Button
                       type="button"
@@ -439,6 +444,7 @@ export function useFileDiscussions({
     overlay,
     pdf: preview.pdf,
     html: preview.html,
+    media: preview.media,
     open,
     hide: () => {
       setOpen(false);

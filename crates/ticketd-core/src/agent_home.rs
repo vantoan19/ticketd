@@ -1,9 +1,10 @@
 //! The one link between saved Agents and Chats: which Chats on this computer are an
-//! Agent's Home, and what a Turn in one of them carries about the Agent.
+//! Agent's Home or one it takes part in, and what a Turn in a Home carries about it.
 //!
 //! It is device-local. A Chat in no Home reads no profile here, so ordinary Chats work
 //! with no saved Agents and with the profiles unreadable.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -52,6 +53,18 @@ pub struct AgentHome {
     pub earlier_chat_ids: Vec<String>,
 }
 
+/// The Chats a saved Agent takes part in on this computer: its Homes and the Chats it
+/// was addressed in. A Chat with several participants is listed once for each.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AgentChats {
+    pub agent_id: String,
+    pub name: String,
+    /// The Chat app the Agent runs with, such as `codex`.
+    pub harness: String,
+    pub chat_ids: Vec<String>,
+}
+
 fn read_home(connection: &Connection, agent_id: &str) -> Result<AgentHome, Error> {
     let mut statement = connection.prepare_cached(
         "SELECT h.chat_id, c.harness FROM agent_home_chats h JOIN chats c ON c.id = h.chat_id
@@ -75,6 +88,44 @@ impl Workspace {
     pub fn agent_home(&self, agent_id: &str) -> Result<AgentHome, Error> {
         crate::read_scope::run(&self.connection, |connection| {
             read_home(connection, agent_id)
+        })
+    }
+
+    /// Saved Agents that have a Chat here, by name.
+    pub fn agent_chats(&self) -> Result<Vec<AgentChats>, Error> {
+        self.read(|workspace| {
+            let mut by_agent: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+            let mut statement = workspace.connection.prepare(
+                "SELECT agent_id, chat_id FROM agent_home_chats
+                 UNION SELECT participant, chat_id FROM chat_session_participants
+                 UNION SELECT participant, chat_id FROM chat_participants
+                 UNION SELECT agent_id, chat_id FROM agent_requests
+                 UNION SELECT agent_id, chat_id FROM chat_agent_requests",
+            )?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                // A guest's session is kept per Project, as `<agent>/project:<id>`.
+                let participant: String = row.get(0)?;
+                let agent_id = participant.split('/').next().unwrap_or_default();
+                by_agent
+                    .entry(agent_id.to_owned())
+                    .or_default()
+                    .insert(row.get(1)?);
+            }
+            // Participants are opaque IDs to Chat; only saved Agents are listed.
+            Ok(workspace
+                .agents()?
+                .into_iter()
+                .filter_map(|agent| {
+                    let chat_ids = by_agent.remove(&agent.id)?;
+                    Some(AgentChats {
+                        agent_id: agent.id,
+                        name: agent.name,
+                        harness: agent.runs_with.harness.as_str().to_owned(),
+                        chat_ids: chat_ids.into_iter().collect(),
+                    })
+                })
+                .collect())
         })
     }
 
@@ -169,6 +220,9 @@ impl Workspace {
                 if !value.trim().is_empty() {
                     let _ = write!(text, "\n\n{label}:\n{}", value.trim());
                 }
+            }
+            if let Some(guide) = self.adviser_guide(chat_id, &agent)? {
+                let _ = write!(text, "\n\n{guide}");
             }
             text.push_str(
                 "\n\nWhen the person asks you to remember something, or states a lasting preference, \

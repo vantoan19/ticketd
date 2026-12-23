@@ -29,12 +29,13 @@ use crate::{
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
-    migrations: &[Migration {
-        id: "participation.create",
-        requires: &["discussions.create", "chats.addressed_input"],
-        apply: |tx| {
-            tx.execute_batch(
-                "CREATE TABLE IF NOT EXISTS discussion_chats (
+    migrations: &[
+        Migration {
+            id: "participation.create",
+            requires: &["discussions.create", "chats.addressed_input"],
+            apply: |tx| {
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS discussion_chats (
                    discussion_id TEXT NOT NULL PRIMARY KEY, chat_id TEXT NOT NULL UNIQUE);
                  CREATE TABLE IF NOT EXISTS agent_requests (
                    id TEXT NOT NULL PRIMARY KEY, discussion_id TEXT NOT NULL,
@@ -46,22 +47,36 @@ pub(crate) const STORAGE: Storage = Storage {
                  CREATE INDEX IF NOT EXISTS agent_requests_discussion
                    ON agent_requests(discussion_id);
                  CREATE INDEX IF NOT EXISTS agent_requests_chat ON agent_requests(chat_id);",
-            )?;
-            Ok(())
+                )?;
+                Ok(())
+            },
+            tables: &[
+                Table::omitted(
+                    "discussion_chats",
+                    "device-local Chat for a discussion",
+                    Unchanged,
+                ),
+                Table::omitted(
+                    "agent_requests",
+                    "device-local requests and the authority to publish their answers",
+                    Unchanged,
+                ),
+            ],
         },
-        tables: &[
-            Table::omitted(
-                "discussion_chats",
-                "device-local Chat for a discussion",
-                Unchanged,
-            ),
-            Table::omitted(
-                "agent_requests",
-                "device-local requests and the authority to publish their answers",
-                Unchanged,
-            ),
-        ],
-    }],
+        RESUME,
+    ],
+};
+
+/// A request the person resumes is answered by a new Chat input, saved under this ID
+/// instead of the request's own.
+pub(crate) const RESUME: Migration = Migration {
+    id: "participation.resume",
+    requires: &["participation.create"],
+    apply: |tx| {
+        tx.execute_batch("ALTER TABLE agent_requests ADD COLUMN resume_command TEXT")?;
+        Ok(())
+    },
+    tables: &[],
 };
 
 /// Longer answers are cut in the discussion; the Chat keeps all of it.
@@ -213,9 +228,19 @@ fn one(connection: &Connection, id: &str) -> Result<Option<Stored>, Error> {
     Ok(stored(connection, "id = ?1", id)?.pop())
 }
 
-/// The saved Chat input of a request: the host records it under the request's ID.
+/// The saved Chat input of a request: the host records it under the request's ID, or
+/// under the ID of the latest resume.
 fn input_of(connection: &Connection, request_id: &str) -> Result<Option<String>, Error> {
-    Ok(crate::write_scope::request_outcome(connection, request_id)?
+    let command: Option<String> = connection
+        .query_row(
+            "SELECT resume_command FROM agent_requests WHERE id = ?1",
+            [request_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    let command = command.as_deref().unwrap_or(request_id);
+    Ok(crate::write_scope::request_outcome(connection, command)?
         .and_then(|(_, outcome)| serde_json::from_str::<String>(&outcome).ok()))
 }
 
@@ -635,7 +660,7 @@ impl Workspace {
     }
 
     /// The Project whose facts belong in a discussion. A File is in no one Project.
-    fn discussion_project(&self, discussion_id: &str) -> Result<Option<String>, Error> {
+    pub(crate) fn discussion_project(&self, discussion_id: &str) -> Result<Option<String>, Error> {
         let source = self.discussion(discussion_id, 1, 0)?.discussion.source;
         match source.kind {
             DiscussionSourceKind::Document => Ok(self.show_document(&source.id)?.project_id),
@@ -947,6 +972,25 @@ impl Workspace {
             .optional()?)
     }
 
+    /// The discussion's Chat when the latest ended Turn is published in it: reading the
+    /// discussion then reads that outcome. A Turn it never received stays for the Chat.
+    pub fn chat_shown_by_discussion(&self, discussion_id: &str) -> Result<Option<String>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT d.chat_id FROM discussion_chats d
+                 JOIN agent_requests r
+                   ON r.discussion_id = d.discussion_id AND r.chat_id = d.chat_id
+                 WHERE d.discussion_id = ?1 AND r.answer_entry_id IS NOT NULL
+                   AND r.turn_id = (SELECT id FROM chat_turns
+                                    WHERE chat_id = d.chat_id AND state <> 'active'
+                                    ORDER BY position DESC LIMIT 1)",
+                [discussion_id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     /// Every request made from a discussion on this desktop, oldest first.
     pub fn agent_requests(&self, discussion_id: &str) -> Result<Vec<AgentRequest>, Error> {
         self.read(|workspace| {
@@ -1011,7 +1055,7 @@ impl Workspace {
 
     /// The saved facts for one question, each its own section so that it can be left
     /// out and so that receipts say which were supplied.
-    fn memory_sections(
+    pub(crate) fn memory_sections(
         &self,
         agent_id: &str,
         project_id: Option<&str>,
@@ -1046,7 +1090,7 @@ impl Workspace {
 
     /// Whether the participant's session was given a fact that is now forgotten,
     /// corrected, out of scope or left out of this message.
-    fn session_holds_withdrawn_memory(
+    pub(crate) fn session_holds_withdrawn_memory(
         &self,
         chat_id: &str,
         participant: &str,
@@ -1141,12 +1185,9 @@ impl Workspace {
                 Some(request) => workspace.change_instruction(&request.id)?,
                 None => None,
             };
-            // The first send of a fresh Chat carries the thread it was approved with.
-            let opened_chat = requests.first().is_some_and(|first| first.id == request.id);
-            let thread = if own.is_some() && opened_chat {
-                workspace.visible_thread(&discussion_id, Some(&request.question_entry_id))?
-            } else {
-                None
+            let thread = match own {
+                Some(own) => workspace.opening_thread(own)?,
+                None => None,
             };
             let sections = match workspace.agent_context(
                 &discussion_id,
@@ -1202,6 +1243,77 @@ impl Workspace {
         })
     }
 
+    /// The thread the first request of a fresh Chat was approved with.
+    fn opening_thread(&self, request: &Stored) -> Result<Option<String>, Error> {
+        let opened = stored(&self.connection, "chat_id = ?1", &request.chat_id)?
+            .first()
+            .is_some_and(|first| first.id == request.id);
+        if !opened {
+            return Ok(None);
+        }
+        self.visible_thread(&request.discussion_id, Some(&request.question_entry_id))
+    }
+
+    /// The request whose current input is `message_id`.
+    fn request_of_input(&self, chat_id: &str, message_id: &str) -> Result<Option<Stored>, Error> {
+        for request in stored(&self.connection, "chat_id = ?1", chat_id)? {
+            if input_of(&self.connection, &request.id)?.as_deref() == Some(message_id) {
+                return Ok(Some(request));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The source material the person approved for the lead's input, which is all an
+    /// adviser is shown of it, with that request's ID. `None` and empty for words that
+    /// came from no request.
+    pub(crate) fn approved_excerpts(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<(Option<String>, Vec<ContextSection>), Error> {
+        let Some(discussion_id) = self.chat_discussion(chat_id)? else {
+            return Ok((None, Vec::new()));
+        };
+        let Some(request) = self.request_of_input(chat_id, message_id)? else {
+            return Ok((None, Vec::new()));
+        };
+        let excluded: Vec<String> = serde_json::from_str(&request.excluded)?;
+        let thread = self.opening_thread(&request)?;
+        let asked = Asked {
+            question: &request.question,
+            harness: None,
+            excluded: &excluded,
+            change: None,
+            thread: thread.as_deref(),
+        };
+        let mut sections = self.agent_context(&discussion_id, &request.agent_id, asked)?;
+        sections.retain(|section| section.kind == ContextSectionKind::TaskContext);
+        Ok((Some(request.id), sections))
+    }
+
+    /// For a request the person resumes: the command ID to save its question under
+    /// again, so the same responder's new answer can be published. `None` when the input
+    /// came from no open request.
+    pub(crate) fn rearm_agent_request(
+        &mut self,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<Option<(String, String)>, Error> {
+        let Some(request) = self
+            .request_of_input(chat_id, message_id)?
+            .filter(|request| !request.stopped && request.answer_entry_id.is_none())
+        else {
+            return Ok(None);
+        };
+        let command = uuid::Uuid::new_v4().to_string();
+        self.connection.execute(
+            "UPDATE agent_requests SET resume_command = ?2 WHERE id = ?1",
+            params![request.id, command],
+        )?;
+        Ok(Some((command, request.question)))
+    }
+
     /// Withdraw the right to publish before anything is cancelled. A published answer
     /// stays. Returns the request so the caller can stop or withdraw its input.
     pub fn stop_agent_request(&mut self, request_id: &str) -> Result<AgentRequest, Error> {
@@ -1213,6 +1325,11 @@ impl Workspace {
             )?;
             let request = one(&workspace.connection, request_id)?
                 .ok_or_else(|| Error::Chat("the request is unknown".to_owned()))?;
+            if request.stopped
+                && let Some(message) = input_of(&workspace.connection, &request.id)?
+            {
+                workspace.withdraw_advice(&request.chat_id, Some(&message))?;
+            }
             workspace.view(request)
         })
     }
@@ -1235,7 +1352,7 @@ impl Workspace {
                  WHERE chat_id = ?1 AND answer_entry_id IS NULL",
                 [chat_id],
             )?;
-            Ok(())
+            workspace.withdraw_advice(chat_id, None)
         })
     }
 
@@ -1382,8 +1499,34 @@ fn file_passage(attachment_id: &str, pinned: &FileRevisionRef) -> String {
         } => location.push_str(&format!(
             "\nHTML report page {page:?}, element {selector:?}, under the heading {heading:?}."
         )),
+        &FileLocator::Time { start_ms, end_ms } => {
+            let time = |ms: u32| format!("{} ({ms} ms)", clock(ms));
+            location.push_str(&match end_ms {
+                Some(end) => format!(
+                    "\nThe question is about the recording from {} to {}.",
+                    time(start_ms),
+                    time(end)
+                ),
+                None => format!("\nThe question is about the recording at {}.", time(start_ms)),
+            });
+        }
     }
     location
+}
+
+/// A position in a recording as a player shows it, with milliseconds when there are any.
+fn clock(ms: u32) -> String {
+    let (seconds, ms) = (ms / 1000, ms % 1000);
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    let mut clock = if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    };
+    if ms > 0 {
+        clock.push_str(&format!(".{ms:03}"));
+    }
+    clock
 }
 
 /// The words kept with a location: those picked, and the text around them when that
@@ -1391,7 +1534,9 @@ fn file_passage(attachment_id: &str, pinned: &FileRevisionRef) -> String {
 fn file_words(pinned: &FileRevisionRef) -> (Option<String>, Option<String>) {
     let kept = |words: &str| (!words.is_empty()).then(|| words.to_owned());
     match &pinned.locator {
-        FileLocator::Whole | FileLocator::ImageRegion { .. } => (None, None),
+        FileLocator::Whole | FileLocator::ImageRegion { .. } | FileLocator::Time { .. } => {
+            (None, None)
+        }
         FileLocator::PdfRegion { excerpt, .. } => (kept(excerpt), None),
         FileLocator::HtmlPassage { quote, excerpt, .. } => (kept(quote), kept(excerpt)),
     }

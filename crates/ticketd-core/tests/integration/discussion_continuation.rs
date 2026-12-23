@@ -308,6 +308,8 @@ fn syncing_an_asked_discussion_never_starts_or_repeats_the_request() {
             "discussion_chats",
             "chat_agent_requests",
             "discussion_change_requests",
+            "advice_requests",
+            "advice_attempts",
             "chat_session_resets",
             "chats",
             "chat_messages",
@@ -340,7 +342,7 @@ fn syncing_an_asked_discussion_never_starts_or_repeats_the_request() {
         devices.sync(device);
     }
 
-    assert_eq!(local(&devices, 1), [0; 10]);
+    assert_eq!(local(&devices, 1), [0; 12]);
     assert_eq!(local(&devices, 0), before);
     let asked = devices.workspaces[0]
         .agent_requests(&there.discussion)

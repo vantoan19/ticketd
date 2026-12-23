@@ -238,6 +238,7 @@ pub use attachments::{
     TicketFile,
 };
 pub use ticketd_s3 as s3;
+mod advice;
 mod agent_home;
 mod agent_templates;
 mod agents;
@@ -264,7 +265,8 @@ pub use activities::{
     Activity, ActivityFeedEntry, ActivityPatch, AgentUpdate, LatestUpdate, ReportedUpdate,
     UpdateBrief,
 };
-pub use agent_home::AgentHome;
+pub use advice::{ADVICE_TIMEOUT_MS, Advice, AdviceDispatch, AdviceState, LeadInput, NewAdvice};
+pub use agent_home::{AgentChats, AgentHome};
 pub use agent_templates::{AgentTemplate, agent_templates};
 pub use agents::{Agent, AgentChanges, AgentSaved, RunsWith};
 pub use automation_advance::{AgentStart, RunAction, StartedBy, TicketData};
@@ -586,6 +588,9 @@ pub enum Error {
     InvalidAgentMemory(String),
     #[error("agent '{0}' was not found")]
     AutomationAgentNotFound(String),
+    /// Why a request for advice between Agents was refused.
+    #[error("{0}")]
+    Advice(String),
     #[error("{0}")]
     InvalidAgent(String),
     #[error("This Agent already has another Home Chat. Open it, or start a new one from it.")]

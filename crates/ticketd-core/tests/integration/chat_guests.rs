@@ -293,3 +293,31 @@ fn a_guest_gets_only_their_own_memories_and_a_new_session_once_one_is_forgotten(
     let other = f.queue("three", Some(&payments), "And refunds for you?");
     assert!(!f.addressed(&other).retire_session);
 }
+
+#[test]
+fn a_chat_is_found_under_every_guest_it_was_addressed_to() {
+    let mut f = fixture();
+    let reviewer = f.reviewer.clone();
+    // Saved for Reviewer and not yet sent; Payments answered in a Project's session.
+    f.queue("request-1", Some(&reviewer), "Review this.");
+    let chat = f.chat.clone();
+    let session = format!("{}/project:p1", f.payments);
+    f.workspace
+        .set_chat_participant(&chat, Some(&session))
+        .unwrap();
+
+    let listed: Vec<(String, Vec<String>)> = f
+        .workspace
+        .agent_chats()
+        .unwrap()
+        .into_iter()
+        .map(|entry| (entry.agent_id, entry.chat_ids))
+        .collect();
+
+    for agent in [&f.reviewer, &f.payments] {
+        assert!(
+            listed.contains(&(agent.clone(), vec![chat.clone()])),
+            "{listed:?}"
+        );
+    }
+}

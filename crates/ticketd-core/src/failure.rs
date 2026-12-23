@@ -150,6 +150,7 @@ impl Error {
             Self::InstructionTargetChanged => "instruction_target_changed",
             Self::InstructionsRequireDesktop => "instructions_require_desktop",
             Self::AgentHomeChanged => "agent_home_changed",
+            Self::Advice(_) => "advice",
             Self::InvalidAgent(_) => "invalid_agent",
             Self::InvalidAutomation(_) => "invalid_automation",
             Self::InvalidAutomationAgent(_) => "invalid_automation_agent",
@@ -370,6 +371,7 @@ impl Error {
             | Self::ReviewSameTicket => FailureKind::Cycle,
             Self::Attachment(_)
             | Self::AgentHomeChanged
+            | Self::Advice(_)
             | Self::InvalidAgent(_)
             | Self::ProposalDecided
             | Self::ProposalChanged

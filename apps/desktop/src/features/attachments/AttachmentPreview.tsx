@@ -138,6 +138,7 @@ function showsPicture({ info, file }: Preview) {
 function previewPlaces({ info }: Preview) {
   if (info?.status !== "available") return null;
   if (info.pdf) return "pdf";
+  if (/^(audio|video)\//.test(info.media_type ?? "")) return "media";
   return info.html || info.html_bundle || info.html_bundle_pending
     ? "html"
     : null;
@@ -1251,6 +1252,7 @@ export function AttachmentPreview({
                   pictureOverlay={comments.overlay}
                   pdfPlacing={comments.pdf}
                   htmlPlacing={comments.html}
+                  mediaPlacing={comments.media}
                   sidePanel={
                     comments.panel ||
                     (historyShown && managed ? (
@@ -1655,6 +1657,7 @@ export function AttachmentPreviewPane({
         pictureOverlay={comments.overlay}
         pdfPlacing={comments.pdf}
         htmlPlacing={comments.html}
+        mediaPlacing={comments.media}
         sidePanel={
           comments.panel ||
           (details.shown ? <PreviewDetails preview={preview} /> : null)

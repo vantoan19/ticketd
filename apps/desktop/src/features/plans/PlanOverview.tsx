@@ -24,7 +24,7 @@ import type { RecordClickOptions } from "@/features/tabs/record-tab-navigation";
 import { plansClient, type Plan } from "@/lib/api/plans";
 import { matchesShortcut } from "@/lib/shortcuts";
 import { useWaitingDelay } from "@/lib/waiting";
-import { useVisible } from "@/lib/workspace-reads";
+import { useVisible, Visibility } from "@/lib/workspace-reads";
 import { PlanOverviewWrapUp } from "./PlanOverviewWrapUp";
 import { PlanTicketsRail } from "./PlanTicketsRail";
 import type { ReportPlanActivity } from "./plan-last-look";
@@ -129,16 +129,19 @@ export function PlanOverview({
         null)
       : null;
   const discussions = (
-    <PlanDiscussions
-      key={plan.id}
-      planId={plan.id}
-      spec={spec}
-      readOnly={current.archived}
-      onOpenTicket={onOpen}
-      onOpenSpec={() => {
-        if (spec) openDocument?.(spec.id, `Back to ${current.name}`);
-      }}
-    />
+    // Comments out of view read nothing as seen.
+    <Visibility hidden={!activityVisible || !planShown}>
+      <PlanDiscussions
+        key={plan.id}
+        planId={plan.id}
+        spec={spec}
+        readOnly={current.archived}
+        onOpenTicket={onOpen}
+        onOpenSpec={() => {
+          if (spec) openDocument?.(spec.id, `Back to ${current.name}`);
+        }}
+      />
+    </Visibility>
   );
   // The title leads both panes; only the first carries the page's heading id.
   const doneCount = view?.counts.done ?? 0;

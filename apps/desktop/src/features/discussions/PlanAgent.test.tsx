@@ -21,6 +21,7 @@ import { returned, returnToDiscussion } from "./return-to";
 
 vi.mock("@/lib/api/discussions", () => ({
   discussions: {
+    seen: vi.fn(async () => {}),
     list: vi.fn(),
     thread: vi.fn(),
     start: vi.fn(),
@@ -52,6 +53,7 @@ const reviewer: Agent = {
   instructions: "",
   preferences: "",
   runs_with: { harness: "codex", model: null },
+  advisers: [],
 };
 
 const onPlan: Discussion = {

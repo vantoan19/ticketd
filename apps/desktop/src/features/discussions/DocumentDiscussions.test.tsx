@@ -31,6 +31,7 @@ vi.mock("@/lib/api/discussions", () => ({
     reply: vi.fn(),
     setResolved: vi.fn(),
     relocate: vi.fn(),
+    seen: vi.fn(async () => {}),
     createTicket: vi.fn(),
     outcome: vi.fn(),
   },
@@ -72,7 +73,13 @@ const beforeWrite = vi.fn(async () => {});
 
 const openTicket = vi.fn();
 
-function Harness({ readOnly = false }: { readOnly?: boolean }) {
+function Harness({
+  readOnly = false,
+  active = true,
+}: {
+  readOnly?: boolean;
+  active?: boolean;
+}) {
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const { button, panel } = useDocumentDiscussions({
     documentId: "doc",
@@ -80,6 +87,7 @@ function Harness({ readOnly = false }: { readOnly?: boolean }) {
     body,
     readOnly,
     beforeWrite,
+    active,
     onOpenTicket: openTicket,
   });
   return (
@@ -256,6 +264,31 @@ describe("Document discussions", () => {
     expect(await screen.findByText("Is this safe?")).toBeTruthy();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
+  });
+});
+
+describe("one attention state with the discussion's Chat", () => {
+  it("reads the answers only once the comments are on screen", async () => {
+    vi.mocked(discussions.list).mockResolvedValue(page(discussion()));
+    render(<Harness />);
+    await screen.findByRole("button", { name: "Comments (1)" });
+    expect(discussions.seen).not.toHaveBeenCalled();
+
+    await open();
+
+    await waitFor(() => expect(discussions.seen).toHaveBeenCalledWith(["d1"]));
+  });
+
+  it("reads nothing while the Document is out of view, and catches up on return", async () => {
+    vi.mocked(discussions.list).mockResolvedValue(page(discussion()));
+    const { rerender } = render(<Harness active={false} />);
+    await open();
+    await screen.findByText("Is this safe?");
+    expect(discussions.seen).not.toHaveBeenCalled();
+
+    rerender(<Harness />);
+
+    await waitFor(() => expect(discussions.seen).toHaveBeenCalledWith(["d1"]));
   });
 });
 

@@ -179,6 +179,7 @@ fn masked(agent: &Agent, changes: &AgentChanges) -> AgentChanges {
         instructions: text(&changes.instructions, &agent.instructions),
         preferences: text(&changes.preferences, &agent.preferences),
         runs_with: changes.runs_with.as_ref().map(|_| agent.runs_with.clone()),
+        advisers: changes.advisers.as_ref().map(|_| agent.advisers.clone()),
     }
 }
 
@@ -491,6 +492,7 @@ fn differing(wanted: &AgentChanges, current: &AgentChanges) -> AgentChanges {
         instructions: keep(&wanted.instructions, &current.instructions),
         preferences: keep(&wanted.preferences, &current.preferences),
         runs_with: keep(&wanted.runs_with, &current.runs_with),
+        advisers: keep(&wanted.advisers, &current.advisers),
     }
 }
 

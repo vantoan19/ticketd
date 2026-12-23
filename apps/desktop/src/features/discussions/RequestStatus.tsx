@@ -2,6 +2,7 @@
 import { Button } from "@/components/ui/button";
 import { useChatFeature } from "@/features/chats/use-chats";
 import type { AgentRequest } from "@/lib/api/agent-requests";
+import { AdviceNotes } from "./AdviceNotes";
 
 const STATUS: Record<AgentRequest["state"], string | null> = {
   waiting: "Waiting to send",
@@ -20,9 +21,11 @@ const RUNNING = new Set<AgentRequest["state"]>([
 
 export function RequestStatus({
   requests,
+  reloadKey,
   onStop,
 }: {
   requests: AgentRequest[];
+  reloadKey: string;
   onStop: (requestId: string) => void;
 }) {
   const { requestChat } = useChatFeature();
@@ -53,6 +56,17 @@ export function RequestStatus({
           );
         })}
       </ul>
+      {requests.map((request) => (
+        <AdviceNotes
+          key={request.id}
+          chatId={request.chat_id}
+          requestId={request.id}
+          reloadKey={`${reloadKey}:${request.state}`}
+          unanswered={
+            request.state === "unanswered" || request.state === "unconfirmed"
+          }
+        />
+      ))}
       <Button
         type="button"
         variant="link"
