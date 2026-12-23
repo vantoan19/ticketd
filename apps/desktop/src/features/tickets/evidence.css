@@ -54,7 +54,7 @@
 .evidence-proof-tray .evidence-item {
   --evidence-icon-width: 24px;
   min-height: 44px;
-  padding-inline-start: 0;
+  padding-inline: 0;
 }
 .detail-document .evidence-proof-tray .evidence-item {
   column-gap: 10px;

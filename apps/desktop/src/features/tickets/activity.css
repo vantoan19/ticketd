@@ -439,8 +439,8 @@
 }
 .ui-timeline[data-variant="spine"] .ui-event-group-details {
   gap: 4px;
-  margin: 6px 0 0 36px;
-  padding-inline-start: 11px;
+  margin: 6px 0 0 34px;
+  padding-inline-start: 10px;
 }
 .ui-timeline[data-variant="spine"] .ui-event-group-details .ui-event-row {
   gap: 6px;
