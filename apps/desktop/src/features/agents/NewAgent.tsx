@@ -17,9 +17,18 @@ import {
 import { ChatDetail } from "@/features/chats/ChatDetail";
 import { NewChat } from "@/features/chats/NewChat";
 import { useChat } from "@/features/chats/use-chats";
+import { useKept } from "@/features/discussions/kept";
 import type { Project } from "@/lib/api/client";
 
 const ignore = () => {};
+
+/** What an unfinished new Agent holds, until it is created or discarded. */
+const EMPTY: {
+  /** A new version replaces what the form holds. */
+  version: number;
+  profile: AgentChanges;
+  chatId: string | null;
+} = { version: 0, profile: {}, chatId: null };
 
 /**
  * The starting points for a new Agent: by hand, from a template, or drafted in an
@@ -38,13 +47,9 @@ export function NewAgent({
   onBack: () => void;
 }) {
   const [templates, setTemplates] = useState<AgentTemplate[]>([]);
-  // A new version replaces what the form holds.
-  const [proposal, setProposal] = useState<{
-    version: number;
-    profile: AgentChanges;
-  }>({ version: 0, profile: {} });
+  const [held, hold] = useKept("agent:new", EMPTY);
   const [drafting, setDrafting] = useState(false);
-  const [chatId, setChatId] = useState<string | null>(null);
+  const { chatId } = held;
   useEffect(() => {
     let current = true;
     agentsClient.templates().then(
@@ -58,9 +63,15 @@ export function NewAgent({
   }, []);
 
   const propose = (profile: AgentChanges) => {
-    setProposal(({ version }) => ({ version: version + 1, profile }));
+    hold({
+      ...held,
+      version: held.version + 1,
+      profile: { ...held.profile, ...profile },
+    });
     setDrafting(false);
   };
+  const discard = () => hold({ ...EMPTY, version: held.version + 1 });
+  const begun = chatId !== null || Object.keys(held.profile).length > 0;
 
   if (drafting)
     return (
@@ -68,7 +79,7 @@ export function NewAgent({
         chatId={chatId}
         projects={projects}
         single={single}
-        onStarted={setChatId}
+        onStarted={(chatId) => hold({ ...held, chatId })}
         onReview={propose}
         onBack={() => setDrafting(false)}
       />
@@ -76,10 +87,14 @@ export function NewAgent({
 
   return (
     <ProfileForm
-      key={proposal.version}
+      key={held.version}
       agent={null}
-      initial={proposal.profile}
-      onSaved={onSaved}
+      initial={held.profile}
+      onEdit={(profile) => hold({ ...held, profile })}
+      onSaved={(saved) => {
+        discard();
+        onSaved(saved);
+      }}
       onBack={onBack}
       above={
         <div className="agent-starts" role="group" aria-label="Start from">
@@ -103,6 +118,11 @@ export function NewAgent({
           >
             {chatId ? "Back to the Chat" : "Describe the job"}
           </Button>
+          {begun && (
+            <Button type="button" variant="ghost" size="sm" onClick={discard}>
+              Discard
+            </Button>
+          )}
         </div>
       }
     />

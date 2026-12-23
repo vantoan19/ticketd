@@ -139,7 +139,10 @@ export function ProfileForm({
   children,
   initial,
   above,
+  onEdit,
 }: {
+  /** Told what differs from the saved profile after each edit. */
+  onEdit?: (changes: AgentChanges) => void;
   /** null creates one. */
   agent: Agent | null;
   projects?: readonly Project[] | undefined;
@@ -160,6 +163,7 @@ export function ProfileForm({
         initial?.[field] === undefined ? [] : [[field, initial[field]]],
       ),
     ),
+    ...initial?.runs_with,
   }));
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
@@ -194,8 +198,11 @@ export function ProfileForm({
   const models =
     options?.harness_id === draft.harness ? options.models : undefined;
 
-  const set = (patch: Partial<Draft>) =>
-    setDraft((current) => ({ ...current, ...patch }));
+  const set = (patch: Partial<Draft>) => {
+    const next = { ...draft, ...patch };
+    setDraft(next);
+    onEdit?.(changesFrom(saved, next));
+  };
   const changes = changesFrom(saved, draft);
   const dirty = Object.keys(changes).length > 0;
   // These reach the Automations too; the rest is the person's own.
