@@ -42,6 +42,7 @@ const advice = (changes: Partial<Advice> = {}): Advice => ({
   state: "answered",
   answer: "No.",
   stop_unconfirmed: false,
+  with_next_message: false,
   ...changes,
 });
 
@@ -140,5 +141,13 @@ test("saved advice is reused by resuming an answer that never came", async () =>
       "chat_resume_queue",
       { chatId: "lead-chat" },
     ]),
+  );
+});
+
+test("late advice says it goes with the next message", async () => {
+  bridge.advice = [advice({ attempt: 2, with_next_message: true })];
+  show();
+  await screen.findByText(
+    "Advice from Payments arrived. It goes with your next message",
   );
 });

@@ -608,6 +608,50 @@ async fn a_timeout_leaves_a_gap_and_only_the_retry_can_answer() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn advice_asked_again_after_the_lead_replied_goes_with_the_next_message_once() {
+    let mut f = Fixture::new();
+    f.invite_lead("r1", "turn-1").await;
+    f.request("a1").unwrap();
+    f.dispatch("turn-1").await;
+    f.now.fetch_add(ADVICE_TIMEOUT_MS, Ordering::SeqCst);
+    f.tick().await;
+    f.lead_answers("turn-1", "Probably once. Payments did not answer.")
+        .await;
+    let published = f.replies();
+
+    f.core().retry_advice("a1").unwrap();
+    f.dispatch("turn-2").await;
+    f.advise("turn-2", "No idempotency key.").await;
+    assert_eq!(submits(&f.lead).len(), 1, "no Turn is started for it");
+    assert_eq!(f.replies(), published, "nothing is published by itself");
+    assert!(f.core().advice("a1").unwrap().with_next_message);
+
+    f.host
+        .send(&f.chat, None, "Go on.", SendMode::Auto)
+        .await
+        .unwrap();
+    settle().await;
+    let context = submits(&f.lead)[1].context.join("\n");
+    assert!(context.contains("No idempotency key."), "{context}");
+    assert!(
+        context.contains("arrived after you had replied"),
+        "{context}"
+    );
+    assert!(!context.contains("interruption"), "{context}");
+    assert!(!f.core().advice("a1").unwrap().with_next_message);
+
+    begin(&f.lead, "turn-2").await;
+    f.lead_answers("turn-2", "Then twice.").await;
+    f.host
+        .send(&f.chat, None, "And then?", SendMode::Auto)
+        .await
+        .unwrap();
+    settle().await;
+    let context = submits(&f.lead)[2].context.join("\n");
+    assert!(!context.contains("No idempotency key."), "{context}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn stopping_the_lead_withdraws_advice_and_no_late_reply_counts() {
     let f = Fixture::new();
     f.ask_lead().await;

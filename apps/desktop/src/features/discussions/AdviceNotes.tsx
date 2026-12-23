@@ -67,7 +67,9 @@ export function AdviceNotes({
       {mine.map((advice) => {
         const status = advice.stop_unconfirmed
           ? `${advice.adviser_name} may still be running`
-          : STATUS[advice.state]?.(advice.adviser_name);
+          : advice.with_next_message
+            ? `Advice from ${advice.adviser_name} arrived. It goes with your next message`
+            : STATUS[advice.state]?.(advice.adviser_name);
         const open = () =>
           advice.chat_id &&
           requestChat({

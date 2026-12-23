@@ -135,6 +135,8 @@ pub struct Advice {
     pub answer: Option<String>,
     /// It was stopped, and the adviser's Turn has not been seen to end.
     pub stop_unconfirmed: bool,
+    /// The answer came after the lead had replied and goes with the next message.
+    pub with_next_message: bool,
 }
 
 /// One saved attempt the desktop still has to send, exactly once, as `command_id`.
@@ -157,12 +159,18 @@ struct Stored {
     advice: Advice,
     lead_turn_id: String,
     excerpts: String,
+    /// The answer is still owed to the lead: after a resume, or (`late`) because it
+    /// was asked for again and came after the lead had replied.
     resumed: bool,
+    late: bool,
     generation: String,
     command_id: Option<String>,
     deadline_ms: i64,
     state: String,
 }
+
+/// `resumed` for an answer that came after the lead had replied.
+const LATE: i64 = 2;
 
 const SELECT: &str = "SELECT r.id, r.lead_chat_id, r.lead_message_id, r.lead_agent_id,
         r.adviser_id, r.adviser_name, r.question, r.attempt, r.answer, r.lead_turn_id,
@@ -188,10 +196,12 @@ fn stored_row(row: &Row<'_>) -> rusqlite::Result<Stored> {
             // Both are worked out by `view`.
             state: AdviceState::Waiting,
             stop_unconfirmed: false,
+            with_next_message: false,
         },
         lead_turn_id: row.get(9)?,
         excerpts: row.get(10)?,
-        resumed: row.get(11)?,
+        resumed: row.get::<_, i64>(11)? > 0,
+        late: row.get::<_, i64>(11)? == LATE,
         generation: row.get(12)?,
         state: row.get(13)?,
         command_id: row.get(15)?,
@@ -440,7 +450,23 @@ impl Workspace {
                         Err(error) => return Err(error),
                     };
         }
+        advice.with_next_message = request.late && !self.advice_supplied(&advice)?;
         Ok(advice)
+    }
+
+    /// Whether the lead was already handed this answer with one of its inputs.
+    fn advice_supplied(&self, advice: &Advice) -> Result<bool, Error> {
+        let id = format!("advice:{}", advice.id);
+        Ok(self
+            .chat_context_receipts(&advice.lead_chat_id)?
+            .iter()
+            .any(|receipt| {
+                receipt.section_id == id
+                    && !matches!(
+                        receipt.delivery,
+                        ChatDelivery::NotDelivered | ChatDelivery::Rejected
+                    )
+            }))
     }
 
     fn set_advice_state(&self, id: &str, state: AdviceState) -> Result<(), Error> {
@@ -548,8 +574,11 @@ impl Workspace {
 
     fn save_advice_answer(&self, id: &str, answer: &str) -> Result<(), Error> {
         self.connection.execute(
-            "UPDATE advice_requests SET state = 'answered', answer = ?2 WHERE id = ?1",
-            params![id, answer],
+            "UPDATE advice_requests SET state = 'answered', answer = ?2,
+               resumed = CASE WHEN attempt > 1 AND EXISTS(SELECT 1 FROM chat_turns
+                 WHERE id = lead_turn_id AND state = 'completed') THEN ?3 ELSE resumed END
+             WHERE id = ?1",
+            params![id, answer, LATE],
         )?;
         Ok(())
     }
@@ -867,28 +896,23 @@ impl Workspace {
                     guide,
                 ));
             }
-            let receipts = workspace.chat_context_receipts(chat_id)?;
             for request in stored(&workspace.connection, "r.lead_chat_id = ?1", chat_id)? {
                 let id = format!("advice:{}", request.advice.id);
-                let supplied = receipts.iter().any(|receipt| {
-                    receipt.section_id == id
-                        && !matches!(
-                            receipt.delivery,
-                            ChatDelivery::NotDelivered | ChatDelivery::Rejected
-                        )
-                });
+                let supplied = workspace.advice_supplied(&request.advice)?;
                 if !request.resumed || supplied || request.advice.lead_agent_id != lead.id {
                     continue;
                 }
                 let (name, asked) = (&request.advice.adviser_name, &request.advice.id);
                 if let Some(answer) = &request.advice.answer {
+                    let when = if request.late {
+                        format!("Advice from {name} that arrived after you had replied")
+                    } else {
+                        format!("Advice {name} gave before the interruption")
+                    };
                     address.sections.push(section(
                         id,
                         ContextSectionKind::TaskContext,
-                        format!(
-                            "Advice {name} gave before the interruption:\n{}",
-                            quoted(answer)
-                        ),
+                        format!("{when}:\n{}", quoted(answer)),
                     ));
                 } else if request.state == "open" {
                     address.sections.push(section(
