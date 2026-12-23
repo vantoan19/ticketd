@@ -218,7 +218,7 @@ describe("asking a saved Agent from a discussion", () => {
       expect(agentRequests.send).toHaveBeenCalledWith(
         {
           discussionId: null,
-          source: { kind: "document", id: "doc" },
+          documentId: "doc",
           selection: null,
         },
         {
@@ -291,7 +291,7 @@ describe("asking a saved Agent from a discussion", () => {
       expect(agentRequests.send).toHaveBeenCalledWith(
         {
           discussionId: "d1",
-          source: { kind: "document", id: "doc" },
+          documentId: "doc",
           selection: null,
         },
         expect.objectContaining({ agentId: "a1", question: "And refunds?" }),
