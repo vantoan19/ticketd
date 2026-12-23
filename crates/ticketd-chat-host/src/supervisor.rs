@@ -3664,8 +3664,9 @@ impl Supervisor {
                 } else {
                     Ok(None)
                 };
-                // Only a Home Chat has Agent defaults, sent with each new Turn.
-                let agent = if starts_turn && !unattended_run {
+                // Only a Home Chat has Agent defaults, sent with each new Turn. An
+                // addressed input carries its recipient's own and never the Home's.
+                let agent = if starts_turn && !unattended_run && address.is_none() {
                     core.agent_turn_context(chat)
                 } else {
                     Ok(None)

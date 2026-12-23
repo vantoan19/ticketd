@@ -40,6 +40,7 @@ mod backup_safety;
 mod change_token;
 mod chat_addressing;
 mod chat_credit;
+mod chat_guests;
 mod chats;
 mod context_graph;
 mod current_work;

@@ -7,7 +7,13 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { File, Paperclip, RotateCcw, Square, X } from "lucide-react";
+import { AtSign, File, Paperclip, RotateCcw, Square, X } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import type { LinkRef } from "@/features/chats/client";
 import { linksOf, type Token } from "@/features/chats/composer-mentions";
@@ -16,6 +22,7 @@ import {
   type ComposerMentions,
 } from "@/features/chats/ComposerField";
 import type { ComposerControls } from "@/features/chats/model";
+import { addressedControls } from "@/features/chats/recipient";
 import { SendButton } from "@/features/chats/SendButton";
 import {
   NO_ATTACHMENTS,
@@ -33,6 +40,8 @@ type Submit = (
   text: string,
   links: LinkRef[],
   files?: ChatAttachmentInput[],
+  /** The saved Agent this message is for, fixed when it was submitted. */
+  recipient?: string,
 ) => Promise<SaveResult>;
 
 const NO_TOKENS: Token[] = [];
@@ -54,6 +63,7 @@ export function Composer({
   onText,
   answeringQuestion,
   mentions,
+  turnRecipient,
   queue,
   above,
   onSend,
@@ -89,6 +99,11 @@ export function Composer({
   onText?: (text: string, tokens: Token[]) => void;
   /** The `#`, `@` and `/` menus; without it the box is plain text. */
   mentions?: ComposerMentions | undefined;
+  /**
+   * Who the running turn answers: an Agent ID, or null for the Chat's own
+   * Harness. Absent while no turn runs.
+   */
+  turnRecipient?: string | null | undefined;
   /** Shown at the top of the box above quotes and the text input. */
   queue?: ReactNode;
   /** Shown inside the box above the text, such as quotes added to the Chat. */
@@ -134,10 +149,17 @@ export function Composer({
     failedAction,
     saving,
     transfer,
+    recipient: chosen,
   } = useSyncExternalStore(draft.subscribe, draft.snapshot);
   const { questions } = draft;
   const answers = useSyncExternalStore(questions.subscribe, questions.snapshot);
   const answer = answeringQuestion ? answers.get(answeringQuestion) : undefined;
+  // An answer goes to whoever asked, never to the draft's recipient.
+  const recipient = answeringQuestion ? null : chosen;
+  const agents = mentions?.agents;
+  const unavailable = Boolean(
+    recipient && agents && !agents.some((agent) => agent.id === recipient.id),
+  );
   const text = answeringQuestion ? (answer?.text ?? "") : draftText;
   const tokens = answeringQuestion
     ? (answer?.tokens ?? NO_TOKENS)
@@ -175,7 +197,12 @@ export function Composer({
     item.state === "ready" ? [item.content] : [],
   );
   const waiting = receivingClipboardFiles || items.length !== files.length;
-  const available = controls(text, items.length > 0);
+  const available = addressedControls(
+    controls(text, items.length > 0),
+    recipient?.id ?? null,
+    answeringQuestion ? undefined : turnRecipient,
+    !unavailable,
+  );
   const state =
     waiting || transfer !== null
       ? {
@@ -210,12 +237,15 @@ export function Composer({
         ? (submittedAnswer?.tokens ?? NO_TOKENS)
         : current.tokens,
     );
+    const to = answeringQuestion ? undefined : current.recipient?.id;
     draft.save(
       action === onQueue ? "queue" : "send",
       () =>
-        selected.length
-          ? action(message, links, selected)
-          : action(message, links),
+        to
+          ? action(message, links, selected.length ? selected : undefined, to)
+          : selected.length
+            ? action(message, links, selected)
+            : action(message, links),
       Boolean(answeringQuestion),
     );
   };
@@ -304,6 +334,28 @@ export function Composer({
     >
       {queue}
       {above}
+      {recipient && (
+        <div className="flex flex-wrap items-center gap-2 px-3 pt-2 text-xs">
+          <span className="flex min-w-0 items-center gap-1 rounded-md border pl-2">
+            <span className="truncate">To {recipient.name}</span>
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="icon-compact"
+              label={`Stop asking ${recipient.name}`}
+              disabled={busy}
+              onClick={() => draft.setRecipient(null)}
+            >
+              <X aria-hidden />
+            </IconButton>
+          </span>
+          {unavailable && (
+            <span role="alert">
+              {recipient.name} is no longer available. Your draft is kept.
+            </span>
+          )}
+        </div>
+      )}
       {items.length > 0 && (
         <ul
           className="flex flex-wrap gap-2 px-3 pt-2"
@@ -376,6 +428,9 @@ export function Composer({
         text={text}
         tokens={tokens}
         mentions={mentions}
+        onAgent={
+          answeringQuestion ? undefined : (agent) => draft.setRecipient(agent)
+        }
         autoFocus={autoFocus}
         readOnly={busy}
         onChange={setText}
@@ -410,6 +465,34 @@ export function Composer({
         {leading}
         <div className="chat-composer-end">
           {beforeStop}
+          {!answeringQuestion && Boolean(agents?.length) && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <IconButton
+                  type="button"
+                  variant="ghost"
+                  size="icon-compact"
+                  label="Ask an Agent"
+                  disabled={busy}
+                >
+                  <AtSign aria-hidden />
+                </IconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {agents?.map((agent) => (
+                  <DropdownMenuItem
+                    key={agent.id}
+                    onSelect={() => draft.setRecipient(agent)}
+                  >
+                    {agent.name}
+                    <span className="text-muted-foreground">
+                      @{agent.handle}
+                    </span>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           {attachments !== NO_ATTACHMENTS && (
             <>
               <input

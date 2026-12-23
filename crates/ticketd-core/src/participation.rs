@@ -12,6 +12,9 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub(crate) mod chat;
+pub use chat::{ChatAgentChoice, ChatAgentInput, ChatAgents};
+
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::{
     AddressedInput, Addressing, Agent, AnchorState, ChatLink, ChatLinkKind, ChatSettledResult,
@@ -197,6 +200,30 @@ fn quoted(text: &str) -> String {
         .join("\n")
 }
 
+/// The addressed Agent's own parts of a message.
+fn agent_sections(agent: &Agent) -> Vec<ContextSection> {
+    let mut defaults = format!("You are {}.", agent.name);
+    for part in [&agent.instructions, &agent.preferences] {
+        if !part.trim().is_empty() {
+            defaults.push_str("\n\n");
+            defaults.push_str(part.trim());
+        }
+    }
+    vec![
+        section(
+            format!("agent:{}:defaults", agent.id),
+            ContextSectionKind::AgentDefaults,
+            defaults,
+        ),
+        // Saved facts are chosen by T-AX544; the typed section stays empty until then.
+        section(
+            format!("agent:{}:memories", agent.id),
+            ContextSectionKind::Memory,
+            String::new(),
+        ),
+    ]
+}
+
 /// The versions of the source material a person approved. Defaults and memories are
 /// left out: an edit to them applies to the next Turn without asking again.
 fn approved(sections: &[ContextSection]) -> Result<String, Error> {
@@ -364,31 +391,12 @@ impl Workspace {
         excluded: &[String],
     ) -> Result<Vec<ContextSection>, Error> {
         let agent: Agent = self.agent(agent_id)?;
-        let mut defaults = format!("You are {}.", agent.name);
-        for part in [&agent.instructions, &agent.preferences] {
-            if !part.trim().is_empty() {
-                defaults.push_str("\n\n");
-                defaults.push_str(part.trim());
-            }
-        }
         // An outcome is the person's to confirm, so the reply only proposes one.
         passage.push_str(
             "\n\nIf this should become a ticket, propose a title and description in your reply. \
              The person creates it from the discussion; do not create it yourself.",
         );
-        let mut sections = vec![
-            section(
-                format!("agent:{}:defaults", agent.id),
-                ContextSectionKind::AgentDefaults,
-                defaults,
-            ),
-            // Saved facts are chosen by T-AX544; the typed section stays empty until then.
-            section(
-                format!("agent:{}:memories", agent.id),
-                ContextSectionKind::Memory,
-                String::new(),
-            ),
-        ];
+        let mut sections = agent_sections(&agent);
         sections.push(section(
             format!("discussion:{discussion_id}:passage"),
             ContextSectionKind::TaskContext,
@@ -661,12 +669,16 @@ impl Workspace {
         )?)
     }
 
-    /// The host's question about a saved input just before sending it. Chats without a
-    /// discussion answer [`Addressing::Ordinary`] after one lookup, reading no Agent.
+    /// The host's question about a saved input just before sending it. An input with no
+    /// recipient, in a Chat without a discussion, is [`Addressing::Ordinary`] and reads
+    /// no Agent.
     /// Approved source material is checked again: if it changed or went away, the
     /// input is held for the person to review.
     pub fn address_chat_input(&self, chat_id: &str, message_id: &str) -> Result<Addressing, Error> {
         self.read(|workspace| {
+            if let Some(addressing) = workspace.chat_guest_addressing(chat_id, message_id)? {
+                return Ok(addressing);
+            }
             let Some(discussion_id) = workspace.chat_discussion(chat_id)? else {
                 return Ok(Addressing::Ordinary);
             };

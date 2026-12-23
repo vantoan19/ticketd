@@ -47,7 +47,9 @@ pub use discussions::{
     DiscussionThread, FileAnchor, FileLocator, FileRevisionRef, NewSelection, OutcomeTarget,
     OutcomeTicket, REGION_SCALE, TicketDiscussionOrigin,
 };
-pub use participation::{AgentRequest, AgentRequestState, NewAgentRequest};
+pub use participation::{
+    AgentRequest, AgentRequestState, ChatAgentChoice, ChatAgentInput, ChatAgents, NewAgentRequest,
+};
 mod documents;
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,
