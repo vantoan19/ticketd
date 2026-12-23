@@ -151,6 +151,11 @@ impl Error {
             Self::InvalidAgent(_) => "invalid_agent",
             Self::InvalidAutomation(_) => "invalid_automation",
             Self::InvalidAutomationAgent(_) => "invalid_automation_agent",
+            Self::ProposalNotFound(_) => "proposal_not_found",
+            Self::ProposalDecided => "proposal_decided",
+            Self::ProposalChanged => "proposal_changed",
+            Self::InvalidProposal(_) => "invalid_proposal",
+            Self::RevisionNotFound(_) => "revision_not_found",
             Self::InvalidBatch(_) => "invalid_batch",
             Self::InvalidChatLinkTarget(_) => "invalid_chat_link_target",
             Self::InvalidCheckoutPath => "invalid_checkout_path",
@@ -350,6 +355,8 @@ impl Error {
             | Self::AutomationAgentNotFound(_)
             | Self::AutomationNotFound(_)
             | Self::AutomationRunNotFound(_)
+            | Self::ProposalNotFound(_)
+            | Self::RevisionNotFound(_)
             | Self::InboxEntryNotFound(_) => FailureKind::NotFound,
             Self::DependencyCycle { .. }
             | Self::DependencySelf(_)
@@ -360,6 +367,9 @@ impl Error {
             Self::Attachment(_)
             | Self::AgentHomeChanged
             | Self::InvalidAgent(_)
+            | Self::ProposalDecided
+            | Self::ProposalChanged
+            | Self::InvalidProposal(_)
             | Self::InvalidAutomationAgent(_)
             | Self::InvalidAgentMemory(_)
             | Self::NoHomeChat

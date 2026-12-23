@@ -87,6 +87,7 @@ export function ProfileForm({
   projects,
   onSaved,
   onBack,
+  children,
   initial,
   above,
 }: {
@@ -98,6 +99,8 @@ export function ProfileForm({
   /** Shown before the fields. */
   above?: ReactNode;
   onSaved: (saved: AgentSaved) => void;
+  /** Shown under the settings. */
+  children?: ReactNode;
   onBack: () => void;
 }) {
   const [saved, setSaved] = useState(() => draftOfAgent(agent));
@@ -352,6 +355,7 @@ export function ProfileForm({
               projects={projects}
             />
           )}
+          {children}
         </div>
       </div>
     </section>

@@ -176,6 +176,10 @@ impl Workspace {
                  `--project <id>` in place of `--all-projects`. It is saved only if they accept it, \
                  so do not say it is remembered.",
             );
+            text.push_str(
+                "\n\nTo suggest a change to these defaults or to an Automation, run \
+                 `ticketd proposal add --help`. The person decides whether it applies.",
+            );
             text.push_str("\n\nEnd of Agent defaults.\n\n");
             text.push_str(WORKSPACE_LOOKUP);
             Ok(Some(text))

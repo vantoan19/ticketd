@@ -118,6 +118,12 @@ write_requests! {
         &previous_id,
         &replacement_id,
     )?),
+    ProposeChange {
+        change: crate::ProposedChange,
+        #[serde(default)]
+        note: String,
+        agent: Option<String>,
+    } => WriteResult::Proposal(workspace.propose_change(change, &note, agent.as_deref())?),
     CreateTicketFromDocument {
         id: String,
         title: String,
@@ -800,6 +806,7 @@ pub enum WriteResult {
     TicketTag(crate::TicketTag),
     TicketTagMove(crate::AppliedTicketTagMove),
     Activity(Activity),
+    Proposal(crate::Proposal),
     Discussion(crate::Discussion),
     DiscussionEntry(crate::DiscussionEntry),
     PlanUpdate(crate::PlanUpdate),

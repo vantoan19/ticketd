@@ -240,6 +240,8 @@ mod agents;
 mod automation_advance;
 mod automation_agents;
 mod automation_background;
+mod change_history;
+mod proposals;
 pub use automation_background::{DEFAULT_AUTOMATION_RUNS_AT_ONCE, MOST_AUTOMATION_RUNS_AT_ONCE};
 mod automation_endings;
 mod automation_examples;
@@ -276,6 +278,7 @@ pub use automations::{
     AUTOMATION_TRIGGER_ID, Automation, AutomationDefinition, AutomationProblem, Check, Condition,
     NotifyTarget, Schedule, Step, StepAction, StepChange, Trigger, Weekday,
 };
+pub use change_history::{Revision, RevisionCause};
 pub use chat_suggestions::{ChatSuggestion, SuggestedTicket};
 pub use chats::addressing::{
     AddressedInput, Addressing, ChatContextReceipt, ChatSettledResult, ContextSection,
@@ -314,6 +317,9 @@ pub use project_remote::{ProjectRemoteCandidate, ProjectRemoteDetection, detect_
 pub use projects::{
     CheckoutRegistration, CheckoutRemoteMismatch, Project, ProjectArchiveOutcome,
     ProjectRemoteChange,
+};
+pub use proposals::{
+    AffectedAutomation, AppliedChange, Proposal, ProposalReview, ProposalState, ProposedChange,
 };
 pub use readiness::Readiness;
 
@@ -579,6 +585,16 @@ pub enum Error {
     InvalidAgent(String),
     #[error("This Agent already has another Home Chat. Open it, or start a new one from it.")]
     AgentHomeChanged,
+    #[error("proposal '{0}' was not found")]
+    ProposalNotFound(String),
+    #[error("This proposal was already accepted or declined.")]
+    ProposalDecided,
+    #[error("This changed since you reviewed it. Look at it again, then accept.")]
+    ProposalChanged,
+    #[error("invalid proposal: {0}")]
+    InvalidProposal(String),
+    #[error("earlier configuration '{0}' was not found")]
+    RevisionNotFound(String),
     #[error("invalid agent: {0}")]
     InvalidAutomationAgent(String),
     #[error("This agent is used by {0}. Change that step first.")]

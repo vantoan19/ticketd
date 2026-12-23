@@ -324,7 +324,8 @@ impl Workspace {
         settings: AutomationAgentSettings,
     ) -> Result<AutomationAgent, Error> {
         let s = validated(settings, HARNESS_DESCRIPTORS)?;
-        let changed = self.connection.execute(
+        let update = |connection: &Connection| {
+            let changed = connection.execute(
             "UPDATE automation_agents SET name = ?2, harness = ?3, model = ?4, instructions = ?5, read_files = ?6, edit_files = ?7, run_commands = ?8, allowed_commands = ?9, use_web = ?10, turn_limit = ?11, time_limit_minutes = ?12, any_command = ?13 WHERE id = ?1 AND trashed = 0",
             params![
                 id,
@@ -342,9 +343,19 @@ impl Workspace {
                 s.tools.any_command
             ],
         )?;
-        if changed == 0 {
-            return Err(Error::AutomationAgentNotFound(id.to_owned()));
-        }
+            if changed == 0 {
+                return Err(Error::AutomationAgentNotFound(id.to_owned()));
+            }
+            Ok(())
+        };
+        crate::write_scope::run(&self.connection, |tx| {
+            crate::change_history::keeping_profile(
+                tx,
+                id,
+                crate::RevisionCause::AutomationEditor,
+                || update(tx),
+            )
+        })?;
         Ok(AutomationAgent {
             id: id.to_owned(),
             settings: s,

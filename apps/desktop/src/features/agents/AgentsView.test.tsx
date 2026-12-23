@@ -23,6 +23,7 @@ import { bridgeDefault } from "@/test/bridge-defaults";
 const bridge = vi.hoisted(() => ({
   agents: [] as unknown[],
   home: {} as Record<string, unknown>,
+  proposals: [] as unknown[],
   calls: [] as [string, unknown][],
 }));
 
@@ -33,6 +34,7 @@ vi.mock("@tauri-apps/api/core", () => {
       if (command === "agent_list") return bridge.agents;
       if (command === "agent_memory_list") return [];
       if (command === "agent_home") return bridge.home;
+      if (command === "proposal_list") return bridge.proposals;
       if (command === "agent_update") {
         const agent = bridge.agents[0] as Agent;
         return {
@@ -105,6 +107,7 @@ beforeEach(() => {
   client = createMockChatClient();
   bridge.agents = [scout];
   bridge.home = noHome;
+  bridge.proposals = [];
   bridge.calls = [];
 });
 afterEach(() => {
@@ -205,5 +208,29 @@ test("a Home Chat on another Chat app is kept until the person reviews its succe
 
   expect(
     await screen.findByRole("heading", { name: "Message Scout" }),
+  ).toBeTruthy();
+});
+
+test("a waiting suggestion is offered above the Agents and opens for review", async () => {
+  bridge.proposals = [
+    {
+      id: "p1",
+      change: {
+        kind: "agent",
+        agent_id: "a1",
+        changes: { instructions: "Be briefer." },
+      },
+      note: "",
+      proposed_by: null,
+      state: "pending",
+      created_at: "2026-12-22T10:00:00.000Z",
+    },
+  ];
+  show();
+
+  fireEvent.click(await screen.findByRole("button", { name: "1 suggestion" }));
+
+  expect(
+    await screen.findByRole("heading", { name: "Change Scout" }),
   ).toBeTruthy();
 });
