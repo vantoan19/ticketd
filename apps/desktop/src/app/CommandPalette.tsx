@@ -26,18 +26,13 @@ import { ReminderDateTime } from "@/features/tickets/ReminderDateTime";
 import { localValue } from "@/features/tickets/reminder-time";
 import { reminderPresets } from "@/features/tickets/reminder-presets";
 import { Button } from "@/components/ui/button";
-import { DesktopIcon } from "@/components/ui/desktop-icon";
+import {
+  DesktopIcon,
+  type DesktopIconName,
+} from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { preserveNewerFocus } from "@/components/ui/use-focus-return";
-import {
-  Bot,
-  RefreshCw,
-  Circle,
-  Folder,
-  Tag,
-  Bell,
-  Layers as PlanIcon,
-} from "lucide-react";
+import { Circle, Folder, Tag, Bell, Layers as PlanIcon } from "lucide-react";
 import { type BrowseTicket, type Project } from "@/lib/api/client";
 import { useTicketCommands } from "./use-ticket-commands";
 import {
@@ -62,23 +57,6 @@ import {
   useState,
   type RefObject,
 } from "react";
-import {
-  Inbox,
-  ListTodo,
-  CircleCheck,
-  MessagesSquare,
-  Files,
-  Paperclip,
-  Layers,
-  Settings,
-  Trash2,
-  SquarePen,
-  NotebookPen,
-  ZoomIn,
-  ZoomOut,
-  RotateCcw,
-  MessageSquarePlus,
-} from "lucide-react";
 import {
   Command,
   CommandEmpty,
@@ -106,21 +84,31 @@ import type { GoTo } from "./use-command-keys";
 const targets: {
   id: GoTo;
   label: string;
-  icon: typeof Inbox;
+  icon: DesktopIconName;
   key?: ShortcutId;
   alias?: string;
 }[] = [
-  { id: "inbox", label: "Inbox", icon: Inbox, key: "go-inbox" },
-  { id: "all", label: "All tickets", icon: ListTodo, key: "go-all" },
-  { id: "ready", label: "Ready", icon: CircleCheck, key: "go-ready" },
-  { id: "chats", label: "Chats", icon: MessagesSquare, key: "go-chats" },
-  { id: "automations", label: "Automations", icon: Layers },
-  { id: "documents", label: "Documents", icon: Files, key: "go-documents" },
-  { id: "attachments", label: "Files", icon: Paperclip, alias: "Attachments" },
-  { id: "projects", label: "Projects", icon: Folder },
-  { id: "plans", label: "Plans", icon: Layers },
-  { id: "settings", label: "Settings", icon: Settings, key: "go-settings" },
-  { id: "trash", label: "Trash", icon: Trash2, key: "go-trash" },
+  { id: "inbox", label: "Inbox", icon: "Inbox", key: "go-inbox" },
+  { id: "all", label: "All tickets", icon: "ListTodo", key: "go-all" },
+  { id: "ready", label: "Ready", icon: "CirclePlay", key: "go-ready" },
+  { id: "chats", label: "Chats", icon: "MessagesSquare", key: "go-chats" },
+  { id: "automations", label: "Automations", icon: "Workflow" },
+  {
+    id: "documents",
+    label: "Documents",
+    icon: "FileText",
+    key: "go-documents",
+  },
+  {
+    id: "attachments",
+    label: "Files",
+    icon: "Paperclip",
+    alias: "Attachments",
+  },
+  { id: "projects", label: "Projects", icon: "Folder" },
+  { id: "plans", label: "Plans", icon: "Layers" },
+  { id: "settings", label: "Settings", icon: "Settings", key: "go-settings" },
+  { id: "trash", label: "Trash", icon: "Trash2", key: "go-trash" },
 ];
 
 function matchingPassage(body: string, query: string) {
@@ -973,7 +961,7 @@ export function CommandPalette({
                               run(() => openDocument?.(document.id))
                             }
                           >
-                            <DesktopIcon name="Files" />
+                            <DesktopIcon name="FileText" />
                             <span className="min-w-0 flex-1 py-1.5 wrap-anywhere">
                               <CommandMatch
                                 text={document.heading || "Untitled"}
@@ -1012,7 +1000,7 @@ export function CommandPalette({
                         )
                       }
                     >
-                      <DesktopIcon name="Files" />
+                      <DesktopIcon name="FileText" />
                       <span className="flex-1">
                         <CommandMatch
                           text="Search this Documents list"
@@ -1035,7 +1023,7 @@ export function CommandPalette({
                         )
                       }
                     >
-                      <DesktopIcon name="Files" />
+                      <DesktopIcon name="FileText" />
                       <span className="flex-1">
                         {documentCommands.pinned ? "Unpin" : "Pin"} the focused
                         Document
@@ -1230,7 +1218,7 @@ export function CommandPalette({
                           }
                           onSelect={() => run(() => go(target.id))}
                         >
-                          <target.icon aria-hidden="true" />
+                          <DesktopIcon name={target.icon} />
                           <span className="flex-1">
                             <CommandMatch text={target.label} query={filter} />
                           </span>
@@ -1272,13 +1260,13 @@ export function CommandPalette({
                         id: "go-agent-skills",
                         section: "agent-skills",
                         label: "Agent skills",
-                        icon: Bot,
+                        icon: "Bot",
                       },
                       {
                         id: "go-sync",
                         section: "workspace-sync",
                         label: "Workspace sync",
-                        icon: RefreshCw,
+                        icon: "RefreshCw",
                       },
                     ] as const
                   )
@@ -1293,7 +1281,7 @@ export function CommandPalette({
                           run(() => navigateSettings?.(target.section))
                         }
                       >
-                        <target.icon aria-hidden="true" />
+                        <DesktopIcon name={target.icon} />
                         <span className="flex-1">
                           <CommandMatch text={target.label} query={filter} />
                         </span>
@@ -1336,24 +1324,24 @@ export function CommandPalette({
                       {
                         id: "ticket",
                         label: "New ticket",
-                        icon: SquarePen,
+                        icon: "SquarePen",
                         key: "new-ticket",
                       },
                       {
                         id: "capture",
                         label: "Capture a thought",
-                        icon: NotebookPen,
+                        icon: "NotebookPen",
                         key: "capture",
                       },
                       {
                         id: "chat",
                         label: "New Chat",
-                        icon: MessageSquarePlus,
+                        icon: "MessageSquarePlus",
                       },
                       {
                         id: "plan",
                         label: "New Plan",
-                        icon: Layers,
+                        icon: "Layers",
                         key: "new-plan",
                       },
                     ] as const
@@ -1377,7 +1365,7 @@ export function CommandPalette({
                           )
                         }
                       >
-                        <item.icon aria-hidden="true" />
+                        <DesktopIcon name={item.icon} />
                         <span className="flex-1">
                           <CommandMatch text={item.label} query={filter} />
                         </span>
@@ -1399,17 +1387,21 @@ export function CommandPalette({
                 <CommandGroup heading="View">
                   {(
                     [
-                      { id: "page-zoom-in", label: "Zoom in", icon: ZoomIn },
-                      { id: "page-zoom-out", label: "Zoom out", icon: ZoomOut },
+                      { id: "page-zoom-in", label: "Zoom in", icon: "ZoomIn" },
+                      {
+                        id: "page-zoom-out",
+                        label: "Zoom out",
+                        icon: "ZoomOut",
+                      },
                       {
                         id: "page-zoom-reset",
                         label: "Reset zoom",
-                        icon: RotateCcw,
+                        icon: "RotateCcw",
                       },
                     ] satisfies {
                       id: PageZoomAction;
                       label: string;
-                      icon: typeof ZoomIn;
+                      icon: DesktopIconName;
                     }[]
                   )
                     .filter((item) => matches(item.label))
@@ -1423,7 +1415,7 @@ export function CommandPalette({
                           pageZoom.run(item.id);
                         }}
                       >
-                        <item.icon aria-hidden="true" />
+                        <DesktopIcon name={item.icon} />
                         <span className="flex-1">
                           <CommandMatch text={item.label} query={filter} />
                         </span>

@@ -18,6 +18,9 @@ body:has(.workspace.settings-open) {
   text-align: left;
   color: var(--muted-foreground);
 }
+.settings-back {
+  font-weight: 400;
+}
 .settings-nav-row[aria-current="page"] {
   color: var(--foreground);
 }
@@ -43,9 +46,15 @@ body:has(.workspace.settings-open) {
 }
 .settings-nav-heading {
   font-size: var(--text-caption);
-  font-weight: 400;
+  font-weight: 600;
   line-height: 16px;
-  color: var(--muted-foreground);
+  color: var(--foreground);
+}
+.settings-nav-search > .ui-search-input > input,
+.shortcut-filter > .ui-search-input > input {
+  background: var(--recessed);
+  border-color: transparent;
+  box-shadow: none;
 }
 .settings-nav.settings-nav-sheet {
   background: var(--surface);
