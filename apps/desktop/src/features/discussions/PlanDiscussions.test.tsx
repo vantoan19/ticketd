@@ -40,6 +40,8 @@ const discussion = (
   id,
   source: { kind: "plan", id: "plan-1" },
   anchor: null,
+  file: null,
+  outcomes: [],
   anchor_state: { state: "whole" },
   resolved_at: null,
   created_at: "2026-01-01T00:00:00.000Z",

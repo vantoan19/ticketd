@@ -5,6 +5,7 @@ import { lazySchema } from "@/lib/api/lazy-schema";
 import type { AgentRequest as WireRequest } from "./bindings/AgentRequest";
 import type { ContextSection as WireSection } from "./bindings/ContextSection";
 import type { NewSelection } from "./bindings/NewSelection";
+import type { FileLocator } from "./discussions";
 import type { ValidatedWire } from "./validated-wire";
 
 const requestSchema = lazySchema(() =>
@@ -42,7 +43,7 @@ const sourceSchema = lazySchema(() =>
     .object({
       discussion_id: z.string(),
       source: z.object({
-        kind: z.enum(["document", "plan"]),
+        kind: z.enum(["document", "attachment", "plan"]),
         id: z.string(),
       }),
     })
@@ -53,28 +54,54 @@ export type AgentRequest = ValidatedWire<typeof requestSchema, WireRequest>;
 export type ContextSection = ValidatedWire<typeof sectionSchema, WireSection>;
 export type ChatSource = {
   discussion_id: string;
-  source: { kind: "document" | "plan"; id: string };
+  source: { kind: "document" | "attachment" | "plan"; id: string };
+};
+
+/** The location in a File a first question is about. */
+export type FileAsk = {
+  attachmentId: string;
+  revisionId: string | null;
+  locator: FileLocator;
+  expectedLocator: string | null;
 };
 
 /** Where a question goes: an existing discussion, or a new one on a record. */
 export type AskTarget = {
   discussionId: string | null;
   documentId: string | null;
+  selection: NewSelection | null;
+  file?: FileAsk;
   /** Set for a discussion on a Plan. */
   planId?: string;
-  selection: NewSelection | null;
 };
+
+const wireFile = (file: FileAsk) => ({
+  attachment_id: file.attachmentId,
+  revision_id: file.revisionId,
+  locator: file.locator,
+  expected_locator: file.expectedLocator,
+});
 
 export const agentRequests = {
   list: async (discussionId: string) =>
     z
       .array(requestSchema)
       .parse(await invoke("discussion_agent_requests", { discussionId })),
-  preview: async (target: AskTarget, agentId: string, excluded: string[]) =>
+  preview: async (
+    target: AskTarget,
+    agentId: string,
+    question: string,
+    excluded: string[],
+  ) =>
     z.array(sectionSchema).parse(
       await invoke("agent_context_preview", {
-        ...target,
+        discussionId: target.discussionId,
+        documentId: target.documentId,
+        selection: target.selection,
+        ...(target.file && { file: wireFile(target.file) }),
+        ...(target.planId && { planId: target.planId }),
         agentId,
+        question,
         excluded,
       }),
     ),
@@ -93,8 +120,9 @@ export const agentRequests = {
           request_id: send.requestId,
           discussion_id: target.discussionId,
           document_id: target.documentId,
-          plan_id: target.planId,
           selection: target.selection,
+          ...(target.file && { file: wireFile(target.file) }),
+          ...(target.planId && { plan_id: target.planId }),
           agent_id: send.agentId,
           question: send.question,
           excluded: send.excluded,

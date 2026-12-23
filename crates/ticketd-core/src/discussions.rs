@@ -5,23 +5,35 @@
 //! this storage. A passage keeps the words the person selected; where it is now is worked
 //! out on every read, so an edit can never move a discussion to different content.
 
+pub(crate) mod outcomes;
+
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+mod files;
+pub(crate) use files::pin as pin_file;
+pub use files::{FileAnchor, FileLocator, FileRevisionRef, REGION_SCALE};
+
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 use crate::{Error, Workspace, read_scope};
 
+pub(crate) use outcomes::STORAGE as OUTCOME_STORAGE;
+pub use outcomes::{
+    DiscussionOutcome, DiscussionOutcomeKind, OutcomeTarget, OutcomeTicket, TicketDiscussionOrigin,
+};
+
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
-    migrations: &[Migration {
-        id: "discussions.create",
-        requires: &[],
-        apply: |tx| {
-            tx.execute_batch(
-                "CREATE TABLE IF NOT EXISTS discussions (
+    migrations: &[
+        Migration {
+            id: "discussions.create",
+            requires: &[],
+            apply: |tx| {
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS discussions (
                    id TEXT NOT NULL PRIMARY KEY,
                    source_kind TEXT NOT NULL, source_id TEXT NOT NULL,
                    quote TEXT, original_quote TEXT, prefix TEXT, suffix TEXT,
@@ -42,22 +54,40 @@ pub(crate) const STORAGE: Storage = Storage {
                    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));
                  CREATE INDEX IF NOT EXISTS discussion_entries_by_discussion
                    ON discussion_entries(discussion_id, created_at, id);",
-            )?;
-            Ok(())
+                )?;
+                Ok(())
+            },
+            tables: &[
+                Table::exported(
+                    "discussions",
+                    "id, source_kind, source_id, quote, original_quote, prefix, suffix, position, revision, resolved_at, created_at, updated_at",
+                    Moves,
+                ),
+                Table::exported(
+                    "discussion_entries",
+                    "id, discussion_id, parent_id, kind, body, editing_agent, created_at, updated_at",
+                    Moves,
+                ),
+            ],
         },
-        tables: &[
-            Table::exported(
-                "discussions",
-                "id, source_kind, source_id, quote, original_quote, prefix, suffix, position, revision, resolved_at, created_at, updated_at",
+        Migration {
+            id: "discussions.file_anchors",
+            requires: &["discussions.create"],
+            apply: |tx| {
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS discussion_file_anchors (
+                   discussion_id TEXT NOT NULL PRIMARY KEY REFERENCES discussions(id),
+                   pinned TEXT NOT NULL, original TEXT NOT NULL);",
+                )?;
+                Ok(())
+            },
+            tables: &[Table::exported(
+                "discussion_file_anchors",
+                "discussion_id, pinned, original",
                 Moves,
-            ),
-            Table::exported(
-                "discussion_entries",
-                "id, discussion_id, parent_id, kind, body, editing_agent, created_at, updated_at",
-                Moves,
-            ),
-        ],
-    }],
+            )],
+        },
+    ],
 };
 
 /// How much text on each side of a passage is kept to tell repeats apart.
@@ -77,6 +107,7 @@ const MAX_QUOTE_CHARS: usize = 2_000;
 #[serde(rename_all = "snake_case")]
 pub enum DiscussionSourceKind {
     Document,
+    Attachment,
     /// The whole Plan. A requirement in its spec belongs to the spec Document.
     Plan,
 }
@@ -85,8 +116,15 @@ impl DiscussionSourceKind {
     fn as_str(self) -> &'static str {
         match self {
             Self::Document => "document",
+            Self::Attachment => "attachment",
             Self::Plan => "plan",
         }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        [Self::Document, Self::Attachment, Self::Plan]
+            .into_iter()
+            .find(|kind| kind.as_str() == value)
     }
 }
 
@@ -98,6 +136,13 @@ pub struct DiscussionSource {
 }
 
 impl DiscussionSource {
+    pub fn document(id: impl Into<String>) -> Self {
+        Self {
+            kind: DiscussionSourceKind::Document,
+            id: id.into(),
+        }
+    }
+
     pub fn plan(id: impl Into<String>) -> Self {
         Self {
             kind: DiscussionSourceKind::Plan,
@@ -105,9 +150,9 @@ impl DiscussionSource {
         }
     }
 
-    pub fn document(id: impl Into<String>) -> Self {
+    pub fn attachment(id: impl Into<String>) -> Self {
         Self {
-            kind: DiscussionSourceKind::Document,
+            kind: DiscussionSourceKind::Attachment,
             id: id.into(),
         }
     }
@@ -153,6 +198,10 @@ pub enum AnchorState {
     Ambiguous,
     /// The words are no longer there.
     Missing,
+    /// The File's bytes are no longer the ones the pin was made on.
+    Changed,
+    /// The File, or the bytes the pin was made on, cannot be read.
+    Unavailable,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -161,6 +210,8 @@ pub struct Discussion {
     pub id: String,
     pub source: DiscussionSource,
     pub anchor: Option<DiscussionAnchor>,
+    /// Set for a discussion on a File.
+    pub file: Option<FileAnchor>,
     pub anchor_state: AnchorState,
     pub resolved_at: Option<String>,
     pub created_at: String,
@@ -168,6 +219,8 @@ pub struct Discussion {
     pub entry_count: u32,
     /// The comment that started the thread, so a list reads without opening each one.
     pub first_entry: Option<DiscussionEntry>,
+    /// What was made from the conclusion, oldest first.
+    pub outcomes: Vec<DiscussionOutcome>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -386,10 +439,9 @@ fn discussion_row(row: &Row<'_>) -> rusqlite::Result<Discussion> {
             revision: row.get(7)?,
         }),
     };
-    let kind = match row.get::<_, String>(12)?.as_str() {
-        "plan" => DiscussionSourceKind::Plan,
-        _ => DiscussionSourceKind::Document,
-    };
+    let kind = row.get::<_, String>(12)?;
+    let kind = DiscussionSourceKind::parse(&kind)
+        .ok_or_else(|| rusqlite::Error::InvalidColumnType(12, kind, Type::Text))?;
     Ok(Discussion {
         id: row.get(0)?,
         source: DiscussionSource {
@@ -397,12 +449,14 @@ fn discussion_row(row: &Row<'_>) -> rusqlite::Result<Discussion> {
             id: row.get(1)?,
         },
         anchor,
+        file: None,
         anchor_state: AnchorState::Whole,
         resolved_at: row.get(8)?,
         created_at: row.get(9)?,
         updated_at: row.get(10)?,
         entry_count: row.get(11)?,
         first_entry: None,
+        outcomes: Vec::new(),
     })
 }
 
@@ -421,48 +475,97 @@ fn entries(
         .collect::<Result<_, _>>()?)
 }
 
-/// Fill in what a stored row cannot say on its own.
-fn complete(
-    conn: &Connection,
-    discussion: &mut Discussion,
-    text: &SourceText,
-) -> Result<(), Error> {
-    if let Some(anchor) = &discussion.anchor {
-        discussion.anchor_state = text.locate(anchor);
-    }
-    discussion.first_entry = entries(conn, &discussion.id, 1, 0)?.pop();
-    Ok(())
+/// The source as it reads now, against which every pin on it is checked.
+enum SourceView {
+    Document(SourceText),
+    File(files::FileView),
+    /// A Plan has no passages to check.
+    Plan,
 }
 
-/// The source's current Markdown. A source that is missing is an error, not an empty text.
-fn source_body(conn: &Connection, source: &DiscussionSource) -> Result<(String, bool), Error> {
+/// Read a source. A missing Document is an error. A missing File is not, because its
+/// discussions keep their record of what was reviewed.
+fn view(conn: &Connection, source: &DiscussionSource) -> Result<SourceView, Error> {
     match source.kind {
-        DiscussionSourceKind::Document => conn
-            .query_row(
-                "SELECT body, trashed FROM documents WHERE id = ?1",
-                [&source.id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?
-            .ok_or_else(|| Error::DocumentNotFound(source.id.clone())),
-        // A Plan has no passages to select.
+        DiscussionSourceKind::Document => {
+            let (body, _) = document_body(conn, &source.id)?;
+            Ok(SourceView::Document(SourceText::of_markdown(&body)))
+        }
+        DiscussionSourceKind::Attachment => {
+            files::FileView::read(conn, &source.id).map(SourceView::File)
+        }
         DiscussionSourceKind::Plan => {
             crate::plans::get(conn, &source.id)?;
-            Ok((String::new(), false))
+            Ok(SourceView::Plan)
         }
     }
 }
 
-/// The source's text for a write: Trash and archived Plans are read-only until restored.
-fn writable_text(conn: &Connection, source: &DiscussionSource) -> Result<SourceText, Error> {
-    if source.kind == DiscussionSourceKind::Plan {
-        crate::plans::ensure_active(conn, &source.id)?;
+/// Fill in what a stored row cannot say on its own.
+fn complete(
+    conn: &Connection,
+    discussion: &mut Discussion,
+    view: &SourceView,
+) -> Result<(), Error> {
+    match view {
+        SourceView::Document(text) => {
+            if let Some(anchor) = &discussion.anchor {
+                discussion.anchor_state = text.locate(anchor);
+            }
+        }
+        SourceView::File(file) => file.complete(conn, discussion)?,
+        SourceView::Plan => {}
     }
-    let (body, trashed) = source_body(conn, source)?;
+    discussion.first_entry = entries(conn, &discussion.id, 1, 0)?.pop();
+    discussion.outcomes = outcomes::of_discussion(conn, &discussion.id)?;
+    Ok(())
+}
+
+/// A Document's current Markdown and whether it is in Trash.
+fn document_body(conn: &Connection, id: &str) -> Result<(String, bool), Error> {
+    conn.query_row(
+        "SELECT body, trashed FROM documents WHERE id = ?1",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .optional()?
+    .ok_or_else(|| Error::DocumentNotFound(id.to_owned()))
+}
+
+/// The Document's text for a write: Trash is read-only until restored.
+fn writable_text(conn: &Connection, id: &str) -> Result<SourceText, Error> {
+    let (body, trashed) = document_body(conn, id)?;
     if trashed {
-        return Err(Error::DocumentTrashed(source.id.clone()));
+        return Err(Error::DocumentTrashed(id.to_owned()));
     }
     Ok(SourceText::of_markdown(&body))
+}
+
+/// The anchor for a write on a whole source or on `selection` in its text.
+fn passage(
+    conn: &Connection,
+    source: &DiscussionSource,
+    selection: Option<&NewSelection>,
+) -> Result<Option<DiscussionAnchor>, Error> {
+    if source.kind == DiscussionSourceKind::Plan {
+        ensure_writable(conn, source)?;
+        return match selection {
+            Some(_) => Err(Error::SelectionNotFound),
+            None => Ok(None),
+        };
+    }
+    let text = writable_text(conn, &source.id)?;
+    selection.map(|s| text.anchor(s)).transpose()
+}
+
+/// Whether comments and resolution may change. A File that is gone keeps its thread open;
+/// an archived Plan is read-only.
+fn ensure_writable(conn: &Connection, source: &DiscussionSource) -> Result<(), Error> {
+    match source.kind {
+        DiscussionSourceKind::Document => writable_text(conn, &source.id).map(drop),
+        DiscussionSourceKind::Attachment => Ok(()),
+        DiscussionSourceKind::Plan => crate::plans::ensure_active(conn, &source.id).map(drop),
+    }
 }
 
 fn find(conn: &Connection, id: &str) -> Result<Discussion, Error> {
@@ -477,8 +580,8 @@ fn find(conn: &Connection, id: &str) -> Result<Discussion, Error> {
 
 fn get(conn: &Connection, id: &str) -> Result<Discussion, Error> {
     let mut discussion = find(conn, id)?;
-    let (body, _) = source_body(conn, &discussion.source)?;
-    complete(conn, &mut discussion, &SourceText::of_markdown(&body))?;
+    let view = view(conn, &discussion.source)?;
+    complete(conn, &mut discussion, &view)?;
     Ok(discussion)
 }
 
@@ -499,7 +602,7 @@ pub(crate) fn anchor_for(
     source: &DiscussionSource,
     selection: &NewSelection,
 ) -> Result<DiscussionAnchor, Error> {
-    writable_text(conn, source)?.anchor(selection)
+    writable_text(conn, &source.id)?.anchor(selection)
 }
 
 fn insert_entry(
@@ -542,8 +645,14 @@ impl Workspace {
         let body = comment_body(body)?;
         self.in_write_scope(|workspace| {
             let conn = &workspace.connection;
-            let text = writable_text(conn, source)?;
-            let anchor = selection.map(|s| text.anchor(s)).transpose()?;
+            if source.kind == DiscussionSourceKind::Attachment {
+                if selection.is_some() {
+                    return Err(Error::FileLocation("a File has no text selection"));
+                }
+                let whole = FileLocator::Whole;
+                return files::start(conn, &source.id, None, &whole, None, body, agent);
+            }
+            let anchor = passage(conn, source, selection)?;
             let id = Uuid::new_v4().to_string();
             let anchor = anchor.as_ref();
             conn.execute(
@@ -579,7 +688,7 @@ impl Workspace {
         self.in_write_scope(|workspace| {
             let conn = &workspace.connection;
             let discussion = find(conn, id)?;
-            writable_text(conn, &discussion.source)?;
+            ensure_writable(conn, &discussion.source)?;
             if let Some(parent) = parent_id {
                 let known: bool = conn.query_row(
                     "SELECT EXISTS(SELECT 1 FROM discussion_entries WHERE id = ?1 AND discussion_id = ?2)",
@@ -605,7 +714,7 @@ impl Workspace {
         self.in_write_scope(|workspace| {
             let conn = &workspace.connection;
             let discussion = find(conn, id)?;
-            writable_text(conn, &discussion.source)?;
+            ensure_writable(conn, &discussion.source)?;
             conn.execute(
                 "UPDATE discussions SET
                    resolved_at = CASE WHEN ?2 THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END,
@@ -627,8 +736,13 @@ impl Workspace {
         self.in_write_scope(|workspace| {
             let conn = &workspace.connection;
             let discussion = find(conn, id)?;
-            let text = writable_text(conn, &discussion.source)?;
-            let anchor = selection.map(|s| text.anchor(s)).transpose()?;
+            if discussion.source.kind == DiscussionSourceKind::Attachment {
+                if selection.is_some() {
+                    return Err(Error::FileLocation("a File has no text selection"));
+                }
+                return files::relocate(conn, &discussion, None, &FileLocator::Whole, None);
+            }
+            let anchor = passage(conn, &discussion.source, selection)?;
             let original = discussion.anchor.map(|a| a.original_quote);
             let anchor = anchor.as_ref();
             conn.execute(
@@ -659,8 +773,7 @@ impl Workspace {
         offset: u32,
     ) -> Result<DiscussionPage, Error> {
         read_scope::run(&self.connection, |conn| {
-            let (body, _) = source_body(conn, source)?;
-            let text = SourceText::of_markdown(&body);
+            let view = view(conn, source)?;
             let limit = limit.clamp(1, 100);
             let mut statement = conn.prepare_cached(&format!(
                 "SELECT {COLUMNS} FROM discussions d
@@ -681,8 +794,14 @@ impl Workspace {
                 .collect::<Result<Vec<_>, _>>()?;
             let next_offset = (discussions.len() > limit as usize).then(|| offset + limit);
             discussions.truncate(limit as usize);
+            if let SourceView::File(file) = &view
+                && !file.exists()
+                && discussions.is_empty()
+            {
+                return Err(Error::NotFound(source.id.clone()));
+            }
             for discussion in &mut discussions {
-                complete(conn, discussion, &text)?;
+                complete(conn, discussion, &view)?;
             }
             Ok(DiscussionPage {
                 discussions,

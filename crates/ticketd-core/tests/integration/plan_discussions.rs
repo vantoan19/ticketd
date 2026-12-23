@@ -168,19 +168,23 @@ fn an_agent_invited_on_a_plan_is_given_the_plan_and_its_spec() {
     let (_dir, workspace, ids) = invitable();
 
     let sections = workspace
-        .preview_agent_context(&ids.discussion, &ids.agent, &[])
+        .preview_agent_context(&ids.discussion, &ids.agent, "Why?", &[])
         .unwrap();
 
     let passage = format!("discussion:{}:passage", ids.discussion);
-    let surrounding = format!("discussion:{}:surrounding", ids.discussion);
-    let body = |id: &str| &sections.iter().find(|s| s.id == id).unwrap().body;
-    assert!(body(&passage).contains(&format!("ticketd plan show {}", ids.plan)));
-    assert!(body(&passage).contains(&format!("ticketd document show {}", ids.spec)));
-    assert!(body(&surrounding).contains("> Make retries safe."));
+    let body = &sections.iter().find(|s| s.id == passage).unwrap().body;
+    assert!(body.contains(&format!("ticketd plan show {}", ids.plan)));
+    assert!(body.contains(&format!("ticketd document show {}", ids.spec)));
+    assert!(body.contains("> Make retries safe."));
     let without = workspace
-        .preview_agent_context(&ids.discussion, &ids.agent, std::slice::from_ref(&surrounding))
+        .preview_agent_context(
+            &ids.discussion,
+            &ids.agent,
+            "Why?",
+            std::slice::from_ref(&passage),
+        )
         .unwrap();
-    assert!(without.iter().all(|s| s.id != surrounding));
+    assert!(without.iter().all(|s| s.id != passage));
 }
 
 #[test]
@@ -209,7 +213,7 @@ fn a_plan_invitation_has_one_chat_that_leads_back_and_holds_after_a_change() {
     workspace.change_plan(&ids.plan, None, Some(true)).unwrap();
     assert!(matches!(addressing(&workspace), Addressing::Held { .. }));
     assert!(matches!(
-        workspace.preview_agent_context(&ids.discussion, &ids.agent, &[]),
+        workspace.preview_agent_context(&ids.discussion, &ids.agent, "Why?", &[]),
         Err(Error::PlanArchived)
     ));
 }
@@ -218,11 +222,10 @@ fn a_plan_invitation_has_one_chat_that_leads_back_and_holds_after_a_change() {
 fn an_agent_can_be_asked_with_the_first_words_of_a_plan_discussion() {
     let (_dir, mut workspace, ids) = invitable();
     let preview = workspace
-        .preview_new_plan_discussion_context(&ids.plan, &ids.agent, &[])
+        .preview_new_plan_discussion_context(&ids.plan, &ids.agent, "Why?", &[])
         .unwrap();
-    let surrounding = preview.last().unwrap().id.clone();
     let mut draft = ids.request();
-    draft.excluded = vec![surrounding];
+    draft.excluded = vec![preview.last().unwrap().id.clone()];
 
     let request = workspace
         .request_agent_in_new_plan_discussion(&ids.plan, draft.clone())
@@ -238,7 +241,7 @@ fn an_agent_can_be_asked_with_the_first_words_of_a_plan_discussion() {
     assert_eq!(thread.discussion.source, DiscussionSource::plan(&ids.plan));
     assert_eq!(thread.entries.len(), 1);
     let sent = workspace
-        .preview_agent_context(&request.discussion_id, &ids.agent, &[])
+        .preview_agent_context(&request.discussion_id, &ids.agent, "Why?", &[])
         .unwrap();
     assert_eq!(sent.len(), preview.len());
 }

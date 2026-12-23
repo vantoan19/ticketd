@@ -1,28 +1,40 @@
-//! Invitations from a Document discussion: the desktop's part. The core owns requests,
+//! Invitations from a discussion: the desktop's part. The core owns requests,
 //! the discussion's Chat and publication; this only runs what the person asked for.
 
 use std::sync::Arc;
 
 use ticketd_chat_host::{SendMode, StartSettings};
 use ticketd_core::{
-    AgentRequest, AgentRequestState, DiscussionSource, DiscussionSourceKind, NewAgentRequest,
-    NewChat, NewSelection,
+    AgentRequest, AgentRequestState, DiscussionSource, DiscussionSourceKind, FileLocator,
+    NewAgentRequest, NewChat, NewSelection,
 };
 
 use super::{Chats, Outcome, blocking, failed, managed_chat_folders};
+
+/// The location in a File a first question is about.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct FileAsk {
+    pub attachment_id: String,
+    /// The earlier revision on screen; asking about one is refused.
+    pub revision_id: Option<String>,
+    pub locator: FileLocator,
+    /// The stored bytes on screen, so a replacement is never pinned unseen.
+    pub expected_locator: Option<String>,
+}
 
 /// What the discussion composer sends.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct AgentSend {
     pub request_id: String,
-    /// `None` starts a new discussion with the question, on the Plan, or on `selection`
-    /// or the whole of the Document.
+    /// `None` starts a new discussion with the question: on the Plan, on `file`, or on
+    /// `selection` or the whole of `document_id`.
     pub discussion_id: Option<String>,
-    #[serde(default)]
     pub document_id: Option<String>,
+    pub selection: Option<NewSelection>,
+    #[serde(default)]
+    pub file: Option<FileAsk>,
     #[serde(default)]
     pub plan_id: Option<String>,
-    pub selection: Option<NewSelection>,
     pub agent_id: String,
     pub question: String,
     pub excluded: Vec<String>,
@@ -49,11 +61,14 @@ impl Chats {
                 return Err(failed(chats.unavailable(&harness)));
             }
             let folder = managed_chat_folders(&workspace)?.join(&send.request_id);
-            let source = match &send.discussion_id {
-                Some(id) => workspace.discussion(id, 1, 0)?.discussion.source,
-                None => match send.plan_id {
+            let source = match (&send.discussion_id, &send.file) {
+                (Some(id), _) => workspace.discussion(id, 1, 0)?.discussion.source,
+                (None, Some(file)) => DiscussionSource::attachment(&file.attachment_id),
+                (None, None) => match &send.plan_id {
                     Some(id) => DiscussionSource::plan(id),
-                    None => DiscussionSource::document(send.document_id.unwrap_or_default()),
+                    None => {
+                        DiscussionSource::document(send.document_id.as_deref().unwrap_or_default())
+                    }
                 },
             };
             let subject = match source.kind {
@@ -61,6 +76,7 @@ impl Chats {
                     let document = workspace.show_document(&source.id)?;
                     document.title.unwrap_or(document.heading)
                 }
+                DiscussionSourceKind::Attachment => workspace.attachment(&source.id)?.display_name,
                 DiscussionSourceKind::Plan => workspace.show_plan(&source.id)?.plan.name,
             };
             let title = format!("{} on {subject}", agent.name);
@@ -78,16 +94,23 @@ impl Chats {
                     links: Vec::new(),
                 },
             };
-            let request = if send.discussion_id.is_some() {
-                workspace.request_agent(draft)?
-            } else if source.kind == DiscussionSourceKind::Plan {
-                workspace.request_agent_in_new_plan_discussion(&source.id, draft)?
-            } else {
-                workspace.request_agent_in_new_discussion(
+            let request = match (&send.discussion_id, &send.file) {
+                (Some(_), _) => workspace.request_agent(draft)?,
+                (None, Some(file)) => workspace.request_agent_in_new_file_discussion(
+                    &file.attachment_id,
+                    file.revision_id.as_deref(),
+                    &file.locator,
+                    file.expected_locator.as_deref(),
+                    draft,
+                )?,
+                (None, None) if source.kind == DiscussionSourceKind::Plan => {
+                    workspace.request_agent_in_new_plan_discussion(&source.id, draft)?
+                }
+                (None, None) => workspace.request_agent_in_new_discussion(
                     &source.id,
                     send.selection.as_ref(),
                     draft,
-                )?
+                )?,
             };
             let chat = workspace.chat(&request.chat_id)?;
             if chat.folder_managed {

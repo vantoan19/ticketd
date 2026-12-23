@@ -1,3 +1,4 @@
+import { useAskedAgent } from "@/features/chats/recipient-context";
 import { renderedLines } from "@/components/ui/rendered-lines";
 import { failureText } from "@/lib/api/describe-failure";
 import {
@@ -411,6 +412,7 @@ function UserMessage({
 }) {
   const { opening, waiting, harness, interruptsTools } =
     useContext(UserMessageContext);
+  const asked = useAskedAgent(item.id);
   const { chatId, preview } = useContext(ChatFilesContext);
   const messageFiles: TabTarget[] = [
     ...(item.images ?? []).map(
@@ -461,6 +463,7 @@ function UserMessage({
           ) : (
             <ImageTiles images={item.images} />
           ))}
+        {asked && <span className="chat-asked">To {asked.name}</span>}
         {item.text && (
           <div className="chat-you-box">
             <div className="chat-you">
@@ -1748,6 +1751,7 @@ const TurnView = memo(function TurnView({
   searched?: ChatSearchMatch | undefined;
 }) {
   const density = useTranscriptDetail();
+  const answering = useAskedAgent(...turn.ids);
   const key = `${chatId}:${turn.key}`;
   const [toggled, setToggled] = useState(() =>
     savedToggle(`${chatId}:`, turn.ids),
@@ -1942,6 +1946,7 @@ const TurnView = memo(function TurnView({
       )}
       {turn.final && (
         <div data-anchor={turn.final.id}>
+          {answering && <p className="chat-asked">{answering.name}</p>}
           <Response
             item={turn.final}
             harness={harness}

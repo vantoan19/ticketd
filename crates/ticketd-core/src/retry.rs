@@ -118,6 +118,12 @@ write_requests! {
         &previous_id,
         &replacement_id,
     )?),
+    ProposeChange {
+        change: crate::ProposedChange,
+        #[serde(default)]
+        note: String,
+        agent: Option<String>,
+    } => WriteResult::Proposal(workspace.propose_change(change, &note, agent.as_deref())?),
     CreateTicketFromDocument {
         id: String,
         title: String,
@@ -149,6 +155,23 @@ write_requests! {
         &body,
         agent.as_deref(),
     )?),
+    StartFileDiscussion {
+        attachment_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision_id: Option<String>,
+        locator: crate::FileLocator,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_locator: Option<String>,
+        body: String,
+        agent: Option<String>,
+    } => WriteResult::Discussion(workspace.start_file_discussion(
+        &attachment_id,
+        revision_id.as_deref(),
+        &locator,
+        expected_locator.as_deref(),
+        &body,
+        agent.as_deref(),
+    )?),
     ReplyToDiscussion {
         id: String,
         parent_id: Option<String>,
@@ -168,6 +191,29 @@ write_requests! {
         id: String,
         selection: Option<crate::NewSelection>,
     } => WriteResult::Discussion(workspace.relocate_discussion(&id, selection.as_ref())?),
+    RelocateFileDiscussion {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision_id: Option<String>,
+        locator: crate::FileLocator,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_locator: Option<String>,
+    } => WriteResult::Discussion(workspace.relocate_file_discussion(
+        &id,
+        revision_id.as_deref(),
+        &locator,
+        expected_locator.as_deref(),
+    )?),
+    CreateTicketFromDiscussion {
+        /// Names this outcome forever: repeating it returns the ticket already made.
+        action_id: String,
+        discussion_id: String,
+        ticket: crate::OutcomeTicket,
+    } => WriteResult::Ticket(workspace.create_ticket_from_discussion(
+        &action_id,
+        &discussion_id,
+        &ticket,
+    )?),
     [DesktopOnly] CreateWorkflowGuide => {
         WriteResult::Document(workspace.create_workflow_guide()?)
     },
@@ -760,6 +806,7 @@ pub enum WriteResult {
     TicketTag(crate::TicketTag),
     TicketTagMove(crate::AppliedTicketTagMove),
     Activity(Activity),
+    Proposal(crate::Proposal),
     Discussion(crate::Discussion),
     DiscussionEntry(crate::DiscussionEntry),
     PlanUpdate(crate::PlanUpdate),

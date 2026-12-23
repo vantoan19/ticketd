@@ -1,7 +1,7 @@
 /** The way back from a discussion's Chat to the place it is about. */
 import { useSyncExternalStore } from "react";
 
-/** `sourceId` is the Document or Plan that owns the discussion. */
+/** `sourceId` is the Document or File the discussion is on. */
 type Return = { sourceId: string; discussionId: string };
 
 let pending: Return | null = null;
@@ -20,7 +20,7 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 
-/** The discussion to show on this record, until {@link returned}. */
+/** The discussion to show on this source, until {@link returned}. */
 export function useReturnedDiscussion(sourceId: string | null) {
   return useSyncExternalStore(subscribe, () =>
     pending && pending.sourceId === sourceId ? pending.discussionId : null,

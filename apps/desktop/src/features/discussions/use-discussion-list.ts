@@ -18,7 +18,7 @@ export function useDiscussionList({
   load: (
     sourceId: string,
     includeResolved: boolean,
-    offset: number,
+    offset?: number,
   ) => Promise<DiscussionPage>;
   /** Changes when the source does, so pins are looked for again. */
   reloadKey?: string;
@@ -44,7 +44,7 @@ export function useDiscussionList({
   useEffect(() => {
     if (!sourceId) return;
     let stale = false;
-    load(sourceId, resolved, 0).then(
+    load(sourceId, resolved).then(
       (page) => {
         if (stale) return;
         setItems(page.discussions);
@@ -77,6 +77,8 @@ export function useDiscussionList({
       return true;
     } catch (reason) {
       setFailure(describeFailure(reason, action, { readable: true }));
+      // A send can be saved and then fail to start; show where it stands.
+      reload();
       return false;
     }
   };

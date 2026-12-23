@@ -3,4 +3,4 @@
 /**
  * The kinds of record that can own a discussion.
  */
-export type DiscussionSourceKind = "document" | "plan";
+export type DiscussionSourceKind = "document" | "attachment" | "plan";

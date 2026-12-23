@@ -2,7 +2,7 @@
  * Comments on a Plan, with those on its spec Document beside them: a requirement keeps
  * one discussion, owned by the spec, wherever it is read from.
  */
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useEffect, useRef, useState } from "react";
 import { MessageSquare } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -24,12 +24,14 @@ export function PlanDiscussions({
   spec,
   readOnly,
   onOpenSpec,
+  onOpenTicket,
 }: {
   planId: string;
   spec: View["documents"][number] | null;
   /** An archived Plan. */
   readOnly: boolean;
   onOpenSpec: () => void;
+  onOpenTicket?: ((reference: string) => void) | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useKept(`comment:${planId}`, "");
@@ -79,20 +81,20 @@ export function PlanDiscussions({
         ),
     );
     if (sent) setDraft("");
-    // A send can be saved and then fail to start; show where it stands.
-    else onPlan.reload();
     return sent;
   };
 
   // Coming back from the Chat: the panel opens at the discussion it is about.
-  const panel = useRef<HTMLDivElement>(null);
+  const [focus, setFocus] = useState<string | null>(null);
+  if (back && back !== focus) {
+    setFocus(back);
+    // The one asked for may be resolved.
+    onPlan.setResolved(true);
+    onSpec.setResolved(true);
+  }
   if (back && !open) setOpen(true);
   useEffect(() => {
-    if (!back || !onPlan.items.some((item) => item.id === back)) return;
-    panel.current
-      ?.querySelector(`[data-discussion="${back}"]`)
-      ?.scrollIntoView?.({ block: "center" });
-    returned();
+    if (back && onPlan.items.some((item) => item.id === back)) returned();
   }, [back, onPlan.items]);
 
   return (
@@ -112,7 +114,6 @@ export function PlanDiscussions({
       </Button>
       {open && (
         <div
-          ref={panel}
           id={panelId}
           className="plan-discussions-panel"
           onKeyDown={(event) => {
@@ -148,6 +149,7 @@ export function PlanDiscussions({
               onComment={start}
               onAsk={ask}
               placeholder="Comment on the Plan"
+              quotedFrom="About this Plan"
             />
           )}
           <Threads
@@ -155,7 +157,9 @@ export function PlanDiscussions({
             list={onPlan}
             readOnly={readOnly}
             revision={revision}
+            focus={focus}
             onShow={onOpenSpec}
+            onOpenTicket={onOpenTicket}
           />
           {spec && (
             <section aria-label={`On ${spec.heading}`}>
@@ -175,7 +179,9 @@ export function PlanDiscussions({
                 list={onSpec}
                 readOnly={readOnly || spec.trashed}
                 revision={revision}
+                focus={focus}
                 onShow={onOpenSpec}
+                onOpenTicket={onOpenTicket}
               />
             </section>
           )}
@@ -190,13 +196,17 @@ function Threads({
   list,
   readOnly,
   revision,
+  focus,
   onShow,
+  onOpenTicket,
 }: {
   label: string;
   list: List;
   readOnly: boolean;
   revision: unknown;
+  focus: string | null;
   onShow: () => void;
+  onOpenTicket: ((reference: string) => void) | undefined;
 }) {
   return (
     <>
@@ -219,6 +229,9 @@ function Threads({
             reloadKey={`${list.reloadKey}:${revision}`}
             write={list.write}
             onShow={onShow}
+            focused={item.id === focus}
+            onSaved={list.reload}
+            onOpenTicket={onOpenTicket}
           />
         ))}
       </ul>

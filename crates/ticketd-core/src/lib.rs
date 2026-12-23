@@ -5,6 +5,11 @@ pub mod terminal_ipc;
 pub use search::{
     MetadataSelection, TicketMetadata, TicketMetadataPage, TicketRowPage, TicketWithUpdate,
 };
+mod agent_memory;
+pub use agent_memory::{
+    AgentMemory, MAX_MEMORY_CHARS, MemoryRecall, MemoryScope, MemoryStatus, MemoryVersion,
+    NewAgentMemory, memory_recall_isolated,
+};
 mod backlinks;
 pub use backlinks::{
     Backlink, MentionPassage, MentionPassagePage, MentioningTicket, TicketMentions,
@@ -42,10 +47,14 @@ mod discussions;
 mod participation;
 pub use current_work::{CurrentWork, CurrentWorkGroup, CurrentWorkPlan};
 pub use discussions::{
-    AnchorState, Discussion, DiscussionAnchor, DiscussionEntry, DiscussionPage, DiscussionSource,
-    DiscussionSourceKind, DiscussionThread, NewSelection,
+    AnchorState, Discussion, DiscussionAnchor, DiscussionEntry, DiscussionOutcome,
+    DiscussionOutcomeKind, DiscussionPage, DiscussionSource, DiscussionSourceKind,
+    DiscussionThread, FileAnchor, FileLocator, FileRevisionRef, NewSelection, OutcomeTarget,
+    OutcomeTicket, REGION_SCALE, TicketDiscussionOrigin,
 };
-pub use participation::{AgentRequest, AgentRequestState, NewAgentRequest};
+pub use participation::{
+    AgentRequest, AgentRequestState, ChatAgentChoice, ChatAgentInput, ChatAgents, NewAgentRequest,
+};
 mod documents;
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,
@@ -231,6 +240,8 @@ mod agents;
 mod automation_advance;
 mod automation_agents;
 mod automation_background;
+mod change_history;
+mod proposals;
 pub use automation_background::{DEFAULT_AUTOMATION_RUNS_AT_ONCE, MOST_AUTOMATION_RUNS_AT_ONCE};
 mod automation_endings;
 mod automation_examples;
@@ -267,6 +278,7 @@ pub use automations::{
     AUTOMATION_TRIGGER_ID, Automation, AutomationDefinition, AutomationProblem, Check, Condition,
     NotifyTarget, Schedule, Step, StepAction, StepChange, Trigger, Weekday,
 };
+pub use change_history::{Revision, RevisionCause};
 pub use chat_suggestions::{ChatSuggestion, SuggestedTicket};
 pub use chats::addressing::{
     AddressedInput, Addressing, ChatContextReceipt, ChatSettledResult, ContextSection,
@@ -305,6 +317,9 @@ pub use project_remote::{ProjectRemoteCandidate, ProjectRemoteDetection, detect_
 pub use projects::{
     CheckoutRegistration, CheckoutRemoteMismatch, Project, ProjectArchiveOutcome,
     ProjectRemoteChange,
+};
+pub use proposals::{
+    AffectedAutomation, AppliedChange, Proposal, ProposalReview, ProposalState, ProposedChange,
 };
 pub use readiness::Readiness;
 
@@ -558,12 +573,28 @@ pub enum Error {
     },
     #[error("The connection preview changed. Preview again before confirming.")]
     ConnectSourceChanged,
+    #[error("memory '{0}' was not found")]
+    AgentMemoryNotFound(String),
+    #[error("Only an Agent's Home Chat can offer a memory.")]
+    NoHomeChat,
+    #[error("invalid memory: {0}")]
+    InvalidAgentMemory(String),
     #[error("agent '{0}' was not found")]
     AutomationAgentNotFound(String),
     #[error("{0}")]
     InvalidAgent(String),
     #[error("This Agent already has another Home Chat. Open it, or start a new one from it.")]
     AgentHomeChanged,
+    #[error("proposal '{0}' was not found")]
+    ProposalNotFound(String),
+    #[error("This proposal was already accepted or declined.")]
+    ProposalDecided,
+    #[error("This changed since you reviewed it. Look at it again, then accept.")]
+    ProposalChanged,
+    #[error("invalid proposal: {0}")]
+    InvalidProposal(String),
+    #[error("earlier configuration '{0}' was not found")]
+    RevisionNotFound(String),
     #[error("invalid agent: {0}")]
     InvalidAutomationAgent(String),
     #[error("This agent is used by {0}. Change that step first.")]
@@ -699,6 +730,8 @@ pub enum Error {
     SelectionAmbiguous,
     #[error("select at most 2,000 characters")]
     SelectionTooLong,
+    #[error("that location cannot be used: {0}")]
+    FileLocation(&'static str),
     #[error(
         "{reference} is owned by {provider}; edit its title and description there, and ticketd will synchronize the change"
     )]

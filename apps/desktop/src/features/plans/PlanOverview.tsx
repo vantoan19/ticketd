@@ -134,6 +134,7 @@ export function PlanOverview({
       planId={plan.id}
       spec={spec}
       readOnly={current.archived}
+      onOpenTicket={onOpen}
       onOpenSpec={() => {
         if (spec) openDocument?.(spec.id, `Back to ${current.name}`);
       }}
