@@ -6,8 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ticketd_chat_host::{
-    ChatHost, EventKind, NativeSessionId, NativeTurnId, SendMode, SessionStart, Submission,
-    SubmissionKind, TurnOutcome, WorkspaceOpener,
+    BackgroundTaskKind, BackgroundTaskStart, ChatHost, EventKind, NativeBackgroundTaskId,
+    NativeSessionId, NativeSubAgentId, NativeTurnId, SendMode, SessionStart, SubAgentStart,
+    Submission, SubmissionKind, TurnOutcome, WorkspaceOpener,
 };
 use ticketd_core::{
     AddressedInput, Addressing, ChatDelivery, ChatMessage, ContextSection, ContextSectionKind,
@@ -334,4 +335,96 @@ async fn an_ordinary_session_keeps_the_apps_own_memory() {
     f.send("ordinary").await;
 
     assert!(!f.fake.opens()[0].isolate_memory);
+}
+
+async fn background_work(f: &Fixture, sub_agent: bool) {
+    f.emit(if sub_agent {
+        EventKind::SubAgentStarted(SubAgentStart {
+            sub_agent: NativeSubAgentId::new("child"),
+            run: None,
+            parent: None,
+            tool: None,
+            started_by_person: false,
+            background: true,
+            native: serde_json::json!({"description": "Slow check"}),
+        })
+    } else {
+        EventKind::BackgroundTaskStarted(BackgroundTaskStart {
+            task: NativeBackgroundTaskId::new("dev-server"),
+            run: None,
+            kind: BackgroundTaskKind::Command,
+            owner: None,
+            tool: None,
+            title: None,
+            command: None,
+            output_file: None,
+        })
+    })
+    .await;
+}
+
+/// The input waits saved and unsent, and nothing that was running was closed.
+fn assert_held_beside_background_work(f: &Fixture, submitted: usize) {
+    assert_eq!(f.submits().len(), submitted);
+    assert!(
+        !f.fake
+            .written()
+            .iter()
+            .any(|written| matches!(written, Written::Close(_) | Written::StopTask(_)))
+    );
+    let core = f.core();
+    let queue = core.chat_queue(&f.chat).unwrap();
+    assert_eq!(queue.len(), 1);
+    assert!(queue[0].attempts.is_empty());
+    assert!(core.chat(&f.chat).unwrap().queue_paused);
+}
+
+#[tokio::test(start_paused = true)]
+async fn addressing_an_agent_waits_while_background_work_runs() {
+    for sub_agent in [false, true] {
+        let f = Fixture::new();
+        f.send("ordinary").await;
+        f.identify("ordinary-1").await;
+        background_work(&f, sub_agent).await;
+        f.end("turn-1").await;
+
+        f.answer("to the reviewer", reviewer("1"));
+        f.send("to the reviewer").await;
+        settle().await;
+
+        assert_held_beside_background_work(&f, 1);
+        assert_eq!(f.core().chat_participant(&f.chat).unwrap(), None);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn switching_back_or_starting_a_fresh_session_waits_while_background_work_runs() {
+    let Addressing::Addressed(mut fresh) = reviewer("1") else {
+        panic!("addressed");
+    };
+    fresh.retire_session = true;
+    for next in [Addressing::Ordinary, Addressing::Addressed(fresh)] {
+        let f = Fixture::new();
+        f.answer("first", reviewer("1"));
+        f.answer("next", next);
+        f.send("first").await;
+        f.identify("reviewer-1").await;
+        background_work(&f, false).await;
+        f.end("turn-1").await;
+
+        f.send("next").await;
+        settle().await;
+
+        assert_held_beside_background_work(&f, 1);
+        let core = f.core();
+        assert_eq!(
+            core.chat_participant(&f.chat).unwrap().as_deref(),
+            Some("reviewer")
+        );
+        assert_eq!(
+            core.chat(&f.chat).unwrap().native_session_id.as_deref(),
+            Some("reviewer-1"),
+            "the session is not retired yet"
+        );
+    }
 }
