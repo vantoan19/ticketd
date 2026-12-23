@@ -187,9 +187,7 @@ function ask() {
 
 async function skipMemory() {
   fireEvent.click(await screen.findByRole("button", { name: "Context" }));
-  fireEvent.click(
-    await screen.findByRole("checkbox", { name: memory.body }),
-  );
+  fireEvent.click(await screen.findByRole("checkbox", { name: memory.body }));
 }
 
 function sendWords(text: string) {
