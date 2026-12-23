@@ -476,11 +476,7 @@ impl Workspace {
     /// discussion answer [`Addressing::Ordinary`] after one lookup, reading no Agent.
     /// Approved source material is checked again: if it changed or went away, the
     /// input is held for the person to review.
-    pub fn address_chat_input(
-        &self,
-        chat_id: &str,
-        message_id: &str,
-    ) -> Result<Addressing, Error> {
+    pub fn address_chat_input(&self, chat_id: &str, message_id: &str) -> Result<Addressing, Error> {
         self.read(|workspace| {
             let Some(discussion_id) = workspace.chat_discussion(chat_id)? else {
                 return Ok(Addressing::Ordinary);
@@ -687,8 +683,34 @@ fn file_location(discussion: &Discussion) -> Result<String, Error> {
         } => location.push_str(&format!(
             "\nImage region, in parts of {REGION_SCALE} from the top left: x {x}, y {y}, width {width}, height {height}."
         )),
+        FileLocator::Time { start_ms, end_ms } => {
+            let time = |ms: u32| format!("{} ({ms} ms)", clock(ms));
+            location.push_str(&match end_ms {
+                Some(end) => format!(
+                    "\nThe question is about the recording from {} to {}.",
+                    time(start_ms),
+                    time(end)
+                ),
+                None => format!("\nThe question is about the recording at {}.", time(start_ms)),
+            });
+        }
     }
     Ok(location)
+}
+
+/// A position in a recording as a player shows it, with milliseconds when there are any.
+fn clock(ms: u32) -> String {
+    let (seconds, ms) = (ms / 1000, ms % 1000);
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    let mut clock = if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    };
+    if ms > 0 {
+        clock.push_str(&format!(".{ms:03}"));
+    }
+    clock
 }
 
 fn held(reason: &str) -> Addressing {
