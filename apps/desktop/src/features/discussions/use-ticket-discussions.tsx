@@ -12,7 +12,9 @@ export function useTicketDiscussions({
   column,
   readOnly,
   onReturnToUpdate,
+  onOpenTicket,
 }: {
+  onOpenTicket?: ((reference: string) => void) | undefined;
   onReturnToUpdate: (activityId: string) => void;
   /** Null while the Ticket is not the one in view. */
   ticketId: string | null;
@@ -38,6 +40,7 @@ export function useTicketDiscussions({
     readOnly,
     beforeWrite: saved,
     onReturnToUpdate,
+    onOpenTicket,
   });
   const commentOnUpdate = useCallback(
     (activityId: string) =>

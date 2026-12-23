@@ -3,13 +3,13 @@
 
 use serde::Serialize;
 use tauri::State;
-use ticketd_core::{AgentRequest, ContextSection, DiscussionSource, NewSelection};
+use ticketd_core::{AgentRequest, ChatAgents, ContextSection, DiscussionSource, NewSelection};
 
 use super::{BridgeFailure, open_workspace};
 use crate::chat_commands::ChatBridge;
-use crate::chats::{AgentSend, ChatFailure, asked_on};
+use crate::chats::{AgentSend, ChatFailure, FileAsk, asked_on};
 
-/// The discussion a Chat answers, and the source it leads back to.
+/// The discussion a Chat answers, and the record it leads back to.
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatSource {
     pub discussion_id: String,
@@ -24,16 +24,28 @@ fn agent_context_preview(
     document_id: Option<String>,
     source: Option<DiscussionSource>,
     selection: Option<NewSelection>,
+    file: Option<FileAsk>,
     agent_id: String,
+    question: String,
     excluded: Vec<String>,
 ) -> Result<Vec<ContextSection>, BridgeFailure> {
     open_workspace()
-        .and_then(|workspace| match &discussion_id {
-            Some(id) => workspace.preview_agent_context(id, &agent_id, &excluded),
-            None => workspace.preview_new_discussion_context(
+        .and_then(|workspace| match (&discussion_id, &file) {
+            (Some(id), _) => workspace.preview_agent_context(id, &agent_id, &question, &excluded),
+            (None, Some(file)) => workspace.preview_new_file_discussion_context(
+                &file.attachment_id,
+                file.revision_id.as_deref(),
+                &file.locator,
+                file.expected_locator.as_deref(),
+                &agent_id,
+                &question,
+                &excluded,
+            ),
+            (None, None) => workspace.preview_new_discussion_context(
                 &asked_on(document_id.as_deref(), source.as_ref()),
                 selection.as_ref(),
                 &agent_id,
+                &question,
                 &excluded,
             ),
         })
@@ -74,6 +86,13 @@ fn chat_source(chat_id: String) -> Result<Option<ChatSource>, BridgeFailure> {
 }
 
 #[tauri::command]
+fn chat_agents(chat_id: String) -> Result<ChatAgents, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.chat_agents(&chat_id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
 async fn agent_request_send(
     bridge: State<'_, ChatBridge>,
     send: AgentSend,
@@ -94,6 +113,7 @@ command_family![
     discussion_agent_requests: blocking,
     discussion_chat: blocking,
     chat_source: blocking,
+    chat_agents: blocking,
     agent_request_send,
     agent_request_stop,
 ];

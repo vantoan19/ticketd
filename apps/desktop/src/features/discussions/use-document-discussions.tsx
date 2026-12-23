@@ -7,16 +7,7 @@ import { MessageSquare, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
-import {
-  discussions,
-  type Discussion,
-  type DiscussionSource,
-} from "@/lib/api/discussions";
-import {
-  describeFailure,
-  type FailureDescription,
-} from "@/lib/api/describe-failure";
-import { useWorkspaceChange } from "@/lib/workspace-change";
+import { discussions, type DiscussionSource } from "@/lib/api/discussions";
 import { agentRequests } from "@/lib/api/agent-requests";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { AskComposer } from "./AskComposer";
@@ -24,6 +15,7 @@ import { useKept } from "./kept";
 import { showPassage, useMarks } from "./marks";
 import { readSelection } from "./passage";
 import { returned, useReturnedDiscussion } from "./return-to";
+import { useDiscussionList } from "./use-discussion-list";
 import { Thread } from "./Thread";
 import {
   askOn,
@@ -48,6 +40,7 @@ export function useDocumentDiscussions({
   /** Saves what is on screen, so a selection can be found in the stored text. */
   beforeWrite: () => Promise<void>;
   compact?: boolean;
+  onOpenTicket?: ((reference: string) => void) | undefined;
 }) {
   const source = useMemo<DiscussionSource | null>(
     () => (documentId ? { kind: "document", id: documentId } : null),
@@ -80,6 +73,7 @@ export function useDiscussions({
   beforeWrite,
   compact = false,
   onReturnToUpdate,
+  onOpenTicket,
 }: {
   /** Brings an update into view when a return from Chat leads to it. */
   onReturnToUpdate?: ((activityId: string) => void) | undefined;
@@ -94,41 +88,40 @@ export function useDiscussions({
   readOnly: boolean;
   beforeWrite: () => Promise<void>;
   compact?: boolean;
+  onOpenTicket?: ((reference: string) => void) | undefined;
 }) {
-  const changes = useWorkspaceChange();
   // Also moves when an Agent's Chat does, so pickup is shown as it happens.
   const { revision } = useChatFeature();
   const [open, setOpen] = useState(false);
-  const [resolved, setResolved] = useState(false);
-  const [items, setItems] = useState<Discussion[]>([]);
-  const [next, setNext] = useState<number | null>(null);
-  const [failure, setFailure] = useState<FailureDescription | null>(null);
-  const [version, setVersion] = useState(0);
   const [target, setTarget] = useState<Target | null>(null);
   const [draft, setDraft] = useKept(`comment:${source ? source.id : ""}`, "");
   const back = useReturnedDiscussion(source ? recordOf(source) : null);
-  const request = useRef<{ key: string; id: string } | null>(null);
+  const [focus, setFocus] = useState<string | null>(null);
   const toggle = useRef<HTMLButtonElement>(null);
-  const reload = useCallback(() => setVersion((value) => value + 1), []);
-
-  useEffect(() => {
-    if (!source) return;
-    let stale = false;
-    discussions.list(source, resolved).then(
-      (page) => {
-        if (stale) return;
-        setItems(page.discussions);
-        setNext(page.next_offset);
-        setFailure(null);
-      },
-      (reason: unknown) => {
-        if (!stale) setFailure(describeFailure(reason, "load the comments"));
-      },
-    );
-    return () => {
-      stale = true;
-    };
-  }, [source, resolved, reloadKey, changes, version]);
+  // Only called while there is a source.
+  const load = useCallback(
+    (_id: string, includeResolved: boolean, ...offset: [number?]) =>
+      discussions.list(source!, includeResolved, ...offset),
+    [source],
+  );
+  const {
+    items,
+    next,
+    failure,
+    resolved,
+    setResolved,
+    reload,
+    reloadKey: threadKey,
+    write,
+    loadMore,
+    unresolved,
+    count,
+  } = useDiscussionList({
+    sourceId: source?.id ?? null,
+    load,
+    reloadKey,
+    beforeWrite,
+  });
 
   // The last passage selected in the body stays chosen while the person types here.
   useEffect(() => {
@@ -148,6 +141,11 @@ export function useDiscussions({
   useMarks(root, items, surface.elementOf);
 
   // Coming back from the Chat: the panel opens at the passage it is about.
+  if (back && back !== focus) {
+    setFocus(back);
+    // The one asked for may be resolved.
+    setResolved(true);
+  }
   if (back && !open) setOpen(true);
   useEffect(() => {
     const item = items.find((candidate) => candidate.id === back);
@@ -159,40 +157,6 @@ export function useDiscussions({
     showPassage(surface.elementOf(item.source), item);
     returned();
   }, [back, items, root, surface, onReturnToUpdate]);
-
-  /** Runs one write. A retry of the same words reuses its request ID. */
-  const write = async (
-    key: string,
-    action: string,
-    run: (requestId: string) => Promise<unknown>,
-  ) => {
-    if (request.current?.key !== key)
-      request.current = { key, id: crypto.randomUUID() };
-    try {
-      await beforeWrite();
-      await run(request.current.id);
-      request.current = null;
-      setFailure(null);
-      reload();
-      return true;
-    } catch (reason) {
-      setFailure(describeFailure(reason, action, { readable: true }));
-      // A send can be saved and then fail to start; show where it stands.
-      reload();
-      return false;
-    }
-  };
-
-  const loadMore = async () => {
-    if (!source || next === null) return;
-    try {
-      const page = await discussions.list(source, resolved, next);
-      setItems((current) => [...current, ...page.discussions]);
-      setNext(page.next_offset);
-    } catch (reason) {
-      setFailure(describeFailure(reason, "load the comments"));
-    }
-  };
 
   const start = async () => {
     const words = draft.trim();
@@ -232,12 +196,10 @@ export function useDiscussions({
   };
 
   const close = () => {
+    setFocus(null);
     setOpen(false);
     toggle.current?.focus();
   };
-  const unresolved = items.filter((item) => !item.resolved_at).length;
-  const count = next === null ? String(unresolved) : `${unresolved}+`;
-
   /** Opens the panel to comment on another source in view, such as an update. */
   const comment = useCallback((on: DiscussionSource) => {
     setTarget({ source: on, selection: null });
@@ -345,9 +307,12 @@ export function useDiscussions({
                 : null
             }
             whole={whole}
-            reloadKey={`${changes}:${version}:${revision}`}
+            reloadKey={`${threadKey}:${revision}`}
             write={write}
             onShow={() => showPassage(surface.elementOf(item.source), item)}
+            focused={item.id === focus}
+            onSaved={reload}
+            onOpenTicket={onOpenTicket}
           />
         ))}
       </ul>

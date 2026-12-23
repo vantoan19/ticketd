@@ -1,0 +1,328 @@
+//! What a discussion's conclusion became. The link row is written in the same transaction
+//! as its destination and keyed by the action ID, so it is also the receipt of the write:
+//! it outlives request bookkeeping and travels with the discussion.
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::{Deserialize, Serialize};
+
+use super::{Discussion, DiscussionSourceKind, ensure_writable, find, get};
+use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
+use crate::{Error, Ticket, TicketPatch, Workspace, read_scope};
+
+pub(crate) const STORAGE: Storage = Storage {
+    baseline: &[],
+    migrations: &[Migration {
+        id: "discussions.outcomes",
+        requires: &["discussions.create"],
+        apply: |tx| {
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS discussion_outcomes (
+                   id TEXT NOT NULL PRIMARY KEY,
+                   discussion_id TEXT NOT NULL REFERENCES discussions(id),
+                   kind TEXT NOT NULL,
+                   target_id TEXT NOT NULL,
+                   quote TEXT,
+                   editing_agent TEXT,
+                   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));
+                 CREATE INDEX IF NOT EXISTS discussion_outcomes_by_discussion
+                   ON discussion_outcomes(discussion_id, created_at, id);
+                 CREATE INDEX IF NOT EXISTS discussion_outcomes_by_target
+                   ON discussion_outcomes(target_id);",
+            )?;
+            Ok(())
+        },
+        tables: &[Table::exported(
+            "discussion_outcomes",
+            "id, discussion_id, kind, target_id, quote, editing_agent, created_at",
+            Moves,
+        )],
+    }],
+};
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+/// The kinds of record a conclusion can become.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscussionOutcomeKind {
+    Ticket,
+}
+
+impl DiscussionOutcomeKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Ticket => "ticket",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "ticket" => Some(Self::Ticket),
+            _ => None,
+        }
+    }
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+/// The destination as it reads now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutcomeTarget {
+    /// What a person calls it, such as a ticket reference.
+    pub reference: String,
+    pub title: String,
+    pub trashed: bool,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscussionOutcome {
+    /// The action ID of the request that made it.
+    pub id: String,
+    pub discussion_id: String,
+    pub kind: DiscussionOutcomeKind,
+    pub target_id: String,
+    /// The passage the discussion was on when the conclusion was drawn.
+    pub quote: Option<String>,
+    /// The agent that made it; none means the person.
+    pub editing_agent: Option<String>,
+    pub created_at: String,
+    /// None when the destination is not in this Workspace.
+    pub target: Option<OutcomeTarget>,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+/// A discussion a ticket came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TicketDiscussionOrigin {
+    pub outcome: DiscussionOutcome,
+    pub discussion: Discussion,
+    /// The heading of the record the discussion is on.
+    pub source_title: String,
+    /// Set when the discussion is on a Ticket, which opens by reference.
+    pub source_ticket_reference: Option<String>,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+/// The ticket asked for from a conclusion.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutcomeTicket {
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    /// The agent creating it; none means the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// Make the local person follow the new ticket.
+    #[serde(default)]
+    pub follow: bool,
+}
+
+const SELECT: &str = "SELECT o.id, o.discussion_id, o.kind, o.target_id, o.quote,
+    o.editing_agent, o.created_at, t.reference, t.title, t.trashed
+    FROM discussion_outcomes o LEFT JOIN tickets t ON o.kind = 'ticket' AND t.id = o.target_id";
+
+fn outcome_row(row: &Row<'_>) -> rusqlite::Result<DiscussionOutcome> {
+    let kind: String = row.get(2)?;
+    let kind = DiscussionOutcomeKind::parse(&kind).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            2,
+            rusqlite::types::Type::Text,
+            format!("unknown outcome kind '{kind}'").into(),
+        )
+    })?;
+    let target = match row.get::<_, Option<String>>(7)? {
+        None => None,
+        Some(reference) => Some(OutcomeTarget {
+            reference,
+            title: row.get(8)?,
+            trashed: row.get(9)?,
+        }),
+    };
+    Ok(DiscussionOutcome {
+        id: row.get(0)?,
+        discussion_id: row.get(1)?,
+        kind,
+        target_id: row.get(3)?,
+        quote: row.get(4)?,
+        editing_agent: row.get(5)?,
+        created_at: row.get(6)?,
+        target,
+    })
+}
+
+fn outcomes_where(
+    conn: &Connection,
+    condition: &str,
+    value: &str,
+) -> Result<Vec<DiscussionOutcome>, Error> {
+    let mut statement = conn.prepare_cached(&format!(
+        "{SELECT} WHERE {condition} ORDER BY o.created_at, o.id"
+    ))?;
+    Ok(statement
+        .query_map([value], outcome_row)?
+        .collect::<Result<_, _>>()?)
+}
+
+pub(super) fn of_discussion(
+    conn: &Connection,
+    discussion_id: &str,
+) -> Result<Vec<DiscussionOutcome>, Error> {
+    outcomes_where(conn, "o.discussion_id = ?1", discussion_id)
+}
+
+fn by_action(conn: &Connection, action_id: &str) -> Result<Option<DiscussionOutcome>, Error> {
+    Ok(conn
+        .query_row(
+            &format!("{SELECT} WHERE o.id = ?1"),
+            [action_id],
+            outcome_row,
+        )
+        .optional()?)
+}
+
+/// The destination an earlier run of this action made, if any. The same ID asked for
+/// another discussion or kind is refused.
+pub(crate) fn already_made(
+    conn: &Connection,
+    action_id: &str,
+    discussion_id: &str,
+    kind: DiscussionOutcomeKind,
+) -> Result<Option<String>, Error> {
+    if action_id.trim().is_empty() {
+        return Err(Error::EmptyRequestId);
+    }
+    match by_action(conn, action_id)? {
+        Some(made) if made.discussion_id != discussion_id || made.kind != kind => {
+            Err(Error::RequestConflict(action_id.to_owned()))
+        }
+        made => Ok(made.map(|made| made.target_id)),
+    }
+}
+
+/// Link a destination to the discussion it came from. Call it in the same write scope as
+/// the change to the destination, after [`already_made`] found nothing.
+pub(crate) fn record(
+    conn: &Connection,
+    action_id: &str,
+    discussion: &Discussion,
+    kind: DiscussionOutcomeKind,
+    target_id: &str,
+    agent: Option<&str>,
+) -> Result<(), Error> {
+    conn.execute(
+        "INSERT INTO discussion_outcomes (id, discussion_id, kind, target_id, quote, editing_agent)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            action_id,
+            discussion.id,
+            kind.as_str(),
+            target_id,
+            discussion.anchor.as_ref().map(|anchor| &anchor.quote),
+            agent,
+        ],
+    )?;
+    Ok(())
+}
+
+impl Workspace {
+    /// Create a ticket from a discussion's conclusion and link the two in one write.
+    /// Repeating `action_id` returns the ticket it already made and changes nothing.
+    pub fn create_ticket_from_discussion(
+        &mut self,
+        action_id: &str,
+        discussion_id: &str,
+        ticket: &OutcomeTicket,
+    ) -> Result<Ticket, Error> {
+        let kind = DiscussionOutcomeKind::Ticket;
+        self.in_write_scope(|workspace| {
+            let conn = &workspace.connection;
+            if let Some(made) = already_made(conn, action_id, discussion_id, kind)? {
+                let reference: String = conn.query_row(
+                    "SELECT reference FROM tickets WHERE id = ?1",
+                    [&made],
+                    |row| row.get(0),
+                )?;
+                return workspace.show_ticket(&reference);
+            }
+            let discussion = find(conn, discussion_id)?;
+            ensure_writable(conn, &discussion.source)?;
+            let mut created =
+                workspace.create_ticket_in_project(&ticket.title, ticket.project_id.as_deref())?;
+            if ticket.follow {
+                crate::inbox::follow(&workspace.connection, &created.id)?;
+            }
+            if !ticket.body.is_empty() {
+                created = workspace.change_ticket(
+                    &created.reference,
+                    TicketPatch {
+                        body: Some(ticket.body.clone()),
+                        editing_agent: ticket.agent.clone(),
+                        ..Default::default()
+                    },
+                )?;
+            }
+            record(
+                &workspace.connection,
+                action_id,
+                &discussion,
+                kind,
+                &created.id,
+                ticket.agent.as_deref(),
+            )?;
+            Ok(created)
+        })
+    }
+
+    /// What an action made, if it was saved. Ask this before offering to try again after a
+    /// reply was lost.
+    pub fn discussion_outcome(&self, action_id: &str) -> Result<Option<DiscussionOutcome>, Error> {
+        read_scope::run(&self.connection, |conn| by_action(conn, action_id))
+    }
+
+    /// The discussions a ticket was created from, oldest first.
+    pub fn ticket_discussion_origins(
+        &self,
+        reference: &str,
+    ) -> Result<Vec<TicketDiscussionOrigin>, Error> {
+        let ticket = self.show_ticket(reference)?;
+        read_scope::run(&self.connection, |conn| {
+            outcomes_where(conn, "o.kind = 'ticket' AND o.target_id = ?1", &ticket.id)?
+                .into_iter()
+                .map(|outcome| {
+                    let discussion = get(conn, &outcome.discussion_id)?;
+                    let source_title = match discussion.source.kind {
+                        DiscussionSourceKind::Document => conn.query_row(
+                            &format!(
+                                "SELECT {} FROM documents d WHERE d.id = ?1",
+                                crate::documents::HEADING
+                            ),
+                            [&discussion.source.id],
+                            |row| row.get(0),
+                        )?,
+                        DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate => conn
+                            .query_row(
+                            "SELECT reference || ' ' || title FROM tickets WHERE id = ?1",
+                            [discussion.source.ticket_id()],
+                            |row| row.get(0),
+                        )?,
+                        // The name that was reviewed, which outlives the File.
+                        DiscussionSourceKind::Attachment => discussion
+                            .file
+                            .as_ref()
+                            .map(|file| file.pinned.filename.clone())
+                            .unwrap_or_default(),
+                    };
+                    let source_ticket_reference =
+                        self.discussion_ticket_reference(&discussion.source)?;
+                    Ok(TicketDiscussionOrigin {
+                        source_ticket_reference,
+                        outcome,
+                        discussion,
+                        source_title,
+                    })
+                })
+                .collect()
+        })
+    }
+}

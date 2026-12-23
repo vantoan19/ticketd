@@ -5,23 +5,35 @@
 //! this storage. A passage keeps the words the person selected; where it is now is worked
 //! out on every read, so an edit can never move a discussion to different content.
 
+pub(crate) mod outcomes;
+
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+mod files;
+pub(crate) use files::pin as pin_file;
+pub use files::{FileAnchor, FileLocator, FileRevisionRef, REGION_SCALE};
+
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
-use crate::{ChatLink, ChatLinkKind, Error, Workspace, read_scope};
+use crate::{Error, Workspace, read_scope};
+
+pub(crate) use outcomes::STORAGE as OUTCOME_STORAGE;
+pub use outcomes::{
+    DiscussionOutcome, DiscussionOutcomeKind, OutcomeTarget, OutcomeTicket, TicketDiscussionOrigin,
+};
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
-    migrations: &[Migration {
-        id: "discussions.create",
-        requires: &[],
-        apply: |tx| {
-            tx.execute_batch(
-                "CREATE TABLE IF NOT EXISTS discussions (
+    migrations: &[
+        Migration {
+            id: "discussions.create",
+            requires: &[],
+            apply: |tx| {
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS discussions (
                    id TEXT NOT NULL PRIMARY KEY,
                    source_kind TEXT NOT NULL, source_id TEXT NOT NULL,
                    quote TEXT, original_quote TEXT, prefix TEXT, suffix TEXT,
@@ -42,22 +54,40 @@ pub(crate) const STORAGE: Storage = Storage {
                    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));
                  CREATE INDEX IF NOT EXISTS discussion_entries_by_discussion
                    ON discussion_entries(discussion_id, created_at, id);",
-            )?;
-            Ok(())
+                )?;
+                Ok(())
+            },
+            tables: &[
+                Table::exported(
+                    "discussions",
+                    "id, source_kind, source_id, quote, original_quote, prefix, suffix, position, revision, resolved_at, created_at, updated_at",
+                    Moves,
+                ),
+                Table::exported(
+                    "discussion_entries",
+                    "id, discussion_id, parent_id, kind, body, editing_agent, created_at, updated_at",
+                    Moves,
+                ),
+            ],
         },
-        tables: &[
-            Table::exported(
-                "discussions",
-                "id, source_kind, source_id, quote, original_quote, prefix, suffix, position, revision, resolved_at, created_at, updated_at",
+        Migration {
+            id: "discussions.file_anchors",
+            requires: &["discussions.create"],
+            apply: |tx| {
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS discussion_file_anchors (
+                   discussion_id TEXT NOT NULL PRIMARY KEY REFERENCES discussions(id),
+                   pinned TEXT NOT NULL, original TEXT NOT NULL);",
+                )?;
+                Ok(())
+            },
+            tables: &[Table::exported(
+                "discussion_file_anchors",
+                "discussion_id, pinned, original",
                 Moves,
-            ),
-            Table::exported(
-                "discussion_entries",
-                "id, discussion_id, parent_id, kind, body, editing_agent, created_at, updated_at",
-                Moves,
-            ),
-        ],
-    }],
+            )],
+        },
+    ],
 };
 
 /// How much text on each side of a passage is kept to tell repeats apart.
@@ -81,6 +111,7 @@ pub enum DiscussionSourceKind {
     Ticket,
     /// One authored update on a Ticket.
     TicketUpdate,
+    Attachment,
 }
 
 impl DiscussionSourceKind {
@@ -89,20 +120,19 @@ impl DiscussionSourceKind {
             Self::Document => "document",
             Self::Ticket => "ticket",
             Self::TicketUpdate => "ticket_update",
+            Self::Attachment => "attachment",
         }
     }
 
-    fn parse(value: &str) -> rusqlite::Result<Self> {
-        match value {
-            "document" => Ok(Self::Document),
-            "ticket" => Ok(Self::Ticket),
-            "ticket_update" => Ok(Self::TicketUpdate),
-            _ => Err(rusqlite::Error::InvalidColumnType(
-                12,
-                value.to_owned(),
-                rusqlite::types::Type::Text,
-            )),
-        }
+    fn parse(value: &str) -> Option<Self> {
+        [
+            Self::Document,
+            Self::Ticket,
+            Self::TicketUpdate,
+            Self::Attachment,
+        ]
+        .into_iter()
+        .find(|kind| kind.as_str() == value)
     }
 }
 
@@ -151,6 +181,13 @@ impl DiscussionSource {
             _ => None,
         }
     }
+
+    pub fn attachment(id: impl Into<String>) -> Self {
+        Self {
+            kind: DiscussionSourceKind::Attachment,
+            id: id.into(),
+        }
+    }
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -193,6 +230,10 @@ pub enum AnchorState {
     Ambiguous,
     /// The words are no longer there.
     Missing,
+    /// The File's bytes are no longer the ones the pin was made on.
+    Changed,
+    /// The File, or the bytes the pin was made on, cannot be read.
+    Unavailable,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -201,6 +242,8 @@ pub struct Discussion {
     pub id: String,
     pub source: DiscussionSource,
     pub anchor: Option<DiscussionAnchor>,
+    /// Set for a discussion on a File.
+    pub file: Option<FileAnchor>,
     pub anchor_state: AnchorState,
     pub resolved_at: Option<String>,
     pub created_at: String,
@@ -208,6 +251,8 @@ pub struct Discussion {
     pub entry_count: u32,
     /// The comment that started the thread, so a list reads without opening each one.
     pub first_entry: Option<DiscussionEntry>,
+    /// What was made from the conclusion, oldest first.
+    pub outcomes: Vec<DiscussionOutcome>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -426,19 +471,24 @@ fn discussion_row(row: &Row<'_>) -> rusqlite::Result<Discussion> {
             revision: row.get(7)?,
         }),
     };
+    let kind = row.get::<_, String>(12)?;
+    let kind = DiscussionSourceKind::parse(&kind)
+        .ok_or_else(|| rusqlite::Error::InvalidColumnType(12, kind, Type::Text))?;
     Ok(Discussion {
         id: row.get(0)?,
         source: DiscussionSource {
-            kind: DiscussionSourceKind::parse(&row.get::<_, String>(12)?)?,
+            kind,
             id: row.get(1)?,
         },
         anchor,
+        file: None,
         anchor_state: AnchorState::Whole,
         resolved_at: row.get(8)?,
         created_at: row.get(9)?,
         updated_at: row.get(10)?,
         entry_count: row.get(11)?,
         first_entry: None,
+        outcomes: Vec::new(),
     })
 }
 
@@ -457,20 +507,49 @@ fn entries(
         .collect::<Result<_, _>>()?)
 }
 
+/// The source as it reads now, against which every pin on it is checked.
+enum SourceView {
+    Document(SourceText),
+    File(files::FileView),
+}
+
+/// Read a source. A missing Document is an error. A missing File is not, because its
+/// discussions keep their record of what was reviewed.
+fn view(conn: &Connection, source: &DiscussionSource) -> Result<SourceView, Error> {
+    match source.kind {
+        DiscussionSourceKind::Document => {
+            let (body, _) = document_body(conn, &source.id)?;
+            Ok(SourceView::Document(SourceText::of_markdown(&body)))
+        }
+        DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate => {
+            Ok(SourceView::Document(source_record(conn, source)?.text()))
+        }
+        DiscussionSourceKind::Attachment => {
+            files::FileView::read(conn, &source.id).map(SourceView::File)
+        }
+    }
+}
+
 /// Fill in what a stored row cannot say on its own.
 fn complete(
     conn: &Connection,
     discussion: &mut Discussion,
-    text: &SourceText,
+    view: &SourceView,
 ) -> Result<(), Error> {
-    if let Some(anchor) = &discussion.anchor {
-        discussion.anchor_state = text.locate(anchor);
+    match view {
+        SourceView::Document(text) => {
+            if let Some(anchor) = &discussion.anchor {
+                discussion.anchor_state = text.locate(anchor);
+            }
+        }
+        SourceView::File(file) => file.complete(conn, discussion)?,
     }
     discussion.first_entry = entries(conn, &discussion.id, 1, 0)?.pop();
+    discussion.outcomes = outcomes::of_discussion(conn, &discussion.id)?;
     Ok(())
 }
 
-/// A source as it reads now.
+/// A source as it reads now, for sources that have text.
 struct SourceRecord {
     /// None when the source was deleted and its threads outlive it, as an update can be.
     body: Option<String>,
@@ -481,6 +560,17 @@ impl SourceRecord {
     fn text(&self) -> SourceText {
         SourceText::of_markdown(self.body.as_deref().unwrap_or_default())
     }
+}
+
+/// A Document's current Markdown and whether it is in Trash.
+fn document_body(conn: &Connection, id: &str) -> Result<(String, bool), Error> {
+    conn.query_row(
+        "SELECT body, trashed FROM documents WHERE id = ?1",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .optional()?
+    .ok_or_else(|| Error::DocumentNotFound(id.to_owned()))
 }
 
 /// The source's current Markdown. A missing Document or Ticket is an error, not an empty
@@ -497,11 +587,13 @@ fn source_record(conn: &Connection, source: &DiscussionSource) -> Result<SourceR
     };
     const TICKET: &str = "SELECT body, trashed FROM tickets WHERE id = ?1";
     match source.kind {
-        DiscussionSourceKind::Document => read(
-            "SELECT body, trashed FROM documents WHERE id = ?1",
-            &source.id,
-        )?
-        .ok_or_else(|| Error::DocumentNotFound(source.id.clone())),
+        DiscussionSourceKind::Document => {
+            let (body, trashed) = document_body(conn, &source.id)?;
+            Ok(SourceRecord {
+                body: Some(body),
+                trashed,
+            })
+        }
         DiscussionSourceKind::Ticket => {
             read(TICKET, &source.id)?.ok_or_else(|| Error::NotFound(source.id.clone()))
         }
@@ -522,19 +614,17 @@ fn source_record(conn: &Connection, source: &DiscussionSource) -> Result<SourceR
                 trashed: owner.trashed,
             })
         }
+        DiscussionSourceKind::Attachment => Err(Error::FileLocation("a File has no text")),
     }
 }
 
-/// What an invited Agent is told about a source.
-pub struct DiscussionSubject {
-    /// Short name for a Chat title.
-    pub name: String,
-    /// Says what the source is and how to read it.
-    pub introduction: String,
-    /// The source's Markdown; empty when the source was deleted.
-    pub body: String,
-    /// The record the Chat links to.
-    pub link: ChatLink,
+/// The Document's text for a write: Trash is read-only until restored.
+fn writable_text(conn: &Connection, id: &str) -> Result<SourceText, Error> {
+    let (body, trashed) = document_body(conn, id)?;
+    if trashed {
+        return Err(Error::DocumentTrashed(id.to_owned()));
+    }
+    Ok(SourceText::of_markdown(&body))
 }
 
 /// The source for a write: Trash is read-only until restored.
@@ -543,6 +633,7 @@ fn writable_source(conn: &Connection, source: &DiscussionSource) -> Result<Sourc
     if record.trashed {
         return Err(match source.kind {
             DiscussionSourceKind::Document => Error::DocumentTrashed(source.id.clone()),
+            DiscussionSourceKind::Attachment => Error::FileLocation("a File has no text"),
             DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate => {
                 let ticket = source.update_ids().map_or(source.id.as_str(), |ids| ids.0);
                 Error::Trashed(conn.query_row(
@@ -591,6 +682,17 @@ fn anchor_for(
     .map(Some)
 }
 
+/// Whether comments and resolution may change. A File that is gone keeps its thread open.
+fn ensure_writable(conn: &Connection, source: &DiscussionSource) -> Result<(), Error> {
+    match source.kind {
+        DiscussionSourceKind::Document => writable_text(conn, &source.id).map(drop),
+        DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate => {
+            writable_source(conn, source).map(drop)
+        }
+        DiscussionSourceKind::Attachment => Ok(()),
+    }
+}
+
 fn find(conn: &Connection, id: &str) -> Result<Discussion, Error> {
     conn.query_row(
         &format!("SELECT {COLUMNS} FROM discussions d WHERE d.id = ?1"),
@@ -603,8 +705,8 @@ fn find(conn: &Connection, id: &str) -> Result<Discussion, Error> {
 
 fn get(conn: &Connection, id: &str) -> Result<Discussion, Error> {
     let mut discussion = find(conn, id)?;
-    let record = source_record(conn, &discussion.source)?;
-    complete(conn, &mut discussion, &record.text())?;
+    let view = view(conn, &discussion.source)?;
+    complete(conn, &mut discussion, &view)?;
     Ok(discussion)
 }
 
@@ -675,59 +777,6 @@ impl Workspace {
             .optional()?)
     }
 
-    /// The source of a discussion as an Agent is told about it. A source in Trash is
-    /// refused.
-    pub fn discussion_subject(
-        &self,
-        source: &DiscussionSource,
-    ) -> Result<DiscussionSubject, Error> {
-        let conn = &self.connection;
-        let record = writable_source(conn, source)?;
-        let body = record.body.unwrap_or_default();
-        Ok(match source.kind {
-            DiscussionSourceKind::Document => {
-                let document = self.show_document(&source.id)?;
-                let title = document.title.unwrap_or(document.heading);
-                DiscussionSubject {
-                    introduction: format!(
-                        "Document {title:?}. Read it with `ticketd document show {}`.",
-                        source.id
-                    ),
-                    name: title,
-                    body,
-                    link: ChatLink {
-                        kind: ChatLinkKind::Document,
-                        id: source.id.clone(),
-                    },
-                }
-            }
-            DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate => {
-                let ticket = source.update_ids().map_or(source.id.as_str(), |ids| ids.0);
-                let (reference, title): (String, String) = conn.query_row(
-                    "SELECT reference, title FROM tickets WHERE id = ?1",
-                    [ticket],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )?;
-                let (name, about) = if source.kind == DiscussionSourceKind::Ticket {
-                    (reference.clone(), "Ticket")
-                } else {
-                    (format!("an update on {reference}"), "An update on Ticket")
-                };
-                DiscussionSubject {
-                    name,
-                    introduction: format!(
-                        "{about} {reference} {title:?}. Read it with `ticketd show {reference}`."
-                    ),
-                    body,
-                    link: ChatLink {
-                        kind: ChatLinkKind::Ticket,
-                        id: ticket.to_owned(),
-                    },
-                }
-            }
-        })
-    }
-
     /// Start a discussion on a record, or on a passage of it when `selection` is given.
     pub fn start_discussion(
         &mut self,
@@ -739,6 +788,13 @@ impl Workspace {
         let body = comment_body(body)?;
         self.in_write_scope(|workspace| {
             let conn = &workspace.connection;
+            if source.kind == DiscussionSourceKind::Attachment {
+                if selection.is_some() {
+                    return Err(Error::FileLocation("a File has no text selection"));
+                }
+                let whole = FileLocator::Whole;
+                return files::start(conn, &source.id, None, &whole, None, body, agent);
+            }
             let record = writable_source(conn, source)?;
             let anchor = anchor_for(source, &record, selection)?;
             let id = Uuid::new_v4().to_string();
@@ -776,7 +832,7 @@ impl Workspace {
         self.in_write_scope(|workspace| {
             let conn = &workspace.connection;
             let discussion = find(conn, id)?;
-            writable_source(conn, &discussion.source)?;
+            ensure_writable(conn, &discussion.source)?;
             if let Some(parent) = parent_id {
                 let known: bool = conn.query_row(
                     "SELECT EXISTS(SELECT 1 FROM discussion_entries WHERE id = ?1 AND discussion_id = ?2)",
@@ -802,7 +858,7 @@ impl Workspace {
         self.in_write_scope(|workspace| {
             let conn = &workspace.connection;
             let discussion = find(conn, id)?;
-            writable_source(conn, &discussion.source)?;
+            ensure_writable(conn, &discussion.source)?;
             conn.execute(
                 "UPDATE discussions SET
                    resolved_at = CASE WHEN ?2 THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END,
@@ -824,6 +880,12 @@ impl Workspace {
         self.in_write_scope(|workspace| {
             let conn = &workspace.connection;
             let discussion = find(conn, id)?;
+            if discussion.source.kind == DiscussionSourceKind::Attachment {
+                if selection.is_some() {
+                    return Err(Error::FileLocation("a File has no text selection"));
+                }
+                return files::relocate(conn, &discussion, None, &FileLocator::Whole, None);
+            }
             let record = writable_source(conn, &discussion.source)?;
             let anchor = anchor_for(&discussion.source, &record, selection)?;
             let original = discussion.anchor.map(|a| a.original_quote);
@@ -857,8 +919,7 @@ impl Workspace {
         offset: u32,
     ) -> Result<DiscussionPage, Error> {
         read_scope::run(&self.connection, |conn| {
-            let record = source_record(conn, source)?;
-            let text = record.text();
+            let view = view(conn, source)?;
             let limit = limit.clamp(1, 100);
             let mut statement = conn.prepare_cached(&format!(
                 "SELECT {COLUMNS} FROM discussions d
@@ -882,12 +943,18 @@ impl Workspace {
                 .collect::<Result<Vec<_>, _>>()?;
             let next_offset = (discussions.len() > limit as usize).then(|| offset + limit);
             discussions.truncate(limit as usize);
+            if let SourceView::File(file) = &view
+                && !file.exists()
+                && discussions.is_empty()
+            {
+                return Err(Error::NotFound(source.id.clone()));
+            }
             for discussion in &mut discussions {
                 if discussion.source == *source {
-                    complete(conn, discussion, &text)?;
+                    complete(conn, discussion, &view)?;
                 } else {
-                    let own = source_record(conn, &discussion.source)?;
-                    complete(conn, discussion, &own.text())?;
+                    let own = self::view(conn, &discussion.source)?;
+                    complete(conn, discussion, &own)?;
                 }
             }
             Ok(DiscussionPage {

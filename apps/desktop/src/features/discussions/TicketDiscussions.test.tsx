@@ -62,6 +62,8 @@ const discussion = (patch: Partial<Discussion> = {}): Discussion => ({
   updated_at: "2026-01-01T00:00:00.000Z",
   entry_count: 1,
   first_entry: null,
+  file: null,
+  outcomes: [],
   ...patch,
 });
 

@@ -237,6 +237,9 @@ pub struct OpenRequest {
     /// and is the person's now, resumed or opened fresh: the harness must be told the person's own
     /// approvals and sandbox, or it would keep the agent's.
     pub taken_over: bool,
+    /// The session answers for a saved Agent: the Harness's own shared memory is turned
+    /// off for it, so it neither reads nor keeps what that Agent is told.
+    pub isolate_memory: bool,
 }
 
 /// How a harness runs when nobody is there to approve: it never asks, and anything

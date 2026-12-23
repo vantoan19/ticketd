@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::{Connection, Transaction, params};
 use serde::{Deserialize, Serialize};
 
+use crate::change_history::RevisionCause;
 use crate::format::{ChangeToken::Moves, Table, named::Migration};
 use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
 use crate::{AgentHarness, Error, Workspace, automations::AUTOMATION_NAME_LIMIT};
@@ -87,26 +88,26 @@ pub struct Agent {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentChanges {
-    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub handle: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub preferences: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub runs_with: Option<RunsWith>,
 }
 
@@ -456,6 +457,17 @@ impl Workspace {
     }
 
     pub fn update_agent(&mut self, id: &str, changes: AgentChanges) -> Result<AgentSaved, Error> {
-        crate::write_scope::run(&self.connection, |tx| apply(tx, id, changes))
+        self.update_agent_because(id, changes, RevisionCause::Edit)
+    }
+
+    pub(crate) fn update_agent_because(
+        &mut self,
+        id: &str,
+        changes: AgentChanges,
+        cause: RevisionCause,
+    ) -> Result<AgentSaved, Error> {
+        crate::write_scope::run(&self.connection, |tx| {
+            crate::change_history::keeping_profile(tx, id, cause, || apply(tx, id, changes))
+        })
     }
 }

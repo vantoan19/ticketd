@@ -719,6 +719,9 @@ export function createBridge(deps: BridgeDeps) {
         env: {
           ...process.env,
           CLAUDE_CODE_ARTIFACT: process.env.CLAUDE_CODE_ARTIFACT ?? "1",
+          ...(command.isolate_memory && {
+            CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+          }),
         },
       }),
       // Last, so nothing above changes how an unattended session runs.
