@@ -30,8 +30,13 @@ pub(crate) async fn tend_advice(chats: Arc<Chats>) {
         let Some(host) = chats.started_host() else {
             continue;
         };
-        if let Err(error) = chats.advice(host).tend().await {
+        let held = host.stops_unsaved();
+        if let Err(error) = chats.advice(host.clone()).tend().await {
             tracing::warn!(%error, "could not carry advice between Agents");
+        }
+        // Answers of other Chats waited for the Stop to be saved.
+        if held && !host.stops_unsaved() {
+            chats.publish_agent_answers();
         }
     }
 }

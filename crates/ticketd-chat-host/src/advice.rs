@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use ticketd_core::{ADVICE_TIMEOUT_MS, Addressing, Workspace};
+use ticketd_core::{ADVICE_TIMEOUT_MS, AdviceState, Addressing, Workspace};
 
 use crate::{AddressSource, ChatHost, HostError, SendMode, WorkspaceOpener};
 
@@ -61,6 +61,7 @@ impl AdviceCoordinator {
     /// Record what arrived or ran out of time and send what is waiting. Safe to repeat
     /// and safe to miss: every step starts from saved records.
     pub async fn tick(&self) -> Result<(), HostError> {
+        self.save_stops().await?;
         let now = (self.clock)();
         for chat in self.core(move |core| core.settle_advice(now)).await? {
             self.host.stop(&chat).await?;
@@ -83,26 +84,61 @@ impl AdviceCoordinator {
 
     /// Tick only when something waits for it, so an idle desktop writes nothing.
     pub async fn tend(&self) -> Result<(), HostError> {
+        self.save_stops().await?;
         if self.core(|core| core.advice_outstanding()).await? {
             self.tick().await?;
         }
         Ok(())
     }
 
-    /// The person's Stop on a lead's Chat. Advice is withdrawn before anything is asked
-    /// to stop, but an unwritable Workspace never delays the Stop.
+    /// The person's Stop on a Chat. Its right to publish and its advice are withdrawn
+    /// before anything is asked to stop, but an unwritable Workspace never delays the
+    /// Stop: what could not be saved is remembered and saved later.
     pub async fn stop(&self, lead_chat_id: &str) -> Result<(), HostError> {
-        let lead = lead_chat_id.to_owned();
-        let advisers = self.core(move |core| core.cancel_advice(&lead)).await;
-        self.host.stop(lead_chat_id).await?;
-        match advisers {
-            Ok(advisers) => {
-                for chat in advisers {
-                    self.host.stop(&chat).await?;
-                }
+        let advisers = match self.revoke(lead_chat_id).await {
+            Ok(advisers) => advisers,
+            Err(_) => {
+                tracing::warn!("could not save a Stop yet");
+                self.host.unsaved_stops().insert(lead_chat_id.to_owned());
+                // Reading often still works, and the advisers should not keep running.
+                let lead = lead_chat_id.to_owned();
+                self.core(move |core| core.advice_asked_in(&lead))
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|advice| {
+                        matches!(advice.state, AdviceState::Waiting | AdviceState::Asking)
+                    })
+                    .filter_map(|advice| advice.chat_id)
+                    .collect()
             }
-            // The lead is stopped, which is what the person asked for.
-            Err(_) => tracing::warn!("could not withdraw the advice a stopped Chat asked for"),
+        };
+        self.host.stop(lead_chat_id).await?;
+        for chat in advisers {
+            self.host.stop(&chat).await?;
+        }
+        Ok(())
+    }
+
+    /// Save that nothing of this Chat publishes, and return the adviser Chats to stop.
+    async fn revoke(&self, lead_chat_id: &str) -> Result<Vec<String>, HostError> {
+        let lead = lead_chat_id.to_owned();
+        self.core(move |core| {
+            core.stop_chat_agent_requests(&lead)?;
+            core.cancel_advice(&lead)
+        })
+        .await
+    }
+
+    /// Save the Stops the Workspace could not take at the time.
+    pub async fn save_stops(&self) -> Result<(), HostError> {
+        let stopped: Vec<String> = self.host.unsaved_stops().iter().cloned().collect();
+        for lead in stopped {
+            let advisers = self.revoke(&lead).await?;
+            self.host.unsaved_stops().remove(&lead);
+            for chat in advisers {
+                self.host.stop(&chat).await?;
+            }
         }
         Ok(())
     }
@@ -127,6 +163,7 @@ impl AdviceCoordinator {
 
     /// The person resumes a lead's Chat.
     pub async fn resume(&self, lead_chat_id: &str) -> Result<(), HostError> {
+        self.save_stops().await?;
         let lead = lead_chat_id.to_owned();
         let inputs = self.core(move |core| core.resume_advice(&lead)).await?;
         self.host.resume_queue(lead_chat_id).await?;

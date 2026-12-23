@@ -1128,6 +1128,11 @@ impl Workspace {
         })
     }
 
+    /// Whether this input was sent by a request made from a discussion.
+    pub fn is_agent_request_input(&self, chat_id: &str, message_id: &str) -> Result<bool, Error> {
+        Ok(self.request_of_input(chat_id, message_id)?.is_some())
+    }
+
     /// The request whose current input is `message_id`.
     fn request_of_input(&self, chat_id: &str, message_id: &str) -> Result<Option<Stored>, Error> {
         for request in stored(&self.connection, "chat_id = ?1", chat_id)? {

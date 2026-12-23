@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::panic)] // test setup and assertions
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::Duration;
 
 use ticketd_chat_host::{
@@ -27,6 +27,8 @@ struct Fixture {
     host: ChatHost,
     advice: AdviceCoordinator,
     now: Arc<AtomicI64>,
+    /// While set, the Workspace cannot be opened, as when another writer holds it.
+    locked: Arc<AtomicBool>,
     chat: String,
     reviewer: String,
     payments: String,
@@ -160,7 +162,18 @@ impl Fixture {
         let lead = FakeAdapter::claude();
         let adviser = FakeAdapter::codex();
         let session = WorkspaceSession::for_file(&path).unwrap();
-        let opener: WorkspaceOpener = Arc::new(move || session.workspace());
+        let locked = Arc::new(AtomicBool::new(false));
+        let held = locked.clone();
+        let opener: WorkspaceOpener = Arc::new(move || {
+            if held.load(Ordering::SeqCst) {
+                return Err(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                    Some("database is locked".to_owned()),
+                )
+                .into());
+            }
+            session.workspace()
+        });
         let host = chat_host_with_memory(
             opener.clone(),
             vec![Arc::new(lead.clone()), Arc::new(adviser.clone())],
@@ -186,6 +199,7 @@ impl Fixture {
             host,
             advice,
             now,
+            locked,
             chat,
             reviewer,
             payments,
@@ -812,4 +826,68 @@ async fn a_resumed_request_publishes_one_answer_that_uses_the_saved_advice() {
 
     assert_eq!(f.replies(), ["Yes: keys are missing."]);
     assert_eq!(submits(&f.adviser).len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_the_workspace_could_not_save_is_saved_later_and_nothing_publishes() {
+    let mut f = Fixture::new();
+    f.invite_lead("r1", "turn-1").await;
+    f.request("a1").unwrap();
+    f.dispatch("turn-1").await;
+    // The reply is complete but not yet published.
+    f.lead_answers("turn-1", "Yes, twice.").await;
+
+    f.locked.store(true, Ordering::SeqCst);
+    f.advice.stop(&f.chat).await.unwrap();
+    settle().await;
+    assert!(f.host.stops_unsaved(), "nothing may publish until then");
+    assert!(f.advice.tend().await.is_err());
+
+    f.locked.store(false, Ordering::SeqCst);
+    f.advice.tend().await.unwrap();
+    settle().await;
+    assert!(!f.host.stops_unsaved());
+    assert_eq!(f.state("a1"), AdviceState::Cancelled);
+    assert_eq!(interrupts(&f.adviser), 1);
+    assert!(f.core().publish_agent_answers().unwrap().is_empty());
+    assert!(f.replies().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_stopped_but_not_yet_saved_is_not_sent_from_a_resumed_queue() {
+    let mut f = Fixture::new();
+    f.invite_lead("r1", "turn-1").await;
+    // A second request waits in the queue behind the running turn.
+    let request = f
+        .core()
+        .request_agent(NewAgentRequest {
+            request_id: "r2".into(),
+            discussion_id: f.discussion.clone().unwrap(),
+            agent_id: f.reviewer.clone(),
+            question: "And a refund?".into(),
+            excluded: Vec::new(),
+            chat: NewChat {
+                title: None,
+                harness: "claude-code".into(),
+                execution_folder: f._dir.path().to_str().unwrap().into(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        })
+        .unwrap();
+    f.host
+        .send(&f.chat, Some(&request.id), "And a refund?", SendMode::Queue)
+        .await
+        .unwrap();
+    settle().await;
+
+    f.locked.store(true, Ordering::SeqCst);
+    f.advice.stop(&f.chat).await.unwrap();
+    settle().await;
+    f.locked.store(false, Ordering::SeqCst);
+    end(&f.lead, "turn-1", TurnOutcome::Interrupted).await;
+
+    f.host.resume_queue(&f.chat).await.unwrap();
+    settle().await;
+    assert_eq!(submits(&f.lead).len(), 1, "the stopped question stays unsent");
 }
