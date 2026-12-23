@@ -1026,8 +1026,11 @@ const RowFace = memo(function RowFace({
   return (
     <>
       {grouped && !details.navigator ? (
-        // The group header already names the status (list R-02).
-        <span className="ticket-row-status" aria-hidden="true" />
+        // The group header already shows the status icon visually (list R-02);
+        // keep the status in the row's accessible name for screen readers.
+        <span className="ticket-row-status">
+          <span className="sr-only">{ticket.status}</span>
+        </span>
       ) : grouped ? (
         <span className="ticket-row-status">
           <StatusIcon status={ticket.status} />

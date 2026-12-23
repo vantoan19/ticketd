@@ -168,7 +168,10 @@ test("page zoom palette actions share keyboard operations, current values and re
             ? "Ctrl+-"
             : "Ctrl+0",
       );
-      expect(option.querySelector("kbd")).toBeNull();
+      expect(
+        option.querySelector('[data-slot="command-shortcut"] kbd'),
+      ).toBeNull();
+      expect(option.querySelector("kbd")?.textContent).toBe("↵");
       expect(option.getAttribute("aria-keyshortcuts")).toContain("Control+");
       fireEvent.click(option);
       expect(await screen.findByText(`Zoom ${percent}%`)).toBeTruthy();
