@@ -36,6 +36,19 @@
 .file-grid :is(.file-card-open, .file-card-frame) {
   border-radius: var(--radius-card);
 }
+.file-grid .file-card-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--border);
+  pointer-events: none;
+  transition: box-shadow var(--dur-1) var(--ease-out);
+}
+.file-grid .file-card-open:hover .file-card-frame::after {
+  box-shadow: inset 0 0 0 1px var(--input);
+}
 
 :is(:root[data-theme="dark"], [data-theme-preview="dark"])
   :is(.file-card-frame, .rich-media-card .media-thumb-stage) {

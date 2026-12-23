@@ -21,7 +21,7 @@ r-press,Add,--primary-hover,Use existing,Use the production role at this semanti
 r-thumb,Add,--segmented-thumb,Use existing,Use the production role at this semantic boundary
 r-ring,Add,--ring,Use existing,Use the production role at this semantic boundary
 r-alert,Add,--icon-caution,Use existing,Use the production role at this semantic boundary
-r-bad,Add,--destructive,Use existing,Use the production role at this semantic boundary
+r-bad,Keep,--error-foreground,Use existing,Mapped to --error-foreground (#b52729 light / #ff9087 dark); --destructive uses #991b1b light / #ff7a7f dark
 r-good,Add,--icon-positive,Use existing,Use the production role at this semantic boundary
 r-warn-bg,Add,Notice::caution-surface,Owner layout,Apply the approved design at the owning component or feature
 r-good-bg,Add,Notice::success-surface,Owner layout,Apply the approved design at the owning component or feature
@@ -193,11 +193,11 @@ ctx-target,Keep,--ctx-target,Keep,Production name retained
 input-focus,Merge,--ring,Alias,--input-focus remains a compatibility name
 interactive,Keep,--interactive,Keep,Production name retained
 link-foreground,Keep,--link-foreground,Keep,Production name retained
-destructive,Keep,--destructive,Keep,Production name retained
+destructive,Keep,--destructive,Keep,Reconciled to #991b1b light / #ff7a7f dark per Desktop 70 foundations and roles.csv
 window-close,Keep,--window-close,Keep,Production name retained
 window-close-foreground,Keep,--window-close-foreground,Keep,Production name retained
 error-surface,Merge,--error-surface,Keep,Retain the independent production role
-error-foreground,Merge,--destructive,Alias,--error-foreground remains a compatibility name
+error-foreground,Keep,--error-foreground,Keep,Decoupled from --destructive to match r-bad (#b52729 light / #ff9087 dark)
 popover,Merge,--popover,Keep,Retain the independent production role
 scrim-soft,Merge,--scrim-soft,Keep,Retain the independent production role
 scrim-blur,Replace,--scrim-blur,Replace,Use the approved value under the existing name

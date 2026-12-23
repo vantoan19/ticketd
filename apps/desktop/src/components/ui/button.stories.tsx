@@ -55,6 +55,7 @@ const meta = {
         "compact-wrap",
         "compact-responsive",
         "quiet",
+        "heading-disclosure",
         "quiet-disclosure",
         "inline",
         "card",
