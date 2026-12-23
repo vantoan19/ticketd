@@ -23,13 +23,17 @@ export const discussionEntrySchema = lazySchema(() =>
   }),
 );
 
+export const discussionSourceSchema = lazySchema(() =>
+  z.object({
+    kind: z.enum(["document", "ticket", "ticket_update"]),
+    id: z.string(),
+  }),
+);
+
 export const discussionSchema = lazySchema(() =>
   z.object({
     id: z.string(),
-    source: z.object({
-      kind: z.enum(["document", "ticket", "ticket_update"]),
-      id: z.string(),
-    }),
+    source: discussionSourceSchema,
     anchor: z
       .object({
         quote: z.string(),

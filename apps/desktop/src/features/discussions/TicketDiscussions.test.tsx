@@ -9,7 +9,12 @@ import {
 } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { agentsClient } from "@/features/agents/client";
+import { TicketNavigation } from "@/features/tickets/navigation";
+import { agentRequests } from "@/lib/api/agent-requests";
 import { discussions, type Discussion } from "@/lib/api/discussions";
+import { DiscussionCrumb } from "./DiscussionCrumb";
+import { forgetKept } from "./kept";
 import { useTicketDiscussions } from "./use-ticket-discussions";
 
 vi.mock("@/lib/api/discussions", () => ({
@@ -22,6 +27,21 @@ vi.mock("@/lib/api/discussions", () => ({
     relocate: vi.fn(),
   },
 }));
+
+vi.mock("@/lib/api/agent-requests", () => ({
+  agentRequests: {
+    list: vi.fn(),
+    preview: vi.fn(),
+    send: vi.fn(),
+    stop: vi.fn(),
+    chatSource: vi.fn(),
+  },
+}));
+vi.mock("@/features/agents/client", () => ({
+  agentsClient: { list: vi.fn() },
+}));
+
+const revealed = vi.fn();
 
 const onUpdate = { kind: "ticket_update", id: "t1/u1" } as const;
 
@@ -52,6 +72,7 @@ function Harness() {
     reloadKey: "1",
     column,
     readOnly: false,
+    onReturnToUpdate: revealed,
   });
   return (
     <>
@@ -112,6 +133,22 @@ const started = (source: unknown, selection: unknown) =>
   );
 
 beforeEach(() => {
+  forgetKept();
+  vi.mocked(agentsClient.list).mockResolvedValue([
+    {
+      id: "a1",
+      name: "Reviewer",
+      handle: "reviewer",
+      handle_ambiguous: false,
+      avatar: "",
+      description: "",
+      instructions: "",
+      preferences: "",
+      runs_with: { harness: "codex", model: null },
+    },
+  ]);
+  vi.mocked(agentRequests.list).mockResolvedValue([]);
+  vi.mocked(agentRequests.send).mockRejectedValue(new Error("not here"));
   vi.mocked(discussions.list).mockResolvedValue({
     discussions: [],
     next_offset: null,
@@ -190,5 +227,61 @@ describe("Ticket discussions", () => {
     expect(
       screen.getByRole("button", { name: "Move to whole update" }),
     ).toBeTruthy();
+  });
+
+  it("asks an Agent about a passage of an update", async () => {
+    render(<Harness />);
+    open();
+    fireEvent.pointerDown(
+      await screen.findByRole("button", { name: "Ask an Agent" }),
+      { button: 0, ctrlKey: false },
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitemradio", { name: "Reviewer" }),
+    );
+    select(/Shipped/, "queue");
+    fireEvent.change(screen.getByRole("textbox", { name: "New comment" }), {
+      target: { value: "Bounded?" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send to Reviewer" }));
+    await waitFor(() =>
+      expect(agentRequests.send).toHaveBeenCalledWith(
+        {
+          discussionId: null,
+          documentId: null,
+          source: onUpdate,
+          selection: expect.objectContaining({ quote: "queue" }) as object,
+        },
+        expect.objectContaining({ agentId: "a1", question: "Bounded?" }),
+      ),
+    );
+  });
+
+  it("returns from the Chat to the Ticket, at the update asked about", async () => {
+    vi.mocked(discussions.list).mockResolvedValue({
+      discussions: [discussion()],
+      next_offset: null,
+    });
+    const openTicket = vi.fn();
+    render(
+      <TicketNavigation.Provider value={openTicket}>
+        <DiscussionCrumb
+          source={{
+            discussion_id: "d1",
+            source: onUpdate,
+            ticket_reference: "T-1",
+          }}
+          openTicket={openTicket}
+        />
+        <Harness />
+      </TicketNavigation.Provider>,
+    );
+    expect(screen.queryByRole("complementary")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Back to the passage" }),
+    );
+    expect(openTicket).toHaveBeenCalledWith("T-1");
+    expect(await screen.findByRole("complementary")).toBeTruthy();
+    await waitFor(() => expect(revealed).toHaveBeenCalledWith("u1"));
   });
 });

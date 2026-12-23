@@ -3,27 +3,40 @@
 
 use serde::Serialize;
 use tauri::State;
-use ticketd_core::{AgentRequest, ContextSection};
+use ticketd_core::{AgentRequest, ContextSection, DiscussionSource, NewSelection};
 
 use super::{BridgeFailure, open_workspace};
 use crate::chat_commands::ChatBridge;
-use crate::chats::{AgentSend, ChatFailure};
+use crate::chats::{AgentSend, ChatFailure, asked_on};
 
-/// The Chat a discussion answers in, and the passage it leads back to.
+/// The discussion a Chat answers, and the source it leads back to.
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatSource {
     pub discussion_id: String,
-    pub document_id: String,
+    pub source: DiscussionSource,
+    /// Set when the source is on a Ticket, which opens by reference.
+    pub ticket_reference: Option<String>,
 }
 
 #[tauri::command]
 fn agent_context_preview(
-    discussion_id: String,
+    discussion_id: Option<String>,
+    document_id: Option<String>,
+    source: Option<DiscussionSource>,
+    selection: Option<NewSelection>,
     agent_id: String,
     excluded: Vec<String>,
 ) -> Result<Vec<ContextSection>, BridgeFailure> {
     open_workspace()
-        .and_then(|workspace| workspace.preview_agent_context(&discussion_id, &agent_id, &excluded))
+        .and_then(|workspace| match &discussion_id {
+            Some(id) => workspace.preview_agent_context(id, &agent_id, &excluded),
+            None => workspace.preview_new_discussion_context(
+                &asked_on(document_id.as_deref(), source.as_ref()),
+                selection.as_ref(),
+                &agent_id,
+                &excluded,
+            ),
+        })
         .map_err(BridgeFailure::from)
 }
 
@@ -49,9 +62,12 @@ fn chat_source(chat_id: String) -> Result<Option<ChatSource>, BridgeFailure> {
                 return Ok(None);
             };
             let discussion = workspace.discussion(&discussion_id, 1, 0)?.discussion;
+            let source = discussion.source;
+            let ticket_reference = workspace.discussion_ticket_reference(&source)?;
             Ok(Some(ChatSource {
                 discussion_id,
-                document_id: discussion.source.id,
+                source,
+                ticket_reference,
             }))
         })
         .map_err(BridgeFailure::from)

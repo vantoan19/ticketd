@@ -11,7 +11,9 @@ export function useTicketDiscussions({
   reloadKey,
   column,
   readOnly,
+  onReturnToUpdate,
 }: {
+  onReturnToUpdate: (activityId: string) => void;
   /** Null while the Ticket is not the one in view. */
   ticketId: string | null;
   reloadKey: string;
@@ -35,6 +37,7 @@ export function useTicketDiscussions({
     whole: "Ticket",
     readOnly,
     beforeWrite: saved,
+    onReturnToUpdate,
   });
   const commentOnUpdate = useCallback(
     (activityId: string) =>

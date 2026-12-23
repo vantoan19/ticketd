@@ -160,12 +160,20 @@ export function TicketPage({
     readingColumn.current = node;
     setColumn(node);
   }, []);
+  const openUpdate = useCallback(
+    (id: string) => {
+      setUpdateTarget({ id, key: Date.now() });
+      openFromPeek?.();
+    },
+    [openFromPeek],
+  );
   const discussions = useTicketDiscussions({
     // A peek is the list's preview; comments belong to the full page in view.
     ticketId: active && !openFromPeek ? ticket.id : null,
     reloadKey: ticket.updated_at ?? "",
     column,
     readOnly: ticket.trashed,
+    onReturnToUpdate: openUpdate,
   });
   const place = useContext(ReadingPlaceContext);
   useLayoutEffect(() => {
@@ -261,10 +269,6 @@ export function TicketPage({
   }, [active, leaving, rail]);
   const parentRow = work.rows.find((row) => row.kind === "parent");
   const parent = work.current?.links ? parentRow : ticket.parent;
-  function openUpdate(id: string) {
-    setUpdateTarget({ id, key: Date.now() });
-    openFromPeek?.();
-  }
   const files = active && (
     <TicketFiles
       key={ticket.reference}

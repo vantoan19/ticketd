@@ -136,6 +136,14 @@ impl DiscussionSource {
         }
     }
 
+    /// The Ticket a source is on, for sources on one.
+    pub fn ticket_id(&self) -> Option<&str> {
+        match self.kind {
+            DiscussionSourceKind::Ticket => Some(&self.id),
+            _ => self.update_ids().map(|ids| ids.0),
+        }
+    }
+
     /// The Ticket and Activity ids of an update source.
     pub fn update_ids(&self) -> Option<(&str, &str)> {
         match self.kind {
@@ -649,6 +657,24 @@ fn touch(conn: &Connection, id: &str) -> Result<(), Error> {
 }
 
 impl Workspace {
+    /// The reference to open a source's Ticket by, for sources on one.
+    pub fn discussion_ticket_reference(
+        &self,
+        source: &DiscussionSource,
+    ) -> Result<Option<String>, Error> {
+        let Some(ticket) = source.ticket_id() else {
+            return Ok(None);
+        };
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT reference FROM tickets WHERE id = ?1",
+                [ticket],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     /// The source of a discussion as an Agent is told about it. A source in Trash is
     /// refused.
     pub fn discussion_subject(

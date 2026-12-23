@@ -17,10 +17,21 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { useWorkspaceChange } from "@/lib/workspace-change";
+import { agentRequests } from "@/lib/api/agent-requests";
+import { useChatFeature } from "@/features/chats/use-chats";
+import { AskComposer } from "./AskComposer";
+import { useKept } from "./kept";
 import { showPassage, useMarks } from "./marks";
 import { readSelection } from "./passage";
-import { Composer, Thread } from "./Thread";
-import { sameSource, type Surface, type Target } from "./surface";
+import { returned, useReturnedDiscussion } from "./return-to";
+import { Thread } from "./Thread";
+import {
+  askOn,
+  recordOf,
+  sameSource,
+  type Surface,
+  type Target,
+} from "./surface";
 import "./discussions.css";
 
 export function useDocumentDiscussions({
@@ -68,7 +79,10 @@ export function useDiscussions({
   readOnly,
   beforeWrite,
   compact = false,
+  onReturnToUpdate,
 }: {
+  /** Brings an update into view when a return from Chat leads to it. */
+  onReturnToUpdate?: ((activityId: string) => void) | undefined;
   /** The record whose discussions are listed and commented on. */
   source: DiscussionSource | null;
   reloadKey: string;
@@ -82,6 +96,8 @@ export function useDiscussions({
   compact?: boolean;
 }) {
   const changes = useWorkspaceChange();
+  // Also moves when an Agent's Chat does, so pickup is shown as it happens.
+  const { revision } = useChatFeature();
   const [open, setOpen] = useState(false);
   const [resolved, setResolved] = useState(false);
   const [items, setItems] = useState<Discussion[]>([]);
@@ -89,7 +105,8 @@ export function useDiscussions({
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [version, setVersion] = useState(0);
   const [target, setTarget] = useState<Target | null>(null);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useKept(`comment:${source ? source.id : ""}`, "");
+  const back = useReturnedDiscussion(source ? recordOf(source) : null);
   const request = useRef<{ key: string; id: string } | null>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const reload = useCallback(() => setVersion((value) => value + 1), []);
@@ -130,6 +147,19 @@ export function useDiscussions({
 
   useMarks(root, items, surface.elementOf);
 
+  // Coming back from the Chat: the panel opens at the passage it is about.
+  if (back && !open) setOpen(true);
+  useEffect(() => {
+    const item = items.find((candidate) => candidate.id === back);
+    if (!item || !root) return;
+    if (item.source.kind === "ticket_update")
+      onReturnToUpdate?.(
+        item.source.id.slice(recordOf(item.source).length + 1),
+      );
+    showPassage(surface.elementOf(item.source), item);
+    returned();
+  }, [back, items, root, surface, onReturnToUpdate]);
+
   /** Runs one write. A retry of the same words reuses its request ID. */
   const write = async (
     key: string,
@@ -147,6 +177,8 @@ export function useDiscussions({
       return true;
     } catch (reason) {
       setFailure(describeFailure(reason, action, { readable: true }));
+      // A send can be saved and then fail to start; show where it stands.
+      reload();
       return false;
     }
   };
@@ -176,6 +208,27 @@ export function useDiscussions({
       setDraft("");
       setTarget(null);
     }
+  };
+
+  const ask = async (agentId: string, excluded: string[]) => {
+    const words = draft.trim();
+    if (!source || !words) return false;
+    const on = target?.source ?? source;
+    const passage = target?.selection ?? null;
+    const sent = await write(
+      JSON.stringify(["ask", on, passage, agentId, excluded, words]),
+      "send to the Agent",
+      (requestId) =>
+        agentRequests.send(
+          { discussionId: null, ...askOn(on), selection: passage },
+          { requestId, agentId, question: words, excluded },
+        ),
+    );
+    if (sent) {
+      setDraft("");
+      setTarget(null);
+    }
+    return sent;
   };
 
   const close = () => {
@@ -237,12 +290,19 @@ export function useDiscussions({
         <FailureAlert size="compact" failure={failure} onRetry={reload} />
       )}
       {!readOnly && (
-        <Composer
+        <AskComposer
+          keptKey={`${source.kind}:${source.id}`}
+          target={{
+            discussionId: null,
+            ...askOn(target?.source ?? source),
+            selection: target?.selection ?? null,
+          }}
           label="New comment"
-          submit="Comment"
+          comment="Comment"
           value={draft}
           onChange={setDraft}
-          onSubmit={start}
+          onComment={start}
+          onAsk={ask}
           placeholder={
             target?.selection
               ? "Comment on this passage"
@@ -271,7 +331,7 @@ export function useDiscussions({
               </IconButton>
             </div>
           )}
-        </Composer>
+        </AskComposer>
       )}
       <ul className="document-discussions-list">
         {items.map((item) => (
@@ -285,7 +345,7 @@ export function useDiscussions({
                 : null
             }
             whole={whole}
-            reloadKey={`${changes}:${version}`}
+            reloadKey={`${changes}:${version}:${revision}`}
             write={write}
             onShow={() => showPassage(surface.elementOf(item.source), item)}
           />

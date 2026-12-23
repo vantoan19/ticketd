@@ -18,6 +18,16 @@ export type Surface = {
 export const sameSource = (a: DiscussionSource, b: DiscussionSource) =>
   a.kind === b.kind && a.id === b.id;
 
+/** The Document or Ticket a source belongs to. */
+export const recordOf = ({ kind, id }: DiscussionSource) =>
+  kind === "ticket_update" ? id.slice(0, id.indexOf("/")) : id;
+
+/** How a question about `source` is addressed. */
+export const askOn = (source: DiscussionSource) =>
+  source.kind === "document"
+    ? { documentId: source.id }
+    : { documentId: null, source };
+
 /** A Ticket's description and its updates, as rendered inside `column`. */
 export function ticketSurface(
   ticketId: string,

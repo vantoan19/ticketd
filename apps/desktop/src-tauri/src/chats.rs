@@ -43,7 +43,7 @@ use crate::folder_probe;
 mod participation;
 mod readiness;
 use crate::ticket_agents::{self, TicketAgentView};
-pub use participation::AgentSend;
+pub use participation::{AgentSend, asked_on};
 pub(crate) use readiness::HarnessReadiness;
 use readiness::Readiness;
 use ticketd_chat_host::attention::Rank;

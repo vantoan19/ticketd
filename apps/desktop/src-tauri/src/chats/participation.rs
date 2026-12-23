@@ -4,7 +4,9 @@
 use std::sync::Arc;
 
 use ticketd_chat_host::{SendMode, StartSettings};
-use ticketd_core::{AgentRequest, AgentRequestState, NewAgentRequest, NewChat};
+use ticketd_core::{
+    AgentRequest, AgentRequestState, DiscussionSource, NewAgentRequest, NewChat, NewSelection,
+};
 
 use super::{Chats, Outcome, blocking, failed, managed_chat_folders};
 
@@ -12,10 +14,24 @@ use super::{Chats, Outcome, blocking, failed, managed_chat_folders};
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct AgentSend {
     pub request_id: String,
-    pub discussion_id: String,
+    /// `None` starts a new discussion with the question, on `selection` or the whole
+    /// record.
+    pub discussion_id: Option<String>,
+    pub document_id: Option<String>,
+    /// A Ticket or one of its updates, for a new discussion there.
+    #[serde(default)]
+    pub source: Option<DiscussionSource>,
+    pub selection: Option<NewSelection>,
     pub agent_id: String,
     pub question: String,
     pub excluded: Vec<String>,
+}
+
+/// The record a new discussion is on.
+pub fn asked_on(document_id: Option<&str>, source: Option<&DiscussionSource>) -> DiscussionSource {
+    source
+        .cloned()
+        .unwrap_or_else(|| DiscussionSource::document(document_id.unwrap_or_default()))
 }
 
 impl Chats {
@@ -39,12 +55,15 @@ impl Chats {
                 return Err(failed(chats.unavailable(&harness)));
             }
             let folder = managed_chat_folders(&workspace)?.join(&send.request_id);
-            let discussion = workspace.discussion(&send.discussion_id, 1, 0)?.discussion;
-            let subject = workspace.discussion_subject(&discussion.source)?;
+            let source = match &send.discussion_id {
+                Some(id) => workspace.discussion(id, 1, 0)?.discussion.source,
+                None => asked_on(send.document_id.as_deref(), send.source.as_ref()),
+            };
+            let subject = workspace.discussion_subject(&source)?;
             let title = format!("{} on {}", agent.name, subject.name);
-            let request = workspace.request_agent(NewAgentRequest {
+            let draft = NewAgentRequest {
                 request_id: send.request_id,
-                discussion_id: send.discussion_id,
+                discussion_id: send.discussion_id.clone().unwrap_or_default(),
                 agent_id: send.agent_id,
                 question: send.question,
                 excluded: send.excluded,
@@ -55,7 +74,16 @@ impl Chats {
                     folder_managed: true,
                     links: Vec::new(),
                 },
-            })?;
+            };
+            let request = if send.discussion_id.is_some() {
+                workspace.request_agent(draft)?
+            } else {
+                workspace.request_agent_in_new_discussion(
+                    &source,
+                    send.selection.as_ref(),
+                    draft,
+                )?
+            };
             let chat = workspace.chat(&request.chat_id)?;
             if chat.folder_managed {
                 std::fs::create_dir_all(&chat.execution_folder).map_err(|error| {
