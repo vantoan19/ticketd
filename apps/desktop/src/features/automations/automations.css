@@ -748,15 +748,19 @@
   stroke: var(--status-blocked);
 }
 .flow-canvas .react-flow__edge-textbg {
-  fill: var(--background);
+  fill: var(--recessed);
+  stroke: var(--border);
+  stroke-width: 1;
 }
 .flow-canvas .react-flow__edge-text {
-  fill: var(--muted-foreground);
+  fill: var(--foreground);
   font-size: var(--text-caption);
+  font-weight: 500;
 }
 /* Yes and "If it fails" carry a color as well as their words. */
 .flow-canvas .flow-edge-yes .react-flow__edge-textbg {
   fill: color-mix(in srgb, var(--status-ready) 14%, var(--surface));
+  stroke: color-mix(in srgb, var(--status-ready) 30%, var(--border));
 }
 /* Mixed far enough toward the text color to pass 4.5:1 on its tint in both
    themes: 5.4:1 and 5.3:1 in light, over 7:1 in dark. */
@@ -765,6 +769,7 @@
 }
 .flow-canvas .flow-edge-failure .react-flow__edge-textbg {
   fill: color-mix(in srgb, var(--status-blocked) 16%, var(--surface));
+  stroke: color-mix(in srgb, var(--status-blocked) 32%, var(--border));
 }
 .flow-canvas .flow-edge-failure .react-flow__edge-text {
   fill: color-mix(in srgb, var(--status-blocked) 50%, var(--foreground));

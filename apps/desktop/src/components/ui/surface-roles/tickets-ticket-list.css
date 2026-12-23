@@ -36,9 +36,12 @@
 .ticket-group-header > .status-glyph[data-status="Done"] {
   color: var(--icon-positive);
 }
+.ticket-group-add {
+  opacity: 0.55;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
 @media (hover: hover) and (pointer: fine) {
   .ticket-select input:not(:checked),
-  .ticket-group-add,
   .ticket-row-action {
     opacity: 0;
   }

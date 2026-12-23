@@ -1600,7 +1600,6 @@ export function Documents({
         <div className="documents-list-head" {...enter(0)}>
           <PaneHeader
             title={showTrash ? "Trash" : "Documents"}
-            hideTitle={!showTrash && !searchOpen}
             leading={
               showTrash ? (
                 <ReturnCrumb
@@ -1662,11 +1661,11 @@ export function Documents({
                 {optionsMenu}
               </>
             }
-          >
-            {!showTrash && !searchOpen && (
+          ></PaneHeader>
+          {!showTrash && !searchOpen && (
+            <div className="documents-view-bar">
               <SegmentedControl
                 aria-label="Documents view"
-                className="auto-cols-auto"
                 value={view}
                 onValueChange={(value) => {
                   setPreference("documentsView", value);
@@ -1681,8 +1680,8 @@ export function Documents({
                   { value: "recent", label: "Recent" },
                 ]}
               />
-            )}
-          </PaneHeader>
+            </div>
+          )}
         </div>
         {filter && (
           <div

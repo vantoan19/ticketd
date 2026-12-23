@@ -71,6 +71,9 @@
 [data-primary-artwork] .ui-item-ledger .ticket-title-lane {
   padding-inline-start: 30px;
 }
+[data-grouped][data-primary-artwork] .ui-item-ledger .ticket-title-lane {
+  padding-inline-start: 0;
+}
 .ticket-list-primary-icon {
   position: absolute;
   inset-block-start: 6px;
@@ -79,8 +82,17 @@
   align-items: center;
   pointer-events: none;
 }
+[data-grouped] .ticket-list-primary-icon {
+  inset-inline-start: calc(4px + var(--ticket-select-width));
+}
 .ui-item-ledger .ticket-list-primary-icon > [data-tag-reference] {
   min-width: max(62px, calc(var(--reference-chars, 0) * 1ch + 6px));
+}
+[data-grouped]
+  .ui-item-ledger
+  .ticket-list-primary-icon
+  > [data-tag-reference] {
+  display: none;
 }
 .ticket-title {
   flex: 1;
@@ -426,10 +438,13 @@
   padding: 8px 8px 0;
 }
 
-/* Keep the narrow List header at one 48px row aligned with an adjacent Ticket
-   header; place Availability shortcuts in a slim strip below its hairline.
-   Windows narrow caption headers keep their wrapped layout from styles.css. */
-.ticket-list:where([data-width~="max-640"])
+/* Keep the narrow split-pane List header at one 48px row aligned with an
+   adjacent Ticket header; place Availability shortcuts in a slim strip below
+   its hairline. Stacked narrow workspaces keep the wrapped responsive header
+   so active filter chips sit directly under the header line, and Windows
+   narrow caption headers keep their wrapped layout from styles.css. */
+.ticket-workspace:not([data-narrow])
+  .ticket-list:where([data-width~="max-640"])
   > .ui-pane-header-responsive:not([data-window-caption]):has(
     > .ui-pane-header-action-row > .ticket-availability
   ) {
@@ -440,14 +455,16 @@
   padding-block: 0;
   margin-block-end: 36px;
 }
-.ticket-list:where([data-width~="max-640"])
+.ticket-workspace:not([data-narrow])
+  .ticket-list:where([data-width~="max-640"])
   > .ui-pane-header-responsive:not([data-window-caption]):has(
     > .ui-pane-header-action-row > .ticket-availability
   )
   > .ui-pane-header-action-row {
   display: contents;
 }
-.ticket-list:where([data-width~="max-640"])
+.ticket-workspace:not([data-narrow])
+  .ticket-list:where([data-width~="max-640"])
   > .ui-pane-header-responsive:not([data-window-caption]):has(
     > .ui-pane-header-action-row > .ticket-availability
   )
@@ -457,7 +474,8 @@
   justify-content: flex-end;
   margin-inline-start: auto;
 }
-.ticket-list:where([data-width~="max-640"])
+.ticket-workspace:not([data-narrow])
+  .ticket-list:where([data-width~="max-640"])
   > .ui-pane-header-responsive:not([data-window-caption]):has(
     > .ui-pane-header-action-row > .ticket-availability
   )

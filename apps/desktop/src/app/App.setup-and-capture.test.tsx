@@ -1777,7 +1777,7 @@ test.each([
     const count = () =>
       name === "All tickets"
         ? heading.parentElement!.querySelector(':scope > [data-slot="count"]')
-        : header.querySelector('[data-slot="count"]');
+        : header.parentElement!.querySelector('[data-slot="count"]');
     await vi.waitFor(() =>
       expect(
         bridge.invoke.mock.calls.some(([command]) => command === read),
@@ -2166,14 +2166,16 @@ test.each(["All tickets", "Plans", "Documents", "Files"] as const)(
     fireEvent.click(screen.getByRole("button", { name }));
     await act(async () => {});
     const header = screen.getByRole("heading", { name }).closest("header")!;
-    expect(header.querySelector('[data-slot="count"]')?.textContent).toMatch(
+    const countHost =
+      name === "Documents" || name === "Files" ? header.parentElement! : header;
+    expect(countHost.querySelector('[data-slot="count"]')?.textContent).toMatch(
       /^1/,
     );
     fail = true;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2000);
     });
-    expect(header.querySelector('[data-slot="count"]')?.textContent).toMatch(
+    expect(countHost.querySelector('[data-slot="count"]')?.textContent).toMatch(
       /^1/,
     );
     expect(

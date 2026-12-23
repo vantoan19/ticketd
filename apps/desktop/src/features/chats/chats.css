@@ -471,6 +471,7 @@
   flex-direction: column;
   min-height: 0;
   padding: var(--chat-top-padding) var(--chat-gutter) 28px;
+  scroll-padding-top: 20px;
   scroll-padding-bottom: 28px;
   overflow-y: auto;
   overflow-anchor: none;
@@ -3122,15 +3123,28 @@ button.web-source-pill {
 }
 
 [data-chat-sidebar] {
+  position: relative;
   display: flex;
   flex: 0 0 260px;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  height: 100%;
 }
 
-[data-chat-sidebar="rail"][data-mode="details"] {
-  border-left: 1px solid var(--border);
+[data-chat-sidebar="rail"]::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: -1px;
+  width: 1px;
+  background: var(--header-boundary);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.chat-layout[data-inspector-maximized] > [data-chat-sidebar="rail"]::before {
+  display: none;
 }
 
 .chat-details-popover {

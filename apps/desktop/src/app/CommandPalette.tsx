@@ -770,6 +770,7 @@ export function CommandPalette({
                         <CommandItem
                           key={action.scope}
                           value={action.scope}
+                          className="group"
                           shortcutId={action.shortcut}
                           disabled={actions.blocked}
                           onSelect={() => drill(action.scope)}
@@ -791,6 +792,7 @@ export function CommandPalette({
                               {shortcutLabel(action.shortcut)}
                             </span>
                           </CommandShortcut>
+                          <ReturnKeyHint />
                         </CommandItem>
                       );
                     })}
@@ -799,6 +801,7 @@ export function CommandPalette({
                     matches("Write an update") && (
                       <CommandItem
                         value="ticket-update"
+                        className="group"
                         shortcutId="ticket-update"
                         onSelect={() =>
                           run(() => requestAnimationFrame(writeUpdate))
@@ -811,6 +814,7 @@ export function CommandPalette({
                         <CommandShortcut aria-hidden="true">
                           {shortcutLabel("ticket-update")}
                         </CommandShortcut>
+                        <ReturnKeyHint />
                       </CommandItem>
                     )}
                   {linkedChats?.chats
@@ -833,6 +837,7 @@ export function CommandPalette({
                             ? `chat-${item.id}-${item.sub_agent.id}`
                             : `chat-${item.id}`
                         }
+                        className="group"
                         onSelect={() =>
                           run(() =>
                             chat.requestChat({
@@ -856,11 +861,13 @@ export function CommandPalette({
                         <CommandShortcut>
                           {statusLabel(item.status)}
                         </CommandShortcut>
+                        <ReturnKeyHint />
                       </CommandItem>
                     ))}
                   {matches("copy reference") && (
                     <CommandItem
                       value="copy-reference"
+                      className="group"
                       shortcutId="ticket-copy-reference"
                       onSelect={() => {
                         void navigator.clipboard.writeText(
@@ -874,6 +881,7 @@ export function CommandPalette({
                       <CommandShortcut aria-hidden="true">
                         {shortcutLabel("ticket-copy-reference")}
                       </CommandShortcut>
+                      <ReturnKeyHint />
                     </CommandItem>
                   )}
                 </CommandGroup>
@@ -993,6 +1001,7 @@ export function CommandPalette({
                   {matches("Search this Documents list") && (
                     <CommandItem
                       value="documents-search"
+                      className="group"
                       shortcutId="documents-search"
                       onSelect={() =>
                         run(() =>
@@ -1010,11 +1019,13 @@ export function CommandPalette({
                       <CommandShortcut aria-hidden="true">
                         {shortcutLabel("documents-search")}
                       </CommandShortcut>
+                      <ReturnKeyHint />
                     </CommandItem>
                   )}
                   {matches("Pin or unpin the focused Document") && (
                     <CommandItem
                       value="documents-pin"
+                      className="group"
                       shortcutId="documents-pin"
                       disabled={!documentCommands.pin}
                       onSelect={() =>
@@ -1031,6 +1042,7 @@ export function CommandPalette({
                       <CommandShortcut aria-hidden="true">
                         {shortcutLabel("documents-pin")}
                       </CommandShortcut>
+                      <ReturnKeyHint />
                     </CommandItem>
                   )}
                 </CommandGroup>
@@ -1043,6 +1055,7 @@ export function CommandPalette({
                       <CommandItem
                         key={command.id}
                         value={command.id}
+                        className="group"
                         shortcutId={command.id}
                         disabled={!!command.disabledReason}
                         onSelect={() =>
@@ -1059,6 +1072,7 @@ export function CommandPalette({
                         <CommandShortcut aria-hidden="true">
                           {shortcutLabel(command.id)}
                         </CommandShortcut>
+                        <ReturnKeyHint />
                       </CommandItem>
                     ))}
                 </CommandGroup>
@@ -1104,6 +1118,7 @@ export function CommandPalette({
                       <CommandItem
                         key={command.id}
                         value={command.id}
+                        className="group"
                         shortcutId={command.id}
                         disabled={!command.run}
                         onSelect={() =>
@@ -1119,6 +1134,7 @@ export function CommandPalette({
                         <CommandShortcut aria-hidden="true">
                           {shortcutLabel(command.id)}
                         </CommandShortcut>
+                        <ReturnKeyHint />
                       </CommandItem>
                     ))}
                 </CommandGroup>
@@ -1144,6 +1160,7 @@ export function CommandPalette({
                       <CommandItem
                         key={item.id}
                         value={item.id}
+                        className="group"
                         shortcutId={item.id}
                         onSelect={() =>
                           run(() => workspaceGraphCommand(item.command))
@@ -1155,6 +1172,7 @@ export function CommandPalette({
                         <CommandShortcut aria-hidden="true">
                           {shortcutLabel(item.id)}
                         </CommandShortcut>
+                        <ReturnKeyHint />
                       </CommandItem>
                     ))}
                 </CommandGroup>
@@ -1167,6 +1185,7 @@ export function CommandPalette({
                   <CommandGroup heading="Plan">
                     <CommandItem
                       value="plan-full-graph"
+                      className="group"
                       shortcutId="flow-full-graph"
                       onSelect={() =>
                         run(() =>
@@ -1181,6 +1200,7 @@ export function CommandPalette({
                       <CommandShortcut aria-hidden="true">
                         {shortcutLabel("flow-full-graph")}
                       </CommandShortcut>
+                      <ReturnKeyHint />
                     </CommandItem>
                   </CommandGroup>
                 )}
@@ -1188,11 +1208,13 @@ export function CommandPalette({
                 <CommandGroup heading="Workspace">
                   <CommandItem
                     value="workspace-notice"
+                    className="group"
                     onSelect={() =>
                       run(() => requestAnimationFrame(workspaceNotice.run))
                     }
                   >
-                    {workspaceNotice.label}
+                    <span className="flex-1">{workspaceNotice.label}</span>
+                    <ReturnKeyHint />
                   </CommandItem>
                 </CommandGroup>
               )}
@@ -1275,6 +1297,7 @@ export function CommandPalette({
                       <CommandItem
                         key={target.id}
                         value={target.id}
+                        className="group"
                         shortcutId={target.id}
                         disabled={!navigateSettings}
                         onSelect={() =>
@@ -1288,6 +1311,7 @@ export function CommandPalette({
                         <CommandShortcut aria-hidden="true">
                           {shortcutLabel(target.id)}
                         </CommandShortcut>
+                        <ReturnKeyHint />
                       </CommandItem>
                     ))}
                   {plans
@@ -1301,6 +1325,7 @@ export function CommandPalette({
                         <CommandItem
                           key={plan.id}
                           value={`plan-${plan.id}`}
+                          className="group"
                           onSelect={() => run(() => openPlan?.(plan.id))}
                         >
                           <DesktopIcon name="Layers" />
@@ -1312,6 +1337,7 @@ export function CommandPalette({
                             {counts &&
                               ` · ${counts.done} of ${counts.todo + counts.in_progress + counts.in_review + counts.done} done`}
                           </CommandShortcut>
+                          <ReturnKeyHint />
                         </CommandItem>
                       );
                     })}
@@ -1409,6 +1435,7 @@ export function CommandPalette({
                       <CommandItem
                         key={item.id}
                         value={item.id}
+                        className="group"
                         aria-keyshortcuts={ariaKeyShortcuts(item.id)}
                         onSelect={() => {
                           onOpenChange(false);
@@ -1428,6 +1455,7 @@ export function CommandPalette({
                             · {shortcutLabel(item.id)}
                           </span>
                         </CommandShortcut>
+                        <ReturnKeyHint />
                       </CommandItem>
                     ))}
                 </CommandGroup>

@@ -1382,7 +1382,7 @@ async function chatWithTicket(page, capture) {
   await button(tabsPanel, "Open T-HL1 as main view").waitFor({
     state: "hidden",
   });
-  await text(tabsPanel, "No tabs yet").waitFor();
+  await tabsPanel.waitFor({ state: "hidden" });
   if (!narrow) {
     await heading(page, "Discuss the first ticket").waitFor();
   }

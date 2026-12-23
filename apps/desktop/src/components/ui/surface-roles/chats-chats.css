@@ -1368,7 +1368,7 @@ button.chat-steps:hover .chat-step-command {
 }
 
 [data-chat-sidebar] {
-  border-inline-start: 1px solid var(--border);
+  border-inline-start: 1px solid var(--header-boundary);
   background: var(--surface);
 }
 

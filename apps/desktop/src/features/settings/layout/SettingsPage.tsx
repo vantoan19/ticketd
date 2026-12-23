@@ -84,8 +84,13 @@ export function SettingsPage({
   const mobile = useIsMobile();
   // Opening a page replaces what held focus; land on its title.
   useEffect(() => {
-    if (!hidden && focusTitle)
+    if (!hidden && focusTitle) {
+      if (scrollTitleIntoView) {
+        const scroller = shell.current?.closest<HTMLElement>(".settings-page");
+        if (scroller) scroller.scrollTop = 0;
+      }
       heading.current?.focus({ preventScroll: !scrollTitleIntoView });
+    }
   }, [hidden, focusTitle, scrollTitleIntoView]);
   // An in-place action (Install, Continue, Allow) can remove the very control
   // that held focus, which drops it on the body: the next Tab would start at the

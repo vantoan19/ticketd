@@ -120,8 +120,7 @@ div.chat-file-main .chat-file-path {
   background: var(--surface);
 }
 .chat-pane .chat-you {
-  border-radius: var(--radius-panel) var(--radius-panel) var(--radius-segment)
-    var(--radius-panel);
+  border-radius: var(--radius-panel);
 }
 .chat-pane .chat-you :not(pre) > code.inline-code,
 .chat-pane .chat-you code.inline-code {

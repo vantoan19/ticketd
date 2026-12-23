@@ -1049,21 +1049,20 @@
   box-shadow: inset 0 0 0 1px var(--control-boundary);
 }
 /* ChoiceTiles, CommandBlock and Steps: rings and hairlines are box-shadows
-   that utilities cannot express with tokens. The chosen tile wears the 2px
-   interactive ring; hover shows the control boundary; the radio is an
-   inset ring that thickens into a dot when chosen. */
+   that utilities cannot express with tokens. The chosen tile wears a neutral
+   foreground edge and radio dot; keyboard focus alone wears blue --ring. */
 [data-slot="choice-tile"]:enabled[data-state="unchecked"]:hover {
   box-shadow: 0 0 0 1px var(--control-boundary);
 }
 [data-slot="choice-tile"][data-state="checked"] {
-  box-shadow: 0 0 0 2px var(--interactive);
+  box-shadow: 0 0 0 1.5px var(--foreground);
 }
 [data-slot="choice-tile-radio"] {
   box-shadow: inset 0 0 0 1.5px var(--control-boundary);
 }
 [data-slot="choice-tile"][data-state="checked"]
   [data-slot="choice-tile-radio"] {
-  box-shadow: inset 0 0 0 5px var(--interactive);
+  box-shadow: inset 0 0 0 5px var(--foreground);
 }
 .ui-segmented {
   background: var(--segmented-track);
@@ -5160,6 +5159,13 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 .document-list li[data-pinned] .document-list-pin {
   opacity: 1;
   pointer-events: auto;
+}
+.document-list
+  li[data-pinned]
+  .document-list-pin
+  > [data-slot="button"][aria-pressed="true"]:not(:hover, :focus-visible) {
+  background: transparent;
+  color: var(--muted-foreground);
 }
 
 /* Shared file presentation, referenced by library, ticket, Document and Chat previews. */

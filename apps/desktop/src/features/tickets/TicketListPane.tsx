@@ -723,8 +723,15 @@ function TicketListBody({
               {!trash && (!bare || scopedProject) && (
                 <TicketFilters part="controls" {...filterProps} />
               )}
-              {!trash && workspace.layout === "board" && (
-                <BoardUnlocks columns={workspace.board.columns} />
+              {!trash && (
+                <BoardUnlocks
+                  columns={
+                    workspace.layout === "board"
+                      ? workspace.board.columns
+                      : undefined
+                  }
+                  tickets={workspace.layout === "list" ? tickets : undefined}
+                />
               )}
               {(!bare || archivedProject) && (
                 <DisplayMenu

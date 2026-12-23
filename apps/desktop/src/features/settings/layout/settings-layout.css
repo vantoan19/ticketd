@@ -58,7 +58,7 @@
      next to the app's styled scrollbar; Chromium keeps the gutter. */
   overflow-y: scroll;
   scrollbar-gutter: stable;
-  scroll-padding-top: 48px;
+  scroll-padding-top: calc(var(--pane-header-height) + 16px);
 }
 
 /* Page column and header. */

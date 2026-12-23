@@ -161,7 +161,8 @@
 }
 
 .tabs-tab.on {
-  background: var(--accent);
+  background: var(--segmented-thumb);
+  box-shadow: var(--shadow-segmented-thumb);
   color: var(--foreground);
   font-weight: 500;
 }

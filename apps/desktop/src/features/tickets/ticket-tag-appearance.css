@@ -140,7 +140,7 @@ button.ticket-tag-icon-only:focus-visible {
 .ui-badge-ticket-tag.ui-badge[data-tag-size="property"] {
   min-height: 22px;
   padding: 2px 7px;
-  border-radius: var(--radius);
+  border-radius: var(--tag-radius);
   font-weight: 500;
 }
 .ui-badge-ticket-tag.ui-badge[data-tag-size="property"][data-tag-look="quiet"] {
@@ -272,7 +272,7 @@ button.ticket-more-tags:focus-visible {
   min-width: 24px;
   padding: 0 7px;
   border: 0;
-  border-radius: var(--radius);
+  border-radius: var(--tag-radius);
   background: var(--chip-well);
   color: var(--muted-foreground);
   font-size: var(--text-caption);

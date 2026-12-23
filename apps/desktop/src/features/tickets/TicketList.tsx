@@ -506,6 +506,7 @@ export function TicketList({
       {/* Once the last rows are leaving, the list's own padding closes with them. */}
       <ul
         className="ticket-rows"
+        data-grouped={Boolean(grouping && !singleStatus) || undefined}
         data-empty={entries.length === 0 || undefined}
         data-primary-artwork={primaryHasIcons || undefined}
         style={{ "--reference-chars": referenceChars } as CSSProperties}
@@ -1024,8 +1025,10 @@ const RowFace = memo(function RowFace({
 }: RowFaceProps) {
   return (
     <>
-      {grouped ? (
+      {grouped && !details.navigator ? (
         // The group header already names the status (list R-02).
+        <span className="ticket-row-status" aria-hidden="true" />
+      ) : grouped ? (
         <span className="ticket-row-status">
           <StatusIcon status={ticket.status} />
         </span>

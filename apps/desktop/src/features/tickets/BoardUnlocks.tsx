@@ -19,10 +19,14 @@ type Prerequisite = Ticket["prerequisites"][number];
 
 export const BoardUnlocks = memo(function BoardUnlocks({
   columns,
+  tickets: ticketsProp,
 }: {
-  columns: BoardColumn[];
+  columns?: BoardColumn[] | undefined;
+  tickets?: BrowseTicket[] | undefined;
 }) {
-  const tickets = columns.flatMap((column) => column.tickets);
+  const tickets = columns
+    ? columns.flatMap((column) => column.tickets)
+    : (ticketsProp ?? []);
   const loadedReferences = new Set(tickets.map(({ reference }) => reference));
   const groups = new Map<
     string,
@@ -64,7 +68,7 @@ export const BoardUnlocks = memo(function BoardUnlocks({
             </PopoverDescription>
           </PopoverHeader>
           {[...groups.values()].map(({ prerequisite, dependents }) => {
-            const column = columns.find(
+            const column = columns?.find(
               ({ status }) => status === prerequisite.status,
             );
             const loaded = loadedReferences.has(prerequisite.reference);
@@ -74,7 +78,9 @@ export const BoardUnlocks = memo(function BoardUnlocks({
                 ? null
                 : column?.current && !column.hasNextPage && !column.loading
                   ? "Outside the current Board results"
-                  : "Not among the loaded cards";
+                  : columns
+                    ? "Not among the loaded cards"
+                    : "Not among the loaded tickets";
             return (
               <div key={prerequisite.reference}>
                 <Disclosure
