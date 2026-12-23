@@ -137,6 +137,7 @@
 .evidence-proof-tray .evidence-item-value[data-kind="text"] {
   color: var(--muted-foreground);
   font-size: var(--text-caption);
+  font-weight: 500;
   line-height: var(--text-caption-line);
 }
 

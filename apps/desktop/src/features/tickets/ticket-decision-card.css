@@ -12,6 +12,10 @@
   padding: 0;
 }
 
+:where(.detail-content[data-rail]) .ticket-decision-card[data-latest] {
+  margin-top: 20px;
+}
+
 :where(.ticket-detail:not([data-width~="max-480"]))
   .ticket-decision-card[data-latest] {
   --report-byline-mark-size: 24px;

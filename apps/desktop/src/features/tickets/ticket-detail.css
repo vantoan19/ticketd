@@ -36,7 +36,7 @@
   --ticket-document-gutter: 16px;
 }
 .detail-content[data-rail] {
-  --ticket-rail-inset: 32px;
+  --ticket-rail-inset: 28px;
   --ticket-rail-bottom: 96px;
   grid-template-columns: minmax(0, 1fr) var(--record-inspector-width);
 }
@@ -50,6 +50,11 @@
   grid-area: 1 / 1;
   padding-block: var(--ticket-rail-inset) var(--ticket-rail-bottom);
   padding-inline: 32px;
+}
+.detail-content[data-rail]
+  > .detail-document
+  > :is(.evidence-section, .detail-connected:has(> .ticket-files), .activity) {
+  margin-block-start: 26px;
 }
 .ticket-detail-rail {
   grid-area: 1 / 2;
@@ -452,6 +457,12 @@
 }
 .detail-document .ticket-decision-card ~ .editor-body {
   margin-top: 32px;
+}
+:where(.detail-content[data-rail])
+  .detail-document
+  .ticket-decision-card[data-latest]
+  ~ .editor-body {
+  margin-top: 24px;
 }
 .detail-document .ticket-decision-card ~ .editor-body:has(.source-description) {
   margin-top: 16px;

@@ -17,7 +17,7 @@
 .ticket-decision-card.ui-card[data-latest] {
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
-  background: var(--recessed);
+  background: color-mix(in srgb, var(--card), var(--recessed) 60%);
   box-shadow: none;
 }
 

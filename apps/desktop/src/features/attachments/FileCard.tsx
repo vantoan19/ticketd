@@ -1,5 +1,7 @@
 import {
   useId,
+  useLayoutEffect,
+  useRef,
   type CSSProperties,
   type MouseEventHandler,
   type ReactNode,
@@ -9,11 +11,33 @@ import { Tooltip } from "@/components/ui/tooltip";
 import "./file-card.css";
 
 const defaultWidth = 176;
+const reportViewport = { width: 1280, height: 800 };
 
 export function ReportCardStill({ srcdoc }: { srcdoc: string }) {
+  const report = useRef<HTMLIFrameElement>(null);
+  useLayoutEffect(() => {
+    const iframe = report.current;
+    const frame = iframe?.parentElement;
+    if (!iframe || !frame || typeof ResizeObserver === "undefined") return;
+
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      const scale = Math.max(
+        width / reportViewport.width,
+        height / reportViewport.height,
+      );
+      iframe.style.transform = `scale(${scale})`;
+    });
+    observer.observe(frame);
+    return () => observer.disconnect();
+  }, []);
+
   return (
     <iframe
+      ref={report}
       className="file-card-still"
+      style={reportViewport}
       aria-hidden="true"
       tabIndex={-1}
       inert

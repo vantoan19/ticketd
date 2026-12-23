@@ -82,14 +82,9 @@
 .file-card-frame:has(.file-card-excerpt) .file-card-badge {
   display: none;
 }
-/* A report's first screen: the sandboxed frame at 1280px wide, scaled to the
-   mat-framed inner preview width and cropped from the top. */
+/* ReportCardStill scales the sandboxed desktop viewport to cover this frame. */
 iframe.file-card-still {
-  position: absolute;
   inset: 0 auto auto 0;
-  width: 1280px;
-  height: 800px;
-  transform: scale(calc((var(--file-card-width) - 8) / 1280));
   transform-origin: top left;
 }
 /* A PDF's first page, as paper: 62% of the frame's width, centered and
