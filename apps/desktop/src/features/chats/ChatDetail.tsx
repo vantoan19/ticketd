@@ -1961,7 +1961,7 @@ function Conversation({
                   whisper.push(
                     <span
                       key="account"
-                      className="chat-fine inline-flex min-w-0 items-center gap-2 px-1"
+                      className="chat-fine inline-flex min-w-0 items-center gap-1.5"
                     >
                       <UserRound size={14} aria-hidden className="shrink-0" />
                       <span className="wrap-anywhere">

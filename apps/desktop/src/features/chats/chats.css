@@ -49,9 +49,21 @@
 .ticket-list.chat-pane > .ui-pane-header:not([data-leading]) {
   padding-inline: 12px;
 }
+.ticket-list.chat-pane
+  > .ui-pane-header:not([data-leading])
+  > .ui-pane-header-title
+  > [data-control] {
+  margin-inline-start: 0;
+}
+.ticket-list.chat-pane
+  > .ui-pane-header:not([data-leading])
+  > .ui-pane-header-title
+  > [data-slot="count"] {
+  margin-inline-start: 0;
+}
 .ticket-list.chat-pane [data-chat-list-scope] {
-  gap: 6px;
-  padding-inline: 6px;
+  gap: 4px;
+  padding-inline: 6px 4px;
 }
 .chat-pane > .ui-pane-header[data-title-editor]:has([data-slot="pane-search"]) {
   padding-inline-start: 8px;
@@ -1731,7 +1743,7 @@ button.web-source-pill {
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 8px;
-  padding: 0 6px;
+  padding: 0 4px;
 }
 .chat-tray-whisper .chat-plan-pill {
   height: auto;
@@ -2153,7 +2165,15 @@ button.web-source-pill {
   min-height: 76px;
 }
 .chat-new > div + div {
-  padding-top: 20px;
+  padding-top: 10px;
+}
+.chat-new-usage-row > [data-slot="button"][data-size="compact-wrap"] {
+  margin-inline-start: -6px;
+  padding-inline: 6px;
+}
+.chat-new-usage-row
+  > [data-slot="button"][data-size="icon-compact"]:first-child {
+  margin-inline-start: -7px;
 }
 @media (max-width: 640px) {
   .chat-new {
@@ -2206,6 +2226,9 @@ button.web-source-pill {
   margin-top: -4px;
 }
 @media (pointer: fine) {
+  .chat-new .chat-chips {
+    margin-inline-start: -6px;
+  }
   .chat-new .chat-chips > [data-size="xs"],
   .chat-new .chat-chips > div > [data-size="xs"] {
     height: 28px;
@@ -3923,12 +3946,26 @@ button.web-source-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-left: 10px;
+  margin-left: 2px;
   font-size: var(--text-meta);
   line-height: var(--text-meta-line);
   color: var(--foreground);
   white-space: nowrap;
   flex: none;
+}
+
+.chat-pane > [data-chat-compact] .chat-head-status,
+.chat-pane[data-width~="max-460"] .chat-head-status {
+  margin-left: 0;
+}
+
+.chat-pane > [data-chat-compact] .chat-head-status > span,
+.chat-pane[data-width~="max-460"] .chat-head-status > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .chat-head-status > svg {
