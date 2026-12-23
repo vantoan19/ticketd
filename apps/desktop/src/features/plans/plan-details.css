@@ -84,3 +84,33 @@
 .plan-details-mono {
   font-family: var(--font-mono);
 }
+.plan-blocker-row {
+  align-items: flex-start;
+  height: auto;
+  min-height: 30px;
+  padding-block: 6px;
+  white-space: normal;
+}
+.plan-blocker-row > .main-details-row-icon {
+  margin-top: 2px;
+}
+.plan-blocker-row .main-details-row-label {
+  flex: none;
+  white-space: normal;
+  line-height: 1.35;
+}
+.plan-blocker-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.plan-blocker-sub {
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

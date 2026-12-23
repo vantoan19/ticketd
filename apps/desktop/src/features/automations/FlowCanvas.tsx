@@ -8,7 +8,6 @@ import {
   type ReactNode,
 } from "react";
 import {
-  Background,
   BaseEdge,
   getSmoothStepPath,
   getStraightPath,
@@ -794,9 +793,7 @@ export function FlowCanvas({
             zoomOnDoubleClick={false}
             deleteKeyCode={null}
             proOptions={{ hideAttribution: true }}
-          >
-            <Background />
-          </ReactFlow>
+          />
           {/* After the steps in the Tab order. */}
           <FlowView shape={shape} selected={selected} />
         </ReactFlowProvider>

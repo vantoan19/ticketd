@@ -14,20 +14,39 @@ import "@/features/settings/pages/appearance.css";
 
 type Resolved = "light" | "dark";
 
-/** Small token-scoped windows; System shows its light and dark halves together. */
+/** Small token-scoped Board windows; System shows its light and dark halves together. */
 function MiniScreen({ theme }: { theme: Resolved }) {
   return (
     <span className="mini-screen" data-theme-preview={theme}>
-      <span className="mini-side">
+      <span className="mini-bar">
         <i />
-        <i data-on="" />
+        <i />
         <i />
       </span>
-      <span className="mini-pane">
-        <b data-head="" />
-        <b />
-        <b />
-        <b />
+      <span className="mini-body">
+        <span className="mini-side">
+          <i />
+          <i data-on="" />
+          <i />
+          <i />
+        </span>
+        <span className="mini-board">
+          <span className="mini-col">
+            <b data-head="" />
+            <b data-card="" />
+            <b data-card="" />
+          </span>
+          <span className="mini-col">
+            <b data-head="" />
+            <b data-card="" />
+            <b data-card="" />
+            <b data-card="" />
+          </span>
+          <span className="mini-col">
+            <b data-head="" />
+            <b data-card="" />
+          </span>
+        </span>
       </span>
     </span>
   );
@@ -54,17 +73,24 @@ function ThemeMini({ theme }: { theme: "system" | Resolved }) {
 function LayoutMini({ split = false }: { split?: boolean }) {
   return (
     <span className="mini-screen layout-mini" aria-hidden="true">
-      {split && (
-        <span className="mini-side">
-          <i />
-          <i data-on="" />
-          <i />
+      <span className="mini-bar">
+        <i />
+        <i />
+        <i />
+      </span>
+      <span className="mini-body">
+        {split && (
+          <span className="mini-side">
+            <i />
+            <i data-on="" />
+            <i />
+          </span>
+        )}
+        <span className="mini-pane">
+          <b data-head="" />
+          <b />
+          <b />
         </span>
-      )}
-      <span className="mini-pane">
-        <b data-head="" />
-        <b />
-        <b />
       </span>
     </span>
   );

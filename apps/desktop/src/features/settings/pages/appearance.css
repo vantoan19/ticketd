@@ -2,6 +2,7 @@
 
 /* Theme miniatures use the same scoped tokens as the full application. */
 .mini {
+  position: relative;
   display: flex;
   height: 96px;
   overflow: hidden;
@@ -9,61 +10,96 @@
 .mini-screen {
   display: flex;
   flex: 1;
+  flex-direction: column;
   min-width: 0;
+  overflow: hidden;
+}
+.mini-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  height: 12px;
+  padding-inline: 6px;
+}
+.mini-bar i {
+  display: block;
+  width: 4px;
+  height: 4px;
+}
+.mini-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
   gap: 5px;
-  padding: 8px;
+  padding: 5px;
 }
 .layout-mini {
-  min-height: 52px;
+  height: 54px;
+  min-height: 54px;
   border-radius: var(--radius);
-  background: var(--recessed);
-  box-shadow: var(--shadow-border-base);
+}
+.layout-mini .mini-body {
+  padding: 4px;
 }
 .layout-mini .mini-pane {
-  padding: 4px;
+  padding: 5px 6px;
 }
 .mini-side {
   display: flex;
-  flex: 0 0 22px;
+  flex: 0 0 28px;
   flex-direction: column;
   gap: 4px;
-  padding-top: 4px;
+  padding: 4px 2px 0;
 }
 .mini-side i,
 .mini-pane b {
   display: block;
   height: 4px;
 }
+.mini-board {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.mini-col {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 4px;
+}
+.mini-col b[data-head] {
+  display: block;
+  width: 55%;
+  height: 3px;
+  margin-bottom: 1px;
+}
+.mini-col b[data-card] {
+  display: block;
+  height: 14px;
+}
 .mini-pane {
   display: flex;
   flex: 1;
   min-width: 0;
   flex-direction: column;
-  gap: 5px;
-  padding: 8px;
+  gap: 4px;
+  padding: 6px;
 }
 .mini-pane b[data-head] {
-  width: 60%;
+  width: 58%;
 }
 .mini-pane b:last-child {
-  width: 80%;
+  width: 78%;
 }
-.mini[data-system] .mini-screen:first-child {
-  padding-right: 0;
+/* System splits light and dark diagonally across one full miniature Board. */
+.mini[data-system] .mini-screen {
+  position: absolute;
+  inset: 0;
 }
 .mini[data-system] .mini-screen:last-child {
-  padding-left: 0;
-}
-.mini[data-system] .mini-screen:last-child .mini-side {
-  display: none;
-}
-
-.mini[data-system] .mini-pane b:last-child {
-  display: none;
-}
-.mini[data-system] .mini-screen:first-child .mini-pane b[data-head] {
-  width: 70%;
-}
-.mini[data-system] .mini-screen:last-child .mini-pane b[data-head] {
-  width: 50%;
+  clip-path: polygon(58% 0, 100% 0, 100% 100%, 42% 100%);
 }

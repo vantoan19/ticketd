@@ -217,7 +217,7 @@
   /* Menus and pickers float over the shared docked surface. */
   --popover: var(--surface);
   --scrim-soft: rgb(17 17 17 / 14%);
-  --scrim-blur: 0px;
+  --scrim-blur: 8px;
   --popover-foreground: var(--foreground);
   /* Hover on selectable rows and cards: quieter than the --accent selection. */
   --hover: #f5f5f5;
@@ -226,6 +226,7 @@
   --tooltip-foreground: #fff;
   --radius: 7px;
   --radius-card: 9px;
+  --tag-radius: 4px;
   --control-height: 28px;
   --sidebar-row-height: 32px;
   --text-sidebar: 14px;
@@ -557,7 +558,7 @@
   --surface: var(--background);
   --popover: #191919;
   --scrim-soft: rgb(0 0 0 / 43%);
-  --scrim-blur: 0px;
+  --scrim-blur: 8px;
   --hover: #232323;
   --tooltip: #2e2e2e;
   --tooltip-foreground: #f5f5f5;
@@ -5477,12 +5478,11 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   color: var(--muted-foreground);
 }
 .create-description {
-  background: var(--surface);
-  border-radius: var(--radius);
-  box-shadow: inset var(--shadow-border-base);
+  background: transparent;
+  box-shadow: none;
 }
 .create-description:focus-within {
-  outline: var(--focus-field-outline-width) solid var(--input-focus);
+  outline: none;
 }
 .create-description .markdown-editor {
   --text-editor: var(--text-meta);
@@ -5492,7 +5492,7 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 }
 .create-description .rich-document {
   min-height: 32px;
-  padding: 8px 10px 0;
+  padding: 4px 0 0;
 }
 .ui-dialog[data-surface="capture"] .markdown-editor,
 .ui-dialog[data-surface="modal-capture"] .markdown-editor {

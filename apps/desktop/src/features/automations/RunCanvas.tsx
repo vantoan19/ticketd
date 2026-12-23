@@ -1,7 +1,6 @@
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import { useEffect, useRef, useState } from "react";
 import {
-  Background,
   Handle,
   Position,
   ReactFlow,
@@ -270,9 +269,7 @@ export function RunCanvas({
           zoomOnDoubleClick={false}
           deleteKeyCode={null}
           proOptions={{ hideAttribution: true }}
-        >
-          <Background />
-        </ReactFlow>
+        />
         {/* A run's steps never change, so only the canvas's size refits it. */}
         <FlowView shape="" selected={selected} start={ran} followSelection />
       </ReactFlowProvider>

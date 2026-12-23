@@ -118,8 +118,8 @@ mod relationships;
 pub use relationships::RelationshipKind;
 mod search;
 pub use search::{
-    ActiveTicket, Availability, PrerequisiteCounts, SourcePill, TicketFilter, TicketOrder,
-    TicketRow, TicketTagGroupFilter,
+    ActiveTicket, Availability, BoardCardImage, PrerequisiteCounts, SourcePill, TicketFilter,
+    TicketOrder, TicketRow, TicketTagGroupFilter,
 };
 mod sync_files;
 pub use sync_files::{MissingTarget, SyncKind, SyncPart, SyncPartKind, SyncRecord, SyncValue};

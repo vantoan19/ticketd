@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { MainObjectHeaderControls } from "@/features/tabs/MainObjectWorkspace";
 import { StatusIcon } from "./StatusIcon";
+import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   PaneHeader,
@@ -95,6 +96,7 @@ export function TicketHeader({
   onReturn,
   onClose,
   onOpenGraph,
+  onOpenTicket,
   position = null,
   outsideResults = false,
   onAdjacent,
@@ -144,6 +146,8 @@ export function TicketHeader({
   onClose: () => void;
   /** Opens the ticket's graph; without it the menu leaves the entry out. */
   onOpenGraph?: () => void;
+  /** Opens the full ticket from a Board side preview. */
+  onOpenTicket?: (() => void) | undefined;
   /** A ticket that is the main object has a Tabs panel; its toggle ends the header. */
   tabsOpen?: boolean | undefined;
   tabsRunningTerminal?: boolean | undefined;
@@ -630,6 +634,16 @@ export function TicketHeader({
             )}
             {selected && (
               <div className="detail-actions">
+                {ticket && onOpenTicket && (
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant="outline"
+                    onClick={onOpenTicket}
+                  >
+                    Open ticket
+                  </Button>
+                )}
                 {ticket && !compact && (
                   <span className="ticket-header-divider" aria-hidden="true" />
                 )}

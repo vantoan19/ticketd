@@ -2,9 +2,22 @@
 
 .mini {
   border-radius: var(--radius-card);
+  box-shadow: var(--shadow-border-base);
 }
 .mini-screen {
   background: var(--background);
+}
+.layout-mini {
+  background: var(--recessed);
+  box-shadow: var(--shadow-border-base);
+}
+.mini-bar {
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.mini-bar i {
+  border-radius: var(--radius-pill);
+  background: var(--track);
 }
 .mini-side i,
 .mini-pane b {
@@ -14,17 +27,24 @@
 .mini-side i[data-on] {
   background: var(--accent);
 }
+.mini-col {
+  border-radius: var(--radius-segment);
+  background: var(--recessed);
+}
+.mini-col b[data-head] {
+  border-radius: var(--radius-segment);
+  background: var(--muted-foreground);
+}
+.mini-col b[data-card] {
+  border-radius: var(--radius-segment);
+  background: var(--card);
+  box-shadow: var(--shadow-border-base);
+}
 .mini-pane {
   border-radius: var(--radius);
   background: var(--surface);
-  border-inline-start: 1px solid var(--border);
+  box-shadow: var(--shadow-border-base);
 }
 .mini-pane b[data-head] {
   background: var(--foreground);
-}
-.mini[data-system] .mini-screen:first-child .mini-pane {
-  border-radius: var(--radius) 0 0 var(--radius);
-}
-.mini[data-system] .mini-screen:last-child .mini-pane {
-  border-radius: 0 var(--radius) var(--radius) 0;
 }

@@ -469,6 +469,7 @@ export function TicketDetails({
                   {...(openGraph && {
                     onOpenGraph: () => showGraph(selected),
                   })}
+                  {...(peek && { onOpenTicket: pageActions.expand })}
                   position={position}
                   outsideResults={outsideResults}
                   projects={projects}

@@ -137,6 +137,35 @@ export function PlanDetailsSidebar({
   const ticketDocuments = (view?.documents ?? []).filter(
     (doc) => !doc.trashed && doc.id !== specId && doc.origin_ticket?.trim(),
   );
+  const blockers = useMemo(() => {
+    const blocked = work?.sections.blocked ?? [];
+    const byRef = new Map<
+      string,
+      {
+        reference: string;
+        title: string;
+        status: View["members"][number]["status"];
+        dependents: string[];
+      }
+    >();
+    for (const item of blocked) {
+      for (const blocker of item.waitsOn) {
+        const existing = byRef.get(blocker.reference);
+        if (existing) {
+          if (!existing.dependents.includes(item.ticket.reference))
+            existing.dependents.push(item.ticket.reference);
+        } else {
+          byRef.set(blocker.reference, {
+            reference: blocker.reference,
+            title: blocker.title,
+            status: blocker.status,
+            dependents: [item.ticket.reference],
+          });
+        }
+      }
+    }
+    return [...byRef.values()];
+  }, [work]);
   const memberFiles = files.groups.flatMap((group) =>
     group.files.map((file) => ({ file, reference: group.reference })),
   );
@@ -194,6 +223,41 @@ export function PlanDetailsSidebar({
           <p className="main-details-empty">Loading progress…</p>
         )}
       </MainObjectDetailsSection>
+
+      {blockers.length > 0 && (
+        <MainObjectDetailsSection title="Blockers" count={blockers.length}>
+          <ul className="main-details-list" aria-label="Plan blockers">
+            {blockers.map((blocker) => (
+              <li key={blocker.reference}>
+                <button
+                  type="button"
+                  className="main-details-row plan-blocker-row"
+                  onClick={() => {
+                    onNavigate?.();
+                    onOpenTicket?.(blocker.reference);
+                  }}
+                >
+                  <span className="main-details-row-icon" aria-hidden="true">
+                    <StatusIcon status={blocker.status} size={14} decorative />
+                  </span>
+                  <span className="plan-blocker-text">
+                    <span className="main-details-row-label">
+                      {blocker.title}
+                    </span>
+                    <span className="plan-blocker-sub">
+                      <span className="plan-details-mono">
+                        {blocker.reference}
+                      </span>
+                      {" · Blocks "}
+                      {blocker.dependents.join(", ")}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </MainObjectDetailsSection>
+      )}
 
       <MainObjectDetailsSection title="Spec">
         {spec ? (

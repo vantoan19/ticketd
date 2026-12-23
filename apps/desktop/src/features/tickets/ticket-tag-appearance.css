@@ -108,6 +108,7 @@ button.ticket-tag-icon-only:focus-visible {
   min-width: 0;
   padding: 2px 7px;
   border: 0;
+  border-radius: var(--tag-radius);
   background: var(--chip-well);
   color: var(--muted-foreground);
   font-size: var(--text-caption);

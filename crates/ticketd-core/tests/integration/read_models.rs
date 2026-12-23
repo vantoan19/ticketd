@@ -1150,6 +1150,7 @@ fn a_ticket_row_says_what_the_full_ticket_says_without_its_body() {
                                 .count(),
                         },
                         publication_pending: ticket.publication.is_some(),
+                        cover_image: None,
                         first_unresolved: ticket
                             .prerequisites
                             .iter()

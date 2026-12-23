@@ -330,8 +330,8 @@
 }
 .auto-editor .flow-zoom {
   position: static;
-  align-self: flex-start;
-  margin: 0 16px 16px;
+  align-self: center;
+  margin: 0 auto 16px;
 }
 /* The bar across the top of the canvas: switched off, not saved, changed
    elsewhere. Narrow, its buttons go under the sentence instead of squeezing it;
@@ -492,6 +492,19 @@
   position: absolute;
   top: 6px;
   right: 6px;
+  opacity: 0;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.flow-card:hover .flow-card-menu,
+.flow-card:focus-within .flow-card-menu,
+.flow-card[data-selected] .flow-card-menu,
+.flow-card-menu:has([data-state="open"]) {
+  opacity: 1;
+}
+@media (hover: none) {
+  .flow-card-menu {
+    opacity: 1;
+  }
 }
 
 /* The + on a line shows on hover and on keyboard focus; the + that ends a path

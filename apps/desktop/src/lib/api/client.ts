@@ -499,6 +499,16 @@ const ticketRowSchema = lazySchema(() =>
     latest_update: latestUpdateSchema.nullable(),
     first_unresolved: ticketSchema.shape.prerequisites.element.nullable(),
     publication_pending: z.boolean(),
+    cover_image: z
+      .object({
+        id: z.string(),
+        display_name: z.string(),
+        original_filename: z.string(),
+        locator: z.string(),
+        image_count: z.number().int().positive(),
+      })
+      .nullable()
+      .optional(),
     /** Current ownership and the source fields used by a row. */
     source: z
       .object({

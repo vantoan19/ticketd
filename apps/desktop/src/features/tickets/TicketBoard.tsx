@@ -30,6 +30,8 @@ import {
 import { useTicketAgentDigest } from "@/features/chats/use-ticket-agents";
 import { TicketAgentSignal } from "./TicketAgentSignal";
 import { linkedTicketSignal } from "./ticket-agent-state";
+import { useNearStill } from "@/features/attachments/attachment-still";
+import type { Attachment } from "@/lib/api/attachments";
 import { useInboxAttention } from "./use-inbox-attention";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { Card } from "@/components/ui/card";
@@ -1433,6 +1435,9 @@ const BoardCard = memo(function BoardCard({
                 </span>
               )}
             </span>
+            {"cover_image" in ticket && ticket.cover_image && (
+              <BoardCardMedia image={ticket.cover_image} />
+            )}
             {(hasContext || footerTags.length > 0) && (
               <span
                 className="board-card-footer"
@@ -1578,6 +1583,63 @@ const BoardCard = memo(function BoardCard({
     </TakesItsInitial>
   );
 });
+
+function BoardCardMedia({
+  image,
+}: {
+  image: NonNullable<
+    Extract<BrowseTicket, { cover_image?: unknown }>["cover_image"]
+  >;
+}) {
+  const file = useMemo<Attachment>(
+    () => ({
+      id: image.id,
+      display_name: image.display_name,
+      original_filename: image.original_filename,
+      size_bytes: 1,
+      kind: "local_snapshot",
+      uploaded_copy: false,
+      locator: image.locator,
+      quarantined: false,
+      purge_state: "retained",
+      added_at: null,
+    }),
+    [image.id, image.display_name, image.original_filename, image.locator],
+  );
+  const { ref, still } = useNearStill(file, "picture");
+  const picture = still?.kind === "image" ? still : null;
+  return (
+    <span className="board-card-media">
+      <span
+        ref={ref}
+        className="board-card-media-frame"
+        data-loaded={picture?.loaded || undefined}
+        aria-hidden="true"
+      >
+        {!picture?.loaded && <DesktopIcon name="Image" size={16} />}
+        {picture && (
+          <img
+            key={picture.url}
+            src={picture.url}
+            hidden={!picture.loaded}
+            alt=""
+            onLoad={picture.onLoad}
+            onError={picture.onError}
+          />
+        )}
+      </span>
+      <span className="board-card-media-caption">
+        <DesktopIcon name="Image" size={14} />
+        <span className="board-card-media-name">{image.display_name}</span>
+        {image.image_count > 1 && (
+          <span className="board-card-media-count">
+            {image.image_count} images
+          </span>
+        )}
+      </span>
+    </span>
+  );
+}
 
 /** The arrival fill plays after a flight lands, or after an entrance. */
 function arrivedAt(landed: number | undefined, entered: boolean | null) {

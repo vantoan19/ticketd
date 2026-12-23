@@ -27,7 +27,11 @@ import { DraftRecoveryProvider } from "@/lib/draft-recovery";
 import type { DraftRetention } from "@/lib/api/attachments";
 import { isMacPlatform } from "@/lib/platform";
 
-const bridge = vi.hoisted(() => ({ invoke: vi.fn(), request: vi.fn() }));
+const bridge = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  request: vi.fn(),
+  directRows: false,
+}));
 // Counts reads of the spring tokens; each one still reads the real tokens.
 vi.mock("@/lib/motion-tokens", async (original) => {
   const actual = await original<typeof import("@/lib/motion-tokens")>();
@@ -35,7 +39,7 @@ vi.mock("@/lib/motion-tokens", async (original) => {
 });
 vi.mock("@tauri-apps/api/core", async () => {
   const { withTicketRowFixtures } = await import("@/test/ticket-row-fixtures");
-  const invoke = withTicketRowFixtures(bridge.invoke);
+  const invoke = withTicketRowFixtures(bridge.invoke, () => bridge.directRows);
   return {
     invoke: (command: string, args: unknown) => {
       bridge.request(command, args);
@@ -138,6 +142,7 @@ function counts(items: Ticket[]) {
 }
 beforeEach(() => {
   vi.useFakeTimers();
+  bridge.directRows = false;
   saved = [ticket(1), ticket(2, "In review")];
   change = 0;
   readOverride = null;
@@ -3324,4 +3329,73 @@ test("a failed count refresh keeps saved totals without promising a stale page s
   fireEvent.click(todo.getByRole("button", { name: "Show more Todo" }));
   await settle();
   expect(todo.getAllByRole("button", { name: /^T-KQ\d+/ })).toHaveLength(100);
+});
+
+test("board cards show a raster cover image caption and count only when cover_image is present", async () => {
+  const { compactFixture } = await import("@/test/ticket-row-fixtures");
+  bridge.directRows = true;
+  saved = [ticket(1), ticket(2, "In review")];
+  const defaultInvoke = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(
+    async (
+      command: string,
+      args?: { filter?: FindFilter; withContinuation?: boolean; id?: string },
+    ) => {
+      if (command === "attachment_preview" && args?.id === "att-cover") {
+        return {
+          attachment: {
+            id: "att-cover",
+            display_name: "Board preview",
+            original_filename: "board-preview.png",
+            size_bytes: 1,
+            kind: "local_snapshot",
+            uploaded_copy: false,
+            locator: "local/board-preview.png",
+            quarantined: false,
+            purge_state: "retained",
+            added_at: null,
+          },
+          status: "missing",
+          media_type: null,
+          can_open: false,
+          message: null,
+          usage: { total: 0, entries: [], legacy_drafts_pending: false },
+        };
+      }
+      if (command === "find_ticket_rows" && args?.filter) {
+        const rows = matching(args.filter).map((item) => ({
+          ...compactFixture(item),
+          ...(item.reference === "T-KQ2"
+            ? {
+                cover_image: {
+                  id: "att-cover",
+                  display_name: "Board preview",
+                  original_filename: "board-preview.png",
+                  locator: "local/board-preview.png",
+                  image_count: 2,
+                },
+              }
+            : {}),
+        }));
+        return args.withContinuation ? { rows, next_offset: null } : rows;
+      }
+      return defaultInvoke(command, args as never);
+    },
+  );
+  render(<App />);
+  await settle();
+  await showBoard();
+  const withImage = document.querySelector(
+    '[data-ticket-reference="T-KQ2"]',
+  ) as HTMLElement;
+  const withoutImage = document.querySelector(
+    '[data-ticket-reference="T-KQ1"]',
+  ) as HTMLElement;
+  expect(withImage.querySelector(".board-card-media-name")?.textContent).toBe(
+    "Board preview",
+  );
+  expect(withImage.querySelector(".board-card-media-count")?.textContent).toBe(
+    "2 images",
+  );
+  expect(withoutImage.querySelector(".board-card-media")).toBeNull();
 });

@@ -486,7 +486,9 @@ function RecoveredCreateTicketDialog({
       <div className="create-form flex flex-col gap-4">
         <fieldset disabled={fieldsLocked} className="contents">
           <Field data-disabled={fieldsLocked}>
-            <FieldLabel htmlFor="create-title">Title</FieldLabel>
+            <FieldLabel htmlFor="create-title" className="sr-only">
+              Title
+            </FieldLabel>
             <Input
               id="create-title"
               variant="ticket-title"
@@ -500,7 +502,7 @@ function RecoveredCreateTicketDialog({
             />
           </Field>
           <Field data-disabled={fieldsLocked}>
-            <FieldTitle>Description</FieldTitle>
+            <FieldTitle className="sr-only">Description</FieldTitle>
             <div
               // The editor owns its keys (Enter, slash menu, IME, Escape,
               // CodeMirror bindings), so they stop here. The one exception is

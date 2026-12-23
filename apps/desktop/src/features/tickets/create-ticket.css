@@ -12,10 +12,26 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  min-height: 64px;
+  min-height: 112px;
+  background: transparent;
+  box-shadow: none;
+}
+.create-description:focus-within {
+  outline: none;
+}
+.create-description .markdown-editor {
+  background: transparent;
+  box-shadow: none;
+  padding-inline: 0;
+}
+.create-description .markdown-editor .rich-document {
+  padding: 4px 0 0;
+}
+.create-description .markdown-editor:has(.rich-document:focus-visible) {
+  outline: none;
 }
 .ui-dialog[data-surface="create"][data-expanded] .create-description {
-  min-height: 120px;
+  min-height: 168px;
 }
 .create-description > [role="status"] {
   min-height: 0;
@@ -38,13 +54,13 @@
 }
 
 .create-form {
-  gap: 10px;
-}
-.create-form [data-slot="field"] {
   gap: 6px;
 }
+.create-form [data-slot="field"] {
+  gap: 0;
+}
 .create-properties {
-  padding-top: 4px;
+  padding-top: 8px;
 }
 .create-properties .ui-button {
   gap: 6px;

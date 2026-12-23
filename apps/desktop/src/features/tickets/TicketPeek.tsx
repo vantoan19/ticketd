@@ -9,7 +9,6 @@ export function TicketPeek({
   children,
   properties,
   beforeTitle,
-  onOpen,
   select,
   revision,
 }: {
@@ -45,12 +44,12 @@ export function TicketPeek({
           )}
         </div>
       </div>
-      <TicketPeekFooter onOpen={onOpen} />
+      <TicketPeekFooter />
     </>
   );
 }
 
-function TicketPeekFooter({ onOpen }: { onOpen: () => void }) {
+function TicketPeekFooter() {
   const counts = useOpenTicket("peekCounts");
   const evidence = useOpenTicket("evidence");
   const updates = useOpenTicket("activityUpdateCount", true);
@@ -88,9 +87,6 @@ function TicketPeekFooter({ onOpen }: { onOpen: () => void }) {
       ) : (
         <Skeleton className="h-4 w-48" />
       )}
-      <Button type="button" size="compact" variant="outline" onClick={onOpen}>
-        Open ticket
-      </Button>
     </div>
   );
 }

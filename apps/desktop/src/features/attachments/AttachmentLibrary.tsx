@@ -889,7 +889,7 @@ function Library({
   const header = (
     <PaneHeader
       title={quarantined ? "Quarantine" : "Files"}
-      hideTitle={!quarantined}
+      hideTitle={false}
       leading={
         quarantined ? (
           <ReturnCrumb origin="Files" onReturn={leaveQuarantine} />
@@ -997,24 +997,24 @@ function Library({
           )}
         </>
       }
-    >
-      {!searching && !quarantined && (
-        <SegmentedControl
-          aria-label="Files view"
-          className="auto-cols-auto"
-          value={view}
-          onValueChange={setView}
-          options={[
-            {
-              value: "current",
-              label: "Current work",
-              ...(current.work ? { count: current.work.current } : {}),
-            },
-            { value: "recent", label: "Recent" },
-          ]}
-        />
-      )}
-    </PaneHeader>
+    />
+  );
+  const viewTabs = !searching && !quarantined && (
+    <div className="attachment-view-bar">
+      <SegmentedControl
+        aria-label="Files view"
+        value={view}
+        onValueChange={setView}
+        options={[
+          {
+            value: "current",
+            label: "Current work",
+            ...(current.work ? { count: current.work.current } : {}),
+          },
+          { value: "recent", label: "Recent" },
+        ]}
+      />
+    </div>
   );
   const renderRow = (
     row: AttachmentSearchResult | AttachmentBrowseRow,
@@ -1458,6 +1458,7 @@ function Library({
         }}
       >
         {header}
+        {viewTabs}
         {(fileType !== "all" || tagFilter) && (
           <div
             className="attachment-chip-row flex-wrap"
