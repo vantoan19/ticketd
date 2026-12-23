@@ -165,7 +165,7 @@ export function useDiscussions({
 
   const start = async () => {
     const words = draft.trim();
-    if (!source || !words) return;
+    if (!source || !words) return false;
     const on = target?.source ?? source;
     const passage = target?.selection ?? null;
     const saved = await write(
@@ -177,6 +177,7 @@ export function useDiscussions({
       setDraft("");
       setTarget(null);
     }
+    return saved;
   };
 
   const ask = async (agentId: string, excluded: string[]) => {

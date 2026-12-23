@@ -135,16 +135,15 @@ export function Thread({
 
   const send = async () => {
     const words = reply.trim();
-    if (!words) return;
+    if (!words) return false;
     const parent = first?.id ?? null;
-    if (
-      await write(
-        JSON.stringify(["reply", id, words]),
-        "add the reply",
-        (requestId) => discussions.reply(id, parent, words, requestId),
-      )
-    )
-      setReply("");
+    const saved = await write(
+      JSON.stringify(["reply", id, words]),
+      "add the reply",
+      (requestId) => discussions.reply(id, parent, words, requestId),
+    );
+    if (saved) setReply("");
+    return saved;
   };
 
   const ask = async (

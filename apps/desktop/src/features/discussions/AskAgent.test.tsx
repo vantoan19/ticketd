@@ -372,4 +372,46 @@ describe("asking a saved Agent from a discussion", () => {
       ),
     );
   });
+
+  it("keeps a skipped item and the change target with the draft until it is sent", async () => {
+    vi.mocked(discussions.list).mockResolvedValue(page(discussion));
+    vi.mocked(agentRequests.list).mockResolvedValue([
+      request({ state: "answered" }),
+    ]);
+    render(<Wrapped />);
+    await openPanel();
+    await screen.findByRole("button", { name: "Send to Payment Reviewer" });
+    type("Your reply", "Cap retries.");
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Reply only" }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    fireEvent.click(
+      await screen.findByRole("menuitemradio", {
+        name: "Change this Document",
+      }),
+    );
+    // The reply's Context, below the new comment's own composer.
+    fireEvent.click(screen.getByRole("button", { name: "Context" }));
+    const quoted = await screen.findByRole("region", {
+      name: "Quoted from the Document",
+    });
+    fireEvent.click(quoted.querySelector("input")!);
+    fireEvent.click(screen.getByRole("button", { name: "Close comments" }));
+    await openPanel();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Send to Payment Reviewer" }),
+    );
+    await waitFor(() =>
+      expect(agentRequests.send).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          excluded: ["discussion:new:passage"],
+          change: { kind: "document", id: "doc" },
+        }),
+      ),
+    );
+    // Both were for that one message.
+    await screen.findByRole("button", { name: "Reply only" });
+  });
 });

@@ -34,6 +34,14 @@ import { Composer } from "./Thread";
 
 const NOBODY = "";
 const WITHHELD_MEMORY = "memory:withheld";
+const NOTHING_LEFT: { agentId: string; ids: string[] } = {
+  agentId: NOBODY,
+  ids: [],
+};
+const NO_CHANGE: { agentId: string; target: ChangeTarget | null } = {
+  agentId: NOBODY,
+  target: null,
+};
 /** An "@" being typed at the end of the words. */
 const MENTION = /(?:^|\s)@([\p{L}\p{N}_-]*)$/u;
 
@@ -85,7 +93,8 @@ export function AskComposer({
   placeholder: string;
   value: string;
   onChange: (value: string) => void;
-  onComment: () => Promise<void>;
+  /** Resolves to whether the words were saved. */
+  onComment: () => Promise<boolean>;
   onAsk: (
     agentId: string,
     excluded: string[],
@@ -99,12 +108,12 @@ export function AskComposer({
   const [choice, setChoice] = useKept<string | null>(`to:${keptKey}`, null);
   const chosen = choice === null ? defaultAgentId : choice;
   const agent = agents.find((candidate) => candidate.id === chosen);
-  const [left, setLeft] = useState<{ agentId: string; ids: string[] }>({
-    agentId: NOBODY,
-    ids: [],
-  });
+  // What goes with the draft, kept with its words and only for the Agent it was
+  // chosen for.
+  const [left, setLeft] = useKept(`skip:${keptKey}`, NOTHING_LEFT);
   const excluded = agent && left.agentId === agent.id ? left.ids : [];
-  const [change, setChange] = useState<ChangeTarget | null>(null);
+  const [asking, setAsking] = useKept(`change:${keptKey}`, NO_CHANGE);
+  const change = agent && asking.agentId === agent.id ? asking.target : null;
 
   const partial = MENTION.exec(value)?.[1];
   const mentioned =
@@ -116,12 +125,15 @@ export function AskComposer({
             !(candidate.id === agent?.id && candidate.handle === partial),
         );
 
+  const sent = (done: boolean) => {
+    if (!done) return;
+    setLeft(NOTHING_LEFT);
+    setAsking(NO_CHANGE);
+  };
+  const keep = async () => sent(await onComment());
   const submit = async () => {
-    if (!agent) return onComment();
-    if (await onAsk(agent.id, excluded, change)) {
-      setLeft({ agentId: NOBODY, ids: [] });
-      setChange(null);
-    }
+    if (!agent) return keep();
+    sent(await onAsk(agent.id, excluded, change));
   };
 
   return (
@@ -194,7 +206,9 @@ export function AskComposer({
                   <ChangeChoice
                     documentId={changeDocumentId}
                     change={change}
-                    onChange={setChange}
+                    onChange={(target) =>
+                      setAsking({ agentId: agent.id, target })
+                    }
                   />
                 )}
                 <Context
@@ -210,7 +224,7 @@ export function AskComposer({
                   variant="ghost"
                   size="compact"
                   disabled={!value.trim()}
-                  onClick={() => void onComment()}
+                  onClick={() => void keep()}
                 >
                   Comment only
                 </Button>

@@ -140,7 +140,7 @@ export function useFileDiscussions({
 
   const start = async () => {
     const words = draft.trim();
-    if (!fileId || !words) return;
+    if (!fileId || !words) return false;
     const to = target(region ?? preview.draft ?? WHOLE);
     const saved = await write(
       JSON.stringify(["start", to, words]),
@@ -152,6 +152,7 @@ export function useFileDiscussions({
       setRegion(null);
       preview.clear();
     }
+    return saved;
   };
   const askAbout = (to: ReturnType<typeof target>) => ({
     discussionId: null,
