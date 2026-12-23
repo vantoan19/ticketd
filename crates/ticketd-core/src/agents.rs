@@ -13,7 +13,7 @@ use rusqlite::{Connection, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use crate::change_history::RevisionCause;
-use crate::format::{ChangeToken::Moves, Table, named::Migration};
+use crate::format::{ChangeToken::Moves, Table, add_column_if_missing, named::Migration};
 use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
 use crate::{AgentHarness, Error, Workspace, automations::AUTOMATION_NAME_LIMIT};
 
@@ -28,10 +28,12 @@ pub(crate) const ADVISERS: Migration = Migration {
     id: "agent-advisers",
     requires: &["agent-profiles"],
     apply: |tx| {
-        tx.execute_batch(
-            "ALTER TABLE automation_agents ADD COLUMN advisers TEXT NOT NULL DEFAULT '[]'",
-        )?;
-        Ok(())
+        add_column_if_missing(
+            tx,
+            "automation_agents",
+            "advisers",
+            "TEXT NOT NULL DEFAULT '[]'",
+        )
     },
     tables: &[Table::exported(
         "automation_agents",
@@ -61,16 +63,7 @@ fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
         ("chat_harness", "TEXT"),
         ("chat_model", "TEXT"),
     ] {
-        let present: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('automation_agents') WHERE name = ?1)",
-            [column],
-            |row| row.get(0),
-        )?;
-        if !present {
-            connection.execute_batch(&format!(
-                "ALTER TABLE automation_agents ADD COLUMN {column} {definition}"
-            ))?;
-        }
+        add_column_if_missing(connection, "automation_agents", column, definition)?;
     }
     Ok(())
 }
@@ -81,6 +74,31 @@ pub struct RunsWith {
     pub harness: AgentHarness,
     /// `None` is the Chat app's own default model.
     pub model: Option<String>,
+}
+
+impl RunsWith {
+    /// What "Runs with" becomes when a change names the app, the model or both; `None`
+    /// when it names neither. Another Chat app has other models, so changing the app
+    /// drops the model.
+    pub fn changed(
+        current: Option<&Self>,
+        harness: Option<AgentHarness>,
+        model: Option<String>,
+    ) -> Option<Self> {
+        if harness.is_none() && model.is_none() {
+            return None;
+        }
+        let harness = harness
+            .or_else(|| current.map(|current| current.harness.clone()))
+            .unwrap_or_default();
+        let kept = current
+            .filter(|current| current.harness == harness)
+            .and_then(|current| current.model.clone());
+        Some(Self {
+            model: model.or(kept),
+            harness,
+        })
+    }
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]

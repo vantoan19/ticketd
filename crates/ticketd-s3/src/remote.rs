@@ -55,6 +55,7 @@ fn subfolder(kind: RemoteKind) -> &'static str {
         RemoteKind::AttachmentTags => "attachment_tags",
         RemoteKind::TicketTagAppearance => "ticket_tag_appearances",
         RemoteKind::RecordOrigin => "record_origins",
+        RemoteKind::Discussion => "discussions",
         RemoteKind::Attachment => "attachments",
         RemoteKind::Devices => "devices",
     }
@@ -76,6 +77,7 @@ fn extension(kind: RemoteKind) -> &'static str {
         | RemoteKind::TicketTagLayout
         | RemoteKind::AttachmentTags
         | RemoteKind::RecordOrigin
+        | RemoteKind::Discussion
         | RemoteKind::TicketTagAppearance => ".md",
     }
 }
@@ -95,6 +97,7 @@ fn content_type(kind: RemoteKind) -> &'static str {
         | RemoteKind::TicketTagLayout
         | RemoteKind::AttachmentTags
         | RemoteKind::RecordOrigin
+        | RemoteKind::Discussion
         | RemoteKind::TicketTagAppearance => "text/markdown",
     }
 }

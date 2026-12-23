@@ -10,7 +10,7 @@ import type { ChangeTarget } from "./discussion-changes";
 import { discussionSourceSchema, type FileLocator } from "./discussions";
 import type { ValidatedWire } from "./validated-wire";
 
-const requestSchema = lazySchema(() =>
+export const requestSchema = lazySchema(() =>
   z.object({
     id: z.string(),
     discussion_id: z.string(),
@@ -28,6 +28,7 @@ const requestSchema = lazySchema(() =>
       "unanswered",
       "stopped",
     ]),
+    resumable: z.boolean(),
   }),
 );
 
@@ -94,6 +95,7 @@ export const agentRequests = {
     agentId: string,
     question: string,
     excluded: string[],
+    change: ChangeTarget | null = null,
   ) =>
     z.array(sectionSchema).parse(
       await invoke("agent_context_preview", {
@@ -105,6 +107,7 @@ export const agentRequests = {
         agentId,
         question,
         excluded,
+        change,
       }),
     ),
   send: async (

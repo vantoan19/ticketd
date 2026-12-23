@@ -7,7 +7,11 @@ import { MessageSquare, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
-import { discussions, type DiscussionSource } from "@/lib/api/discussions";
+import {
+  discussions,
+  type Discussion,
+  type DiscussionSource,
+} from "@/lib/api/discussions";
 import { agentRequests } from "@/lib/api/agent-requests";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { AskComposer } from "./AskComposer";
@@ -25,6 +29,16 @@ import {
   type Target,
 } from "./surface";
 import "./discussions.css";
+
+function isAt(selection: Selection, range: Range) {
+  const now = selection.rangeCount ? selection.getRangeAt(0) : null;
+  return (
+    now?.startContainer === range.startContainer &&
+    now.startOffset === range.startOffset &&
+    now.endContainer === range.endContainer &&
+    now.endOffset === range.endOffset
+  );
+}
 
 export function useDocumentDiscussions({
   documentId,
@@ -97,8 +111,13 @@ export function useDiscussions({
   // Also moves when an Agent's Chat does, so pickup is shown as it happens.
   const { revision } = useChatFeature();
   const [open, setOpen] = useState(false);
-  const [target, setTarget] = useState<Target | null>(null);
   const [draft, setDraft] = useKept(`comment:${source ? source.id : ""}`, "");
+  // The words' place is kept with them.
+  const [target, setTarget] = useKept<Target | null>(
+    `place:comment:${source ? source.id : ""}`,
+    null,
+  );
+  const written = draft.trim() !== "";
   const back = useReturnedDiscussion(source ? recordOf(source) : null);
   const [focus, setFocus] = useState<string | null>(null);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -128,6 +147,17 @@ export function useDiscussions({
     onScreen: open && active,
   });
 
+  // Where showing a discussion last left the selection.
+  const shown = useRef<Range | null>(null);
+  const show = useCallback(
+    (item: Discussion) => {
+      showPassage(surface.elementOf(item.source), item);
+      const now = root?.ownerDocument.getSelection();
+      shown.current = now?.rangeCount ? now.getRangeAt(0).cloneRange() : null;
+    },
+    [root, surface],
+  );
+
   // The last passage selected in the body stays chosen while the person types here.
   useEffect(() => {
     if (!root) return;
@@ -135,13 +165,17 @@ export function useDiscussions({
     const read = () => {
       const now = owner.getSelection();
       if (!now?.anchorNode || !root.contains(now.anchorNode)) return;
+      // Looking at a discussion's passage does not take the words' place away either.
+      if (written && shown.current && isAt(now, shown.current)) return;
       const at = surface.sourceAt(now.anchorNode);
       const selection = at && readSelection(at.element);
+      // With the panel closed, a click in the text does not take the words' place away.
+      if (!selection && !open && written) return;
       setTarget(at && selection ? { source: at.source, selection } : null);
     };
     owner.addEventListener("selectionchange", read);
     return () => owner.removeEventListener("selectionchange", read);
-  }, [root, surface]);
+  }, [root, surface, open, written, setTarget]);
 
   useMarks(root, items, surface.elementOf);
 
@@ -159,13 +193,13 @@ export function useDiscussions({
       onReturnToUpdate?.(
         item.source.id.slice(recordOf(item.source).length + 1),
       );
-    showPassage(surface.elementOf(item.source), item);
+    show(item);
     returned();
-  }, [back, items, root, surface, onReturnToUpdate]);
+  }, [back, items, root, show, onReturnToUpdate]);
 
   const start = async () => {
     const words = draft.trim();
-    if (!source || !words) return;
+    if (!source || !words) return false;
     const on = target?.source ?? source;
     const passage = target?.selection ?? null;
     const saved = await write(
@@ -177,6 +211,7 @@ export function useDiscussions({
       setDraft("");
       setTarget(null);
     }
+    return saved;
   };
 
   const ask = async (agentId: string, excluded: string[]) => {
@@ -206,10 +241,13 @@ export function useDiscussions({
     toggle.current?.focus();
   };
   /** Opens the panel to comment on another source in view, such as an update. */
-  const comment = useCallback((on: DiscussionSource) => {
-    setTarget({ source: on, selection: null });
-    setOpen(true);
-  }, []);
+  const comment = useCallback(
+    (on: DiscussionSource) => {
+      setTarget({ source: on, selection: null });
+      setOpen(true);
+    },
+    [setTarget],
+  );
   const elsewhere = target && source && !sameSource(target.source, source);
 
   const button = source && (
@@ -314,7 +352,7 @@ export function useDiscussions({
             whole={whole}
             reloadKey={`${threadKey}:${revision}`}
             write={write}
-            onShow={() => showPassage(surface.elementOf(item.source), item)}
+            onShow={() => show(item)}
             focused={item.id === focus}
             onSaved={reload}
             onOpenTicket={onOpenTicket}

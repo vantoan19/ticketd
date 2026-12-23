@@ -2209,25 +2209,12 @@ fn agent_changes(
     name: Option<String>,
     profile: AgentProfileArguments,
 ) -> Result<ticketd_core::AgentChanges, Box<dyn std::error::Error>> {
-    let runs_with = match (profile.runs_with, profile.model) {
-        (None, None) => None,
-        (harness, model) => {
-            let harness = match harness {
-                Some(harness) => harness.parse()?,
-                None => current
-                    .map(|agent| agent.runs_with.harness.clone())
-                    .unwrap_or_default(),
-            };
-            // Another Chat app has other models.
-            let kept = current
-                .filter(|agent| agent.runs_with.harness == harness)
-                .and_then(|agent| agent.runs_with.model.clone());
-            Some(ticketd_core::RunsWith {
-                harness,
-                model: model.or(kept),
-            })
-        }
-    };
+    let harness = profile.runs_with.map(|name| name.parse()).transpose()?;
+    let runs_with = ticketd_core::RunsWith::changed(
+        current.map(|agent| &agent.runs_with),
+        harness,
+        profile.model,
+    );
     Ok(ticketd_core::AgentChanges {
         name,
         handle: profile.handle,
@@ -2430,9 +2417,7 @@ impl Origin {
     }
 }
 
-/// Memories belong to their Agent and are managed by the person, so the harness of a
-/// Chat or an Automation run cannot read them through this command. It is a guard for
-/// well-behaved harnesses: a tool with the Workspace file can read more.
+/// Who may read or write memories is decided in the core.
 fn memory_command(
     workspace: &mut Workspace,
     origin: &Origin,
@@ -2449,11 +2434,10 @@ fn memory_command(
         all_projects,
     } = command
     {
-        let chat_id = origin
-            .chat_id
-            .as_deref()
-            .filter(|_| origin.automation_run_id.is_none())
-            .ok_or("only an Agent's Home Chat can offer a memory")?;
+        let chat_id = ticketd_core::memory_offering_chat(
+            origin.chat_id.as_deref(),
+            origin.automation_run_id.as_deref(),
+        )?;
         let scope = scope(project, all_projects).ok_or("choose a Project or --all-projects")?;
         let offered = workspace.suggest_home_chat_memory(
             chat_id,
@@ -2465,9 +2449,10 @@ fn memory_command(
         )?;
         return Ok(serde_json::json!({ "suggested": offered.id }).to_string());
     }
-    if origin.chat_id.is_some() || origin.automation_run_id.is_some() {
-        return Err("Agent memories are private to their owner and are not available inside a Chat or an Automation.".into());
-    }
+    ticketd_core::owner_memory_access(
+        origin.chat_id.as_deref(),
+        origin.automation_run_id.as_deref(),
+    )?;
     let memory = match command {
         MemoryCommand::Suggest { .. } => return Err("the suggestion was not made".into()),
         MemoryCommand::List { owner } => {

@@ -28,6 +28,7 @@ const adviceSchema = lazySchema(() =>
     ]),
     answer: z.string().nullable(),
     stop_unconfirmed: z.boolean(),
+    with_next_message: z.boolean(),
   }),
 );
 

@@ -57,6 +57,8 @@ impl Chats {
     /// Repeating `request_id` cannot send it twice.
     pub async fn request_agent(self: &Arc<Self>, send: AgentSend) -> Outcome<AgentRequest> {
         let host = self.host()?;
+        // An earlier Stop is saved first, so that it cannot take this request with it.
+        self.advice(host.clone()).save_stops().await?;
         let chats = Arc::clone(self);
         let question = send.question.clone();
         let request_id = send.request_id.clone();
@@ -212,6 +214,10 @@ impl Chats {
 
     /// Write settled answers to their discussions. Cheap when nothing is waiting.
     pub fn publish_agent_answers(&self) {
+        // A Stop that is not saved yet may cover one of them.
+        if self.started_host().is_some_and(|host| host.stops_unsaved()) {
+            return;
+        }
         let published = self
             .workspace()
             .and_then(|mut workspace| Ok(workspace.publish_agent_answers()?));

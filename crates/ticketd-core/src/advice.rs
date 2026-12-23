@@ -9,9 +9,10 @@
 
 use std::fmt::Write;
 
+use crate::chats::addressing::{ParticipantKey, quoted};
+use crate::participation::{profile_section, saved_input};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
@@ -135,6 +136,8 @@ pub struct Advice {
     pub answer: Option<String>,
     /// It was stopped, and the adviser's Turn has not been seen to end.
     pub stop_unconfirmed: bool,
+    /// The answer came after the lead had replied and goes with the next message.
+    pub with_next_message: bool,
 }
 
 /// One saved attempt the desktop still has to send, exactly once, as `command_id`.
@@ -157,12 +160,18 @@ struct Stored {
     advice: Advice,
     lead_turn_id: String,
     excerpts: String,
+    /// The answer is still owed to the lead: after a resume, or (`late`) because it
+    /// was asked for again and came after the lead had replied.
     resumed: bool,
+    late: bool,
     generation: String,
     command_id: Option<String>,
     deadline_ms: i64,
     state: String,
 }
+
+/// `resumed` for an answer that came after the lead had replied.
+const LATE: i64 = 2;
 
 const SELECT: &str = "SELECT r.id, r.lead_chat_id, r.lead_message_id, r.lead_agent_id,
         r.adviser_id, r.adviser_name, r.question, r.attempt, r.answer, r.lead_turn_id,
@@ -188,10 +197,12 @@ fn stored_row(row: &Row<'_>) -> rusqlite::Result<Stored> {
             // Both are worked out by `view`.
             state: AdviceState::Waiting,
             stop_unconfirmed: false,
+            with_next_message: false,
         },
         lead_turn_id: row.get(9)?,
         excerpts: row.get(10)?,
-        resumed: row.get(11)?,
+        resumed: row.get::<_, i64>(11)? > 0,
+        late: row.get::<_, i64>(11)? == LATE,
         generation: row.get(12)?,
         state: row.get(13)?,
         command_id: row.get(15)?,
@@ -231,55 +242,16 @@ fn direct_question(adviser: &Agent) -> String {
     )
 }
 
-/// The saved Chat input of an attempt: the host records it under the command ID.
-fn input_of(connection: &Connection, command_id: &str) -> Result<Option<String>, Error> {
-    Ok(crate::write_scope::request_outcome(connection, command_id)?
-        .and_then(|(_, outcome)| serde_json::from_str::<String>(&outcome).ok()))
-}
-
-fn section(id: String, kind: ContextSectionKind, body: String) -> ContextSection {
-    let version = Sha256::digest(body.as_bytes())
-        .iter()
-        .take(8)
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    ContextSection {
-        id,
-        version,
-        kind,
-        body,
-    }
-}
-
-fn quoted(text: &str) -> String {
-    text.lines()
-        .map(|line| format!("> {line}"))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// A participant is an Agent, or an Agent's session for one Project.
-fn agent_of(participant: &str) -> &str {
-    participant
-        .split_once('/')
-        .map_or(participant, |(agent, _)| agent)
-}
-
 impl Workspace {
     /// The Agent that answers in this Chat: the addressed participant, or the Agent whose
     /// Home it is.
     fn lead_of(&self, chat_id: &str) -> Result<Option<String>, Error> {
         if let Some(participant) = self.chat_participant(chat_id)? {
-            return Ok(Some(agent_of(&participant).to_owned()));
+            return Ok(Some(
+                ParticipantKey::parse(&participant).agent_id.to_owned(),
+            ));
         }
-        Ok(self
-            .connection
-            .query_row(
-                "SELECT agent_id FROM agent_home_chats WHERE chat_id = ?1",
-                [chat_id],
-                |row| row.get(0),
-            )
-            .optional()?)
+        self.home_chat_agent(chat_id)
     }
 
     /// The advice whose adviser answers in this Chat, if it is an advice Chat.
@@ -414,7 +386,7 @@ impl Workspace {
     fn advice_view(&self, request: Stored) -> Result<Advice, Error> {
         let mut advice = request.advice;
         let sent = match &request.command_id {
-            Some(command) => input_of(&self.connection, command)?,
+            Some(command) => saved_input(&self.connection, command)?,
             None => None,
         };
         advice.state = match request.state.as_str() {
@@ -440,7 +412,23 @@ impl Workspace {
                         Err(error) => return Err(error),
                     };
         }
+        advice.with_next_message = request.late && !self.advice_supplied(&advice)?;
         Ok(advice)
+    }
+
+    /// Whether the lead was already handed this answer with one of its inputs.
+    fn advice_supplied(&self, advice: &Advice) -> Result<bool, Error> {
+        let id = format!("advice:{}", advice.id);
+        Ok(self
+            .chat_context_receipts(&advice.lead_chat_id)?
+            .iter()
+            .any(|receipt| {
+                receipt.section_id == id
+                    && !matches!(
+                        receipt.delivery,
+                        ChatDelivery::NotDelivered | ChatDelivery::Rejected
+                    )
+            }))
     }
 
     fn set_advice_state(&self, id: &str, state: AdviceState) -> Result<(), Error> {
@@ -471,7 +459,7 @@ impl Workspace {
                 }
                 let (chat_id, command_id) = match (request.advice.chat_id, request.command_id) {
                     (Some(chat), Some(command)) => {
-                        if input_of(&workspace.connection, &command)?.is_some() {
+                        if saved_input(&workspace.connection, &command)?.is_some() {
                             continue;
                         }
                         (chat, command)
@@ -534,7 +522,7 @@ impl Workspace {
         let (Some(chat_id), Some(command)) = (&request.advice.chat_id, &request.command_id) else {
             return Ok(None);
         };
-        let Some(message) = input_of(&self.connection, command)? else {
+        let Some(message) = saved_input(&self.connection, command)? else {
             return Ok(None);
         };
         Ok(match self.chat_settled_result(chat_id, &message) {
@@ -548,8 +536,11 @@ impl Workspace {
 
     fn save_advice_answer(&self, id: &str, answer: &str) -> Result<(), Error> {
         self.connection.execute(
-            "UPDATE advice_requests SET state = 'answered', answer = ?2 WHERE id = ?1",
-            params![id, answer],
+            "UPDATE advice_requests SET state = 'answered', answer = ?2,
+               resumed = CASE WHEN attempt > 1 AND EXISTS(SELECT 1 FROM chat_turns
+                 WHERE id = lead_turn_id AND state = 'completed') THEN ?3 ELSE resumed END
+             WHERE id = ?1",
+            params![id, answer, LATE],
         )?;
         Ok(())
     }
@@ -638,6 +629,11 @@ impl Workspace {
     /// Withdraw everything outstanding for a lead's Chat before anything is stopped.
     /// Answers already given stay. Returns the adviser Chats to stop.
     pub fn cancel_advice(&mut self, lead_chat_id: &str) -> Result<Vec<String>, Error> {
+        let open = "r.lead_chat_id = ?1 AND r.state = 'open'";
+        if stored(&self.connection, open, lead_chat_id)?.is_empty() {
+            // Most Chats asked for nothing, and their Stop must not wait for a write.
+            return self.abandoned_advice_chats(lead_chat_id);
+        }
         self.in_immediate_write(|workspace| {
             workspace.withdraw_advice(lead_chat_id, None)?;
             workspace.abandoned_advice_chats(lead_chat_id)
@@ -677,6 +673,8 @@ impl Workspace {
                 return Ok(Vec::new());
             }
             let mut resumed = std::collections::BTreeSet::new();
+            // Requests that asked for no advice are sent again too.
+            resumed.extend(workspace.interrupted_request_inputs(lead_chat_id)?);
             for request in stored(&workspace.connection, "r.lead_chat_id = ?1", lead_chat_id)? {
                 let id = &request.advice.id;
                 let lead_answered = matches!(
@@ -756,22 +754,12 @@ impl Workspace {
                     reason: direct_question(&adviser),
                 }));
             }
-            let mut defaults = format!(
+            let opening = format!(
                 "You are {}. Another Agent asked you for advice. Answer its question; it stays \
                  responsible for what is published, and you cannot ask anyone else.",
                 adviser.name
             );
-            for part in [&adviser.instructions, &adviser.preferences] {
-                if !part.trim().is_empty() {
-                    defaults.push_str("\n\n");
-                    defaults.push_str(part.trim());
-                }
-            }
-            let mut sections = vec![section(
-                format!("agent:{}:defaults", adviser.id),
-                ContextSectionKind::AgentDefaults,
-                defaults,
-            )];
+            let mut sections = vec![profile_section(&adviser, opening)];
             // The adviser recalls its own memories, in the scope of the lead's work.
             let lead_chat = &request.advice.lead_chat_id;
             let project = match workspace.chat_discussion(lead_chat)? {
@@ -853,7 +841,7 @@ impl Workspace {
             return Ok(base);
         };
         self.read(|workspace| {
-            let lead = workspace.agent(agent_of(&address.participant))?;
+            let lead = workspace.agent(ParticipantKey::parse(&address.participant).agent_id)?;
             // An input without its recipient's defaults is a Home Chat's, whose defaults
             // carry the advisers. Adding a defaults section here would replace them.
             let carries_defaults = address
@@ -861,37 +849,32 @@ impl Workspace {
                 .iter()
                 .any(|section| section.kind == ContextSectionKind::AgentDefaults);
             if carries_defaults && let Some(guide) = workspace.adviser_guide(chat_id, &lead)? {
-                address.sections.push(section(
+                address.sections.push(ContextSection::new(
                     format!("agent:{}:advisers", lead.id),
                     ContextSectionKind::AgentDefaults,
                     guide,
                 ));
             }
-            let receipts = workspace.chat_context_receipts(chat_id)?;
             for request in stored(&workspace.connection, "r.lead_chat_id = ?1", chat_id)? {
                 let id = format!("advice:{}", request.advice.id);
-                let supplied = receipts.iter().any(|receipt| {
-                    receipt.section_id == id
-                        && !matches!(
-                            receipt.delivery,
-                            ChatDelivery::NotDelivered | ChatDelivery::Rejected
-                        )
-                });
+                let supplied = workspace.advice_supplied(&request.advice)?;
                 if !request.resumed || supplied || request.advice.lead_agent_id != lead.id {
                     continue;
                 }
                 let (name, asked) = (&request.advice.adviser_name, &request.advice.id);
                 if let Some(answer) = &request.advice.answer {
-                    address.sections.push(section(
+                    let when = if request.late {
+                        format!("Advice from {name} that arrived after you had replied")
+                    } else {
+                        format!("Advice {name} gave before the interruption")
+                    };
+                    address.sections.push(ContextSection::new(
                         id,
                         ContextSectionKind::TaskContext,
-                        format!(
-                            "Advice {name} gave before the interruption:\n{}",
-                            quoted(answer)
-                        ),
+                        format!("{when}:\n{}", quoted(answer)),
                     ));
                 } else if request.state == "open" {
-                    address.sections.push(section(
+                    address.sections.push(ContextSection::new(
                         format!("{id}:pending"),
                         ContextSectionKind::TaskContext,
                         format!(

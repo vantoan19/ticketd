@@ -386,6 +386,63 @@ fn a_changed_or_removed_passage_holds_the_waiting_input() {
 }
 
 #[test]
+fn words_typed_in_the_chat_are_not_held_when_the_source_changed_or_went_away() {
+    for gone in ["# Checkout\n\nNothing about it now.", "trash the Document"] {
+        let mut f = fixture();
+        let request = f.ask("request-1", "Can it charge twice?");
+        f.send(&request, "Can it charge twice?");
+        f.answer(&request, "turn-1", "Yes.");
+        f.workspace.publish_agent_answers().unwrap();
+        if gone == "trash the Document" {
+            f.workspace.set_document_trashed(&f.document, true).unwrap();
+        } else {
+            edit(&mut f, gone);
+        }
+
+        let typed = f
+            .workspace
+            .save_chat_input(None, &request.chat_id, "thanks, one more thing")
+            .unwrap();
+        let Addressing::Addressed(input) = f
+            .workspace
+            .address_chat_input(&request.chat_id, &typed.id)
+            .unwrap()
+        else {
+            panic!("typed words go on: {gone}");
+        };
+        assert_eq!(input.participant, f.agent);
+        assert!(input.sections[0].body.contains("Find duplicate charges."));
+        let task: Vec<_> = input
+            .sections
+            .iter()
+            .filter(|section| section.kind == ContextSectionKind::TaskContext)
+            .collect();
+        assert_eq!(task.len(), 1, "{task:?}");
+        assert!(task[0].body.contains("changed or is gone"), "{task:?}");
+        assert!(task[0].body.contains("out of date"), "{task:?}");
+        assert!(!task[0].body.contains("retry"), "{task:?}");
+    }
+}
+
+#[test]
+fn typed_words_wait_when_the_agent_is_gone_as_well_as_the_source() {
+    let mut f = fixture();
+    let request = f.ask("request-1", "Can it charge twice?");
+    edit(&mut f, "# Checkout\n\nNothing about it now.");
+    f.workspace.delete_automation_agent(&f.agent).unwrap();
+    let typed = f
+        .workspace
+        .save_chat_input(None, &request.chat_id, "one more thing")
+        .unwrap();
+    assert!(matches!(
+        f.workspace
+            .address_chat_input(&request.chat_id, &typed.id)
+            .unwrap(),
+        Addressing::Held { reason } if reason.contains("Agent")
+    ));
+}
+
+#[test]
 fn an_edit_to_the_agents_defaults_applies_without_holding() {
     let mut f = fixture();
     let request = f.ask("request-1", "Can it charge twice?");
@@ -539,6 +596,70 @@ fn the_harness_is_told_the_target_only_for_a_change_request() {
             .body
             .contains("/work/checkout")
     );
+}
+
+#[test]
+fn the_preview_of_a_change_request_is_what_is_sent() {
+    let mut f = fixture();
+    let adviser = f
+        .workspace
+        .create_agent(AgentChanges {
+            name: Some("Ledger".into()),
+            ..AgentChanges::default()
+        })
+        .unwrap()
+        .agent
+        .id;
+    f.workspace
+        .update_agent(
+            &f.agent,
+            AgentChanges {
+                advisers: Some(vec![adviser]),
+                ..AgentChanges::default()
+            },
+        )
+        .unwrap();
+    // The discussion's Chat exists, which the advisers' instructions name.
+    f.ask("request-1", "Is it safe?");
+    let target = ChangeTarget::Document {
+        id: f.document.clone(),
+    };
+    let excluded = vec![format!("discussion:{}:surrounding", f.discussion)];
+    let preview = f
+        .workspace
+        .preview_agent_context(&f.discussion, &f.agent, "Cap retries.", &excluded)
+        .and_then(|sections| {
+            f.workspace.complete_context_preview(
+                sections,
+                Some(&f.discussion),
+                &f.agent,
+                Some(&target),
+            )
+        })
+        .unwrap();
+
+    let mut draft = f.draft("change-1", "Cap retries.");
+    draft.excluded = excluded;
+    let request = f.workspace.request_change(draft, &target).unwrap();
+    let message = f
+        .workspace
+        .save_chat_input(Some("change-1"), &request.chat_id, "Cap retries.")
+        .unwrap();
+    let addressing = f
+        .workspace
+        .address_chat_input(&request.chat_id, &message.id)
+        .unwrap();
+    let Addressing::Addressed(sent) = f
+        .workspace
+        .extend_lead_addressing(&request.chat_id, addressing)
+        .unwrap()
+    else {
+        panic!("the request should be addressed");
+    };
+
+    assert_eq!(preview, sent.sections);
+    assert!(preview.iter().any(|s| s.id.ends_with(":change")));
+    assert!(preview.iter().any(|s| s.id.ends_with(":advisers")));
 }
 
 #[test]
@@ -1362,15 +1483,16 @@ fn a_trashed_ticket_holds_the_send_and_keeps_the_answer_unpublished() {
     f.answer(&request, "turn-1", "No.");
 
     assert!(f.workspace.publish_agent_answers().unwrap().is_empty());
+    // Words typed in the Chat are not about the source, so they still go.
     let message = f
         .workspace
-        .save_chat_input(Some("request-2"), &request.chat_id, "Sure?")
+        .save_chat_input(None, &request.chat_id, "Sure?")
         .unwrap();
     assert!(matches!(
         f.workspace
             .address_chat_input(&request.chat_id, &message.id)
             .unwrap(),
-        Addressing::Held { .. }
+        Addressing::Addressed(_)
     ));
     f.workspace
         .set_trashed(&ticket.reference, false, None)
@@ -1582,8 +1704,7 @@ fn words_typed_in_a_discussion_chat_are_what_was_previewed_less_what_was_skipped
             .workspace
             .save_chat_input(Some(&command), &chat, QUESTION)
             .unwrap();
-        let Addressing::Addressed(sent) =
-            f.workspace.address_chat_input(&chat, &typed.id).unwrap()
+        let Addressing::Addressed(sent) = f.workspace.address_chat_input(&chat, &typed.id).unwrap()
         else {
             panic!("addressed");
         };
@@ -1595,4 +1716,47 @@ fn words_typed_in_a_discussion_chat_are_what_was_previewed_less_what_was_skipped
         );
         assert_eq!(sent.retire_session, !excluded.is_empty());
     }
+}
+
+#[test]
+fn the_preview_of_typed_words_says_the_source_changed_and_names_the_advisers_as_sent() {
+    let mut f = fixture();
+    let adviser = f
+        .workspace
+        .create_agent(AgentChanges {
+            name: Some("Ledger".into()),
+            ..AgentChanges::default()
+        })
+        .unwrap()
+        .agent
+        .id;
+    f.workspace
+        .update_agent(
+            &f.agent,
+            AgentChanges {
+                advisers: Some(vec![adviser]),
+                ..AgentChanges::default()
+            },
+        )
+        .unwrap();
+    let chat = f.ask("request-1", "Is it safe?").chat_id;
+    edit(&mut f, "Nothing of the passage is left.");
+
+    let preview = f
+        .workspace
+        .preview_chat_input_context(&chat, None, "Sure?", &[], &[])
+        .unwrap();
+    let message = f.workspace.save_chat_input(None, &chat, "Sure?").unwrap();
+    let addressing = f.workspace.address_chat_input(&chat, &message.id).unwrap();
+    let Addressing::Addressed(sent) = f
+        .workspace
+        .extend_lead_addressing(&chat, addressing)
+        .unwrap()
+    else {
+        panic!("addressed");
+    };
+
+    assert_eq!(preview, sent.sections);
+    assert!(preview.iter().any(|s| s.id.ends_with(":source-changed")));
+    assert!(preview.iter().any(|s| s.id.ends_with(":advisers")));
 }

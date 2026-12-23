@@ -16,6 +16,7 @@ import {
   type MockChatClient,
 } from "@/features/chats/mock-client";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { forgetKept } from "@/features/discussions/kept";
 import { bridgeDefault } from "@/test/bridge-defaults";
 
 const bridge = vi.hoisted(() => ({ calls: [] as [string, unknown][] }));
@@ -81,6 +82,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  forgetKept();
   localStorage.clear();
 });
 
@@ -164,4 +166,33 @@ test("describing the job drafts in a Chat, and the draft is reviewed before it i
   expect(value("Instructions")).toBe("Check retries.");
   expect(saves()).toEqual([]);
   expect(screen.getByRole("button", { name: "Back to the Chat" })).toBeTruthy();
+});
+
+test("typed words and the drafting Chat stay until the Agent is created or discarded", async () => {
+  await openNewAgent();
+  fireEvent.change(await screen.findByLabelText("Name"), {
+    target: { value: "Ledger" },
+  });
+  fireEvent.change(screen.getByLabelText("Instructions"), {
+    target: { value: "Check totals." },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Describe the job" }));
+  fireEvent.change(await screen.findByRole("textbox"), {
+    target: { value: "Catch double charges" },
+  });
+  const send = screen.getByRole("button", { name: "Start Chat" });
+  await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(send);
+  await waitFor(() => expect(client.created).toHaveLength(1));
+
+  // Leaving Agents altogether, then coming back.
+  cleanup();
+  await openNewAgent();
+  expect(value("Name")).toBe("Ledger");
+  expect(value("Instructions")).toBe("Check totals.");
+  expect(screen.getByRole("button", { name: "Back to the Chat" })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+  expect(value("Name")).toBe("");
+  expect(screen.getByRole("button", { name: "Describe the job" })).toBeTruthy();
 });

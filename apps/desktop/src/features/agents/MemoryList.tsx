@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import {
@@ -9,9 +9,6 @@ import {
 } from "@/features/agents/memory";
 import { MemoryForm } from "@/features/agents/MemoryForm";
 import type { Project } from "@/lib/api/client";
-
-/** Mirrors `memory_recall_isolated` in the core. */
-const ISOLATED = ["claude-code", "codex"];
 
 type Props = {
   agentId: string;
@@ -27,6 +24,18 @@ export function MemoryList({ agentId, name, harness, projects }: Props) {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [forgotten, setForgotten] = useState<AgentMemory | null>(null);
+  const [asked, setAsked] = useState<{ harness: string; isolated: boolean }>();
+  useEffect(() => {
+    let current = true;
+    memoryClient.isolated(harness).then(
+      (isolated) => current && setAsked({ harness, isolated }),
+      // Only the note is missing; the core still leaves memory out where it must.
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+  }, [harness]);
 
   const forget = (id: string) =>
     void change(
@@ -57,7 +66,7 @@ export function MemoryList({ agentId, name, harness, projects }: Props) {
         anyone with access to the sync folder can read them. Forgetting can’t
         remove earlier Chats or backups.
       </p>
-      {!ISOLATED.includes(harness) && (
+      {asked?.harness === harness && !asked.isolated && (
         <p className="agent-hint">
           Not used with this app: it can’t keep memory to one Agent.
         </p>

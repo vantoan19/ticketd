@@ -421,11 +421,7 @@ fn a_home_chat_send_is_what_was_previewed_and_leaves_out_what_was_skipped() {
 
     for excluded in [Vec::new(), vec![memory.clone()]] {
         let preview = f.preview(&chat, None, "How do refunds work?", &excluded);
-        let message = f.skipping(
-            &format!("home-{}", excluded.len()),
-            None,
-            &excluded,
-        );
+        let message = f.skipping(&format!("home-{}", excluded.len()), None, &excluded);
         let sent = f.delivered(&message, &format!("a{}", excluded.len()));
 
         assert_eq!(preview[0].kind, ContextSectionKind::AgentDefaults);
@@ -512,4 +508,18 @@ fn an_agent_on_another_app_is_listed_with_why_it_cannot_be_asked() {
     };
     assert_eq!(writer.name, "Writer");
     assert!(writer.reason.contains("claude"), "{}", writer.reason);
+}
+
+#[test]
+fn a_removed_queued_input_still_says_who_it_was_for_and_what_it_skipped() {
+    let mut f = fixture();
+    let reviewer = f.reviewer.clone();
+    let memory = f.teach(&reviewer, "Refunds need two approvals.");
+    let message = f.skipping("one", Some(&reviewer), std::slice::from_ref(&memory));
+
+    f.workspace.withdraw_chat_input(&f.chat, &message).unwrap();
+
+    let agents = f.workspace.chat_agents(&f.chat).unwrap();
+    assert_eq!(agents.inputs[0].message_id, message);
+    assert_eq!(agents.skipped[0].message_id, message);
 }

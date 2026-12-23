@@ -20,7 +20,6 @@ import { AskComposer } from "./AskComposer";
 import { useKept } from "./kept";
 import { placeName } from "./place-words";
 import { RegionLayer, type Pin } from "./RegionLayer";
-import type { Region } from "./region";
 import { returned, useReturnedDiscussion } from "./return-to";
 import { Thread } from "./Thread";
 import { useDiscussionList } from "./use-discussion-list";
@@ -59,7 +58,6 @@ export function useFileDiscussions({
   // Words typed about one File are never sent to another.
   const [draft, setDraft] = useKept(`file:${fileId}`, "");
   const back = useReturnedDiscussion(fileId);
-  const [region, setRegion] = useState<Region | null>(null);
   const [picking, setPicking] = useState(false);
   const [active, setActive] = useState<string | null>(null);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -70,12 +68,21 @@ export function useFileDiscussions({
     onScreen: open,
   });
   const { items, write } = list;
-  // A region belongs to the bytes it was picked on.
+  // A place belongs to the bytes it was picked on. It is kept with the words, and
+  // never moved to other bytes without the person saying so.
   const shown = `${fileId}/${revisionId}/${shownLocator}`;
+  const [place, setPlace] = useKept<{
+    on: string;
+    locator: FileLocator;
+  } | null>(`place:file:${fileId}`, null);
+  const stale = place !== null && place.on !== shown;
+  const drafted = place && !stale ? place.locator : null;
+  const setDrafted = (locator: FileLocator | null) =>
+    setPlace(locator && { on: shown, locator });
+  const region = drafted?.kind === "image_region" ? drafted : null;
   const [pickedOn, setPickedOn] = useState(shown);
   if (pickedOn !== shown) {
     setPickedOn(shown);
-    setRegion(null);
     setPicking(false);
     setActive(null);
   }
@@ -106,6 +113,8 @@ export function useFileDiscussions({
       ? item.file.pinned.revision_id === revisionId
       : item.anchor_state.state === "attached");
   const preview = usePreviewPlaces({
+    draft: drafted?.kind === "image_region" ? null : drafted,
+    setDraft: setDrafted,
     kind: places,
     shown,
     items,
@@ -140,8 +149,8 @@ export function useFileDiscussions({
 
   const start = async () => {
     const words = draft.trim();
-    if (!fileId || !words) return;
-    const to = target(region ?? preview.draft ?? WHOLE);
+    if (!fileId || !words || stale) return false;
+    const to = target(drafted ?? WHOLE);
     const saved = await write(
       JSON.stringify(["start", to, words]),
       "add the comment",
@@ -149,9 +158,9 @@ export function useFileDiscussions({
     );
     if (saved) {
       setDraft("");
-      setRegion(null);
-      preview.clear();
+      setPlace(null);
     }
+    return saved;
   };
   const askAbout = (to: ReturnType<typeof target>) => ({
     discussionId: null,
@@ -161,8 +170,8 @@ export function useFileDiscussions({
   });
   const ask = async (agentId: string, excluded: string[]) => {
     const words = draft.trim();
-    if (!fileId || !words) return false;
-    const to = target(region ?? preview.draft ?? WHOLE);
+    if (!fileId || !words || stale) return false;
+    const to = target(drafted ?? WHOLE);
     const sent = await write(
       JSON.stringify(["ask", to, agentId, excluded, words]),
       "send to the Agent",
@@ -176,8 +185,7 @@ export function useFileDiscussions({
     );
     if (sent) {
       setDraft("");
-      setRegion(null);
-      preview.clear();
+      setPlace(null);
     }
     return sent;
   };
@@ -249,7 +257,8 @@ export function useFileDiscussions({
       )}
       <AskComposer
         keptKey={`file:${fileId}`}
-        target={askAbout(target(region ?? preview.draft ?? WHOLE))}
+        target={askAbout(target(drafted ?? WHOLE))}
+        blocked={stale}
         label="New comment"
         comment="Comment"
         quotedFrom="About this File"
@@ -260,13 +269,29 @@ export function useFileDiscussions({
         placeholder={
           region
             ? "Comment on this region"
-            : preview.draft
-              ? preview.draft.kind === "time"
-                ? "Comment on this time"
-                : "Comment on this place"
-              : "Comment on the whole File"
+            : drafted?.kind === "time"
+              ? "Comment on this time"
+              : drafted
+                ? "Comment on this place"
+                : "Comment on the whole File"
         }
       >
+        {stale && shownLocator !== null && (
+          <div className="document-discussions-target">
+            <p role="alert" className="document-discussion-author">
+              The place for these words was picked on another version of the
+              File. Pick it again, or comment on the whole File.
+            </p>
+            <Button
+              type="button"
+              variant="link"
+              size="inline"
+              onClick={() => setPlace(null)}
+            >
+              Comment on the whole File instead
+            </Button>
+          </div>
+        )}
         {preview.controls}
         {picture && (
           <div className="document-discussions-target">
@@ -283,7 +308,7 @@ export function useFileDiscussions({
               <IconButton
                 label="Comment on the whole File instead"
                 size="icon-compact"
-                onClick={() => setRegion(null)}
+                onClick={() => setPlace(null)}
               >
                 <X />
               </IconButton>
@@ -307,6 +332,7 @@ export function useFileDiscussions({
               reloadKey={`${list.reloadKey}:${revision}`}
               write={write}
               focused={item.id === active}
+              onLeave={onLeave}
               onSaved={list.reload}
               onOpenTicket={
                 openTicket
@@ -375,14 +401,14 @@ export function useFileDiscussions({
                       type="button"
                       variant="outline"
                       size="compact"
-                      disabled={!(picture ? region : preview.draft)}
+                      disabled={!(picture ? region : drafted)}
                       title={
-                        (picture ? region : preview.draft)
+                        (picture ? region : drafted)
                           ? undefined
                           : `Pick a ${picture ? "region" : places === "media" ? "time" : "place"} first`
                       }
                       onClick={() => {
-                        const to = picture ? region : preview.draft;
+                        const to = picture ? region : drafted;
                         if (to) move(item, to);
                       }}
                     >
@@ -431,7 +457,7 @@ export function useFileDiscussions({
       picking={picking}
       draft={region}
       onPick={(picked) => {
-        setRegion(picked);
+        setDrafted(picked);
         setPicking(false);
       }}
       onCancel={() => setPicking(false)}

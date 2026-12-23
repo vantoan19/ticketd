@@ -29,6 +29,7 @@ import { askOn } from "./surface";
 import { useKept } from "./kept";
 import { RequestStatus } from "./RequestStatus";
 import { CreateTicketForm, Outcomes } from "./Outcomes";
+import { ContinuationNotice } from "./ContinuationNotice";
 
 export type Write = (
   key: string,
@@ -50,7 +51,10 @@ export function Thread({
   focused,
   onSaved,
   onOpenTicket,
+  onLeave,
 }: {
+  /** Closes a viewer that would cover the Chat being opened. */
+  onLeave?: (() => void) | undefined;
   discussion: Discussion;
   readOnly: boolean;
   /** A passage selected in this thread's own source. */
@@ -135,16 +139,15 @@ export function Thread({
 
   const send = async () => {
     const words = reply.trim();
-    if (!words) return;
+    if (!words) return false;
     const parent = first?.id ?? null;
-    if (
-      await write(
-        JSON.stringify(["reply", id, words]),
-        "add the reply",
-        (requestId) => discussions.reply(id, parent, words, requestId),
-      )
-    )
-      setReply("");
+    const saved = await write(
+      JSON.stringify(["reply", id, words]),
+      "add the reply",
+      (requestId) => discussions.reply(id, parent, words, requestId),
+    );
+    if (saved) setReply("");
+    return saved;
   };
 
   const ask = async (
@@ -213,8 +216,14 @@ export function Thread({
           </li>
         ))}
       </ol>
+      <ContinuationNotice discussionId={id} reloadKey={reloadKey} />
       {failure && <FailureAlert size="compact" failure={failure} />}
-      <RequestStatus requests={requests} reloadKey={reloadKey} onStop={stop} />
+      <RequestStatus
+        requests={requests}
+        reloadKey={reloadKey}
+        onStop={stop}
+        onLeave={onLeave}
+      />
       {next !== null && showAll && (
         <Button type="button" variant="ghost" size="compact" onClick={more}>
           More replies
@@ -360,7 +369,10 @@ export function Composer({
   children,
   suggestions,
   actions,
+  blocked = false,
 }: {
+  /** The words are kept but cannot be sent as they stand. */
+  blocked?: boolean;
   label: string;
   submit: string;
   value: string;
@@ -376,7 +388,7 @@ export function Composer({
   const [busy, setBusy] = useState(false);
   const send = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (busy || !value.trim()) return;
+    if (busy || blocked || !value.trim()) return;
     setBusy(true);
     await onSubmit();
     setBusy(false);
@@ -399,7 +411,11 @@ export function Composer({
       {suggestions}
       <div className="document-discussion-actions document-discussions-submit">
         {actions}
-        <Button type="submit" size="compact" disabled={busy || !value.trim()}>
+        <Button
+          type="submit"
+          size="compact"
+          disabled={busy || blocked || !value.trim()}
+        >
           {submit}
         </Button>
       </div>

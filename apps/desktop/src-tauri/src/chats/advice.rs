@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ticketd_chat_host::{AdviceCoordinator, ChatHost};
 
-use super::Chats;
+use super::{ChatFailure, Chats};
 
 /// How often waiting advice is sent and settled, and timeouts are noticed.
 const TEND_INTERVAL: Duration = Duration::from_secs(1);
@@ -30,8 +30,15 @@ pub(crate) async fn tend_advice(chats: Arc<Chats>) {
         let Some(host) = chats.started_host() else {
             continue;
         };
-        if let Err(error) = chats.advice(host).tend().await {
-            tracing::warn!(%error, "could not carry advice between Agents");
+        let held = host.stops_unsaved();
+        if let Err(error) = chats.advice(host.clone()).tend().await {
+            // Only the code: the error's text may quote an Agent's name.
+            let error_kind = ChatFailure::from(error).code;
+            tracing::warn!(error_kind, "could not carry advice between Agents");
+        }
+        // Answers of other Chats waited for the Stop to be saved.
+        if held && !host.stops_unsaved() {
+            chats.publish_agent_answers();
         }
     }
 }

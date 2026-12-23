@@ -87,6 +87,18 @@ pub(crate) const STORAGE: Storage = Storage {
                 Moves,
             )],
         },
+        Migration {
+            id: "discussions.sync",
+            requires: &[
+                "discussions.create",
+                "discussions.file_anchors",
+                "discussions.outcomes",
+            ],
+            // Change capture for the tables a discussion's file is made of; sync uploads
+            // the discussions already there.
+            apply: |tx| crate::sync::migrate_capture(tx),
+            tables: &[],
+        },
     ],
 };
 
@@ -181,7 +193,10 @@ impl DiscussionSource {
     pub fn ticket_id(&self) -> Option<&str> {
         match self.kind {
             DiscussionSourceKind::Ticket => Some(&self.id),
-            _ => self.update_ids().map(|ids| ids.0),
+            DiscussionSourceKind::TicketUpdate => self.update_ids().map(|ids| ids.0),
+            DiscussionSourceKind::Document
+            | DiscussionSourceKind::Attachment
+            | DiscussionSourceKind::Plan => None,
         }
     }
 
@@ -189,7 +204,10 @@ impl DiscussionSource {
     pub fn update_ids(&self) -> Option<(&str, &str)> {
         match self.kind {
             DiscussionSourceKind::TicketUpdate => self.id.split_once('/'),
-            _ => None,
+            DiscussionSourceKind::Document
+            | DiscussionSourceKind::Ticket
+            | DiscussionSourceKind::Attachment
+            | DiscussionSourceKind::Plan => None,
         }
     }
 
@@ -702,7 +720,10 @@ fn anchor_for(
 fn ensure_writable(conn: &Connection, source: &DiscussionSource) -> Result<(), Error> {
     match source.kind {
         DiscussionSourceKind::Attachment => Ok(()),
-        _ => writable_source(conn, source).map(drop),
+        DiscussionSourceKind::Document
+        | DiscussionSourceKind::Ticket
+        | DiscussionSourceKind::TicketUpdate
+        | DiscussionSourceKind::Plan => writable_source(conn, source).map(drop),
     }
 }
 
@@ -751,9 +772,14 @@ fn insert_entry(
     agent: Option<&str>,
 ) -> Result<DiscussionEntry, Error> {
     let id = Uuid::new_v4().to_string();
+    // Another desktop's clock may run ahead: a reply still sorts after what it answers.
     conn.execute(
-        "INSERT INTO discussion_entries (id, discussion_id, parent_id, body, editing_agent)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO discussion_entries
+           (id, discussion_id, parent_id, body, editing_agent, created_at, updated_at)
+         SELECT ?1, ?2, ?3, ?4, ?5, stamp, stamp FROM (
+           SELECT max(strftime('%Y-%m-%dT%H:%M:%fZ','now'), coalesce(
+             (SELECT strftime('%Y-%m-%dT%H:%M:%fZ', created_at, '+0.001 seconds')
+                FROM discussion_entries WHERE id = ?3), '')) AS stamp)",
         params![id, discussion_id, parent_id, body, agent],
     )?;
     Ok(conn.query_row(

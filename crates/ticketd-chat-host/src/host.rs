@@ -27,6 +27,7 @@ use crate::{
     HarnessUsage, Inspection, InteractionAnswer, InteractionKind, Problem, ProblemKind, SettingKey,
     SettingOutcome, StartSettings, SteeringBehavior, Subscription,
 };
+use ticketd_core::Addressing;
 
 /// Provisional bounds, to be measured in #267.
 pub const TEXT_UPDATE_INTERVAL: Duration = Duration::from_millis(100);
@@ -454,6 +455,8 @@ struct Inner {
     persistence: Arc<crate::persistence::Persistence>,
     context: Option<ContextSource>,
     addressing: std::sync::OnceLock<AddressSource>,
+    /// Chats the person stopped whose revocation the Workspace has not saved yet.
+    unsaved_stops: Arc<Mutex<HashSet<String>>>,
     board: Arc<Board>,
     adapters: HashMap<&'static str, Arc<dyn HarnessAdapter>>,
     usage_cache: Arc<UsageCache>,
@@ -749,6 +752,7 @@ impl ChatHost {
                 persistence,
                 context,
                 addressing: std::sync::OnceLock::new(),
+                unsaved_stops: Arc::default(),
                 board: Arc::new(Board::new()),
                 adapters: adapters
                     .into_iter()
@@ -769,7 +773,41 @@ impl ChatHost {
     /// right after starting the host: a Chat already open keeps what it started with,
     /// and a second call changes nothing.
     pub fn set_addressing(&self, source: AddressSource) {
-        let _ = self.inner.addressing.set(source);
+        let stops = Arc::clone(&self.inner.unsaved_stops);
+        let _ = self
+            .inner
+            .addressing
+            .set(Arc::new(move |core, chat, message| {
+                let stopped = stops.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                for lead in stopped {
+                    // A request's input, or anything for an adviser of the stopped Chat.
+                    let covered = if lead == chat {
+                        core.is_agent_request_input(chat, message)
+                    } else {
+                        core.advice_lead_chat(chat)
+                            .map(|of| of.is_some_and(|of| of == lead))
+                    }
+                    .map_err(|error| error.to_string())?;
+                    if covered {
+                        return Ok(Addressing::Held {
+                            reason: "you stopped this request".to_owned(),
+                        });
+                    }
+                }
+                source(core, chat, message)
+            }));
+    }
+
+    /// Whether a Stop still waits to be saved. Nothing publishes until it is.
+    pub fn stops_unsaved(&self) -> bool {
+        !self.unsaved_stops().is_empty()
+    }
+
+    pub(crate) fn unsaved_stops(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.inner
+            .unsaved_stops
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Live state of every Chat that has a supervisor. A Chat that is absent is idle

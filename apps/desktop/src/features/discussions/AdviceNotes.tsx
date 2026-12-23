@@ -22,13 +22,18 @@ export function AdviceNotes({
   requestId,
   reloadKey,
   unanswered = false,
+  resumable = false,
+  onLeave,
 }: {
+  onLeave?: (() => void) | undefined;
   /** The discussion's Chat, where the lead asked. */
   chatId: string;
   requestId: string;
   reloadKey: string;
   /** The lead's own answer never came, so it can be resumed with what did. */
   unanswered?: boolean;
+  /** The lead's Turn was cut off; resuming sends the question again. */
+  resumable?: boolean;
 }) {
   const { requestChat } = useChatFeature();
   const [asked, setAsked] = useState<Advice[]>([]);
@@ -61,20 +66,30 @@ export function AdviceNotes({
   const mine = asked.filter(
     (advice) => advice.discussion_request_id === requestId,
   );
-  if (!mine.length && !failure) return null;
+  // One Resume covers the request and its advice.
+  const offered = mine.some(
+    (advice) =>
+      advice.state === "interrupted" ||
+      (unanswered && advice.state === "answered"),
+  );
+  if (!mine.length && !failure && !resumable) return null;
   return (
     <ul aria-label="Advice" className="document-discussion-advice">
       {mine.map((advice) => {
         const status = advice.stop_unconfirmed
           ? `${advice.adviser_name} may still be running`
-          : STATUS[advice.state]?.(advice.adviser_name);
-        const open = () =>
-          advice.chat_id &&
+          : advice.with_next_message
+            ? `Advice from ${advice.adviser_name} arrived. It goes with your next message`
+            : STATUS[advice.state]?.(advice.adviser_name);
+        const open = () => {
+          if (!advice.chat_id) return;
+          onLeave?.();
           requestChat({
             kind: "open",
             chatId: advice.chat_id,
             retention: "active",
           });
+        };
         return (
           <li key={advice.id} className="document-discussion-actions">
             {status && (
@@ -115,6 +130,18 @@ export function AdviceNotes({
           </li>
         );
       })}
+      {resumable && !offered && (
+        <li>
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            onClick={() => run(adviceClient.resume(chatId), "resume")}
+          >
+            Resume
+          </Button>
+        </li>
+      )}
       {failure && (
         <li>
           <FailureAlert size="compact" failure={failure} />

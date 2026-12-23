@@ -393,3 +393,22 @@ fn an_accepted_automation_edit_can_be_reversed() {
         "Morning triage"
     );
 }
+
+#[test]
+fn a_proposal_in_an_unknown_state_is_an_error_and_never_offered_again() {
+    let (dir, mut workspace) = workspace();
+    let agent = reviewer(&mut workspace);
+    let proposal = workspace
+        .propose_change(instructions(&agent, "Look harder."), "", None)
+        .unwrap();
+    rusqlite::Connection::open(dir.path().join("proposals.sqlite3"))
+        .unwrap()
+        .execute("UPDATE agent_proposals SET state = 'withdrawn'", [])
+        .unwrap();
+
+    assert!(matches!(
+        workspace.review_proposal(&proposal.id),
+        Err(Error::InvalidProposal(_))
+    ));
+    assert!(workspace.proposals(true).is_err());
+}

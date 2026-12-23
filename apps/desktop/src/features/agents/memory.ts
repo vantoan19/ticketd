@@ -38,6 +38,11 @@ const memorySchema = z.object({
 export type AgentMemory = ValidatedWire<typeof memorySchema, WireMemory>;
 
 export const memoryClient = {
+  async isolated(harness: string): Promise<boolean> {
+    return z
+      .boolean()
+      .parse(await invoke("agent_memory_isolated", { harness }));
+  },
   async list(agentId: string): Promise<AgentMemory[]> {
     return z
       .array(memorySchema)

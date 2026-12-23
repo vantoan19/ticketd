@@ -3528,20 +3528,7 @@ impl Chats {
 
     /// Saves a message or queued edit with the records it mentions or quotes, so the
     /// harness is told about the links with this message (spec 21.4).
-    #[cfg(test)]
-    pub async fn send_linking(
-        &self,
-        chat_id: &str,
-        text: &str,
-        mode: SendMode,
-        links: &[LinkRef],
-        files: Vec<AttachmentInput>,
-        queue_edit: Option<QueueEditSave>,
-    ) -> Outcome<()> {
-        self.send_linking_to(chat_id, text, mode, links, files, queue_edit, None, &[])
-            .await
-    }
-
+    ///
     /// Sends a message, for a saved Agent when `recipient` names one. Who it is
     /// for, and the context it leaves out, are recorded with the input's ID before
     /// the input exists, so it cannot be sent otherwise.
@@ -3882,16 +3869,8 @@ impl Chats {
     }
 
     pub async fn stop(&self, chat_id: &str) -> Outcome<()> {
-        // A Stop wins over a late answer: nothing of this Chat publishes after it. An
-        // unwritable Workspace never delays the Stop; an interrupted Turn publishes nothing.
-        let revoked = self
-            .workspace()
-            .and_then(|mut workspace| Ok(workspace.stop_chat_agent_requests(chat_id)?));
-        if let Err(error) = revoked {
-            tracing::warn!(error_code = error.code, "could not stop Agent requests");
-        }
-        let host = self.host()?;
-        Ok(self.advice(host).stop(chat_id).await?)
+        // A Stop wins over a late answer: nothing of this Chat publishes after it.
+        Ok(self.advice(self.host()?).stop(chat_id).await?)
     }
 
     /// Sends the person's text to one sub-agent in the live session.

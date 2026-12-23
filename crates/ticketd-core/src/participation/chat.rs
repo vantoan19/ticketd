@@ -12,9 +12,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    Asked, MEMORY_SECTION, defaults_section, follow_up_exclusions, held, input_of, section,
-    stored,
+    Asked, MEMORY_SECTION, NEW_DISCUSSION, defaults_section, follow_up_exclusions, held, input_of,
+    profile_section, stored,
 };
+use crate::chats::addressing::ParticipantKey;
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::{
     AddressedInput, Addressing, Agent, ChatLink, ContextSection, ContextSectionKind, Error,
@@ -23,25 +24,28 @@ use crate::{
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
-    migrations: &[EXCLUSIONS, Migration {
-        id: "participation.chat_requests",
-        requires: &["participation.create"],
-        apply: |tx| {
-            tx.execute_batch(
-                "CREATE TABLE IF NOT EXISTS chat_agent_requests (
+    migrations: &[
+        EXCLUSIONS,
+        Migration {
+            id: "participation.chat_requests",
+            requires: &["participation.create"],
+            apply: |tx| {
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS chat_agent_requests (
                    id TEXT NOT NULL PRIMARY KEY, chat_id TEXT NOT NULL,
                    agent_id TEXT NOT NULL, agent_name TEXT NOT NULL);
                  CREATE INDEX IF NOT EXISTS chat_agent_requests_chat
                    ON chat_agent_requests(chat_id);",
-            )?;
-            Ok(())
+                )?;
+                Ok(())
+            },
+            tables: &[Table::omitted(
+                "chat_agent_requests",
+                "device-local recipient of each addressed Chat input",
+                Unchanged,
+            )],
         },
-        tables: &[Table::omitted(
-            "chat_agent_requests",
-            "device-local recipient of each addressed Chat input",
-            Unchanged,
-        )],
-    }],
+    ],
 };
 
 const EXCLUSIONS: Migration = Migration {
@@ -214,14 +218,15 @@ impl Workspace {
                 if chat.harness != agent.runs_with.harness.as_str() {
                     return Ok(Vec::new());
                 }
-                let (_, project) = workspace.guest_scope(chat_id, &agent, adding)?;
-                return workspace.guest_sections(
+                let (participant, project) = workspace.guest_scope(chat_id, &agent, adding)?;
+                let sections = workspace.guest_sections(
                     &agent,
                     project.as_deref(),
                     &chat.harness,
                     text,
                     excluded,
-                );
+                )?;
+                return workspace.as_sent(chat_id, participant, sections);
             }
             if let Some(discussion) = workspace.chat_discussion(chat_id)? {
                 let Some(request) = stored(&workspace.connection, "chat_id = ?1", chat_id)?.pop()
@@ -237,23 +242,27 @@ impl Workspace {
                     harness: Some(&chat.harness),
                     excluded: &excluded,
                     change: None,
+                    thread: None,
                 };
-                return workspace.agent_context(&discussion, &request.agent_id, asked);
+                let sections =
+                    workspace.context_for_words(&discussion, &request.agent_id, asked)?;
+                return workspace.as_sent(chat_id, request.agent_id, sections);
             }
             let Some(agent_id) = workspace.home_chat_agent(chat_id)? else {
                 return Ok(Vec::new());
             };
             let agent = workspace.agent(&agent_id)?;
             let project = workspace.resolve_chat_project_with(chat_id, adding)?;
-            let mut sections = vec![home_defaults_section(&agent)];
-            sections.extend(workspace.home_memory_sections(
+            let sections = workspace.home_memory_sections(
                 &agent_id,
                 project.as_ref().map(|project| project.id.as_str()),
                 &chat.harness,
                 text,
                 excluded,
-            )?);
-            Ok(sections)
+            )?;
+            let mut sent = workspace.home_turn_sections(chat_id, &agent)?;
+            sent.extend(workspace.as_sent(chat_id, agent_id, sections)?);
+            Ok(sent)
         })
     }
 
@@ -273,7 +282,8 @@ impl Workspace {
         self.read(|workspace| {
             let agent = workspace.agent(agent_id)?;
             let project = workspace.resolve_new_chat_project(folder, worktree_id, links)?;
-            let mut sections = vec![home_defaults_section(&agent)];
+            // A Chat not created yet has no ID to name.
+            let mut sections = workspace.home_turn_sections(NEW_DISCUSSION, &agent)?;
             sections.extend(workspace.home_memory_sections(
                 agent_id,
                 project.as_ref().map(|project| project.id.as_str()),
@@ -283,6 +293,50 @@ impl Workspace {
             )?);
             Ok(sections)
         })
+    }
+
+    /// `sections` with what the host adds to every addressed input as it sends it:
+    /// the advisers and any advice still owed.
+    fn as_sent(
+        &self,
+        chat_id: &str,
+        participant: String,
+        sections: Vec<ContextSection>,
+    ) -> Result<Vec<ContextSection>, Error> {
+        let addressing = Addressing::Addressed(AddressedInput {
+            participant,
+            sections,
+            retire_session: false,
+        });
+        match self.extend_lead_addressing(chat_id, addressing)? {
+            Addressing::Addressed(input) => Ok(input.sections),
+            Addressing::Ordinary | Addressing::Held { .. } => {
+                Err(Error::Chat("the context could not be previewed".to_owned()))
+            }
+        }
+    }
+
+    /// What a Home Chat's Turn says of its Agent apart from the input: their defaults
+    /// as the person wrote them, and who they may ask.
+    fn home_turn_sections(
+        &self,
+        chat_id: &str,
+        agent: &Agent,
+    ) -> Result<Vec<ContextSection>, Error> {
+        let mut opening = format!("You are {}.", agent.name);
+        if !agent.description.trim().is_empty() {
+            opening.push_str("\n\n");
+            opening.push_str(agent.description.trim());
+        }
+        let mut sections = vec![profile_section(agent, opening)];
+        if let Some(guide) = self.adviser_guide(chat_id, agent)? {
+            sections.push(ContextSection::new(
+                format!("agent:{}:advisers", agent.id),
+                ContextSectionKind::AgentDefaults,
+                guide,
+            ));
+        }
+        Ok(sections)
     }
 
     /// Reads only.
@@ -509,10 +563,17 @@ impl Workspace {
         adding: &[ChatLink],
     ) -> Result<(String, Option<String>), Error> {
         Ok(match self.chat_discussion(chat_id)? {
-            Some(discussion) => (agent.id.clone(), self.discussion_project(&discussion)?),
+            Some(discussion) => (
+                agent.id.clone(),
+                self.readable_discussion_project(&discussion)?,
+            ),
             None => match self.resolve_chat_project_with(chat_id, adding)? {
                 Some(project) => (
-                    format!("{}/project:{}", agent.id, project.id),
+                    ParticipantKey {
+                        agent_id: &agent.id,
+                        project_id: Some(&project.id),
+                    }
+                    .to_string(),
                     Some(project.id),
                 ),
                 None => (agent.id.clone(), None),
@@ -534,22 +595,6 @@ impl Workspace {
         sections.extend(self.home_memory_sections(&agent.id, project_id, harness, text, excluded)?);
         Ok(sections)
     }
-}
-
-/// What a Home Chat's Turn says of its Agent, as the person wrote it.
-fn home_defaults_section(agent: &Agent) -> ContextSection {
-    let mut defaults = format!("You are {}.", agent.name);
-    for part in [&agent.description, &agent.instructions, &agent.preferences] {
-        if !part.trim().is_empty() {
-            defaults.push_str("\n\n");
-            defaults.push_str(part.trim());
-        }
-    }
-    section(
-        format!("agent:{}:defaults", agent.id),
-        ContextSectionKind::AgentDefaults,
-        defaults,
-    )
 }
 
 fn other_app(chat: &str, agent: &str, harness: &str) -> String {

@@ -310,6 +310,30 @@ fn same_word(a: &str, b: &str) -> bool {
     a == b || (a.len().min(b.len()) >= 4 && (a.starts_with(b) || b.starts_with(a)))
 }
 
+/// Memories belong to their Agent and are managed by the person, so the Harness of a
+/// Chat or an Automation run cannot read or change them. It is a guard for well-behaved
+/// Harnesses: a tool with the Workspace file can read more.
+pub fn owner_memory_access(
+    chat_id: Option<&str>,
+    automation_run_id: Option<&str>,
+) -> Result<(), Error> {
+    if chat_id.is_some() || automation_run_id.is_some() {
+        return Err(Error::MemoryPrivate);
+    }
+    Ok(())
+}
+
+/// The one thing a Harness may do with memories is offer a fact from a Chat, never from
+/// an Automation run. [`Workspace::suggest_home_chat_memory`] takes the Chat from here.
+pub fn memory_offering_chat<'a>(
+    chat_id: Option<&'a str>,
+    automation_run_id: Option<&str>,
+) -> Result<&'a str, Error> {
+    chat_id
+        .filter(|_| automation_run_id.is_none())
+        .ok_or(Error::NoHomeChat)
+}
+
 impl Workspace {
     /// Remember a fact the person asked to have remembered.
     pub fn save_agent_memory(

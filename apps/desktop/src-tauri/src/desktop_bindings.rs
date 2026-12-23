@@ -98,6 +98,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::DiscussionPage,
         core::DiscussionThread,
         core::NewSelection,
+        core::DiscussionHistory,
         core::FileLocator,
         core::DiscussionOutcome,
         core::DiscussionOutcomeKind,

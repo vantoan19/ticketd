@@ -5,4 +5,8 @@ export type AgentRequest = { id: string, discussion_id: string, agent_id: string
 /**
  * The Agent's name when the request was made.
  */
-agent_name: string, chat_id: string, question_entry_id: string, answer_entry_id: string | null, message_id: string | null, state: AgentRequestState, };
+agent_name: string, chat_id: string, question_entry_id: string, answer_entry_id: string | null, message_id: string | null, state: AgentRequestState,
+/**
+ * Its Turn was cut off; resuming the Chat sends it again.
+ */
+resumable: boolean, };

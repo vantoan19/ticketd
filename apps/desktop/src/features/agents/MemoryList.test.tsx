@@ -14,6 +14,7 @@ import { TestReads } from "@/lib/workspace-reads/testing";
 
 const bridge = vi.hoisted(() => ({
   memories: [] as unknown[],
+  isolated: [] as string[],
   calls: [] as [string, unknown][],
 }));
 
@@ -22,6 +23,8 @@ vi.mock("@tauri-apps/api/core", () => ({
     bridge.calls.push([command, args]);
     if (command === "agent_memory_list") return bridge.memories;
     if (command === "workspace_change_token") return 1;
+    if (command === "agent_memory_isolated")
+      return bridge.isolated.includes((args as { harness: string }).harness);
     if (command === "agent_memory_forget") {
       const found = (bridge.memories as AgentMemory[]).find(
         (memory) => memory.id === (args as { id: string }).id,
@@ -58,6 +61,7 @@ const projects = [
 beforeEach(() => {
   bridge.memories = [saved];
   bridge.calls = [];
+  bridge.isolated = ["codex"];
 });
 afterEach(cleanup);
 
@@ -175,4 +179,10 @@ test("a suggestion is saved only when accepted", async () => {
   await waitFor(() =>
     expect(bridge.calls).toContainEqual(["agent_memory_accept", { id: "s1" }]),
   );
+});
+
+test("says so when the core will not give the app its saved memory", async () => {
+  bridge.isolated = [];
+  show();
+  expect(await screen.findByText(/Not used with this app/)).toBeTruthy();
 });

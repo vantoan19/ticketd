@@ -17,4 +17,8 @@ chat_id: string | null, attempt: number, state: AdviceState, answer: string | nu
 /**
  * It was stopped, and the adviser's Turn has not been seen to end.
  */
-stop_unconfirmed: boolean, };
+stop_unconfirmed: boolean,
+/**
+ * The answer came after the lead had replied and goes with the next message.
+ */
+with_next_message: boolean, };

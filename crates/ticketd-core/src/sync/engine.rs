@@ -314,6 +314,7 @@ fn remote_kind(kind: SyncKind) -> RemoteKind {
         SyncKind::Automation => RemoteKind::Automation,
         SyncKind::AgentMemory => RemoteKind::AgentMemory,
         SyncKind::RecordOrigin => RemoteKind::RecordOrigin,
+        SyncKind::Discussion => RemoteKind::Discussion,
     }
 }
 
@@ -331,6 +332,7 @@ pub(super) fn dirty_kind(kind: SyncKind) -> RecordKind {
         SyncKind::Automation => RecordKind::Automation,
         SyncKind::AgentMemory => RecordKind::AgentMemory,
         SyncKind::RecordOrigin => RecordKind::RecordOrigin,
+        SyncKind::Discussion => RecordKind::Discussion,
     }
 }
 
@@ -1168,6 +1170,24 @@ fn reconcile_document_scope(fields: &mut Fields) {
 /// Merge two versions of a record against their last-synced copy. Sections are
 /// matched by GUID; one removed on a side that the other side changed is kept.
 /// Conflicts keep the local value and name sections as `<GUID>:<field>`.
+/// Times that follow from what each desktop did are not decisions: the later change
+/// time stands, and a discussion both desktops resolved was resolved the first time.
+fn settle_discussion(top: &mut Merged) {
+    let fields = &mut top.fields;
+    top.conflicts.retain(|conflict| {
+        let (Some(local), Some(remote)) = (&conflict.local, &conflict.remote) else {
+            return true;
+        };
+        let kept = match conflict.field.as_str() {
+            "updated_at" => local.max(remote),
+            "resolved_at" if conflict.base.is_none() => local.min(remote),
+            _ => return true,
+        };
+        fields.insert(conflict.field.clone(), kept.clone());
+        false
+    });
+}
+
 fn merge_records(
     base: Option<&SyncRecord>,
     local: &SyncRecord,
@@ -1210,6 +1230,9 @@ fn merge_records(
                 "project" => topic_role(&top.fields),
                 _ => true,
             });
+    }
+    if local.kind == SyncKind::Discussion {
+        settle_discussion(&mut top);
     }
     settle_source(base, local, remote, &mut top);
     // The status a Duplicate returns to is bookkeeping, not a decision. Two
@@ -1256,6 +1279,13 @@ fn merge_records(
                     ..conflict
                 }));
                 Some(part)
+            }
+            // Nothing deletes a comment or an outcome, so a side without one never
+            // removes it.
+            (Some(_), Some(kept), None) | (Some(_), None, Some(kept))
+                if matches!(kept.kind, SyncPartKind::Comment | SyncPartKind::Outcome) =>
+            {
+                Some(kept)
             }
             // Removed on one side: gone, unless the other side changed it meanwhile.
             (Some(b), Some(changed), None) | (Some(b), None, Some(changed)) => {
@@ -3019,6 +3049,7 @@ impl Workspace {
                 SyncKind::TicketTagLayout => "Ticket tag groups".into(),
                 SyncKind::WorkspaceInstructions => "Workflow guide".into(),
                 SyncKind::RecordOrigin => "Record origin".into(),
+                SyncKind::Discussion => "Discussion".into(),
                 SyncKind::AttachmentTags => self.connection.query_row(
                     "SELECT display_name FROM attachments WHERE id = ?1",
                     [id],
@@ -3108,6 +3139,11 @@ impl Workspace {
                 }
                 SyncChoice::Edited(_)
                     if (kind == SyncKind::AutomationAgent && field.field == COMMAND_POLICY)
+                        || (kind == SyncKind::Discussion
+                            && matches!(
+                                field.field.as_str(),
+                                "anchor" | "pinned" | "original_pin" | "resolved_at"
+                            ))
                         || field.ticket_tag_group_id().is_some()
                         || ticket_tags::is_vocabulary(kind)
                         || matches!(

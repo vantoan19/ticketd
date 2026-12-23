@@ -391,6 +391,9 @@ fn is_slash_command(text: &str) -> bool {
 const FRESH_SESSION: &str = "Started a fresh session for this Agent: a saved memory it had been \
                              given is no longer used.";
 
+const BACKGROUND_WORK: &str = "Background work is still running, and changing who answers would \
+                               end it. Stop it or wait for it to finish, then send this again.";
+
 enum PreparedDispatch<T> {
     Ready(T),
     Skipped,
@@ -3609,6 +3612,10 @@ impl Supervisor {
         let allows_images = handle.supports_steer_image_input() != Some(false);
         let stop_revision = self.stop_revision;
         let addressing = self.addressing.clone().filter(|_| unattended.is_none());
+        // Opening another session closes this one, which ends whatever it still runs.
+        let background_work = !self.background_tasks.is_empty()
+            || !self.sub_agents.is_empty()
+            || self.has_pending_sub_agent_start();
         let turn_context = self.turn_context.clone();
         let recorded = self
             .write_input_off_task(Duration::ZERO, move |core| {
@@ -3640,12 +3647,18 @@ impl Supervisor {
                         if !starts_turn {
                             return Ok(PreparedDispatch::NeedsNewTurn);
                         }
+                        if background_work {
+                            return Ok(PreparedDispatch::Held(BACKGROUND_WORK.to_owned()));
+                        }
                         core.set_chat_participant(chat, participant)?;
                         return Ok(PreparedDispatch::SwitchParticipant);
                     }
                     if let Some(to) = address.as_ref().filter(|to| to.retire_session) {
                         if !starts_turn {
                             return Ok(PreparedDispatch::NeedsNewTurn);
+                        }
+                        if background_work {
+                            return Ok(PreparedDispatch::Held(BACKGROUND_WORK.to_owned()));
                         }
                         core.retire_chat_participant_session(chat, &to.participant)?;
                         return Ok(PreparedDispatch::FreshSession);

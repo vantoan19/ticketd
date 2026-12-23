@@ -8,7 +8,7 @@ pub use search::{
 mod agent_memory;
 pub use agent_memory::{
     AgentMemory, MAX_MEMORY_CHARS, MemoryRecall, MemoryScope, MemoryStatus, MemoryVersion,
-    NewAgentMemory, memory_recall_isolated,
+    NewAgentMemory, memory_offering_chat, memory_recall_isolated, owner_memory_access,
 };
 mod backlinks;
 pub use backlinks::{
@@ -56,7 +56,8 @@ pub use discussions::{
     OutcomeTicket, REGION_SCALE, TicketDiscussionOrigin,
 };
 pub use participation::{
-    AgentRequest, AgentRequestState, ChatAgentChoice, ChatAgentElsewhere, ChatAgentInput, ChatAgents, ChatInputSkips, NewAgentRequest,
+    AgentRequest, AgentRequestState, ChatAgentChoice, ChatAgentElsewhere, ChatAgentInput,
+    ChatAgents, ChatInputSkips, DiscussionHistory, NewAgentRequest,
 };
 mod documents;
 pub use documents::{
@@ -583,6 +584,11 @@ pub enum Error {
     AgentMemoryNotFound(String),
     #[error("Only an Agent's Home Chat can offer a memory.")]
     NoHomeChat,
+    #[error(
+        "Agent memories are private to their owner and are not available inside a Chat or an \
+         Automation."
+    )]
+    MemoryPrivate,
     #[error("invalid memory: {0}")]
     InvalidAgentMemory(String),
     #[error("agent '{0}' was not found")]

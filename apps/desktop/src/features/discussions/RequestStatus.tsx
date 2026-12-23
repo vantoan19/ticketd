@@ -23,7 +23,9 @@ export function RequestStatus({
   requests,
   reloadKey,
   onStop,
+  onLeave,
 }: {
+  onLeave?: (() => void) | undefined;
   requests: AgentRequest[];
   reloadKey: string;
   onStop: (requestId: string) => void;
@@ -62,6 +64,8 @@ export function RequestStatus({
           chatId={request.chat_id}
           requestId={request.id}
           reloadKey={`${reloadKey}:${request.state}`}
+          resumable={request.resumable}
+          onLeave={onLeave}
           unanswered={
             request.state === "unanswered" || request.state === "unconfirmed"
           }
@@ -71,13 +75,14 @@ export function RequestStatus({
         type="button"
         variant="link"
         size="inline"
-        onClick={() =>
+        onClick={() => {
+          onLeave?.();
           requestChat({
             kind: "open",
             chatId: last.chat_id,
             retention: "active",
-          })
-        }
+          });
+        }}
       >
         Open Chat
       </Button>

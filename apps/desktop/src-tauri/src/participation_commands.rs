@@ -6,8 +6,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use ticketd_core::{
-    AgentRequest, ChangeRequest, ChatAgents, ChatLink, ContextSection, DiscussionOutcome,
-    DiscussionSource, NewSelection,
+    AgentRequest, ChangeRequest, ChangeTarget, ChatAgents, ChatLink, ContextSection,
+    DiscussionHistory, DiscussionOutcome, DiscussionSource, NewSelection,
 };
 
 use super::{BridgeFailure, open_workspace};
@@ -34,26 +34,37 @@ fn agent_context_preview(
     agent_id: String,
     question: String,
     excluded: Vec<String>,
+    change: Option<ChangeTarget>,
 ) -> Result<Vec<ContextSection>, BridgeFailure> {
     open_workspace()
-        .and_then(|workspace| match (&discussion_id, &file) {
-            (Some(id), _) => workspace.preview_agent_context(id, &agent_id, &question, &excluded),
-            (None, Some(file)) => workspace.preview_new_file_discussion_context(
-                &file.attachment_id,
-                file.revision_id.as_deref(),
-                &file.locator,
-                file.expected_locator.as_deref(),
+        .and_then(|workspace| {
+            let sections = match (&discussion_id, &file) {
+                (Some(id), _) => {
+                    workspace.preview_agent_context(id, &agent_id, &question, &excluded)
+                }
+                (None, Some(file)) => workspace.preview_new_file_discussion_context(
+                    &file.attachment_id,
+                    file.revision_id.as_deref(),
+                    &file.locator,
+                    file.expected_locator.as_deref(),
+                    &agent_id,
+                    &question,
+                    &excluded,
+                ),
+                (None, None) => workspace.preview_new_discussion_context(
+                    &asked_on(document_id.as_deref(), source.as_ref()),
+                    selection.as_ref(),
+                    &agent_id,
+                    &question,
+                    &excluded,
+                ),
+            }?;
+            workspace.complete_context_preview(
+                sections,
+                discussion_id.as_deref(),
                 &agent_id,
-                &question,
-                &excluded,
-            ),
-            (None, None) => workspace.preview_new_discussion_context(
-                &asked_on(document_id.as_deref(), source.as_ref()),
-                selection.as_ref(),
-                &agent_id,
-                &question,
-                &excluded,
-            ),
+                change.as_ref(),
+            )
         })
         .map_err(BridgeFailure::from)
 }
@@ -66,9 +77,9 @@ fn discussion_agent_requests(discussion_id: String) -> Result<Vec<AgentRequest>,
 }
 
 #[tauri::command]
-fn discussion_chat(discussion_id: String) -> Result<Option<String>, BridgeFailure> {
+fn discussion_history(discussion_id: String) -> Result<DiscussionHistory, BridgeFailure> {
     open_workspace()
-        .and_then(|workspace| workspace.discussion_chat(&discussion_id))
+        .and_then(|workspace| workspace.discussion_history(&discussion_id))
         .map_err(BridgeFailure::from)
 }
 
@@ -122,13 +133,9 @@ fn chat_context_preview(
     let links: Vec<_> = links.into_iter().map(ChatLink::from).collect();
     open_workspace()
         .and_then(|workspace| match (&chat_id, &home) {
-            (Some(id), _) => workspace.preview_chat_input_context(
-                id,
-                recipient.as_deref(),
-                &text,
-                &links,
-                &[],
-            ),
+            (Some(id), _) => {
+                workspace.preview_chat_input_context(id, recipient.as_deref(), &text, &links, &[])
+            }
             (None, Some(home)) => workspace.preview_new_home_context(
                 &home.agent_id,
                 &home.harness_id,
@@ -191,7 +198,7 @@ fn discussion_record_change(
 command_family![
     agent_context_preview: blocking,
     discussion_agent_requests: blocking,
-    discussion_chat: blocking,
+    discussion_history: blocking,
     chat_source: blocking,
     discussion_change_requests: blocking,
     discussion_record_change: blocking,

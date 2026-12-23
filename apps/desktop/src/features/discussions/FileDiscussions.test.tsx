@@ -9,6 +9,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { agentsClient, type Agent } from "@/features/agents/client";
+import { adviceClient, type Advice } from "@/lib/api/advice";
 import { agentRequests } from "@/lib/api/agent-requests";
 import { discussions, type Discussion } from "@/lib/api/discussions";
 import { TicketNavigation } from "@/features/tickets/navigation";
@@ -35,6 +36,9 @@ vi.mock("@/lib/api/agent-requests", () => ({
     send: vi.fn(),
     stop: vi.fn(),
   },
+}));
+vi.mock("@/lib/api/advice", () => ({
+  adviceClient: { asked: vi.fn(async () => []) },
 }));
 vi.mock("@/features/agents/client", () => ({
   agentsClient: { list: vi.fn() },
@@ -100,11 +104,17 @@ function discussion(patch: Partial<Discussion> = {}): Discussion {
 const onViewRevision = vi.fn();
 const onLeave = vi.fn();
 
-function Harness({ revisionId }: { revisionId?: string }) {
+function Harness({
+  revisionId,
+  shownLocator = "f1/bytes/screen.png",
+}: {
+  revisionId?: string;
+  shownLocator?: string;
+}) {
   const { button, panel, overlay } = useFileDiscussions({
     fileId: "f1",
     revisionId,
-    shownLocator: "f1/bytes/screen.png",
+    shownLocator,
     picture: true,
     onViewRevision,
     onLeave,
@@ -135,6 +145,7 @@ beforeEach(() => {
   listed();
   vi.mocked(agentsClient.list).mockResolvedValue([]);
   vi.mocked(agentRequests.list).mockResolvedValue([]);
+  vi.mocked(adviceClient.asked).mockResolvedValue([]);
   vi.mocked(discussions.thread).mockImplementation(async () => ({
     discussion: discussion(),
     entries: [discussion().first_entry!],
@@ -329,6 +340,42 @@ describe("File discussions", () => {
     expect(agentRequests.send).not.toHaveBeenCalled();
   });
 
+  test.each([
+    ["its Chat", "Open Chat"],
+    ["an adviser's Chat", "Advice from Payments"],
+  ])("opening %s leaves the viewer first", async (_case, name) => {
+    const user = userEvent.setup();
+    listed(discussion());
+    vi.mocked(agentRequests.list).mockResolvedValue([
+      {
+        id: "r1",
+        discussion_id: "d1",
+        agent_id: "a1",
+        agent_name: "Designer",
+        chat_id: "chat-1",
+        question_entry_id: "e1",
+        answer_entry_id: "e2",
+        message_id: "m1",
+        state: "answered",
+        resumable: false,
+      },
+    ]);
+    vi.mocked(adviceClient.asked).mockResolvedValue([
+      {
+        id: "v1",
+        discussion_request_id: "r1",
+        chat_id: "chat-2",
+        adviser_name: "Payments",
+        state: "answered",
+        stop_unconfirmed: false,
+      } as Advice,
+    ]);
+    render(<Harness />);
+    await openPanel(user);
+    await user.click(await screen.findByRole("button", { name }));
+    expect(onLeave).toHaveBeenCalled();
+  });
+
   test("a ticket made from a comment opens and leaves the viewer", async () => {
     const user = userEvent.setup();
     const openTicket = vi.fn();
@@ -359,5 +406,51 @@ describe("File discussions", () => {
     await user.click(await screen.findByRole("button", { name: /T-1/ }));
     expect(onLeave).toHaveBeenCalled();
     expect(openTicket).toHaveBeenCalledWith("T-1");
+  });
+
+  const draftRegion = async (user: ReturnType<typeof userEvent.setup>) => {
+    await openPanel(user);
+    await user.click(screen.getByRole("button", { name: "Pick a region" }));
+    await user.keyboard("{Enter}");
+    await user.type(screen.getByLabelText("New comment"), "Here");
+  };
+
+  test("an unsent comment keeps its region when the viewer closes", async () => {
+    const user = userEvent.setup();
+    const first = render(<Harness />);
+    await draftRegion(user);
+    first.unmount();
+    render(<Harness />);
+    await openPanel(user);
+    await user.click(screen.getByRole("button", { name: "Comment" }));
+
+    expect(
+      vi.mocked(discussions.startFile).mock.calls[0]?.[1].locator,
+    ).toMatchObject({ kind: "image_region" });
+  });
+
+  test("a region picked on a replaced File is not posted to the new one", async () => {
+    const user = userEvent.setup();
+    const first = render(<Harness />);
+    await draftRegion(user);
+    first.unmount();
+    render(<Harness shownLocator="f1/bytes/newer.png" />);
+    await openPanel(user);
+
+    expect(screen.getByRole("alert").textContent).toContain(
+      "picked on another version",
+    );
+    const send = screen.getByRole("button", { name: "Comment" });
+    expect(send).toHaveProperty("disabled", true);
+    await user.type(screen.getByLabelText("New comment"), "{Meta>}{Enter}");
+    expect(discussions.startFile).not.toHaveBeenCalled();
+
+    await user.click(
+      screen.getByRole("button", { name: "Comment on the whole File instead" }),
+    );
+    await user.click(send);
+    expect(vi.mocked(discussions.startFile).mock.calls[0]?.[1].locator).toEqual(
+      { kind: "whole" },
+    );
   });
 });
