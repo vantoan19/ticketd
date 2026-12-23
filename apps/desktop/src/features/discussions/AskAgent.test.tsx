@@ -39,6 +39,12 @@ vi.mock("@/lib/api/agent-requests", () => ({
     chatSource: vi.fn(),
   },
 }));
+vi.mock("@/lib/api/discussion-changes", () => ({
+  changes: { list: () => Promise.resolve([]), record: vi.fn() },
+}));
+vi.mock("@tauri-apps/plugin-dialog", () => ({
+  open: () => Promise.resolve("/work/checkout"),
+}));
 vi.mock("@/features/agents/client", () => ({
   agentsClient: { list: vi.fn() },
 }));
@@ -75,8 +81,8 @@ const discussion: Discussion = {
   created_at: "2026-01-01T00:00:00.000Z",
   updated_at: "2026-01-01T00:00:00.000Z",
   entry_count: 1,
-  outcomes: [],
   first_entry: entry("Is this safe?"),
+  outcomes: [],
 };
 
 const request = (patch: Partial<AgentRequest> = {}): AgentRequest => ({
@@ -315,5 +321,53 @@ describe("asking a saved Agent from a discussion", () => {
     render(<Wrapped />);
     const box = await screen.findByRole("textbox", { name: "New comment" });
     expect((box as HTMLTextAreaElement).value).toBe("Half written");
+  });
+
+  it("asks for a change to the Document or to a chosen folder only when picked", async () => {
+    vi.mocked(discussions.list).mockResolvedValue(page(discussion));
+    vi.mocked(agentRequests.list).mockResolvedValue([
+      request({ state: "answered" }),
+    ]);
+    render(<Wrapped />);
+    await openPanel();
+    await screen.findByRole("button", { name: "Send to Payment Reviewer" });
+    const pick = async (now: string, next: string) => {
+      fireEvent.pointerDown(screen.getByRole("button", { name: now }), {
+        button: 0,
+        ctrlKey: false,
+      });
+      fireEvent.click(await screen.findByRole("menuitemradio", { name: next }));
+    };
+    const send = (words: string) => {
+      type("Your reply", words);
+      fireEvent.click(
+        screen.getByRole("button", { name: "Send to Payment Reviewer" }),
+      );
+    };
+
+    await pick("Reply only", "Change this Document");
+    send("Cap retries.");
+    await waitFor(() =>
+      expect(agentRequests.send).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          change: { kind: "document", id: "doc" },
+        }),
+      ),
+    );
+    // The choice is for one message.
+    await screen.findByRole("button", { name: "Reply only" });
+
+    await pick("Reply only", "Change code in a folder…");
+    await screen.findByRole("button", { name: "Change checkout" });
+    send("Now in code.");
+    await waitFor(() =>
+      expect(agentRequests.send).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          change: { kind: "folder", path: "/work/checkout" },
+        }),
+      ),
+    );
   });
 });

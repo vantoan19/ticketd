@@ -17,6 +17,10 @@ window.ResizeObserver ??= class {
   unobserve() {}
   disconnect() {}
 };
+// No change was asked for in these discussions.
+vi.mock("@/lib/api/discussion-changes", () => ({
+  changes: { list: () => Promise.resolve([]) },
+}));
 vi.mock("@/lib/sync-review-api", () => ({
   syncReview: { conflicts: vi.fn(async () => []) },
 }));

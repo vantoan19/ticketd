@@ -13,6 +13,10 @@ import { discussions, type Discussion } from "@/lib/api/discussions";
 import { forgetKept } from "./kept";
 import { useDocumentDiscussions } from "./use-document-discussions";
 
+// No change was asked for in these discussions.
+vi.mock("@/lib/api/discussion-changes", () => ({
+  changes: { list: () => Promise.resolve([]) },
+}));
 vi.mock("@/features/agents/client", () => ({
   agentsClient: { list: vi.fn(async () => []) },
 }));
@@ -259,6 +263,8 @@ const made = (id = "a1") => ({
   id,
   discussion_id: "d1",
   kind: "ticket" as const,
+  revision: null,
+  partial: false,
   target_id: "t1",
   quote: "retried",
   editing_agent: null,

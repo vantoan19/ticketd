@@ -16,6 +16,14 @@ quote: string | null,
  */
 editing_agent: string | null, created_at: string,
 /**
+ * For a change, identifies what was read from the target when the person confirmed it.
+ */
+revision: string | null,
+/**
+ * The person recorded that only part of what was asked is there.
+ */
+partial: boolean,
+/**
  * None when the destination is not in this Workspace.
  */
 target: OutcomeTarget | null, };

@@ -158,7 +158,9 @@ array encoded as a string. Follows and inbox entries use the stable
 
 `discussion_outcomes` holds what a discussion's conclusion became: `id` (the
 action ID of the request that made it, so importing it again adds nothing),
-`discussion_id`, `kind` (`ticket`), `target_id`, `quote` (the passage at that
+`discussion_id`, `kind` (`ticket`, `document` or `implementation`), `target_id` (for
+an implementation, the folder), `revision` and `partial` (what a confirmed change
+showed, and whether it was recorded as incomplete), `quote` (the passage at that
 time), `editing_agent` and `created_at`. A row is written once and not changed.
 
 The `record_origins` array contains the creation facts known for Activities,

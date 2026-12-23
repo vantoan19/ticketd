@@ -81,7 +81,9 @@ export const discussionOutcomeSchema = lazySchema(() =>
   z.object({
     id: z.string(),
     discussion_id: z.string(),
-    kind: z.literal("ticket"),
+    kind: z.enum(["ticket", "document", "implementation"]),
+    revision: z.string().nullable(),
+    partial: z.boolean(),
     target_id: z.string(),
     quote: z.string().nullable(),
     editing_agent: z.string().nullable(),

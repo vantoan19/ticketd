@@ -3,6 +3,7 @@
  * be supplied, then send, or keep the words as a comment. Nothing starts until Send.
  */
 import { useEffect, useState, type ReactNode } from "react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -27,6 +28,7 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import type { ChangeTarget } from "@/lib/api/discussion-changes";
 import { useKept } from "./kept";
 import { Composer } from "./Thread";
 
@@ -57,6 +59,7 @@ export function AskComposer({
   keptKey,
   target,
   defaultAgentId = null,
+  changeDocumentId,
   label,
   comment,
   placeholder,
@@ -71,6 +74,11 @@ export function AskComposer({
   target: AskTarget;
   /** The Agent last asked here, so a follow-up needs no handle. */
   defaultAgentId?: string | null;
+  /**
+   * Offers asking for a change, to code in a folder or to this Document. Null offers
+   * only the folder, where the discussion is not on a Document.
+   */
+  changeDocumentId?: string | null;
   label: string;
   /** What the send button says when no Agent is chosen. */
   comment: string;
@@ -78,7 +86,11 @@ export function AskComposer({
   value: string;
   onChange: (value: string) => void;
   onComment: () => Promise<void>;
-  onAsk: (agentId: string, excluded: string[]) => Promise<boolean>;
+  onAsk: (
+    agentId: string,
+    excluded: string[],
+    change: ChangeTarget | null,
+  ) => Promise<boolean>;
   children?: ReactNode;
   /** The heading over what the source itself adds to the context. */
   quotedFrom?: string;
@@ -92,6 +104,7 @@ export function AskComposer({
     ids: [],
   });
   const excluded = agent && left.agentId === agent.id ? left.ids : [];
+  const [change, setChange] = useState<ChangeTarget | null>(null);
 
   const partial = MENTION.exec(value)?.[1];
   const mentioned =
@@ -105,7 +118,10 @@ export function AskComposer({
 
   const submit = async () => {
     if (!agent) return onComment();
-    if (await onAsk(agent.id, excluded)) setLeft({ agentId: NOBODY, ids: [] });
+    if (await onAsk(agent.id, excluded, change)) {
+      setLeft({ agentId: NOBODY, ids: [] });
+      setChange(null);
+    }
   };
 
   return (
@@ -174,6 +190,13 @@ export function AskComposer({
             </DropdownMenu>
             {agent && (
               <>
+                {changeDocumentId !== undefined && (
+                  <ChangeChoice
+                    documentId={changeDocumentId}
+                    change={change}
+                    onChange={setChange}
+                  />
+                )}
                 <Context
                   target={target}
                   question={value}
@@ -199,6 +222,61 @@ export function AskComposer({
     >
       {children}
     </Composer>
+  );
+}
+
+const folderName = (path: string) =>
+  path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+
+/** Whether the send asks for a reply or for a change, and to what. */
+function ChangeChoice({
+  documentId,
+  change,
+  onChange,
+}: {
+  documentId: string | null;
+  change: ChangeTarget | null;
+  onChange: (change: ChangeTarget | null) => void;
+}) {
+  const choose = async (value: string) => {
+    if (value === "reply") onChange(null);
+    else if (value === "document" && documentId)
+      onChange({ kind: "document", id: documentId });
+    else {
+      const path = await openDialog({ directory: true });
+      if (typeof path === "string") onChange({ kind: "folder", path });
+    }
+  };
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="ghost" size="compact">
+          {change === null
+            ? "Reply only"
+            : change.kind === "document"
+              ? "Change this Document"
+              : `Change ${folderName(change.path)}`}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        <DropdownMenuRadioGroup
+          value={change?.kind ?? "reply"}
+          onValueChange={(value) => void choose(value)}
+        >
+          <DropdownMenuRadioItem value="reply">
+            Reply only
+          </DropdownMenuRadioItem>
+          {documentId && (
+            <DropdownMenuRadioItem value="document">
+              Change this Document
+            </DropdownMenuRadioItem>
+          )}
+          <DropdownMenuRadioItem value="folder">
+            Change code in a folder…
+          </DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

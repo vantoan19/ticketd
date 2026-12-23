@@ -194,6 +194,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::AgentSaved,
         core::AgentHome,
         core::AgentRequest,
+        core::ChangeRequest,
         core::ContextSection,
         core::AgentTemplate,
     );

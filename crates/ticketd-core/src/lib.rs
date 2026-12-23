@@ -45,6 +45,9 @@ pub use document_links::{
 mod current_work;
 mod discussions;
 mod participation;
+pub use change_checks::{ChangeBaseline, ChangeCheck, ChangeTarget};
+mod change_requests;
+pub use change_requests::ChangeRequest;
 pub use current_work::{CurrentWork, CurrentWorkGroup, CurrentWorkPlan};
 pub use discussions::{
     AnchorState, Discussion, DiscussionAnchor, DiscussionEntry, DiscussionOutcome,
@@ -251,6 +254,7 @@ mod automation_runs;
 mod automation_schedule;
 mod automation_steps;
 mod automations;
+mod change_checks;
 mod change_token;
 mod chat_suggestions;
 mod chats;
@@ -716,6 +720,12 @@ pub enum Error {
     EmptyActivityBrief,
     #[error("activity '{0}' was not found")]
     ActivityNotFound(String),
+    #[error(
+        "this discussion is not on a Document, so ticketd cannot confirm a Document change from it; ask for a change in a folder instead"
+    )]
+    ChangeTargetNotAvailable,
+    #[error("the change was not recorded: {0}")]
+    ChangeNotVerified(String),
     #[error("discussion '{0}' was not found")]
     DiscussionNotFound(String),
     #[error("comment '{0}' is not part of this discussion")]

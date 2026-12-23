@@ -99,6 +99,7 @@ export function bridgeDefault(
     case "ticket_discussion_origins":
       return [];
     case "discussion_agent_requests":
+    case "discussion_change_requests":
     case "agent_context_preview":
       return [];
     case "chat_source":

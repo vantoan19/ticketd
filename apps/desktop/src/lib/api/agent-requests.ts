@@ -6,6 +6,7 @@ import type { AgentRequest as WireRequest } from "./bindings/AgentRequest";
 import type { ContextSection as WireSection } from "./bindings/ContextSection";
 import type { DiscussionSource } from "./bindings/DiscussionSource";
 import type { NewSelection } from "./bindings/NewSelection";
+import type { ChangeTarget } from "./discussion-changes";
 import { discussionSourceSchema, type FileLocator } from "./discussions";
 import type { ValidatedWire } from "./validated-wire";
 
@@ -113,6 +114,8 @@ export const agentRequests = {
       agentId: string;
       question: string;
       excluded: string[];
+      /** Asks for a change and names what its result is read from. */
+      change?: ChangeTarget | null;
     },
   ) =>
     requestSchema.parse(
@@ -127,6 +130,7 @@ export const agentRequests = {
           agent_id: send.agentId,
           question: send.question,
           excluded: send.excluded,
+          change: send.change ?? null,
         },
       }),
     ),

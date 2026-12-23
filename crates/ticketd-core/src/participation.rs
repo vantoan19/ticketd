@@ -124,6 +124,8 @@ struct Asked<'a> {
     harness: Option<&'a str>,
     /// Sections left out of this message.
     excluded: &'a [String],
+    /// Set when the send asks for a change: where it belongs.
+    change: Option<&'a str>,
 }
 
 /// Where a question was asked, and what saved facts are looked up for it.
@@ -268,6 +270,7 @@ impl Workspace {
             question,
             harness: None,
             excluded,
+            change: None,
         };
         self.read(|workspace| workspace.agent_context(discussion_id, agent_id, asked))
     }
@@ -349,6 +352,7 @@ impl Workspace {
                 question,
                 harness: None,
                 excluded,
+                change: None,
             };
             workspace.context_sections(NEW_DISCUSSION, place, agent_id, asked)
         })
@@ -379,6 +383,7 @@ impl Workspace {
                 question,
                 harness: None,
                 excluded,
+                change: None,
             };
             workspace.context_sections(
                 NEW_DISCUSSION,
@@ -565,6 +570,16 @@ impl Workspace {
             &format!("{}\n{topic}", asked.question),
             Some(&link),
         )?);
+        // Before the quoted words, and never left out: it is what was asked for.
+        sections.retain(|section| !asked.excluded.contains(&section.id));
+        if let Some(change) = asked.change {
+            sections.push(section(
+                format!("discussion:{discussion_id}:change"),
+                ContextSectionKind::TaskContext,
+                change.to_owned(),
+            ));
+        }
+        let kept = sections.len();
         sections.push(section(
             format!("discussion:{discussion_id}:passage"),
             ContextSectionKind::TaskContext,
@@ -577,7 +592,12 @@ impl Workspace {
                 format!("Surrounding paragraph:\n{}", quoted(&excerpt)),
             ));
         }
-        sections.retain(|section| !asked.excluded.contains(&section.id));
+        let quoted_sections = sections.split_off(kept);
+        sections.extend(
+            quoted_sections
+                .into_iter()
+                .filter(|section| !asked.excluded.contains(&section.id)),
+        );
         Ok(sections)
     }
 
@@ -586,21 +606,23 @@ impl Workspace {
     /// the caller then saves `question` as that Chat's input under `request_id`.
     /// Repeating the same request returns it; changed contents are refused.
     pub fn request_agent(&mut self, request: NewAgentRequest) -> Result<AgentRequest, Error> {
+        self.in_immediate_write(|workspace| workspace.request_agent_in(&request))
+    }
+
+    /// [`Workspace::request_agent`] inside a write the caller already holds.
+    pub(crate) fn request_agent_in(
+        &mut self,
+        request: &NewAgentRequest,
+    ) -> Result<AgentRequest, Error> {
         if request.question.trim().is_empty() {
             return Err(Error::EmptyComment);
         }
-        self.in_immediate_write(|workspace| {
-            if let Some(known) = one(&workspace.connection, &request.request_id)? {
-                return workspace.repeated(known, &request);
-            }
-            let entry = workspace.reply_to_discussion(
-                &request.discussion_id,
-                None,
-                &request.question,
-                None,
-            )?;
-            workspace.save_request(&request, entry.id)
-        })
+        if let Some(known) = one(&self.connection, &request.request_id)? {
+            return self.repeated(known, request);
+        }
+        let entry =
+            self.reply_to_discussion(&request.discussion_id, None, &request.question, None)?;
+        self.save_request(request, entry.id)
     }
 
     /// [`Workspace::request_agent`] as the first words of a new discussion, in the same
@@ -677,6 +699,7 @@ impl Workspace {
         request: &NewAgentRequest,
         question_entry_id: String,
     ) -> Result<AgentRequest, Error> {
+        let change = self.change_instruction(&request.request_id)?;
         let sections = self.agent_context(
             &request.discussion_id,
             &request.agent_id,
@@ -684,6 +707,7 @@ impl Workspace {
                 question: &request.question,
                 harness: None,
                 excluded: &request.excluded,
+                change: change.as_deref(),
             },
         )?;
         let agent = self.agent(&request.agent_id)?;
@@ -971,6 +995,10 @@ impl Workspace {
             }
             let question = workspace.chat_input_text(message_id)?;
             let harness = workspace.chat(chat_id)?.harness;
+            let change = match own {
+                Some(request) => workspace.change_instruction(&request.id)?,
+                None => None,
+            };
             let sections = match workspace.agent_context(
                 &discussion_id,
                 &request.agent_id,
@@ -978,6 +1006,7 @@ impl Workspace {
                     question: &question,
                     harness: Some(&harness),
                     excluded: &excluded,
+                    change: change.as_deref(),
                 },
             ) {
                 Ok(sections) => sections,

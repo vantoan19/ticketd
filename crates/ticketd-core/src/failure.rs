@@ -85,6 +85,8 @@ impl Error {
             Self::InvalidAgentMemory(_) => "invalid_agent_memory",
             Self::NoHomeChat => "no_home_chat",
             Self::DiscussionNotFound(_) => "discussion_not_found",
+            Self::ChangeNotVerified(_) => "change_not_verified",
+            Self::ChangeTargetNotAvailable => "change_target_not_available",
             Self::CommentNotFound(_) => "comment_not_found",
             Self::EmptyComment => "empty_comment",
             Self::CommentTooLong => "comment_too_long",
@@ -351,6 +353,8 @@ impl Error {
             | Self::ActivityNotFound(_)
             | Self::AgentMemoryNotFound(_)
             | Self::DiscussionNotFound(_)
+            | Self::ChangeNotVerified(_)
+            | Self::ChangeTargetNotAvailable
             | Self::CommentNotFound(_)
             | Self::AutomationAgentNotFound(_)
             | Self::AutomationNotFound(_)
