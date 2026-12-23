@@ -827,6 +827,13 @@
   line-height: var(--text-preview-line);
   font-weight: 500;
 }
+.ui-button.ui-button-heading-disclosure {
+  min-height: var(--control-height);
+  font: inherit;
+}
+.ui-button-heading-disclosure > svg {
+  color: var(--muted-foreground);
+}
 .ui-button.ui-button-quiet-disclosure {
   min-height: 22px;
   gap: 4px;
@@ -835,6 +842,7 @@
   font-weight: 500;
 }
 @media (pointer: coarse) {
+  .ui-button.ui-button-heading-disclosure,
   .ui-button.ui-button-quiet-disclosure {
     min-height: var(--target-coarse);
   }
@@ -2460,6 +2468,7 @@ html[data-window-bar]
   :is(.attachment-list-pane, .attachment-contact-sheet)
     > .ui-pane-header[data-window-caption]:not(:has([data-slot="pane-search"]))
     > .ui-pane-header-actions {
+    margin-block-start: 8px;
     margin-inline-start: 0;
     margin-inline-end: calc(-3 * var(--caption-button-width));
     flex-basis: calc(100% + 3 * var(--caption-button-width));

@@ -263,7 +263,7 @@ async function settings(page, section) {
   await fontSmoothing(title);
 }
 
-async function instructionsLayout(page, guideRowHeight) {
+async function instructionsLayout(page) {
   if (width !== 1280) return;
   const scroller = page.locator(".settings-page");
   const instructions = scroller
@@ -275,42 +275,43 @@ async function instructionsLayout(page, guideRowHeight) {
   const topics = named(instructions, "region", "For specific work");
   const guideBounds = await box(guide);
   const topicBounds = await box(topics);
-  pixels(header.width, 640, "Settings content measure");
+  pixels(header.width, 720, "Settings content measure");
   pixels(
     header.x + header.width / 2,
     (await box(scroller)).x + contentWidth / 2,
     "Settings column centre in the scroll area",
   );
   const panelBar = await box(instructions.locator(".settings-panel-bar"));
-  pixels(header.y - panelBar.y - panelBar.height, 36, "Settings top padding");
-  pixels(guideBounds.y - header.y - header.height, 32, "Guide section gap");
+  pixels(header.y - panelBar.y - panelBar.height, 32, "Settings top padding");
+  pixels(guideBounds.y - header.y - header.height, 24, "Guide section gap");
   pixels(
     topicBounds.y - guideBounds.y - guideBounds.height,
-    32,
+    24,
     "Topics section gap",
   );
   for (const section of [guide, topics]) {
-    const sectionHeader = await box(
-      section.locator('[data-slot="section-header"]'),
-    );
+    const sectionHeader = section.locator('[data-slot="section-header"]');
+    const sectionHeading = await box(sectionHeader.getByRole("heading"));
+    const sectionBounds = await box(sectionHeader);
     const list = await box(section.locator(".settings-list"));
+    pixels(sectionHeading.x, header.x, "Settings section heading alignment");
     pixels(list.x, header.x, "Settings list alignment");
     pixels(list.width, header.width, "Settings list measure");
     pixels(
-      list.y - sectionHeader.y - sectionHeader.height,
-      12,
+      list.y - sectionBounds.y - sectionBounds.height,
+      8,
       "Settings list gap",
     );
   }
   pixels(
     (await box(guide.locator(".settings-list-row"))).height,
-    guideRowHeight,
+    56,
     "Guide row height",
   );
   const topicRows = topics.locator(".settings-list-row");
   assert.equal(await topicRows.count(), 6);
   for (const row of await topicRows.all()) {
-    pixels((await box(row)).height, 64, "Topic row height");
+    pixels((await box(row)).height, 56, "Topic row height");
   }
 }
 
@@ -345,6 +346,23 @@ async function windowsCaption(page, capture) {
     );
   }
   await capture("windows-caption");
+  if (narrow) {
+    await button(page, "Back to Chats").click();
+    await openNavigation(page);
+    await page.getByRole("button", { name: /^Files\b/ }).click();
+    const files = page.locator(".attachment-list-pane [data-window-caption]");
+    for (const action of [
+      "Search files",
+      "More library actions",
+      "Add files",
+    ]) {
+      const rect = await box(button(files, action));
+      assert(
+        rect.y >= caption.height || rect.x + rect.width <= caption.x,
+        `Caption leaves ${action} clear`,
+      );
+    }
+  }
 }
 
 async function emptyInstructions(page, capture) {
@@ -354,7 +372,7 @@ async function emptyInstructions(page, capture) {
   await text(page, "No workflow guide yet").waitFor();
   await button(page, "Write a guide").waitFor();
   await capture("I-Empty");
-  await instructionsLayout(page, 78);
+  await instructionsLayout(page);
 
   const group = named(page, "region", "Workflow guide");
   const guide = named(page, "dialog", "Workflow guide");
@@ -432,7 +450,7 @@ async function currentInstructions(page, capture, release) {
   const newGuide = button(group, "New guide");
   await text(group, "Everyday workflow").waitFor();
   await capture("I-Try");
-  await instructionsLayout(page, 64);
+  await instructionsLayout(page);
   const sectionHeader = group.locator('[data-slot="section-header"]');
   await buttonStyle(button(sectionHeader, "New guide"), "ghost");
 

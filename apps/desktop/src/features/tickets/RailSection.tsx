@@ -19,9 +19,8 @@ export function TicketRailToggle({
 }) {
   return (
     <Button
-      variant="ghost"
-      size="compact"
-      className="ticket-rail-toggle"
+      variant="ghost-foreground"
+      size="heading-disclosure"
       aria-controls={controls}
       aria-expanded={expanded}
       onClick={onToggle}

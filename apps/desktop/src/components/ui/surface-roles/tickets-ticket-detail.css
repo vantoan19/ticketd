@@ -185,22 +185,6 @@
   font-weight: 600;
   letter-spacing: normal;
 }
-.ticket-detail-rail .ticket-rail-toggle.ui-button {
-  justify-content: flex-start;
-  gap: 6px;
-  min-height: var(--control-height);
-  padding-inline: 1px 8px;
-  color: var(--foreground);
-  font: inherit;
-}
-.ticket-detail-rail .ticket-rail-toggle.ui-button > svg {
-  color: var(--muted-foreground);
-}
-@media (pointer: coarse) {
-  .ticket-detail-rail .ticket-rail-toggle.ui-button {
-    min-height: 44px;
-  }
-}
 .ticket-rail-count {
   color: var(--muted-foreground);
   font-weight: 400;

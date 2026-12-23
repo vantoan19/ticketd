@@ -1075,7 +1075,7 @@ button.chat-steps:hover .chat-step-command {
   line-height: var(--text-reading-line);
 }
 .chat-suggestions h3 {
-  font-weight: 400;
+  font-weight: 600;
 }
 .chat-suggestions ul {
   list-style: none;

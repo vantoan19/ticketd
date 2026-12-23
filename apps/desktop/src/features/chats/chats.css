@@ -2593,10 +2593,10 @@ button.web-source-pill {
 .chat-suggestions {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 .chat-suggestions h3 {
-  margin: 0 0 2px;
+  margin: 0;
 }
 .chat-suggestions ul {
   margin: 0 -8px;
