@@ -108,8 +108,12 @@ export function useFileDiscussions({
     },
   });
   // Coming back also scrolls there, once a preview that can is on screen.
+  const [asked, setAsked] = useState<string | null>(null);
   const [returning, setReturning] = useState<string | null>(null);
-  if (back && returning !== back) setReturning(back);
+  if (back !== asked) {
+    setAsked(back);
+    if (back) setReturning(back);
+  }
   const goal = places && items.find((item) => item.id === returning);
   if (goal) {
     setReturning(null);
