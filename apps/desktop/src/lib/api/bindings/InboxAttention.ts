@@ -7,17 +7,16 @@ import type { ReviewState } from "./ReviewState";
  * The Inbox as its list and the sidebar count show it, read at once.
  */
 export type InboxAttention = {
-  /**
-   * Every entry, newest first.
-   */
-  entries: Array<InboxEntry>;
-  /**
-   * Each ticket that an agent moved to In review in an entry: where it stands now, so
-   * an Undo of the review can be checked and restored.
-   */
-  reviews: Array<ReviewState>;
-  /**
-   * The reminder each ticket with a reminder entry has now.
-   */
-  reminders: Array<ReminderState>;
-};
+/**
+ * Every entry, newest first.
+ */
+entries: Array<InboxEntry>,
+/**
+ * Each ticket that an agent moved to In review in an entry: where it stands now, so
+ * an Undo of the review can be checked and restored.
+ */
+reviews: Array<ReviewState>,
+/**
+ * The reminder each ticket with a reminder entry has now.
+ */
+reminders: Array<ReminderState>, };

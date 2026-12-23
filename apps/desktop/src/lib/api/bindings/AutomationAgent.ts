@@ -2,25 +2,20 @@
 import type { AutomationAgentTools } from "./AutomationAgentTools";
 import type { HarnessKey } from "./HarnessKey";
 
-export type AutomationAgent = {
-  id: string;
-  name: string;
-  harness: HarnessKey;
-  /**
-   * `None` is the harness's own default model.
-   */
-  model: string | null;
-  /**
-   * The first message of every run, before the ticket.
-   */
-  instructions: string;
-  tools: AutomationAgentTools;
-  /**
-   * How many turns one step may take.
-   */
-  turn_limit: number;
-  /**
-   * How long one step may run.
-   */
-  time_limit_minutes: number;
-};
+export type AutomationAgent = { id: string, name: string, harness: HarnessKey,
+/**
+ * `None` is the harness's own default model.
+ */
+model: string | null,
+/**
+ * The first message of every run, before the ticket.
+ */
+instructions: string, tools: AutomationAgentTools,
+/**
+ * How many turns one step may take.
+ */
+turn_limit: number,
+/**
+ * How long one step may run.
+ */
+time_limit_minutes: number, };

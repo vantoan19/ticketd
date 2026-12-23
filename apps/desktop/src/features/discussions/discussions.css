@@ -98,6 +98,48 @@
   color: var(--accent-foreground);
 }
 
+/* Pins sit over the picture; only the picker and the pin buttons take the pointer. */
+.file-regions,
+.file-regions-picker {
+  position: absolute;
+  inset: 0;
+}
+.file-regions {
+  pointer-events: none;
+}
+.file-regions-picker {
+  pointer-events: auto;
+  cursor: crosshair;
+  touch-action: none;
+}
+.file-regions-box {
+  position: absolute;
+  box-sizing: border-box;
+  min-width: 2px;
+  min-height: 2px;
+  border: 2px solid var(--primary);
+}
+.file-regions-box[data-draft] {
+  border-style: dashed;
+}
+.file-regions-pin {
+  position: absolute;
+  top: 0;
+  left: 0;
+  translate: -50% -50%;
+  pointer-events: auto;
+}
+.file-discussions {
+  flex: none;
+  width: min(320px, 45%);
+}
+[data-overlay-details] .file-discussions {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: min(320px, 100%);
+  z-index: 2;
+}
+
 .document-discussion-outcomes {
   display: flex;
   flex-direction: column;

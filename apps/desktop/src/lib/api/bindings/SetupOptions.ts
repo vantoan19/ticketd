@@ -3,12 +3,9 @@ import type { ExistingWorkspace } from "./ExistingWorkspace";
 import type { SyncCounts } from "./SyncCounts";
 import type { SyncFolder } from "./SyncFolder";
 
-export type SetupOptions = {
-  local: SyncCounts;
-  existing: Array<ExistingWorkspace>;
-  /**
-   * The folder this Workspace synced with before it was disconnected, when
-   * [`Workspace::sync_reconnect`] can go back to it.
-   */
-  reconnect: SyncFolder | null;
-};
+export type SetupOptions = { local: SyncCounts, existing: Array<ExistingWorkspace>,
+/**
+ * The folder this Workspace synced with before it was disconnected, when
+ * [`Workspace::sync_reconnect`] can go back to it.
+ */
+reconnect: SyncFolder | null, };

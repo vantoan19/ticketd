@@ -3,4 +3,4 @@
 /**
  * A pending request and its summary in compact views.
  */
-export type RequestView = { id: string; summary: string };
+export type RequestView = { id: string, summary: string, };

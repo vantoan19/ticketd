@@ -8,9 +8,10 @@ use clap::{Args, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use std::io::{Read, Write};
 use ticketd_core::{
     ActivityPatch, Availability, BatchOperation, ContextOptions, DiscussionSource, DocumentPatch,
-    EvidenceInput, EvidenceKind, LibraryTagFilter, NewSelection, OutcomeTicket,
-    ProjectRemoteChange, RestoreOutcome, Status, TagCollection, TicketFilter, TicketPatch,
-    TicketTagGroupFilter, TicketWorkAction, Workspace, WriteRequest, WriteResult,
+    EvidenceInput, EvidenceKind, FileLocator, LibraryTagFilter, MemoryScope, NewAgentMemory,
+    NewSelection, OutcomeTicket, ProjectRemoteChange, RestoreOutcome, Status, TagCollection,
+    TicketFilter, TicketPatch, TicketTagGroupFilter, TicketWorkAction, Workspace, WriteRequest,
+    WriteResult,
 };
 
 mod instructions;
@@ -130,6 +131,65 @@ fn non_blank_target(value: &str) -> Result<String, String> {
     } else {
         Ok(trimmed.to_owned())
     }
+}
+
+#[derive(Subcommand)]
+enum MemoryCommand {
+    /// List what one Agent remembers, suggestions first
+    List {
+        /// The Agent's ID or @handle
+        owner: String,
+    },
+    /// Show one memory
+    Show { id: String },
+    /// From an Agent's Home Chat, offer a fact for the person to save or dismiss
+    #[command(group(clap::ArgGroup::new("scope").required(true).args(["project", "all_projects"])))]
+    Suggest {
+        /// The fact, up to 1000 characters
+        #[arg(long, allow_hyphen_values = true)]
+        text: String,
+        /// Apply it in this Project only
+        #[arg(long)]
+        project: Option<String>,
+        /// Apply it in every Project
+        #[arg(long)]
+        all_projects: bool,
+    },
+    /// Remember a fact for an Agent
+    #[command(group(clap::ArgGroup::new("scope").required(true).args(["project", "all_projects"])))]
+    Add {
+        /// The Agent's ID or @handle
+        owner: String,
+        /// The fact, up to 1000 characters
+        #[arg(long, allow_hyphen_values = true)]
+        text: String,
+        /// Apply it in this Project only
+        #[arg(long)]
+        project: Option<String>,
+        /// Apply it in every Project
+        #[arg(long)]
+        all_projects: bool,
+        /// A ticketd:// link to where it was taught
+        #[arg(long = "from")]
+        from: Option<String>,
+    },
+    /// Change a memory's text or where it applies; also settles a conflicted one
+    #[command(group(clap::ArgGroup::new("scope").args(["project", "all_projects"])))]
+    #[command(group(clap::ArgGroup::new("change").required(true).multiple(true).args(["text", "project", "all_projects"])))]
+    Edit {
+        id: String,
+        /// The new text
+        #[arg(long, allow_hyphen_values = true)]
+        text: Option<String>,
+        /// Apply it in this Project only
+        #[arg(long)]
+        project: Option<String>,
+        /// Apply it in every Project
+        #[arg(long)]
+        all_projects: bool,
+    },
+    /// Forget a memory on every synced desktop
+    Forget { id: String },
 }
 
 #[derive(Subcommand)]
@@ -423,11 +483,10 @@ enum AttachmentStateArg {
 
 #[derive(Subcommand)]
 enum DiscussionCommand {
-    /// List a Document's discussions, oldest first
+    /// List the discussions of a Document or a File, oldest first
     List {
-        /// The Document the discussions are on
-        #[arg(long)]
-        document: String,
+        #[command(flatten)]
+        source: SourceArgs,
         /// Include resolved discussions
         #[arg(long)]
         resolved: bool,
@@ -446,12 +505,15 @@ enum DiscussionCommand {
         #[arg(long, default_value_t = 0)]
         offset: u32,
     },
-    /// Start a discussion on a Document, or on a passage of it with --quote
+    /// Start a discussion on a Document or a passage of it (--quote), or on a File or a
+    /// region of an image (--region)
     Comment {
-        #[arg(long)]
-        document: String,
+        #[command(flatten)]
+        source: SourceArgs,
         #[command(flatten)]
         selection: SelectionArgs,
+        #[command(flatten)]
+        region: RegionArgs,
         #[command(flatten)]
         comment: CommentArgs,
     },
@@ -492,16 +554,67 @@ enum DiscussionCommand {
     Resolve { id: String },
     /// Reopen a resolved discussion
     Reopen { id: String },
-    /// Move a discussion to other words, or to the whole Document
-    #[command(group(clap::ArgGroup::new("target").required(true).args(["quote", "whole"])))]
+    /// Move a discussion to other words, another image region, or the whole record
+    #[command(group(clap::ArgGroup::new("target").required(true).args(["quote", "whole", "region"])))]
     Relocate {
         id: String,
         #[command(flatten)]
         selection: SelectionArgs,
-        /// Attach to the whole Document
+        #[command(flatten)]
+        region: RegionArgs,
+        /// Attach to the whole Document or File
         #[arg(long)]
         whole: bool,
     },
+}
+
+/// The record that owns the discussions.
+#[derive(clap::Args)]
+#[group(required = true, multiple = false)]
+struct SourceArgs {
+    /// The Document the discussions are on
+    #[arg(long)]
+    document: Option<String>,
+    /// The File (Attachment ID) the discussions are on
+    #[arg(long)]
+    attachment: Option<String>,
+}
+
+impl SourceArgs {
+    fn source(self) -> DiscussionSource {
+        match (self.document, self.attachment) {
+            (Some(id), _) => DiscussionSource::document(id),
+            // The group requires one of the two.
+            (None, id) => DiscussionSource::attachment(id.unwrap_or_default()),
+        }
+    }
+}
+
+#[derive(clap::Args)]
+struct RegionArgs {
+    /// An image region as x,y,width,height in parts of 10000 of the picture
+    #[arg(long, conflicts_with = "quote", value_parser = parse_region)]
+    region: Option<FileLocator>,
+    /// The reviewed File revision; defaults to the current one
+    #[arg(long, requires = "region")]
+    revision: Option<String>,
+}
+
+fn parse_region(value: &str) -> Result<FileLocator, String> {
+    let parts: Vec<u32> = value
+        .split(',')
+        .map(|part| part.trim().parse())
+        .collect::<Result<_, _>>()
+        .map_err(|error| format!("{error}"))?;
+    let [x, y, width, height] = parts[..] else {
+        return Err("give x,y,width,height".into());
+    };
+    Ok(FileLocator::ImageRegion {
+        x,
+        y,
+        width,
+        height,
+    })
 }
 
 #[derive(clap::Args)]
@@ -722,6 +835,11 @@ enum Command {
         #[command(subcommand)]
         command: DocumentCommand,
     },
+    /// Manage what your saved Agents remember (not available to Chats or Automations)
+    Memory {
+        #[command(subcommand)]
+        command: MemoryCommand,
+    },
     /// Comment on Documents and passages (no Chat is started)
     Discussion {
         #[command(subcommand)]
@@ -731,6 +849,11 @@ enum Command {
     Reminder {
         #[command(subcommand)]
         command: ReminderCommand,
+    },
+    /// Suggest a change to a saved Agent or an Automation; the person accepts or declines it
+    Proposal {
+        #[command(subcommand)]
+        command: ProposalCommand,
     },
     /// List personal inbox entries (newest first)
     Inbox {
@@ -1620,6 +1743,35 @@ struct AgentProfileArguments {
 }
 
 #[derive(Subcommand)]
+enum ProposalCommand {
+    /// Propose a change. Nothing changes until the person accepts it in ticketd
+    Add {
+        /// JSON, or - to read stdin. An Agent:
+        /// {"kind":"agent","agent_id":"ID","changes":{"instructions":"..."}} (omit agent_id
+        /// for a new Agent, which needs a name). An Automation:
+        /// {"kind":"automation","automation_id":"ID","definition":{...}} with the whole
+        /// definition (omit automation_id for a new one, which stays off)
+        #[arg(long, allow_hyphen_values = true)]
+        change: String,
+        /// Why you suggest it, for the person to read
+        #[arg(long, default_value = "", allow_hyphen_values = true)]
+        note: String,
+        #[arg(long)]
+        agent: Option<String>,
+        #[arg(long)]
+        request_id: Option<String>,
+    },
+    /// List proposals waiting for the person, newest first
+    List {
+        /// Include accepted and declined ones
+        #[arg(long)]
+        all: bool,
+    },
+    /// Show one proposal beside what it would replace
+    Show { id: String },
+}
+
+#[derive(Subcommand)]
 enum ProjectCommand {
     /// Create a project for a repository path
     Create {
@@ -2069,6 +2221,7 @@ fn argument_help(parents: &[String], id: &str) -> Option<&'static str> {
     let group = parents.get(1).map(String::as_str).unwrap_or("");
     Some(match id {
         "id" => match group {
+            "memory" => "The memory ID (see `memory list`)",
             "attachment" => "The Attachment ID (see `attachment list`)",
             "document" => "The Document ID (see `document recent` or `document search`)",
             "plan" => "The Plan ID (see `plan list`)",
@@ -2177,6 +2330,91 @@ impl Origin {
     }
 }
 
+/// Memories belong to their Agent and are managed by the person, so the harness of a
+/// Chat or an Automation run cannot read them through this command. It is a guard for
+/// well-behaved harnesses: a tool with the Workspace file can read more.
+fn memory_command(
+    workspace: &mut Workspace,
+    origin: &Origin,
+    command: MemoryCommand,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let scope = |project: Option<String>, all_projects: bool| match project {
+        Some(project_id) => Some(MemoryScope::Project { project_id }),
+        None => all_projects.then_some(MemoryScope::AllProjects),
+    };
+    // The one thing a harness may do: offer a fact from its Agent's Home Chat.
+    if let MemoryCommand::Suggest {
+        text,
+        project,
+        all_projects,
+    } = command
+    {
+        let chat_id = origin
+            .chat_id
+            .as_deref()
+            .filter(|_| origin.automation_run_id.is_none())
+            .ok_or("only an Agent's Home Chat can offer a memory")?;
+        let scope = scope(project, all_projects).ok_or("choose a Project or --all-projects")?;
+        let offered = workspace.suggest_home_chat_memory(
+            chat_id,
+            NewAgentMemory {
+                text,
+                scope,
+                source: None,
+            },
+        )?;
+        return Ok(serde_json::json!({ "suggested": offered.id }).to_string());
+    }
+    if origin.chat_id.is_some() || origin.automation_run_id.is_some() {
+        return Err("Agent memories are private to their owner and are not available inside a Chat or an Automation.".into());
+    }
+    let memory = match command {
+        MemoryCommand::Suggest { .. } => return Err("the suggestion was not made".into()),
+        MemoryCommand::List { owner } => {
+            let agent = workspace.find_agent(&owner)?;
+            return Ok(serde_json::to_string(
+                &workspace.agent_memories(&agent.id)?,
+            )?);
+        }
+        MemoryCommand::Show { id } => workspace.agent_memory(&id)?,
+        MemoryCommand::Add {
+            owner,
+            text,
+            project,
+            all_projects,
+            from,
+        } => {
+            let agent = workspace.find_agent(&owner)?;
+            let scope = scope(project, all_projects).ok_or("choose a Project or --all-projects")?;
+            workspace.save_agent_memory(
+                &agent.id,
+                NewAgentMemory {
+                    text,
+                    scope,
+                    source: from,
+                },
+            )?
+        }
+        MemoryCommand::Edit {
+            id,
+            text,
+            project,
+            all_projects,
+        } => {
+            let current = workspace.agent_memory(&id)?;
+            let scope = scope(project, all_projects)
+                .or(current.scope)
+                .ok_or("choose a Project or --all-projects")?;
+            workspace.edit_agent_memory(&id, &text.unwrap_or(current.text), scope)?
+        }
+        MemoryCommand::Forget { id } => {
+            workspace.forget_agent_memory(&id)?;
+            return Ok(serde_json::json!({ "forgotten": id }).to_string());
+        }
+    };
+    Ok(serde_json::to_string(&memory)?)
+}
+
 fn conformance_skip(raw: &str) -> Result<(String, String), String> {
     raw.split_once('=')
         .filter(|(check, reason)| !check.is_empty() && !reason.trim().is_empty())
@@ -2198,6 +2436,9 @@ impl Command {
             | Self::Evidence {
                 command:
                     EvidenceCommand::Add { request_id, .. } | EvidenceCommand::Edit { request_id, .. },
+            }
+            | Self::Proposal {
+                command: ProposalCommand::Add { request_id, .. },
             }
             | Self::Document {
                 command:
@@ -2586,14 +2827,15 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 )?)?
             }
         },
+        Command::Memory { command } => memory_command(&mut workspace, origin, command)?,
         Command::Discussion { command } => match command {
             DiscussionCommand::List {
-                document,
+                source,
                 resolved,
                 limit,
                 offset,
             } => serde_json::to_string(&workspace.discussions(
-                &DiscussionSource::document(document),
+                &source.source(),
                 resolved,
                 limit,
                 offset,
@@ -2602,19 +2844,35 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 serde_json::to_string(&workspace.discussion(&id, limit, offset)?)?
             }
             DiscussionCommand::Comment {
-                document,
+                source,
                 selection,
+                region,
                 comment,
-            } => bare(retry::write(
-                &mut workspace,
-                comment.request_id.as_deref(),
-                WriteRequest::StartDiscussion {
-                    source: DiscussionSource::document(document),
-                    selection: selection.selection(),
-                    body: read_content(comment.body, comment.body_file)?.unwrap_or_default(),
-                    agent: comment.agent,
-                },
-            )?)?,
+            } => {
+                let body = read_content(comment.body, comment.body_file)?.unwrap_or_default();
+                let source = source.source();
+                let request = match region.region {
+                    Some(locator) => WriteRequest::StartFileDiscussion {
+                        attachment_id: source.id,
+                        revision_id: region.revision,
+                        locator,
+                        expected_locator: None,
+                        body,
+                        agent: comment.agent,
+                    },
+                    None => WriteRequest::StartDiscussion {
+                        source,
+                        selection: selection.selection(),
+                        body,
+                        agent: comment.agent,
+                    },
+                };
+                bare(retry::write(
+                    &mut workspace,
+                    comment.request_id.as_deref(),
+                    request,
+                )?)?
+            }
             DiscussionCommand::Ticket {
                 id,
                 title,
@@ -2669,11 +2927,24 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     resolved: false,
                 },
             )?)?,
-            DiscussionCommand::Relocate { id, selection, .. } => bare(workspace.write(
+            DiscussionCommand::Relocate {
+                id,
+                selection,
+                region,
+                ..
+            } => bare(workspace.write(
                 None,
-                WriteRequest::RelocateDiscussion {
-                    id,
-                    selection: selection.selection(),
+                match region.region {
+                    Some(locator) => WriteRequest::RelocateFileDiscussion {
+                        id,
+                        revision_id: region.revision,
+                        locator,
+                        expected_locator: None,
+                    },
+                    None => WriteRequest::RelocateDiscussion {
+                        id,
+                        selection: selection.selection(),
+                    },
                 },
             )?)?,
         },
@@ -2783,6 +3054,34 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             let operations = parse_batch(&bytes)?;
             serde_json::to_string(&workspace.apply_batch(operations)?)?
         }
+        Command::Proposal { command } => match command {
+            ProposalCommand::Add {
+                change,
+                note,
+                agent,
+                request_id,
+            } => {
+                let change = if change == "-" {
+                    std::io::read_to_string(std::io::stdin())?
+                } else {
+                    change
+                };
+                let change = serde_json::from_str(&change)
+                    .map_err(|error| format!("--change is not a proposed change: {error}"))?;
+                output::bare(workspace.write(
+                    request_id.as_deref(),
+                    WriteRequest::ProposeChange {
+                        change,
+                        note,
+                        agent,
+                    },
+                )?)?
+            }
+            ProposalCommand::List { all } => serde_json::to_string(&workspace.proposals(all)?)?,
+            ProposalCommand::Show { id } => {
+                serde_json::to_string(&workspace.review_proposal(&id)?)?
+            }
+        },
         Command::Agent { command } => {
             if origin.automation_run_id.is_some()
                 && matches!(command, AgentCommand::Create { .. } | AgentCommand::Edit { .. })

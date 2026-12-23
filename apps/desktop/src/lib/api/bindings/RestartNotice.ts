@@ -4,11 +4,8 @@
  * The sub-agents that lost contact when ticketd quit, until the person's next message
  * tells the harness. `resume`: the harness can resume them.
  */
-export type RestartNotice = {
-  sub_agents: Array<string>;
-  /**
-   * `BackgroundTaskView::id`s that lost contact; absent when none did.
-   */
-  background_tasks?: Array<string>;
-  resume: boolean;
-};
+export type RestartNotice = { sub_agents: Array<string>,
+/**
+ * `BackgroundTaskView::id`s that lost contact; absent when none did.
+ */
+background_tasks?: Array<string>, resume: boolean, };

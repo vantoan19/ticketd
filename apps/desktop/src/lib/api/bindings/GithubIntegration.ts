@@ -4,11 +4,4 @@ import type { GithubMigrationNotice } from "./GithubMigrationNotice";
 import type { GithubProjectSite } from "./GithubProjectSite";
 import type { GithubRepository } from "./GithubRepository";
 
-export type GithubIntegration = {
-  id: string;
-  hosts: Array<GithubHost>;
-  repositories: Array<GithubRepository>;
-  migration_notices: Array<GithubMigrationNotice>;
-  project_sites_without_rules: Array<GithubProjectSite>;
-  has_tracked_tickets: boolean;
-};
+export type GithubIntegration = { id: string, hosts: Array<GithubHost>, repositories: Array<GithubRepository>, migration_notices: Array<GithubMigrationNotice>, project_sites_without_rules: Array<GithubProjectSite>, has_tracked_tickets: boolean, };

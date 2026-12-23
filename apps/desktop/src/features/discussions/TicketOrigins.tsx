@@ -3,6 +3,7 @@ import { useContext, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { RailSection } from "@/features/tickets/RailSection";
 import {
@@ -28,6 +29,7 @@ export function TicketOrigins({
   const changes = useWorkspaceChange();
   const openDocument = useContext(DocumentNavigation);
   const [version, setVersion] = useState(0);
+  const [viewing, setViewing] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<{
     reference: string;
     origins: TicketDiscussionOrigin[];
@@ -68,24 +70,32 @@ export function TicketOrigins({
       <ul className="ticket-origins">
         {loaded.origins.map(({ outcome, discussion, source_title }) => {
           const state = discussion.anchor_state.state;
+          const { kind, id } = discussion.source;
+          const file = kind === "attachment";
           return (
             <li key={outcome.id}>
               {outcome.quote && <blockquote>{outcome.quote}</blockquote>}
               {discussion.first_entry && <p>{discussion.first_entry.body}</p>}
-              {(state === "missing" || state === "ambiguous") && (
+              {(state === "missing" ||
+                state === "ambiguous" ||
+                state === "changed") && (
                 <Badge variant="filled">Source changed</Badge>
+              )}
+              {state === "unavailable" && (
+                <Badge variant="filled">File unavailable</Badge>
               )}
               <Button
                 type="button"
                 variant="link"
                 size="inline"
-                disabled={!openDocument}
+                disabled={!file && !openDocument}
                 onClick={() => {
                   returnToDiscussion({
-                    documentId: discussion.source.id,
+                    sourceId: id,
                     discussionId: discussion.id,
                   });
-                  openDocument?.(discussion.source.id);
+                  if (file) setViewing(id);
+                  else openDocument?.(id);
                 }}
               >
                 Open discussion in {source_title}
@@ -94,6 +104,12 @@ export function TicketOrigins({
           );
         })}
       </ul>
+      {viewing && (
+        <AttachmentPreview
+          target={{ id: viewing }}
+          onClose={() => setViewing(null)}
+        />
+      )}
     </RailSection>
   );
 }

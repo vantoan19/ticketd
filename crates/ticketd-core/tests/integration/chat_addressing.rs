@@ -157,6 +157,7 @@ fn receipts_name_section_versions_without_their_content() {
     let mut f = fixture();
     let message = f.send("Can it charge twice?", "attempt-1");
     let input = AddressedInput {
+        retire_session: false,
         participant: "a".into(),
         sections: vec![ContextSection {
             id: "agent:a:defaults".into(),

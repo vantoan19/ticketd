@@ -42,6 +42,8 @@ export function Thread({
   reloadKey,
   write,
   onShow,
+  location,
+  moves,
   focused,
   onSaved,
   onOpenTicket,
@@ -51,7 +53,11 @@ export function Thread({
   selection: NewSelection | null;
   reloadKey: string;
   write: Write;
-  onShow: () => void;
+  onShow?: () => void;
+  /** Where a source other than a Document says the discussion sits. */
+  location?: ReactNode;
+  /** That source's actions for moving it. */
+  moves?: ReactNode;
   /** Asked for from elsewhere: open it and bring it into view. */
   focused: boolean;
   onSaved: () => void;
@@ -157,7 +163,8 @@ export function Thread({
   };
   const target = {
     discussionId: id,
-    documentId: discussion.source.id,
+    documentId:
+      discussion.source.kind === "document" ? discussion.source.id : null,
     selection: null,
   };
   const stop = (requestId: string) =>
@@ -170,6 +177,7 @@ export function Thread({
 
   return (
     <li ref={row} className="document-discussion">
+      {location}
       {anchor && (
         <>
           <blockquote>{anchor.original_quote}</blockquote>
@@ -255,6 +263,7 @@ export function Thread({
             Create ticket
           </Button>
         )}
+        {moves}
         {!readOnly && changed && (
           <>
             <Button
@@ -304,7 +313,7 @@ export function Thread({
       {showAll && !readOnly && (
         <AskComposer
           keptKey={id}
-          changeDocumentId={discussion.source.id}
+          changeDocumentId={target.documentId}
           target={target}
           defaultAgentId={requests.at(-1)?.agent_id ?? null}
           label="Your reply"
@@ -313,6 +322,9 @@ export function Thread({
           onChange={setReply}
           onComment={send}
           onAsk={ask}
+          {...(discussion.source.kind === "attachment" && {
+            quotedFrom: "About this File",
+          })}
           placeholder="Reply"
         />
       )}

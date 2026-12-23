@@ -1,3 +1,4 @@
+import type { ChatAgents } from "@/features/chats/recipient";
 import type { Call as WireCall } from "@/lib/api/bindings/Call";
 import type { ChatStep as WireStep } from "@/lib/api/bindings/ChatStep";
 import type { FileView as WireFile } from "@/lib/api/bindings/FileView";
@@ -1517,7 +1518,11 @@ export interface ChatClient {
     links?: LinkRef[],
     attachments?: ChatAttachmentInput[],
     queueEdit?: QueueEditSave,
+    /** The saved Agent this message is for; the Chat's own Harness otherwise. */
+    recipient?: string,
   ): Promise<void>;
+  /** Who this Chat can address and which of its inputs were addressed. */
+  agents?(id: string): Promise<ChatAgents>;
   captureAttachment(file: File): Promise<ChatAttachmentInput>;
   onDroppedFiles(listener: (drop: DroppedChatFiles) => void): () => void;
   captureDroppedFile(
@@ -1535,6 +1540,7 @@ export interface ChatClient {
     links?: LinkRef[],
     attachments?: ChatAttachmentInput[],
     queueEdit?: QueueEditSave,
+    recipient?: string,
   ): Promise<void>;
   /** The Chats outside the trash linked to one record. Refetch on `revision`. */
   linkedTo(link: LinkRef): Promise<ChatSummary[]>;

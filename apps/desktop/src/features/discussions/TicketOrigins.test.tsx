@@ -20,6 +20,12 @@ vi.mock("@/lib/api/discussions", () => ({
   discussions: { ticketOrigins: vi.fn() },
 }));
 
+vi.mock("@/features/attachments/AttachmentPreview", () => ({
+  AttachmentPreview: ({ target }: { target: { id: string } }) => (
+    <div role="dialog" aria-label={`File ${target.id}`} />
+  ),
+}));
+
 const origin: TicketDiscussionOrigin = {
   source_title: "Payments",
   outcome: {
@@ -38,6 +44,7 @@ const origin: TicketDiscussionOrigin = {
     id: "d1",
     source: { kind: "document", id: "doc" },
     anchor: null,
+    file: null,
     anchor_state: { state: "missing" },
     resolved_at: null,
     created_at: "2026-01-01T00:00:00.000Z",
@@ -84,6 +91,27 @@ describe("A ticket's originating discussion", () => {
     fireEvent.click(screen.getByRole("button", { name: /Payments/ }));
     expect(openDocument).toHaveBeenCalledWith("doc");
     const asked = renderHook(() => useReturnedDiscussion("doc"));
+    expect(asked.result.current).toBe("d1");
+  });
+
+  it("opens the File a discussion is on", async () => {
+    vi.mocked(discussions.ticketOrigins).mockResolvedValue([
+      {
+        ...origin,
+        source_title: "screen.png",
+        discussion: {
+          ...origin.discussion,
+          source: { kind: "attachment", id: "f1" },
+          anchor_state: { state: "changed" },
+        },
+      },
+    ]);
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: /screen.png/ }));
+    expect(screen.getByText("Source changed")).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "File f1" })).toBeTruthy();
+    expect(openDocument).not.toHaveBeenCalled();
+    const asked = renderHook(() => useReturnedDiscussion("f1"));
     expect(asked.result.current).toBe("d1");
   });
 

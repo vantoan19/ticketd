@@ -1,7 +1,8 @@
-/** The way back from a discussion's Chat to the passage it is about. */
+/** The way back from a discussion's Chat to the place it is about. */
 import { useSyncExternalStore } from "react";
 
-type Return = { documentId: string; discussionId: string };
+/** `sourceId` is the Document or File the discussion is on. */
+type Return = { sourceId: string; discussionId: string };
 
 let pending: Return | null = null;
 const listeners = new Set<() => void>();
@@ -19,9 +20,9 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 
-/** The discussion to show on this Document, until {@link returned}. */
-export function useReturnedDiscussion(documentId: string | null) {
+/** The discussion to show on this source, until {@link returned}. */
+export function useReturnedDiscussion(sourceId: string | null) {
   return useSyncExternalStore(subscribe, () =>
-    pending && pending.documentId === documentId ? pending.discussionId : null,
+    pending && pending.sourceId === sourceId ? pending.discussionId : null,
   );
 }

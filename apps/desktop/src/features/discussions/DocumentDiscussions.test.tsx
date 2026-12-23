@@ -57,6 +57,7 @@ const discussion = (patch: Partial<Discussion> = {}): Discussion => ({
     position: 0,
     revision: "r",
   },
+  file: null,
   anchor_state: { state: "attached", occurrence: 0 },
   resolved_at: null,
   created_at: "2026-01-01T00:00:00.000Z",

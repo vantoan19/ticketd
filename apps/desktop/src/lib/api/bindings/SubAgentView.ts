@@ -9,32 +9,15 @@ import type { SubAgentUsage } from "./SubAgentUsage";
  * what the harness said, each time the view is built.
  */
 export type SubAgentView = {
-  /**
-   * The harness's own ID for it, which is also what `owner` and `parent` name.
-   */
-  id: string;
-  native_id: string;
-  /**
-   * The sub-agent that started it; absent when the main agent did.
-   */
-  parent?: string;
-  title: string;
-  type?: string;
-  model?: string;
-  /**
-   * Where its latest run stands: `running`, `completed`, `failed`, `stopped` or `lost`.
-   */
-  status: string;
-  stopped_by?: string;
-  stop_reason?: string;
-  started_at: string;
-  ended_at?: string;
-  runs: number;
-  current_step?: string;
-  steps_count: number;
-  files_changed: number;
-  usage?: SubAgentUsage;
-  brief?: BriefView;
-  capabilities: SubAgentCapabilities;
-  linked_tickets: Array<SubAgentLinkedTicket>;
-};
+/**
+ * The harness's own ID for it, which is also what `owner` and `parent` name.
+ */
+id: string, native_id: string,
+/**
+ * The sub-agent that started it; absent when the main agent did.
+ */
+parent?: string, title: string, type?: string, model?: string,
+/**
+ * Where its latest run stands: `running`, `completed`, `failed`, `stopped` or `lost`.
+ */
+status: string, stopped_by?: string, stop_reason?: string, started_at: string, ended_at?: string, runs: number, current_step?: string, steps_count: number, files_changed: number, usage?: SubAgentUsage, brief?: BriefView, capabilities: SubAgentCapabilities, linked_tickets: Array<SubAgentLinkedTicket>, };

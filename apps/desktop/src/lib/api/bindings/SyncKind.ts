@@ -4,15 +4,4 @@
  * The record kinds that each have their own sync file, in an order that applies a
  * relationship's target before its owner where the kinds allow it.
  */
-export type SyncKind =
-  | "ticket_tag_layout"
-  | "ticket_tag_appearance"
-  | "attachment_tags"
-  | "project"
-  | "document"
-  | "workspace_instructions"
-  | "plan"
-  | "ticket"
-  | "automation_agent"
-  | "automation"
-  | "record_origin";
+export type SyncKind = "ticket_tag_layout" | "ticket_tag_appearance" | "attachment_tags" | "project" | "document" | "workspace_instructions" | "plan" | "ticket" | "automation_agent" | "automation" | "agent_memory" | "record_origin";

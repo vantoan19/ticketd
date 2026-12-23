@@ -37,6 +37,7 @@ fn reviewer(version: &str) -> Addressing {
         body: body.into(),
     };
     Addressing::Addressed(AddressedInput {
+        retire_session: false,
         participant: "reviewer".into(),
         sections: vec![
             section(
@@ -95,13 +96,25 @@ impl Fixture {
                     .map(|queued| queued.text)
                     .unwrap_or_default(),
             };
-            Ok(source
+            let mut answer = source
                 .0
                 .lock()
                 .unwrap()
                 .iter()
                 .find(|(known, _)| *known == text)
-                .map_or(Addressing::Ordinary, |(_, answer)| answer.clone()))
+                .map_or(Addressing::Ordinary, |(_, answer)| answer.clone());
+            // As the core answers it: there is something to retire only while the
+            // participant has a session.
+            if let Addressing::Addressed(input) = &mut answer
+                && input.retire_session
+            {
+                input.retire_session = core
+                    .chat(chat)
+                    .map_err(|error| error.to_string())?
+                    .native_session_id
+                    .is_some();
+            }
+            Ok(answer)
         }));
         Self {
             _dir: dir,
@@ -291,4 +304,34 @@ async fn a_follow_up_steers_only_while_its_context_is_unchanged() {
     assert_eq!(submits.len(), 3);
     assert_eq!(submits[2].kind, SubmissionKind::StartTurn);
     assert!(submits[2].context[0].contains("Find double charges."));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_retired_session_is_replaced_in_the_same_chat_before_anything_is_sent() {
+    let f = Fixture::new();
+    f.answer("first", reviewer("1"));
+    f.send("first").await;
+    f.identify("reviewer-1").await;
+    f.end("turn-1").await;
+
+    let Addressing::Addressed(mut input) = reviewer("1") else {
+        panic!("addressed");
+    };
+    input.retire_session = true;
+    f.answer("after forgetting", Addressing::Addressed(input));
+    f.send("after forgetting").await;
+    settle().await;
+
+    assert_eq!(f.submits().len(), 2);
+    assert_eq!(f.sessions(), [SessionStart::New, SessionStart::New]);
+    assert!(f.fake.opens().iter().all(|open| open.isolate_memory));
+    assert_eq!(f.core().chat(&f.chat).unwrap().native_session_id, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_ordinary_session_keeps_the_apps_own_memory() {
+    let f = Fixture::new();
+    f.send("ordinary").await;
+
+    assert!(!f.fake.opens()[0].isolate_memory);
 }

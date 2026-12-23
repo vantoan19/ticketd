@@ -3,5 +3,4 @@
 /**
  * What is known about one request, derived from Chat facts when it is read.
  */
-export type AgentRequestState =
-  "waiting" | "working" | "unconfirmed" | "answered" | "unanswered" | "stopped";
+export type AgentRequestState = "waiting" | "working" | "unconfirmed" | "answered" | "unanswered" | "stopped";

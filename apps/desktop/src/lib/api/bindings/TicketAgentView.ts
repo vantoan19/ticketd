@@ -7,37 +7,27 @@ import type { WorkView } from "./WorkView";
  * (`TicketAgent` in `ticket-agents.ts`).
  */
 export type TicketAgentView = {
-  /**
-   * The Chat's id, or `{chat id}:{sub-agent id}`.
-   */
-  id: string;
-  chat_id: string;
-  retention: "active" | "archived" | "trashed";
-  chat_title: string;
-  /**
-   * The sub-agent's ID in its Chat; absent for the main agent.
-   */
-  sub_agent: string | null;
-  harness_id: string;
-  harness_name: string;
-  /**
-   * As the harness names it; absent when it said none.
-   */
-  model: string | null;
-  /**
-   * A sub-agent's title, or the Chat's title for the main agent.
-   */
-  title: string;
-  started_at: string;
-  /**
-   * The main agent's current step in words.
-   */
-  doing: string | null;
-  approval: RequestView | null;
-  question?: RequestView;
-  /**
-   * The live request still belongs to the ticket of a completed attempt.
-   */
-  request_after_finish?: boolean;
-  work?: WorkView;
-};
+/**
+ * The Chat's id, or `{chat id}:{sub-agent id}`.
+ */
+id: string, chat_id: string, retention: "active" | "archived" | "trashed", chat_title: string,
+/**
+ * The sub-agent's ID in its Chat; absent for the main agent.
+ */
+sub_agent: string | null, harness_id: string, harness_name: string,
+/**
+ * As the harness names it; absent when it said none.
+ */
+model: string | null,
+/**
+ * A sub-agent's title, or the Chat's title for the main agent.
+ */
+title: string, started_at: string,
+/**
+ * The main agent's current step in words.
+ */
+doing: string | null, approval: RequestView | null, question?: RequestView,
+/**
+ * The live request still belongs to the ticket of a completed attempt.
+ */
+request_after_finish?: boolean, work?: WorkView, };

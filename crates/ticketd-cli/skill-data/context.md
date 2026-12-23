@@ -88,6 +88,19 @@ Use `discussion ticket` only when the person asks for that outcome. Keep its
 `--request-id`: if the reply is lost, run `discussion outcome UUID` before trying
 again. `null` means nothing was saved.
 
+## Discussions on Files
+
+```sh
+ticketd discussion list --attachment ATTACHMENT_ID
+ticketd discussion comment --attachment ATTACHMENT_ID --body "Which build is this?" --agent agent-name
+ticketd discussion comment --attachment ATTACHMENT_ID --region 1000,2000,500,250 --body "This button" --agent agent-name
+```
+
+`--region` is x,y,width,height in parts of 10000 of an image. A File discussion is
+pinned to the revision and bytes reviewed: `anchor_state` becomes `changed` after a
+replacement and `unavailable` when those bytes cannot be read. Relocate only when
+the person asks, with `--region` or `--whole`; `file.original` keeps the first pin.
+
 ## Document and File tags
 
 ```sh

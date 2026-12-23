@@ -5,9 +5,7 @@
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
-use super::{
-    Discussion, DiscussionSourceKind, SourceText, complete, find, source_body, writable_text,
-};
+use super::{Discussion, DiscussionSourceKind, ensure_writable, find, get};
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 use crate::{Error, Ticket, TicketPatch, Workspace, read_scope};
 
@@ -304,7 +302,7 @@ impl Workspace {
             let conn = &workspace.connection;
             if already_made(conn, action_id, discussion_id, kind)?.is_none() {
                 let discussion = find(conn, discussion_id)?;
-                writable_text(conn, &discussion.source)?;
+                ensure_writable(conn, &discussion.source)?;
                 record(conn, action_id, &discussion, kind, target_id, None)?;
                 conn.execute(
                     "UPDATE discussion_outcomes SET revision = ?2, partial = ?3 WHERE id = ?1",
@@ -336,7 +334,7 @@ impl Workspace {
                 return workspace.show_ticket(&reference);
             }
             let discussion = find(conn, discussion_id)?;
-            writable_text(conn, &discussion.source)?;
+            ensure_writable(conn, &discussion.source)?;
             let mut created =
                 workspace.create_ticket_in_project(&ticket.title, ticket.project_id.as_deref())?;
             if ticket.follow {
@@ -380,9 +378,7 @@ impl Workspace {
             outcomes_where(conn, "o.kind = 'ticket' AND o.target_id = ?1", &ticket.id)?
                 .into_iter()
                 .map(|outcome| {
-                    let mut discussion = find(conn, &outcome.discussion_id)?;
-                    let (body, _) = source_body(conn, &discussion.source)?;
-                    complete(conn, &mut discussion, &SourceText::of_markdown(&body))?;
+                    let discussion = get(conn, &outcome.discussion_id)?;
                     let source_title = match discussion.source.kind {
                         DiscussionSourceKind::Document => conn.query_row(
                             &format!(
@@ -392,6 +388,12 @@ impl Workspace {
                             [&discussion.source.id],
                             |row| row.get(0),
                         )?,
+                        // The name that was reviewed, which outlives the File.
+                        DiscussionSourceKind::Attachment => discussion
+                            .file
+                            .as_ref()
+                            .map(|file| file.pinned.filename.clone())
+                            .unwrap_or_default(),
                     };
                     Ok(TicketDiscussionOrigin {
                         outcome,

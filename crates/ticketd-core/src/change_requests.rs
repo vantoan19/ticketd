@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::{
     AgentRequest, ChangeBaseline, ChangeCheck, ChangeTarget, DiscussionOutcome,
-    DiscussionOutcomeKind, Error, NewAgentRequest, Workspace,
+    DiscussionOutcomeKind, DiscussionSourceKind, Error, NewAgentRequest, Workspace,
 };
 
 pub(crate) const STORAGE: Storage = Storage {
@@ -64,13 +64,22 @@ impl Workspace {
                     _ => Err(Error::RequestConflict(request.request_id.clone())),
                 };
             }
-            let baseline = serde_json::to_string(&baseline?)?;
-            let saved = workspace.request_agent_in(&request)?;
+            let baseline = baseline?;
+            if matches!(baseline.target, ChangeTarget::Document { .. }) {
+                let source = workspace
+                    .discussion(&request.discussion_id, 1, 0)?
+                    .discussion
+                    .source;
+                if source.kind != DiscussionSourceKind::Document {
+                    return Err(Error::ChangeTargetNotAvailable);
+                }
+            }
+            // Saved first: the context approved with the request names the target.
             workspace.connection.execute(
                 "INSERT INTO discussion_change_requests (request_id, baseline) VALUES (?1, ?2)",
-                params![saved.id, baseline],
+                params![request.request_id, serde_json::to_string(&baseline)?],
             )?;
-            Ok(saved)
+            workspace.request_agent_in(&request)
         })
     }
 

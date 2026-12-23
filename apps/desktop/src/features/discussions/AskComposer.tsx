@@ -33,6 +33,7 @@ import { useKept } from "./kept";
 import { Composer } from "./Thread";
 
 const NOBODY = "";
+const WITHHELD_MEMORY = "memory:withheld";
 /** An "@" being typed at the end of the words. */
 const MENTION = /(?:^|\s)@([\p{L}\p{N}_-]*)$/u;
 
@@ -66,14 +67,18 @@ export function AskComposer({
   onChange,
   onComment,
   onAsk,
+  quotedFrom = "Quoted from the Document",
   children,
 }: {
   keptKey: string;
   target: AskTarget;
   /** The Agent last asked here, so a follow-up needs no handle. */
   defaultAgentId?: string | null;
-  /** Offers asking for a change, to this Document or to code in a folder. */
-  changeDocumentId?: string;
+  /**
+   * Offers asking for a change, to code in a folder or to this Document. Null offers
+   * only the folder, where the discussion is not on a Document.
+   */
+  changeDocumentId?: string | null;
   label: string;
   /** What the send button says when no Agent is chosen. */
   comment: string;
@@ -87,6 +92,8 @@ export function AskComposer({
     change: ChangeTarget | null,
   ) => Promise<boolean>;
   children?: ReactNode;
+  /** The heading over what the source itself adds to the context. */
+  quotedFrom?: string;
 }) {
   const agents = useAgents();
   const [choice, setChoice] = useKept<string | null>(`to:${keptKey}`, null);
@@ -183,7 +190,7 @@ export function AskComposer({
             </DropdownMenu>
             {agent && (
               <>
-                {changeDocumentId && (
+                {changeDocumentId !== undefined && (
                   <ChangeChoice
                     documentId={changeDocumentId}
                     change={change}
@@ -192,7 +199,9 @@ export function AskComposer({
                 )}
                 <Context
                   target={target}
+                  question={value}
                   agentId={agent.id}
+                  quotedFrom={quotedFrom}
                   excluded={excluded}
                   onExclude={(ids) => setLeft({ agentId: agent.id, ids })}
                 />
@@ -225,13 +234,13 @@ function ChangeChoice({
   change,
   onChange,
 }: {
-  documentId: string;
+  documentId: string | null;
   change: ChangeTarget | null;
   onChange: (change: ChangeTarget | null) => void;
 }) {
   const choose = async (value: string) => {
     if (value === "reply") onChange(null);
-    else if (value === "document")
+    else if (value === "document" && documentId)
       onChange({ kind: "document", id: documentId });
     else {
       const path = await openDialog({ directory: true });
@@ -257,9 +266,11 @@ function ChangeChoice({
           <DropdownMenuRadioItem value="reply">
             Reply only
           </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="document">
-            Change this Document
-          </DropdownMenuRadioItem>
+          {documentId && (
+            <DropdownMenuRadioItem value="document">
+              Change this Document
+            </DropdownMenuRadioItem>
+          )}
           <DropdownMenuRadioItem value="folder">
             Change code in a folder…
           </DropdownMenuRadioItem>
@@ -272,12 +283,17 @@ function ChangeChoice({
 /** What the next send would supply: the Agent's instructions apart from quoted text. */
 function Context({
   target,
+  question,
   agentId,
+  quotedFrom,
   excluded,
   onExclude,
 }: {
   target: AskTarget;
+  /** The words so far: saved memories are chosen by them. */
+  question: string;
   agentId: string;
+  quotedFrom: string;
   excluded: string[];
   onExclude: (ids: string[]) => void;
 }) {
@@ -289,8 +305,10 @@ function Context({
   // Another recipient's context is never shown as this one's.
   const sections = loaded?.agentId === agentId ? loaded.sections : [];
   const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const [withheld, setWithheld] = useState(false);
   const { discussionId, documentId, selection } = target;
   const passage = JSON.stringify(selection);
+  const file = JSON.stringify(target.file ?? null);
 
   useEffect(() => {
     if (!open) return;
@@ -301,13 +319,18 @@ function Context({
           discussionId,
           documentId,
           selection: JSON.parse(passage) as AskTarget["selection"],
+          ...(file !== "null" && {
+            file: JSON.parse(file) as NonNullable<AskTarget["file"]>,
+          }),
         },
         agentId,
+        question,
         [],
       )
       .then(
         (next) => {
           if (stale) return;
+          setWithheld(next.some((section) => section.id === WITHHELD_MEMORY));
           setLoaded({
             agentId,
             sections: next.filter((section) => section.body),
@@ -324,7 +347,7 @@ function Context({
     return () => {
       stale = true;
     };
-  }, [open, agentId, discussionId, documentId, passage]);
+  }, [open, agentId, question, discussionId, documentId, passage, file]);
 
   const group = (title: string, members: ContextSection[]) =>
     members.length > 0 && (
@@ -361,10 +384,19 @@ function Context({
           {failure && <p role="alert">{failure.title}</p>}
           {group(
             "Instructions",
-            sections.filter((section) => section.kind !== "task_context"),
+            sections.filter((section) => section.kind === "agent_defaults"),
           )}
           {group(
-            "Quoted from the Document",
+            "Saved memory",
+            sections.filter((section) => section.kind === "memory"),
+          )}
+          {withheld && (
+            <p>
+              Saved memory is left out: this app can’t keep it to one Agent.
+            </p>
+          )}
+          {group(
+            quotedFrom,
             sections.filter((section) => section.kind === "task_context"),
           )}
         </div>
