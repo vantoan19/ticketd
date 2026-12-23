@@ -56,7 +56,8 @@ pub use discussions::{
     OutcomeTicket, REGION_SCALE, TicketDiscussionOrigin,
 };
 pub use participation::{
-    AgentRequest, AgentRequestState, ChatAgentChoice, ChatAgentInput, ChatAgents, NewAgentRequest,
+    AgentRequest, AgentRequestState, ChatAgentChoice, ChatAgentInput, ChatAgents,
+    DiscussionHistory, NewAgentRequest,
 };
 mod documents;
 pub use documents::{

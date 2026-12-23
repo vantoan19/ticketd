@@ -29,6 +29,7 @@ import { askOn } from "./surface";
 import { useKept } from "./kept";
 import { RequestStatus } from "./RequestStatus";
 import { CreateTicketForm, Outcomes } from "./Outcomes";
+import { ContinuationNotice } from "./ContinuationNotice";
 
 export type Write = (
   key: string,
@@ -215,6 +216,7 @@ export function Thread({
           </li>
         ))}
       </ol>
+      <ContinuationNotice discussionId={id} reloadKey={reloadKey} />
       {failure && <FailureAlert size="compact" failure={failure} />}
       <RequestStatus
         requests={requests}

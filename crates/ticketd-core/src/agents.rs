@@ -13,11 +13,7 @@ use rusqlite::{Connection, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use crate::change_history::RevisionCause;
-use crate::format::{
-    ChangeToken::Moves,
-    Table,
-    named::{Migration, add_missing_columns},
-};
+use crate::format::{ChangeToken::Moves, Table, add_column_if_missing, named::Migration};
 use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
 use crate::{AgentHarness, Error, Workspace, automations::AUTOMATION_NAME_LIMIT};
 
@@ -32,10 +28,11 @@ pub(crate) const ADVISERS: Migration = Migration {
     id: "agent-advisers",
     requires: &["agent-profiles"],
     apply: |tx| {
-        add_missing_columns(
+        add_column_if_missing(
             tx,
             "automation_agents",
-            &[("advisers", "TEXT NOT NULL DEFAULT '[]'")],
+            "advisers",
+            "TEXT NOT NULL DEFAULT '[]'",
         )
     },
     tables: &[Table::exported(
@@ -58,18 +55,17 @@ pub(crate) const PROFILES: Migration = Migration {
 
 fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
     // No handle is written here: a record stays as it synced until its profile is saved.
-    add_missing_columns(
-        connection,
-        "automation_agents",
-        &[
-            ("handle", "TEXT NOT NULL DEFAULT ''"),
-            ("avatar", "TEXT NOT NULL DEFAULT ''"),
-            ("description", "TEXT NOT NULL DEFAULT ''"),
-            ("preferences", "TEXT NOT NULL DEFAULT ''"),
-            ("chat_harness", "TEXT"),
-            ("chat_model", "TEXT"),
-        ],
-    )
+    for (column, definition) in [
+        ("handle", "TEXT NOT NULL DEFAULT ''"),
+        ("avatar", "TEXT NOT NULL DEFAULT ''"),
+        ("description", "TEXT NOT NULL DEFAULT ''"),
+        ("preferences", "TEXT NOT NULL DEFAULT ''"),
+        ("chat_harness", "TEXT"),
+        ("chat_model", "TEXT"),
+    ] {
+        add_column_if_missing(connection, "automation_agents", column, definition)?;
+    }
+    Ok(())
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]

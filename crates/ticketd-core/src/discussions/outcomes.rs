@@ -381,8 +381,16 @@ impl Workspace {
         read_scope::run(&self.connection, |conn| {
             outcomes_where(conn, "o.kind = 'ticket' AND o.target_id = ?1", &ticket.id)?
                 .into_iter()
-                .map(|outcome| {
-                    let discussion = get(conn, &outcome.discussion_id)?;
+                .filter_map(|outcome| match get(conn, &outcome.discussion_id) {
+                    // Sync can bring the ticket before the record it was discussed on;
+                    // the link shows once that record is here.
+                    Err(
+                        Error::DocumentNotFound(_) | Error::NotFound(_) | Error::PlanNotFound(_),
+                    ) => None,
+                    found => Some(found.map(|discussion| (outcome, discussion))),
+                })
+                .map(|found| {
+                    let (outcome, discussion) = found?;
                     let source_title = match discussion.source.kind {
                         DiscussionSourceKind::Document => conn.query_row(
                             &format!(
