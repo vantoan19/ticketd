@@ -1501,6 +1501,7 @@ impl Fixture {
             .chat_shown_by_discussion(&self.discussion)
             .unwrap()
     }
+}
 
 #[test]
 fn a_request_is_found_under_its_agent_before_any_session_exists() {
