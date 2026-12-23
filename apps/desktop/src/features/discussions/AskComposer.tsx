@@ -42,11 +42,16 @@ const NO_CHANGE: { agentId: string; target: ChangeTarget | null } = {
   agentId: NOBODY,
   target: null,
 };
+/** A complete "@handle" that the words begin with. */
+const ADDRESSED = /^\s*@([\p{L}\p{N}_-]+)(?=\s|$)/u;
+const addressed = (words: string) =>
+  ADDRESSED.exec(words)?.[1]?.toLowerCase() ?? null;
 /** An "@" being typed at the end of the words. */
 const MENTION = /(?:^|\s)@([\p{L}\p{N}_-]*)$/u;
 
 function useAgents() {
-  const [agents, setAgents] = useState<Agent[]>([]);
+  /** Undefined while loading, null when the list cannot be read. */
+  const [agents, setAgents] = useState<Agent[] | null>();
   useEffect(() => {
     let stale = false;
     agentsClient.list().then(
@@ -54,7 +59,9 @@ function useAgents() {
         if (!stale) setAgents(list);
       },
       // Commenting still works; only asking is unavailable.
-      () => {},
+      () => {
+        if (!stale) setAgents(null);
+      },
     );
     return () => {
       stale = true;
@@ -107,10 +114,37 @@ export function AskComposer({
   /** The heading over what the source itself adds to the context. */
   quotedFrom?: string;
 }) {
-  const agents = useAgents();
-  const [choice, setChoice] = useKept<string | null>(`to:${keptKey}`, null);
-  const chosen = choice === null ? defaultAgentId : choice;
+  const loaded = useAgents();
+  const agents = loaded ?? [];
+  const [choice, setChoice] = useKept<{
+    id: string;
+    /** The handle the words began with when it was picked. */
+    over: string | null;
+  } | null>(`to:${keptKey}`, null);
+  // A handle typed at the start chooses its Agent, unless another is picked after.
+  const handle = addressed(value);
+  const picked = choice && choice.over === handle;
+  const named = agents.filter((candidate) => candidate.handle === handle);
+  const chosen = picked
+    ? choice.id
+    : named.length === 1
+      ? named[0]!.id
+      : (choice?.id ?? defaultAgentId);
   const agent = agents.find((candidate) => candidate.id === chosen);
+  // Words meant for an Agent are never turned into a comment unasked.
+  const unclear = !picked && handle !== null && named.length > 1;
+  const unavailable =
+    unclear ||
+    (!agent && (Boolean(chosen) || (!picked && handle !== null && !loaded)));
+  const why = !unavailable
+    ? null
+    : loaded === undefined
+      ? null
+      : loaded === null
+        ? "The Agents couldn’t be loaded, so this can’t be sent to an Agent."
+        : unclear
+          ? `More than one Agent uses @${handle}. Choose one.`
+          : "That Agent is no longer available, so this can’t be sent to an Agent.";
   // What goes with the draft, kept with its words and only for the Agent it was
   // chosen for.
   const [left, setLeft] = useKept(`skip:${keptKey}`, NOTHING_LEFT);
@@ -135,49 +169,55 @@ export function AskComposer({
   };
   const keep = async () => sent(await onComment());
   const submit = async () => {
+    if (unavailable) return;
     if (!agent) return keep();
     sent(await onAsk(agent.id, excluded, change));
   };
 
   return (
     <Composer
-      blocked={blocked}
+      blocked={blocked || unavailable}
       label={label}
-      submit={agent ? `Send to ${agent.name}` : comment}
+      submit={agent ? `Send to ${agent.name}` : unavailable ? "Send" : comment}
       value={value}
       placeholder={placeholder}
       onChange={onChange}
       onSubmit={submit}
       suggestions={
-        mentioned.length > 0 && (
-          <div
-            role="group"
-            aria-label="Agents"
-            className="document-discussions-mentions"
-          >
-            <span className="document-discussion-author">Agents</span>
-            {mentioned.map((candidate) => (
-              <Button
-                key={candidate.id}
-                type="button"
-                variant="ghost"
-                size="compact"
-                onClick={() => {
-                  onChange(
-                    `${value.slice(0, value.length - (partial?.length ?? 0))}${candidate.handle} `,
-                  );
-                  setChoice(candidate.id);
-                }}
-              >
-                {candidate.name} @{candidate.handle}
-              </Button>
-            ))}
-          </div>
+        why ? (
+          <p role="alert" className="document-discussion-author">
+            {why}
+          </p>
+        ) : (
+          mentioned.length > 0 && (
+            <div
+              role="group"
+              aria-label="Agents"
+              className="document-discussions-mentions"
+            >
+              <span className="document-discussion-author">Agents</span>
+              {mentioned.map((candidate) => (
+                <Button
+                  key={candidate.id}
+                  type="button"
+                  variant="ghost"
+                  size="compact"
+                  onClick={() => {
+                    const next = `${value.slice(0, value.length - (partial?.length ?? 0))}${candidate.handle} `;
+                    onChange(next);
+                    setChoice({ id: candidate.id, over: addressed(next) });
+                  }}
+                >
+                  {candidate.name} @{candidate.handle}
+                </Button>
+              ))}
+            </div>
+          )
         )
       }
       actions={
-        agents.length > 0 && (
-          <>
+        <>
+          {agents.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button type="button" variant="ghost" size="compact">
@@ -188,7 +228,7 @@ export function AskComposer({
                 <DropdownMenuLabel>Agents</DropdownMenuLabel>
                 <DropdownMenuRadioGroup
                   value={agent?.id ?? NOBODY}
-                  onValueChange={setChoice}
+                  onValueChange={(id) => setChoice({ id, over: handle })}
                 >
                   {agents.map((candidate) => (
                     <DropdownMenuRadioItem
@@ -204,38 +244,40 @@ export function AskComposer({
                 </DropdownMenuRadioGroup>
               </DropdownMenuContent>
             </DropdownMenu>
-            {agent && (
-              <>
-                {changeDocumentId !== undefined && (
-                  <ChangeChoice
-                    documentId={changeDocumentId}
-                    change={change}
-                    onChange={(target) =>
-                      setAsking({ agentId: agent.id, target })
-                    }
-                  />
-                )}
-                <Context
-                  target={target}
-                  question={value}
-                  agentId={agent.id}
-                  quotedFrom={quotedFrom}
-                  excluded={excluded}
-                  onExclude={(ids) => setLeft({ agentId: agent.id, ids })}
+          )}
+          {agent && (
+            <>
+              {changeDocumentId !== undefined && (
+                <ChangeChoice
+                  documentId={changeDocumentId}
+                  change={change}
+                  onChange={(target) =>
+                    setAsking({ agentId: agent.id, target })
+                  }
                 />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="compact"
-                  disabled={blocked || !value.trim()}
-                  onClick={() => void keep()}
-                >
-                  Comment only
-                </Button>
-              </>
-            )}
-          </>
-        )
+              )}
+              <Context
+                target={target}
+                question={value}
+                agentId={agent.id}
+                quotedFrom={quotedFrom}
+                excluded={excluded}
+                onExclude={(ids) => setLeft({ agentId: agent.id, ids })}
+              />
+            </>
+          )}
+          {(agent || unavailable) && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="compact"
+              disabled={blocked || !value.trim()}
+              onClick={() => void keep()}
+            >
+              Comment only
+            </Button>
+          )}
+        </>
       }
     >
       {children}

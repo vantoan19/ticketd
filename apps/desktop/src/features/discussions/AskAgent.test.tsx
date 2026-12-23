@@ -201,14 +201,73 @@ afterEach(() => {
 
 describe("asking a saved Agent from a discussion", () => {
   it("sends nothing until Send, even for a pasted handle", async () => {
+    vi.mocked(discussions.start).mockResolvedValue(discussion);
     render(<Wrapped />);
     await openPanel();
     await screen.findByRole("button", { name: "Ask an Agent" });
     type("New comment", "@payment-reviewer run it");
-    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+    expect(agentRequests.send).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Comment only" }));
     await waitFor(() => expect(discussions.start).toHaveBeenCalled());
     expect(agentRequests.send).not.toHaveBeenCalled();
   });
+
+  it("asks the Agent whose complete handle begins the words", async () => {
+    render(<Wrapped />);
+    await openPanel();
+    await screen.findByRole("button", { name: "Ask an Agent" });
+    type("New comment", "@release-helper is this safe?");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Send to Release Helper" }),
+    );
+    await waitFor(() =>
+      expect(agentRequests.send).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          agentId: "a2",
+          question: "@release-helper is this safe?",
+        }),
+      ),
+    );
+    expect(discussions.start).not.toHaveBeenCalled();
+  });
+
+  it("keeps an unknown @word an ordinary comment", async () => {
+    vi.mocked(discussions.start).mockResolvedValue(discussion);
+    render(<Wrapped />);
+    await openPanel();
+    await screen.findByRole("button", { name: "Ask an Agent" });
+    type("New comment", "@sam can you look?");
+    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+    await waitFor(() => expect(discussions.start).toHaveBeenCalled());
+  });
+
+  it.each([
+    ["was deleted", () => Promise.resolve([])],
+    ["cannot be loaded", () => Promise.reject(new Error("unreadable"))],
+  ])(
+    "keeps a follow-up and says why when its Agent %s",
+    async (_case, list) => {
+      vi.mocked(agentsClient.list).mockImplementation(list);
+      vi.mocked(discussions.list).mockResolvedValue(page(discussion));
+      vi.mocked(agentRequests.list).mockResolvedValue([
+        request({ state: "answered" }),
+      ]);
+      vi.mocked(discussions.reply).mockResolvedValue(entry("Noted"));
+      render(<Wrapped />);
+      await openPanel();
+      await screen.findByRole("textbox", { name: "Your reply" });
+      type("Your reply", "And refunds?");
+      await screen.findByText(/can’t be sent to an Agent/);
+      const box = screen.getByRole("textbox", { name: "Your reply" });
+      fireEvent.keyDown(box, { key: "Enter", metaKey: true });
+      expect(discussions.reply).not.toHaveBeenCalled();
+      expect((box as HTMLTextAreaElement).value).toBe("And refunds?");
+      fireEvent.click(screen.getByRole("button", { name: "Comment only" }));
+      await waitFor(() => expect(discussions.reply).toHaveBeenCalled());
+      expect(agentRequests.send).not.toHaveBeenCalled();
+    },
+  );
 
   it("picks a mentioned Agent and sends the words as written", async () => {
     render(<Wrapped />);
