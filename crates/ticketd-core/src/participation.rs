@@ -228,7 +228,7 @@ impl Workspace {
     ) -> Result<Vec<ContextSection>, Error> {
         let discussion: Discussion = self.discussion(discussion_id, 1, 0)?.discussion;
         if discussion.source.kind == DiscussionSourceKind::Plan {
-            return self.plan_context(discussion_id, &discussion.source.id, agent_id, excluded);
+            return self.plan_question_context(discussion_id, &discussion.source.id, agent_id, excluded);
         }
         if matches!(
             discussion.anchor_state,
@@ -316,12 +316,12 @@ impl Workspace {
         agent_id: &str,
         excluded: &[String],
     ) -> Result<Vec<ContextSection>, Error> {
-        self.read(|workspace| workspace.plan_context(NEW_DISCUSSION, plan_id, agent_id, excluded))
+        self.read(|workspace| workspace.plan_question_context(NEW_DISCUSSION, plan_id, agent_id, excluded))
     }
 
     /// What a question on a whole Plan is about. A requirement is asked about on the
     /// spec Document, so only its reference is given here.
-    fn plan_context(
+    fn plan_question_context(
         &self,
         discussion_id: &str,
         plan_id: &str,

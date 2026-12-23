@@ -178,7 +178,7 @@ fn an_agent_invited_on_a_plan_is_given_the_plan_and_its_spec() {
     assert!(body(&passage).contains(&format!("ticketd document show {}", ids.spec)));
     assert!(body(&surrounding).contains("> Make retries safe."));
     let without = workspace
-        .preview_agent_context(&ids.discussion, &ids.agent, &[surrounding.clone()])
+        .preview_agent_context(&ids.discussion, &ids.agent, std::slice::from_ref(&surrounding))
         .unwrap();
     assert!(without.iter().all(|s| s.id != surrounding));
 }
