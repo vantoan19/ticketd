@@ -17,6 +17,7 @@ const recordKindSchema = z.enum([
   "plan",
   "project",
   "automation_agent",
+  "agent_memory",
   "automation",
   "ticket_tag_layout",
   "ticket_tag_appearance",
@@ -62,7 +63,7 @@ const conflictSchema = conflictSummarySchema.extend({
       /** The Activity or Implementation evidence the field is inside, if any. */
       section: z
         .object({
-          kind: z.enum(["activity", "evidence", "plan_event", "comment"]),
+          kind: z.enum(["activity", "evidence", "plan_event", "comment", "outcome"]),
           /** When the Activity was reported. */
           reported_at: z.string().nullable(),
           /** What the Implementation evidence is named. */

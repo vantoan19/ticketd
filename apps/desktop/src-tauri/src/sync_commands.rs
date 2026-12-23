@@ -273,8 +273,19 @@ fn passage(value: Option<&SyncValue>) -> String {
     match value {
         Some(SyncValue::Text(raw)) => serde_json::from_str::<ticketd_core::DiscussionAnchor>(raw)
             .map_or_else(|_| raw.clone(), |anchor| anchor.quote),
-        _ => "The whole Document".into(),
+        _ => "The whole record".into(),
     }
+}
+
+/// The name of the File a location is in; its details stay as stored.
+fn pinned_file(value: Option<&SyncValue>) -> String {
+    let Some(SyncValue::Text(raw)) = value else {
+        return "No location".into();
+    };
+    serde_json::from_str::<serde_json::Value>(raw)
+        .ok()
+        .and_then(|pin| pin.get("filename")?.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "A File".into())
 }
 
 fn display_guide(workspace: &Workspace, value: Option<&SyncValue>, absent: &str) -> String {
@@ -451,6 +462,7 @@ fn conflicts(workspace: &Workspace) -> Result<Vec<ConflictSummary>, Error> {
                     Some(SyncPartKind::Evidence) => "implementation_evidence".to_owned(),
                     Some(SyncPartKind::PlanEvent) => "plan_event".to_owned(),
                     Some(SyncPartKind::Comment) => "comment".to_owned(),
+                    Some(SyncPartKind::Outcome) => "outcome".to_owned(),
                     None => field.field,
                 };
                 if !fields.contains(&name) {
@@ -515,6 +527,7 @@ fn conflict(
                                 display_guide(workspace, value, "No guide")
                             }
                             (SyncKind::Discussion, "anchor", value) => passage(value),
+                            (SyncKind::Discussion, "pinned", value) => pinned_file(value),
                             (SyncKind::Discussion, "resolved_at", value) => {
                                 if value.is_some() { "Resolved" } else { "Open" }.into()
                             }

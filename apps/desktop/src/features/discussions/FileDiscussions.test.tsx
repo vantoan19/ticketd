@@ -1,0 +1,361 @@
+// @vitest-environment jsdom
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { agentsClient, type Agent } from "@/features/agents/client";
+import { agentRequests } from "@/lib/api/agent-requests";
+import { discussions, type Discussion } from "@/lib/api/discussions";
+import { TicketNavigation } from "@/features/tickets/navigation";
+import { DiscussionCrumb } from "./DiscussionCrumb";
+import { forgetKept } from "./kept";
+import { useFileDiscussions } from "./use-file-discussions";
+
+vi.mock("@/lib/api/discussions", () => ({
+  discussions: {
+    listFile: vi.fn(),
+    startFile: vi.fn(),
+    relocateFile: vi.fn(),
+    thread: vi.fn(),
+    reply: vi.fn(),
+    setResolved: vi.fn(),
+  },
+}));
+
+vi.mock("@/lib/api/agent-requests", () => ({
+  agentRequests: {
+    list: vi.fn(),
+    preview: vi.fn(),
+    send: vi.fn(),
+    stop: vi.fn(),
+  },
+}));
+vi.mock("@/features/agents/client", () => ({
+  agentsClient: { list: vi.fn() },
+}));
+vi.mock("@/features/attachments/AttachmentPreview", () => ({
+  AttachmentPreview: ({ target }: { target: { id: string } }) => (
+    <div role="dialog" aria-label={`File ${target.id}`} />
+  ),
+}));
+
+const agent: Agent = {
+  id: "a1",
+  name: "Designer",
+  handle: "designer",
+  handle_ambiguous: false,
+  avatar: "",
+  description: "",
+  instructions: "",
+  preferences: "",
+  runs_with: { harness: "codex", model: null },
+};
+
+const region = {
+  kind: "image_region" as const,
+  x: 1000,
+  y: 2000,
+  width: 500,
+  height: 250,
+};
+const reviewed = {
+  revision_id: "r1",
+  payload_id: "p1",
+  filename: "screen.png",
+  locator: region,
+};
+
+function discussion(patch: Partial<Discussion> = {}): Discussion {
+  return {
+    id: "d1",
+    source: { kind: "attachment", id: "f1" },
+    anchor: null,
+    file: { pinned: reviewed, original: reviewed, reviewed_available: true },
+    anchor_state: { state: "attached", occurrence: 0 },
+    resolved_at: null,
+    created_at: "2026-12-22T10:00:00.000Z",
+    updated_at: "2026-12-22T10:00:00.000Z",
+    entry_count: 1,
+    first_entry: {
+      id: "e1",
+      discussion_id: "d1",
+      parent_id: null,
+      body: "This button",
+      editing_agent: null,
+      created_at: "2026-12-22T10:00:00.000Z",
+      updated_at: "2026-12-22T10:00:00.000Z",
+    },
+    outcomes: [],
+    ...patch,
+  };
+}
+
+const onViewRevision = vi.fn();
+const onLeave = vi.fn();
+
+function Harness({ revisionId }: { revisionId?: string }) {
+  const { button, panel, overlay } = useFileDiscussions({
+    fileId: "f1",
+    revisionId,
+    shownLocator: "f1/bytes/screen.png",
+    picture: true,
+    onViewRevision,
+    onLeave,
+  });
+  return (
+    <>
+      {button}
+      <div>{overlay}</div>
+      {panel}
+    </>
+  );
+}
+
+function listed(...items: Discussion[]) {
+  vi.mocked(discussions.listFile).mockResolvedValue({
+    discussions: items,
+    next_offset: null,
+  });
+}
+
+async function openPanel(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: /^Comments/ }));
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  forgetKept();
+  listed();
+  vi.mocked(agentsClient.list).mockResolvedValue([]);
+  vi.mocked(agentRequests.list).mockResolvedValue([]);
+  vi.mocked(discussions.thread).mockImplementation(async () => ({
+    discussion: discussion(),
+    entries: [discussion().first_entry!],
+    next_offset: null,
+  }));
+  vi.mocked(discussions.startFile).mockResolvedValue(discussion());
+  vi.mocked(discussions.relocateFile).mockResolvedValue(discussion());
+});
+
+describe("File discussions", () => {
+  afterEach(cleanup);
+  test("a comment without a region is on the whole File as shown", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await openPanel(user);
+    await user.type(screen.getByLabelText("New comment"), "Which build?");
+    await user.click(screen.getByRole("button", { name: "Comment" }));
+
+    expect(discussions.startFile).toHaveBeenCalledWith(
+      "f1",
+      {
+        revisionId: null,
+        locator: { kind: "whole" },
+        expectedLocator: "f1/bytes/screen.png",
+      },
+      "Which build?",
+      expect.any(String),
+    );
+  });
+
+  test("a region is picked with the keyboard and sent with the comment", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await openPanel(user);
+    await user.click(screen.getByRole("button", { name: "Pick a region" }));
+    await user.keyboard("{ArrowRight}{Shift>}{ArrowDown}{/Shift}{Enter}");
+    expect(screen.queryByRole("application")).toBeNull();
+    await user.type(screen.getByLabelText("New comment"), "Here");
+    await user.click(screen.getByRole("button", { name: "Comment" }));
+
+    expect(vi.mocked(discussions.startFile).mock.calls[0]?.[1].locator).toEqual(
+      { kind: "image_region", x: 4700, y: 4500, width: 1000, height: 1200 },
+    );
+  });
+
+  test("a region is picked by dragging on the picture", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await openPanel(user);
+    await user.click(screen.getByRole("button", { name: "Pick a region" }));
+    const picker = screen.getByRole("application");
+    vi.spyOn(picker, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 200, 100),
+    );
+    fireEvent.pointerDown(picker, { clientX: 20, clientY: 10 });
+    fireEvent.pointerMove(picker, { clientX: 120, clientY: 60 });
+    fireEvent.pointerUp(picker, { clientX: 120, clientY: 60 });
+    await user.type(screen.getByLabelText("New comment"), "Here");
+    await user.click(screen.getByRole("button", { name: "Comment" }));
+
+    expect(vi.mocked(discussions.startFile).mock.calls[0]?.[1].locator).toEqual(
+      { kind: "image_region", x: 1000, y: 1000, width: 5000, height: 5000 },
+    );
+  });
+
+  test("a pin opens its thread and is drawn where it was placed", async () => {
+    const user = userEvent.setup();
+    listed(discussion());
+    render(<Harness />);
+    const pin = await screen.findByRole("button", { name: "Pin 1" });
+    expect(pin.parentElement?.parentElement?.style.left).toBe("10%");
+    expect(pin.parentElement?.parentElement?.style.top).toBe("20%");
+    await user.click(pin);
+    expect(screen.getByText("This button")).toBeTruthy();
+  });
+
+  test("replaced bytes show no pin until the person moves it", async () => {
+    const user = userEvent.setup();
+    listed(discussion({ anchor_state: { state: "changed" } }));
+    render(<Harness />);
+    await openPanel(user);
+
+    expect(screen.getByText("File changed")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Pin 1" })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Move to picked region" }),
+    ).toHaveProperty("disabled", true);
+    await user.click(
+      screen.getByRole("button", { name: "View reviewed version" }),
+    );
+    expect(onViewRevision).toHaveBeenCalledWith("r1");
+    await user.click(
+      screen.getByRole("button", { name: "Move to whole File" }),
+    );
+    expect(discussions.relocateFile).toHaveBeenCalledWith(
+      "d1",
+      {
+        revisionId: null,
+        locator: { kind: "whole" },
+        expectedLocator: "f1/bytes/screen.png",
+      },
+      expect.any(String),
+    );
+  });
+
+  test("the reviewed version shows its pin and offers no move", async () => {
+    const user = userEvent.setup();
+    listed(discussion({ anchor_state: { state: "changed" } }));
+    render(<Harness revisionId="r1" />);
+    await openPanel(user);
+
+    expect(await screen.findByRole("button", { name: "Pin 1" })).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Move to whole File" }),
+    ).toBeNull();
+  });
+
+  test("deleted bytes keep the thread and the name first pinned", async () => {
+    const user = userEvent.setup();
+    listed(
+      discussion({
+        anchor_state: { state: "unavailable" },
+        file: {
+          pinned: reviewed,
+          original: { ...reviewed, filename: "old.png" },
+          reviewed_available: false,
+        },
+      }),
+    );
+    render(<Harness />);
+    await openPanel(user);
+
+    await waitFor(() =>
+      expect(screen.getByText("File unavailable")).toBeTruthy(),
+    );
+    expect(screen.getByText("First pinned on old.png")).toBeTruthy();
+    expect(screen.getByText("This button")).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "View reviewed version" }),
+    ).toBeNull();
+  });
+
+  test("an Agent is asked about the picked region of the bytes on screen", async () => {
+    const user = userEvent.setup();
+    vi.mocked(agentsClient.list).mockResolvedValue([agent]);
+    render(<Harness />);
+    await openPanel(user);
+    await user.click(screen.getByRole("button", { name: "Pick a region" }));
+    await user.keyboard("{Enter}");
+    await user.type(screen.getByLabelText("New comment"), "@des");
+    await user.click(
+      screen.getByRole("button", { name: "Designer @designer" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Send to Designer" }));
+
+    expect(agentRequests.send).toHaveBeenCalledWith(
+      {
+        discussionId: null,
+        documentId: null,
+        selection: null,
+        file: {
+          attachmentId: "f1",
+          revisionId: null,
+          locator: expect.objectContaining({ kind: "image_region" }),
+          expectedLocator: "f1/bytes/screen.png",
+        },
+      },
+      expect.objectContaining({ agentId: "a1", question: "@designer" }),
+    );
+    expect(discussions.startFile).not.toHaveBeenCalled();
+  });
+
+  test("a File's Chat leads back to the File at its pin", async () => {
+    const user = userEvent.setup();
+    listed(discussion());
+    const chat = render(
+      <DiscussionCrumb
+        source={{
+          discussion_id: "d1",
+          source: { kind: "attachment", id: "f1" },
+          ticket_reference: null,
+        }}
+        openTicket={null}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Back to the File" }));
+    expect(screen.getByRole("dialog", { name: "File f1" })).toBeTruthy();
+    chat.unmount();
+    render(<Harness />);
+
+    expect(await screen.findByText("This button")).toBeTruthy();
+    expect(agentRequests.send).not.toHaveBeenCalled();
+  });
+
+  test("a ticket made from a comment opens and leaves the viewer", async () => {
+    const user = userEvent.setup();
+    const openTicket = vi.fn();
+    listed(
+      discussion({
+        outcomes: [
+          {
+            id: "o1",
+            discussion_id: "d1",
+            kind: "ticket",
+            revision: null,
+            partial: false,
+            target_id: "t1",
+            quote: null,
+            editing_agent: null,
+            created_at: "2026-12-22T10:00:00.000Z",
+            target: { reference: "T-1", title: "Enlarge it", trashed: false },
+          },
+        ],
+      }),
+    );
+    render(
+      <TicketNavigation.Provider value={openTicket}>
+        <Harness />
+      </TicketNavigation.Provider>,
+    );
+    await openPanel(user);
+    await user.click(await screen.findByRole("button", { name: /T-1/ }));
+    expect(onLeave).toHaveBeenCalled();
+    expect(openTicket).toHaveBeenCalledWith("T-1");
+  });
+});

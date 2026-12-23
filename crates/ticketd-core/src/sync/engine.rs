@@ -312,6 +312,7 @@ fn remote_kind(kind: SyncKind) -> RemoteKind {
         SyncKind::TicketTagAppearance => RemoteKind::TicketTagAppearance,
         SyncKind::AutomationAgent => RemoteKind::AutomationAgent,
         SyncKind::Automation => RemoteKind::Automation,
+        SyncKind::AgentMemory => RemoteKind::AgentMemory,
         SyncKind::RecordOrigin => RemoteKind::RecordOrigin,
         SyncKind::Discussion => RemoteKind::Discussion,
     }
@@ -329,6 +330,7 @@ pub(super) fn dirty_kind(kind: SyncKind) -> RecordKind {
         SyncKind::TicketTagAppearance => RecordKind::TicketTagAppearance,
         SyncKind::AutomationAgent => RecordKind::AutomationAgent,
         SyncKind::Automation => RecordKind::Automation,
+        SyncKind::AgentMemory => RecordKind::AgentMemory,
         SyncKind::RecordOrigin => RecordKind::RecordOrigin,
         SyncKind::Discussion => RecordKind::Discussion,
     }
@@ -1200,6 +1202,10 @@ fn merge_records(
     } else {
         BTreeMap::new()
     };
+    if local.kind == SyncKind::AgentMemory {
+        // Held for review inside the record, so that every desktop withholds it.
+        return Ok((crate::agent_memory::merge(base, local, remote), Vec::new()));
+    }
     let base_fields = base.map_or(&defaults, |base| &base.fields);
     let mut top = merge(base_fields, &local.fields, &remote.fields);
     if ticket_tags::collection(local.kind).is_some() {
@@ -1274,9 +1280,10 @@ fn merge_records(
                 }));
                 Some(part)
             }
-            // Nothing deletes a comment, so a side without one never removes it.
+            // Nothing deletes a comment or an outcome, so a side without one never
+            // removes it.
             (Some(_), Some(kept), None) | (Some(_), None, Some(kept))
-                if kept.kind == SyncPartKind::Comment =>
+                if matches!(kept.kind, SyncPartKind::Comment | SyncPartKind::Outcome) =>
             {
                 Some(kept)
             }
@@ -3133,7 +3140,10 @@ impl Workspace {
                 SyncChoice::Edited(_)
                     if (kind == SyncKind::AutomationAgent && field.field == COMMAND_POLICY)
                         || (kind == SyncKind::Discussion
-                            && matches!(field.field.as_str(), "anchor" | "resolved_at"))
+                            && matches!(
+                                field.field.as_str(),
+                                "anchor" | "pinned" | "original_pin" | "resolved_at"
+                            ))
                         || field.ticket_tag_group_id().is_some()
                         || ticket_tags::is_vocabulary(kind)
                         || matches!(

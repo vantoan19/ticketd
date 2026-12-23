@@ -29,6 +29,7 @@ const ICONS: Record<SyncPendingItem["kind"], LucideIcon> = {
   plan: Layers,
   project: Folder,
   automation_agent: Bot,
+  agent_memory: Bot,
   ticket_tag_layout: Tags,
   ticket_tag_appearance: Tags,
   automation: Workflow,

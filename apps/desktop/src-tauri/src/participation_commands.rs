@@ -3,27 +3,56 @@
 
 use serde::Serialize;
 use tauri::State;
-use ticketd_core::{AgentRequest, ContextSection, DiscussionHistory};
+use ticketd_core::{
+    AgentRequest, ChangeRequest, ChatAgents, ContextSection, DiscussionHistory, DiscussionOutcome,
+    DiscussionSource, NewSelection,
+};
 
 use super::{BridgeFailure, open_workspace};
 use crate::chat_commands::ChatBridge;
-use crate::chats::{AgentSend, ChatFailure};
+use crate::chats::{AgentSend, ChatFailure, FileAsk, asked_on};
 
-/// The Chat a discussion answers in, and the passage it leads back to.
+/// The discussion a Chat answers, and the record it leads back to.
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatSource {
     pub discussion_id: String,
-    pub document_id: String,
+    pub source: DiscussionSource,
+    /// Set when the source is on a Ticket, which opens by reference.
+    pub ticket_reference: Option<String>,
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // One per part of the send being previewed.
 fn agent_context_preview(
-    discussion_id: String,
+    discussion_id: Option<String>,
+    document_id: Option<String>,
+    source: Option<DiscussionSource>,
+    selection: Option<NewSelection>,
+    file: Option<FileAsk>,
     agent_id: String,
+    question: String,
     excluded: Vec<String>,
 ) -> Result<Vec<ContextSection>, BridgeFailure> {
     open_workspace()
-        .and_then(|workspace| workspace.preview_agent_context(&discussion_id, &agent_id, &excluded))
+        .and_then(|workspace| match (&discussion_id, &file) {
+            (Some(id), _) => workspace.preview_agent_context(id, &agent_id, &question, &excluded),
+            (None, Some(file)) => workspace.preview_new_file_discussion_context(
+                &file.attachment_id,
+                file.revision_id.as_deref(),
+                &file.locator,
+                file.expected_locator.as_deref(),
+                &agent_id,
+                &question,
+                &excluded,
+            ),
+            (None, None) => workspace.preview_new_discussion_context(
+                &asked_on(document_id.as_deref(), source.as_ref()),
+                selection.as_ref(),
+                &agent_id,
+                &question,
+                &excluded,
+            ),
+        })
         .map_err(BridgeFailure::from)
 }
 
@@ -56,11 +85,21 @@ fn chat_source(chat_id: String) -> Result<Option<ChatSource>, BridgeFailure> {
                 return Ok(None);
             };
             let discussion = workspace.discussion(&discussion_id, 1, 0)?.discussion;
+            let source = discussion.source;
+            let ticket_reference = workspace.discussion_ticket_reference(&source)?;
             Ok(Some(ChatSource {
                 discussion_id,
-                document_id: discussion.source.id,
+                source,
+                ticket_reference,
             }))
         })
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn chat_agents(chat_id: String) -> Result<ChatAgents, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.chat_agents(&chat_id))
         .map_err(BridgeFailure::from)
 }
 
@@ -80,12 +119,34 @@ async fn agent_request_stop(
     bridge.chats().stop_agent_request(&request_id).await
 }
 
+#[tauri::command]
+fn discussion_change_requests(discussion_id: String) -> Result<Vec<ChangeRequest>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.change_requests(&discussion_id))
+        .map_err(BridgeFailure::from)
+}
+
+/// The person's confirmation of what they reviewed. The target is read again first.
+#[tauri::command]
+fn discussion_record_change(
+    request_id: String,
+    revision: String,
+    partial: bool,
+) -> Result<DiscussionOutcome, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| workspace.record_change_outcome(&request_id, &revision, partial))
+        .map_err(BridgeFailure::from)
+}
+
 command_family![
     agent_context_preview: blocking,
     discussion_agent_requests: blocking,
     discussion_chat: blocking,
     discussion_history: blocking,
     chat_source: blocking,
+    discussion_change_requests: blocking,
+    discussion_record_change: blocking,
+    chat_agents: blocking,
     agent_request_send,
     agent_request_stop,
 ];

@@ -36,6 +36,14 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         restore_points::DailyRestorePointStatus,
     );
 
+    // Proposed changes to Agents and Automations, and their history.
+    export!(
+        core::Proposal,
+        core::ProposalReview,
+        core::AppliedChange,
+        core::Revision,
+    );
+
     // Tickets, activity and evidence, graph projections, and Inbox.
     export!(
         core::SidebarCounts,
@@ -91,6 +99,12 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::DiscussionThread,
         core::NewSelection,
         core::DiscussionHistory,
+        core::FileLocator,
+        core::DiscussionOutcome,
+        core::DiscussionOutcomeKind,
+        core::OutcomeTarget,
+        core::OutcomeTicket,
+        core::TicketDiscussionOrigin,
     );
 
     // Sources, GitHub, and refresh events.
@@ -174,12 +188,16 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
 
     // Saved Agents and their Home Chats.
     export!(
+        core::AgentMemory,
+        core::NewAgentMemory,
         core::Agent,
         core::AgentChanges,
         core::AgentSaved,
         core::AgentHome,
         core::AgentRequest,
+        core::ChangeRequest,
         core::ContextSection,
+        core::AgentTemplate,
     );
 
     // Automation definitions, settings, and run summaries/details.

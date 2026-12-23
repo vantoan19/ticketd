@@ -100,6 +100,7 @@ fn subfolder(kind: RemoteKind) -> Option<&'static str> {
         RemoteKind::Project => Some("projects"),
         RemoteKind::Automation => Some("automations"),
         RemoteKind::AutomationAgent => Some("automation_agents"),
+        RemoteKind::AgentMemory => Some("agent_memories"),
         RemoteKind::TicketTagLayout => Some("ticket_tag_layouts"),
         RemoteKind::AttachmentTags => Some("attachment_tags"),
         RemoteKind::TicketTagAppearance => Some("ticket_tag_appearances"),
@@ -209,6 +210,7 @@ fn content_type(kind: RemoteKind) -> &'static str {
         | RemoteKind::Automation
         | RemoteKind::WorkspaceInstructions
         | RemoteKind::AutomationAgent
+        | RemoteKind::AgentMemory
         | RemoteKind::TicketTagLayout
         | RemoteKind::AttachmentTags
         | RemoteKind::RecordOrigin

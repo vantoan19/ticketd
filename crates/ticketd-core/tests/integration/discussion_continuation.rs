@@ -83,7 +83,12 @@ fn answered(workspace: &mut Workspace) -> Answered {
         .agent
         .id;
     let request = workspace
-        .request_agent(draft("request-1", &discussion, &agent, "Can it charge twice?"))
+        .request_agent(draft(
+            "request-1",
+            &discussion,
+            &agent,
+            "Can it charge twice?",
+        ))
         .unwrap();
     hand_over(workspace, &request, "Can it charge twice?");
     let turn = "turn-1".to_owned();
@@ -188,17 +193,26 @@ fn continuing_on_another_desktop_is_an_explicit_send_with_the_visible_thread() {
     let b = &mut devices.workspaces[1];
 
     let preview = b
-        .preview_agent_context(&there.discussion, &there.agent, &[])
+        .preview_agent_context(&there.discussion, &there.agent, "Still true?", &[])
         .unwrap();
     let previewed = preview
         .iter()
         .find(|section| section.id == format!("discussion:{}:thread", there.discussion))
         .expect("the thread is shown before it is sent");
-    assert!(previewed.body.contains("Is this safe?"), "{}", previewed.body);
+    assert!(
+        previewed.body.contains("Is this safe?"),
+        "{}",
+        previewed.body
+    );
     assert!(previewed.body.contains(ANSWER), "{}", previewed.body);
 
     let request = b
-        .request_agent(draft("request-b", &there.discussion, &there.agent, "Still true?"))
+        .request_agent(draft(
+            "request-b",
+            &there.discussion,
+            &there.agent,
+            "Still true?",
+        ))
         .unwrap();
     assert_ne!(request.chat_id, there.chat);
     let sent = hand_over(b, &request, "Still true?");
@@ -207,7 +221,12 @@ fn continuing_on_another_desktop_is_an_explicit_send_with_the_visible_thread() {
 
     // The new Chat holds the thread now.
     let next = b
-        .request_agent(draft("request-c", &there.discussion, &there.agent, "And later?"))
+        .request_agent(draft(
+            "request-c",
+            &there.discussion,
+            &there.agent,
+            "And later?",
+        ))
         .unwrap();
     assert_eq!(next.chat_id, request.chat_id);
     assert_eq!(thread_section(&hand_over(b, &next, "And later?")), None);
@@ -219,7 +238,12 @@ fn a_restored_conversation_continues_only_in_a_fresh_chat() {
     let mut before = Workspace::open(directory.path().join("before.sqlite3")).unwrap();
     let there = answered(&mut before);
     let waiting = before
-        .request_agent(draft("request-2", &there.discussion, &there.agent, "Refunds?"))
+        .request_agent(draft(
+            "request-2",
+            &there.discussion,
+            &there.agent,
+            "Refunds?",
+        ))
         .unwrap();
     before
         .save_chat_input(Some(&waiting.id), &waiting.chat_id, "Refunds?")
@@ -251,9 +275,86 @@ fn a_restored_conversation_continues_only_in_a_fresh_chat() {
     assert!(after.publish_agent_answers().unwrap().is_empty());
 
     let fresh = after
-        .request_agent(draft("request-3", &there.discussion, &there.agent, "Again?"))
+        .request_agent(draft(
+            "request-3",
+            &there.discussion,
+            &there.agent,
+            "Again?",
+        ))
         .unwrap();
     assert_ne!(fresh.chat_id, there.chat);
     assert!(thread_section(&hand_over(&mut after, &fresh, "Again?")).is_some());
     assert_eq!(history(&after, &there.discussion), DiscussionHistory::Here);
+}
+
+#[test]
+fn syncing_an_asked_discussion_never_starts_or_repeats_the_request() {
+    let mut devices = Devices::new(&["Desk A", "Desk B"]);
+    let there = answered(&mut devices.workspaces[0]);
+    // A second question is still waiting when the discussion leaves this desktop.
+    let waiting = devices.workspaces[0]
+        .request_agent(draft(
+            "request-2",
+            &there.discussion,
+            &there.agent,
+            "Refunds?",
+        ))
+        .unwrap();
+    let local = |devices: &Devices, device: usize| {
+        let database = devices.desks.directory.path().join(&devices.names[device]);
+        let connection = rusqlite::Connection::open(database).unwrap();
+        [
+            "agent_requests",
+            "discussion_chats",
+            "chat_agent_requests",
+            "discussion_change_requests",
+            "chat_session_resets",
+            "chats",
+            "chat_messages",
+            "chat_turns",
+            "chat_submission_attempts",
+            "chat_context_receipts",
+        ]
+        .map(|table| {
+            connection
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap()
+        })
+    };
+    let before = local(&devices, 0);
+    for device in [0, 1, 0, 1] {
+        devices.sync(device);
+        assert!(
+            devices.workspaces[device]
+                .publish_agent_answers()
+                .unwrap()
+                .is_empty()
+        );
+    }
+    devices.workspaces[1]
+        .reply_to_discussion(&there.discussion, None, "Seen on the other desktop.", None)
+        .unwrap();
+    for device in [1, 0] {
+        devices.sync(device);
+    }
+
+    assert_eq!(local(&devices, 1), [0; 10]);
+    assert_eq!(local(&devices, 0), before);
+    let asked = devices.workspaces[0]
+        .agent_requests(&there.discussion)
+        .unwrap();
+    assert_eq!(asked.len(), 2);
+    assert_eq!(asked[1].id, waiting.id);
+    assert_eq!(asked[1].state, AgentRequestState::Waiting);
+    let file = String::from_utf8(
+        devices
+            .desks
+            .file(&RemoteKey::new(RemoteKind::Discussion, &there.discussion))
+            .1,
+    )
+    .unwrap();
+    assert!(!file.contains("request-2"), "{file}");
+    assert!(!file.contains(&waiting.chat_id), "{file}");
 }

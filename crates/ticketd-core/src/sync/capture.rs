@@ -33,6 +33,7 @@ pub enum RecordKind {
     Attachment,
     Automation,
     AutomationAgent,
+    AgentMemory,
     RecordOrigin,
     Discussion,
 }
@@ -51,6 +52,7 @@ impl RecordKind {
             Self::Attachment => "attachment",
             Self::Automation => "automation",
             Self::AutomationAgent => "automation_agent",
+            Self::AgentMemory => "agent_memory",
             Self::RecordOrigin => "record_origin",
             Self::Discussion => "discussion",
         }
@@ -71,6 +73,7 @@ impl FromSql for RecordKind {
             "attachment" => Ok(Self::Attachment),
             "automation" => Ok(Self::Automation),
             "automation_agent" => Ok(Self::AutomationAgent),
+            "agent_memory" => Ok(Self::AgentMemory),
             "record_origin" => Ok(Self::RecordOrigin),
             "discussion" => Ok(Self::Discussion),
             _ => Err(rusqlite::types::FromSqlError::InvalidType),
@@ -101,7 +104,7 @@ use RecordKind::{
 /// credentials, whether an Automation is on), indexes derived from bodies, the
 /// bare `tags` vocabulary, and what a tracker refresh rewrites (`source_sync`,
 /// `source_conversation`).
-const CAPTURED: [(&str, RecordKind, &str); 30] = [
+const CAPTURED: [(&str, RecordKind, &str); 32] = [
     ("tickets", Ticket, "id"),
     ("activities", Ticket, "ticket_id"),
     ("evidence", Ticket, "ticket_id"),
@@ -132,6 +135,8 @@ const CAPTURED: [(&str, RecordKind, &str); 30] = [
     ("automation_agents", AutomationAgent, "id"),
     ("discussions", Discussion, "id"),
     ("discussion_entries", Discussion, "discussion_id"),
+    ("discussion_file_anchors", Discussion, "discussion_id"),
+    ("discussion_outcomes", Discussion, "discussion_id"),
 ];
 
 /// Safe to run again after a later migration rebuilds a captured table.
@@ -183,6 +188,19 @@ fn mark(kind: &str, row: &str, owner: &str) -> String {
          INSERT INTO sync_dirty (kind, id, mark) VALUES ('{kind}', {row}.{owner}, (SELECT marks FROM sync_capture))
          ON CONFLICT(kind, id) DO UPDATE SET mark = excluded.mark;"
     )
+}
+
+/// Memories are never deleted: a forgotten one stays as a record without its text.
+pub(crate) fn migrate_agent_memory_capture(connection: &Connection) -> Result<(), Error> {
+    let kind = RecordKind::AgentMemory.as_str();
+    let (old, new) = (mark(kind, "OLD", "id"), mark(kind, "NEW", "id"));
+    connection.execute_batch(&format!(
+        "CREATE TRIGGER IF NOT EXISTS sync_capture_agent_memories_insert AFTER INSERT ON agent_memories
+         WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {new} END;
+         CREATE TRIGGER IF NOT EXISTS sync_capture_agent_memories_update AFTER UPDATE ON agent_memories
+         WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {old}{new} END;"
+    ))?;
+    Ok(())
 }
 
 pub(crate) fn migrate_record_origin_capture(connection: &Connection) -> Result<(), Error> {

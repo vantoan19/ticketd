@@ -91,3 +91,211 @@ fn comment_list_show_resolve_and_relocate_a_passage() {
         Some(2)
     );
 }
+
+#[test]
+fn comment_on_a_ticket_and_on_one_of_its_updates_by_reference() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let ticket = run(dir, &["create", "Payments"]);
+    let reference = ticket["reference"].as_str().unwrap();
+    run(
+        dir,
+        &["change", reference, "--body", "Retry automatically."],
+    );
+    let update = run(
+        dir,
+        &[
+            "activity",
+            "add",
+            reference,
+            "--brief",
+            "Shipped the queue.",
+        ],
+    );
+    let update = update["id"].as_str().unwrap();
+
+    let on_passage = run(
+        dir,
+        &[
+            "discussion",
+            "comment",
+            "--ticket",
+            reference,
+            "--quote",
+            "Retry",
+            "--body",
+            "Why?",
+        ],
+    );
+    assert_eq!(on_passage["source"]["kind"], "ticket");
+    let on_update = run(
+        dir,
+        &[
+            "discussion",
+            "comment",
+            "--ticket",
+            reference,
+            "--update",
+            update,
+            "--body",
+            "Which?",
+        ],
+    );
+    assert_eq!(on_update["source"]["kind"], "ticket_update");
+    let all = run(dir, &["discussion", "list", "--ticket", reference]);
+    assert_eq!(all["discussions"].as_array().unwrap().len(), 2);
+    let one = run(
+        dir,
+        &[
+            "discussion",
+            "list",
+            "--ticket",
+            reference,
+            "--update",
+            update,
+        ],
+    );
+    assert_eq!(one["discussions"][0]["id"], on_update["id"]);
+    for args in [
+        &["discussion", "list"][..],
+        &["discussion", "list", "--update", update],
+        &[
+            "discussion",
+            "list",
+            "--ticket",
+            reference,
+            "--document",
+            "x",
+        ],
+    ] {
+        assert_eq!(invoke(dir, args).status.code(), Some(2), "{args:?}");
+    }
+}
+
+#[test]
+fn comment_on_an_image_region_and_relocate_it_to_the_whole_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let image = dir.join("screen.png");
+    std::fs::write(&image, b"picture").unwrap();
+    let ticket = run(dir, &["create", "A ticket"]);
+    let file = run(
+        dir,
+        &[
+            "attachment",
+            "add",
+            image.to_str().unwrap(),
+            "--ticket",
+            ticket["reference"].as_str().unwrap(),
+            "--request-id",
+            "a1",
+        ],
+    );
+    let id = file["id"].as_str().unwrap();
+
+    let started = run(
+        dir,
+        &[
+            "discussion",
+            "comment",
+            "--attachment",
+            id,
+            "--region",
+            "1000,2000,500,250",
+            "--body",
+            "This button",
+        ],
+    );
+    assert_eq!(started["file"]["pinned"]["locator"]["x"], 1000);
+    let discussion = started["id"].as_str().unwrap();
+    let listed = run(dir, &["discussion", "list", "--attachment", id]);
+    assert_eq!(listed["discussions"][0]["id"], discussion);
+
+    let moved = run(dir, &["discussion", "relocate", discussion, "--whole"]);
+    assert_eq!(moved["file"]["pinned"]["locator"]["kind"], "whole");
+    assert_eq!(moved["file"]["original"]["locator"]["kind"], "image_region");
+    assert!(
+        !invoke(
+            dir,
+            &[
+                "discussion",
+                "comment",
+                "--attachment",
+                id,
+                "--quote",
+                "x",
+                "--body",
+                "y"
+            ],
+        )
+        .status
+        .success()
+    );
+}
+
+#[test]
+fn a_ticket_from_a_discussion_is_made_once_and_links_both_ways() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let document = run(
+        dir,
+        &["document", "create", "--body", "Retry automatically."],
+    );
+    let id = document["id"].as_str().unwrap();
+    let started = run(
+        dir,
+        &["discussion", "comment", "--document", id, "--body", "Safe?"],
+    );
+    let discussion = started["id"].as_str().unwrap();
+    assert_eq!(run(dir, &["discussion", "outcome", "a1"]), Value::Null);
+    let create = [
+        "discussion",
+        "ticket",
+        discussion,
+        "--title",
+        "Guard retries",
+        "--body",
+        "Check first.",
+        "--request-id",
+        "a1",
+    ];
+    let ticket = run(dir, &create);
+    assert_eq!(run(dir, &create), ticket);
+    assert_eq!(ticket["body"], "Check first.");
+
+    let outcome = run(dir, &["discussion", "outcome", "a1"]);
+    assert_eq!(outcome["target"]["reference"], ticket["reference"]);
+    let reference = ticket["reference"].as_str().unwrap();
+    let origins = run(dir, &["discussion", "origins", reference]);
+    assert_eq!(origins[0]["discussion"]["id"], discussion);
+}
+
+#[test]
+fn discuss_a_plan_apart_from_its_spec() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let plan = run(dir, &["plan", "create", "Payments"]);
+    let id = plan["id"].as_str().unwrap();
+
+    let started = run(
+        dir,
+        &[
+            "discussion",
+            "comment",
+            "--plan",
+            id,
+            "--body",
+            "Right order?",
+        ],
+    );
+
+    assert_eq!(started["source"]["kind"], "plan");
+    let list = run(dir, &["discussion", "list", "--plan", id]);
+    assert_eq!(list["discussions"][0]["id"], started["id"]);
+    for refused in [
+        &["discussion", "list"][..],
+        &["discussion", "list", "--plan", id, "--document", id],
+    ] {
+        assert_eq!(invoke(dir, refused).status.code(), Some(2));
+    }
+}

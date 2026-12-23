@@ -1,6 +1,7 @@
 /** One discussion in the panel, and the box comments are written in. */
 import {
   useEffect,
+  useRef,
   useState,
   type FormEvent,
   type KeyboardEvent,
@@ -20,6 +21,14 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import type { ChangeTarget } from "@/lib/api/discussion-changes";
+import { Changes } from "./Changes";
+import { agentRequests, type AgentRequest } from "@/lib/api/agent-requests";
+import { AskComposer } from "./AskComposer";
+import { askOn } from "./surface";
+import { useKept } from "./kept";
+import { RequestStatus } from "./RequestStatus";
+import { CreateTicketForm, Outcomes } from "./Outcomes";
 import { ContinuationNotice } from "./ContinuationNotice";
 
 export type Write = (
@@ -32,27 +41,71 @@ export function Thread({
   discussion,
   readOnly,
   selection,
+  canSelect = true,
+  whole = "Document",
   reloadKey,
   write,
   onShow,
+  location,
+  moves,
+  focused,
+  onSaved,
+  onOpenTicket,
 }: {
   discussion: Discussion;
   readOnly: boolean;
+  /** A passage selected in this thread's own source. */
   selection: NewSelection | null;
+  /** False where the source's text is not on screen to select from. */
+  canSelect?: boolean;
+  /** What a discussion on no passage is on. */
+  whole?: string;
   reloadKey: string;
   write: Write;
-  onShow: () => void;
+  onShow?: () => void;
+  /** Where a source other than a Document says the discussion sits. */
+  location?: ReactNode;
+  /** That source's actions for moving it. */
+  moves?: ReactNode;
+  /** Asked for from elsewhere: open it and bring it into view. */
+  focused: boolean;
+  onSaved: () => void;
+  onOpenTicket?: ((reference: string) => void) | undefined;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const row = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (focused) row.current?.scrollIntoView?.({ block: "nearest" });
+  }, [focused]);
   const [entries, setEntries] = useState<DiscussionEntry[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
-  const [reply, setReply] = useState("");
   const { id, anchor, anchor_state: state, first_entry: first } = discussion;
+  const [reply, setReply] = useKept(`reply:${id}`, "");
+  const [requests, setRequests] = useState<AgentRequest[]>([]);
+  // A discussion with an Agent stays open, so its reply is seen when it arrives.
+  const showAll = expanded || requests.length > 0 || focused;
   const changed = state.state === "ambiguous" || state.state === "missing";
 
   useEffect(() => {
-    if (!expanded) return;
+    let stale = false;
+    agentRequests.list(id).then(
+      (list) => {
+        if (!stale) setRequests(list);
+      },
+      (reason: unknown) => {
+        if (!stale)
+          setFailure(describeFailure(reason, "load the Agent requests"));
+      },
+    );
+    return () => {
+      stale = true;
+    };
+  }, [id, reloadKey]);
+
+  useEffect(() => {
+    if (!showAll) return;
     let stale = false;
     discussions.thread(id).then(
       (thread) => {
@@ -68,7 +121,7 @@ export function Thread({
     return () => {
       stale = true;
     };
-  }, [expanded, id, reloadKey]);
+  }, [showAll, id, reloadKey]);
 
   const more = async () => {
     if (next === null) return;
@@ -95,11 +148,50 @@ export function Thread({
       setReply("");
   };
 
-  const shown = expanded && entries.length ? entries : first ? [first] : [];
+  const ask = async (
+    agentId: string,
+    excluded: string[],
+    change: ChangeTarget | null,
+  ) => {
+    const words = reply.trim();
+    if (!words) return false;
+    const sent = await write(
+      JSON.stringify(["ask", id, agentId, excluded, change, words]),
+      "send to the Agent",
+      (requestId) =>
+        agentRequests.send(target, {
+          requestId,
+          agentId,
+          question: words,
+          excluded,
+          change,
+        }),
+    );
+    if (sent) setReply("");
+    return sent;
+  };
+  const { kind } = discussion.source;
+  const target = {
+    discussionId: id,
+    ...(kind === "attachment"
+      ? { documentId: null }
+      : askOn(discussion.source)),
+    selection: null,
+  };
+  const stop = (requestId: string) =>
+    void write(JSON.stringify(["stop", requestId]), "stop the Agent", () =>
+      agentRequests.stop(requestId),
+    );
+
+  const shown = showAll && entries.length ? entries : first ? [first] : [];
   const hidden = discussion.entry_count - 1;
 
   return (
-    <li className="document-discussion">
+    <li ref={row} className="document-discussion" data-discussion={id}>
+      {location}
+      {discussion.source.kind === "ticket_update" && (
+        <span className="document-discussion-author">On an update</span>
+      )}
       {anchor && (
         <>
           <blockquote>{anchor.original_quote}</blockquote>
@@ -124,13 +216,22 @@ export function Thread({
       </ol>
       <ContinuationNotice discussionId={id} reloadKey={reloadKey} />
       {failure && <FailureAlert size="compact" failure={failure} />}
-      {next !== null && expanded && (
+      <RequestStatus requests={requests} onStop={stop} />
+      {next !== null && showAll && (
         <Button type="button" variant="ghost" size="compact" onClick={more}>
           More replies
         </Button>
       )}
+      <Changes
+        discussionId={id}
+        outcomes={discussion.outcomes}
+        reloadKey={reloadKey}
+        readOnly={readOnly}
+        onRecorded={onSaved}
+      />
+      <Outcomes outcomes={discussion.outcomes} onOpenTicket={onOpenTicket} />
       <div className="document-discussion-actions">
-        {!expanded && (hidden > 0 || !readOnly) && (
+        {!showAll && (hidden > 0 || !readOnly) && (
           <Button
             type="button"
             variant="ghost"
@@ -163,24 +264,42 @@ export function Thread({
             {discussion.resolved_at ? "Reopen" : "Resolve"}
           </Button>
         )}
+        {!readOnly && !creating && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            onClick={() => {
+              // The latest reply is the conclusion the ticket starts from.
+              setExpanded(true);
+              setCreating(true);
+            }}
+          >
+            Create ticket
+          </Button>
+        )}
+        {moves}
         {!readOnly && changed && (
           <>
-            <Button
-              type="button"
-              variant="outline"
-              size="compact"
-              disabled={!selection}
-              title={selection ? undefined : "Select the new text first"}
-              onClick={() =>
-                void write(
-                  JSON.stringify(["relocate", id, selection]),
-                  "move the comment",
-                  (requestId) => discussions.relocate(id, selection, requestId),
-                )
-              }
-            >
-              Move to selection
-            </Button>
+            {canSelect && (
+              <Button
+                type="button"
+                variant="outline"
+                size="compact"
+                disabled={!selection}
+                title={selection ? undefined : "Select the new text first"}
+                onClick={() =>
+                  void write(
+                    JSON.stringify(["relocate", id, selection]),
+                    "move the comment",
+                    (requestId) =>
+                      discussions.relocate(id, selection, requestId),
+                  )
+                }
+              >
+                Move to selection
+              </Button>
+            )}
             <Button
               type="button"
               variant="ghost"
@@ -193,18 +312,39 @@ export function Thread({
                 )
               }
             >
-              Move to whole Document
+              Move to whole{" "}
+              {discussion.source.kind === "ticket_update" ? "update" : whole}
             </Button>
           </>
         )}
       </div>
-      {expanded && !readOnly && (
-        <Composer
+      {creating && !readOnly && (hidden <= 0 || entries.length > 0) && (
+        <CreateTicketForm
+          discussionId={id}
+          conclusion={shown.at(-1)?.body ?? ""}
+          onCancel={() => setCreating(false)}
+          onSaved={() => {
+            setCreating(false);
+            onSaved();
+          }}
+        />
+      )}
+      {showAll && !readOnly && (
+        <AskComposer
+          keptKey={id}
+          changeDocumentId={target.documentId}
+          target={target}
+          defaultAgentId={requests.at(-1)?.agent_id ?? null}
           label="Your reply"
-          submit="Send reply"
+          comment="Send reply"
           value={reply}
           onChange={setReply}
-          onSubmit={send}
+          onComment={send}
+          onAsk={ask}
+          {...(discussion.source.kind === "attachment" && {
+            quotedFrom: "About this File",
+          })}
+          {...(kind === "plan" && { quotedFrom: "About this Plan" })}
           placeholder="Reply"
         />
       )}
@@ -220,6 +360,8 @@ export function Composer({
   onChange,
   onSubmit,
   children,
+  suggestions,
+  actions,
 }: {
   label: string;
   submit: string;
@@ -228,6 +370,10 @@ export function Composer({
   onChange: (value: string) => void;
   onSubmit: () => Promise<void>;
   children?: ReactNode;
+  /** Shown under the box, such as the Agents an "@" could mean. */
+  suggestions?: ReactNode;
+  /** Shown beside the submit button. */
+  actions?: ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
   const send = async (event?: FormEvent) => {
@@ -252,9 +398,13 @@ export function Composer({
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={keys}
       />
-      <Button type="submit" size="compact" disabled={busy || !value.trim()}>
-        {submit}
-      </Button>
+      {suggestions}
+      <div className="document-discussion-actions document-discussions-submit">
+        {actions}
+        <Button type="submit" size="compact" disabled={busy || !value.trim()}>
+          {submit}
+        </Button>
+      </div>
     </form>
   );
 }

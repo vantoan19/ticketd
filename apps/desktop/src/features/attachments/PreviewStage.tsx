@@ -20,11 +20,16 @@ import {
 } from "@/lib/api/attachments";
 import { syncApi } from "@/lib/sync-api";
 import { DriveAccessRecovery } from "./DriveAccessRecovery";
-import { HtmlStage, type HtmlStageCommands } from "./HtmlStage";
+import {
+  HtmlStage,
+  type HtmlPlacing,
+  type HtmlStageCommands,
+} from "./HtmlStage";
 import { ImageStage } from "./ImageStage";
 import {
   PdfStage,
   type CapturePdfPosition,
+  type PdfPlacing,
   type PdfReadingPosition,
   type StageKeys,
 } from "./PdfStage";
@@ -107,6 +112,9 @@ export function PreviewStage({
   htmlPreviewActive = true,
   imageControls,
   narrowPicture = false,
+  pictureOverlay,
+  pdfPlacing,
+  htmlPlacing,
 }: {
   preview: Preview;
   /** The viewer's stage takes focus when it opens, so the reading keys work at once. */
@@ -128,6 +136,11 @@ export function PreviewStage({
   /** Only the selected Chat tab owns a live HTML preview session. */
   htmlPreviewActive?: boolean;
   imageControls?: ReactNode;
+  /** Pins drawn over a picture. */
+  pictureOverlay?: ReactNode;
+  /** A discussion's places on PDF pages and in HTML reports. */
+  pdfPlacing?: PdfPlacing | undefined;
+  htmlPlacing?: HtmlPlacing | undefined;
   narrowPicture?: boolean;
   renaming: boolean;
 }) {
@@ -415,6 +428,7 @@ export function PreviewStage({
           onNaturalSize={preview.setPictureSize}
           controls={imageControls}
           narrow={narrowPicture}
+          overlay={pictureOverlay}
           scrollerRef={scroller}
           keysRef={stageKeys}
         />
@@ -460,6 +474,7 @@ export function PreviewStage({
         keysRef={stageKeys}
         capturePosition={capturePdfPosition}
         readingPosition={pdfReadingPosition}
+        placing={pdfPlacing}
       />
     );
   } else if (
@@ -479,6 +494,7 @@ export function PreviewStage({
           setArchiveFallback({ previewKey, result })
         }
         commands={htmlStageCommands}
+        placing={htmlPlacing}
       />
     );
   } else if (
@@ -498,6 +514,7 @@ export function PreviewStage({
         attempt={preview.attempt}
         onRetry={preview.retry}
         onError={preview.mediaFailed}
+        overlay={pictureOverlay}
         onNaturalSize={preview.setPictureSize}
         scrollerRef={scroller}
         keysRef={stageKeys}

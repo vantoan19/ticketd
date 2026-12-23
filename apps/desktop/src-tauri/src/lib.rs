@@ -3,6 +3,7 @@
 mod command_dispatch;
 
 mod agent_commands;
+mod agent_memory_commands;
 mod agent_skills;
 mod attachment_commands;
 mod attachment_media;
@@ -27,7 +28,6 @@ mod codex_sign_in_commands;
 mod desktop_bindings;
 mod diagnostics_commands;
 mod discussion_commands;
-mod participation_commands;
 mod document_commands;
 mod drive_commands;
 mod folder_probe;
@@ -37,9 +37,11 @@ mod html_preview;
 mod inbox_commands;
 mod instruction_commands;
 mod notification_permission;
+mod participation_commands;
 mod plan_commands;
 mod plan_record_commands;
 mod project_commands;
+mod proposal_commands;
 mod pull_request_refresh;
 mod quick_capture;
 mod quick_capture_prefs;

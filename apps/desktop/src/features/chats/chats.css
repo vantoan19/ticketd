@@ -646,6 +646,11 @@
 .chat-you-part > * {
   gap: 4px;
 }
+/* Who an addressed message was for, and who answered it. */
+.chat-asked {
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+}
 .chat-you-box {
   position: relative;
   max-width: 78%;
