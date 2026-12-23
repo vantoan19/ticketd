@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
 use ticketd_chat_host::{
-    AddressSource, AdviceCoordinator, ChatHost, EventKind, NativeItemId, NativeSessionId,
+    AddressSource, AdviceCoordinator, ChatHost, DeliveryEvidence, EventKind, NativeItemId, NativeSessionId,
     NativeTurnId, Problem, ProblemKind, SendMode, Submission, TurnOutcome, WorkspaceOpener,
     with_advice,
 };
@@ -88,6 +88,17 @@ async fn begin(fake: &FakeAdapter, turn: &str) {
         fake.emit(EventKind::TurnStarted {
             turn: NativeTurnId::new(turn),
             origin: None,
+        })
+        .await
+    );
+    // Claude Code acknowledges nothing: processing is what ties the input to its turn.
+    let submission = submits(fake).pop().unwrap().submission;
+    assert!(
+        fake.emit(EventKind::SubmissionEvidence {
+            submission,
+            evidence: DeliveryEvidence::Processing {
+                turn: NativeTurnId::new(turn),
+            },
         })
         .await
     );
@@ -561,6 +572,7 @@ async fn a_quit_before_an_answer_marks_it_interrupted_until_the_person_resumes()
     assert_eq!(submits(&f.adviser).len(), 1);
 
     end(&f.adviser, "turn-1", TurnOutcome::Interrupted).await;
+    end(&f.lead, "turn-1", TurnOutcome::Interrupted).await;
     f.advice.resume(&f.chat).await.unwrap();
     settle().await;
     let advice = f.core().advice("a1").unwrap();
