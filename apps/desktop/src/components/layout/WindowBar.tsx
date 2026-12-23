@@ -7,7 +7,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 // corner, not DOM order: an inactive split can stay mounted behind its sibling.
 function fitCaptionControls() {
   const headers =
-    "#main-content :is(.ui-pane-header, .detail-header, .tph, .settings-panel-bar, .workspace-band-slot)";
+    "#main-content :is(.ui-pane-header, .detail-header, .document-bar, .tph, .settings-panel-bar, .workspace-band-slot)";
   const mounted = new Set<Element>();
   let corner: IntersectionObserver;
   function align() {

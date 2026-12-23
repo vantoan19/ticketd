@@ -2,7 +2,9 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
+  useState,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -63,6 +65,8 @@ import type { PlanHeaderState } from "./usePlanHeaderState";
 import "./plan.css";
 
 export type PlanMode = "overview" | "list" | "board" | "dependencies";
+
+const CONDENSE_VIEW_BELOW = 520;
 
 const PLAN_VIEWS: { value: PlanMode; label: string }[] = [
   { value: "overview", label: "Overview" },
@@ -156,6 +160,17 @@ export function PlanHeader({
   const header = useRef<HTMLDivElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   const actionsButton = useRef<HTMLButtonElement>(null);
+  const [narrowHeader, setNarrowHeader] = useState(false);
+  useLayoutEffect(() => {
+    const element = header.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry?.contentRect.width ?? 0;
+      if (width > 0) setNarrowHeader(width < CONDENSE_VIEW_BELOW);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   // What a menu item opened, so the menu does not take focus back from it.
   const afterMenu = useRef<
     "rename" | "link" | "options" | "dependencies" | null
@@ -256,8 +271,9 @@ export function PlanHeader({
   // room: the view switch and Start chat fold into a menu and an icon, as they
   // do beside a list.
   const hosting = Boolean(onToggleDetails && onToggleTabs);
-  const condensed =
+  const singleRowCondensed =
     compact || (hosting && (tabsOpen || (detailsOpen && !detailsDocked)));
+  const condensed = singleRowCondensed || narrowHeader;
   const viewSwitch = condensed ? (
     // The same trigger as the Chats list's scope menu ("Chats ⌄").
     <DropdownMenu>
@@ -297,7 +313,7 @@ export function PlanHeader({
       ref={header}
     >
       <PaneHeader
-        variant={condensed ? "default" : "responsive"}
+        variant={singleRowCondensed ? "default" : "responsive"}
         title={current.name}
         titleId="tickets-heading"
         {...(onBack && {
