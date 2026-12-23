@@ -120,7 +120,7 @@ describe("Plan discussions", () => {
     const spec = screen.getByRole("region", { name: "On Payments spec" });
     within(spec).getByText("What if payment succeeded?");
     within(spec).getByText("Retry automatically");
-    expect(discussions.list).toHaveBeenCalledWith("spec", false, 0);
+    expect(discussions.list).toHaveBeenCalledWith("spec", false);
     fireEvent.click(within(spec).getByRole("button", { name: "Show passage" }));
     expect(openSpec).toHaveBeenCalled();
   });
