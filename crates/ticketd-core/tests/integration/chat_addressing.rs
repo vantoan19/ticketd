@@ -1,4 +1,5 @@
 //! Participants' native sessions, context receipts and the settled result of an input.
+#![allow(clippy::unwrap_used, clippy::panic)] // Setup and assertions that fail fail the test.
 use ticketd_core::{
     AddressedInput, ChatMessage, ChatObservation, ChatOwner, ChatSessionOrigin, ChatSettledResult,
     ChatSubmissionIntent, ChatToolState, ChatTurnState, ContextSection, ContextSectionKind,
