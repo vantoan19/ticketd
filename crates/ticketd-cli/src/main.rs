@@ -856,7 +856,7 @@ enum Command {
     /// Comment on Documents and passages (no Chat is started)
     Discussion {
         #[command(subcommand)]
-        command: DiscussionCommand,
+        command: Box<DiscussionCommand>,
     },
     /// Manage a personal ticket reminder (times require an RFC 3339 offset)
     Reminder {
@@ -2438,9 +2438,18 @@ fn conformance_skip(raw: &str) -> Result<(String, String), String> {
 impl Command {
     fn replayable_request_id(&self) -> Option<&str> {
         match self {
-            Self::Discussion {
-                command: DiscussionCommand::Ticket { request_id, .. },
-            } => Some(request_id),
+            Self::Discussion { command } => match command.as_ref() {
+                DiscussionCommand::Ticket { request_id, .. } => Some(request_id),
+                DiscussionCommand::Comment {
+                    comment: CommentArgs { request_id, .. },
+                    ..
+                }
+                | DiscussionCommand::Reply {
+                    comment: CommentArgs { request_id, .. },
+                    ..
+                } => request_id.as_deref(),
+                _ => None,
+            },
             Self::Write { request_id, .. }
             | Self::Activity {
                 command:
@@ -2459,17 +2468,6 @@ impl Command {
                     | DocumentCommand::Change { request_id, .. }
                     | DocumentCommand::LinkTicket { request_id, .. }
                     | DocumentCommand::UnlinkTicket { request_id, .. },
-            }
-            | Self::Discussion {
-                command:
-                    DiscussionCommand::Comment {
-                        comment: CommentArgs { request_id, .. },
-                        ..
-                    }
-                    | DiscussionCommand::Reply {
-                        comment: CommentArgs { request_id, .. },
-                        ..
-                    },
             }
             | Self::Attachment {
                 command:
@@ -2841,7 +2839,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             }
         },
         Command::Memory { command } => memory_command(&mut workspace, origin, command)?,
-        Command::Discussion { command } => match command {
+        Command::Discussion { command } => match *command {
             DiscussionCommand::List {
                 source,
                 resolved,

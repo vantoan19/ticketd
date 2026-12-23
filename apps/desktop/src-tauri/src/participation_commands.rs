@@ -19,6 +19,7 @@ pub struct ChatSource {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // One per part of the send being previewed.
 fn agent_context_preview(
     discussion_id: Option<String>,
     document_id: Option<String>,
