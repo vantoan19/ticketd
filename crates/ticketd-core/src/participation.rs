@@ -1106,6 +1106,7 @@ impl Workspace {
             question: &request.question,
             harness: None,
             excluded: &excluded,
+            change: None,
         };
         let mut sections = self.agent_context(&discussion_id, &request.agent_id, asked)?;
         sections.retain(|section| section.kind == ContextSectionKind::TaskContext);

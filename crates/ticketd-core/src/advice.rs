@@ -258,12 +258,19 @@ fn quoted(text: &str) -> String {
         .join("\n")
 }
 
+/// A participant is an Agent, or an Agent's session for one Project.
+fn agent_of(participant: &str) -> &str {
+    participant
+        .split_once('/')
+        .map_or(participant, |(agent, _)| agent)
+}
+
 impl Workspace {
     /// The Agent that answers in this Chat: the addressed participant, or the Agent whose
     /// Home it is.
     fn lead_of(&self, chat_id: &str) -> Result<Option<String>, Error> {
         if let Some(participant) = self.chat_participant(chat_id)? {
-            return Ok(Some(participant));
+            return Ok(Some(agent_of(&participant).to_owned()));
         }
         Ok(self
             .connection
@@ -846,8 +853,14 @@ impl Workspace {
             return Ok(base);
         };
         self.read(|workspace| {
-            let lead = workspace.agent(&address.participant)?;
-            if let Some(guide) = workspace.adviser_guide(chat_id, &lead)? {
+            let lead = workspace.agent(agent_of(&address.participant))?;
+            // An input without its recipient's defaults is a Home Chat's, whose defaults
+            // carry the advisers. Adding a defaults section here would replace them.
+            let carries_defaults = address
+                .sections
+                .iter()
+                .any(|section| section.kind == ContextSectionKind::AgentDefaults);
+            if carries_defaults && let Some(guide) = workspace.adviser_guide(chat_id, &lead)? {
                 address.sections.push(section(
                     format!("agent:{}:advisers", lead.id),
                     ContextSectionKind::AgentDefaults,
@@ -880,7 +893,7 @@ impl Workspace {
                 } else if request.state == "open" {
                     address.sections.push(section(
                         format!("{id}:pending"),
-                        ContextSectionKind::AgentDefaults,
+                        ContextSectionKind::TaskContext,
                         format!(
                             "{name} was asked again after the interruption: `ticketd advice wait \
                              {asked}`."

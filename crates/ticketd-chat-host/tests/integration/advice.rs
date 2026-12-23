@@ -155,6 +155,8 @@ impl Fixture {
             )
             .unwrap()
             .id;
+        // The lead's Chat is Reviewer's Home, as the app opens it.
+        core.set_agent_home(&reviewer, &chat, None).unwrap();
         let lead = FakeAdapter::claude();
         let adviser = FakeAdapter::codex();
         let session = WorkspaceSession::for_file(&path).unwrap();
@@ -164,24 +166,9 @@ impl Fixture {
             vec![Arc::new(lead.clone()), Arc::new(adviser.clone())],
         )
         .unwrap();
-        let (lead_chat, lead_agent) = (chat.clone(), reviewer.clone());
-        // What participation answers for the lead's Chat.
-        let base: AddressSource = Arc::new(move |core, chat, message| {
-            Ok(if chat == lead_chat {
-                Addressing::Addressed(AddressedInput {
-                    participant: lead_agent.clone(),
-                    sections: vec![ContextSection {
-                        id: "memory".into(),
-                        version: "1".into(),
-                        kind: ContextSectionKind::Memory,
-                        body: "Reviewer remembers a private fact.".into(),
-                    }],
-                    retire_session: false,
-                })
-            } else {
-                core.address_chat_input(chat, message)
-                    .map_err(|error| error.to_string())?
-            })
+        let base: AddressSource = Arc::new(|core, chat, message| {
+            core.address_chat_input(chat, message)
+                .map_err(|error| error.to_string())
         });
         host.set_addressing(with_advice(base));
         let now = Arc::new(AtomicI64::new(1_000));
@@ -345,7 +332,10 @@ impl Fixture {
 async fn the_adviser_gets_the_question_in_its_own_chat_without_the_leads_private_context() {
     let f = Fixture::new();
     for (agent, text) in [
-        (&f.payments, "The ledger is append-only."),
+        (
+            &f.payments,
+            "Each retry is written to an append-only ledger.",
+        ),
         (&f.reviewer, "The person prefers terse reviews."),
     ] {
         f.core()
@@ -361,7 +351,15 @@ async fn the_adviser_gets_the_question_in_its_own_chat_without_the_leads_private
     }
     f.ask_lead().await;
     let lead_context = submits(&f.lead)[0].context.join("\n");
-    assert!(lead_context.contains("ticketd advice ask @handle"));
+    // The Home Chat keeps the profile, and the advisers are named once.
+    assert!(
+        lead_context.contains("Reviewer-only habit."),
+        "{lead_context}"
+    );
+    assert_eq!(
+        lead_context.matches("ticketd advice ask @handle").count(),
+        1
+    );
     assert!(lead_context.contains("@payments (Payments)"));
 
     assert_eq!(f.request("a1").unwrap().state, AdviceState::Waiting);
@@ -376,10 +374,12 @@ async fn the_adviser_gets_the_question_in_its_own_chat_without_the_leads_private
     assert_eq!(sent[0].text, "Is the retry idempotent?");
     let context = sent[0].context.join("\n");
     assert!(context.contains("Know the ledger."), "{context}");
-    assert!(context.contains("The ledger is append-only."), "{context}");
+    assert!(
+        context.contains("Each retry is written to an append-only ledger."),
+        "{context}"
+    );
     for private in [
         "Reviewer-only habit.",
-        "private fact",
         "terse reviews",
         "Can a retry charge",
     ] {
@@ -402,7 +402,7 @@ async fn the_adviser_gets_the_question_in_its_own_chat_without_the_leads_private
 async fn only_an_answering_lead_may_ask_an_allowed_adviser_one_level_deep() {
     let f = Fixture::new();
     let idle = f.request("early").unwrap_err().to_string();
-    assert!(idle.contains("not answered by a saved Agent"), "{idle}");
+    assert!(idle.contains("only while you are answering"), "{idle}");
     f.ask_lead().await;
     f.request("a1").unwrap();
     assert_eq!(f.request("a1").unwrap().id, "a1", "a repeat is the same");
@@ -494,6 +494,54 @@ async fn an_intermediate_update_or_a_failed_partial_reply_is_not_advice() {
     f.tick().await;
     assert_eq!(f.state("a1"), AdviceState::Failed);
     assert_eq!(f.core().advice("a1").unwrap().answer, None);
+}
+
+#[test]
+fn a_second_agent_addressed_under_a_project_may_still_be_told_its_advisers() {
+    let (dir, path) = temp_workspace().unwrap();
+    let mut core = Workspace::open(&path).unwrap();
+    let lead = agent(&mut core, "Reviewer", AgentHarness::ClaudeCode, "Habit.");
+    let adviser = agent(&mut core, "Payments", AgentHarness::Codex, "Ledger.");
+    core.update_agent(
+        &lead,
+        AgentChanges {
+            advisers: Some(vec![adviser]),
+            ..AgentChanges::default()
+        },
+    )
+    .unwrap();
+    let chat = core
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "claude-code".into(),
+                execution_folder: dir.path().to_str().unwrap().into(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap()
+        .id;
+    let addressed = AddressedInput {
+        participant: format!("{lead}/project:p1"),
+        sections: vec![ContextSection {
+            id: format!("agent:{lead}:defaults"),
+            version: "1".into(),
+            kind: ContextSectionKind::AgentDefaults,
+            body: "You are Reviewer.".into(),
+        }],
+        retire_session: false,
+    };
+
+    let Addressing::Addressed(extended) = core
+        .extend_lead_addressing(&chat, Addressing::Addressed(addressed))
+        .unwrap()
+    else {
+        panic!("still addressed");
+    };
+
+    assert!(extended.sections[1].body.contains("@payments"));
 }
 
 #[tokio::test(start_paused = true)]
