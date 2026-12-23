@@ -1,6 +1,6 @@
 use ticketd_core::{
     AgentChanges, AgentHarness, AutomationAgentSettings, AutomationAgentTools,
-    AutomationDefinition, Error, NewChat, ChatSessionOrigin, RunsWith, Step, StepAction, Workspace,
+    AutomationDefinition, ChatSessionOrigin, Error, NewChat, RunsWith, Step, StepAction, Workspace,
 };
 
 #[allow(clippy::unwrap_used)] // A Workspace that cannot open fails the test during setup.
@@ -395,9 +395,7 @@ fn each_saved_agent_lists_the_chats_it_takes_part_in_once() {
     let home = chat(&mut workspace, "codex");
     let shared = chat(&mut workspace, "codex");
     let ordinary = chat(&mut workspace, "codex");
-    workspace
-        .set_agent_home(&reviewer.id, &home, None)
-        .unwrap();
+    workspace.set_agent_home(&reviewer.id, &home, None).unwrap();
     // Two Agents answered in one visible Chat, each in its own session.
     for (agent, session) in [(&reviewer, "native-1"), (&payments, "native-2")] {
         workspace
@@ -422,8 +420,14 @@ fn each_saved_agent_lists_the_chats_it_takes_part_in_once() {
     assert_eq!(
         chats,
         [
-            ("Payments".to_owned(), sorted(vec![home.clone(), shared.clone()])),
-            ("Reviewer".to_owned(), sorted(vec![home.clone(), shared.clone()])),
+            (
+                "Payments".to_owned(),
+                sorted(vec![home.clone(), shared.clone()])
+            ),
+            (
+                "Reviewer".to_owned(),
+                sorted(vec![home.clone(), shared.clone()])
+            ),
         ]
     );
     assert!(!chats.iter().any(|(_, ids)| ids.contains(&ordinary)));
