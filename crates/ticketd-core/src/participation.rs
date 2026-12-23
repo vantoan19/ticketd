@@ -24,12 +24,13 @@ use crate::{
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
-    migrations: &[Migration {
-        id: "participation.create",
-        requires: &["discussions.create", "chats.addressed_input"],
-        apply: |tx| {
-            tx.execute_batch(
-                "CREATE TABLE IF NOT EXISTS discussion_chats (
+    migrations: &[
+        Migration {
+            id: "participation.create",
+            requires: &["discussions.create", "chats.addressed_input"],
+            apply: |tx| {
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS discussion_chats (
                    discussion_id TEXT NOT NULL PRIMARY KEY, chat_id TEXT NOT NULL UNIQUE);
                  CREATE TABLE IF NOT EXISTS agent_requests (
                    id TEXT NOT NULL PRIMARY KEY, discussion_id TEXT NOT NULL,
@@ -41,22 +42,36 @@ pub(crate) const STORAGE: Storage = Storage {
                  CREATE INDEX IF NOT EXISTS agent_requests_discussion
                    ON agent_requests(discussion_id);
                  CREATE INDEX IF NOT EXISTS agent_requests_chat ON agent_requests(chat_id);",
-            )?;
-            Ok(())
+                )?;
+                Ok(())
+            },
+            tables: &[
+                Table::omitted(
+                    "discussion_chats",
+                    "device-local Chat for a discussion",
+                    Unchanged,
+                ),
+                Table::omitted(
+                    "agent_requests",
+                    "device-local requests and the authority to publish their answers",
+                    Unchanged,
+                ),
+            ],
         },
-        tables: &[
-            Table::omitted(
-                "discussion_chats",
-                "device-local Chat for a discussion",
-                Unchanged,
-            ),
-            Table::omitted(
-                "agent_requests",
-                "device-local requests and the authority to publish their answers",
-                Unchanged,
-            ),
-        ],
-    }],
+        RESUME,
+    ],
+};
+
+/// A request the person resumes is answered by a new Chat input, saved under this ID
+/// instead of the request's own.
+pub(crate) const RESUME: Migration = Migration {
+    id: "participation.resume",
+    requires: &["participation.create"],
+    apply: |tx| {
+        tx.execute_batch("ALTER TABLE agent_requests ADD COLUMN resume_command TEXT")?;
+        Ok(())
+    },
+    tables: &[],
 };
 
 /// Longer answers are cut in the discussion; the Chat keeps all of it.
@@ -189,9 +204,19 @@ fn one(connection: &Connection, id: &str) -> Result<Option<Stored>, Error> {
     Ok(stored(connection, "id = ?1", id)?.pop())
 }
 
-/// The saved Chat input of a request: the host records it under the request's ID.
+/// The saved Chat input of a request: the host records it under the request's ID, or
+/// under the ID of the latest resume.
 fn input_of(connection: &Connection, request_id: &str) -> Result<Option<String>, Error> {
-    Ok(crate::write_scope::request_outcome(connection, request_id)?
+    let command: Option<String> = connection
+        .query_row(
+            "SELECT resume_command FROM agent_requests WHERE id = ?1",
+            [request_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    let command = command.as_deref().unwrap_or(request_id);
+    Ok(crate::write_scope::request_outcome(connection, command)?
         .and_then(|(_, outcome)| serde_json::from_str::<String>(&outcome).ok()))
 }
 
@@ -517,7 +542,7 @@ impl Workspace {
     }
 
     /// The Project whose facts belong in a discussion. A File is in no one Project.
-    fn discussion_project(&self, discussion_id: &str) -> Result<Option<String>, Error> {
+    pub(crate) fn discussion_project(&self, discussion_id: &str) -> Result<Option<String>, Error> {
         let source = self.discussion(discussion_id, 1, 0)?.discussion.source;
         match source.kind {
             DiscussionSourceKind::Document => Ok(self.show_document(&source.id)?.project_id),
@@ -895,7 +920,7 @@ impl Workspace {
 
     /// The saved facts for one question, each its own section so that it can be left
     /// out and so that receipts say which were supplied.
-    fn memory_sections(
+    pub(crate) fn memory_sections(
         &self,
         agent_id: &str,
         project_id: Option<&str>,
@@ -930,7 +955,7 @@ impl Workspace {
 
     /// Whether the participant's session was given a fact that is now forgotten,
     /// corrected, out of scope or left out of this message.
-    fn session_holds_withdrawn_memory(
+    pub(crate) fn session_holds_withdrawn_memory(
         &self,
         chat_id: &str,
         participant: &str,
@@ -1071,6 +1096,64 @@ impl Workspace {
         })
     }
 
+    /// The request whose current input is `message_id`.
+    fn request_of_input(&self, chat_id: &str, message_id: &str) -> Result<Option<Stored>, Error> {
+        for request in stored(&self.connection, "chat_id = ?1", chat_id)? {
+            if input_of(&self.connection, &request.id)?.as_deref() == Some(message_id) {
+                return Ok(Some(request));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The source material the person approved for the lead's input, which is all an
+    /// adviser is shown of it, with that request's ID. `None` and empty for words that
+    /// came from no request.
+    pub(crate) fn approved_excerpts(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<(Option<String>, Vec<ContextSection>), Error> {
+        let Some(discussion_id) = self.chat_discussion(chat_id)? else {
+            return Ok((None, Vec::new()));
+        };
+        let Some(request) = self.request_of_input(chat_id, message_id)? else {
+            return Ok((None, Vec::new()));
+        };
+        let excluded: Vec<String> = serde_json::from_str(&request.excluded)?;
+        let asked = Asked {
+            question: &request.question,
+            harness: None,
+            excluded: &excluded,
+            change: None,
+        };
+        let mut sections = self.agent_context(&discussion_id, &request.agent_id, asked)?;
+        sections.retain(|section| section.kind == ContextSectionKind::TaskContext);
+        Ok((Some(request.id), sections))
+    }
+
+    /// For a request the person resumes: the command ID to save its question under
+    /// again, so the same responder's new answer can be published. `None` when the input
+    /// came from no open request.
+    pub(crate) fn rearm_agent_request(
+        &mut self,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<Option<(String, String)>, Error> {
+        let Some(request) = self
+            .request_of_input(chat_id, message_id)?
+            .filter(|request| !request.stopped && request.answer_entry_id.is_none())
+        else {
+            return Ok(None);
+        };
+        let command = uuid::Uuid::new_v4().to_string();
+        self.connection.execute(
+            "UPDATE agent_requests SET resume_command = ?2 WHERE id = ?1",
+            params![request.id, command],
+        )?;
+        Ok(Some((command, request.question)))
+    }
+
     /// Withdraw the right to publish before anything is cancelled. A published answer
     /// stays. Returns the request so the caller can stop or withdraw its input.
     pub fn stop_agent_request(&mut self, request_id: &str) -> Result<AgentRequest, Error> {
@@ -1082,6 +1165,11 @@ impl Workspace {
             )?;
             let request = one(&workspace.connection, request_id)?
                 .ok_or_else(|| Error::Chat("the request is unknown".to_owned()))?;
+            if request.stopped
+                && let Some(message) = input_of(&workspace.connection, &request.id)?
+            {
+                workspace.withdraw_advice(&request.chat_id, Some(&message))?;
+            }
             workspace.view(request)
         })
     }
@@ -1104,7 +1192,7 @@ impl Workspace {
                  WHERE chat_id = ?1 AND answer_entry_id IS NULL",
                 [chat_id],
             )?;
-            Ok(())
+            workspace.withdraw_advice(chat_id, None)
         })
     }
 

@@ -11,7 +11,7 @@ pub(crate) const STORAGE: Storage = Storage {
         Moves,
     )
     .legacy_export_order(70)],
-    migrations: &[crate::agents::PROFILES],
+    migrations: &[crate::agents::PROFILES, crate::agents::ADVISERS],
 };
 
 use rusqlite::{Connection, OptionalExtension, Row, params};

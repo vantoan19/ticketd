@@ -17,4 +17,8 @@ instructions: string,
 /**
  * Markdown the person's own Chats carry; unattended runs never do.
  */
-preferences: string, runs_with: RunsWith, };
+preferences: string, runs_with: RunsWith,
+/**
+ * The IDs of the Agents this one may ask for advice, one level deep.
+ */
+advisers: Array<string>, };

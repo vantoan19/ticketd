@@ -96,6 +96,7 @@ export function bridgeDefault(
     case "get_activity":
     case "classify_github_pull_request":
       return null;
+    case "chat_advice":
     case "ticket_discussion_origins":
       return [];
     case "discussion_agent_requests":

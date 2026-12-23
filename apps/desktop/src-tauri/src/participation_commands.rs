@@ -74,6 +74,8 @@ fn discussion_chat(discussion_id: String) -> Result<Option<String>, BridgeFailur
 fn chat_source(chat_id: String) -> Result<Option<ChatSource>, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| {
+            // An adviser's Chat leads back to the lead's source.
+            let chat_id = workspace.advice_lead_chat(&chat_id)?.unwrap_or(chat_id);
             let Some(discussion_id) = workspace.chat_discussion(&chat_id)? else {
                 return Ok(None);
             };

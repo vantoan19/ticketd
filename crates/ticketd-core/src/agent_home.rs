@@ -221,6 +221,9 @@ impl Workspace {
                     let _ = write!(text, "\n\n{label}:\n{}", value.trim());
                 }
             }
+            if let Some(guide) = self.adviser_guide(chat_id, &agent)? {
+                let _ = write!(text, "\n\n{guide}");
+            }
             text.push_str(
                 "\n\nWhen the person asks you to remember something, or states a lasting preference, \
                  offer it with `ticketd memory suggest --all-projects --text \"...\"`, or with \

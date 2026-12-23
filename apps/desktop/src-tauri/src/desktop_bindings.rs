@@ -196,6 +196,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::AgentRequest,
         core::ChangeRequest,
         core::ContextSection,
+        core::Advice,
         core::AgentChats,
         core::AgentTemplate,
     );

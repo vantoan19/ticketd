@@ -95,6 +95,7 @@ const scout: Agent = {
   instructions: "Be brief.",
   preferences: "",
   runs_with: { harness: "claude-code", model: null },
+  advisers: [],
 };
 const noHome: AgentHome = {
   chat_id: null,
@@ -209,6 +210,29 @@ test("a Home Chat on another Chat app is kept until the person reviews its succe
   expect(
     await screen.findByRole("heading", { name: "Message Scout" }),
   ).toBeTruthy();
+});
+
+test("the profile saves which Agents it may ask for advice", async () => {
+  bridge.agents = [scout, { ...scout, id: "a2", name: "Payments" }];
+  show();
+  await openScout();
+  fireEvent.click(await screen.findByRole("button", { name: "Scout profile" }));
+
+  const advisers = await screen.findByRole("group", {
+    name: "Can ask for advice",
+  });
+  fireEvent.click(within(advisers).getByRole("checkbox", { name: "Payments" }));
+  expect(
+    within(advisers).queryByRole("checkbox", { name: "Scout" }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() =>
+    expect(bridge.calls).toContainEqual([
+      "agent_update",
+      { id: "a1", changes: { advisers: ["a2"] } },
+    ]),
+  );
 });
 
 test("a waiting suggestion is offered above the Agents and opens for review", async () => {

@@ -40,6 +40,7 @@ const draftOfAgent = (agent: Agent | null) => ({
   preferences: agent?.preferences ?? "",
   harness: agent?.runs_with.harness ?? "claude-code",
   model: agent?.runs_with.model ?? null,
+  advisers: agent?.advisers ?? [],
 });
 type Draft = ReturnType<typeof draftOfAgent>;
 
@@ -59,6 +60,8 @@ function changesFrom(saved: Draft, draft: Draft): AgentChanges {
     if (draft[field] !== saved[field]) changes[field] = draft[field];
   if (draft.harness !== saved.harness || draft.model !== saved.model)
     changes.runs_with = { harness: draft.harness, model: draft.model };
+  if (draft.advisers.join() !== saved.advisers.join())
+    changes.advisers = draft.advisers;
   return changes;
 }
 
@@ -78,6 +81,52 @@ function Field({
       {children(id)}
       {hint && <p className="agent-hint">{hint}</p>}
     </div>
+  );
+}
+
+/** Which other Agents this one may ask a question while it answers. */
+function Advisers({
+  self,
+  chosen,
+  onChange,
+}: {
+  self: string;
+  chosen: string[];
+  onChange: (advisers: string[]) => void;
+}) {
+  const [others, setOthers] = useState<Agent[]>([]);
+  useEffect(() => {
+    let current = true;
+    agentsClient.list().then(
+      (agents) =>
+        current && setOthers(agents.filter((agent) => agent.id !== self)),
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+  }, [self]);
+  if (!others.length) return null;
+  return (
+    <fieldset className="agent-field agent-advisers">
+      <legend>Can ask for advice</legend>
+      {others.map((agent) => (
+        <label key={agent.id}>
+          <input
+            type="checkbox"
+            checked={chosen.includes(agent.id)}
+            onChange={(event) =>
+              onChange(
+                event.target.checked
+                  ? [...chosen, agent.id]
+                  : chosen.filter((id) => id !== agent.id),
+              )
+            }
+          />
+          {agent.name}
+        </label>
+      ))}
+    </fieldset>
   );
 }
 
@@ -326,6 +375,13 @@ export function ProfileForm({
                 </Select>
               )}
             </Field>
+            {agent && (
+              <Advisers
+                self={agent.id}
+                chosen={draft.advisers}
+                onChange={(advisers) => set({ advisers })}
+              />
+            )}
             {shared && automations.length > 0 && (
               <p className="agent-hint" role="status">
                 Also changes {automations.join(", ")} from its next run.

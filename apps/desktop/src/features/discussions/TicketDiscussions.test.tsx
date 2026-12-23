@@ -148,6 +148,7 @@ beforeEach(() => {
       instructions: "",
       preferences: "",
       runs_with: { harness: "codex", model: null },
+      advisers: [],
     },
   ]);
   vi.mocked(agentRequests.list).mockResolvedValue([]);

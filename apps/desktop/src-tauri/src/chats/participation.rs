@@ -186,6 +186,7 @@ impl Chats {
             } else {
                 host.stop(&request.chat_id).await?;
             }
+            self.advice(host).stop_abandoned(&request.chat_id).await?;
         }
         Ok(request)
     }

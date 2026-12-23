@@ -53,6 +53,7 @@ const reviewer: Agent = {
   instructions: "",
   preferences: "",
   runs_with: { harness: "codex", model: null },
+  advisers: [],
 };
 
 const onPlan: Discussion = {

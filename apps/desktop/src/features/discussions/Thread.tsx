@@ -214,7 +214,7 @@ export function Thread({
         ))}
       </ol>
       {failure && <FailureAlert size="compact" failure={failure} />}
-      <RequestStatus requests={requests} onStop={stop} />
+      <RequestStatus requests={requests} reloadKey={reloadKey} onStop={stop} />
       {next !== null && showAll && (
         <Button type="button" variant="ghost" size="compact" onClick={more}>
           More replies
