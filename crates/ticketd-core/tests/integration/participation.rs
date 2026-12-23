@@ -1514,3 +1514,41 @@ fn a_request_is_found_under_its_agent_before_any_session_exists() {
     assert_eq!(listed[0].agent_id, f.agent);
     assert_eq!(listed[0].chat_ids, [request.chat_id]);
 }
+
+#[test]
+fn an_agent_is_given_the_moment_or_range_of_a_recording() {
+    let mut f = fixture();
+    let file = f
+        .workspace
+        .import_attachment_bytes("upload", "call.mp3", b"sound", |_, _| true)
+        .unwrap();
+    for (end_ms, expected) in [
+        (None, "at 1:23 (83000 ms)"),
+        (
+            Some(3_605_500),
+            "from 1:23 (83000 ms) to 1:00:05.500 (3605500 ms)",
+        ),
+    ] {
+        let time = FileLocator::Time {
+            start_ms: 83_000,
+            end_ms,
+        };
+        let discussion = f
+            .workspace
+            .start_file_discussion(&file.id, None, &time, None, "Why?", None)
+            .unwrap()
+            .id;
+
+        let sections = f
+            .workspace
+            .preview_agent_context(&discussion, &f.agent, "Why?", &[])
+            .unwrap();
+
+        let passage = &sections
+            .iter()
+            .find(|section| section.id.ends_with(":passage"))
+            .unwrap()
+            .body;
+        assert!(passage.contains(expected), "{passage}");
+    }
+}

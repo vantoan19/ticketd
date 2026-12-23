@@ -1251,8 +1251,34 @@ fn file_passage(attachment_id: &str, pinned: &FileRevisionRef) -> String {
         } => location.push_str(&format!(
             "\nHTML report page {page:?}, element {selector:?}, under the heading {heading:?}."
         )),
+        &FileLocator::Time { start_ms, end_ms } => {
+            let time = |ms: u32| format!("{} ({ms} ms)", clock(ms));
+            location.push_str(&match end_ms {
+                Some(end) => format!(
+                    "\nThe question is about the recording from {} to {}.",
+                    time(start_ms),
+                    time(end)
+                ),
+                None => format!("\nThe question is about the recording at {}.", time(start_ms)),
+            });
+        }
     }
     location
+}
+
+/// A position in a recording as a player shows it, with milliseconds when there are any.
+fn clock(ms: u32) -> String {
+    let (seconds, ms) = (ms / 1000, ms % 1000);
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    let mut clock = if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    };
+    if ms > 0 {
+        clock.push_str(&format!(".{ms:03}"));
+    }
+    clock
 }
 
 /// The words kept with a location: those picked, and the text around them when that
@@ -1260,7 +1286,9 @@ fn file_passage(attachment_id: &str, pinned: &FileRevisionRef) -> String {
 fn file_words(pinned: &FileRevisionRef) -> (Option<String>, Option<String>) {
     let kept = |words: &str| (!words.is_empty()).then(|| words.to_owned());
     match &pinned.locator {
-        FileLocator::Whole | FileLocator::ImageRegion { .. } => (None, None),
+        FileLocator::Whole | FileLocator::ImageRegion { .. } | FileLocator::Time { .. } => {
+            (None, None)
+        }
         FileLocator::PdfRegion { excerpt, .. } => (kept(excerpt), None),
         FileLocator::HtmlPassage { quote, excerpt, .. } => (kept(quote), kept(excerpt)),
     }

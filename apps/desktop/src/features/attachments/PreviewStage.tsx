@@ -41,6 +41,7 @@ import { extensionLabel, fileType } from "./file-words";
 import { formatProgress, formatSize } from "./format-size";
 import { openBlocked } from "./preview-actions";
 import type { Preview } from "./use-attachment-preview";
+import type { MediaPlacing } from "@/features/discussions/media-player";
 
 /** The largest file the app previews at all (100 MiB); a picture under it that is too large has too many pixels. */
 const PREVIEW_BYTES = 100 * 1024 * 1024;
@@ -50,13 +51,23 @@ function Media({
   mime,
   url,
   onError,
+  placing,
 }: {
+  placing?: MediaPlacing | undefined;
   file: Attachment;
   mime: string;
   url: string;
   onError: () => void;
 }) {
   const media = useRef<HTMLMediaElement>(null);
+  const onPlayer = placing?.onPlayer;
+  const attach = useCallback(
+    (node: HTMLMediaElement | null) => {
+      media.current = node;
+      onPlayer?.(node);
+    },
+    [onPlayer],
+  );
   useEffect(() => {
     const element = media.current;
     // Strict Mode rehearses cleanup/setup; restore the source on each setup too.
@@ -76,19 +87,9 @@ function Media({
     "aria-label": file.display_name,
   } as const;
   return mime.startsWith("audio/") ? (
-    <audio
-      {...props}
-      ref={(node) => {
-        media.current = node;
-      }}
-    />
+    <audio {...props} ref={attach} />
   ) : (
-    <video
-      {...props}
-      ref={(node) => {
-        media.current = node;
-      }}
-    />
+    <video {...props} ref={attach} />
   );
 }
 
@@ -115,6 +116,7 @@ export function PreviewStage({
   pictureOverlay,
   pdfPlacing,
   htmlPlacing,
+  mediaPlacing,
 }: {
   preview: Preview;
   /** The viewer's stage takes focus when it opens, so the reading keys work at once. */
@@ -141,6 +143,7 @@ export function PreviewStage({
   /** A discussion's places on PDF pages and in HTML reports. */
   pdfPlacing?: PdfPlacing | undefined;
   htmlPlacing?: HtmlPlacing | undefined;
+  mediaPlacing?: MediaPlacing | undefined;
   narrowPicture?: boolean;
   renaming: boolean;
 }) {
@@ -441,6 +444,7 @@ export function PreviewStage({
           mime={info.media_type}
           url={mediaUrl}
           onError={preview.mediaFailed}
+          placing={mediaPlacing}
         />
       );
   } else if (info?.status === "unavailable")

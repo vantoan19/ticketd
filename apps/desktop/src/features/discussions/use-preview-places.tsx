@@ -1,19 +1,23 @@
 /**
- * Places in a preview that is not one picture: a region of a PDF page, or a passage of
- * an HTML report. Picking one only drafts it; the comment is what pins it.
+ * Places in a preview that is not one picture: a region of a PDF page, a passage of an
+ * HTML report, or a time in audio or video. Picking one only drafts it; the comment is
+ * what pins it.
  */
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import type { HtmlPlacing } from "@/features/attachments/HtmlStage";
 import type { PdfPlacing, PdfReader } from "@/features/attachments/PdfStage";
 import type { Discussion, FileLocator } from "@/lib/api/discussions";
+import { currentMs, seekTo, type MediaPlacing } from "./media-player";
+import { formatTime, type TimeSpan } from "./media-time";
 import { placeName, placeWords } from "./place-words";
 import { RegionLayer } from "./RegionLayer";
 import type { Region } from "./region";
+import { TimePicker } from "./TimePicker";
 
-export type PreviewPlaceKind = "pdf" | "html";
+export type PreviewPlaceKind = "pdf" | "html" | "media";
 
 type PdfRegion = Extract<FileLocator, { kind: "pdf_region" }>;
 
@@ -49,12 +53,29 @@ export function usePreviewPlaces({
   const [reader, setReader] = useState<PdfReader | null>(null);
   const [pdfShow, setPdfShow] = useState<PdfPlacing["show"]>(null);
   const [htmlShow, setHtmlShow] = useState<HtmlPlacing["show"]>(null);
+  const [player, setPlayer] = useState<HTMLMediaElement | null>(null);
+  // Asked for before the player may be there, as when coming back from a Chat.
+  const [seek, setSeek] = useState<TimeSpan | null>(null);
+  useEffect(() => {
+    if (!seek || !player) return;
+    let stale = false;
+    void seekTo(player, seek).then((there) => {
+      if (stale) return;
+      setSeek(null);
+      if (there) player.focus();
+      else setNote("Past the end of this File");
+    });
+    return () => {
+      stale = true;
+    };
+  }, [seek, player]);
   const [seen, setSeen] = useState(shown);
   if (seen !== shown) {
     setSeen(shown);
     setDraft(null);
     setPicking(false);
     setNote(null);
+    setSeek(null);
   }
   const onReader = useCallback(
     (next: PdfReader | null) => setReader(() => next),
@@ -127,7 +148,10 @@ export function usePreviewPlaces({
         }
       : undefined;
 
-  /** Scrolls the preview back to where a discussion is pinned. */
+  const media: MediaPlacing | undefined =
+    kind === "media" ? { onPlayer: setPlayer } : undefined;
+
+  /** Returns the preview to where a discussion is pinned. */
   const show = (item: Discussion) => {
     const locator = item.file?.pinned.locator;
     if (!locator) return;
@@ -141,13 +165,23 @@ export function usePreviewPlaces({
     } else if (locator.kind === "html_passage" && kind === "html") {
       const { page, selector, quote } = locator;
       setHtmlShow({ page, selector, quote });
+    } else if (locator.kind === "time" && kind === "media" && onScreen(item)) {
+      // Never into other bytes than the ones the time was picked on.
+      setSeek({ start_ms: locator.start_ms, end_ms: locator.end_ms });
     }
   };
 
   const name = kind === "pdf" ? "region" : "place";
   const controls: ReactNode = (kind || note) && (
     <>
-      {kind && (
+      {kind === "media" && (
+        <TimePicker
+          value={draft?.kind === "time" ? draft : null}
+          onChange={(time) => setDraft(time && { kind: "time", ...time })}
+          currentMs={() => (player ? currentMs(player) : null)}
+        />
+      )}
+      {(kind === "pdf" || kind === "html") && (
         <div className="document-discussions-target">
           <Button
             type="button"
@@ -199,6 +233,21 @@ export function usePreviewPlaces({
   /** What stays readable about a pinned place, whatever the preview can do now. */
   const reference = (item: Discussion): ReactNode => {
     const locator = item.file?.pinned.locator;
+    if (locator?.kind === "time")
+      return (
+        kind === "media" &&
+        onScreen(item) && (
+          <Button
+            type="button"
+            variant="link"
+            size="inline"
+            aria-label={`Play ${formatTime(locator)}`}
+            onClick={() => show(item)}
+          >
+            Play from here
+          </Button>
+        )
+      );
     if (locator?.kind !== "pdf_region" && locator?.kind !== "html_passage")
       return null;
     const canShow =
@@ -229,6 +278,7 @@ export function usePreviewPlaces({
     draft,
     pdf,
     html,
+    media,
     controls,
     reference,
     show,

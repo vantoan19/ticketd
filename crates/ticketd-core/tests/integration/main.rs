@@ -75,6 +75,7 @@ mod instructions;
 mod library_tag_filters;
 mod managed_worktree_removal;
 mod managed_worktrees;
+mod media_discussions;
 mod participation;
 mod plan_activity;
 mod plan_discussions;

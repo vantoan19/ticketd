@@ -234,6 +234,61 @@ fn comment_on_an_image_region_and_relocate_it_to_the_whole_file() {
 }
 
 #[test]
+fn comment_on_a_moment_and_move_it_to_a_range_of_a_recording() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let recording = dir.join("call.mp3");
+    std::fs::write(&recording, b"sound").unwrap();
+    let ticket = run(dir, &["create", "A ticket"]);
+    let file = run(
+        dir,
+        &[
+            "attachment",
+            "add",
+            recording.to_str().unwrap(),
+            "--ticket",
+            ticket["reference"].as_str().unwrap(),
+            "--request-id",
+            "a1",
+        ],
+    );
+    let id = file["id"].as_str().unwrap();
+    let comment = [
+        "discussion",
+        "comment",
+        "--attachment",
+        id,
+        "--body",
+        "Why?",
+    ];
+
+    let mut moment = comment.to_vec();
+    moment.extend(["--time", "1:23"]);
+    let started = run(dir, &moment);
+    assert_eq!(started["file"]["pinned"]["locator"]["start_ms"], 83_000);
+    assert!(started["file"]["pinned"]["locator"]["end_ms"].is_null());
+
+    let discussion = started["id"].as_str().unwrap();
+    let moved = run(
+        dir,
+        &[
+            "discussion",
+            "relocate",
+            discussion,
+            "--time",
+            "1:00:05.5-1:00:09",
+        ],
+    );
+    assert_eq!(moved["file"]["pinned"]["locator"]["start_ms"], 3_605_500);
+    assert_eq!(moved["file"]["pinned"]["locator"]["end_ms"], 3_609_000);
+    assert_eq!(moved["file"]["original"]["locator"]["start_ms"], 83_000);
+
+    let mut unreadable = comment.to_vec();
+    unreadable.extend(["--time", "soon"]);
+    assert_eq!(invoke(dir, &unreadable).status.code(), Some(2));
+}
+
+#[test]
 fn a_ticket_from_a_discussion_is_made_once_and_links_both_ways() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

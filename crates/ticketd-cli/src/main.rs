@@ -505,8 +505,8 @@ enum DiscussionCommand {
         #[arg(long, default_value_t = 0)]
         offset: u32,
     },
-    /// Start a discussion on a Document, Ticket or update (--quote for a passage), on a File
-    /// or a region of an image (--region), or on a Plan
+    /// Start a discussion on a Document, Ticket or update (--quote for a passage), on a File,
+    /// a region of an image (--region) or a time in audio or video (--time), or on a Plan
     Comment {
         #[command(flatten)]
         source: SourceArgs,
@@ -554,8 +554,8 @@ enum DiscussionCommand {
     Resolve { id: String },
     /// Reopen a resolved discussion
     Reopen { id: String },
-    /// Move a discussion to other words, another image region, or the whole record
-    #[command(group(clap::ArgGroup::new("target").required(true).args(["quote", "whole", "region"])))]
+    /// Move a discussion to other words, another region or time, or the whole record
+    #[command(group(clap::ArgGroup::new("target").required(true).args(["quote", "whole", "region", "time"])))]
     Relocate {
         id: String,
         #[command(flatten)]
@@ -610,12 +610,16 @@ impl SourceArgs {
 }
 
 #[derive(clap::Args)]
+#[command(group(clap::ArgGroup::new("location").args(["region", "time"])))]
 struct RegionArgs {
     /// An image region as x,y,width,height in parts of 10000 of the picture
     #[arg(long, conflicts_with = "quote", value_parser = parse_region)]
     region: Option<FileLocator>,
+    /// A moment of audio or video (1:23), or a range (1:23-1:35)
+    #[arg(long, conflicts_with = "quote", value_parser = parse_time)]
+    time: Option<FileLocator>,
     /// The reviewed File revision; defaults to the current one
-    #[arg(long, requires = "region")]
+    #[arg(long, requires = "location")]
     revision: Option<String>,
 }
 
@@ -633,6 +637,48 @@ fn parse_region(value: &str) -> Result<FileLocator, String> {
         y,
         width,
         height,
+    })
+}
+
+impl RegionArgs {
+    fn locator(&self) -> Option<FileLocator> {
+        self.region.clone().or_else(|| self.time.clone())
+    }
+}
+
+/// `[[hours:]minutes:]seconds[.fraction]`, as milliseconds from the start.
+fn parse_clock(value: &str) -> Option<u32> {
+    let parts: Vec<&str> = value.trim().split(':').collect();
+    let (seconds, larger) = parts.split_last()?;
+    if larger.len() > 2 {
+        return None;
+    }
+    let (seconds, fraction) = seconds.split_once('.').unwrap_or((seconds, ""));
+    if fraction.len() > 3 || !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let total = larger
+        .iter()
+        .chain([&seconds])
+        .try_fold(0_u32, |total, part| {
+            total.checked_mul(60)?.checked_add(part.parse().ok()?)
+        })?;
+    total
+        .checked_mul(1000)?
+        .checked_add(format!("{fraction:0<3}").parse().ok()?)
+}
+
+fn parse_time(value: &str) -> Result<FileLocator, String> {
+    let invalid = || "give a time such as 1:23, or a range such as 1:23-1:35".to_owned();
+    let (start, end) = match value.split_once('-') {
+        Some((start, end)) => (start, Some(end)),
+        None => (value, None),
+    };
+    Ok(FileLocator::Time {
+        start_ms: parse_clock(start).ok_or_else(invalid)?,
+        end_ms: end
+            .map(|end| parse_clock(end).ok_or_else(invalid))
+            .transpose()?,
     })
 }
 
@@ -2868,7 +2914,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             } => {
                 let body = read_content(comment.body, comment.body_file)?.unwrap_or_default();
                 let source = source.source(&workspace)?;
-                let request = match region.region {
+                let request = match region.locator() {
                     Some(locator) => WriteRequest::StartFileDiscussion {
                         attachment_id: source.id,
                         revision_id: region.revision,
@@ -2951,7 +2997,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 ..
             } => bare(workspace.write(
                 None,
-                match region.region {
+                match region.locator() {
                     Some(locator) => WriteRequest::RelocateFileDiscussion {
                         id,
                         revision_id: region.revision,
