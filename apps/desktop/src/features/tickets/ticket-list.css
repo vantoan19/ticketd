@@ -426,6 +426,51 @@
   padding: 8px 8px 0;
 }
 
+/* Keep the narrow List header at one 48px row aligned with an adjacent Ticket
+   header; place Availability shortcuts in a slim strip below its hairline.
+   Windows narrow caption headers keep their wrapped layout from styles.css. */
+.ticket-list:where([data-width~="max-640"])
+  > .ui-pane-header-responsive:not([data-window-caption]):has(
+    > .ui-pane-header-action-row > .ticket-availability
+  ) {
+  position: relative;
+  flex-wrap: nowrap;
+  height: var(--pane-header-height);
+  min-height: var(--pane-header-height);
+  padding-block: 0;
+  margin-block-end: 36px;
+}
+.ticket-list:where([data-width~="max-640"])
+  > .ui-pane-header-responsive:not([data-window-caption]):has(
+    > .ui-pane-header-action-row > .ticket-availability
+  )
+  > .ui-pane-header-action-row {
+  display: contents;
+}
+.ticket-list:where([data-width~="max-640"])
+  > .ui-pane-header-responsive:not([data-window-caption]):has(
+    > .ui-pane-header-action-row > .ticket-availability
+  )
+  > .ui-pane-header-action-row
+  > .ui-pane-header-actions {
+  flex-basis: auto;
+  justify-content: flex-end;
+  margin-inline-start: auto;
+}
+.ticket-list:where([data-width~="max-640"])
+  > .ui-pane-header-responsive:not([data-window-caption]):has(
+    > .ui-pane-header-action-row > .ticket-availability
+  )
+  > .ui-pane-header-action-row
+  > .ticket-availability {
+  position: absolute;
+  inset-block-start: var(--pane-header-height);
+  inset-inline: 0;
+  height: 36px;
+  padding-inline: 10px;
+  box-shadow: inset 0 -1px 0 0 var(--header-boundary);
+}
+
 .source-refresh {
   max-width: 130px;
   overflow: hidden;

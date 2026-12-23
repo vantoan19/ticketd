@@ -1,10 +1,14 @@
-/* A ticket's tags are outlined chips, not filled. */
+/* A ticket's quiet tags are recessed chips, preserving explicit looks. */
 [data-density~="ticket"]
   .ticket-context-line
-  .ui-badge-ticket-tag.ui-badge[data-tag-size="property"] {
+  .ui-badge-ticket-tag.ui-badge[data-tag-size="property"]:not(
+    [data-tag-look="outline"],
+    [data-tag-look="tint"],
+    [data-tag-look="solid"]
+  ) {
   border-radius: var(--radius);
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--border);
+  background: var(--chip-well);
+  box-shadow: none;
   color: var(--muted-foreground);
   font-weight: 400;
 }

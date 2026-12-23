@@ -27,6 +27,15 @@
 .ticket-group-meta {
   white-space: nowrap;
 }
+.ticket-group-header > .status-glyph[data-status="In progress"] {
+  color: var(--icon-caution);
+}
+.ticket-group-header > .status-glyph[data-status="In review"] {
+  color: var(--violet);
+}
+.ticket-group-header > .status-glyph[data-status="Done"] {
+  color: var(--icon-positive);
+}
 @media (hover: hover) and (pointer: fine) {
   .ticket-select input:not(:checked),
   .ticket-group-add,
