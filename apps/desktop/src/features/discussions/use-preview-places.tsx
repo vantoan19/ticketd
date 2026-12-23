@@ -157,6 +157,8 @@ export function usePreviewPlaces({
     if (!locator) return;
     onActive(item.id);
     setNote(null);
+    // Never into other bytes than the ones the place was picked on.
+    if (!onScreen(item)) return;
     if (locator.kind === "pdf_region" && kind === "pdf") {
       setPdfShow({
         page: locator.page,
@@ -165,8 +167,7 @@ export function usePreviewPlaces({
     } else if (locator.kind === "html_passage" && kind === "html") {
       const { page, selector, quote } = locator;
       setHtmlShow({ page, selector, quote });
-    } else if (locator.kind === "time" && kind === "media" && onScreen(item)) {
-      // Never into other bytes than the ones the time was picked on.
+    } else if (locator.kind === "time" && kind === "media") {
       setSeek({ start_ms: locator.start_ms, end_ms: locator.end_ms });
     }
   };
