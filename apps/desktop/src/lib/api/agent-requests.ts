@@ -28,6 +28,7 @@ const requestSchema = lazySchema(() =>
       "unanswered",
       "stopped",
     ]),
+    resumable: z.boolean(),
   }),
 );
 

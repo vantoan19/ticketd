@@ -27,6 +27,7 @@ const change = (
     question_entry_id: "e1",
     answer_entry_id: null,
     message_id: "m1",
+    resumable: false,
     state,
   },
   target: { kind: "folder", path: "/work/checkout" },

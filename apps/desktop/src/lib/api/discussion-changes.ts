@@ -23,6 +23,7 @@ const changeSchema = lazySchema(() =>
         "unanswered",
         "stopped",
       ]),
+      resumable: z.boolean(),
     }),
     target: z.discriminatedUnion("kind", [
       z.object({ kind: z.literal("document"), id: z.string() }),

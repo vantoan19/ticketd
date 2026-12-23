@@ -387,19 +387,14 @@ fn a_changed_or_removed_passage_holds_the_waiting_input() {
 
 #[test]
 fn words_typed_in_the_chat_are_not_held_when_the_source_changed_or_went_away() {
-    for gone in [
-        "# Checkout\n\nNothing about it now.",
-        "trash the Document",
-    ] {
+    for gone in ["# Checkout\n\nNothing about it now.", "trash the Document"] {
         let mut f = fixture();
         let request = f.ask("request-1", "Can it charge twice?");
         f.send(&request, "Can it charge twice?");
         f.answer(&request, "turn-1", "Yes.");
         f.workspace.publish_agent_answers().unwrap();
         if gone == "trash the Document" {
-            f.workspace
-                .set_document_trashed(&f.document, true)
-                .unwrap();
+            f.workspace.set_document_trashed(&f.document, true).unwrap();
         } else {
             edit(&mut f, gone);
         }

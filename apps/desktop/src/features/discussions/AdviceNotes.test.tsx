@@ -47,7 +47,7 @@ const advice = (changes: Partial<Advice> = {}): Advice => ({
 });
 
 const requestChat = vi.fn();
-const show = (unanswered = false) =>
+const show = (unanswered = false, resumable = false) =>
   render(
     <ChatFeatureContext
       value={{
@@ -63,6 +63,7 @@ const show = (unanswered = false) =>
         requestId="r1"
         reloadKey="1"
         unanswered={unanswered}
+        resumable={resumable}
       />
     </ChatFeatureContext>,
   );
@@ -149,5 +150,17 @@ test("late advice says it goes with the next message", async () => {
   show();
   await screen.findByText(
     "Advice from Payments arrived. It goes with your next message",
+  );
+});
+
+test("an interrupted request without advice can be resumed", async () => {
+  bridge.advice = [];
+  show(true, true);
+  fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+  await waitFor(() =>
+    expect(bridge.calls).toContainEqual([
+      "chat_resume_queue",
+      { chatId: "lead-chat" },
+    ]),
   );
 });

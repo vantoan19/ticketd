@@ -889,5 +889,73 @@ async fn a_request_stopped_but_not_yet_saved_is_not_sent_from_a_resumed_queue() 
 
     f.host.resume_queue(&f.chat).await.unwrap();
     settle().await;
-    assert_eq!(submits(&f.lead).len(), 1, "the stopped question stays unsent");
+    assert_eq!(
+        submits(&f.lead).len(),
+        1,
+        "the stopped question stays unsent"
+    );
+}
+
+impl Fixture {
+    fn resumable(&self) -> Vec<bool> {
+        self.core()
+            .agent_requests(self.discussion.as_ref().unwrap())
+            .unwrap()
+            .iter()
+            .map(|request| request.resumable)
+            .collect()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_interrupted_request_that_asked_no_advice_is_sent_again_only_on_resume() {
+    let mut f = Fixture::new();
+    f.invite_lead("r1", "turn-1").await;
+    end(&f.lead, "turn-1", TurnOutcome::Interrupted).await;
+    f.tick().await;
+    assert_eq!(submits(&f.lead).len(), 1, "nothing is sent by itself");
+    assert_eq!(f.resumable(), [true]);
+
+    f.advice.resume(&f.chat).await.unwrap();
+    f.advice.resume(&f.chat).await.unwrap();
+    settle().await;
+    let sent = submits(&f.lead);
+    assert_eq!(sent.len(), 2, "once");
+    assert_eq!(sent[1].text, "Can a retry charge twice?");
+    assert_eq!(f.resumable(), [false]);
+
+    begin(&f.lead, "turn-2").await;
+    f.lead_answers("turn-2", "Yes, twice.").await;
+    assert_eq!(f.core().publish_agent_answers().unwrap().len(), 1);
+    assert_eq!(f.replies(), ["Yes, twice."]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stopped_or_overtaken_request_is_not_sent_again_on_resume() {
+    for stopped in [true, false] {
+        let mut f = Fixture::new();
+        f.invite_lead("r1", "turn-1").await;
+        if stopped {
+            f.advice.stop(&f.chat).await.unwrap();
+            settle().await;
+        }
+        end(&f.lead, "turn-1", TurnOutcome::Interrupted).await;
+        if !stopped {
+            // The person carried on in the Chat since.
+            f.host
+                .send(&f.chat, None, "Never mind.", SendMode::Auto)
+                .await
+                .unwrap();
+            settle().await;
+            begin(&f.lead, "turn-2").await;
+            f.lead_answers("turn-2", "All right.").await;
+        }
+        let before = submits(&f.lead).len();
+
+        f.advice.resume(&f.chat).await.unwrap();
+        settle().await;
+
+        assert_eq!(submits(&f.lead).len(), before, "stopped: {stopped}");
+        assert_eq!(f.resumable(), [false]);
+    }
 }

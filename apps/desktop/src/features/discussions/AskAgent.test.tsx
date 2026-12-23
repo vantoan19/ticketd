@@ -96,6 +96,7 @@ const request = (patch: Partial<AgentRequest> = {}): AgentRequest => ({
   question_entry_id: "Is this safe?",
   answer_entry_id: null,
   message_id: "m1",
+  resumable: false,
   state: "working",
   ...patch,
 });

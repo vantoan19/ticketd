@@ -62,6 +62,7 @@ export function RequestStatus({
           chatId={request.chat_id}
           requestId={request.id}
           reloadKey={`${reloadKey}:${request.state}`}
+          resumable={request.resumable}
           unanswered={
             request.state === "unanswered" || request.state === "unconfirmed"
           }

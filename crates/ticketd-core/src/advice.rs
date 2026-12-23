@@ -711,6 +711,8 @@ impl Workspace {
                 return Ok(Vec::new());
             }
             let mut resumed = std::collections::BTreeSet::new();
+            // Requests that asked for no advice are sent again too.
+            resumed.extend(workspace.interrupted_request_inputs(lead_chat_id)?);
             for request in stored(&workspace.connection, "r.lead_chat_id = ?1", lead_chat_id)? {
                 let id = &request.advice.id;
                 let lead_answered = matches!(

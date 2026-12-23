@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use ticketd_core::{ADVICE_TIMEOUT_MS, AdviceState, Addressing, Workspace};
+use ticketd_core::{ADVICE_TIMEOUT_MS, Addressing, AdviceState, Workspace};
 
 use crate::{AddressSource, ChatHost, HostError, SendMode, WorkspaceOpener};
 

@@ -22,8 +22,9 @@ use crate::format::{
 };
 use crate::{
     AddressedInput, Addressing, Agent, AnchorState, ChatLink, ChatLinkKind, ChatSettledResult,
-    ContextSection, ContextSectionKind, Discussion, DiscussionSource, DiscussionSourceKind, Error,
-    FileLocator, FileRevisionRef, MemoryRecall, NewChat, NewSelection, REGION_SCALE, Workspace,
+    ChatTurnState, ContextSection, ContextSectionKind, Discussion, DiscussionSource,
+    DiscussionSourceKind, Error, FileLocator, FileRevisionRef, MemoryRecall, NewChat, NewSelection,
+    REGION_SCALE, Workspace,
 };
 
 pub(crate) const STORAGE: Storage = Storage {
@@ -129,6 +130,8 @@ pub struct AgentRequest {
     pub answer_entry_id: Option<String>,
     pub message_id: Option<String>,
     pub state: AgentRequestState,
+    /// Its Turn was cut off; resuming the Chat sends it again.
+    pub resumable: bool,
 }
 
 /// One send as the context is chosen for it.
@@ -933,6 +936,7 @@ impl Workspace {
                 },
             }
         };
+        let resumable = self.interrupted_input(&request)?.is_some();
         Ok(AgentRequest {
             id: request.id,
             discussion_id: request.discussion_id,
@@ -941,6 +945,7 @@ impl Workspace {
             chat_id: request.chat_id,
             question_entry_id: request.question_entry_id,
             answer_entry_id: request.answer_entry_id,
+            resumable,
             message_id,
             state,
         })
@@ -1086,21 +1091,18 @@ impl Workspace {
                 excluded: &excluded,
                 change: change.as_deref(),
             };
-            let sections =
-                match workspace.agent_context(&discussion_id, &request.agent_id, asked) {
-                    Ok(sections) => Ok(sections),
-                    Err(error) => match unreadable_source(&error) {
-                        // Only a send from the discussion is about its source. Words typed
-                        // in the Chat go on without it.
-                        Some(_) if own.is_none() => workspace.context_without_source(
-                            &discussion_id,
-                            &request.agent_id,
-                            asked,
-                        ),
-                        Some(reason) => return Ok(held(reason)),
-                        None => Err(error),
-                    },
-                };
+            let sections = match workspace.agent_context(&discussion_id, &request.agent_id, asked) {
+                Ok(sections) => Ok(sections),
+                Err(error) => match unreadable_source(&error) {
+                    // Only a send from the discussion is about its source. Words typed
+                    // in the Chat go on without it.
+                    Some(_) if own.is_none() => {
+                        workspace.context_without_source(&discussion_id, &request.agent_id, asked)
+                    }
+                    Some(reason) => return Ok(held(reason)),
+                    None => Err(error),
+                },
+            };
             let sections = match sections {
                 Ok(sections) => sections,
                 Err(Error::AutomationAgentNotFound(_)) => {
@@ -1189,6 +1191,44 @@ impl Workspace {
             params![request.id, command],
         )?;
         Ok(Some((command, request.question)))
+    }
+
+    /// The input of an open request whose Turn was cut off, by a quit or a lost
+    /// connection, with nothing said in the Chat since. Only a manual resume sends it
+    /// again.
+    fn interrupted_input(&self, request: &Stored) -> Result<Option<String>, Error> {
+        if request.stopped
+            || request.answer_entry_id.is_some()
+            || request.generation != crate::chats::journal::workspace_generation(&self.connection)?
+        {
+            return Ok(None);
+        }
+        let Some(message) = input_of(&self.connection, &request.id)? else {
+            return Ok(None);
+        };
+        let cut_off = match self.chat_settled_result(&request.chat_id, &message) {
+            Ok(ChatSettledResult::Unanswered {
+                turn_id,
+                state: ChatTurnState::Interrupted | ChatTurnState::Unknown,
+            }) => self.connection.query_row(
+                "SELECT id = ?2 FROM chat_turns WHERE chat_id = ?1
+                 ORDER BY position DESC LIMIT 1",
+                [&request.chat_id, &turn_id],
+                |row| row.get::<_, bool>(0),
+            )?,
+            Ok(_) | Err(Error::Chat(_)) => false,
+            Err(error) => return Err(error),
+        };
+        Ok(cut_off.then_some(message))
+    }
+
+    /// [`Workspace::interrupted_input`] for each request of a Chat.
+    pub(crate) fn interrupted_request_inputs(&self, chat_id: &str) -> Result<Vec<String>, Error> {
+        let mut inputs = Vec::new();
+        for request in stored(&self.connection, "chat_id = ?1", chat_id)? {
+            inputs.extend(self.interrupted_input(&request)?);
+        }
+        Ok(inputs)
     }
 
     /// Withdraw the right to publish before anything is cancelled. A published answer

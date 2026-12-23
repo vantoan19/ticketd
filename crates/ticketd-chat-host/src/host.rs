@@ -18,7 +18,6 @@ use tokio::sync::{Mutex as AsyncMutex, broadcast, oneshot, watch};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use crate::AddressSource;
-use ticketd_core::Addressing;
 use crate::StopReason;
 use crate::supervisor::{Command, CommandSender, Reply, Sources, Supervisor, bounded_close};
 use crate::unattended::{UnattendedChat, set_aside_first_message};
@@ -28,6 +27,7 @@ use crate::{
     HarnessUsage, Inspection, InteractionAnswer, InteractionKind, Problem, ProblemKind, SettingKey,
     SettingOutcome, StartSettings, SteeringBehavior, Subscription,
 };
+use ticketd_core::Addressing;
 
 /// Provisional bounds, to be measured in #267.
 pub const TEXT_UPDATE_INTERVAL: Duration = Duration::from_millis(100);
@@ -774,25 +774,28 @@ impl ChatHost {
     /// and a second call changes nothing.
     pub fn set_addressing(&self, source: AddressSource) {
         let stops = Arc::clone(&self.inner.unsaved_stops);
-        let _ = self.inner.addressing.set(Arc::new(move |core, chat, message| {
-            let stopped = stops.lock().unwrap_or_else(PoisonError::into_inner).clone();
-            for lead in stopped {
-                // A request's input, or anything for an adviser of the stopped Chat.
-                let covered = if lead == chat {
-                    core.is_agent_request_input(chat, message)
-                } else {
-                    core.advice_lead_chat(chat)
-                        .map(|of| of.is_some_and(|of| of == lead))
+        let _ = self
+            .inner
+            .addressing
+            .set(Arc::new(move |core, chat, message| {
+                let stopped = stops.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                for lead in stopped {
+                    // A request's input, or anything for an adviser of the stopped Chat.
+                    let covered = if lead == chat {
+                        core.is_agent_request_input(chat, message)
+                    } else {
+                        core.advice_lead_chat(chat)
+                            .map(|of| of.is_some_and(|of| of == lead))
+                    }
+                    .map_err(|error| error.to_string())?;
+                    if covered {
+                        return Ok(Addressing::Held {
+                            reason: "you stopped this request".to_owned(),
+                        });
+                    }
                 }
-                .map_err(|error| error.to_string())?;
-                if covered {
-                    return Ok(Addressing::Held {
-                        reason: "you stopped this request".to_owned(),
-                    });
-                }
-            }
-            source(core, chat, message)
-        }));
+                source(core, chat, message)
+            }));
     }
 
     /// Whether a Stop still waits to be saved. Nothing publishes until it is.
