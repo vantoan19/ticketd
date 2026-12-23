@@ -64,13 +64,6 @@ fn discussion_agent_requests(discussion_id: String) -> Result<Vec<AgentRequest>,
 }
 
 #[tauri::command]
-fn discussion_chat(discussion_id: String) -> Result<Option<String>, BridgeFailure> {
-    open_workspace()
-        .and_then(|workspace| workspace.discussion_chat(&discussion_id))
-        .map_err(BridgeFailure::from)
-}
-
-#[tauri::command]
 fn chat_source(chat_id: String) -> Result<Option<ChatSource>, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| {
@@ -146,7 +139,6 @@ fn discussion_record_change(
 command_family![
     agent_context_preview: blocking,
     discussion_agent_requests: blocking,
-    discussion_chat: blocking,
     chat_source: blocking,
     discussion_change_requests: blocking,
     discussion_record_change: blocking,

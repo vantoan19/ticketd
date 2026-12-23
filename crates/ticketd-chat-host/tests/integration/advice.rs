@@ -694,7 +694,7 @@ async fn after_a_quit_a_manual_resume_reuses_saved_advice_once() {
     say(&f.adviser, "turn-1", "Keys are missing.").await;
     end(&f.adviser, "turn-1", TurnOutcome::Completed).await;
 
-    f.advice.interrupt().await.unwrap();
+    f.core().interrupt_advice().unwrap();
     assert_eq!(f.state("a1"), AdviceState::Answered);
     assert!(f.core().chat(&f.chat).unwrap().queue_paused);
     end(&f.lead, "turn-1", TurnOutcome::Interrupted).await;
@@ -732,7 +732,7 @@ async fn a_quit_before_an_answer_marks_it_interrupted_until_the_person_resumes()
     f.dispatch("turn-1").await;
     let first = f.core().advice("a1").unwrap().chat_id.unwrap();
 
-    f.advice.interrupt().await.unwrap();
+    f.core().interrupt_advice().unwrap();
     f.tick().await;
     assert_eq!(f.state("a1"), AdviceState::Interrupted);
     assert!(f.core().chat(&first).unwrap().queue_paused);
@@ -810,7 +810,7 @@ async fn a_resumed_request_publishes_one_answer_that_uses_the_saved_advice() {
     f.dispatch("turn-1").await;
     f.advise("turn-1", "Keys are missing.").await;
 
-    f.advice.interrupt().await.unwrap();
+    f.core().interrupt_advice().unwrap();
     end(&f.lead, "turn-1", TurnOutcome::Interrupted).await;
     f.core().publish_agent_answers().unwrap();
     assert!(f.replies().is_empty());

@@ -1936,13 +1936,14 @@ async fn a_saved_queue_edit_replays_without_relinking_a_removed_record() {
     assert!(pending.removed.is_empty());
 
     f.chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Edited",
             SendMode::Queue,
             &[link.clone(), another_link.clone()],
             Vec::new(),
             request(),
+            None,
         )
         .await
         .unwrap();
@@ -1965,13 +1966,14 @@ async fn a_saved_queue_edit_replays_without_relinking_a_removed_record() {
 
     let reordered = f
         .chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Edited",
             SendMode::Queue,
             &[another_link.clone(), link.clone()],
             Vec::new(),
             request(),
+            None,
         )
         .await
         .unwrap_err();
@@ -1980,13 +1982,14 @@ async fn a_saved_queue_edit_replays_without_relinking_a_removed_record() {
     assert_eq!(f.core().chat_queue(&id).unwrap(), queue);
 
     f.chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Edited",
             SendMode::Queue,
             &[link.clone(), another_link.clone(), link.clone()],
             Vec::new(),
             request(),
+            None,
         )
         .await
         .unwrap();
@@ -1996,18 +1999,27 @@ async fn a_saved_queue_edit_replays_without_relinking_a_removed_record() {
     f.chats.remove_queued(&id, &queue[0].id).await.unwrap();
     let changed = f
         .chats
-        .send_linking(&id, "Edited", SendMode::Queue, &[], Vec::new(), request())
+        .send_linking_to(
+            &id,
+            "Edited",
+            SendMode::Queue,
+            &[],
+            Vec::new(),
+            request(),
+            None,
+        )
         .await
         .unwrap_err();
     assert!(changed.message.contains("different"));
     f.chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Edited",
             SendMode::Queue,
             &[link, another_link],
             Vec::new(),
             request(),
+            None,
         )
         .await
         .unwrap();
@@ -2061,7 +2073,15 @@ async fn a_new_queue_edit_receipt_binds_empty_links_without_guessing_legacy_link
             .unwrap();
         } else {
             f.chats
-                .send_linking(&id, "Edited", SendMode::Queue, &[], Vec::new(), request())
+                .send_linking_to(
+                    &id,
+                    "Edited",
+                    SendMode::Queue,
+                    &[],
+                    Vec::new(),
+                    request(),
+                    None,
+                )
                 .await
                 .unwrap();
         }
@@ -2078,18 +2098,27 @@ async fn a_new_queue_edit_receipt_binds_empty_links_without_guessing_legacy_link
         };
         let retry = f
             .chats
-            .send_linking(
+            .send_linking_to(
                 &id,
                 "Edited",
                 SendMode::Queue,
                 &[link],
                 Vec::new(),
                 request(),
+                None,
             )
             .await;
         assert!(retry.unwrap_err().message.contains("different"));
         f.chats
-            .send_linking(&id, "Edited", SendMode::Queue, &[], Vec::new(), request())
+            .send_linking_to(
+                &id,
+                "Edited",
+                SendMode::Queue,
+                &[],
+                Vec::new(),
+                request(),
+                None,
+            )
             .await
             .unwrap();
         assert!(f.core().chat(&id).unwrap().links.is_empty());
@@ -2114,7 +2143,15 @@ async fn a_refused_text_message_does_not_link_records() {
 
     let refused = f
         .chats
-        .send_linking(&id, "Refused", SendMode::Queue, &[link], Vec::new(), None)
+        .send_linking_to(
+            &id,
+            "Refused",
+            SendMode::Queue,
+            &[link],
+            Vec::new(),
+            None,
+            None,
+        )
         .await
         .unwrap_err();
     assert!(refused.message.contains("trash"), "{refused:?}");
@@ -2140,12 +2177,13 @@ async fn refused_attachments_leave_ordinary_message_links_and_queue_unchanged() 
         }]
     };
     f.chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Accepted",
             SendMode::Queue,
             std::slice::from_ref(&accepted),
             files(),
+            None,
             None,
         )
         .await
@@ -2154,7 +2192,15 @@ async fn refused_attachments_leave_ordinary_message_links_and_queue_unchanged() 
         .set_attachment_refusal(ticketd_chat_host::Refusal::Unsupported);
     assert!(
         f.chats
-            .send_linking(&id, "Refused", SendMode::Queue, &[refused], files(), None)
+            .send_linking_to(
+                &id,
+                "Refused",
+                SendMode::Queue,
+                &[refused],
+                files(),
+                None,
+                None
+            )
             .await
             .is_err()
     );
@@ -2183,7 +2229,7 @@ async fn an_upload_limit_refusal_leaves_the_edit_links_and_original_untouched() 
         }]
     };
     f.chats
-        .send_linking(&id, "Original", SendMode::Queue, &[], files(), None)
+        .send_linking_to(&id, "Original", SendMode::Queue, &[], files(), None, None)
         .await
         .unwrap();
     let original = f.core().chat_queue(&id).unwrap().remove(0);
@@ -2211,13 +2257,14 @@ async fn an_upload_limit_refusal_leaves_the_edit_links_and_original_untouched() 
 
     let refusal = f
         .chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Edited",
             SendMode::Queue,
             &[rejected],
             files(),
             request(),
+            None,
         )
         .await
         .unwrap_err();
@@ -2242,25 +2289,27 @@ async fn an_upload_limit_refusal_leaves_the_edit_links_and_original_untouched() 
 
     f.core().set_attachment_upload_limit(100).unwrap();
     f.chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Edited",
             SendMode::Queue,
             std::slice::from_ref(&accepted),
             files(),
             request(),
+            None,
         )
         .await
         .unwrap();
     f.core().set_attachment_upload_limit(1).unwrap();
     f.chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Edited",
             SendMode::Queue,
             std::slice::from_ref(&accepted),
             files(),
             request(),
+            None,
         )
         .await
         .unwrap();
@@ -3884,7 +3933,7 @@ async fn a_new_chat_retry_still_succeeds_after_its_first_input_is_replaced() {
             .unwrap()
     );
     f.chats
-        .send_linking(
+        .send_linking_to(
             id,
             "Edited",
             SendMode::Queue,
@@ -3894,6 +3943,7 @@ async fn a_new_chat_retry_still_succeeds_after_its_first_input_is_replaced() {
                 command_id: uuid::Uuid::new_v4().to_string(),
                 message_ids: vec![original.id.clone()],
             }),
+            None,
         )
         .await
         .unwrap();
@@ -3929,20 +3979,28 @@ async fn an_attachment_allows_whitespace_within_the_message_byte_limit() {
     let whitespace = " \t\n";
     let blank = f
         .chats
-        .send_linking(&id, whitespace, SendMode::Queue, &[], Vec::new(), None)
+        .send_linking_to(
+            &id,
+            whitespace,
+            SendMode::Queue,
+            &[],
+            Vec::new(),
+            None,
+            None,
+        )
         .await
         .unwrap_err();
     assert_eq!(blank.message, "The message must not be empty");
     let oversized = " ".repeat(MAX_TEXT_BYTES + 1);
     let too_long = f
         .chats
-        .send_linking(&id, &oversized, SendMode::Queue, &[], files(), None)
+        .send_linking_to(&id, &oversized, SendMode::Queue, &[], files(), None, None)
         .await
         .unwrap_err();
     assert_eq!(too_long.message, "The message is too long");
 
     f.chats
-        .send_linking(&id, whitespace, SendMode::Queue, &[], files(), None)
+        .send_linking_to(&id, whitespace, SendMode::Queue, &[], files(), None, None)
         .await
         .unwrap();
     let queue = f.core().chat_queue(&id).unwrap();
@@ -5880,12 +5938,13 @@ async fn a_ticket_lists_its_chats_and_records_mentioned_in_a_message_link_when_i
     assert!(f.chats.linked_to(&link()).unwrap().is_empty());
 
     f.chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Look at it",
             SendMode::Queue,
             &[link()],
             Vec::new(),
+            None,
             None,
         )
         .await
@@ -5905,12 +5964,13 @@ async fn a_ticket_lists_its_chats_and_records_mentioned_in_a_message_link_when_i
     };
     let refused = f
         .chats
-        .send_linking(
+        .send_linking_to(
             &other,
             "And this",
             SendMode::Queue,
             &[gone],
             Vec::new(),
+            None,
             None,
         )
         .await;
@@ -10149,7 +10209,15 @@ async fn follow_up_sent_while_a_setting_is_pending_queues_once_when_the_turn_sta
         data_url: "data:text/plain;base64,bm90ZXM=".to_owned(),
     };
     f.chats
-        .send_linking(&id, "Follow-up", SendMode::Queue, &[], vec![file], None)
+        .send_linking_to(
+            &id,
+            "Follow-up",
+            SendMode::Queue,
+            &[],
+            vec![file],
+            None,
+            None,
+        )
         .await
         .unwrap();
     settle().await;

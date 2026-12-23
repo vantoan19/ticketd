@@ -105,7 +105,6 @@ export function bridgeDefault(
     case "agent_chats":
       return [];
     case "chat_source":
-    case "discussion_chat":
     case "discussions_seen":
       return null;
     case "source_discussions":

@@ -155,12 +155,6 @@ impl AdviceCoordinator {
         Ok(())
     }
 
-    /// Mark outstanding advice interrupted: before the host quits, and again when the
-    /// desktop starts in case it could not.
-    pub async fn interrupt(&self) -> Result<(), HostError> {
-        self.core(Workspace::interrupt_advice).await
-    }
-
     /// The person resumes a lead's Chat.
     pub async fn resume(&self, lead_chat_id: &str) -> Result<(), HostError> {
         self.save_stops().await?;

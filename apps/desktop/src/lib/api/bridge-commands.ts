@@ -234,7 +234,6 @@ export type BridgeCommand =
   | "discussion_agent_requests"
   | "discussion_change_requests"
   | "discussion_record_change"
-  | "discussion_chat"
   | "discussions_seen"
   | "discussion_create_ticket"
   | "discussion_outcome"
