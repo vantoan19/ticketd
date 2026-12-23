@@ -107,7 +107,9 @@
   margin: 2px 0 0;
 }
 
-.settings-section {
+.settings-section,
+.settings-page-column > .settings-list,
+.settings-page-header + [role="status"] {
   margin-top: 24px;
 }
 .settings-section > [data-slot="section-header"] {
@@ -214,7 +216,8 @@
   }
 }
 @media (max-width: 515px) {
-  .settings-page-column > .settings-section {
+  .settings-page-column > .settings-section,
+  .settings-page-column > .settings-list {
     margin-top: 20px;
   }
   .settings-page-column .settings-list-row {
