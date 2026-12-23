@@ -10,8 +10,8 @@ use ticketd_chat_host::{
     SubmissionKind, TurnOutcome, WorkspaceOpener,
 };
 use ticketd_core::{
-    AgentChanges, AgentHarness, ChatLink, ChatLinkKind, NewChat, RunsWith, Workspace,
-    WorkspaceSession,
+    AgentChanges, AgentHarness, ChatLink, ChatLinkKind, MemoryScope, NewAgentMemory, NewChat,
+    RunsWith, Workspace, WorkspaceSession,
 };
 use ticketd_test_support::chat::{FakeAdapter, Written, chat_host_with_memory};
 use ticketd_test_support::workspace::temp_workspace;
@@ -250,4 +250,26 @@ async fn a_guest_in_a_home_chat_is_not_told_the_homes_defaults() {
     let text = told(&f.submits()[0]);
     assert!(text.contains("REVIEWER-DEFAULTS"), "{text}");
     assert!(!text.contains("PAYMENTS-DEFAULTS"), "{text}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_home_chats_own_message_carries_its_profile_once_and_its_memories() {
+    let f = Fixture::new();
+    let payments = f.payments.clone();
+    let mut core = f.core();
+    core.set_agent_home(&payments, &f.chat, None).unwrap();
+    core.save_agent_memory(
+        &payments,
+        NewAgentMemory {
+            text: "Refunds settle overnight.".into(),
+            scope: MemoryScope::AllProjects,
+            source: None,
+        },
+    )
+    .unwrap();
+    f.send("first", None, "How do refunds work?").await;
+
+    let text = told(&f.submits()[0]);
+    assert_eq!(text.matches("PAYMENTS-DEFAULTS").count(), 1, "{text}");
+    assert!(text.contains("Refunds settle overnight."), "{text}");
 }
