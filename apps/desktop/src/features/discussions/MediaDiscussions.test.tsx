@@ -11,6 +11,7 @@ import { useFileDiscussions } from "./use-file-discussions";
 
 vi.mock("@/lib/api/discussions", () => ({
   discussions: {
+    seen: vi.fn(async () => {}),
     listFile: vi.fn(),
     startFile: vi.fn(),
     relocateFile: vi.fn(),
