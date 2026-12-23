@@ -7,23 +7,25 @@ use ticketd_core::{AgentRequest, ChatAgents, ContextSection, DiscussionSource, N
 
 use super::{BridgeFailure, open_workspace};
 use crate::chat_commands::ChatBridge;
-use crate::chats::{AgentSend, ChatFailure, FileAsk};
+use crate::chats::{AgentSend, ChatFailure, FileAsk, asked_on};
 
 /// The discussion a Chat answers, and the record it leads back to.
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatSource {
     pub discussion_id: String,
     pub source: DiscussionSource,
+    /// Set when the source is on a Ticket, which opens by reference.
+    pub ticket_reference: Option<String>,
 }
 
 #[tauri::command]
-#[allow(clippy::too_many_arguments)] // One argument per field of the composer's target.
+#[allow(clippy::too_many_arguments)] // One per part of the send being previewed.
 fn agent_context_preview(
     discussion_id: Option<String>,
     document_id: Option<String>,
+    source: Option<DiscussionSource>,
     selection: Option<NewSelection>,
     file: Option<FileAsk>,
-    plan_id: Option<String>,
     agent_id: String,
     question: String,
     excluded: Vec<String>,
@@ -40,17 +42,13 @@ fn agent_context_preview(
                 &question,
                 &excluded,
             ),
-            (None, None) => match &plan_id {
-                Some(plan) => workspace
-                    .preview_new_plan_discussion_context(plan, &agent_id, &question, &excluded),
-                None => workspace.preview_new_discussion_context(
-                    document_id.as_deref().unwrap_or_default(),
-                    selection.as_ref(),
-                    &agent_id,
-                    &question,
-                    &excluded,
-                ),
-            },
+            (None, None) => workspace.preview_new_discussion_context(
+                &asked_on(document_id.as_deref(), source.as_ref()),
+                selection.as_ref(),
+                &agent_id,
+                &question,
+                &excluded,
+            ),
         })
         .map_err(BridgeFailure::from)
 }
@@ -77,9 +75,12 @@ fn chat_source(chat_id: String) -> Result<Option<ChatSource>, BridgeFailure> {
                 return Ok(None);
             };
             let discussion = workspace.discussion(&discussion_id, 1, 0)?.discussion;
+            let source = discussion.source;
+            let ticket_reference = workspace.discussion_ticket_reference(&source)?;
             Ok(Some(ChatSource {
                 discussion_id,
-                source: discussion.source,
+                source,
+                ticket_reference,
             }))
         })
         .map_err(BridgeFailure::from)

@@ -23,6 +23,7 @@ import {
 } from "@/lib/api/describe-failure";
 import { agentRequests, type AgentRequest } from "@/lib/api/agent-requests";
 import { AskComposer } from "./AskComposer";
+import { askOn } from "./surface";
 import { useKept } from "./kept";
 import { RequestStatus } from "./RequestStatus";
 import { CreateTicketForm, Outcomes } from "./Outcomes";
@@ -38,6 +39,7 @@ export function Thread({
   readOnly,
   selection,
   canSelect = true,
+  whole = "Document",
   reloadKey,
   write,
   onShow,
@@ -49,9 +51,12 @@ export function Thread({
 }: {
   discussion: Discussion;
   readOnly: boolean;
+  /** A passage selected in this thread's own source. */
   selection: NewSelection | null;
   /** False where the source's text is not on screen to select from. */
   canSelect?: boolean;
+  /** What a discussion on no passage is on. */
+  whole?: string;
   reloadKey: string;
   write: Write;
   onShow?: () => void;
@@ -157,11 +162,12 @@ export function Thread({
     if (sent) setReply("");
     return sent;
   };
-  const { kind, id: sourceId } = discussion.source;
+  const { kind } = discussion.source;
   const target = {
     discussionId: id,
-    documentId: kind === "document" ? sourceId : null,
-    ...(kind === "plan" && { planId: sourceId }),
+    ...(kind === "attachment"
+      ? { documentId: null }
+      : askOn(discussion.source)),
     selection: null,
   };
   const stop = (requestId: string) =>
@@ -175,6 +181,9 @@ export function Thread({
   return (
     <li ref={row} className="document-discussion" data-discussion={id}>
       {location}
+      {discussion.source.kind === "ticket_update" && (
+        <span className="document-discussion-author">On an update</span>
+      )}
       {anchor && (
         <>
           <blockquote>{anchor.original_quote}</blockquote>
@@ -287,7 +296,8 @@ export function Thread({
                 )
               }
             >
-              Move to whole Document
+              Move to whole{" "}
+              {discussion.source.kind === "ticket_update" ? "update" : whole}
             </Button>
           </>
         )}

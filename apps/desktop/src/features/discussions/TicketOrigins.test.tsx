@@ -31,6 +31,7 @@ vi.mock("@/features/attachments/AttachmentPreview", () => ({
 
 const origin: TicketDiscussionOrigin = {
   source_title: "Payments",
+  source_ticket_reference: null,
   outcome: {
     id: "a1",
     discussion_id: "d1",
@@ -113,6 +114,28 @@ describe("A ticket's originating discussion", () => {
     expect(screen.getByRole("dialog", { name: "File f1" })).toBeTruthy();
     expect(openDocument).not.toHaveBeenCalled();
     const asked = renderHook(() => useReturnedDiscussion("f1"));
+    expect(asked.result.current).toBe("d1");
+  });
+
+  it("opens the Ticket a discussion is on", async () => {
+    vi.mocked(discussions.ticketOrigins).mockResolvedValue([
+      {
+        ...origin,
+        source_title: "T-9 Checkout",
+        source_ticket_reference: "T-9",
+        discussion: {
+          ...origin.discussion,
+          source: { kind: "ticket_update", id: "t9/a1" },
+        },
+      },
+    ]);
+    const openTicket = vi.fn();
+    render(
+      <TicketOrigins reference="T-1" revision="1" onOpenTicket={openTicket} />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Checkout/ }));
+    expect(openTicket).toHaveBeenCalledWith("T-9");
+    const asked = renderHook(() => useReturnedDiscussion("t9"));
     expect(asked.result.current).toBe("d1");
   });
 

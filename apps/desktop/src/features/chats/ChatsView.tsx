@@ -1009,7 +1009,12 @@ export function ChatsView({
         onNewChat={startNew}
         {...paneProps}
         {...(discussionSource && {
-          crumb: <DiscussionCrumb source={discussionSource} />,
+          crumb: (
+            <DiscussionCrumb
+              source={discussionSource}
+              openTicket={openInShell}
+            />
+          ),
         })}
         {...(open.from && {
           crumb: <TicketCrumb reference={open.from} openTicket={openInShell} />,

@@ -19,13 +19,15 @@ import "./discussions.css";
 export function TicketOrigins({
   reference,
   revision,
+  onOpenTicket,
 }: {
   reference: string;
   /** Changes when the stored ticket does. */
   revision: string | number;
+  onOpenTicket?: ((reference: string) => void) | undefined;
 }) {
   const changes = useWorkspaceChange();
-  const { canOpen, open, viewer } = useOpenSource();
+  const { canOpen, open, viewer } = useOpenSource(onOpenTicket);
   const [version, setVersion] = useState(0);
   const [loaded, setLoaded] = useState<{
     reference: string;
@@ -65,7 +67,9 @@ export function TicketOrigins({
   return (
     <RailSection label="From discussion">
       <ul className="ticket-origins">
-        {loaded.origins.map(({ outcome, discussion, source_title }) => {
+        {loaded.origins.map((origin) => {
+          const { outcome, discussion, source_title } = origin;
+          const ticket = origin.source_ticket_reference;
           const state = discussion.anchor_state.state;
           return (
             <li key={outcome.id}>
@@ -83,8 +87,8 @@ export function TicketOrigins({
                 type="button"
                 variant="link"
                 size="inline"
-                disabled={!canOpen(discussion.source.kind)}
-                onClick={() => open(discussion.source, discussion.id)}
+                disabled={!canOpen(discussion.source.kind, ticket)}
+                onClick={() => open(discussion.source, discussion.id, ticket)}
               >
                 Open discussion in {source_title}
               </Button>

@@ -4,8 +4,15 @@ import { Button } from "@/components/ui/button";
 import type { ChatSource } from "@/lib/api/agent-requests";
 import { SOURCE_WORDS, useOpenSource } from "./open-source";
 
-export function DiscussionCrumb({ source }: { source: ChatSource }) {
-  const { open, viewer } = useOpenSource();
+export function DiscussionCrumb({
+  source,
+  openTicket,
+}: {
+  source: ChatSource;
+  openTicket: ((reference: string) => void) | null;
+}) {
+  const { open, viewer } = useOpenSource(openTicket);
+  const reference = source.ticket_reference;
   const words = SOURCE_WORDS[source.source.kind];
   return (
     <>
@@ -13,10 +20,10 @@ export function DiscussionCrumb({ source }: { source: ChatSource }) {
         variant="ghost"
         size="xs"
         aria-label={words.back}
-        onClick={() => open(source.source, source.discussion_id)}
+        onClick={() => open(source.source, source.discussion_id, reference)}
       >
         <ArrowLeft aria-hidden />
-        {words.name}
+        {reference ?? words.name}
         <span aria-hidden="true">/</span>
       </Button>
       {viewer}

@@ -7,6 +7,7 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useCallback,
   useState,
   type ReactNode,
 } from "react";
@@ -32,6 +33,7 @@ import {
 import { useLinkedWork, orderBlockers } from "@/features/tickets/useLinkedWork";
 import { Activity } from "@/features/tickets/Activity";
 import { SourceConversation } from "@/features/tickets/SourceConversation";
+import { useTicketDiscussions } from "@/features/discussions/use-ticket-discussions";
 import { TicketDescription } from "./TicketDescription";
 import { TicketOutline } from "./TicketOutline";
 import { TicketPeek } from "./TicketPeek";
@@ -154,6 +156,27 @@ export function TicketPage({
   // offset, so showing a ticket starts its document at the top.
   const page = useRef<HTMLDivElement>(null);
   const readingColumn = useRef<HTMLDivElement>(null);
+  const [column, setColumn] = useState<HTMLDivElement | null>(null);
+  const attachColumn = useCallback((node: HTMLDivElement | null) => {
+    readingColumn.current = node;
+    setColumn(node);
+  }, []);
+  const openUpdate = useCallback(
+    (id: string) => {
+      setUpdateTarget({ id, key: Date.now() });
+      openFromPeek?.();
+    },
+    [openFromPeek],
+  );
+  const discussions = useTicketDiscussions({
+    // A peek is the list's preview; comments belong to the full page in view.
+    ticketId: active && !openFromPeek ? ticket.id : null,
+    reloadKey: ticket.updated_at ?? "",
+    column,
+    readOnly: ticket.trashed,
+    onReturnToUpdate: openUpdate,
+    onOpenTicket: select,
+  });
   const place = useContext(ReadingPlaceContext);
   useLayoutEffect(() => {
     const content = page.current;
@@ -248,10 +271,6 @@ export function TicketPage({
   }, [active, leaving, rail]);
   const parentRow = work.rows.find((row) => row.kind === "parent");
   const parent = work.current?.links ? parentRow : ticket.parent;
-  function openUpdate(id: string) {
-    setUpdateTarget({ id, key: Date.now() });
-    openFromPeek?.();
-  }
   const files = active && (
     <TicketFiles
       key={ticket.reference}
@@ -578,7 +597,7 @@ export function TicketPage({
           }
         />
       )}
-      <div className="detail-document" ref={readingColumn}>
+      <div className="detail-document" ref={attachColumn}>
         {openFromPeek ? (
           <TicketPeek
             select={select}
@@ -645,6 +664,12 @@ export function TicketPage({
             )}
           </>
         )}
+        {!peeking && discussions.button && (
+          <div className="ticket-discussions">
+            <div>{discussions.button}</div>
+            {!rail && discussions.panel}
+          </div>
+        )}
         {!peeking && rail ? (
           <div ref={setSubticketSection} className="detail-connected" />
         ) : (
@@ -655,7 +680,11 @@ export function TicketPage({
         <RailPlacement value="column">
           <div className="detail-connected">
             {active && !peeking && (
-              <TicketOrigins reference={ticket.reference} revision={revision} />
+              <TicketOrigins
+                reference={ticket.reference}
+                revision={revision}
+                onOpenTicket={select}
+              />
             )}
             {runs}
             {files}
@@ -692,11 +721,13 @@ export function TicketPage({
             }
             seenTime={seenTime}
             sourceName={source?.provider_name}
+            onComment={ticket.trashed ? undefined : discussions.comment}
           />
         )}
       </div>
       {!peeking && rail && (
         <aside className="ticket-detail-rail" aria-label="Ticket details">
+          {discussions.panel}
           {active ? (
             <LinkedWork
               ref={linkedWork}

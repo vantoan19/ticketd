@@ -26,18 +26,26 @@ pub struct FileAsk {
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct AgentSend {
     pub request_id: String,
-    /// `None` starts a new discussion with the question: on the Plan, on `file`, or on
+    /// `None` starts a new discussion with the question: on `file`, on `source`, or on
     /// `selection` or the whole of `document_id`.
     pub discussion_id: Option<String>,
     pub document_id: Option<String>,
+    /// A Ticket, one of its updates or a Plan, for a new discussion there.
+    #[serde(default)]
+    pub source: Option<DiscussionSource>,
     pub selection: Option<NewSelection>,
     #[serde(default)]
     pub file: Option<FileAsk>,
-    #[serde(default)]
-    pub plan_id: Option<String>,
     pub agent_id: String,
     pub question: String,
     pub excluded: Vec<String>,
+}
+
+/// The record a new discussion is on.
+pub fn asked_on(document_id: Option<&str>, source: Option<&DiscussionSource>) -> DiscussionSource {
+    source
+        .cloned()
+        .unwrap_or_else(|| DiscussionSource::document(document_id.unwrap_or_default()))
 }
 
 impl Chats {
@@ -64,18 +72,18 @@ impl Chats {
             let source = match (&send.discussion_id, &send.file) {
                 (Some(id), _) => workspace.discussion(id, 1, 0)?.discussion.source,
                 (None, Some(file)) => DiscussionSource::attachment(&file.attachment_id),
-                (None, None) => match &send.plan_id {
-                    Some(id) => DiscussionSource::plan(id),
-                    None => {
-                        DiscussionSource::document(send.document_id.as_deref().unwrap_or_default())
-                    }
-                },
+                (None, None) => asked_on(send.document_id.as_deref(), send.source.as_ref()),
             };
+            let ticket = workspace
+                .discussion_ticket_reference(&source)?
+                .unwrap_or_default();
             let subject = match source.kind {
                 DiscussionSourceKind::Document => {
                     let document = workspace.show_document(&source.id)?;
                     document.title.unwrap_or(document.heading)
                 }
+                DiscussionSourceKind::Ticket => ticket,
+                DiscussionSourceKind::TicketUpdate => format!("an update on {ticket}"),
                 DiscussionSourceKind::Attachment => workspace.attachment(&source.id)?.display_name,
                 DiscussionSourceKind::Plan => workspace.show_plan(&source.id)?.plan.name,
             };
@@ -103,11 +111,8 @@ impl Chats {
                     file.expected_locator.as_deref(),
                     draft,
                 )?,
-                (None, None) if source.kind == DiscussionSourceKind::Plan => {
-                    workspace.request_agent_in_new_plan_discussion(&source.id, draft)?
-                }
                 (None, None) => workspace.request_agent_in_new_discussion(
-                    &source.id,
+                    &source,
                     send.selection.as_ref(),
                     draft,
                 )?,

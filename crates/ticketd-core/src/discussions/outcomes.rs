@@ -97,6 +97,8 @@ pub struct TicketDiscussionOrigin {
     pub discussion: Discussion,
     /// The heading of the record the discussion is on.
     pub source_title: String,
+    /// Set when the discussion is on a Ticket, which opens by reference.
+    pub source_ticket_reference: Option<String>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -298,6 +300,12 @@ impl Workspace {
                             [&discussion.source.id],
                             |row| row.get(0),
                         )?,
+                        DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate => conn
+                            .query_row(
+                            "SELECT reference || ' ' || title FROM tickets WHERE id = ?1",
+                            [discussion.source.ticket_id()],
+                            |row| row.get(0),
+                        )?,
                         // The name that was reviewed, which outlives the File.
                         DiscussionSourceKind::Attachment => discussion
                             .file
@@ -308,7 +316,10 @@ impl Workspace {
                             crate::plans::get(conn, &discussion.source.id)?.name
                         }
                     };
+                    let source_ticket_reference =
+                        self.discussion_ticket_reference(&discussion.source)?;
                     Ok(TicketDiscussionOrigin {
+                        source_ticket_reference,
                         outcome,
                         discussion,
                         source_title,

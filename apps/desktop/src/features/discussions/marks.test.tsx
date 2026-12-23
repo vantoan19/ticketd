@@ -15,7 +15,7 @@ const items = [
 
 function Body({ text }: { text: string }) {
   const [body, setBody] = useState<HTMLDivElement | null>(null);
-  useMarks(body, items);
+  useMarks(body, items, () => body);
   return <div ref={setBody}>{text}</div>;
 }
 

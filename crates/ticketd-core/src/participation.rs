@@ -292,6 +292,18 @@ impl Workspace {
                     .as_ref()
                     .map(|anchor| anchor.quote.as_str()),
             )?,
+            (
+                DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate,
+                AnchorState::Missing | AnchorState::Ambiguous,
+            ) => return Err(Error::SelectionNotFound),
+            (DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate, _) => self
+                .ticket_place(
+                    &discussion.source,
+                    discussion
+                        .anchor
+                        .as_ref()
+                        .map(|anchor| anchor.quote.as_str()),
+                )?,
             (DiscussionSourceKind::Attachment, AnchorState::Changed | AnchorState::Unavailable) => {
                 return Err(Error::FileLocation(
                     "the File changed or cannot be read; move the pin first",
@@ -313,23 +325,26 @@ impl Workspace {
     /// name the discussion `new`. Reads only.
     pub fn preview_new_discussion_context(
         &self,
-        document_id: &str,
+        source: &DiscussionSource,
         selection: Option<&NewSelection>,
         agent_id: &str,
         question: &str,
         excluded: &[String],
     ) -> Result<Vec<ContextSection>, Error> {
         self.read(|workspace| {
-            let source = DiscussionSource::document(document_id);
-            let anchor = selection
-                .map(|selection| {
-                    crate::discussions::anchor_for(&workspace.connection, &source, selection)
-                })
-                .transpose()?;
-            let place = workspace.document_place(
-                document_id,
-                anchor.as_ref().map(|anchor| anchor.quote.as_str()),
-            )?;
+            let anchor =
+                crate::discussions::preview_anchor(&workspace.connection, source, selection)?;
+            let quote = anchor.as_ref().map(|anchor| anchor.quote.as_str());
+            let place = match source.kind {
+                DiscussionSourceKind::Document => workspace.document_place(&source.id, quote)?,
+                DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate => {
+                    workspace.ticket_place(source, quote)?
+                }
+                DiscussionSourceKind::Attachment => {
+                    return Err(Error::FileLocation("a File has no text selection"));
+                }
+                DiscussionSourceKind::Plan => workspace.plan_place(&source.id)?,
+            };
             let asked = Asked {
                 question,
                 harness: None,
@@ -371,26 +386,6 @@ impl Workspace {
                 agent_id,
                 asked,
             )
-        })
-    }
-
-    /// [`Workspace::preview_new_discussion_context`] for a comment on a whole Plan.
-    /// Reads only.
-    pub fn preview_new_plan_discussion_context(
-        &self,
-        plan_id: &str,
-        agent_id: &str,
-        question: &str,
-        excluded: &[String],
-    ) -> Result<Vec<ContextSection>, Error> {
-        self.read(|workspace| {
-            let asked = Asked {
-                question,
-                harness: None,
-                excluded,
-            };
-            let place = workspace.plan_place(plan_id)?;
-            workspace.context_sections(NEW_DISCUSSION, place, agent_id, asked)
         })
     }
 
@@ -453,6 +448,52 @@ impl Workspace {
         })
     }
 
+    /// A Ticket's description or one of its updates.
+    fn ticket_place(&self, source: &DiscussionSource, quote: Option<&str>) -> Result<Place, Error> {
+        let ticket_id = source.ticket_id().unwrap_or(&source.id);
+        let reference: String = self
+            .connection
+            .query_row(
+                "SELECT reference FROM tickets WHERE id = ?1",
+                [ticket_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| Error::NotFound(ticket_id.to_owned()))?;
+        let ticket = self.show_ticket(&reference)?;
+        if ticket.trashed {
+            return Err(Error::Trashed(reference));
+        }
+        let (what, body) = match source.update_ids() {
+            None => ("Ticket", ticket.body),
+            Some((_, activity_id)) => (
+                "An update on Ticket",
+                self.connection
+                    .query_row(
+                        "SELECT brief FROM activities WHERE ticket_id = ?1 AND id = ?2",
+                        [ticket_id, activity_id],
+                        |row| row.get(0),
+                    )
+                    .optional()?
+                    .ok_or_else(|| Error::ActivityNotFound(activity_id.to_owned()))?,
+            ),
+        };
+        let excerpt = quote
+            .and_then(|quote| crate::discussions::paragraph_around(&body, quote))
+            .map(|text| text.chars().take(EXCERPT_CHARS).collect::<String>());
+        Ok(Place {
+            about: format!(
+                "{what} {reference} {:?}. Read it with `ticketd show {reference}`.",
+                ticket.title
+            ),
+            topic: format!("{}\n{}", ticket.title, quote.unwrap_or_default()),
+            link: format!("ticketd://ticket/{reference}"),
+            project_id: ticket.project_id,
+            quote: quote.map(str::to_owned),
+            excerpt,
+        })
+    }
+
     fn file_place(&self, attachment_id: &str, pinned: &FileRevisionRef) -> Result<Place, Error> {
         Ok(Place {
             about: file_passage(attachment_id, pinned),
@@ -469,6 +510,14 @@ impl Workspace {
         let source = self.discussion(discussion_id, 1, 0)?.discussion.source;
         match source.kind {
             DiscussionSourceKind::Document => Ok(self.show_document(&source.id)?.project_id),
+            DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate => {
+                let ticket_id = source.ticket_id().unwrap_or(&source.id);
+                Ok(self.connection.query_row(
+                    "SELECT project_id FROM tickets WHERE id = ?1",
+                    [ticket_id],
+                    |row| row.get(0),
+                )?)
+            }
             DiscussionSourceKind::Attachment => Ok(None),
             DiscussionSourceKind::Plan => {
                 self.plan_project(&crate::plans::get(&self.connection, &source.id)?)
@@ -552,7 +601,7 @@ impl Workspace {
     /// write. `request.discussion_id` is ignored.
     pub fn request_agent_in_new_discussion(
         &mut self,
-        document_id: &str,
+        source: &DiscussionSource,
         selection: Option<&NewSelection>,
         mut request: NewAgentRequest,
     ) -> Result<AgentRequest, Error> {
@@ -562,12 +611,8 @@ impl Workspace {
                 request.excluded = in_discussion(&request.excluded, &known.discussion_id);
                 return workspace.repeated(known, &request);
             }
-            let discussion = workspace.start_discussion(
-                &DiscussionSource::document(document_id),
-                selection,
-                &request.question,
-                None,
-            )?;
+            let discussion =
+                workspace.start_discussion(source, selection, &request.question, None)?;
             let entry = discussion
                 .first_entry
                 .ok_or_else(|| Error::Chat("the comment was not saved".to_owned()))?;
@@ -598,33 +643,6 @@ impl Workspace {
                 revision_id,
                 locator,
                 expected_locator,
-                &request.question,
-                None,
-            )?;
-            let entry = discussion
-                .first_entry
-                .ok_or_else(|| Error::Chat("the comment was not saved".to_owned()))?;
-            request.excluded = in_discussion(&request.excluded, &discussion.id);
-            request.discussion_id = discussion.id;
-            workspace.save_request(&request, entry.id)
-        })
-    }
-
-    /// [`Workspace::request_agent_in_new_discussion`] on a whole Plan.
-    pub fn request_agent_in_new_plan_discussion(
-        &mut self,
-        plan_id: &str,
-        mut request: NewAgentRequest,
-    ) -> Result<AgentRequest, Error> {
-        self.in_immediate_write(|workspace| {
-            if let Some(known) = one(&workspace.connection, &request.request_id)? {
-                request.discussion_id = known.discussion_id.clone();
-                request.excluded = in_discussion(&request.excluded, &known.discussion_id);
-                return workspace.repeated(known, &request);
-            }
-            let discussion = workspace.start_discussion(
-                &DiscussionSource::plan(plan_id),
-                None,
                 &request.question,
                 None,
             )?;
@@ -717,6 +735,12 @@ impl Workspace {
                 kind: ChatLinkKind::Document,
                 id: discussion.source.id,
             }),
+            DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate => {
+                discussion.source.ticket_id().map(|id| ChatLink {
+                    kind: ChatLinkKind::Ticket,
+                    id: id.to_owned(),
+                })
+            }
             DiscussionSourceKind::Attachment => None,
             DiscussionSourceKind::Plan => Some(ChatLink {
                 kind: ChatLinkKind::Plan,
@@ -978,6 +1002,12 @@ impl Workspace {
                 }
                 Err(Error::PlanArchived) => return Ok(held("the Plan is archived")),
                 Err(Error::PlanNotFound(_)) => return Ok(held("the Plan is gone")),
+                Err(Error::Trashed(_) | Error::NotFound(_)) => {
+                    return Ok(held("the Ticket is in Trash or gone"));
+                }
+                Err(Error::ActivityNotFound(_)) => {
+                    return Ok(held("the update it asked about is gone"));
+                }
                 Err(Error::SelectionNotFound | Error::SelectionAmbiguous) => {
                     return Ok(held("the passage it asked about can no longer be found"));
                 }
@@ -1062,10 +1092,12 @@ impl Workspace {
             match self.publish_answer(&id) {
                 Ok(Some(request)) => published.push(request),
                 Ok(None) => {}
-                // The Document is read-only in Trash: the request stays open.
+                // A source in Trash or an archived Plan is read-only: the request stays open.
                 Err(
                     Error::DocumentTrashed(_)
                     | Error::DocumentNotFound(_)
+                    | Error::Trashed(_)
+                    | Error::NotFound(_)
                     | Error::PlanArchived
                     | Error::PlanNotFound(_),
                 ) => {}

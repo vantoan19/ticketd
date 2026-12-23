@@ -314,7 +314,9 @@ describe("File discussions", () => {
         source={{
           discussion_id: "d1",
           source: { kind: "attachment", id: "f1" },
+          ticket_reference: null,
         }}
+        openTicket={null}
       />,
     );
     await user.click(screen.getByRole("button", { name: "Back to the File" }));

@@ -494,7 +494,13 @@ fn a_new_comment_can_be_previewed_and_sent_to_an_agent_without_a_second_entry() 
     };
     let preview = f
         .workspace
-        .preview_new_discussion_context(&f.document, Some(&selection), &f.agent, "q", &[])
+        .preview_new_discussion_context(
+            &DiscussionSource::document(&f.document),
+            Some(&selection),
+            &f.agent,
+            "q",
+            &[],
+        )
         .unwrap();
     assert!(preview[1].body.ends_with("> Refunds are manual."));
     let left_out = preview[2].id.clone();
@@ -503,11 +509,19 @@ fn a_new_comment_can_be_previewed_and_sent_to_an_agent_without_a_second_entry() 
     draft.excluded = vec![left_out];
     let request = f
         .workspace
-        .request_agent_in_new_discussion(&f.document, Some(&selection), draft.clone())
+        .request_agent_in_new_discussion(
+            &DiscussionSource::document(&f.document),
+            Some(&selection),
+            draft.clone(),
+        )
         .unwrap();
     let again = f
         .workspace
-        .request_agent_in_new_discussion(&f.document, Some(&selection), draft)
+        .request_agent_in_new_discussion(
+            &DiscussionSource::document(&f.document),
+            Some(&selection),
+            draft,
+        )
         .unwrap();
     assert_eq!(again, request);
     assert_ne!(request.discussion_id, f.discussion);
@@ -935,6 +949,164 @@ fn a_question_about_a_file_is_given_matching_memories_too() {
             "Use USD in payment examples."
         )]
     );
+}
+
+impl Fixture {
+    /// Point the fixture at a new thread on `source`.
+    fn discuss(&mut self, source: &DiscussionSource, quote: Option<&str>) {
+        let selection = quote.map(|quote| NewSelection {
+            quote: quote.into(),
+            ..NewSelection::default()
+        });
+        self.discussion = self
+            .workspace
+            .start_discussion(source, selection.as_ref(), "Look", None)
+            .unwrap()
+            .id;
+    }
+
+    fn ticket(&mut self) -> ticketd_core::Ticket {
+        let ticket = self.workspace.create_ticket("Checkout").unwrap();
+        self.workspace
+            .change_ticket(
+                &ticket.reference,
+                ticketd_core::TicketPatch {
+                    body: Some(BODY.into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+    }
+}
+
+#[test]
+fn an_agent_invited_on_a_ticket_passage_is_given_the_ticket_and_answers_there() {
+    let mut f = fixture();
+    let ticket = f.ticket();
+    f.discuss(
+        &DiscussionSource::ticket(&ticket.id),
+        Some("retry automatically"),
+    );
+
+    let preview = f
+        .workspace
+        .preview_agent_context(&f.discussion, &f.agent, "q", &[])
+        .unwrap();
+    assert!(body_of(&preview, ":passage").contains(&format!(
+        "Ticket {reference} \"Checkout\". Read it with `ticketd show {reference}`.",
+        reference = ticket.reference
+    )));
+    assert!(body_of(&preview, ":passage").ends_with("> retry automatically"));
+    assert!(body_of(&preview, ":surrounding").contains("> Payments retry automatically"));
+
+    let request = f.ask("request-1", "Can it charge twice?");
+    let chat = f.workspace.chat(&request.chat_id).unwrap();
+    assert_eq!(chat.links.len(), 1);
+    assert_eq!(chat.links[0].kind, ticketd_core::ChatLinkKind::Ticket);
+    assert_eq!(chat.links[0].id, ticket.id);
+    f.send(&request, "Can it charge twice?");
+    f.answer(&request, "turn-1", "Yes.");
+    assert_eq!(f.workspace.publish_agent_answers().unwrap().len(), 1);
+    assert_eq!(f.entries().last().unwrap().1, "Yes.");
+}
+
+#[test]
+fn an_agent_invited_on_an_update_is_given_its_words_and_held_when_they_change() {
+    let mut f = fixture();
+    let ticket = f.ticket();
+    let update = f
+        .workspace
+        .add_activity(&ticket.reference, "Added a retry queue.", None)
+        .unwrap();
+    f.discuss(
+        &DiscussionSource::ticket_update(&ticket.id, &update.id),
+        None,
+    );
+
+    let preview = f
+        .workspace
+        .preview_agent_context(&f.discussion, &f.agent, "q", &[])
+        .unwrap();
+    assert!(body_of(&preview, ":passage").contains(&format!(
+        "An update on Ticket {} \"Checkout\"",
+        ticket.reference
+    )));
+    assert!(body_of(&preview, ":passage").ends_with("> Added a retry queue."));
+
+    let request = f.ask("request-1", "Is it bounded?");
+    let message = f
+        .workspace
+        .save_chat_input(Some("request-1"), &request.chat_id, "Is it bounded?")
+        .unwrap();
+    f.workspace
+        .delete_activity(&ticket.reference, &update.id)
+        .unwrap();
+    assert!(matches!(
+        f.workspace
+            .address_chat_input(&request.chat_id, &message.id)
+            .unwrap(),
+        Addressing::Held { .. }
+    ));
+}
+
+#[test]
+fn a_trashed_ticket_holds_the_send_and_keeps_the_answer_unpublished() {
+    let mut f = fixture();
+    let ticket = f.ticket();
+    f.discuss(&DiscussionSource::ticket(&ticket.id), None);
+    let request = f.ask("request-1", "Anything missing?");
+    f.send(&request, "Anything missing?");
+    f.workspace
+        .set_trashed(&ticket.reference, true, None)
+        .unwrap();
+    f.answer(&request, "turn-1", "No.");
+
+    assert!(f.workspace.publish_agent_answers().unwrap().is_empty());
+    let message = f
+        .workspace
+        .save_chat_input(Some("request-2"), &request.chat_id, "Sure?")
+        .unwrap();
+    assert!(matches!(
+        f.workspace
+            .address_chat_input(&request.chat_id, &message.id)
+            .unwrap(),
+        Addressing::Held { .. }
+    ));
+    f.workspace
+        .set_trashed(&ticket.reference, false, None)
+        .unwrap();
+    assert_eq!(f.workspace.publish_agent_answers().unwrap().len(), 1);
+}
+
+#[test]
+fn a_new_comment_on_an_update_can_be_previewed_and_sent_to_an_agent() {
+    let mut f = fixture();
+    let ticket = f.ticket();
+    let update = f
+        .workspace
+        .add_activity(&ticket.reference, "Added a retry queue.", None)
+        .unwrap();
+    let source = DiscussionSource::ticket_update(&ticket.id, &update.id);
+
+    let preview = f
+        .workspace
+        .preview_new_discussion_context(&source, None, &f.agent, "q", &[])
+        .unwrap();
+    assert!(body_of(&preview, ":passage").ends_with("> Added a retry queue."));
+    let request = f
+        .workspace
+        .request_agent_in_new_discussion(&source, None, f.draft("request-new", "Bounded?"))
+        .unwrap();
+    let thread = f
+        .workspace
+        .discussion(&request.discussion_id, 50, 0)
+        .unwrap();
+    assert_eq!(thread.discussion.source, source);
+    assert_eq!(thread.entries.len(), 1);
+}
+fn body_of<'a>(sections: &'a [ticketd_core::ContextSection], suffix: &str) -> &'a str {
+    let found = sections.iter().find(|section| section.id.ends_with(suffix));
+    &found.unwrap().body
 }
 
 #[test]

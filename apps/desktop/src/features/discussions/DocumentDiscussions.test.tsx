@@ -141,7 +141,7 @@ describe("Document discussions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Comment" }));
     await waitFor(() =>
       expect(discussions.start).toHaveBeenCalledWith(
-        "doc",
+        { kind: "document", id: "doc" },
         null,
         "Who owns this?",
         expect.any(String),
@@ -161,7 +161,7 @@ describe("Document discussions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Comment" }));
     await waitFor(() =>
       expect(discussions.start).toHaveBeenCalledWith(
-        "doc",
+        { kind: "document", id: "doc" },
         { quote: "retried", prefix: "It is ", suffix: " automatically." },
         "Always?",
         expect.any(String),

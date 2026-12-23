@@ -106,8 +106,7 @@ export function bridgeDefault(
     case "discussion_chat":
     case "discussions_seen":
       return null;
-    case "plan_discussions":
-    case "document_discussions":
+    case "source_discussions":
     case "file_discussions":
       return { discussions: [], next_offset: null };
     case "document_context_links":

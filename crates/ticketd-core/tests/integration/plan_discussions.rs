@@ -222,18 +222,24 @@ fn a_plan_invitation_has_one_chat_that_leads_back_and_holds_after_a_change() {
 fn an_agent_can_be_asked_with_the_first_words_of_a_plan_discussion() {
     let (_dir, mut workspace, ids) = invitable();
     let preview = workspace
-        .preview_new_plan_discussion_context(&ids.plan, &ids.agent, "Why?", &[])
+        .preview_new_discussion_context(
+            &DiscussionSource::plan(&ids.plan),
+            None,
+            &ids.agent,
+            "Why?",
+            &[],
+        )
         .unwrap();
     let mut draft = ids.request();
     draft.excluded = vec![preview.last().unwrap().id.clone()];
 
     let request = workspace
-        .request_agent_in_new_plan_discussion(&ids.plan, draft.clone())
+        .request_agent_in_new_discussion(&DiscussionSource::plan(&ids.plan), None, draft.clone())
         .unwrap();
 
     assert_eq!(
         workspace
-            .request_agent_in_new_plan_discussion(&ids.plan, draft)
+            .request_agent_in_new_discussion(&DiscussionSource::plan(&ids.plan), None, draft)
             .unwrap(),
         request
     );

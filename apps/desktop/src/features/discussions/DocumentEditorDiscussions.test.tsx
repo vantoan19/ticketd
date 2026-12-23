@@ -33,7 +33,7 @@ vi.mock("@/features/documents/api", () => ({
   },
 }));
 vi.mock("@/lib/api/discussions", () => ({
-  discussions: { list: vi.fn(), thread: vi.fn(), start: vi.fn() },
+  discussions: { seen: vi.fn(async () => {}), list: vi.fn(), thread: vi.fn(), start: vi.fn() },
 }));
 
 const document = {
@@ -66,7 +66,10 @@ it("offers comments beside the saved Document, read-only while it is in Trash", 
   );
   fireEvent.click(await screen.findByRole("button", { name: "Comments" }));
   expect(screen.getByRole("textbox", { name: "New comment" })).toBeTruthy();
-  expect(discussions.list).toHaveBeenCalledWith("d1", false);
+  expect(discussions.list).toHaveBeenCalledWith(
+    { kind: "document", id: "d1" },
+    false,
+  );
 
   fireEvent.pointerDown(
     screen.getByRole("button", { name: "Document actions" }),

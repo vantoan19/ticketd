@@ -1,11 +1,12 @@
 /** The marks on commented passages, painted with the CSS Custom Highlight API. */
 import { useEffect } from "react";
 import type { Discussion } from "@/lib/api/discussions";
+import type { Surface } from "./surface";
 import { findPassage } from "./passage";
 
 const MARKS = "document-discussion";
 
-/** Each open Document's marks; they share one highlight, which every change repaints. */
+/** Each open record's marks; they share one highlight, which every change repaints. */
 const marked = new Map<HTMLElement, Range[]>();
 
 function highlights(): HighlightRegistry | null {
@@ -26,31 +27,38 @@ function passageOf(body: HTMLElement, discussion: Discussion) {
   });
 }
 
-/** Marks the passages of open discussions, again whenever the body redraws. */
-export function useMarks(body: HTMLElement | null, items: Discussion[]) {
+/** Marks the passages of open discussions, again whenever the texts redraw. */
+export function useMarks(
+  root: HTMLElement | null,
+  items: Discussion[],
+  elementOf: Surface["elementOf"],
+) {
   useEffect(() => {
     const registry = highlights();
-    if (!body || !registry) return;
+    if (!root || !registry) return;
     const paint = () => {
       const ranges = items
         .filter((item) => !item.resolved_at)
-        .flatMap((item) => passageOf(body, item) ?? []);
-      marked.set(body, ranges);
+        .flatMap((item) => {
+          const body = elementOf(item.source);
+          return (body && passageOf(body, item)) ?? [];
+        });
+      marked.set(root, ranges);
       registry.set(MARKS, new Highlight(...[...marked.values()].flat()));
     };
     paint();
     const observer = new MutationObserver(paint);
-    observer.observe(body, {
+    observer.observe(root, {
       childList: true,
       characterData: true,
       subtree: true,
     });
     return () => {
       observer.disconnect();
-      marked.delete(body);
+      marked.delete(root);
       registry.set(MARKS, new Highlight(...[...marked.values()].flat()));
     };
-  }, [body, items]);
+  }, [root, items, elementOf]);
 }
 
 export function showPassage(body: HTMLElement | null, discussion: Discussion) {
