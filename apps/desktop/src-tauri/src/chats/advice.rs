@@ -46,10 +46,7 @@ impl Chats {
             .workspace()
             .and_then(|mut workspace| Ok(workspace.interrupt_advice()?));
         if let Err(error) = interrupted {
-            tracing::warn!(
-                error_code = error.code,
-                "could not mark advice interrupted"
-            );
+            tracing::warn!(error_code = error.code, "could not mark advice interrupted");
         }
     }
 }

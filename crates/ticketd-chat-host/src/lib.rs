@@ -57,12 +57,12 @@ mod wire;
 mod write_credit;
 
 pub use addressed::AddressSource;
+pub use advice::{AdviceClock, AdviceCoordinator, with_advice};
 pub use claude::{BRIDGE_SIDECAR_NAME, ClaudeAdapter, read_claude_steps};
 pub use codex::{
     CodexAccounts, CodexAdapter, CodexSignIn, CodexUpdate, InstallError as CodexInstallError,
     InstallStage as CodexInstallStage, ManagedCodex,
 };
-pub use advice::{AdviceClock, AdviceCoordinator, with_advice};
 pub use contract::*;
 pub use host::*;
 pub use preview::overlay_live_item;

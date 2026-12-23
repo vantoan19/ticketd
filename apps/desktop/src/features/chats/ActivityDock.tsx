@@ -1,3 +1,7 @@
+import {
+  AddressedContext,
+  useAskedAgent,
+} from "@/features/chats/recipient-context";
 import { cn } from "cn";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import {
@@ -7,6 +11,7 @@ import {
 import {
   Fragment,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -656,6 +661,7 @@ function QueueCard({
   onRemove: () => void;
 }) {
   const textId = useId();
+  const asked = useAskedAgent(queued.id);
   const row = useRef<HTMLDivElement>(null);
   const reorder = (by: -1 | 1) => {
     // The move button can become disabled at either end of the queue.
@@ -703,6 +709,7 @@ function QueueCard({
                 .filter(Boolean)
                 .join(" · ")}
             </span>
+            {asked && <span className="chat-queue-note">To {asked.name}</span>}
             {queued.editing && <span className="chat-queue-note">Editing</span>}
             {!queued.editing && queued.refused_steer && (
               <span className="chat-queue-note">
@@ -980,7 +987,10 @@ export function ChatQueueSection({
   onRemove,
   onReorder,
   onResume,
+  turnRecipient,
 }: {
+  /** Who the running turn answers; only their messages can steer it. */
+  turnRecipient?: string | null | undefined;
   chat: ChatState;
   onSendNow: (queuedId: string) => Promise<void>;
   queueEdits: readonly string[];
@@ -991,6 +1001,7 @@ export function ChatQueueSection({
   onResume: () => void;
 }) {
   const { queue, queue_paused: paused } = chat;
+  const addressed = useContext(AddressedContext);
   const [moving, setMoving] = useState(false);
   const canMove = !moving && !draftLocked;
   const reorder = (index: number, by: -1 | 1) => {
@@ -1067,6 +1078,9 @@ export function ChatQueueSection({
                   }
                   canSendNow={
                     !queued.editing &&
+                    (!live ||
+                      (addressed.get(queued.id)?.id ?? null) ===
+                        (turnRecipient ?? null)) &&
                     (!live ||
                       canSteer(
                         chat,

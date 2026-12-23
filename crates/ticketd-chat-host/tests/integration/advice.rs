@@ -7,14 +7,14 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
 use ticketd_chat_host::{
-    AddressSource, AdviceCoordinator, ChatHost, DeliveryEvidence, EventKind, NativeItemId, NativeSessionId,
-    NativeTurnId, Problem, ProblemKind, SendMode, Submission, TurnOutcome, WorkspaceOpener,
-    with_advice,
+    AddressSource, AdviceCoordinator, ChatHost, DeliveryEvidence, EventKind, NativeItemId,
+    NativeSessionId, NativeTurnId, Problem, ProblemKind, SendMode, Submission, TurnOutcome,
+    WorkspaceOpener, with_advice,
 };
 use ticketd_core::{
-    ADVICE_TIMEOUT_MS, AddressedInput, Addressing, Advice, AdviceState, AgentChanges,
-    AgentHarness, AgentRequest, ContextSection, ContextSectionKind, DiscussionSource, NewAdvice,
-    NewAgentRequest, NewChat, NewSelection, RunsWith, Workspace, WorkspaceSession,
+    ADVICE_TIMEOUT_MS, AddressedInput, Addressing, Advice, AdviceState, AgentChanges, AgentHarness,
+    AgentRequest, ContextSection, ContextSectionKind, DiscussionSource, MemoryScope, NewAdvice,
+    NewAgentMemory, NewAgentRequest, NewChat, NewSelection, RunsWith, Workspace, WorkspaceSession,
 };
 use ticketd_test_support::chat::{FakeAdapter, Written, chat_host_with_memory};
 use ticketd_test_support::workspace::temp_workspace;
@@ -176,6 +176,7 @@ impl Fixture {
                         kind: ContextSectionKind::Memory,
                         body: "Reviewer remembers a private fact.".into(),
                     }],
+                    retire_session: false,
                 })
             } else {
                 core.address_chat_input(chat, message)
@@ -213,7 +214,10 @@ impl Fixture {
             Some(discussion) => discussion.clone(),
             None => {
                 let document = core
-                    .create_document(Some("Spec"), "Payments retry automatically after a timeout.")
+                    .create_document(
+                        Some("Spec"),
+                        "Payments retry automatically after a timeout.",
+                    )
                     .unwrap()
                     .id;
                 core.start_discussion(
@@ -286,7 +290,12 @@ impl Fixture {
     /// The person asks Reviewer; its turn is running.
     async fn ask_lead(&self) {
         self.host
-            .send(&self.chat, None, "Can a retry charge twice?", SendMode::Auto)
+            .send(
+                &self.chat,
+                None,
+                "Can a retry charge twice?",
+                SendMode::Auto,
+            )
             .await
             .unwrap();
         settle().await;
@@ -335,6 +344,21 @@ impl Fixture {
 #[tokio::test(start_paused = true)]
 async fn the_adviser_gets_the_question_in_its_own_chat_without_the_leads_private_context() {
     let f = Fixture::new();
+    for (agent, text) in [
+        (&f.payments, "The ledger is append-only."),
+        (&f.reviewer, "The person prefers terse reviews."),
+    ] {
+        f.core()
+            .save_agent_memory(
+                agent,
+                NewAgentMemory {
+                    text: text.into(),
+                    scope: MemoryScope::AllProjects,
+                    source: None,
+                },
+            )
+            .unwrap();
+    }
     f.ask_lead().await;
     let lead_context = submits(&f.lead)[0].context.join("\n");
     assert!(lead_context.contains("ticketd advice ask @handle"));
@@ -352,7 +376,13 @@ async fn the_adviser_gets_the_question_in_its_own_chat_without_the_leads_private
     assert_eq!(sent[0].text, "Is the retry idempotent?");
     let context = sent[0].context.join("\n");
     assert!(context.contains("Know the ledger."), "{context}");
-    for private in ["Reviewer-only habit.", "private fact", "Can a retry charge"] {
+    assert!(context.contains("The ledger is append-only."), "{context}");
+    for private in [
+        "Reviewer-only habit.",
+        "private fact",
+        "terse reviews",
+        "Can a retry charge",
+    ] {
         assert!(!context.contains(private), "{context}");
     }
 
@@ -544,7 +574,11 @@ async fn after_a_quit_a_manual_resume_reuses_saved_advice_once() {
     settle().await;
     let context = submits(&f.lead)[1].context.join("\n");
     assert!(context.contains("Keys are missing."), "{context}");
-    assert_eq!(submits(&f.adviser).len(), 1, "the adviser is not asked again");
+    assert_eq!(
+        submits(&f.adviser).len(),
+        1,
+        "the adviser is not asked again"
+    );
 
     end(&f.lead, "turn-2", TurnOutcome::Completed).await;
     f.advice.resume(&f.chat).await.unwrap();
@@ -590,7 +624,8 @@ async fn only_the_lead_publishes_and_the_adviser_sees_just_the_approved_passage(
     assert!(context.contains("> retry automatically"), "{context}");
     assert!(!context.contains("Reviewer-only habit."), "{context}");
 
-    f.advise("turn-1", "Private: there is no idempotency key.").await;
+    f.advise("turn-1", "Private: there is no idempotency key.")
+        .await;
     f.core().publish_agent_answers().unwrap();
     assert!(f.replies().is_empty(), "advice is never published");
 

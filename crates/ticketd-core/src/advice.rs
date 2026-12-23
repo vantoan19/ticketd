@@ -200,8 +200,7 @@ fn stored_row(row: &Row<'_>) -> rusqlite::Result<Stored> {
 }
 
 fn stored(connection: &Connection, filter: &str, value: &str) -> Result<Vec<Stored>, Error> {
-    let mut statement =
-        connection.prepare(&format!("{SELECT} WHERE {filter} ORDER BY r.rowid"))?;
+    let mut statement = connection.prepare(&format!("{SELECT} WHERE {filter} ORDER BY r.rowid"))?;
     Ok(statement
         .query_map([value], stored_row)?
         .collect::<Result<_, _>>()?)
@@ -422,16 +421,17 @@ impl Workspace {
             other => return Err(refused(format!("unknown advice state {other:?}"))),
         };
         if let (Some(chat_id), Some(message), None) = (&advice.chat_id, &sent, &advice.answer) {
-            advice.stop_unconfirmed = matches!(
-                advice.state,
-                AdviceState::Cancelled | AdviceState::TimedOut
-            ) && match self.chat_settled_result(chat_id, message) {
-                Ok(ChatSettledResult::Unconfirmed) => true,
-                Ok(ChatSettledResult::Unanswered { state, .. }) => state == ChatTurnState::Unknown,
-                Ok(ChatSettledResult::Waiting) => self.chat(chat_id)?.active_turn.is_some(),
-                Ok(_) | Err(Error::Chat(_)) => false,
-                Err(error) => return Err(error),
-            };
+            advice.stop_unconfirmed =
+                matches!(advice.state, AdviceState::Cancelled | AdviceState::TimedOut)
+                    && match self.chat_settled_result(chat_id, message) {
+                        Ok(ChatSettledResult::Unconfirmed) => true,
+                        Ok(ChatSettledResult::Unanswered { state, .. }) => {
+                            state == ChatTurnState::Unknown
+                        }
+                        Ok(ChatSettledResult::Waiting) => self.chat(chat_id)?.active_turn.is_some(),
+                        Ok(_) | Err(Error::Chat(_)) => false,
+                        Err(error) => return Err(error),
+                    };
         }
         Ok(advice)
     }
@@ -673,8 +673,7 @@ impl Workspace {
             for request in stored(&workspace.connection, "r.lead_chat_id = ?1", lead_chat_id)? {
                 let id = &request.advice.id;
                 let lead_answered = matches!(
-                    workspace
-                        .chat_settled_result(lead_chat_id, &request.advice.lead_message_id)?,
+                    workspace.chat_settled_result(lead_chat_id, &request.advice.lead_message_id)?,
                     ChatSettledResult::Answered { .. }
                 );
                 match request.state.as_str() {
@@ -707,10 +706,8 @@ impl Workspace {
     }
 
     fn mark_resumed(&self, id: &str) -> Result<(), Error> {
-        self.connection.execute(
-            "UPDATE advice_requests SET resumed = 1 WHERE id = ?1",
-            [id],
-        )?;
+        self.connection
+            .execute("UPDATE advice_requests SET resumed = 1 WHERE id = ?1", [id])?;
         Ok(())
     }
 
@@ -768,10 +765,34 @@ impl Workspace {
                 ContextSectionKind::AgentDefaults,
                 defaults,
             )];
-            sections.extend(serde_json::from_str::<Vec<ContextSection>>(&request.excerpts)?);
+            // The adviser recalls its own memories, in the scope of the lead's work.
+            let lead_chat = &request.advice.lead_chat_id;
+            let project = match workspace.chat_discussion(lead_chat)? {
+                Some(discussion) => workspace.discussion_project(&discussion)?,
+                None => workspace
+                    .resolve_chat_project(lead_chat)?
+                    .map(|project| project.id),
+            };
+            sections.extend(workspace.memory_sections(
+                &adviser.id,
+                project.as_deref(),
+                adviser.runs_with.harness.as_str(),
+                &request.advice.question,
+                None,
+            )?);
+            sections.extend(serde_json::from_str::<Vec<ContextSection>>(
+                &request.excerpts,
+            )?);
+            let retire_session = workspace.session_holds_withdrawn_memory(
+                chat_id,
+                &adviser.id,
+                project.as_deref(),
+                &[],
+            )?;
             Ok(Some(Addressing::Addressed(AddressedInput {
                 participant: adviser.id,
                 sections,
+                retire_session,
             })))
         })
     }

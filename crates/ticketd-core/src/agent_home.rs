@@ -126,6 +126,18 @@ impl Workspace {
         })
     }
 
+    /// The Agent this Chat is, or was, a Home of.
+    pub fn home_chat_agent(&self, chat_id: &str) -> Result<Option<String>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT agent_id FROM agent_home_chats WHERE chat_id = ?1",
+                [chat_id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     /// What a new Turn in this Chat carries about its saved Agent: `None` for a Chat
     /// that is no Agent's Home. The person's own words are sent after it, unchanged.
     /// It is read for each Turn, so an edit applies from the next one.
@@ -161,6 +173,16 @@ impl Workspace {
             if let Some(guide) = self.adviser_guide(chat_id, &agent)? {
                 let _ = write!(text, "\n\n{guide}");
             }
+            text.push_str(
+                "\n\nWhen the person asks you to remember something, or states a lasting preference, \
+                 offer it with `ticketd memory suggest --all-projects --text \"...\"`, or with \
+                 `--project <id>` in place of `--all-projects`. It is saved only if they accept it, \
+                 so do not say it is remembered.",
+            );
+            text.push_str(
+                "\n\nTo suggest a change to these defaults or to an Automation, run \
+                 `ticketd proposal add --help`. The person decides whether it applies.",
+            );
             text.push_str("\n\nEnd of Agent defaults.\n\n");
             text.push_str(WORKSPACE_LOOKUP);
             Ok(Some(text))

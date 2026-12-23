@@ -44,11 +44,12 @@ pub enum SyncKind {
     /// Before Automations, whose steps name agents.
     AutomationAgent,
     Automation,
+    AgentMemory,
     RecordOrigin,
 }
 
 impl SyncKind {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::TicketTagLayout,
         Self::TicketTagAppearance,
         Self::AttachmentTags,
@@ -59,6 +60,7 @@ impl SyncKind {
         Self::Ticket,
         Self::AutomationAgent,
         Self::Automation,
+        Self::AgentMemory,
         Self::RecordOrigin,
     ];
 
@@ -75,6 +77,7 @@ impl SyncKind {
             Self::Ticket => "ticket",
             Self::AutomationAgent => "automation_agent",
             Self::Automation => "automation",
+            Self::AgentMemory => "agent_memory",
             Self::RecordOrigin => "record_origin",
         }
     }
@@ -96,6 +99,7 @@ impl SyncKind {
             Self::Ticket => "tickets",
             Self::AutomationAgent => "automation_agents",
             Self::Automation => "automations",
+            Self::AgentMemory => "agent_memories",
             Self::RecordOrigin => "record_origins",
         }
     }
@@ -137,7 +141,9 @@ const FILE_FORMAT_WITH_EVIDENCE_VERSIONS: i64 = 12;
 /// is left alone until this desktop runs a ticketd that reads it.
 /// An Automation agent file that carries the saved Agent's profile.
 const FILE_FORMAT_WITH_AGENT_PROFILE: i64 = 13;
-const FILE_FORMAT_WITH_AGENT_ADVISERS: i64 = 14;
+/// An Agent memory file. A desktop that does not know the kind never lists its folder.
+const FILE_FORMAT_WITH_AGENT_MEMORY: i64 = 14;
+const FILE_FORMAT_WITH_AGENT_ADVISERS: i64 = 15;
 const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_AGENT_ADVISERS;
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -442,6 +448,17 @@ const DOCUMENT_PLAN_UPDATE: &[Field] = &[("origin_plan_update", Type::Id, false)
 const PROJECT: &[Field] = &[("name", Type::Name, true)];
 const PROJECT_ARCHIVE: &[Field] = &[("archived", Type::Flag, false)];
 const PROJECT_INSTRUCTIONS: &[Field] = &[(PROJECT_GUIDE_FIELD, Type::ProjectGuide, false)];
+/// The text after the header is what the Agent remembers; a forgotten memory has none.
+/// `alternatives` holds the competing versions of one changed on two desktops.
+const AGENT_MEMORY: &[Field] = &[
+    ("agent", Type::Id, true),
+    ("project", Type::Id, false),
+    ("all_projects", Type::Flag, false),
+    ("source", Type::Text, false),
+    ("created_at", Type::Time, true),
+    ("forgotten", Type::Flag, false),
+    ("alternatives", Type::Texts, false),
+];
 /// The text after the header is the agent's instructions.
 const AUTOMATION_AGENT: &[Field] = &[
     ("name", Type::Text, false),
@@ -468,7 +485,7 @@ const AGENT_PROFILE: &[Field] = &[
     ("chat_harness", Type::Text, false),
     ("chat_model", Type::Text, false),
 ];
-/// Who the Agent may ask for advice, from format 14.
+/// Who the Agent may ask for advice, from format 15.
 const AGENT_ADVISERS: &[Field] = &[("advisers", Type::Texts, false)];
 /// The text after the header is the trigger, conditions and steps: one block of
 /// JSON, because steps nest and a header does not. It is one field, so it merges
@@ -556,6 +573,7 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         Block::Record(SyncKind::Project) => (PROJECT, false),
         Block::Record(SyncKind::AutomationAgent) => (AUTOMATION_AGENT, true),
         Block::Record(SyncKind::Automation) => (AUTOMATION, true),
+        Block::Record(SyncKind::AgentMemory) => (AGENT_MEMORY, true),
         Block::Record(SyncKind::RecordOrigin) => (RECORD_ORIGIN, false),
         Block::Part(SyncPartKind::Activity) => (ACTIVITY, true),
         Block::Part(SyncPartKind::Evidence) => (EVIDENCE, false),
@@ -1063,6 +1081,7 @@ fn write_block(
         {
             FILE_FORMAT_WITH_AGENT_PROFILE
         }
+        Block::Record(SyncKind::AgentMemory) => FILE_FORMAT_WITH_AGENT_MEMORY,
         _ => 1,
     }
     .max(at_least);
@@ -1474,6 +1493,7 @@ impl SyncRecord {
             SyncKind::TicketTagLayout => "Ticket tag groups".into(),
             SyncKind::TicketTagAppearance => field("name").to_owned(),
             SyncKind::AttachmentTags => self.id.clone(),
+            SyncKind::AgentMemory => format!("Agent memory {}", self.id),
             SyncKind::RecordOrigin => format!("{} origin ({})", field("record_kind"), self.id),
             SyncKind::WorkspaceInstructions => "Workflow guide".to_owned(),
             SyncKind::Plan
@@ -2205,6 +2225,10 @@ fn read_record_before_source_presentation(
             "SELECT name, purpose, archived, spec_document_id FROM plans WHERE id = ?1",
             &["name", "body", "archived", "spec"],
         )],
+        SyncKind::AgentMemory => &[(
+            "SELECT agent_id, project_id, all_projects, source, created_at, forgotten, text FROM agent_memories WHERE id = ?1",
+            &["agent", "project", "all_projects", "source", "created_at", "forgotten", "body"],
+        )],
         SyncKind::AutomationAgent => &[(
             "SELECT name, harness, model, CAST(turn_limit AS TEXT), CAST(time_limit_minutes AS TEXT), read_files, edit_files, run_commands, any_command, allowed_commands, use_web, instructions, trashed, NULLIF(handle, ''), NULLIF(avatar, ''), NULLIF(description, ''), NULLIF(preferences, ''), chat_harness, chat_model, NULLIF(advisers, '[]') FROM automation_agents WHERE id = ?1",
             &[
@@ -2277,8 +2301,20 @@ fn read_record_before_source_presentation(
             }
         }
     }
-    // The two columns stored as JSON are written for a reader.
+    // The columns stored as JSON are written for a reader.
     match kind {
+        SyncKind::AgentMemory => {
+            let stored: String = c.query_row(
+                "SELECT alternatives FROM agent_memories WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )?;
+            let alternatives: BTreeSet<String> = serde_json::from_str(&stored)
+                .map_err(|error| Error::SyncFile(error.to_string()))?;
+            if !alternatives.is_empty() {
+                fields.insert("alternatives".into(), SyncValue::Set(alternatives));
+            }
+        }
         SyncKind::AutomationAgent => {
             let commands: BTreeSet<String> =
                 serde_json::from_str(text(&fields, "allowed_commands").unwrap_or("[]"))
@@ -2639,6 +2675,9 @@ impl Apply<'_> {
                 )?;
             }
             SyncKind::Automation => crate::automations::create_arrived(c, id)?,
+            SyncKind::AgentMemory => {
+                return Err(bad("this record kind must be applied as a whole"));
+            }
             SyncKind::TicketTagLayout
             | SyncKind::TicketTagAppearance
             | SyncKind::AttachmentTags
@@ -3140,6 +3179,7 @@ impl Apply<'_> {
                 | SyncKind::WorkspaceInstructions
                 | SyncKind::AutomationAgent
                 | SyncKind::Automation
+                | SyncKind::AgentMemory
                 | SyncKind::TicketTagLayout
                 | SyncKind::TicketTagAppearance
                 | SyncKind::AttachmentTags
@@ -3226,6 +3266,7 @@ impl Workspace {
             | SyncKind::AttachmentTags
             | SyncKind::RecordOrigin => Error::NotFound(id.to_owned()),
             SyncKind::AutomationAgent => Error::AutomationAgentNotFound(id.to_owned()),
+            SyncKind::AgentMemory => Error::AgentMemoryNotFound(id.to_owned()),
             SyncKind::Automation => Error::AutomationNotFound(id.to_owned()),
         })
     }
@@ -3276,6 +3317,10 @@ impl Workspace {
         crate::write_scope::run(&self.connection, |transaction| {
             if record.kind == SyncKind::RecordOrigin {
                 provenance::apply_sync_record(transaction, record)?;
+                return Ok(Vec::new());
+            }
+            if record.kind == SyncKind::AgentMemory {
+                crate::agent_memory::apply(transaction, record)?;
                 return Ok(Vec::new());
             }
             if record.kind == SyncKind::TicketTagLayout {
@@ -3441,10 +3486,16 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             "use_web trashed handle avatar description preferences chat_harness chat_model\n",
         );
         assert_ne!(format_13, format_12);
-        // Format 14: who the Agent may ask for advice.
-        let format_14 = format_13.replace("chat_model\n", "chat_model advisers\n");
+        // Format 14: Agent memory files.
+        let format_14 = format_13.replace(
+            "automation: name trashed\n",
+            "automation: name trashed\nagent_memory: agent project all_projects source created_at forgotten alternatives\n",
+        );
         assert_ne!(format_14, format_13);
-        assert_eq!(LATEST_FILE_FORMAT, 14);
+        // Format 15: who the Agent may ask for advice.
+        let format_15 = format_14.replace("chat_model\n", "chat_model advisers\n");
+        assert_ne!(format_15, format_14);
+        assert_eq!(LATEST_FILE_FORMAT, 15);
         for (format, expected) in [
             (1, FORMAT_1),
             (2, FORMAT_1),
@@ -3460,6 +3511,7 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             (12, format_12.as_str()),
             (13, format_13.as_str()),
             (14, format_14.as_str()),
+            (15, format_15.as_str()),
         ] {
             let parts = [
                 SyncPartKind::Activity,
@@ -3469,6 +3521,7 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             let blocks = SyncKind::ALL
                 .into_iter()
                 .filter(|kind| *kind != SyncKind::WorkspaceInstructions || format >= 6)
+                .filter(|kind| *kind != SyncKind::AgentMemory || format >= 14)
                 .map(|kind| (kind.name().to_owned(), Block::Record(kind)))
                 .chain(parts.into_iter().map(|kind| {
                     (

@@ -32,7 +32,9 @@ export function SvgStage({
   onNaturalSize,
   scrollerRef,
   keysRef,
+  overlay,
 }: StageSource<string> & {
+  overlay?: React.ReactNode;
   attempt: number;
   onRetry: () => void;
   onError: () => void;
@@ -80,6 +82,7 @@ export function SvgStage({
       {...(onNaturalSize && { onNaturalSize })}
       scrollerRef={scrollerRef}
       keysRef={keysRef}
+      overlay={overlay}
     />
   );
 }

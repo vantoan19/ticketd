@@ -12,9 +12,11 @@ mod hosted_agent;
 mod instructions_command;
 mod json_output;
 mod logging;
+mod memory_command;
 mod output;
 mod path_errors;
 mod plan_records;
+mod proposal_command;
 mod pull_request_context;
 mod skills_command;
 #[cfg(debug_assertions)]

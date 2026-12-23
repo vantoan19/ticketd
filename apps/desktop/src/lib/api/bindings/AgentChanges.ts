@@ -4,13 +4,4 @@ import type { RunsWith } from "./RunsWith";
 /**
  * What to set on an Agent. An absent field is left as it is.
  */
-export type AgentChanges = {
-  name?: string;
-  handle?: string;
-  avatar?: string;
-  description?: string;
-  instructions?: string;
-  preferences?: string;
-  runs_with?: RunsWith;
-  advisers?: Array<string>;
-};
+export type AgentChanges = { name?: string, handle?: string, avatar?: string, description?: string, instructions?: string, preferences?: string, runs_with?: RunsWith, advisers?: Array<string>, };

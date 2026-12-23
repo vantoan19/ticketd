@@ -94,6 +94,19 @@ export type HostBridge = {
   saveFile(name: string): Promise<string | null>;
 };
 
+const chatAgentsSchema = z.object({
+  choices: z.array(
+    z.object({ id: z.string(), name: z.string(), handle: z.string() }),
+  ),
+  inputs: z.array(
+    z.object({
+      message_id: z.string(),
+      agent_id: z.string(),
+      agent_name: z.string(),
+    }),
+  ),
+});
+
 export function tauriBridge(): HostBridge {
   return {
     invoke,
@@ -437,7 +450,7 @@ export function createHostChatClient(
         close(feed);
       };
     },
-    send: (id, text, links = [], attachments, queueEdit) =>
+    send: (id, text, links = [], attachments, queueEdit, recipient) =>
       run("chat_send", {
         chatId: id,
         text,
@@ -445,7 +458,10 @@ export function createHostChatClient(
         links,
         ...(attachments && { attachments }),
         ...(queueEdit && { queueEdit }),
+        ...(recipient && { recipient }),
       }),
+    agents: async (chatId) =>
+      chatAgentsSchema.parse(await call("chat_agents", { chatId })),
     async captureAttachment(file) {
       const limit = z
         .number()
@@ -503,7 +519,7 @@ export function createHostChatClient(
           destination,
         });
     },
-    queue: (id, text, links = [], attachments, queueEdit) =>
+    queue: (id, text, links = [], attachments, queueEdit, recipient) =>
       run("chat_send", {
         chatId: id,
         text,
@@ -511,6 +527,7 @@ export function createHostChatClient(
         links,
         ...(attachments && { attachments }),
         ...(queueEdit && { queueEdit }),
+        ...(recipient && { recipient }),
       }),
     linkedTo: async (link) =>
       z.array(chatSummarySchema).parse(await call("chat_linked_to", { link })),
