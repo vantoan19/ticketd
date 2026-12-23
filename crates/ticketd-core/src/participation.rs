@@ -354,6 +354,7 @@ impl Workspace {
 
     /// [`Workspace::preview_new_discussion_context`] for a location in the current
     /// revision of a File. Reads only.
+    #[allow(clippy::too_many_arguments)] // The location's parts, then the question's.
     pub fn preview_new_file_discussion_context(
         &self,
         attachment_id: &str,
