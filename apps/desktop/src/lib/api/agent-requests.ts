@@ -94,6 +94,7 @@ export const agentRequests = {
     agentId: string,
     question: string,
     excluded: string[],
+    change: ChangeTarget | null = null,
   ) =>
     z.array(sectionSchema).parse(
       await invoke("agent_context_preview", {
@@ -105,6 +106,7 @@ export const agentRequests = {
         agentId,
         question,
         excluded,
+        change,
       }),
     ),
   send: async (

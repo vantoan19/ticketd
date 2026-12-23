@@ -261,6 +261,7 @@ export function AskComposer({
                 question={value}
                 agentId={agent.id}
                 quotedFrom={quotedFrom}
+                change={change}
                 excluded={excluded}
                 onExclude={(ids) => setLeft({ agentId: agent.id, ids })}
               />
@@ -346,9 +347,11 @@ function Context({
   question,
   agentId,
   quotedFrom,
+  change,
   excluded,
   onExclude,
 }: {
+  change: ChangeTarget | null;
   target: AskTarget;
   /** The words so far: saved memories are chosen by them. */
   question: string;
@@ -371,6 +374,7 @@ function Context({
   const sourceId = target.source?.id;
   const passage = JSON.stringify(selection);
   const file = JSON.stringify(target.file ?? null);
+  const asked = JSON.stringify(change);
 
   useEffect(() => {
     if (!open) return;
@@ -389,6 +393,7 @@ function Context({
         agentId,
         question,
         [],
+        JSON.parse(asked) as ChangeTarget | null,
       )
       .then(
         (next) => {
@@ -420,28 +425,42 @@ function Context({
     sourceId,
     passage,
     file,
+    asked,
   ]);
+
+  // What was asked for, and who the Agent may ask, cannot be left out. Advisers go
+  // with the instructions, and only with them.
+  const fixed = (section: ContextSection) =>
+    section.id.endsWith(":change") || section.id.endsWith(":advisers");
+  const unadvised = excluded.some((id) => id.endsWith(":defaults"));
+  const shown = sections.filter(
+    (section) => !(unadvised && section.id.endsWith(":advisers")),
+  );
 
   const group = (title: string, members: ContextSection[]) =>
     members.length > 0 && (
       <section aria-label={title}>
         <h3>{title}</h3>
-        {members.map((section) => (
-          <label key={section.id}>
-            <input
-              type="checkbox"
-              checked={!excluded.includes(section.id)}
-              onChange={(event) =>
-                onExclude(
-                  event.target.checked
-                    ? excluded.filter((id) => id !== section.id)
-                    : [...excluded, section.id],
-                )
-              }
-            />
-            <span>{section.body}</span>
-          </label>
-        ))}
+        {members.map((section) =>
+          fixed(section) ? (
+            <p key={section.id}>{section.body}</p>
+          ) : (
+            <label key={section.id}>
+              <input
+                type="checkbox"
+                checked={!excluded.includes(section.id)}
+                onChange={(event) =>
+                  onExclude(
+                    event.target.checked
+                      ? excluded.filter((id) => id !== section.id)
+                      : [...excluded, section.id],
+                  )
+                }
+              />
+              <span>{section.body}</span>
+            </label>
+          ),
+        )}
       </section>
     );
 
@@ -457,11 +476,11 @@ function Context({
           {failure && <p role="alert">{failure.title}</p>}
           {group(
             "Instructions",
-            sections.filter((section) => section.kind === "agent_defaults"),
+            shown.filter((section) => section.kind === "agent_defaults"),
           )}
           {group(
             "Saved memory",
-            sections.filter((section) => section.kind === "memory"),
+            shown.filter((section) => section.kind === "memory"),
           )}
           {withheld && (
             <p>
@@ -469,8 +488,14 @@ function Context({
             </p>
           )}
           {group(
+            "Change request",
+            shown.filter((section) => section.id.endsWith(":change")),
+          )}
+          {group(
             quotedFrom,
-            sections.filter((section) => section.kind === "task_context"),
+            shown.filter(
+              (section) => section.kind === "task_context" && !fixed(section),
+            ),
           )}
         </div>
       </PopoverContent>

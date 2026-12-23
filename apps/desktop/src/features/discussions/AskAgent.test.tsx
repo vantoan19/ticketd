@@ -473,4 +473,41 @@ describe("asking a saved Agent from a discussion", () => {
     // Both were for that one message.
     await screen.findByRole("button", { name: "Reply only" });
   });
+
+  it("previews the change being asked for, which cannot be left out", async () => {
+    vi.mocked(agentRequests.preview).mockResolvedValue([
+      {
+        id: "discussion:d1:change",
+        version: "1",
+        kind: "task_context",
+        body: "The person asks for a change.",
+      },
+    ]);
+    vi.mocked(discussions.list).mockResolvedValue(page(discussion));
+    vi.mocked(agentRequests.list).mockResolvedValue([
+      request({ state: "answered" }),
+    ]);
+    render(<Wrapped />);
+    await openPanel();
+    await screen.findByRole("button", { name: "Send to Payment Reviewer" });
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Reply only" }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    fireEvent.click(
+      await screen.findByRole("menuitemradio", {
+        name: "Change this Document",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Context" }));
+    const asked = await screen.findByRole("region", { name: "Change request" });
+    expect(asked.querySelector("input")).toBeNull();
+    expect(agentRequests.preview).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "a1",
+      "",
+      [],
+      { kind: "document", id: "doc" },
+    );
+  });
 });
