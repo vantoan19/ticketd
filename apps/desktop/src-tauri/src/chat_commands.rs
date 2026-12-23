@@ -767,6 +767,7 @@ pub async fn chat_send(
     attachments: Option<Vec<AttachmentInput>>,
     queue_edit: Option<QueueEditSave>,
     recipient: Option<String>,
+    excluded: Option<Vec<String>>,
 ) -> Outcome<()> {
     let mode = if queue {
         SendMode::Queue
@@ -784,6 +785,7 @@ pub async fn chat_send(
             attachments.unwrap_or_default(),
             queue_edit,
             recipient.as_deref(),
+            &excluded.unwrap_or_default(),
         )
         .await
 }

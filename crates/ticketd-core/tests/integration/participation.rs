@@ -1552,3 +1552,47 @@ fn an_agent_is_given_the_moment_or_range_of_a_recording() {
         assert!(passage.contains(expected), "{passage}");
     }
 }
+
+#[test]
+fn words_typed_in_a_discussion_chat_are_what_was_previewed_less_what_was_skipped() {
+    let mut f = fixture();
+    let memory = format!("memory:{}", f.teach("Use USD in payment examples."));
+    f.deliver("request-1", Vec::new());
+    let chat = f.workspace.discussion_chat(&f.discussion).unwrap().unwrap();
+    assert_eq!(
+        f.workspace
+            .chat_agents(&chat)
+            .unwrap()
+            .answering
+            .unwrap()
+            .id,
+        f.agent
+    );
+
+    for (index, excluded) in [Vec::new(), vec![memory.clone()]].into_iter().enumerate() {
+        let preview = f
+            .workspace
+            .preview_chat_input_context(&chat, None, QUESTION, &[], &excluded)
+            .unwrap();
+        let command = format!("typed-{index}");
+        f.workspace
+            .prepare_chat_input(&command, &chat, None, &excluded)
+            .unwrap();
+        let typed = f
+            .workspace
+            .save_chat_input(Some(&command), &chat, QUESTION)
+            .unwrap();
+        let Addressing::Addressed(sent) =
+            f.workspace.address_chat_input(&chat, &typed.id).unwrap()
+        else {
+            panic!("addressed");
+        };
+
+        assert_eq!(sent.sections, preview);
+        assert_eq!(
+            sent.sections.iter().any(|section| section.id == memory),
+            excluded.is_empty()
+        );
+        assert_eq!(sent.retire_session, !excluded.is_empty());
+    }
+}

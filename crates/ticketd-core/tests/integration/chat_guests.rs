@@ -321,3 +321,195 @@ fn a_chat_is_found_under_every_guest_it_was_addressed_to() {
         );
     }
 }
+
+impl Fixture {
+    fn teach(&mut self, agent: &str, text: &str) -> String {
+        let id = self
+            .workspace
+            .save_agent_memory(
+                agent,
+                NewAgentMemory {
+                    text: text.into(),
+                    scope: MemoryScope::AllProjects,
+                    source: None,
+                },
+            )
+            .unwrap()
+            .id;
+        format!("memory:{id}")
+    }
+
+    fn preview(
+        &self,
+        chat: &str,
+        agent: Option<&str>,
+        text: &str,
+        excluded: &[String],
+    ) -> Vec<ticketd_core::ContextSection> {
+        self.workspace
+            .preview_chat_input_context(chat, agent, text, &[], excluded)
+            .unwrap()
+    }
+
+    /// A send that leaves `excluded` out of this one message.
+    fn skipping(&mut self, request: &str, agent: Option<&str>, excluded: &[String]) -> String {
+        self.workspace
+            .prepare_chat_input(request, &self.chat, agent, excluded)
+            .unwrap();
+        self.workspace
+            .save_chat_input(Some(request), &self.chat, "How do refunds work?")
+            .unwrap()
+            .id
+    }
+
+    fn delivered(&mut self, message: &str, attempt: &str) -> AddressedInput {
+        let input = self.addressed(message);
+        self.workspace
+            .record_chat_submission(&self.chat, message, attempt, ChatSubmissionIntent::NewTurn)
+            .unwrap();
+        self.workspace
+            .record_chat_context_receipt(&self.chat, attempt, None, &input)
+            .unwrap();
+        input
+    }
+}
+
+fn holds(input: &AddressedInput, id: &str) -> bool {
+    input.sections.iter().any(|section| section.id == id)
+}
+
+#[test]
+fn a_guest_send_is_what_was_previewed_and_leaves_out_what_was_skipped() {
+    let mut f = fixture();
+    let reviewer = f.reviewer.clone();
+    let memory = f.teach(&reviewer, "Refunds need two approvals.");
+    let chat = f.chat.clone();
+
+    let preview = f.preview(&chat, Some(&reviewer), "How do refunds work?", &[]);
+    let first = f.skipping("one", Some(&reviewer), &[]);
+    let sent = f.delivered(&first, "a1");
+    assert_eq!(sent.sections, preview);
+    assert!(holds(&sent, &memory));
+
+    let skipped = [memory.clone()];
+    let preview = f.preview(&chat, Some(&reviewer), "How do refunds work?", &skipped);
+    let second = f.skipping("two", Some(&reviewer), &skipped);
+    let sent = f.addressed(&second);
+    assert_eq!(sent.sections, preview);
+    assert!(!holds(&sent, &memory));
+    assert!(sent.retire_session, "the session already holds it");
+
+    // The skip was for that one message.
+    let third = f.skipping("three", Some(&reviewer), &[]);
+    assert!(holds(&f.addressed(&third), &memory));
+    assert!(matches!(
+        f.workspace
+            .prepare_chat_input("two", &chat, Some(&reviewer), &[]),
+        Err(Error::RequestConflict(_))
+    ));
+}
+
+#[test]
+fn a_home_chat_send_is_what_was_previewed_and_leaves_out_what_was_skipped() {
+    let mut f = fixture();
+    let reviewer = f.reviewer.clone();
+    let memory = f.teach(&reviewer, "Refunds need two approvals.");
+    let chat = f.chat.clone();
+    f.workspace.set_agent_home(&reviewer, &chat, None).unwrap();
+    // The Home's defaults travel with the Turn rather than with the input.
+    let turn = f.workspace.agent_turn_context(&chat).unwrap().unwrap();
+
+    for excluded in [Vec::new(), vec![memory.clone()]] {
+        let preview = f.preview(&chat, None, "How do refunds work?", &excluded);
+        let message = f.skipping(
+            &format!("home-{}", excluded.len()),
+            None,
+            &excluded,
+        );
+        let sent = f.delivered(&message, &format!("a{}", excluded.len()));
+
+        assert_eq!(preview[0].kind, ContextSectionKind::AgentDefaults);
+        assert!(preview[0].body.contains("Find double charges."));
+        assert!(turn.contains("Find double charges."));
+        assert_eq!(sent.sections, preview[1..]);
+        assert_eq!(holds(&sent, &memory), excluded.is_empty());
+        assert_eq!(sent.retire_session, !excluded.is_empty());
+    }
+}
+
+#[test]
+fn the_first_words_of_a_home_chat_can_be_previewed_before_it_exists() {
+    let mut f = fixture();
+    let reviewer = f.reviewer.clone();
+    f.teach(&reviewer, "Refunds need two approvals.");
+
+    let preview = f
+        .workspace
+        .preview_new_home_context(
+            &reviewer,
+            "codex",
+            None,
+            None,
+            &[],
+            "How do refunds work?",
+            &[],
+        )
+        .unwrap();
+    let chat = f.chat.clone();
+    f.workspace.set_agent_home(&reviewer, &chat, None).unwrap();
+    let message = f.skipping("first", None, &[]);
+
+    assert_eq!(f.addressed(&message).sections, preview[1..]);
+}
+
+#[test]
+fn an_ordinary_chat_previews_nothing_and_says_who_answers_only_where_someone_does() {
+    let mut f = fixture();
+    let reviewer = f.reviewer.clone();
+    let chat = f.chat.clone();
+
+    assert!(f.preview(&chat, None, "refunds", &[]).is_empty());
+    assert_eq!(f.workspace.chat_agents(&chat).unwrap().answering, None);
+
+    f.workspace.set_agent_home(&reviewer, &chat, None).unwrap();
+    let answering = f.workspace.chat_agents(&chat).unwrap().answering.unwrap();
+    assert_eq!(answering.id, reviewer);
+}
+
+#[test]
+fn a_queued_input_says_what_it_skips() {
+    let mut f = fixture();
+    let reviewer = f.reviewer.clone();
+    let memory = f.teach(&reviewer, "Refunds need two approvals.");
+    let message = f.skipping("one", Some(&reviewer), std::slice::from_ref(&memory));
+
+    let skipped = f.workspace.chat_agents(&f.chat).unwrap().skipped;
+
+    assert_eq!(skipped.len(), 1);
+    assert_eq!(skipped[0].message_id, message);
+    assert_eq!(skipped[0].excluded, [memory]);
+}
+
+#[test]
+fn an_agent_on_another_app_is_listed_with_why_it_cannot_be_asked() {
+    let mut f = fixture();
+    f.workspace
+        .create_agent(AgentChanges {
+            name: Some("Writer".into()),
+            runs_with: Some(ticketd_core::RunsWith {
+                harness: ticketd_core::AgentHarness::ClaudeCode,
+                model: None,
+            }),
+            ..AgentChanges::default()
+        })
+        .unwrap();
+
+    let agents = f.workspace.chat_agents(&f.chat).unwrap();
+
+    assert!(agents.choices.iter().all(|choice| choice.name != "Writer"));
+    let [writer] = &agents.elsewhere[..] else {
+        panic!("expected one, got {:?}", agents.elsewhere);
+    };
+    assert_eq!(writer.name, "Writer");
+    assert!(writer.reason.contains("claude"), "{}", writer.reason);
+}

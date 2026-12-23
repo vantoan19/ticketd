@@ -1,16 +1,18 @@
 //! Commands for inviting a saved Agent from a discussion. Only `agent_request_send`
 //! starts work; reading, previewing and opening never do.
 
-use serde::Serialize;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
 use tauri::State;
 use ticketd_core::{
-    AgentRequest, ChangeRequest, ChatAgents, ContextSection, DiscussionOutcome, DiscussionSource,
-    NewSelection,
+    AgentRequest, ChangeRequest, ChatAgents, ChatLink, ContextSection, DiscussionOutcome,
+    DiscussionSource, NewSelection,
 };
 
 use super::{BridgeFailure, open_workspace};
 use crate::chat_commands::ChatBridge;
-use crate::chats::{AgentSend, ChatFailure, FileAsk, asked_on};
+use crate::chats::{AgentSend, ChatFailure, FileAsk, LinkRef, asked_on};
 
 /// The discussion a Chat answers, and the record it leads back to.
 #[derive(Debug, Clone, Serialize)]
@@ -98,6 +100,49 @@ fn chat_agents(chat_id: String) -> Result<ChatAgents, BridgeFailure> {
         .map_err(BridgeFailure::from)
 }
 
+/// The unsaved Home Chat a first message would create.
+#[derive(Debug, Clone, Deserialize)]
+pub struct HomeAsk {
+    pub agent_id: String,
+    pub harness_id: String,
+    pub folder: Option<String>,
+    pub worktree_id: Option<uuid::Uuid>,
+}
+
+/// What a message typed in a Chat's composer would be given. One of `chat_id` and
+/// `home` names where it goes.
+#[tauri::command]
+fn chat_context_preview(
+    chat_id: Option<String>,
+    home: Option<HomeAsk>,
+    recipient: Option<String>,
+    text: String,
+    links: Vec<LinkRef>,
+) -> Result<Vec<ContextSection>, BridgeFailure> {
+    let links: Vec<_> = links.into_iter().map(ChatLink::from).collect();
+    open_workspace()
+        .and_then(|workspace| match (&chat_id, &home) {
+            (Some(id), _) => workspace.preview_chat_input_context(
+                id,
+                recipient.as_deref(),
+                &text,
+                &links,
+                &[],
+            ),
+            (None, Some(home)) => workspace.preview_new_home_context(
+                &home.agent_id,
+                &home.harness_id,
+                home.folder.as_deref().map(Path::new),
+                home.worktree_id,
+                &links,
+                &text,
+                &[],
+            ),
+            (None, None) => Ok(Vec::new()),
+        })
+        .map_err(BridgeFailure::from)
+}
+
 #[tauri::command]
 async fn agent_request_send(
     bridge: State<'_, ChatBridge>,
@@ -151,6 +196,7 @@ command_family![
     discussion_change_requests: blocking,
     discussion_record_change: blocking,
     chat_agents: blocking,
+    chat_context_preview: blocking,
     agent_request_send,
     agent_request_stop,
     discussions_seen,

@@ -4,4 +4,8 @@ export type AgentHomeStart = { agent_id: string,
 /**
  * The Home Chat this one follows, when the person started a successor.
  */
-replaces?: string | null, };
+replaces?: string | null,
+/**
+ * Context sections the first message leaves out.
+ */
+excluded?: Array<string>, };

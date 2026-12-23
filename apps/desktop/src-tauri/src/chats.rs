@@ -308,6 +308,10 @@ pub struct AgentHomeStart {
     #[serde(default)]
     #[cfg_attr(test, ts(optional = nullable))]
     pub replaces: Option<String>,
+    /// Context sections the first message leaves out.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional, as = "Option<Vec<String>>"))]
+    pub excluded: Vec<String>,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -2633,8 +2637,11 @@ impl Chats {
         };
         // Bound before the first send, so the first Turn carries the Agent's defaults.
         if let Some(home) = home {
-            self.workspace()?
-                .set_agent_home(&home.agent_id, &chat.id, home.replaces.as_deref())?;
+            let mut workspace = self.workspace()?;
+            workspace.set_agent_home(&home.agent_id, &chat.id, home.replaces.as_deref())?;
+            if !home.excluded.is_empty() {
+                workspace.prepare_chat_input(&first, &chat.id, None, &home.excluded)?;
+            }
         }
         let created = |send_error| Created {
             chat_id: chat.id.clone(),
@@ -3531,13 +3538,13 @@ impl Chats {
         files: Vec<AttachmentInput>,
         queue_edit: Option<QueueEditSave>,
     ) -> Outcome<()> {
-        self.send_linking_to(chat_id, text, mode, links, files, queue_edit, None)
+        self.send_linking_to(chat_id, text, mode, links, files, queue_edit, None, &[])
             .await
     }
 
     /// Sends a message, for a saved Agent when `recipient` names one. Who it is
-    /// for is recorded with the input's ID before the input exists, so it cannot be
-    /// sent to anyone else.
+    /// for, and the context it leaves out, are recorded with the input's ID before
+    /// the input exists, so it cannot be sent otherwise.
     #[allow(clippy::too_many_arguments)]
     pub async fn send_linking_to(
         &self,
@@ -3548,17 +3555,19 @@ impl Chats {
         files: Vec<AttachmentInput>,
         queue_edit: Option<QueueEditSave>,
         recipient: Option<&str>,
+        excluded: &[String],
     ) -> Outcome<()> {
         let host = self.host()?;
+        let prepared = recipient.is_some() || !excluded.is_empty();
         let links: Vec<_> = links.iter().cloned().map(ChatLink::from).collect();
         if let Some(edit) = queue_edit {
             if edit.message_ids.is_empty() {
                 return Err(failed("choose a queued message to edit"));
             }
             let command_id = queue_edit_save_id(&edit.command_id)?;
-            if let Some(agent) = recipient {
+            if prepared {
                 self.workspace()?
-                    .address_chat_agent(&command_id, chat_id, agent)?;
+                    .prepare_chat_input(&command_id, chat_id, recipient, excluded)?;
             }
             let edit = ChatQueueEdit {
                 replaces: edit.message_ids,
@@ -3603,10 +3612,10 @@ impl Chats {
             self.workspace()?.attachment_upload_limit()?
         };
         let attachments = Self::decode_message_attachments(text, files, limit)?;
-        if let Some(agent) = recipient {
+        if prepared {
             let command_id = uuid::Uuid::new_v4().to_string();
             self.workspace()?
-                .address_chat_agent(&command_id, chat_id, agent)?;
+                .prepare_chat_input(&command_id, chat_id, recipient, excluded)?;
             host.send_identified(chat_id, &command_id, text, mode, attachments, links)
                 .await?;
             return Ok(());

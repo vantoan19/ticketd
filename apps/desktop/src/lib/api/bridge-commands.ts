@@ -110,6 +110,7 @@ export type BridgeCommand =
   | "change_ticket"
   | "chat_advice"
   | "chat_agents"
+  | "chat_context_preview"
   | "chat_answer"
   | "chat_answer_quit"
   | "chat_attachment_pdf"

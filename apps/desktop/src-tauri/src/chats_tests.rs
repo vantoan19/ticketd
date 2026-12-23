@@ -10196,6 +10196,7 @@ async fn a_first_message_starts_the_agents_home_chat_and_sends_its_profile() {
         Some(AgentHomeStart {
             agent_id: agent.id.clone(),
             replaces: replaces.map(str::to_owned),
+            excluded: Vec::new(),
         })
     };
     let first = NewChatInput {
@@ -10233,4 +10234,45 @@ async fn a_first_message_starts_the_agents_home_chat_and_sends_its_profile() {
     let home = f.core().agent_home(&agent.id).unwrap();
     assert_eq!(home.chat_id.as_deref(), Some(next.as_str()));
     assert_eq!(home.earlier_chat_ids, [created.chat_id]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_memory_skipped_for_a_home_chats_first_message_is_not_sent() {
+    let f = Fixture::new().await;
+    let agent = f
+        .core()
+        .create_agent(ticketd_core::AgentChanges {
+            name: Some("Reviewer".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent;
+    let memory = f
+        .core()
+        .save_agent_memory(
+            &agent.id,
+            ticketd_core::NewAgentMemory {
+                text: "Retry design needs a budget.".into(),
+                scope: ticketd_core::MemoryScope::AllProjects,
+                source: None,
+            },
+        )
+        .unwrap();
+
+    f.chats
+        .create(NewChatInput {
+            home: Some(AgentHomeStart {
+                agent_id: agent.id,
+                replaces: None,
+                excluded: vec![format!("memory:{}", memory.id)],
+            }),
+            ..f.input("Check the retry design")
+        })
+        .await
+        .unwrap();
+    settle().await;
+
+    let sent = format!("{:?}", f.fake.written());
+    assert!(sent.contains("Check the retry design"), "{sent}");
+    assert!(!sent.contains("needs a budget"), "{sent}");
 }

@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub(crate) mod chat;
-pub use chat::{ChatAgentChoice, ChatAgentInput, ChatAgents};
+pub use chat::{
+    ChatAgentChoice, ChatAgentElsewhere, ChatAgentInput, ChatAgents, ChatInputSkips,
+};
 
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::{
@@ -988,15 +990,20 @@ impl Workspace {
         let project = self
             .resolve_chat_project(chat_id)?
             .map(|project| project.id);
-        let sections = self.memory_sections(
+        let excluded = self.left_out(chat_id, message_id)?;
+        let sections = self.home_memory_sections(
             &agent_id,
             project.as_deref(),
             &self.chat(chat_id)?.harness,
             &self.chat_input_text(message_id)?,
-            None,
+            &excluded,
         )?;
-        let retire_session =
-            self.session_holds_withdrawn_memory(chat_id, &agent_id, project.as_deref(), &[])?;
+        let retire_session = self.session_holds_withdrawn_memory(
+            chat_id,
+            &agent_id,
+            project.as_deref(),
+            &excluded,
+        )?;
         Ok(Addressing::Addressed(AddressedInput {
             participant: agent_id,
             sections,
@@ -1035,7 +1042,7 @@ impl Workspace {
             let mut excluded: Vec<String> = serde_json::from_str(&request.excluded)?;
             // A fact is left out of the one message the person removed it from.
             if own.is_none() {
-                excluded.retain(|id| !id.starts_with(MEMORY_SECTION));
+                excluded = follow_up_exclusions(excluded, workspace.left_out(chat_id, message_id)?);
             }
             let question = workspace.chat_input_text(message_id)?;
             let harness = workspace.chat(chat_id)?.harness;
@@ -1380,6 +1387,14 @@ fn file_words(pinned: &FileRevisionRef) -> (Option<String>, Option<String>) {
         FileLocator::PdfRegion { excerpt, .. } => (kept(excerpt), None),
         FileLocator::HtmlPassage { quote, excerpt, .. } => (kept(quote), kept(excerpt)),
     }
+}
+
+/// What words typed in a discussion's Chat leave out: what its last request left out
+/// of the source, and the saved facts this one message skips.
+fn follow_up_exclusions(mut request: Vec<String>, message: Vec<String>) -> Vec<String> {
+    request.retain(|id| !id.starts_with(MEMORY_SECTION));
+    request.extend(message);
+    request
 }
 
 fn held(reason: &str) -> Addressing {
