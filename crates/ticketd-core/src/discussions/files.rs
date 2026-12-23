@@ -17,7 +17,7 @@ pub const REGION_SCALE: u32 = 10_000;
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A location inside a File. Later File types add their own kinds here.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FileLocator {
     Whole,
@@ -27,6 +27,25 @@ pub enum FileLocator {
         y: u32,
         width: u32,
         height: u32,
+    },
+    /// A rectangle on a PDF page (from 1), in [`REGION_SCALE`] parts of the page, with
+    /// the text found there.
+    PdfRegion {
+        page: u32,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+        excerpt: String,
+    },
+    /// A place in an HTML report: the previewed page, a CSS selector and the words there,
+    /// with the nearest heading and the surrounding text.
+    HtmlPassage {
+        page: String,
+        selector: String,
+        quote: String,
+        heading: String,
+        excerpt: String,
     },
 }
 
@@ -81,7 +100,9 @@ impl FileView {
         };
         let unchanged = || match pinned.locator {
             FileLocator::Whole => AnchorState::Whole,
-            FileLocator::ImageRegion { .. } => AnchorState::Attached { occurrence: 0 },
+            FileLocator::ImageRegion { .. }
+            | FileLocator::PdfRegion { .. }
+            | FileLocator::HtmlPassage { .. } => AnchorState::Attached { occurrence: 0 },
         };
         if file.kind != AttachmentKind::LocalSnapshot {
             return (unchanged(), false);
@@ -145,6 +166,31 @@ fn find_file(conn: &Connection, id: &str) -> Result<Option<Attachment>, Error> {
     exists.then(|| read_attachment(conn, id)).transpose()
 }
 
+const PATH_LIMIT: usize = 2_000;
+const QUOTE_LIMIT: usize = 2_000;
+const HEADING_LIMIT: usize = 300;
+const EXCERPT_LIMIT: usize = 1_000;
+
+fn within(text: &str, limit: usize) -> Result<(), Error> {
+    if text.chars().count() > limit {
+        return Err(Error::FileLocation("the location text is too long"));
+    }
+    Ok(())
+}
+
+fn region_inside(x: u32, y: u32, width: u32, height: u32) -> Result<(), Error> {
+    let inside = |start: u32, size: u32| {
+        start
+            .checked_add(size)
+            .is_some_and(|end| end <= REGION_SCALE)
+    };
+    if inside(x, width) && inside(y, height) {
+        Ok(())
+    } else {
+        Err(Error::FileLocation("the region is outside the picture"))
+    }
+}
+
 /// Record what the person is looking at. `expected_locator` is the File locator they were
 /// shown, so a replacement made meanwhile is refused instead of being pinned unseen.
 pub(crate) fn pin(
@@ -173,31 +219,71 @@ pub(crate) fn pin(
         } else {
             (None, None, file.original_filename.clone(), None)
         };
-    match *locator {
+    let readable = || {
+        snapshot.is_some_and(|snapshot| {
+            crate::attachment_previews::open_snapshot(conn, &snapshot).is_ok()
+        })
+    };
+    let extension = crate::attachments::attachment_extension(&filename);
+    match locator {
         FileLocator::Whole => {}
-        FileLocator::ImageRegion {
+        &FileLocator::ImageRegion {
             x,
             y,
             width,
             height,
         } => {
-            let inside = |start: u32, size: u32| {
-                start
-                    .checked_add(size)
-                    .is_some_and(|end| end <= REGION_SCALE)
-            };
-            if !inside(x, width) || !inside(y, height) {
-                return Err(Error::FileLocation("the region is outside the image"));
-            }
-            let extension = crate::attachments::attachment_extension(&filename);
+            region_inside(x, y, width, height)?;
             if AttachmentFamily::from_extension(&extension) != AttachmentFamily::Image {
                 return Err(Error::FileLocation("only an image has regions"));
             }
-            let readable = snapshot.is_some_and(|snapshot| {
-                crate::attachment_previews::open_snapshot(conn, &snapshot).is_ok()
-            });
-            if !readable {
+            if !readable() {
                 return Err(Error::FileLocation("the image cannot be read"));
+            }
+        }
+        FileLocator::PdfRegion {
+            page,
+            x,
+            y,
+            width,
+            height,
+            excerpt,
+        } => {
+            region_inside(*x, *y, *width, *height)?;
+            if *page == 0 {
+                return Err(Error::FileLocation("PDF pages start at 1"));
+            }
+            within(excerpt, EXCERPT_LIMIT)?;
+            if !extension.eq_ignore_ascii_case("pdf") {
+                return Err(Error::FileLocation("only a PDF has pages"));
+            }
+            if !readable() {
+                return Err(Error::FileLocation("the PDF cannot be read"));
+            }
+        }
+        FileLocator::HtmlPassage {
+            page,
+            selector,
+            quote,
+            heading,
+            excerpt,
+        } => {
+            if page.is_empty() || selector.is_empty() {
+                return Err(Error::FileLocation("name the page and the place in it"));
+            }
+            within(page, PATH_LIMIT)?;
+            within(selector, PATH_LIMIT)?;
+            within(quote, QUOTE_LIMIT)?;
+            within(heading, HEADING_LIMIT)?;
+            within(excerpt, EXCERPT_LIMIT)?;
+            if !["html", "htm", "zip"]
+                .iter()
+                .any(|kind| extension.eq_ignore_ascii_case(kind))
+            {
+                return Err(Error::FileLocation("only an HTML report has passages"));
+            }
+            if !readable() {
+                return Err(Error::FileLocation("the report cannot be read"));
             }
         }
     }
@@ -205,7 +291,7 @@ pub(crate) fn pin(
         revision_id,
         payload_id,
         filename,
-        locator: *locator,
+        locator: locator.clone(),
     })
 }
 

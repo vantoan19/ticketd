@@ -483,7 +483,7 @@ enum AttachmentStateArg {
 
 #[derive(Subcommand)]
 enum DiscussionCommand {
-    /// List the discussions of a Document or a File, oldest first
+    /// List the discussions of a Document, a Ticket, a File or a Plan, oldest first
     List {
         #[command(flatten)]
         source: SourceArgs,
@@ -505,8 +505,8 @@ enum DiscussionCommand {
         #[arg(long, default_value_t = 0)]
         offset: u32,
     },
-    /// Start a discussion on a Document or a passage of it (--quote), or on a File or a
-    /// region of an image (--region)
+    /// Start a discussion on a Document, Ticket or update (--quote for a passage), on a File
+    /// or a region of an image (--region), or on a Plan
     Comment {
         #[command(flatten)]
         source: SourceArgs,
@@ -570,23 +570,42 @@ enum DiscussionCommand {
 
 /// The record that owns the discussions.
 #[derive(clap::Args)]
-#[group(required = true, multiple = false)]
+#[group(required = true, multiple = true)]
 struct SourceArgs {
     /// The Document the discussions are on
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["attachment", "ticket", "update", "plan"])]
     document: Option<String>,
     /// The File (Attachment ID) the discussions are on
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["ticket", "update", "plan"])]
     attachment: Option<String>,
+    /// The Plan the discussions are on; a requirement in its spec is on the spec Document
+    #[arg(long, conflicts_with_all = ["ticket", "update"])]
+    plan: Option<String>,
+    /// The Ticket whose description or updates the discussions are on
+    #[arg(long)]
+    ticket: Option<String>,
+    /// One of that Ticket's updates, by Activity id
+    #[arg(long, requires = "ticket")]
+    update: Option<String>,
 }
 
 impl SourceArgs {
-    fn source(self) -> DiscussionSource {
-        match (self.document, self.attachment) {
-            (Some(id), _) => DiscussionSource::document(id),
-            // The group requires one of the two.
-            (None, id) => DiscussionSource::attachment(id.unwrap_or_default()),
+    fn source(self, workspace: &Workspace) -> Result<DiscussionSource, ticketd_core::Error> {
+        if let Some(id) = self.document {
+            return Ok(DiscussionSource::document(id));
         }
+        if let Some(id) = self.attachment {
+            return Ok(DiscussionSource::attachment(id));
+        }
+        if let Some(id) = self.plan {
+            return Ok(DiscussionSource::plan(id));
+        }
+        // The group and `requires` leave only the Ticket.
+        let ticket = workspace.show_ticket(&self.ticket.unwrap_or_default())?.id;
+        Ok(match self.update {
+            Some(update) => DiscussionSource::ticket_update(&ticket, &update),
+            None => DiscussionSource::ticket(ticket),
+        })
     }
 }
 
@@ -843,7 +862,7 @@ enum Command {
     /// Comment on Documents and passages (no Chat is started)
     Discussion {
         #[command(subcommand)]
-        command: DiscussionCommand,
+        command: Box<DiscussionCommand>,
     },
     /// Manage a personal ticket reminder (times require an RFC 3339 offset)
     Reminder {
@@ -2460,9 +2479,18 @@ fn conformance_skip(raw: &str) -> Result<(String, String), String> {
 impl Command {
     fn replayable_request_id(&self) -> Option<&str> {
         match self {
-            Self::Discussion {
-                command: DiscussionCommand::Ticket { request_id, .. },
-            } => Some(request_id),
+            Self::Discussion { command } => match command.as_ref() {
+                DiscussionCommand::Ticket { request_id, .. } => Some(request_id),
+                DiscussionCommand::Comment {
+                    comment: CommentArgs { request_id, .. },
+                    ..
+                }
+                | DiscussionCommand::Reply {
+                    comment: CommentArgs { request_id, .. },
+                    ..
+                } => request_id.as_deref(),
+                _ => None,
+            },
             Self::Write { request_id, .. }
             | Self::Activity {
                 command:
@@ -2481,17 +2509,6 @@ impl Command {
                     | DocumentCommand::Change { request_id, .. }
                     | DocumentCommand::LinkTicket { request_id, .. }
                     | DocumentCommand::UnlinkTicket { request_id, .. },
-            }
-            | Self::Discussion {
-                command:
-                    DiscussionCommand::Comment {
-                        comment: CommentArgs { request_id, .. },
-                        ..
-                    }
-                    | DiscussionCommand::Reply {
-                        comment: CommentArgs { request_id, .. },
-                        ..
-                    },
             }
             | Self::Attachment {
                 command:
@@ -2863,14 +2880,14 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             }
         },
         Command::Memory { command } => memory_command(&mut workspace, origin, command)?,
-        Command::Discussion { command } => match command {
+        Command::Discussion { command } => match *command {
             DiscussionCommand::List {
                 source,
                 resolved,
                 limit,
                 offset,
             } => serde_json::to_string(&workspace.discussions(
-                &source.source(),
+                &source.source(&workspace)?,
                 resolved,
                 limit,
                 offset,
@@ -2885,7 +2902,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 comment,
             } => {
                 let body = read_content(comment.body, comment.body_file)?.unwrap_or_default();
-                let source = source.source();
+                let source = source.source(&workspace)?;
                 let request = match region.region {
                     Some(locator) => WriteRequest::StartFileDiscussion {
                         attachment_id: source.id,

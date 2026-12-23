@@ -64,7 +64,7 @@ and pin commands are available under `document --help`.
 For retryable Activity and Document writes and guarded body edits, load
 `ticketd skills get writes`.
 
-## Discussions on Documents
+## Discussions on Documents and Plans
 
 ```sh
 ticketd discussion list --document DOCUMENT_ID
@@ -84,6 +84,10 @@ whole Document. The quote is the text as it reads, without Markdown marks; add
 `attached`, `ambiguous` or `missing` after edits; relocate only when the person
 asks, to another quote or with `--whole`.
 
+`list` and `comment` take `--plan PLAN_ID` for a discussion about a whole Plan. Discuss
+a requirement on the Plan's spec Document (`spec_document_id` in `plan show`), so the
+Plan and the spec share one discussion. An archived Plan's discussions are read-only.
+
 Use `discussion ticket` only when the person asks for that outcome. Keep its
 `--request-id`: if the reply is lost, run `discussion outcome UUID` before trying
 again. `null` means nothing was saved.
@@ -100,6 +104,8 @@ ticketd discussion comment --attachment ATTACHMENT_ID --region 1000,2000,500,250
 pinned to the revision and bytes reviewed: `anchor_state` becomes `changed` after a
 replacement and `unavailable` when those bytes cannot be read. Relocate only when
 the person asks, with `--region` or `--whole`; `file.original` keeps the first pin.
+A location picked in a preview reads as `pdf_region` (page, region, `excerpt`) or
+`html_passage` (page, `selector`, `quote`, `heading`, `excerpt`); only the desktop picks them.
 
 ## Advice between Agents
 

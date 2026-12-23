@@ -21,8 +21,11 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import type { ChangeTarget } from "@/lib/api/discussion-changes";
+import { Changes } from "./Changes";
 import { agentRequests, type AgentRequest } from "@/lib/api/agent-requests";
 import { AskComposer } from "./AskComposer";
+import { askOn } from "./surface";
 import { useKept } from "./kept";
 import { RequestStatus } from "./RequestStatus";
 import { CreateTicketForm, Outcomes } from "./Outcomes";
@@ -37,6 +40,8 @@ export function Thread({
   discussion,
   readOnly,
   selection,
+  canSelect = true,
+  whole = "Document",
   reloadKey,
   write,
   onShow,
@@ -48,7 +53,12 @@ export function Thread({
 }: {
   discussion: Discussion;
   readOnly: boolean;
+  /** A passage selected in this thread's own source. */
   selection: NewSelection | null;
+  /** False where the source's text is not on screen to select from. */
+  canSelect?: boolean;
+  /** What a discussion on no passage is on. */
+  whole?: string;
   reloadKey: string;
   write: Write;
   onShow?: () => void;
@@ -137,11 +147,15 @@ export function Thread({
       setReply("");
   };
 
-  const ask = async (agentId: string, excluded: string[]) => {
+  const ask = async (
+    agentId: string,
+    excluded: string[],
+    change: ChangeTarget | null,
+  ) => {
     const words = reply.trim();
     if (!words) return false;
     const sent = await write(
-      JSON.stringify(["ask", id, agentId, excluded, words]),
+      JSON.stringify(["ask", id, agentId, excluded, change, words]),
       "send to the Agent",
       (requestId) =>
         agentRequests.send(target, {
@@ -149,15 +163,18 @@ export function Thread({
           agentId,
           question: words,
           excluded,
+          change,
         }),
     );
     if (sent) setReply("");
     return sent;
   };
+  const { kind } = discussion.source;
   const target = {
     discussionId: id,
-    documentId:
-      discussion.source.kind === "document" ? discussion.source.id : null,
+    ...(kind === "attachment"
+      ? { documentId: null }
+      : askOn(discussion.source)),
     selection: null,
   };
   const stop = (requestId: string) =>
@@ -169,8 +186,11 @@ export function Thread({
   const hidden = discussion.entry_count - 1;
 
   return (
-    <li ref={row} className="document-discussion">
+    <li ref={row} className="document-discussion" data-discussion={id}>
       {location}
+      {discussion.source.kind === "ticket_update" && (
+        <span className="document-discussion-author">On an update</span>
+      )}
       {anchor && (
         <>
           <blockquote>{anchor.original_quote}</blockquote>
@@ -200,6 +220,13 @@ export function Thread({
           More replies
         </Button>
       )}
+      <Changes
+        discussionId={id}
+        outcomes={discussion.outcomes}
+        reloadKey={reloadKey}
+        readOnly={readOnly}
+        onRecorded={onSaved}
+      />
       <Outcomes outcomes={discussion.outcomes} onOpenTicket={onOpenTicket} />
       <div className="document-discussion-actions">
         {!showAll && (hidden > 0 || !readOnly) && (
@@ -252,22 +279,25 @@ export function Thread({
         {moves}
         {!readOnly && changed && (
           <>
-            <Button
-              type="button"
-              variant="outline"
-              size="compact"
-              disabled={!selection}
-              title={selection ? undefined : "Select the new text first"}
-              onClick={() =>
-                void write(
-                  JSON.stringify(["relocate", id, selection]),
-                  "move the comment",
-                  (requestId) => discussions.relocate(id, selection, requestId),
-                )
-              }
-            >
-              Move to selection
-            </Button>
+            {canSelect && (
+              <Button
+                type="button"
+                variant="outline"
+                size="compact"
+                disabled={!selection}
+                title={selection ? undefined : "Select the new text first"}
+                onClick={() =>
+                  void write(
+                    JSON.stringify(["relocate", id, selection]),
+                    "move the comment",
+                    (requestId) =>
+                      discussions.relocate(id, selection, requestId),
+                  )
+                }
+              >
+                Move to selection
+              </Button>
+            )}
             <Button
               type="button"
               variant="ghost"
@@ -280,7 +310,8 @@ export function Thread({
                 )
               }
             >
-              Move to whole Document
+              Move to whole{" "}
+              {discussion.source.kind === "ticket_update" ? "update" : whole}
             </Button>
           </>
         )}
@@ -299,6 +330,7 @@ export function Thread({
       {showAll && !readOnly && (
         <AskComposer
           keptKey={id}
+          changeDocumentId={target.documentId}
           target={target}
           defaultAgentId={requests.at(-1)?.agent_id ?? null}
           label="Your reply"
@@ -310,6 +342,7 @@ export function Thread({
           {...(discussion.source.kind === "attachment" && {
             quotedFrom: "About this File",
           })}
+          {...(kind === "plan" && { quotedFrom: "About this Plan" })}
           placeholder="Reply"
         />
       )}

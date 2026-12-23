@@ -1,5 +1,5 @@
-//! Tauri commands for discussions on a Document or a File. Reading or writing one never starts a
-//! Chat or a Turn.
+//! Tauri commands for discussions on a Document, Ticket, update, File or Plan. Reading or
+//! writing one never starts a Chat or a Turn.
 
 use super::{BridgeFailure, open_workspace};
 use ticketd_core::{
@@ -25,19 +25,14 @@ fn discussion_of(result: WriteResult) -> Result<Discussion, BridgeFailure> {
 }
 
 #[tauri::command]
-fn document_discussions(
-    document_id: String,
+fn source_discussions(
+    source: DiscussionSource,
     include_resolved: bool,
     offset: u32,
 ) -> Result<DiscussionPage, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| {
-            workspace.discussions(
-                &DiscussionSource::document(document_id),
-                include_resolved,
-                THREADS_PER_PAGE,
-                offset,
-            )
+            workspace.discussions(&source, include_resolved, THREADS_PER_PAGE, offset)
         })
         .map_err(BridgeFailure::from)
 }
@@ -51,7 +46,7 @@ fn discussion_thread(id: String, offset: u32) -> Result<DiscussionThread, Bridge
 
 #[tauri::command]
 fn discussion_start(
-    document_id: String,
+    source: DiscussionSource,
     selection: Option<NewSelection>,
     body: String,
     request_id: String,
@@ -59,7 +54,7 @@ fn discussion_start(
     discussion_of(write(
         &request_id,
         WriteRequest::StartDiscussion {
-            source: DiscussionSource::document(document_id),
+            source,
             selection,
             body,
             agent: None,
@@ -208,7 +203,7 @@ fn ticket_discussion_origins(
 }
 
 command_family![
-    document_discussions: blocking,
+    source_discussions: blocking,
     discussion_thread: blocking,
     discussion_start: blocking,
     discussion_reply: blocking,

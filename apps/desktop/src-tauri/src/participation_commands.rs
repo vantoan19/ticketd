@@ -3,23 +3,30 @@
 
 use serde::Serialize;
 use tauri::State;
-use ticketd_core::{AgentRequest, ChatAgents, ContextSection, DiscussionSource, NewSelection};
+use ticketd_core::{
+    AgentRequest, ChangeRequest, ChatAgents, ContextSection, DiscussionOutcome, DiscussionSource,
+    NewSelection,
+};
 
 use super::{BridgeFailure, open_workspace};
 use crate::chat_commands::ChatBridge;
-use crate::chats::{AgentSend, ChatFailure, FileAsk};
+use crate::chats::{AgentSend, ChatFailure, FileAsk, asked_on};
 
 /// The discussion a Chat answers, and the record it leads back to.
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatSource {
     pub discussion_id: String,
     pub source: DiscussionSource,
+    /// Set when the source is on a Ticket, which opens by reference.
+    pub ticket_reference: Option<String>,
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // One per part of the send being previewed.
 fn agent_context_preview(
     discussion_id: Option<String>,
     document_id: Option<String>,
+    source: Option<DiscussionSource>,
     selection: Option<NewSelection>,
     file: Option<FileAsk>,
     agent_id: String,
@@ -39,7 +46,7 @@ fn agent_context_preview(
                 &excluded,
             ),
             (None, None) => workspace.preview_new_discussion_context(
-                document_id.as_deref().unwrap_or_default(),
+                &asked_on(document_id.as_deref(), source.as_ref()),
                 selection.as_ref(),
                 &agent_id,
                 &question,
@@ -73,9 +80,12 @@ fn chat_source(chat_id: String) -> Result<Option<ChatSource>, BridgeFailure> {
                 return Ok(None);
             };
             let discussion = workspace.discussion(&discussion_id, 1, 0)?.discussion;
+            let source = discussion.source;
+            let ticket_reference = workspace.discussion_ticket_reference(&source)?;
             Ok(Some(ChatSource {
                 discussion_id,
-                source: discussion.source,
+                source,
+                ticket_reference,
             }))
         })
         .map_err(BridgeFailure::from)
@@ -104,11 +114,32 @@ async fn agent_request_stop(
     bridge.chats().stop_agent_request(&request_id).await
 }
 
+#[tauri::command]
+fn discussion_change_requests(discussion_id: String) -> Result<Vec<ChangeRequest>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.change_requests(&discussion_id))
+        .map_err(BridgeFailure::from)
+}
+
+/// The person's confirmation of what they reviewed. The target is read again first.
+#[tauri::command]
+fn discussion_record_change(
+    request_id: String,
+    revision: String,
+    partial: bool,
+) -> Result<DiscussionOutcome, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| workspace.record_change_outcome(&request_id, &revision, partial))
+        .map_err(BridgeFailure::from)
+}
+
 command_family![
     agent_context_preview: blocking,
     discussion_agent_requests: blocking,
     discussion_chat: blocking,
     chat_source: blocking,
+    discussion_change_requests: blocking,
+    discussion_record_change: blocking,
     chat_agents: blocking,
     agent_request_send,
     agent_request_stop,

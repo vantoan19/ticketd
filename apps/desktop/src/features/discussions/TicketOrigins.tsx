@@ -4,7 +4,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
-import { DocumentNavigation } from "@/features/documents/navigation";
+import {
+  DocumentNavigation,
+  PlanNavigation,
+} from "@/features/documents/navigation";
 import { RailSection } from "@/features/tickets/RailSection";
 import {
   discussions,
@@ -16,18 +19,22 @@ import {
 } from "@/lib/api/describe-failure";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { returnToDiscussion } from "./return-to";
+import { recordOf } from "./surface";
 import "./discussions.css";
 
 export function TicketOrigins({
   reference,
   revision,
+  onOpenTicket,
 }: {
   reference: string;
   /** Changes when the stored ticket does. */
   revision: string | number;
+  onOpenTicket?: ((reference: string) => void) | undefined;
 }) {
   const changes = useWorkspaceChange();
   const openDocument = useContext(DocumentNavigation);
+  const openPlan = useContext(PlanNavigation);
   const [version, setVersion] = useState(0);
   const [viewing, setViewing] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<{
@@ -68,10 +75,13 @@ export function TicketOrigins({
   return (
     <RailSection label="From discussion">
       <ul className="ticket-origins">
-        {loaded.origins.map(({ outcome, discussion, source_title }) => {
+        {loaded.origins.map((origin) => {
+          const { outcome, discussion, source_title } = origin;
+          const ticket = origin.source_ticket_reference;
           const state = discussion.anchor_state.state;
           const { kind, id } = discussion.source;
           const file = kind === "attachment";
+          const open = kind === "plan" ? openPlan : openDocument;
           return (
             <li key={outcome.id}>
               {outcome.quote && <blockquote>{outcome.quote}</blockquote>}
@@ -88,14 +98,15 @@ export function TicketOrigins({
                 type="button"
                 variant="link"
                 size="inline"
-                disabled={!file && !openDocument}
+                disabled={!file && !(ticket ? onOpenTicket : open)}
                 onClick={() => {
                   returnToDiscussion({
-                    sourceId: id,
+                    sourceId: recordOf(discussion.source),
                     discussionId: discussion.id,
                   });
                   if (file) setViewing(id);
-                  else openDocument?.(id);
+                  else if (ticket) onOpenTicket?.(ticket);
+                  else open?.(id);
                 }}
               >
                 Open discussion in {source_title}

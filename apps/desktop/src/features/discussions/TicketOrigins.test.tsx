@@ -8,7 +8,10 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DocumentNavigation } from "@/features/documents/navigation";
+import {
+  DocumentNavigation,
+  PlanNavigation,
+} from "@/features/documents/navigation";
 import {
   discussions,
   type TicketDiscussionOrigin,
@@ -28,10 +31,13 @@ vi.mock("@/features/attachments/AttachmentPreview", () => ({
 
 const origin: TicketDiscussionOrigin = {
   source_title: "Payments",
+  source_ticket_reference: null,
   outcome: {
     id: "a1",
     discussion_id: "d1",
     kind: "ticket",
+    revision: null,
+    partial: false,
     target_id: "t1",
     quote: "retry automatically",
     editing_agent: null,
@@ -113,6 +119,28 @@ describe("A ticket's originating discussion", () => {
     expect(asked.result.current).toBe("d1");
   });
 
+  it("opens the Ticket a discussion is on", async () => {
+    vi.mocked(discussions.ticketOrigins).mockResolvedValue([
+      {
+        ...origin,
+        source_title: "T-9 Checkout",
+        source_ticket_reference: "T-9",
+        discussion: {
+          ...origin.discussion,
+          source: { kind: "ticket_update", id: "t9/a1" },
+        },
+      },
+    ]);
+    const openTicket = vi.fn();
+    render(
+      <TicketOrigins reference="T-1" revision="1" onOpenTicket={openTicket} />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Checkout/ }));
+    expect(openTicket).toHaveBeenCalledWith("T-9");
+    const asked = renderHook(() => useReturnedDiscussion("t9"));
+    expect(asked.result.current).toBe("d1");
+  });
+
   it("takes no room on a ticket made some other way", async () => {
     vi.mocked(discussions.ticketOrigins).mockResolvedValue([]);
     const { container } = show();
@@ -124,5 +152,28 @@ describe("A ticket's originating discussion", () => {
     vi.mocked(discussions.ticketOrigins).mockRejectedValue(new Error("locked"));
     show();
     expect(await screen.findByRole("alert")).toBeTruthy();
+  });
+
+  it("opens a Plan's discussion on the Plan", async () => {
+    vi.mocked(discussions.ticketOrigins).mockResolvedValue([
+      {
+        ...origin,
+        discussion: {
+          ...origin.discussion,
+          source: { kind: "plan", id: "plan-1" },
+          anchor_state: { state: "whole" },
+        },
+      },
+    ]);
+    const openPlan = vi.fn();
+    render(
+      <PlanNavigation.Provider value={openPlan}>
+        <TicketOrigins reference="T-1" revision="1" />
+      </PlanNavigation.Provider>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /Payments/ }));
+
+    expect(openPlan).toHaveBeenCalledWith("plan-1");
   });
 });
