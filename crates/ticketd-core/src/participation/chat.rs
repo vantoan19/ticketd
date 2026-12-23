@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use super::{agent_sections, held, input_of, stored};
+use super::{defaults_section, held, input_of, stored};
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::{AddressedInput, Addressing, Error, Workspace};
 
@@ -186,13 +186,20 @@ impl Workspace {
             .collect::<Result<Vec<_>, _>>()?;
         for (request_id, recipient) in requests {
             if input_of(&self.connection, &request_id)?.as_deref() == Some(message_id) {
-                return self.guest_addressing(chat_id, recipient).map(Some);
+                return self
+                    .guest_addressing(chat_id, message_id, recipient)
+                    .map(Some);
             }
         }
         Ok(None)
     }
 
-    fn guest_addressing(&self, chat_id: &str, to: Recipient) -> Result<Addressing, Error> {
+    fn guest_addressing(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+        to: Recipient,
+    ) -> Result<Addressing, Error> {
         let agent = match self.agent(&to.agent_id) {
             Ok(agent) => agent,
             Err(Error::AutomationAgentNotFound(_)) => {
@@ -207,17 +214,30 @@ impl Workspace {
         }
         // A session is only resumed for the Project it was opened under. A discussion's
         // Chat keeps one session per Agent, shared with requests from the discussion.
-        let project = match self.chat_discussion(chat_id)? {
-            Some(_) => None,
-            None => self.resolve_chat_project(chat_id)?,
+        let (participant, project) = match self.chat_discussion(chat_id)? {
+            Some(discussion) => (agent.id.clone(), self.discussion_project(&discussion)?),
+            None => match self.resolve_chat_project(chat_id)? {
+                Some(project) => (
+                    format!("{}/project:{}", agent.id, project.id),
+                    Some(project.id),
+                ),
+                None => (agent.id.clone(), None),
+            },
         };
-        let participant = match project {
-            Some(project) => format!("{}/project:{}", agent.id, project.id),
-            None => agent.id.clone(),
-        };
+        let mut sections = vec![defaults_section(&agent)];
+        sections.extend(self.memory_sections(
+            &agent.id,
+            project.as_deref(),
+            harness,
+            &self.chat_input_text(message_id)?,
+            None,
+        )?);
+        let retire_session =
+            self.session_holds_withdrawn_memory(chat_id, &participant, project.as_deref(), &[])?;
         Ok(Addressing::Addressed(AddressedInput {
             participant,
-            sections: agent_sections(&agent),
+            sections,
+            retire_session,
         }))
     }
 }

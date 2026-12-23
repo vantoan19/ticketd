@@ -3,6 +3,7 @@
 mod command_dispatch;
 
 mod agent_commands;
+mod agent_memory_commands;
 mod agent_skills;
 mod attachment_commands;
 mod attachment_media;

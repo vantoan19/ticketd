@@ -23,23 +23,26 @@ fn agent_context_preview(
     selection: Option<NewSelection>,
     file: Option<FileAsk>,
     agent_id: String,
+    question: String,
     excluded: Vec<String>,
 ) -> Result<Vec<ContextSection>, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| match (&discussion_id, &file) {
-            (Some(id), _) => workspace.preview_agent_context(id, &agent_id, &excluded),
+            (Some(id), _) => workspace.preview_agent_context(id, &agent_id, &question, &excluded),
             (None, Some(file)) => workspace.preview_new_file_discussion_context(
                 &file.attachment_id,
                 file.revision_id.as_deref(),
                 &file.locator,
                 file.expected_locator.as_deref(),
                 &agent_id,
+                &question,
                 &excluded,
             ),
             (None, None) => workspace.preview_new_discussion_context(
                 document_id.as_deref().unwrap_or_default(),
                 selection.as_ref(),
                 &agent_id,
+                &question,
                 &excluded,
             ),
         })

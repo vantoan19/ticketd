@@ -12,6 +12,7 @@ mod hosted_agent;
 mod instructions_command;
 mod json_output;
 mod logging;
+mod memory_command;
 mod output;
 mod path_errors;
 mod plan_records;

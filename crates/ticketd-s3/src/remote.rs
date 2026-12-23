@@ -50,6 +50,7 @@ fn subfolder(kind: RemoteKind) -> &'static str {
         RemoteKind::Project => "projects",
         RemoteKind::Automation => "automations",
         RemoteKind::AutomationAgent => "automation_agents",
+        RemoteKind::AgentMemory => "agent_memories",
         RemoteKind::TicketTagLayout => "ticket_tag_layouts",
         RemoteKind::AttachmentTags => "attachment_tags",
         RemoteKind::TicketTagAppearance => "ticket_tag_appearances",
@@ -71,6 +72,7 @@ fn extension(kind: RemoteKind) -> &'static str {
         | RemoteKind::Automation
         | RemoteKind::WorkspaceInstructions
         | RemoteKind::AutomationAgent
+        | RemoteKind::AgentMemory
         | RemoteKind::TicketTagLayout
         | RemoteKind::AttachmentTags
         | RemoteKind::RecordOrigin
@@ -89,6 +91,7 @@ fn content_type(kind: RemoteKind) -> &'static str {
         | RemoteKind::Automation
         | RemoteKind::WorkspaceInstructions
         | RemoteKind::AutomationAgent
+        | RemoteKind::AgentMemory
         | RemoteKind::TicketTagLayout
         | RemoteKind::AttachmentTags
         | RemoteKind::RecordOrigin

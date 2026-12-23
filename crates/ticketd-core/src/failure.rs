@@ -81,6 +81,9 @@ impl Error {
     pub fn diagnostic_name(&self) -> &'static str {
         match self {
             Self::ActivityNotFound(_) => "activity_not_found",
+            Self::AgentMemoryNotFound(_) => "agent_memory_not_found",
+            Self::InvalidAgentMemory(_) => "invalid_agent_memory",
+            Self::NoHomeChat => "no_home_chat",
             Self::DiscussionNotFound(_) => "discussion_not_found",
             Self::CommentNotFound(_) => "comment_not_found",
             Self::EmptyComment => "empty_comment",
@@ -341,6 +344,7 @@ impl Error {
             | Self::ProjectNotFound(_)
             | Self::EvidenceNotFound(_)
             | Self::ActivityNotFound(_)
+            | Self::AgentMemoryNotFound(_)
             | Self::DiscussionNotFound(_)
             | Self::CommentNotFound(_)
             | Self::AutomationAgentNotFound(_)
@@ -357,6 +361,8 @@ impl Error {
             | Self::AgentHomeChanged
             | Self::InvalidAgent(_)
             | Self::InvalidAutomationAgent(_)
+            | Self::InvalidAgentMemory(_)
+            | Self::NoHomeChat
             | Self::AutomationAgentInUse(_)
             | Self::AutomationRun(_)
             | Self::AutomationRunAutomationDeleted

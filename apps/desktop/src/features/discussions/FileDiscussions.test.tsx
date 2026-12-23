@@ -133,6 +133,11 @@ beforeEach(() => {
   listed();
   vi.mocked(agentsClient.list).mockResolvedValue([]);
   vi.mocked(agentRequests.list).mockResolvedValue([]);
+  vi.mocked(discussions.thread).mockImplementation(async () => ({
+    discussion: discussion(),
+    entries: [discussion().first_entry!],
+    next_offset: null,
+  }));
   vi.mocked(discussions.startFile).mockResolvedValue(discussion());
   vi.mocked(discussions.relocateFile).mockResolvedValue(discussion());
 });

@@ -8,9 +8,10 @@ use clap::{Args, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use std::io::{Read, Write};
 use ticketd_core::{
     ActivityPatch, Availability, BatchOperation, ContextOptions, DiscussionSource, DocumentPatch,
-    EvidenceInput, EvidenceKind, FileLocator, LibraryTagFilter, NewSelection, OutcomeTicket,
-    ProjectRemoteChange, RestoreOutcome, Status, TagCollection, TicketFilter, TicketPatch,
-    TicketTagGroupFilter, TicketWorkAction, Workspace, WriteRequest, WriteResult,
+    EvidenceInput, EvidenceKind, FileLocator, LibraryTagFilter, MemoryScope, NewAgentMemory,
+    NewSelection, OutcomeTicket, ProjectRemoteChange, RestoreOutcome, Status, TagCollection,
+    TicketFilter, TicketPatch, TicketTagGroupFilter, TicketWorkAction, Workspace, WriteRequest,
+    WriteResult,
 };
 
 mod instructions;
@@ -130,6 +131,65 @@ fn non_blank_target(value: &str) -> Result<String, String> {
     } else {
         Ok(trimmed.to_owned())
     }
+}
+
+#[derive(Subcommand)]
+enum MemoryCommand {
+    /// List what one Agent remembers, suggestions first
+    List {
+        /// The Agent's ID or @handle
+        owner: String,
+    },
+    /// Show one memory
+    Show { id: String },
+    /// From an Agent's Home Chat, offer a fact for the person to save or dismiss
+    #[command(group(clap::ArgGroup::new("scope").required(true).args(["project", "all_projects"])))]
+    Suggest {
+        /// The fact, up to 1000 characters
+        #[arg(long, allow_hyphen_values = true)]
+        text: String,
+        /// Apply it in this Project only
+        #[arg(long)]
+        project: Option<String>,
+        /// Apply it in every Project
+        #[arg(long)]
+        all_projects: bool,
+    },
+    /// Remember a fact for an Agent
+    #[command(group(clap::ArgGroup::new("scope").required(true).args(["project", "all_projects"])))]
+    Add {
+        /// The Agent's ID or @handle
+        owner: String,
+        /// The fact, up to 1000 characters
+        #[arg(long, allow_hyphen_values = true)]
+        text: String,
+        /// Apply it in this Project only
+        #[arg(long)]
+        project: Option<String>,
+        /// Apply it in every Project
+        #[arg(long)]
+        all_projects: bool,
+        /// A ticketd:// link to where it was taught
+        #[arg(long = "from")]
+        from: Option<String>,
+    },
+    /// Change a memory's text or where it applies; also settles a conflicted one
+    #[command(group(clap::ArgGroup::new("scope").args(["project", "all_projects"])))]
+    #[command(group(clap::ArgGroup::new("change").required(true).multiple(true).args(["text", "project", "all_projects"])))]
+    Edit {
+        id: String,
+        /// The new text
+        #[arg(long, allow_hyphen_values = true)]
+        text: Option<String>,
+        /// Apply it in this Project only
+        #[arg(long)]
+        project: Option<String>,
+        /// Apply it in every Project
+        #[arg(long)]
+        all_projects: bool,
+    },
+    /// Forget a memory on every synced desktop
+    Forget { id: String },
 }
 
 #[derive(Subcommand)]
@@ -774,6 +834,11 @@ enum Command {
     Document {
         #[command(subcommand)]
         command: DocumentCommand,
+    },
+    /// Manage what your saved Agents remember (not available to Chats or Automations)
+    Memory {
+        #[command(subcommand)]
+        command: MemoryCommand,
     },
     /// Comment on Documents and passages (no Chat is started)
     Discussion {
@@ -2122,6 +2187,7 @@ fn argument_help(parents: &[String], id: &str) -> Option<&'static str> {
     let group = parents.get(1).map(String::as_str).unwrap_or("");
     Some(match id {
         "id" => match group {
+            "memory" => "The memory ID (see `memory list`)",
             "attachment" => "The Attachment ID (see `attachment list`)",
             "document" => "The Document ID (see `document recent` or `document search`)",
             "plan" => "The Plan ID (see `plan list`)",
@@ -2228,6 +2294,91 @@ impl Origin {
             call_id: ticketd_core::harnesses::call_key(read),
         }
     }
+}
+
+/// Memories belong to their Agent and are managed by the person, so the harness of a
+/// Chat or an Automation run cannot read them through this command. It is a guard for
+/// well-behaved harnesses: a tool with the Workspace file can read more.
+fn memory_command(
+    workspace: &mut Workspace,
+    origin: &Origin,
+    command: MemoryCommand,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let scope = |project: Option<String>, all_projects: bool| match project {
+        Some(project_id) => Some(MemoryScope::Project { project_id }),
+        None => all_projects.then_some(MemoryScope::AllProjects),
+    };
+    // The one thing a harness may do: offer a fact from its Agent's Home Chat.
+    if let MemoryCommand::Suggest {
+        text,
+        project,
+        all_projects,
+    } = command
+    {
+        let chat_id = origin
+            .chat_id
+            .as_deref()
+            .filter(|_| origin.automation_run_id.is_none())
+            .ok_or("only an Agent's Home Chat can offer a memory")?;
+        let scope = scope(project, all_projects).ok_or("choose a Project or --all-projects")?;
+        let offered = workspace.suggest_home_chat_memory(
+            chat_id,
+            NewAgentMemory {
+                text,
+                scope,
+                source: None,
+            },
+        )?;
+        return Ok(serde_json::json!({ "suggested": offered.id }).to_string());
+    }
+    if origin.chat_id.is_some() || origin.automation_run_id.is_some() {
+        return Err("Agent memories are private to their owner and are not available inside a Chat or an Automation.".into());
+    }
+    let memory = match command {
+        MemoryCommand::Suggest { .. } => return Err("the suggestion was not made".into()),
+        MemoryCommand::List { owner } => {
+            let agent = workspace.find_agent(&owner)?;
+            return Ok(serde_json::to_string(
+                &workspace.agent_memories(&agent.id)?,
+            )?);
+        }
+        MemoryCommand::Show { id } => workspace.agent_memory(&id)?,
+        MemoryCommand::Add {
+            owner,
+            text,
+            project,
+            all_projects,
+            from,
+        } => {
+            let agent = workspace.find_agent(&owner)?;
+            let scope = scope(project, all_projects).ok_or("choose a Project or --all-projects")?;
+            workspace.save_agent_memory(
+                &agent.id,
+                NewAgentMemory {
+                    text,
+                    scope,
+                    source: from,
+                },
+            )?
+        }
+        MemoryCommand::Edit {
+            id,
+            text,
+            project,
+            all_projects,
+        } => {
+            let current = workspace.agent_memory(&id)?;
+            let scope = scope(project, all_projects)
+                .or(current.scope)
+                .ok_or("choose a Project or --all-projects")?;
+            workspace.edit_agent_memory(&id, &text.unwrap_or(current.text), scope)?
+        }
+        MemoryCommand::Forget { id } => {
+            workspace.forget_agent_memory(&id)?;
+            return Ok(serde_json::json!({ "forgotten": id }).to_string());
+        }
+    };
+    Ok(serde_json::to_string(&memory)?)
 }
 
 fn conformance_skip(raw: &str) -> Result<(String, String), String> {
@@ -2639,6 +2790,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 )?)?
             }
         },
+        Command::Memory { command } => memory_command(&mut workspace, origin, command)?,
         Command::Discussion { command } => match command {
             DiscussionCommand::List {
                 source,

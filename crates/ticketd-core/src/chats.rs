@@ -3524,6 +3524,7 @@ pub(crate) fn delete_where(
         "chat_context_receipts",
         "chat_agent_requests",
         "chat_participants",
+        "chat_session_resets",
         "chat_session_participants",
         "chat_background_tasks",
         "chat_sub_agent_runs",

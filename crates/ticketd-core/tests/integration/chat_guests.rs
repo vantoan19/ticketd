@@ -4,7 +4,8 @@
 //! input, gets only their own context and session, and is never replaced by another.
 
 use ticketd_core::{
-    AddressedInput, Addressing, AgentChanges, ChatLink, ChatLinkKind, Error, NewChat, Workspace,
+    AddressedInput, Addressing, AgentChanges, ChatLink, ChatLinkKind, ChatSubmissionIntent,
+    ContextSectionKind, Error, MemoryScope, NewAgentMemory, NewChat, Workspace,
 };
 
 struct Fixture {
@@ -243,4 +244,52 @@ fn a_chat_offers_the_agents_that_run_on_its_app() {
         ["Reviewer"],
         "not {claude}, nor this Home's own Agent"
     );
+}
+
+#[test]
+fn a_guest_gets_only_their_own_memories_and_a_new_session_once_one_is_forgotten() {
+    let mut f = fixture();
+    let (reviewer, payments) = (f.reviewer.clone(), f.payments.clone());
+    let mut teach = |agent: &str, text: &str| {
+        f.workspace
+            .save_agent_memory(
+                agent,
+                NewAgentMemory {
+                    text: text.into(),
+                    scope: MemoryScope::AllProjects,
+                    source: None,
+                },
+            )
+            .unwrap()
+            .id
+    };
+    let memory = teach(&reviewer, "Refunds need two approvals.");
+    teach(&payments, "Refunds settle overnight.");
+    let facts = |input: &AddressedInput| -> Vec<String> {
+        input
+            .sections
+            .iter()
+            .filter(|section| section.kind == ContextSectionKind::Memory)
+            .map(|section| section.body.clone())
+            .collect()
+    };
+
+    let first = f.queue("one", Some(&reviewer), "How do refunds work?");
+    let input = f.addressed(&first);
+    assert_eq!(facts(&input), ["Refunds need two approvals."]);
+    assert!(!input.retire_session);
+    f.workspace
+        .record_chat_submission(&f.chat, &first, "a1", ChatSubmissionIntent::NewTurn)
+        .unwrap();
+    f.workspace
+        .record_chat_context_receipt(&f.chat, "a1", None, &input)
+        .unwrap();
+
+    f.workspace.forget_agent_memory(&memory).unwrap();
+    let second = f.queue("two", Some(&reviewer), "And refunds now?");
+    let input = f.addressed(&second);
+    assert!(facts(&input).is_empty());
+    assert!(input.retire_session);
+    let other = f.queue("three", Some(&payments), "And refunds for you?");
+    assert!(!f.addressed(&other).retire_session);
 }
