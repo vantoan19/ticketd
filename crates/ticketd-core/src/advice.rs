@@ -638,6 +638,11 @@ impl Workspace {
     /// Withdraw everything outstanding for a lead's Chat before anything is stopped.
     /// Answers already given stay. Returns the adviser Chats to stop.
     pub fn cancel_advice(&mut self, lead_chat_id: &str) -> Result<Vec<String>, Error> {
+        let open = "r.lead_chat_id = ?1 AND r.state = 'open'";
+        if stored(&self.connection, open, lead_chat_id)?.is_empty() {
+            // Most Chats asked for nothing, and their Stop must not wait for a write.
+            return self.abandoned_advice_chats(lead_chat_id);
+        }
         self.in_immediate_write(|workspace| {
             workspace.withdraw_advice(lead_chat_id, None)?;
             workspace.abandoned_advice_chats(lead_chat_id)

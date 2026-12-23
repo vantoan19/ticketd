@@ -15,7 +15,11 @@ use sha2::{Digest, Sha256};
 pub(crate) mod chat;
 pub use chat::{ChatAgentChoice, ChatAgentInput, ChatAgents};
 
-use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
+use crate::format::{
+    ChangeToken::Unchanged,
+    Storage, Table,
+    named::{Migration, add_missing_columns},
+};
 use crate::{
     AddressedInput, Addressing, Agent, AnchorState, ChatLink, ChatLinkKind, ChatSettledResult,
     ContextSection, ContextSectionKind, Discussion, DiscussionSource, DiscussionSourceKind, Error,
@@ -67,10 +71,7 @@ pub(crate) const STORAGE: Storage = Storage {
 pub(crate) const RESUME: Migration = Migration {
     id: "participation.resume",
     requires: &["participation.create"],
-    apply: |tx| {
-        tx.execute_batch("ALTER TABLE agent_requests ADD COLUMN resume_command TEXT")?;
-        Ok(())
-    },
+    apply: |tx| add_missing_columns(tx, "agent_requests", &[("resume_command", "TEXT")]),
     tables: &[],
 };
 

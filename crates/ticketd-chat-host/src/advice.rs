@@ -95,8 +95,14 @@ impl AdviceCoordinator {
         let lead = lead_chat_id.to_owned();
         let advisers = self.core(move |core| core.cancel_advice(&lead)).await;
         self.host.stop(lead_chat_id).await?;
-        for chat in advisers? {
-            self.host.stop(&chat).await?;
+        match advisers {
+            Ok(advisers) => {
+                for chat in advisers {
+                    self.host.stop(&chat).await?;
+                }
+            }
+            // The lead is stopped, which is what the person asked for.
+            Err(_) => tracing::warn!("could not withdraw the advice a stopped Chat asked for"),
         }
         Ok(())
     }
