@@ -147,9 +147,14 @@ fn decode((mut proposal, change, state): (Proposal, String, String)) -> Result<P
     proposal.change =
         serde_json::from_str(&change).map_err(|error| Error::InvalidProposal(error.to_string()))?;
     proposal.state = match state.as_str() {
+        "pending" => ProposalState::Pending,
         "accepted" => ProposalState::Accepted,
         "declined" => ProposalState::Declined,
-        _ => ProposalState::Pending,
+        other => {
+            return Err(Error::InvalidProposal(format!(
+                "unknown proposal state {other:?}"
+            )));
+        }
     };
     Ok(proposal)
 }
