@@ -53,6 +53,7 @@ const agent = (id: string, name: string, handle: string): Agent => ({
   instructions: "",
   preferences: "",
   runs_with: { harness: "codex", model: null },
+  advisers: [],
 });
 
 const entry = (body: string, author: string | null = null) => ({

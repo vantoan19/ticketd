@@ -96,7 +96,9 @@ test("advice that timed out can be asked again", async () => {
   bridge.advice = [advice({ state: "timed_out", answer: null })];
   show();
 
-  expect(await screen.findByText("No advice from Payments in time")).toBeTruthy();
+  expect(
+    await screen.findByText("No advice from Payments in time"),
+  ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
   await waitFor(() =>
@@ -124,9 +126,7 @@ test("a stop that was not confirmed says the adviser may still be running", asyn
   ];
   show();
 
-  expect(
-    await screen.findByText("Payments may still be running"),
-  ).toBeTruthy();
+  expect(await screen.findByText("Payments may still be running")).toBeTruthy();
 });
 
 test("saved advice is reused by resuming an answer that never came", async () => {
