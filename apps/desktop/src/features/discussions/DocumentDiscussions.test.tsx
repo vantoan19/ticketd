@@ -214,6 +214,33 @@ describe("Document discussions", () => {
     );
   });
 
+  it("keeps the passage with unsent words when the Document is left", async () => {
+    const first = render(<Harness />);
+    await open();
+    selectText("retried");
+    fireEvent.change(screen.getByRole("textbox", { name: "New comment" }), {
+      target: { value: "Always?" },
+    });
+    first.unmount();
+    window.getSelection()!.removeAllRanges();
+    render(<Harness />);
+    // A click in the text with the panel closed is not a change of passage.
+    act(() => {
+      window.getSelection()!.collapse(screen.getByText(/It is retried/), 0);
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+    await waitFor(() =>
+      expect(discussions.start).toHaveBeenCalledWith(
+        { kind: "document", id: "doc" },
+        { quote: "retried", prefix: "It is ", suffix: " automatically." },
+        "Always?",
+        expect.any(String),
+      ),
+    );
+  });
+
   it("replies, resolves and lists resolved discussions on request", async () => {
     vi.mocked(discussions.list).mockImplementation(async (_id, resolved) =>
       page(

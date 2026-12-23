@@ -97,8 +97,13 @@ export function useDiscussions({
   // Also moves when an Agent's Chat does, so pickup is shown as it happens.
   const { revision } = useChatFeature();
   const [open, setOpen] = useState(false);
-  const [target, setTarget] = useState<Target | null>(null);
   const [draft, setDraft] = useKept(`comment:${source ? source.id : ""}`, "");
+  // The words' place is kept with them.
+  const [target, setTarget] = useKept<Target | null>(
+    `place:comment:${source ? source.id : ""}`,
+    null,
+  );
+  const written = draft.trim() !== "";
   const back = useReturnedDiscussion(source ? recordOf(source) : null);
   const [focus, setFocus] = useState<string | null>(null);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -137,11 +142,13 @@ export function useDiscussions({
       if (!now?.anchorNode || !root.contains(now.anchorNode)) return;
       const at = surface.sourceAt(now.anchorNode);
       const selection = at && readSelection(at.element);
+      // With the panel closed, a click in the text does not take the words' place away.
+      if (!selection && !open && written) return;
       setTarget(at && selection ? { source: at.source, selection } : null);
     };
     owner.addEventListener("selectionchange", read);
     return () => owner.removeEventListener("selectionchange", read);
-  }, [root, surface]);
+  }, [root, surface, open, written, setTarget]);
 
   useMarks(root, items, surface.elementOf);
 
@@ -207,10 +214,13 @@ export function useDiscussions({
     toggle.current?.focus();
   };
   /** Opens the panel to comment on another source in view, such as an update. */
-  const comment = useCallback((on: DiscussionSource) => {
-    setTarget({ source: on, selection: null });
-    setOpen(true);
-  }, []);
+  const comment = useCallback(
+    (on: DiscussionSource) => {
+      setTarget({ source: on, selection: null });
+      setOpen(true);
+    },
+    [setTarget],
+  );
   const elsewhere = target && source && !sameSource(target.source, source);
 
   const button = source && (

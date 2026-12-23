@@ -76,8 +76,11 @@ export function AskComposer({
   onComment,
   onAsk,
   quotedFrom = "Quoted from the Document",
+  blocked = false,
   children,
 }: {
+  /** The draft's place cannot be used; `children` says why. */
+  blocked?: boolean;
   keptKey: string;
   target: AskTarget;
   /** The Agent last asked here, so a follow-up needs no handle. */
@@ -138,6 +141,7 @@ export function AskComposer({
 
   return (
     <Composer
+      blocked={blocked}
       label={label}
       submit={agent ? `Send to ${agent.name}` : comment}
       value={value}
@@ -223,7 +227,7 @@ export function AskComposer({
                   type="button"
                   variant="ghost"
                   size="compact"
-                  disabled={!value.trim()}
+                  disabled={blocked || !value.trim()}
                   onClick={() => void keep()}
                 >
                   Comment only

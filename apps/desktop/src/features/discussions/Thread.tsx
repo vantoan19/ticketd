@@ -359,7 +359,10 @@ export function Composer({
   children,
   suggestions,
   actions,
+  blocked = false,
 }: {
+  /** The words are kept but cannot be sent as they stand. */
+  blocked?: boolean;
   label: string;
   submit: string;
   value: string;
@@ -375,7 +378,7 @@ export function Composer({
   const [busy, setBusy] = useState(false);
   const send = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (busy || !value.trim()) return;
+    if (busy || blocked || !value.trim()) return;
     setBusy(true);
     await onSubmit();
     setBusy(false);
@@ -398,7 +401,11 @@ export function Composer({
       {suggestions}
       <div className="document-discussion-actions document-discussions-submit">
         {actions}
-        <Button type="submit" size="compact" disabled={busy || !value.trim()}>
+        <Button
+          type="submit"
+          size="compact"
+          disabled={busy || blocked || !value.trim()}
+        >
           {submit}
         </Button>
       </div>

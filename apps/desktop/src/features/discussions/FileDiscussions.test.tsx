@@ -100,11 +100,17 @@ function discussion(patch: Partial<Discussion> = {}): Discussion {
 const onViewRevision = vi.fn();
 const onLeave = vi.fn();
 
-function Harness({ revisionId }: { revisionId?: string }) {
+function Harness({
+  revisionId,
+  shownLocator = "f1/bytes/screen.png",
+}: {
+  revisionId?: string;
+  shownLocator?: string;
+}) {
   const { button, panel, overlay } = useFileDiscussions({
     fileId: "f1",
     revisionId,
-    shownLocator: "f1/bytes/screen.png",
+    shownLocator,
     picture: true,
     onViewRevision,
     onLeave,
@@ -359,5 +365,51 @@ describe("File discussions", () => {
     await user.click(await screen.findByRole("button", { name: /T-1/ }));
     expect(onLeave).toHaveBeenCalled();
     expect(openTicket).toHaveBeenCalledWith("T-1");
+  });
+
+  const draftRegion = async (user: ReturnType<typeof userEvent.setup>) => {
+    await openPanel(user);
+    await user.click(screen.getByRole("button", { name: "Pick a region" }));
+    await user.keyboard("{Enter}");
+    await user.type(screen.getByLabelText("New comment"), "Here");
+  };
+
+  test("an unsent comment keeps its region when the viewer closes", async () => {
+    const user = userEvent.setup();
+    const first = render(<Harness />);
+    await draftRegion(user);
+    first.unmount();
+    render(<Harness />);
+    await openPanel(user);
+    await user.click(screen.getByRole("button", { name: "Comment" }));
+
+    expect(
+      vi.mocked(discussions.startFile).mock.calls[0]?.[1].locator,
+    ).toMatchObject({ kind: "image_region" });
+  });
+
+  test("a region picked on a replaced File is not posted to the new one", async () => {
+    const user = userEvent.setup();
+    const first = render(<Harness />);
+    await draftRegion(user);
+    first.unmount();
+    render(<Harness shownLocator="f1/bytes/newer.png" />);
+    await openPanel(user);
+
+    expect(screen.getByRole("alert").textContent).toContain(
+      "picked on another version",
+    );
+    const send = screen.getByRole("button", { name: "Comment" });
+    expect(send).toHaveProperty("disabled", true);
+    await user.type(screen.getByLabelText("New comment"), "{Meta>}{Enter}");
+    expect(discussions.startFile).not.toHaveBeenCalled();
+
+    await user.click(
+      screen.getByRole("button", { name: "Comment on the whole File instead" }),
+    );
+    await user.click(send);
+    expect(vi.mocked(discussions.startFile).mock.calls[0]?.[1].locator).toEqual(
+      { kind: "whole" },
+    );
   });
 });
