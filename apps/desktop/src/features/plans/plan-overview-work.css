@@ -292,7 +292,12 @@
   > svg {
   transform: rotate(90deg);
 }
-/* `.workrow .i`: the status mark is muted, like the rest of the row's chrome. */
-.plan-overview[data-layout="single"] .plan-overview-row-status {
+/* Keep non-semantic status marks muted while active/done marks take role colors. */
+.plan-overview[data-layout="single"]
+  .plan-overview-row-status:not(
+    [data-status="In progress"],
+    [data-status="In review"],
+    [data-status="Done"]
+  ) {
   color: var(--muted-foreground);
 }
