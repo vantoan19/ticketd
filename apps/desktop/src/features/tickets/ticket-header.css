@@ -79,6 +79,36 @@
   > .ui-pane-header-actions {
   flex-basis: 100%;
 }
+/* With the Windows caption reserve on the first row, wrap actions onto row 2
+   below 48px so the reference, copy control, and source link stay readable. */
+html[data-window-bar]
+  :where(.ticket-detail[data-width~="max-509"])
+  .detail-header.ui-pane-header[data-window-caption] {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: var(--pane-header-height);
+  row-gap: 12px;
+  padding-block: 10px 8px;
+}
+html[data-window-bar]
+  :where(.ticket-detail[data-width~="max-509"])
+  .detail-header.ui-pane-header[data-window-caption]
+  > .detail-title-group {
+  flex: 1 1 100%;
+  flex-wrap: nowrap;
+  max-inline-size: 100%;
+  height: auto;
+  min-height: var(--header-control-height);
+}
+html[data-window-bar]
+  :where(.ticket-detail[data-width~="max-509"])
+  .detail-header.ui-pane-header[data-window-caption]
+  > .ui-pane-header-actions {
+  margin-inline-start: 0;
+  margin-inline-end: calc(-3 * var(--caption-button-width));
+  flex-basis: calc(100% + 3 * var(--caption-button-width));
+  justify-content: flex-end;
+}
 @media (pointer: coarse) {
   .detail-header.ui-pane-header .list-position {
     height: 44px;

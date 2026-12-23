@@ -2452,23 +2452,50 @@ html[data-window-bar] .content-panel {
 html[data-window-bar]
   [data-width~="max-640"]
   .ui-pane-header-responsive[data-window-caption]
-  > .ui-pane-header-action-row {
+  > :is(.ui-pane-header-action-row, .ui-pane-header-actions) {
   margin-inline-end: calc(-3 * var(--caption-button-width));
   flex-basis: calc(100% + 3 * var(--caption-button-width));
 }
 @media (max-width: 520px) {
-  :is(.attachment-list-pane, .attachment-contact-sheet)
+  html[data-window-bar]
+    :is(.attachment-list-pane, .attachment-contact-sheet, .documents-list-head)
     > .ui-pane-header[data-window-caption]:not(
       :has([data-slot="pane-search"])
     ) {
     flex-wrap: wrap;
     height: auto;
-    padding-block: 10px;
+    row-gap: 12px;
+    padding-block: 10px 8px;
   }
-  :is(.attachment-list-pane, .attachment-contact-sheet)
+  html[data-window-bar]
+    :is(.attachment-list-pane, .attachment-contact-sheet, .documents-list-head)
+    > .ui-pane-header[data-window-caption]:not(:has([data-slot="pane-search"]))
+    > .ui-pane-header-title {
+    min-height: var(--header-control-height);
+  }
+  html[data-window-bar]
+    :is(.attachment-list-pane, .attachment-contact-sheet, .documents-list-head)
     > .ui-pane-header[data-window-caption]:not(:has([data-slot="pane-search"]))
     > .ui-pane-header-actions {
-    margin-block-start: 8px;
+    margin-block-start: 0;
+    margin-inline-start: 0;
+    margin-inline-end: calc(-3 * var(--caption-button-width));
+    flex-basis: calc(100% + 3 * var(--caption-button-width));
+    justify-content: flex-end;
+  }
+  html[data-window-bar] .document-bar[data-window-caption] {
+    flex-wrap: wrap;
+    height: auto;
+    row-gap: 12px;
+    padding-block: 10px 8px;
+  }
+  html[data-window-bar]
+    .document-bar[data-window-caption]
+    > .document-crumb-title {
+    line-height: var(--header-control-height);
+    white-space: nowrap;
+  }
+  html[data-window-bar] .document-bar[data-window-caption] > .document-actions {
     margin-inline-start: 0;
     margin-inline-end: calc(-3 * var(--caption-button-width));
     flex-basis: calc(100% + 3 * var(--caption-button-width));
