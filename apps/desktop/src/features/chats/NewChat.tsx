@@ -27,19 +27,16 @@ import {
   type ReactNode,
 } from "react";
 import {
-  ArrowLeft,
   ChevronDown,
   Folder,
   GitBranch,
   LoaderCircle,
-  Maximize2,
   UserRound,
-  Minimize2,
   RefreshCw,
-  X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -765,7 +762,7 @@ export function NewChat({
         <div className="detail-title-group">
           {!crumb && single && !expanded && !beside && (
             <IconButton label="Back to Chats" onClick={onReturn}>
-              <ArrowLeft aria-hidden />
+              <DesktopIcon name="ArrowLeft" />
             </IconButton>
           )}
           {crumb}
@@ -777,18 +774,18 @@ export function NewChat({
           {!beside &&
             (expanded ? (
               <IconButton label="Show beside the list" onClick={onReturn}>
-                <Minimize2 aria-hidden />
+                <DesktopIcon name="Minimize2" />
               </IconButton>
             ) : (
               !single && (
                 <IconButton label="Expand Chat" onClick={onExpand}>
-                  <Maximize2 aria-hidden />
+                  <DesktopIcon name="Maximize2" />
                 </IconButton>
               )
             ))}
           {!resting && !beside && (
             <IconButton label="Close New Chat" onClick={onClose}>
-              <X aria-hidden />
+              <DesktopIcon name="X" />
             </IconButton>
           )}
         </div>

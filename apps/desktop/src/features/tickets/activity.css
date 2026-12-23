@@ -6,8 +6,15 @@
   gap: 12px;
   margin-top: 48px;
 }
+.detail-document > .activity {
+  gap: 8px;
+}
 .activity > .ui-timeline[data-variant="spine"] {
   margin-block-start: 6px;
+}
+.detail-document > .activity > .ui-timeline[data-variant="spine"] {
+  gap: 16px;
+  margin-block-start: 8px;
 }
 /* Keep the visible item stationary while the surrounding timeline glides. */
 .activity [data-activity-scroll-anchor] {
@@ -74,7 +81,7 @@
   margin-block-start: 12px;
 }
 .activity-spine-reply {
-  margin-inline-start: 36px;
+  margin-inline-start: 34px;
 }
 /* Long drafts scroll inside the frame from 40vh on. */
 .activity-composer .rich-document,
@@ -89,13 +96,8 @@
   justify-content: space-between;
   padding: 0 14px;
 }
-@media (pointer: fine) {
-  .activity-composer:has(> .ticket-activity-composer-idle) {
-    min-height: 42px;
-  }
-  .ticket-activity-composer-idle {
-    height: 42px;
-  }
+.detail-document .ticket-activity-composer-idle {
+  padding-inline: 13px;
 }
 .activity-composer-prompt {
   display: inline-flex;
@@ -332,7 +334,7 @@
 .ui-timeline[data-variant="spine"] .ui-spine-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-height: 24px;
 }
 .ui-timeline[data-variant="spine"] .ui-spine-node,
@@ -409,9 +411,12 @@
 }
 .ui-timeline[data-variant="spine"] .ui-event-group-toggle {
   flex: 0 1 auto;
-  gap: 12px;
+  gap: 10px;
   min-height: 24px;
   padding-inline-end: 6px;
+}
+.activity .ui-timeline[data-variant="spine"] .ui-comment-row {
+  gap: 10px;
 }
 .ui-timeline[data-variant="spine"] .ui-event-group-header > .ui-event-row-time,
 .ui-timeline[data-variant="spine"] .ui-spine-row > .ui-event-row-time {

@@ -34,20 +34,24 @@
 }
 .board-column-header h2 {
   color: var(--foreground);
-  font-size: var(--text-ui);
-  font-weight: 500;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 600;
 }
 .board-column-header > span {
   font-size: var(--text-caption);
 }
-@media (hover: hover) and (pointer: fine) {
-  .board-column-actions {
-    opacity: 0;
-  }
-  .board-column:hover .board-column-actions,
-  .board-column-actions:focus-within {
-    opacity: 1;
-  }
+.board-column-header > .status-glyph[data-status="In progress"] {
+  color: var(--icon-caution);
+}
+.board-column-header > .status-glyph[data-status="In review"] {
+  color: var(--violet);
+}
+.board-column-header > .status-glyph[data-status="Done"] {
+  color: var(--icon-positive);
+}
+.board-card-container > [data-board-reference]:not(:focus-visible) {
+  box-shadow: none;
 }
 .board-column-refused {
   white-space: nowrap;
@@ -95,8 +99,9 @@
 .board-card-title {
   color: var(--foreground);
   font-size: var(--text-ui);
-  font-weight: 400;
+  font-weight: 500;
   line-height: var(--text-ui-line);
+  text-wrap: pretty;
 }
 .board-card-footer,
 .board-card-meta {
@@ -107,10 +112,6 @@
 .board-card-state,
 .board-card-context {
   white-space: nowrap;
-}
-.board-card-footer {
-  background-color: color-mix(in srgb, var(--card), var(--footer-band) 45%);
-  border-radius: 0 0 var(--radius-card) var(--radius-card);
 }
 .board-card-state .harness-mark {
   flex: none;

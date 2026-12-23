@@ -15,15 +15,17 @@
   background: color-mix(in srgb, var(--status-unread) 28%, transparent);
 }
 .activity-author {
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   white-space: nowrap;
 }
 .activity-editor,
-.activity-origin,
-.activity .ui-comment-row-time {
+.activity-origin {
   color: var(--disabled-foreground);
   font-size: var(--text-caption);
+}
+.activity .ui-comment-row-time {
+  color: var(--muted-foreground);
 }
 .activity-edit {
   border-radius: var(--radius-panel);
@@ -52,6 +54,15 @@
 .activity-composer:has(> .ticket-activity-composer-idle) {
   background: var(--recessed);
   box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.detail-document .activity-composer:has(> .ticket-activity-composer-idle) {
+  border-radius: var(--radius-card);
+}
+.detail-document .ticket-activity-composer-idle {
+  color: var(--muted-foreground);
+}
+.detail-document .ticket-activity-composer-idle:hover {
+  color: var(--foreground);
 }
 .activity-composer:not([data-open]):hover {
   box-shadow: var(--shadow-sheet-hover);
@@ -127,8 +138,8 @@
   font-size: var(--text-caption);
   line-height: 16px;
 }
-.ticket-detail[data-expanded] .activity-note,
-.ticket-detail[data-expanded] .activity-note :is(p, li) {
+:is(.ticket-detail[data-expanded], .detail-content[data-rail])
+  :is(.activity-note, .activity-note :is(p, li)) {
   font-size: var(--text-ticket-report);
   line-height: var(--text-ticket-report-line);
 }
@@ -209,22 +220,20 @@
   opacity: 1;
 }
 .ui-timeline[data-variant="spine"] .ui-comment-row > .ui-event-row-badge {
-  border-radius: var(--radius-pill);
-  background: var(--sheet);
-  box-shadow:
-    0 0 0 1px var(--sheet-ring),
-    0 0 0 3px var(--surface);
-  color: var(--foreground);
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: 0 0 0 3px var(--surface);
+  color: var(--secondary-foreground);
 }
 .ui-timeline[data-variant="spine"] .ui-spine-node,
 .ui-timeline[data-variant="spine"] .ui-event-group-toggle .ui-event-row-badge,
 .ui-timeline[data-variant="spine"] > .ui-event-row > .ui-event-row-badge {
   border-radius: var(--radius-pill);
-  background: var(--well-tray);
+  background: var(--surface);
   box-shadow:
-    inset 0 0 0 1px var(--well-ring),
+    0 0 0 1px var(--border),
     0 0 0 3px var(--surface);
-  color: var(--disabled-foreground);
+  color: var(--secondary-foreground);
 }
 .ui-timeline[data-variant="spine"] .ui-event-group-details {
   border-inline-start: 1px solid var(--spine);
@@ -258,6 +267,10 @@
     color var(--dur-2) var(--ease-out);
 }
 .ui-timeline[data-variant="spine"] .ui-spine-action strong {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.ui-timeline[data-variant="spine"] .ui-spine-action[aria-expanded] {
   color: var(--foreground);
   font-weight: 500;
 }

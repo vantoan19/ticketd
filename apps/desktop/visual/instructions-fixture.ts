@@ -24,6 +24,7 @@ declare global {
       projects: boolean;
       plan: boolean;
       chatFile?: boolean;
+      customCaption?: boolean;
     };
     unknownCommands: string[];
   }
@@ -768,7 +769,7 @@ mockIPC(
       case "plugin:window|scale_factor":
         return window.devicePixelRatio;
       case "plugin:window|is_decorated":
-        return true;
+        return !window.instructionsFixture.customCaption;
       case "plugin:window|is_maximized":
       case "plugin:window|is_fullscreen":
         return false;

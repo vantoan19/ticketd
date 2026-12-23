@@ -817,6 +817,18 @@ export function TicketBoard({
                           </span>
                         )}
                         <span className="board-column-actions">
+                          <IconButton
+                            label={`Fold ${status}`}
+                            disabled={
+                              Boolean(drag) || statusAction.pending.size > 0
+                            }
+                            onClick={() => {
+                              fold(status);
+                              setColumnReveal({ status, kind: "fold" });
+                            }}
+                          >
+                            <DesktopIcon name="ChevronsLeftRight" />
+                          </IconButton>
                           {onAdd && status !== "Duplicate" && (
                             <IconButton
                               label={`Add ${status} ticket`}
@@ -828,20 +840,6 @@ export function TicketBoard({
                               <DesktopIcon name="Plus" />
                             </IconButton>
                           )}
-                          {
-                            <IconButton
-                              label={`Fold ${status}`}
-                              disabled={
-                                Boolean(drag) || statusAction.pending.size > 0
-                              }
-                              onClick={() => {
-                                fold(status);
-                                setColumnReveal({ status, kind: "fold" });
-                              }}
-                            >
-                              <DesktopIcon name="ChevronsLeftRight" />
-                            </IconButton>
-                          }
                         </span>
                       </header>
                       <div className="board-column-body" aria-busy={loading}>

@@ -3,6 +3,68 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Tooltip } from "@/components/ui/tooltip";
 
+// The last pane can be a list, an editor, or a docked tab strip. Follow the
+// corner, not DOM order: an inactive split can stay mounted behind its sibling.
+function fitCaptionControls() {
+  const headers =
+    "#main-content :is(.ui-pane-header, .detail-header, .tph, .settings-panel-bar, .workspace-band-slot)";
+  const mounted = new Set<Element>();
+  let corner: IntersectionObserver;
+  function align() {
+    corner?.disconnect();
+    corner = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          entry.target.toggleAttribute(
+            "data-window-caption",
+            entry.isIntersecting,
+          );
+        }
+      },
+      {
+        // A small inset tolerates fractional split widths and panel borders.
+        rootMargin: `0px 0px ${24 - window.innerHeight}px ${12 - window.innerWidth}px`,
+      },
+    );
+    for (const header of mounted) corner.observe(header);
+  }
+  align();
+  function mount(header: Element) {
+    if (mounted.has(header) || header.closest('[role="dialog"]')) return;
+    mounted.add(header);
+    header.setAttribute("data-tauri-drag-region", "");
+    corner.observe(header);
+  }
+  function scan(node: Element) {
+    if (node.matches(headers)) mount(node);
+    node.querySelectorAll(headers).forEach(mount);
+  }
+  scan(document.body);
+  const changes = new MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (node instanceof Element) scan(node);
+      }
+    }
+    for (const header of mounted) {
+      if (header.isConnected) continue;
+      mounted.delete(header);
+      corner.unobserve(header);
+    }
+  });
+  changes.observe(document.body, { childList: true, subtree: true });
+  window.addEventListener("resize", align);
+  return () => {
+    window.removeEventListener("resize", align);
+    changes.disconnect();
+    corner.disconnect();
+    for (const header of mounted) {
+      header.removeAttribute("data-window-caption");
+      header.removeAttribute("data-tauri-drag-region");
+    }
+  };
+}
+
 /**
  * The title bar, drawn by the app where the platform's own bar is turned off
  * (Windows: tauri.windows.conf.json). It is the window's drag handle, and
@@ -16,6 +78,11 @@ export function WindowBar() {
       document.documentElement.hasAttribute("data-window-bar"),
   );
   const [maximized, setMaximized] = useState(false);
+  useLayoutEffect(() => {
+    if (shown && typeof IntersectionObserver !== "undefined") {
+      return fitCaptionControls();
+    }
+  }, [shown]);
   useLayoutEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;
     if (shown) document.documentElement.dataset.windowBar = "";

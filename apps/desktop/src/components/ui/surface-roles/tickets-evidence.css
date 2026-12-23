@@ -49,6 +49,12 @@
   border-radius: 0;
   border-block-end: 1px solid var(--hairline);
 }
+.detail-document .evidence-proof-tray :is(.evidence-list, .evidence-item) {
+  border-color: var(--header-boundary);
+}
+.detail-document .evidence-proof-tray .evidence-item-meta {
+  color: var(--muted-foreground);
+}
 .evidence-proof-tray .evidence-kind-icon {
   border-radius: var(--radius);
   background: var(--recessed);

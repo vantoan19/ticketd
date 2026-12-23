@@ -19,7 +19,6 @@ import {
   Check,
   ChevronDown,
   Copy,
-  List,
   LoaderCircle,
   Trash2,
   UserRound,
@@ -3168,7 +3167,7 @@ export function ChatDetail({
                     : setSidebarPreference(!detailsOpen)
                 }
               >
-                <List aria-hidden="true" />
+                <DesktopIcon name="List" />
                 {anyNeedsAttention && <StatusDot tone="attention" size={6} />}
               </IconButton>
               <IconButton

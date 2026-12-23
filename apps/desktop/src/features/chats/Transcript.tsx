@@ -522,10 +522,12 @@ function UserMessage({
 const Response = memo(function Response({
   item,
   harness,
+  showAuthor = false,
   save,
 }: {
   item: ItemOf<"response">;
   harness: string;
+  showAuthor?: boolean;
   /** Set on a turn's final response: its menu offers Save as Document. */
   save?: () => void;
 }) {
@@ -540,7 +542,11 @@ const Response = memo(function Response({
     <div className="chat-turn">
       <Arrives id={item.id} className="flex flex-col">
         <ResponseMenu item={item} save={save}>
-          <span className="sr-only">{harness}: </span>
+          {showAuthor ? (
+            <span className="chat-reply-author">{harness}</span>
+          ) : (
+            <span className="sr-only">{harness}: </span>
+          )}
           <TranscriptMarkdown source={item.text} chunkStarts={chunkStarts} />
         </ResponseMenu>
         {item.state === "partial" && (
@@ -1945,6 +1951,7 @@ const TurnView = memo(function TurnView({
           <Response
             item={turn.final}
             harness={harness}
+            showAuthor
             {...(!readOnly && {
               save: () => actions.saveAsDocument(turn.final!),
             })}

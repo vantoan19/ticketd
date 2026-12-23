@@ -26,10 +26,8 @@
   visibility: hidden;
 }
 .chat-pane {
-  /* One reading column (DESIGN 15): 600px of content, so 680px with its
-     gutters, about 87 characters a line at 15/24. The transcript, the linked
-     records, the tray and the composer all take these two. */
-  --chat-column: 640px;
+  /* The transcript, linked records and composer share one reading measure. */
+  --chat-column: 660px;
   --chat-gutter: 24px;
   /* Leave room for the transcript scrollbar in the Find and jump strips. */
   --chat-track: 10px;
@@ -49,18 +47,18 @@
   flex: none;
 }
 .ticket-list.chat-pane > .ui-pane-header:not([data-leading]) {
-  padding-inline: 16px 12px;
+  padding-inline: 12px;
 }
 .ticket-list.chat-pane [data-chat-list-scope] {
   gap: 6px;
-  padding-inline: 8px;
+  padding-inline: 6px;
 }
 .chat-pane > .ui-pane-header[data-title-editor]:has([data-slot="pane-search"]) {
   padding-inline-start: 8px;
 }
 .chat-list-filters {
   flex: none;
-  padding: 12px 12px 6px;
+  padding: 12px 10px 8px;
 }
 .chat-list-filters [data-slot="segmented-control"] {
   display: flex;
@@ -106,6 +104,10 @@
 .chat-rows::-webkit-scrollbar {
   width: 8px;
 }
+.ticket-list.chat-pane .chat-rows {
+  padding-block-start: 0;
+  overflow-y: auto;
+}
 /* The row's ⋯ sits over the time on line 1 and shows on hover or focus. */
 .chat-row-item {
   position: relative;
@@ -141,6 +143,19 @@
      they never add to the list's scroll width. */
   position: relative;
   overflow: clip;
+}
+.ticket-list.chat-pane .chat-row-item {
+  padding: 1px 10px;
+}
+.ticket-list.chat-pane .chat-row[data-slot="item"] {
+  grid-template-rows: 18px 16px;
+  row-gap: 2px;
+  width: 100%;
+  height: 52px;
+  margin-inline-start: 0;
+}
+.ticket-list.chat-pane .chat-row-more {
+  right: 14px;
 }
 .chat-row-mark {
   display: inline-flex;
@@ -286,6 +301,7 @@
   display: flex;
   flex: 1 1 0;
   align-items: center;
+  gap: 8px;
   min-width: 0;
 }
 /* A narrow pane keeps the header on one line: the trigger keeps its chevron
@@ -301,10 +317,6 @@
   > span {
   display: none;
 }
-/* The mark and the title are 10px apart (the title group's 4px gap and 6px). */
-.chat-head-mark + .chat-head-title {
-  margin-left: 6px;
-}
 /* A pane under 640px takes the column's 16px gutter, and so does the header's
    first item: the mark's edge, or a leading control's glyph inside its 28px
    (icon button) or 12px (crumb) inset. */
@@ -314,7 +326,7 @@
   max-height: var(--radix-dropdown-menu-content-available-height);
 }
 .chat-pane > [data-chat-header] {
-  padding-inline: 16px 12px;
+  padding-inline: 12px;
 }
 .chat-pane[data-width~="max-640"] > .detail-header {
   padding-left: 16px;
@@ -441,19 +453,19 @@
   bottom: 40px;
 }
 .chat-scroll {
-  --chat-top-padding: 16px;
+  --chat-top-padding: 24px;
   flex: 1;
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: var(--chat-top-padding) var(--chat-gutter) 28px;
-  scroll-padding-bottom: 28px;
-  overflow-y: scroll;
+  padding: var(--chat-top-padding) var(--chat-gutter) 12px;
+  scroll-padding-block: 16px;
+  overflow-y: auto;
   overflow-anchor: none;
 }
-/* Reserve the outline's hit area once, within the reading gutter. */
+/* Reserve the outline's hit area and keep the transcript centered. */
 .chat-reading:has(.chat-outline-rail) .chat-scroll {
-  padding-inline-end: 32px;
+  padding-inline: max(var(--chat-gutter), 32px);
 }
 
 @media (pointer: coarse) {
@@ -532,7 +544,7 @@
   width: 100%;
   max-width: var(--chat-column);
   margin: 0 auto;
-  padding-bottom: 40px;
+  padding-bottom: 12px;
 }
 .chat-part[data-kind="user"] + *,
 .chat-part[data-kind="brief"] + *,
@@ -550,11 +562,6 @@
   flex-direction: column;
   gap: 8px;
   padding: 8px var(--chat-gutter) 16px;
-}
-@media (min-width: 780px) and (min-height: 720px) {
-  .chat-dock {
-    padding-bottom: 58px;
-  }
 }
 @media (max-width: 480px) and (max-height: 520px) {
   .chat-dock {
@@ -637,7 +644,7 @@
   flex-direction: column;
   gap: 12px;
 }
-/* Your message: right-aligned on an accent fill, exactly as sent. Copy shows
+/* Your message: right-aligned on a recessed fill. Copy shows
    beside it on hover or focus. */
 .chat-you-part {
   position: relative;
@@ -651,7 +658,7 @@
   max-width: 78%;
 }
 .chat-you {
-  padding: 12px 16px;
+  padding: 10px 14px;
   overflow-wrap: anywhere;
 }
 /* Three lines, then Show more. */
@@ -723,6 +730,45 @@
 .chat-ai .markdown-document > * + * {
   margin-top: 16px;
 }
+.chat-reply-author {
+  display: block;
+  margin-bottom: 6px;
+}
+.chat-ai [data-chat-file-opener] {
+  width: 300px;
+  max-width: 100%;
+}
+.chat-ai [data-chat-file-opener] .file-card {
+  width: 100%;
+}
+.chat-ai [data-chat-file-opener] .file-card-open {
+  padding: 0;
+}
+.chat-ai [data-chat-file-opener] .file-card-band {
+  flex-direction: row;
+  align-items: center;
+  min-height: 36px;
+  gap: 6px;
+  padding: 6px 10px;
+}
+.chat-ai
+  [data-chat-file-opener]
+  .file-card-frame:has(> img.file-card-still:not([hidden], [data-paper]))
+  + .file-card-band::before,
+.chat-ai [data-chat-file-opener] .file-card-band::after {
+  display: block;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  content: "";
+}
+.chat-ai [data-chat-file-opener] .file-card-band::after {
+  margin-inline-start: auto;
+}
+.chat-ai [data-chat-file-opener] .file-card-caption {
+  margin: 0;
+  padding: 0;
+}
 .chat-turn > * {
   gap: 8px;
 }
@@ -741,11 +787,15 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   margin-top: -4px;
+  margin-inline-start: -6px;
+}
+.turn-actions-bar > .ui-button.ui-button-compact-caption {
+  padding-inline: 6px;
 }
 .chat-turn-unit:has(> .turn-actions-bar) + :is(.chat-part, .chat-turn-unit) {
-  margin-top: -24px;
+  margin-top: -16px;
 }
 .chat-turn-save-compact,
 :where(.chat-pane[data-width~="max-400"]) .chat-turn-save-label {
@@ -1222,12 +1272,14 @@ button.web-source-pill {
   gap: 0;
   padding: 0;
 }
-/* Inside the tray the tray draws the ring and the focus edge. */
+/* The mirror places record link underlines at the textarea's text positions. */
+.chat-composer :is(textarea, .chat-composer-mirror) {
+  padding: 12px 14px 4px;
+}
 .chat-composer textarea {
   min-width: 0;
-  min-height: 64px;
+  min-height: 56px;
   max-height: 200px;
-  padding: 12px 16px 4px;
   resize: none;
   field-sizing: content;
 }
@@ -1612,6 +1664,9 @@ button.web-source-pill {
 }
 .chat-send-tip {
   display: inline-flex;
+}
+.chat-send-tip [data-send-mode]:not([data-send-mode="queue"]) > svg {
+  order: 1;
 }
 .chat-send-item {
   display: flex;
@@ -2063,18 +2118,22 @@ button.web-source-pill {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: 64px 24px 96px;
+  padding: clamp(64px, 16vh, 160px) var(--chat-gutter) 32px;
   overflow-y: auto;
 }
 .chat-new > div {
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 20px;
+  gap: 12px;
   width: 100%;
   min-width: 0;
-  max-width: 580px;
+  max-width: 640px;
   margin: 0 auto;
+}
+.chat-new h2 {
+  margin-bottom: 4px;
+  text-wrap: balance;
 }
 /* Worktree adds a third trailing control. Give the harness its own line if
    those controls would squeeze its icons past the composer's edge. */
@@ -2091,15 +2150,22 @@ button.web-source-pill {
   }
 }
 .chat-new .chat-composer textarea {
-  min-height: 84px;
+  min-height: 76px;
 }
 .chat-new > div + div {
   padding-top: 20px;
 }
-@media (max-width: 400px) {
+@media (max-width: 640px) {
   .chat-new {
-    padding-inline: 16px;
+    padding: clamp(32px, 10vh, 88px) 16px 24px;
   }
+}
+@media (max-height: 620px) {
+  .chat-new {
+    padding-top: 36px;
+  }
+}
+@media (max-width: 400px) {
   .chat-new .chat-composer-row,
   .chat-new .chat-composer-end {
     flex-wrap: wrap;
@@ -2137,7 +2203,14 @@ button.web-source-pill {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  margin-top: -8px;
+  margin-top: -4px;
+}
+@media (pointer: fine) {
+  .chat-new .chat-chips > [data-size="xs"],
+  .chat-new .chat-chips > div > [data-size="xs"] {
+    height: 28px;
+    padding-inline: 6px;
+  }
 }
 /* The bottom inset keeps the link button's focus ring off the transcript. */
 .chat-linked {
@@ -2506,7 +2579,7 @@ button.web-source-pill {
 /* Expanded: the column is 680px of content at 16/26 (about 91 characters),
    with gutters of at least 48px. */
 .chat-pane[data-expanded] {
-  --chat-column: 760px;
+  --chat-column: 680px;
   --chat-gutter: 48px;
 }
 .chat-pane[data-expanded] .chat-you-box {
@@ -2566,7 +2639,7 @@ button.web-source-pill {
   align-items: center;
   gap: 0 6px;
   /* 16px inset matches row icons and 16px-inset group dividers. */
-  margin: 0 8px 0 16px;
+  margin: 0 18px;
   padding: 10px 0 6px;
 }
 .chat-list-group:not(:first-child) {

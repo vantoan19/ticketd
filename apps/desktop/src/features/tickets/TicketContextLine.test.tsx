@@ -251,6 +251,16 @@ test("rail properties cap visible tags at 4 and open a portal 2-column tags popo
   expect(
     within(rail).getByRole("heading", { name: "Properties" }),
   ).toBeTruthy();
+  const toggle = within(rail).getByRole("button", {
+    name: "Properties",
+    expanded: true,
+  });
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(
+    within(rail).queryByRole("button", { name: /^Blocked by T-KQ9/ }),
+  ).toBeNull();
+  fireEvent.click(toggle);
   for (const visible of ["alpha", "beta", "gamma", "delta"]) {
     expect(within(rail).getByText(visible)).toBeTruthy();
   }

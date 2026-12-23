@@ -4002,6 +4002,9 @@ test("Copy and Save as Document belong to a turn's final response, not its progr
   const count = () =>
     names.map((name) => screen.queryAllByRole("button", { name }).length);
   expect(count()).toEqual([1, 1]);
+  expect(
+    conversation().getByText("Codex", { selector: ".chat-reply-author" }),
+  ).toBeTruthy();
   // Opening the work shows the progress note, and it still has no actions.
   fireEvent.click(button("Worked for 2m 13s"));
   expect(conversation().getByText("Reading the limiter first.")).toBeTruthy();
@@ -8636,14 +8639,15 @@ test("calm row weight discipline: selected, attention, and unread rows carry 500
   );
 });
 
-test("248px pure-surface Chats list, 48px collapsed rail, 16px-inset group hairlines, and < 780px single-pane stack with ReturnCrumb", async () => {
+test("272px Chats list, 48px collapsed rail, and < 780px single-pane stack with ReturnCrumb", async () => {
   const chatsViewSource = readFileSync(
     join(__dirname, "ChatsView.tsx"),
     "utf8",
   );
   expect(chatsViewSource).toMatch(/const STACK_MIN_WIDTH = 780;/);
+  expect(chatsViewSource).toContain("const CHAT_LIST_DEFAULT_WIDTH = 272;");
   expect(chatsViewSource).toMatch(
-    /<ResizablePanel\s+id="chat-list"\s+minSize=\{248\}\s+defaultSize=\{248\}/,
+    /<ResizablePanel\s+id="chat-list"\s+minSize=\{248\}\s+defaultSize=\{CHAT_LIST_DEFAULT_WIDTH\}/,
   );
 
   const chatsRolesCss = readFileSync(
@@ -8664,7 +8668,7 @@ test("248px pure-surface Chats list, 48px collapsed rail, 16px-inset group hairl
     /\.chat-list-group:not\(:first-child\)::before\s*\{[^}]*background:\s*var\(--group-hairline\);/,
   );
   expect(chatsLayoutCss).toMatch(
-    /\.chat-list-group\s*\{[^}]*margin:\s*0 8px 0 16px;/,
+    /\.chat-list-group\s*\{[^}]*margin:\s*0 18px;/,
   );
 
   // Narrow (< 780px) stacks to single pane with ReturnCrumb.

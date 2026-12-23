@@ -16,32 +16,30 @@
   margin: 0;
   padding: 0 16px;
 }
-/* Columns share the width between 220 and 320px (S5); the board scrolls
-   sideways only below that. */
+/* Columns share the available width. The board scrolls below their minimum. */
 .ticket-board {
   display: flex;
   flex: 1;
-  gap: 10px;
+  gap: 12px;
   min-height: 0;
-  padding: 12px 12px 12px 16px;
+  padding: 12px;
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
 }
 .board-column {
-  padding: 4px 4px 8px;
+  padding: 4px 8px 8px;
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
-  min-width: 220px;
-  max-width: 320px;
+  min-width: 216px;
   min-height: 0;
 }
-/* A folded terminal column: a 40px vertical header that opens it. */
+/* A folded terminal column opens from its vertical header. */
 .board-column[data-folded] {
-  flex: 0 0 40px;
-  min-width: 40px;
-  max-width: 40px;
+  flex: 0 0 36px;
+  min-width: 36px;
+  padding: 0;
 }
 .board-column-fold {
   display: flex;
@@ -50,7 +48,7 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 12px 0;
+  padding: 13px 0 12px;
 }
 .board-column-fold-label {
   writing-mode: vertical-rl;
@@ -59,9 +57,9 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   height: 36px;
-  padding: 0 4px 0 8px;
+  padding: 0 0 0 4px;
 }
 .board-column-header h2 {
   flex: none;
@@ -83,14 +81,15 @@
 .ticket-board[data-dragging] .board-column-actions {
   display: none;
 }
-/* Add and Fold are revealed on the header's hover or focus (P12). */
 .board-column-body {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   min-height: 0;
-  padding: 6px 0 8px;
+  margin-inline: -4px;
+  padding: 4px 4px 0;
+  scroll-padding-block: 4px;
   overflow-y: auto;
   overscroll-behavior-y: contain;
 }
@@ -100,7 +99,7 @@
 /* Drag feedback: allowed columns take a hairline, the target the ring; a
    refused column says so in its header. */
 .board-card-container {
-  --board-reference-inset: 19px;
+  --board-reference-inset: 20px;
   position: relative;
   /* Cards out of view skip layout and paint; a column holds hundreds. The
      margin keeps the card's focus ring and lift unclipped. */
@@ -131,7 +130,7 @@
   flex-wrap: wrap;
   gap: 4px 6px;
   min-width: 0;
-  min-height: 20px;
+  min-height: 18px;
   padding-inline-start: var(--board-reference-inset);
 }
 .board-card-top .ui-badge-source {
@@ -164,11 +163,15 @@
 .board-card-primary-icon {
   position: absolute;
   inset-block-start: 8px;
-  inset-inline-start: calc(12px + var(--board-reference-inset));
+  inset-inline-end: 12px;
   display: flex;
   gap: 6px;
   align-items: center;
   pointer-events: none;
+}
+.board-card-container:has(> .board-card-primary-icon)
+  .board-card-top:not(.board-card-tag-disclosure) {
+  padding-inline-end: 24px;
 }
 .board-card-pending {
   display: inline-flex;
@@ -219,8 +222,8 @@
 /* The leading status glyph is the one 24px status menu target. */
 .board-card-status {
   position: absolute;
-  top: 8px;
-  left: 4px;
+  top: 7px;
+  inset-inline-start: 7px;
   display: flex;
 }
 .board-card-footer {
@@ -429,6 +432,10 @@
 /* Touch reserves a 44px metadata row and status lane from first paint. Pending
    and failure replace that row rather than changing a card's geometry. */
 @media (pointer: coarse) {
+  .board-column[data-folded] {
+    flex-basis: 44px;
+    min-width: 44px;
+  }
   .board-card-container {
     --board-reference-inset: 40px;
   }

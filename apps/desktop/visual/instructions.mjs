@@ -319,6 +319,34 @@ async function openNavigation(page) {
     await page.getByRole("button", { name: /^Open navigation/ }).click();
 }
 
+async function windowsCaption(page, capture) {
+  const controls = page.locator(".window-controls");
+  const caption = await box(controls);
+  pixels(caption.y, 0, "Caption starts at the top of the window");
+  pixels(caption.x + caption.width, width, "Caption reaches the right edge");
+  pixels((await box(page.locator(".workspace"))).y, 0, "No extra title row");
+  await heading(page, "All tickets").waitFor();
+  await openNavigation(page);
+  await page
+    .getByRole("navigation", { name: "Workspace views" })
+    .getByRole("button", { name: /^Chats\b/ })
+    .click();
+  if (narrow) await button(page, "New Chat").click();
+  const header = page.locator("[data-chat-header][data-window-caption]");
+  const row = await box(header);
+  pixels(row.y, 0, "The Chat header and caption share a row");
+  pixels(row.height, 48, "The shared header stays 48px tall");
+  pixels(caption.height, row.height, "Caption buttons align with Chat");
+  if (!narrow) {
+    const expand = await box(button(header, "Expand Chat"));
+    assert(
+      expand.x + expand.width <= caption.x,
+      "Caption leaves Expand Chat clear",
+    );
+  }
+  await capture("windows-caption");
+}
+
 async function emptyInstructions(page, capture) {
   await openNavigation(page);
   await page.getByRole("button", { name: /^Settings\b/ }).click();
@@ -1389,6 +1417,7 @@ try {
   browser = await browserType.launch();
   for (const theme of ["light", "dark"]) {
     for (const scenario of [
+      windowsCaption,
       emptyInstructions,
       currentInstructions,
       documentsAndChat,
@@ -1431,7 +1460,7 @@ try {
           await page.clock.install({ time });
         else await page.clock.setFixedTime(time);
         await context.addInitScript(
-          ({ theme, empty, projects, plan }) => {
+          ({ theme, empty, projects, plan, customCaption }) => {
             localStorage.setItem(
               "ticketd.preferences",
               JSON.stringify({
@@ -1440,11 +1469,17 @@ try {
                 firstRunComplete: true,
               }),
             );
-            window.instructionsFixture = { empty, projects, plan };
+            window.instructionsFixture = {
+              empty,
+              projects,
+              plan,
+              customCaption,
+            };
           },
           {
             theme,
             empty: scenario === emptyInstructions,
+            customCaption: scenario === windowsCaption,
             projects: scenario === projectInstructions,
             plan: [
               planHeaders,

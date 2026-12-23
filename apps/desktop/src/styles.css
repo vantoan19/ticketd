@@ -2420,13 +2420,62 @@ body:has([data-slot="dialog-overlay"])
   border-width: 2px;
   background: var(--scrollbar-thumb-active) padding-box;
 }
-/* The in-app title bar (WindowBar), where the native one is off: it sits on
-   the canvas above the shell, which gives up its height. */
+/* The Windows caption shares the first pane row. Only the header
+   touching the upper-right corner gives up space for the caption buttons. */
 :root {
   --window-bar: 0px;
 }
 html[data-window-bar] {
-  --window-bar: 32px;
+  --window-bar: var(--pane-header-height);
+  --caption-button-width: 46px;
+}
+@media (max-width: 640px) {
+  html[data-window-bar] {
+    --caption-button-width: 36px;
+  }
+}
+#main-content [data-window-caption] {
+  padding-inline-end: calc(3 * var(--caption-button-width) + 10px);
+}
+html[data-window-bar] .content-panel {
+  margin-top: 0;
+}
+/* Only the first line needs to leave room for the caption. */
+html[data-window-bar]
+  [data-width~="max-640"]
+  .ui-pane-header-responsive[data-window-caption]
+  > .ui-pane-header-action-row {
+  margin-inline-end: calc(-3 * var(--caption-button-width));
+  flex-basis: calc(100% + 3 * var(--caption-button-width));
+}
+@media (max-width: 520px) {
+  :is(.attachment-list-pane, .attachment-contact-sheet)
+    > .ui-pane-header[data-window-caption]:not(
+      :has([data-slot="pane-search"])
+    ) {
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 10px;
+  }
+  :is(.attachment-list-pane, .attachment-contact-sheet)
+    > .ui-pane-header[data-window-caption]:not(:has([data-slot="pane-search"]))
+    > .ui-pane-header-actions {
+    margin-inline-start: 0;
+    margin-inline-end: calc(-3 * var(--caption-button-width));
+    flex-basis: calc(100% + 3 * var(--caption-button-width));
+    justify-content: flex-end;
+  }
+  [data-window-caption] .chat-head-status > span,
+  [data-window-caption] .ui-return-crumb-origin {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+html[data-window-bar] .workspace .ui-management-page {
+  padding-block-start: var(--pane-header-height);
 }
 .window-bar {
   position: fixed;
@@ -2434,17 +2483,18 @@ html[data-window-bar] {
   z-index: 40;
   display: flex;
   justify-content: flex-end;
-  height: var(--window-bar);
-  background: var(--background);
+  /* A continuous grab area also works over otherwise empty panes. */
+  height: 7px;
 }
 .window-controls {
   display: flex;
+  height: var(--window-bar);
 }
 .window-controls button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 46px;
+  width: var(--caption-button-width);
   height: var(--window-bar);
   border: 0;
   background: transparent;
@@ -2470,8 +2520,7 @@ html[data-window-bar] {
 .workspace {
   display: flex;
   width: 100%;
-  height: calc(100dvh - var(--window-bar));
-  margin-top: var(--window-bar);
+  height: 100dvh;
   min-height: 0;
   /* The shell is locked to the window. It is the containing block of every
      absolutely positioned descendant (sr-only text deep in a pane included),
@@ -2504,7 +2553,7 @@ html[data-window-bar] {
   display: flex;
   flex-direction: column;
   /* Give the destination rows matching insets on both sides. */
-  padding: 0 12px;
+  padding: 0 10px;
   box-shadow: inset -1px 0 var(--border);
   /* Labels clip as the sidebar narrows to the rail. */
   overflow-x: clip;
@@ -2541,7 +2590,6 @@ html[data-window-bar] {
 }
 .sidebar-footer {
   flex: none;
-  padding-top: 8px;
 }
 .sidebar-footer .sidebar-nav {
   margin-top: 0;
@@ -2551,14 +2599,14 @@ html[data-window-bar] {
    transition and the rows below follow the height: the New ticket button drops
    a step and the collapse button takes its place. */
 .sidebar-top {
-  --top-step: calc(var(--header-control-height) + 4px);
+  --top-step: calc(var(--header-control-height) + 2px);
   position: relative;
-  height: 48px;
+  height: var(--pane-header-height);
   transition: height var(--spring-smooth-t) var(--spring-smooth);
 }
 .sidebar-top > button {
   position: absolute;
-  top: calc((48px - var(--header-control-height)) / 2);
+  top: calc((var(--pane-header-height) - var(--header-control-height)) / 2);
   right: 0;
   transition:
     top var(--spring-smooth-t) var(--spring-smooth),
@@ -2584,35 +2632,61 @@ html[data-window-bar] {
 .sidebar-footer-actions .ui-button {
   width: var(--header-control-height);
   height: var(--header-control-height);
+  color: var(--muted-foreground);
+}
+.sidebar :is(.sidebar-top, .sidebar-footer-actions) .ui-button:hover {
+  color: var(--foreground);
 }
 .sidebar-wordmark {
   position: absolute;
   top: 14px;
-  left: 12px;
+  left: 10px;
+  display: inline-flex;
+  align-items: center;
   font-size: var(--text-wordmark);
   line-height: var(--text-wordmark-line);
   font-weight: 600;
   letter-spacing: var(--text-wordmark-tracking);
+  white-space: nowrap;
+}
+.sidebar-wordmark::before {
+  content: "";
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-right: 6px;
+  background: url("/wordmark/pinwheel.svg") center / contain no-repeat;
+}
+:is(.dark, [data-theme-preview="dark"]) .sidebar-wordmark::before {
+  background-image: url("/wordmark/pinwheel-dark.svg");
+}
+.dark [data-theme-preview="light"] .sidebar-wordmark::before {
+  background-image: url("/wordmark/pinwheel.svg");
 }
 .sidebar-wordmark-cursor {
   color: var(--muted-foreground);
 }
 .sidebar-jump {
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 .sidebar:not([data-collapsed]) .sidebar-jump button {
   background: var(--recessed);
+  color: var(--muted-foreground);
 }
 .sidebar:not([data-collapsed]) .sidebar-jump button:hover {
-  background: var(--hover);
+  background: var(--accent);
 }
 .sidebar-jump button:focus-visible {
   outline: var(--focus-outline-width) solid var(--ring);
 }
 .sidebar-jump .ui-button-key-hint {
   flex: none;
+  min-width: 0;
   padding-inline: 0;
   margin-inline-start: auto;
+  color: var(--muted-foreground);
+  font-family: inherit;
+  font-weight: 500;
 }
 /* What the rail drops fades with a slight blur: out first, in once the width
    has arrived. The elements stay in the row and the narrowing clips them. The
@@ -2668,13 +2742,13 @@ html[data-window-bar] {
    so the expanded row becomes the rail's column on the smooth spring. */
 .sidebar-footer-actions {
   position: relative;
-  height: 44px;
+  height: var(--pane-header-height);
   transition: height var(--spring-smooth-t) var(--spring-smooth);
 }
 .sidebar-footer-actions > button {
   position: absolute;
-  top: calc((40px - var(--header-control-height)) / 2);
-  left: 2px;
+  top: calc((var(--pane-header-height) - var(--header-control-height)) / 2);
+  left: 0;
   transition:
     top var(--spring-smooth-t) var(--spring-smooth),
     left var(--spring-smooth-t) var(--spring-smooth);
@@ -2695,14 +2769,14 @@ html[data-window-bar] {
 }
 .sidebar[data-collapsed] .sidebar-top {
   --top-step: 0px;
-  height: calc(20px + 2 * var(--header-control-height) + 4px);
+  height: calc(20px + 2 * var(--header-control-height));
 }
 .sidebar[data-collapsed] .sidebar-top > button {
   top: 10px;
   right: 4px;
 }
 .sidebar[data-collapsed] .sidebar-top > button:last-child {
-  top: calc(10px + var(--header-control-height) + 4px);
+  top: calc(12px + var(--header-control-height));
 }
 /* Folding: New ticket drops first and the collapse button slides over after it. */
 .sidebar[data-collapsed] .sidebar-top > button:not(:last-child) {
@@ -2717,17 +2791,17 @@ html[data-window-bar] {
     right var(--spring-smooth-t) var(--spring-smooth);
 }
 .sidebar[data-collapsed] .sidebar-footer-actions {
-  height: calc(3 * var(--header-control-height) + 4px);
+  height: calc(3 * var(--header-control-height) + 18px);
 }
 .sidebar[data-collapsed] .sidebar-footer-actions > button {
-  top: 0;
+  top: 7px;
   left: calc(50% - var(--header-control-height) / 2);
 }
 .sidebar[data-collapsed] .sidebar-footer-actions > button:nth-of-type(2) {
-  top: var(--header-control-height);
+  top: calc(var(--header-control-height) + 9px);
 }
 .sidebar[data-collapsed] .sidebar-footer-actions > [data-sync-status-trigger] {
-  top: calc(2 * var(--header-control-height));
+  top: calc(2 * var(--header-control-height) + 11px);
 }
 .sidebar-nav {
   display: grid;
@@ -2735,7 +2809,7 @@ html[data-window-bar] {
   margin-top: 0;
 }
 .sidebar-nav ul {
-  gap: 1px;
+  gap: 2px;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -2749,16 +2823,22 @@ html[data-window-bar] {
   gap: 8px;
   width: 100%;
   height: var(--control-height);
-  padding: 0 8px 0 10px;
+  padding: 0 10px;
   border-radius: var(--radius);
   text-align: left;
-  color: var(--muted-foreground);
+  color: var(--foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 .sidebar-nav button svg {
   flex: none;
+}
+.sidebar-nav button > svg,
+.sidebar-nav button > .sidebar-project-unlinked {
+  color: var(--muted-foreground);
 }
 .sidebar-project-unlinked > svg {
   stroke-dasharray: 2.5;
@@ -2775,14 +2855,14 @@ html[data-window-bar] {
   align-items: center;
   gap: 6px;
   margin-left: auto;
-  font-size: 12px;
-  line-height: 16px;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
 }
 .sidebar-nav button:hover {
   /* Hover is quieter than the current row (--accent). */
-  background: var(--recessed);
+  background: var(--hover);
   color: var(--foreground);
 }
 /* The current row's fill is the Glide beside its button, which travels from
@@ -2806,10 +2886,12 @@ html[data-window-bar] {
   background: transparent;
   color: var(--foreground);
 }
+.sidebar-nav button[data-active="true"] > :is(svg, .sidebar-project-unlinked) {
+  color: inherit;
+}
 /* Back from Settings: no hover fill until the pointer moves (App.tsx). */
 html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   background: transparent;
-  color: var(--muted-foreground);
 }
 /* The whole body (top entries and lists) scrolls above the fixed footer. */
 .sidebar-body > * {
@@ -2819,16 +2901,16 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   flex: none;
 }
 .sidebar-heading {
-  color: var(--muted-foreground);
+  color: var(--foreground);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 28px;
-  margin: 14px 0 0;
+  height: var(--control-height);
+  margin: 12px 0 2px;
   padding-left: 10px;
   font-size: var(--text-caption);
-  font-weight: 500;
-  line-height: 16px;
+  font-weight: 600;
+  line-height: var(--text-caption-line);
 }
 /* Projects and Plans headings open their page: the nav row's hover and
    current fills on the label, with the text where it rests (no shift). */
@@ -2839,7 +2921,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   display: flex;
   align-items: center;
   width: 100%;
-  height: 28px;
+  height: 100%;
   padding: 0 10px;
   border-radius: var(--radius);
   color: inherit;
@@ -2847,8 +2929,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   text-align: left;
 }
 .sidebar-heading-link:hover {
-  background: var(--recessed);
-  color: var(--foreground);
+  background: var(--hover);
 }
 .sidebar-heading-link[aria-current="page"] {
   background: var(--accent);
@@ -2856,6 +2937,20 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 }
 .sidebar-heading + .sidebar-nav {
   margin-top: 0;
+}
+@media (max-height: 829px) {
+  .sidebar-heading {
+    height: 24px;
+    margin-top: 8px;
+  }
+}
+@media (max-height: 797px) {
+  .sidebar-heading {
+    margin-block: 6px 0;
+  }
+  .sidebar .sidebar-nav ul {
+    gap: 0;
+  }
 }
 /* Collapsed: a 48px icon column. Names stay on the buttons as tooltips and
    accessible names; counts give way to the unread dot at the icon's corner. */
@@ -2915,7 +3010,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   content: "";
   display: block;
   height: 1px;
-  margin: 10px 8px;
+  margin: 6px 8px;
   background: var(--border);
 }
 .sidebar[data-collapsed] .new-ticket-split {
@@ -3980,9 +4075,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   --motion-rise-overlay: 0px;
 }
 
-.sidebar-nav button[data-active="true"] {
-  font-weight: 400;
-}
 .ui-button-ghost:disabled {
   background: transparent;
 }

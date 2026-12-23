@@ -56,6 +56,9 @@
   min-height: 44px;
   padding-inline-start: 0;
 }
+.detail-document .evidence-proof-tray .evidence-item {
+  column-gap: 10px;
+}
 .evidence-proof-tray .evidence-kind-icon {
   display: inline-grid;
   place-items: center;

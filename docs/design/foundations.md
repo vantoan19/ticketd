@@ -7,7 +7,7 @@ Canonical hex, pixel, shadow, and spring definitions live in [`apps/desktop/src/
 - **Flat documents:** Do not wrap individual properties, empty states, or relationship sections in cards. Reserve elevated cards for decision cards, management summaries, Board cards, and floating overlays. Separate document sections with space and headings, never horizontal rules.
 - **Quiet chrome:** Ticket status group headers are quiet 36px rows without bands or rules. Code blocks and recessed notices use `--recessed`. Docked panels share the workspace canvas.
 - **Approved deviations from the Vercel reference:**
-  - Sidebar section labels (`Projects`, `Plans`, `Context`) are 12px secondary text in both themes.
+  - Sidebar section labels (`Projects`, `Plans`, `Context`) use semibold 12px foreground text in both themes. Counts and search hints use secondary text.
   - Single-status views (e.g. `Ready` or a single-status filter) omit status group headers and render a one-line caption under the pane title.
   - Tag pills carry a shadow-boundary ring (`--shadow-border-base`) so they remain distinct in dark mode; links use `--link-foreground`.
   - Selected option tiles use a 2px edge rather than a fill change.

@@ -18,16 +18,11 @@ import {
   Archive,
   ArrowLeft,
   BellOff,
-  ChevronDown,
   MessagesSquare,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Search,
-  SquarePen,
   Trash2,
-  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Reference } from "@/components/ui/reference";
 import {
   AllTicketsNavigation,
@@ -98,6 +93,7 @@ const EMPTY = {
 } as const;
 /** Below 780px the Chat workspace stacks to a single pane with a ReturnCrumb. */
 const STACK_MIN_WIDTH = 780;
+const CHAT_LIST_DEFAULT_WIDTH = 272;
 /** The Chat's 480px plus the ticket's 520px: below this the ticket replaces the Chat. */
 const BESIDE_MIN_WIDTH = 1000;
 const PANEL_STYLE = {
@@ -566,7 +562,7 @@ export function ChatsView({
   const split = !single && !rail && !externalBeside;
   const listPanel = usePanelRef();
   const splitGroup = useRef<HTMLDivElement>(null);
-  const listWidth = useRef(248);
+  const listWidth = useRef(CHAT_LIST_DEFAULT_WIDTH);
   useEffect(() => {
     const group = splitGroup.current;
     if (!split || !group) return;
@@ -770,7 +766,7 @@ export function ChatsView({
             <DropdownMenuTrigger asChild>
               <Button data-chat-list-scope="" variant="ghost" size="compact">
                 <span className="truncate">{title}</span>
-                <ChevronDown aria-hidden />
+                <DesktopIcon name="ChevronDown" size={14} />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
@@ -831,7 +827,7 @@ export function ChatsView({
           <>
             {searchOpen ? (
               <IconButton label="Close search" onClick={closeSearch}>
-                <X aria-hidden />
+                <DesktopIcon name="X" />
               </IconButton>
             ) : (
               <IconButton
@@ -839,7 +835,7 @@ export function ChatsView({
                 label="Search Chats"
                 onClick={() => setSearchOpen(true)}
               >
-                <Search aria-hidden />
+                <DesktopIcon name="Search" />
               </IconButton>
             )}
             {!single && !beside && (
@@ -850,12 +846,12 @@ export function ChatsView({
                 aria-controls={listId}
                 onClick={toggleList}
               >
-                <PanelLeftClose aria-hidden />
+                <DesktopIcon name="PanelLeftClose" />
               </IconButton>
             )}
             {!searchOpen && (
               <IconButton label="New Chat" onClick={startNew}>
-                <SquarePen aria-hidden />
+                <DesktopIcon name="SquarePen" />
               </IconButton>
             )}
           </>
@@ -1059,10 +1055,10 @@ export function ChatsView({
               aria-controls={listId}
               onClick={toggleList}
             >
-              <PanelLeftOpen aria-hidden />
+              <DesktopIcon name="PanelLeftOpen" />
             </IconButton>
             <IconButton size="icon-compact" label="New Chat" onClick={startNew}>
-              <SquarePen aria-hidden />
+              <DesktopIcon name="SquarePen" />
             </IconButton>
           </div>
         )}
@@ -1082,7 +1078,7 @@ export function ChatsView({
           <ResizablePanel
             id="chat-list"
             minSize={248}
-            defaultSize={248}
+            defaultSize={CHAT_LIST_DEFAULT_WIDTH}
             groupResizeBehavior="preserve-pixel-size"
             panelRef={listPanel}
           >

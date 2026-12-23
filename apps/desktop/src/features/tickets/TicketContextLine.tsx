@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -61,7 +62,7 @@ import {
 } from "@/lib/ticket-command-actions";
 import type { Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
-import { RailRow } from "./RailSection";
+import { RailRow, TicketRailToggle } from "./RailSection";
 import { StatusIcon } from "./StatusIcon";
 import { TicketCommandPicker } from "./TicketCommandPicker";
 import { LinkedChats } from "@/features/chats/LinkedChats";
@@ -284,6 +285,8 @@ export function TicketContextLine({
     null,
   );
   const [assignment, setAssignment] = useState<TicketCommandScope | null>(null);
+  const [propertiesOpen, setPropertiesOpen] = useState(true);
+  const propertiesId = useId();
   const readOnly = ticket.trashed;
   const picker = { ticket, projects, plans, refresh: changed };
   const project = projects.find(({ id }) => id === ticket.project_id);
@@ -742,11 +745,29 @@ export function TicketContextLine({
     >
       {rail && (
         <div className="ticket-rail-properties-header">
-          <h2 className="ticket-rail-heading">Properties</h2>
+          <h2 className="ticket-rail-heading">
+            <TicketRailToggle
+              controls={propertiesId}
+              expanded={propertiesOpen}
+              onToggle={() => setPropertiesOpen((open) => !open)}
+            >
+              Properties
+            </TicketRailToggle>
+          </h2>
           {add}
         </div>
       )}
-      {chips}
+      {rail ? (
+        <div
+          id={propertiesId}
+          className="ticket-rail-property-list"
+          hidden={!propertiesOpen}
+        >
+          {chips}
+        </div>
+      ) : (
+        chips
+      )}
       {!rail && add && <span className="ticket-context-add">{add}</span>}
     </div>
   );

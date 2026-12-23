@@ -1,9 +1,16 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { currentHeading, OUTLINE_MINIMUM } from "@/features/markdown/outline";
 import { revealTicketDescription } from "./description-navigation";
 import { scrollDetailToElement } from "./detail-scroll";
+import { TicketRailToggle } from "./RailSection";
 
 type Heading = { offset: number; text: string; level: number };
 
@@ -56,6 +63,8 @@ export function TicketOutline({
 }) {
   const [headings, setHeadings] = useState<Heading[]>([]);
   const [current, setCurrent] = useState<number>();
+  const [outlineOpen, setOutlineOpen] = useState(true);
+  const outlineId = useId();
   const [expandedForTicket, setExpandedForTicket] = useState<string | null>(
     null,
   );
@@ -217,69 +226,83 @@ export function TicketOutline({
   return (
     <nav className="ticket-outline" aria-label="On this page">
       <div className="ticket-outline-header">
-        <h2 className="ticket-rail-heading">On this page</h2>
-        <span className="ticket-outline-count">{headings.length}</span>
+        <h2 className="ticket-rail-heading">
+          <TicketRailToggle
+            controls={outlineId}
+            expanded={outlineOpen}
+            onToggle={() => setOutlineOpen((open) => !open)}
+          >
+            On this page
+          </TicketRailToggle>
+        </h2>
       </div>
-      <ul>
-        {visibleHeadings.map(({ text, level, offset }) => (
-          <li key={offset} data-subsection={level > sectionLevel || undefined}>
-            <Button
-              type="button"
-              variant="ghost"
-              size="compact"
-              title={text}
-              aria-current={
-                displayedCurrent === offset ? "location" : undefined
-              }
-              onClick={() => {
-                chosen.current = {
-                  offset,
-                  until: Date.now() + JUMP_SETTLE_MS,
-                };
-                setCurrent(offset);
-                if (offset < 0) {
-                  const target = sectionTargets.current.get(offset);
-                  const scroller =
-                    column.current?.closest<HTMLElement>(".detail-scroll");
-                  if (target) {
-                    target.tabIndex = -1;
-                    target.focus({ preventScroll: true });
-                    if (scroller) scrollDetailToElement(scroller, target, 24);
-                  }
-                } else {
-                  revealTicketDescription(ticketId, { headingOffset: offset });
-                }
-              }}
+      <div id={outlineId} className="ticket-outline-body" hidden={!outlineOpen}>
+        <ul>
+          {visibleHeadings.map(({ text, level, offset }) => (
+            <li
+              key={offset}
+              data-subsection={level > sectionLevel || undefined}
             >
-              {text}
-            </Button>
-          </li>
-        ))}
-      </ul>
-      {subCount > 0 && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="compact"
-          aria-expanded={subheadingsOpen}
-          onClick={() =>
-            setExpandedForTicket((prev) =>
-              prev === ticketId ? null : ticketId,
-            )
-          }
-        >
-          {subheadingsOpen ? (
-            <ChevronUp aria-hidden="true" />
-          ) : (
-            <ChevronDown aria-hidden="true" />
-          )}
-          <span>
-            {subheadingsOpen
-              ? "Hide subheadings"
-              : `+${subCount} ${subCount === 1 ? "subheading" : "subheadings"}`}
-          </span>
-        </Button>
-      )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="compact"
+                title={text}
+                aria-current={
+                  displayedCurrent === offset ? "location" : undefined
+                }
+                onClick={() => {
+                  chosen.current = {
+                    offset,
+                    until: Date.now() + JUMP_SETTLE_MS,
+                  };
+                  setCurrent(offset);
+                  if (offset < 0) {
+                    const target = sectionTargets.current.get(offset);
+                    const scroller =
+                      column.current?.closest<HTMLElement>(".detail-scroll");
+                    if (target) {
+                      target.tabIndex = -1;
+                      target.focus({ preventScroll: true });
+                      if (scroller) scrollDetailToElement(scroller, target, 24);
+                    }
+                  } else {
+                    revealTicketDescription(ticketId, {
+                      headingOffset: offset,
+                    });
+                  }
+                }}
+              >
+                {text}
+              </Button>
+            </li>
+          ))}
+        </ul>
+        {subCount > 0 && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            aria-expanded={subheadingsOpen}
+            onClick={() =>
+              setExpandedForTicket((prev) =>
+                prev === ticketId ? null : ticketId,
+              )
+            }
+          >
+            {subheadingsOpen ? (
+              <ChevronUp aria-hidden="true" />
+            ) : (
+              <ChevronDown aria-hidden="true" />
+            )}
+            <span>
+              {subheadingsOpen
+                ? "Hide subheadings"
+                : `+${subCount} ${subCount === 1 ? "subheading" : "subheadings"}`}
+            </span>
+          </Button>
+        )}
+      </div>
     </nav>
   );
 }

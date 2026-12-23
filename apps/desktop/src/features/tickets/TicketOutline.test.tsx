@@ -166,10 +166,18 @@ test("indexes the visible update, prose description and landmarks in reading ord
   );
   const nav = await screen.findByRole("navigation", { name: "On this page" });
   expect(
-    within(nav)
+    within(within(nav).getByRole("list"))
       .getAllByRole("button")
       .map((button) => button.textContent),
   ).toEqual(["Latest update", "Description", "Evidence"]);
+  const toggle = within(nav).getByRole("button", {
+    name: "On this page",
+    expanded: true,
+  });
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(within(nav).queryByRole("list")).toBeNull();
+  fireEvent.click(toggle);
   fireEvent.click(within(nav).getByRole("button", { name: "Description" }));
   expect(document.activeElement).toBe(
     screen.getByText("Unheaded ticket description.").parentElement,
@@ -203,8 +211,7 @@ test("defaults On this page to top-level sections with +N subheadings disclosure
   const nav = screen.getByRole("navigation", { name: "On this page" });
   const outline = within(nav);
 
-  // Heading count + top-level sections visible initially; subheadings collapsed.
-  expect(nav.querySelector(".ticket-outline-count")?.textContent).toBe("4");
+  // Top-level sections are visible initially; subheadings are collapsed.
   expect(
     outline.getByRole("button", { name: "Overview", current: "location" }),
   ).toBeTruthy();

@@ -197,33 +197,33 @@ test("the detail pane has a single vertical scroller with quiet auto-fade scroll
 });
 
 test("computeSmartStickyTop tracks scroll delta bi-directionally and clamps within rail bounds", () => {
-  // Short rail stays pinned at top = 20px
+  // Short rail stays pinned at the approved 12px top inset.
   expect(
     computeSmartStickyTop({
-      currentTop: 20,
+      currentTop: 12,
       deltaY: 200,
       scrollerHeight: 700,
       railHeight: 400,
     }),
-  ).toBe(20);
+  ).toBe(12);
 
   // Tall rail (900px) in 500px viewport: minTop = 500 - 900 - 20 = -420
   let top = computeSmartStickyTop({
-    currentTop: 20,
+    currentTop: 12,
     deltaY: 0,
     scrollerHeight: 500,
     railHeight: 900,
   });
-  expect(top).toBe(20);
+  expect(top).toBe(12);
 
-  // Scroll down 200px -> top moves to -180
+  // Scroll down 200px -> top moves to -188
   top = computeSmartStickyTop({
     currentTop: top,
     deltaY: 200,
     scrollerHeight: 500,
     railHeight: 900,
   });
-  expect(top).toBe(-180);
+  expect(top).toBe(-188);
 
   // Scroll down another 400px -> clamps at bottom edge (-420)
   top = computeSmartStickyTop({
@@ -243,14 +243,14 @@ test("computeSmartStickyTop tracks scroll delta bi-directionally and clamps with
   });
   expect(top).toBe(-320);
 
-  // Scroll up past top edge -> clamps cleanly back to 20px
+  // Scroll up past top edge -> clamps cleanly back to 12px
   top = computeSmartStickyTop({
     currentTop: top,
     deltaY: -500,
     scrollerHeight: 500,
     railHeight: 900,
   });
-  expect(top).toBe(20);
+  expect(top).toBe(12);
 });
 
 test("docked TicketDetails beside Chat keeps quiet scroll and omits the redundant return breadcrumb", () => {

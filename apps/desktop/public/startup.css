@@ -64,7 +64,7 @@ html[data-theme="dark"] #startup-frame {
   --sf-shadow-border-base: 0 0 0 1px #ffffff24;
 }
 html[data-window-bar] #startup-frame {
-  --sf-window-bar: 32px;
+  --sf-window-bar: 48px;
 }
 
 #startup-frame *,
@@ -78,20 +78,19 @@ html[data-startup-frame="none"] #startup-frame,
 html.qc-window #startup-frame {
   display: none;
 }
-.startup-window-bar,
 .startup-launch,
 .startup-upgrade,
 .startup-steps,
 .startup-wait-block {
   display: none;
 }
-html[data-window-bar] .startup-window-bar {
-  display: block;
-  position: fixed;
-  inset: 0 0 auto;
-  z-index: 40;
-  height: 32px;
-  background: var(--sf-background);
+html[data-window-bar] .startup-pane-header {
+  padding-inline-end: 148px;
+}
+@media (max-width: 640px) {
+  html[data-window-bar] .startup-header-actions {
+    display: none;
+  }
 }
 html[data-startup-frame="launch"] .startup-launch {
   display: flex;
@@ -162,20 +161,20 @@ html[data-startup-frame="waiting"] .startup-wait-block {
 /* Normal Launch static shell */
 .startup-launch {
   width: 100%;
-  height: calc(100dvh - var(--sf-window-bar));
-  margin-top: var(--sf-window-bar);
+  height: 100dvh;
   min-height: 0;
   overflow: hidden;
   background: var(--sf-background);
 }
 .startup-sidebar {
-  width: 232px;
+  width: 244px;
   flex: none;
   display: flex;
   flex-direction: column;
-  padding: 0 12px;
+  padding: 0 10px;
   overflow: hidden;
   background: var(--sf-background);
+  box-shadow: inset -1px 0 var(--sf-border);
 }
 .startup-sidebar-top {
   position: relative;
@@ -185,13 +184,26 @@ html[data-startup-frame="waiting"] .startup-wait-block {
 .startup-wordmark {
   position: absolute;
   top: 14px;
-  left: 12px;
-  font-size: 15px;
+  left: 10px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 17px;
   line-height: 20px;
   font-weight: 600;
-  letter-spacing: -0.3px;
+  letter-spacing: -0.035em;
   color: var(--sf-foreground);
   white-space: nowrap;
+}
+.startup-wordmark::before {
+  content: "";
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-right: 6px;
+  background: url("/wordmark/pinwheel.svg") center / contain no-repeat;
+}
+html[data-theme="dark"] .startup-wordmark::before {
+  background-image: url("/wordmark/pinwheel-dark.svg");
 }
 .startup-wordmark-cursor {
   color: var(--sf-muted-fg);
@@ -207,14 +219,18 @@ html[data-startup-frame="waiting"] .startup-wait-block {
   justify-content: center;
 }
 .startup-top-slot.is-collapse {
-  right: 32px;
+  right: 30px;
 }
 .startup-top-btn-skel {
-  width: 24px;
-  height: 24px;
+  width: 16px;
+  height: 16px;
 }
 .startup-jump {
-  margin-bottom: 6px;
+  margin-bottom: 8px;
+}
+html:not([data-sidebar-collapsed="true"]) .startup-jump .startup-nav-row {
+  background: var(--sf-recessed);
+  border-radius: 7px;
 }
 .startup-sidebar-body {
   flex: 1;
@@ -226,7 +242,7 @@ html[data-startup-frame="waiting"] .startup-wait-block {
 .startup-nav ul {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -236,8 +252,8 @@ html[data-startup-frame="waiting"] .startup-wait-block {
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 32px;
-  padding: 0 8px 0 10px;
+  height: 28px;
+  padding: 0 10px;
 }
 .startup-nav-label {
   height: 12px;
@@ -290,20 +306,19 @@ html[data-startup-frame="waiting"] .startup-wait-block {
   display: flex;
   align-items: center;
   height: 28px;
-  margin: 14px 0 0;
+  margin: 12px 0 2px;
   padding-left: 10px;
 }
 .startup-sidebar-footer {
   flex: none;
-  padding-top: 8px;
 }
 .startup-footer-actions {
   position: relative;
-  height: 44px;
+  height: 48px;
 }
 .startup-footer-slot {
   position: absolute;
-  top: 6px;
+  top: 10px;
   width: 28px;
   height: 28px;
   display: inline-flex;
@@ -311,7 +326,7 @@ html[data-startup-frame="waiting"] .startup-wait-block {
   justify-content: center;
 }
 .startup-footer-slot.is-settings {
-  left: 2px;
+  left: 0;
 }
 .startup-footer-slot.is-trash {
   left: 30px;
@@ -320,17 +335,32 @@ html[data-startup-frame="waiting"] .startup-wait-block {
   left: calc(100% - 28px);
 }
 .startup-footer-icon-skel {
-  width: 20px;
-  height: 20px;
+  width: 16px;
+  height: 16px;
 }
 
-/* Collapsed sidebar preference (56px icon rail) */
+@media (max-height: 829px) {
+  .startup-sidebar-heading {
+    height: 24px;
+    margin-top: 8px;
+  }
+}
+@media (max-height: 797px) {
+  .startup-sidebar-heading {
+    margin-block: 6px 0;
+  }
+  .startup-nav ul {
+    gap: 0;
+  }
+}
+
+/* Collapsed sidebar preference (48px icon rail) */
 html[data-sidebar-collapsed="true"] .startup-sidebar {
-  width: 56px;
-  padding-inline: 10px;
+  width: 48px;
+  padding-inline: 6px;
 }
 html[data-sidebar-collapsed="true"] .startup-sidebar-top {
-  height: 80px;
+  height: 76px;
 }
 html[data-sidebar-collapsed="true"] .startup-wordmark,
 html[data-sidebar-collapsed="true"] .startup-nav-label,
@@ -344,48 +374,34 @@ html[data-sidebar-collapsed="true"] .startup-top-slot.is-collapse {
   right: 4px;
 }
 html[data-sidebar-collapsed="true"] .startup-top-slot.is-new {
-  top: 42px;
+  top: 40px;
   right: 4px;
 }
-html[data-sidebar-collapsed="true"] .startup-top-btn-skel {
-  width: 20px;
-  height: 20px;
-}
 html[data-sidebar-collapsed="true"] .startup-nav-row {
-  width: 32px;
   padding: 0;
   justify-content: center;
-  margin-inline: auto;
-}
-html[data-sidebar-collapsed="true"] .startup-skel-jump {
-  width: 20px;
-  height: 20px;
-}
-html[data-sidebar-collapsed="true"] .startup-skel-nav {
-  width: 18px;
-  height: 18px;
 }
 html[data-sidebar-collapsed="true"] .startup-sidebar-group::before {
   content: "";
   display: block;
   height: 1px;
-  margin: 10px 8px;
+  margin: 6px 8px;
   background: var(--sf-border);
 }
 html[data-sidebar-collapsed="true"] .startup-footer-actions {
-  height: 88px;
+  height: 102px;
 }
 html[data-sidebar-collapsed="true"] .startup-footer-slot {
   left: calc(50% - 14px);
 }
 html[data-sidebar-collapsed="true"] .startup-footer-slot.is-settings {
-  top: 0;
+  top: 7px;
 }
 html[data-sidebar-collapsed="true"] .startup-footer-slot.is-trash {
-  top: 28px;
+  top: 37px;
 }
 html[data-sidebar-collapsed="true"] .startup-footer-slot.is-sync {
-  top: 56px;
+  top: 67px;
 }
 
 /* Main panel + 48px header + 7 geometry-matched TicketRowsSkeleton rows */

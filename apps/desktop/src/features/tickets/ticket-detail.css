@@ -54,21 +54,25 @@
 .detail-content[data-rail]
   > .detail-document
   > :is(.evidence-section, .detail-connected:has(> .ticket-files), .activity) {
-  margin-block-start: 26px;
+  margin-block-start: 24px;
 }
 .ticket-detail-rail {
   grid-area: 1 / 2;
   position: sticky;
-  top: 20px;
+  top: 12px;
   align-self: start;
   display: grid;
-  gap: 16px;
+  gap: 0;
   min-width: 0;
   margin-top: 12px;
   padding: 0 12px 2px;
   overflow: visible;
 }
 .ticket-rail-properties {
+  min-width: 0;
+  padding-block: 0 14px;
+}
+.ticket-rail-property-list:not([hidden]) {
   display: grid;
   gap: 6px;
 }
@@ -78,7 +82,6 @@
   justify-content: space-between;
   min-height: var(--control-height);
   margin-block-end: 6px;
-  padding-inline-start: 10px;
 }
 .ticket-rail-property {
   display: grid;
@@ -216,12 +219,28 @@
   }
 }
 .ticket-detail-rail .reference-row[data-density="rail"] {
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-items: start;
+  row-gap: 2px;
+  min-height: 42px;
   margin-inline: 0;
-  padding-inline-start: 0;
+  padding: 6px 4px 8px 10px;
+}
+.ticket-detail-rail .reference-row[data-density="rail"] .reference-row-title {
+  grid-area: 2 / 2 / 3 / -1;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-align: start;
+  white-space: normal;
+}
+.ticket-detail-rail .reference-row[data-density="rail"] .reference-row-action {
+  grid-area: 1 / 3;
+  margin-block: -4px;
 }
 .ticket-detail-rail > :is(.ticket-outline, .linked-work) {
   min-width: 0;
-  padding: 12px 0 0 10px;
+  padding: 10px 0 12px;
 }
 .ticket-outline li > .ui-button {
   margin-inline-start: 8px;
@@ -229,15 +248,16 @@
   min-height: var(--control-height);
 }
 .ticket-detail-rail .linked-work > .ui-section-header {
-  min-height: 24px;
-  margin-block-end: 8px;
+  min-height: var(--control-height);
+  margin-block-end: 4px;
 }
 .ticket-detail-rail
   .linked-work
   :is(.linked-work-disclosure, .linked-work-fold) {
   > [data-slot="disclosure"] > .ui-disclosure-trigger {
-    min-height: 24px;
-    gap: 5px;
+    min-height: var(--control-height);
+    gap: 6px;
+    padding-inline: 10px 8px;
 
     @media (pointer: coarse) {
       min-height: 44px;
@@ -273,10 +293,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-height: var(--control-height);
 }
 .ticket-outline ul {
   display: grid;
-  margin: 8px 0 0;
+  gap: 2px;
+  margin: 4px 0 0 7px;
   padding-inline-start: 0;
   list-style-type: none;
 }
@@ -286,7 +308,7 @@
 .ticket-outline li[data-subsection] .ui-button {
   padding-inline-start: 20px;
 }
-.ticket-outline .ui-button {
+.ticket-outline-body .ui-button {
   display: block;
   width: 100%;
   height: auto;
@@ -297,12 +319,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.ticket-outline > .ui-button {
+.ticket-outline-body > .ui-button {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   width: auto;
-  margin-top: 4px;
+  margin: 4px 0 0 8px;
   padding: 3px 6px;
 }
 .ticket-blocker-row {

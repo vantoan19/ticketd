@@ -31,6 +31,10 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
+.ticket-decision-card[data-latest] .ticket-report-byline .harness-mark {
+  background: var(--recessed);
+  border-radius: var(--radius);
+}
 
 .ticket-latest-actions .ticket-report-proof .ui-button {
   color: var(--muted-foreground);

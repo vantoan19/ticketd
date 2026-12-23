@@ -1,4 +1,4 @@
-export const RAIL_STICKY_TOP = 20;
+export const RAIL_STICKY_TOP = 12;
 export const RAIL_STICKY_MARGIN = 20;
 export const QUIET_SCROLL_HIDE_MS = 700;
 
@@ -13,7 +13,7 @@ export function scrollParent(target: HTMLElement): HTMLElement | null {
 }
 
 /**
- * Bi-directional smart-sticky calculation: keeps short rails pinned at 20px,
+ * Bi-directional smart-sticky calculation: keeps short rails at the top inset,
  * and lets tall rails glide with scroll direction so both ends are reachable.
  */
 export function computeSmartStickyTop({
