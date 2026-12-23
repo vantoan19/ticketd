@@ -35,6 +35,12 @@ fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
     Ok(())
 }
 
+/// Every saved Agent looks records up as it needs them; none has knowledge to set up.
+const WORKSPACE_LOOKUP: &str = "Earlier work may already answer this. Look it up as needed \
+     with `ticketd search`, `ticketd document search` and `ticketd attachment search`; a \
+     Document need not be linked to be relevant. File search matches names and details, not \
+     contents: say when you found a File you could not read.";
+
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AgentHome {
@@ -152,11 +158,11 @@ impl Workspace {
                     let _ = write!(text, "\n\n{label}:\n{}", value.trim());
                 }
             }
-            let workspace_guide = self.adviser_guide(chat_id, &agent)?;
-            if let Some(guide) = workspace_guide {
+            if let Some(guide) = self.adviser_guide(chat_id, &agent)? {
                 let _ = write!(text, "\n\n{guide}");
             }
-            text.push_str("\n\nEnd of Agent defaults.");
+            text.push_str("\n\nEnd of Agent defaults.\n\n");
+            text.push_str(WORKSPACE_LOOKUP);
             Ok(Some(text))
         })
     }

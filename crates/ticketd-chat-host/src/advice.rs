@@ -90,14 +90,15 @@ impl AdviceCoordinator {
     }
 
     /// The person's Stop on a lead's Chat. Advice is withdrawn before anything is asked
-    /// to stop.
+    /// to stop, but an unwritable Workspace never delays the Stop.
     pub async fn stop(&self, lead_chat_id: &str) -> Result<(), HostError> {
         let lead = lead_chat_id.to_owned();
-        let advisers = self.core(move |core| core.cancel_advice(&lead)).await?;
-        for chat in advisers {
+        let advisers = self.core(move |core| core.cancel_advice(&lead)).await;
+        self.host.stop(lead_chat_id).await?;
+        for chat in advisers? {
             self.host.stop(&chat).await?;
         }
-        self.host.stop(lead_chat_id).await
+        Ok(())
     }
 
     /// Stop the advisers a lead's Chat no longer waits for.

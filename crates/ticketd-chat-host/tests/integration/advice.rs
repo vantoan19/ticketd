@@ -258,14 +258,6 @@ impl Fixture {
 
     /// What the Agents have said in the discussion.
     fn replies(&self) -> Vec<String> {
-        let core = self.core();
-        let requests = core.agent_requests(self.discussion.as_ref().unwrap()).unwrap();
-        for request in &requests {
-            eprintln!("DEBUG {request:?}");
-            if let Some(message) = &request.message_id {
-                eprintln!("DEBUG {:?}", core.chat_settled_result(&request.chat_id, message));
-            }
-        }
         self.core()
             .discussion(self.discussion.as_ref().unwrap(), 50, 0)
             .unwrap()

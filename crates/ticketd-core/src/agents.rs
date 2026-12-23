@@ -104,21 +104,28 @@ pub struct Agent {
 
 /// What to set on an Agent. An absent field is left as it is.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentChanges {
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     pub handle: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     pub avatar: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     pub instructions: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     pub preferences: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     pub runs_with: Option<RunsWith>,
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
