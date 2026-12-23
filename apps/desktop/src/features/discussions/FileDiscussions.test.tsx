@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { agentsClient, type Agent } from "@/features/agents/client";
 import { agentRequests } from "@/lib/api/agent-requests";
 import { discussions, type Discussion } from "@/lib/api/discussions";
+import { TicketNavigation } from "@/features/tickets/navigation";
 import { DiscussionCrumb } from "./DiscussionCrumb";
 import { forgetKept } from "./kept";
 import { useFileDiscussions } from "./use-file-discussions";
@@ -89,11 +90,13 @@ function discussion(patch: Partial<Discussion> = {}): Discussion {
       created_at: "2026-12-22T10:00:00.000Z",
       updated_at: "2026-12-22T10:00:00.000Z",
     },
+    outcomes: [],
     ...patch,
   };
 }
 
 const onViewRevision = vi.fn();
+const onLeave = vi.fn();
 
 function Harness({ revisionId }: { revisionId?: string }) {
   const { button, panel, overlay } = useFileDiscussions({
@@ -102,6 +105,7 @@ function Harness({ revisionId }: { revisionId?: string }) {
     shownLocator: "f1/bytes/screen.png",
     picture: true,
     onViewRevision,
+    onLeave,
   });
   return (
     <>
@@ -314,5 +318,35 @@ describe("File discussions", () => {
 
     expect(await screen.findByText("This button")).toBeTruthy();
     expect(agentRequests.send).not.toHaveBeenCalled();
+  });
+
+  test("a ticket made from a comment opens and leaves the viewer", async () => {
+    const user = userEvent.setup();
+    const openTicket = vi.fn();
+    listed(
+      discussion({
+        outcomes: [
+          {
+            id: "o1",
+            discussion_id: "d1",
+            kind: "ticket",
+            target_id: "t1",
+            quote: null,
+            editing_agent: null,
+            created_at: "2026-12-22T10:00:00.000Z",
+            target: { reference: "T-1", title: "Enlarge it", trashed: false },
+          },
+        ],
+      }),
+    );
+    render(
+      <TicketNavigation.Provider value={openTicket}>
+        <Harness />
+      </TicketNavigation.Provider>,
+    );
+    await openPanel(user);
+    await user.click(await screen.findByRole("button", { name: /T-1/ }));
+    expect(onLeave).toHaveBeenCalled();
+    expect(openTicket).toHaveBeenCalledWith("T-1");
   });
 });

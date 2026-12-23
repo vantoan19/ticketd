@@ -358,7 +358,7 @@ impl Workspace {
     fn context_sections(
         &self,
         discussion_id: &str,
-        passage: String,
+        mut passage: String,
         excerpt: Option<String>,
         agent_id: &str,
         excluded: &[String],
@@ -371,6 +371,11 @@ impl Workspace {
                 defaults.push_str(part.trim());
             }
         }
+        // An outcome is the person's to confirm, so the reply only proposes one.
+        passage.push_str(
+            "\n\nIf this should become a ticket, propose a title and description in your reply. \
+             The person creates it from the discussion; do not create it yourself.",
+        );
         let mut sections = vec![
             section(
                 format!("agent:{}:defaults", agent.id),

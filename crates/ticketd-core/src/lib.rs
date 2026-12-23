@@ -42,9 +42,10 @@ mod discussions;
 mod participation;
 pub use current_work::{CurrentWork, CurrentWorkGroup, CurrentWorkPlan};
 pub use discussions::{
-    AnchorState, Discussion, DiscussionAnchor, DiscussionEntry, DiscussionPage, DiscussionSource,
-    DiscussionSourceKind, DiscussionThread, FileAnchor, FileLocator, FileRevisionRef, NewSelection,
-    REGION_SCALE,
+    AnchorState, Discussion, DiscussionAnchor, DiscussionEntry, DiscussionOutcome,
+    DiscussionOutcomeKind, DiscussionPage, DiscussionSource, DiscussionSourceKind,
+    DiscussionThread, FileAnchor, FileLocator, FileRevisionRef, NewSelection, OutcomeTarget,
+    OutcomeTicket, REGION_SCALE, TicketDiscussionOrigin,
 };
 pub use participation::{AgentRequest, AgentRequestState, NewAgentRequest};
 mod documents;

@@ -4,7 +4,8 @@
 //! and bytes that were reviewed.
 
 use ticketd_core::{
-    AnchorState, Attachment, DiscussionSource, FileLocator, Workspace, WriteRequest, WriteResult,
+    AnchorState, Attachment, DiscussionSource, FileLocator, OutcomeTicket, Workspace, WriteRequest,
+    WriteResult,
 };
 
 fn workspace() -> (tempfile::TempDir, Workspace) {
@@ -188,4 +189,43 @@ fn a_replayed_file_comment_is_saved_once() {
         unreachable!("a file comment returns its discussion");
     };
     assert_eq!(first.id, again.id);
+}
+
+#[test]
+fn a_ticket_from_a_file_comment_leads_back_to_the_file_even_after_it_is_deleted() {
+    let (_dir, mut workspace) = workspace();
+    let file = file(&mut workspace, "screen.png", b"first");
+    let started = workspace
+        .start_file_discussion(&file.id, None, &REGION, None, "Too small", None)
+        .unwrap();
+    let ticket = workspace
+        .create_ticket_from_discussion(
+            "action-1",
+            &started.id,
+            &OutcomeTicket {
+                title: "Enlarge the button".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let origin = |workspace: &Workspace| {
+        workspace
+            .ticket_discussion_origins(&ticket.reference)
+            .unwrap()
+            .remove(0)
+    };
+
+    let shown = origin(&workspace);
+    assert_eq!(shown.source_title, "screen.png");
+    assert_eq!(
+        shown.discussion.source,
+        DiscussionSource::attachment(&file.id)
+    );
+    assert_eq!(shown.discussion.file.unwrap().pinned.locator, REGION);
+
+    workspace.quarantine_attachment(&file.id).unwrap();
+    workspace.purge_attachment(&file.id).unwrap();
+    let shown = origin(&workspace);
+    assert_eq!(shown.source_title, "screen.png");
+    assert_eq!(shown.discussion.anchor_state, AnchorState::Unavailable);
 }

@@ -198,6 +198,16 @@ write_requests! {
         &locator,
         expected_locator.as_deref(),
     )?),
+    CreateTicketFromDiscussion {
+        /// Names this outcome forever: repeating it returns the ticket already made.
+        action_id: String,
+        discussion_id: String,
+        ticket: crate::OutcomeTicket,
+    } => WriteResult::Ticket(workspace.create_ticket_from_discussion(
+        &action_id,
+        &discussion_id,
+        &ticket,
+    )?),
     [DesktopOnly] CreateWorkflowGuide => {
         WriteResult::Document(workspace.create_workflow_guide()?)
     },

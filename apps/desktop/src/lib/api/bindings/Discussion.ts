@@ -2,6 +2,7 @@
 import type { AnchorState } from "./AnchorState";
 import type { DiscussionAnchor } from "./DiscussionAnchor";
 import type { DiscussionEntry } from "./DiscussionEntry";
+import type { DiscussionOutcome } from "./DiscussionOutcome";
 import type { DiscussionSource } from "./DiscussionSource";
 import type { FileAnchor } from "./FileAnchor";
 
@@ -13,4 +14,8 @@ file: FileAnchor | null, anchor_state: AnchorState, resolved_at: string | null, 
 /**
  * The comment that started the thread, so a list reads without opening each one.
  */
-first_entry: DiscussionEntry | null, };
+first_entry: DiscussionEntry | null,
+/**
+ * What was made from the conclusion, oldest first.
+ */
+outcomes: Array<DiscussionOutcome>, };

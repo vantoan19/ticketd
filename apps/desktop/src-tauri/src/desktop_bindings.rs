@@ -91,6 +91,11 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::DiscussionThread,
         core::NewSelection,
         core::FileLocator,
+        core::DiscussionOutcome,
+        core::DiscussionOutcomeKind,
+        core::OutcomeTarget,
+        core::OutcomeTicket,
+        core::TicketDiscussionOrigin,
     );
 
     // Sources, GitHub, and refresh events.

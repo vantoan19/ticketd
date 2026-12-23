@@ -93,6 +93,8 @@ export function bridgeDefault(
     case "get_activity":
     case "classify_github_pull_request":
       return null;
+    case "ticket_discussion_origins":
+      return [];
     case "discussion_agent_requests":
     case "agent_context_preview":
       return [];

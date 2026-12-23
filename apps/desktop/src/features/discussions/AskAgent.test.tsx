@@ -75,6 +75,7 @@ const discussion: Discussion = {
   created_at: "2026-01-01T00:00:00.000Z",
   updated_at: "2026-01-01T00:00:00.000Z",
   entry_count: 1,
+  outcomes: [],
   first_entry: entry("Is this safe?"),
 };
 
