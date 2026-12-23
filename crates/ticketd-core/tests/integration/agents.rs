@@ -359,3 +359,29 @@ fn an_ordinary_chat_needs_no_agent_profiles() {
     workspace.save_chat_input(None, &another, "Hello").unwrap();
     assert_eq!(workspace.agent_turn_context(&another).unwrap(), None);
 }
+
+#[test]
+fn a_home_chat_can_offer_a_memory_that_only_the_person_saves() {
+    let (_dir, mut workspace) = workspace();
+    let agent = workspace.create_agent(named("Reviewer")).unwrap().agent;
+    let home = chat(&mut workspace, "claude_code");
+    let ordinary = chat(&mut workspace, "claude_code");
+    workspace.set_agent_home(&agent.id, &home, None).unwrap();
+    let sent = workspace.agent_turn_context(&home).unwrap().unwrap();
+    assert!(sent.contains("ticketd memory suggest"), "{sent}");
+
+    let fact = |text: &str| ticketd_core::NewAgentMemory {
+        text: text.into(),
+        scope: ticketd_core::MemoryScope::AllProjects,
+        source: None,
+    };
+    let offered = workspace
+        .suggest_home_chat_memory(&home, fact("Use USD."))
+        .unwrap();
+    assert_eq!(offered.agent_id, agent.id);
+    assert_eq!(offered.status, ticketd_core::MemoryStatus::Suggested);
+    assert!(matches!(
+        workspace.suggest_home_chat_memory(&ordinary, fact("Use EUR.")),
+        Err(Error::NoHomeChat)
+    ));
+}

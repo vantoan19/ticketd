@@ -63,6 +63,7 @@ function discussion(
     updated_at: "2026-12-22T10:00:00.000Z",
     entry_count: 1,
     first_entry: null,
+    outcomes: [],
     ...patch,
   };
 }

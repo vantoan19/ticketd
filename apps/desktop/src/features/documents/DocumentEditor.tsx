@@ -1145,6 +1145,9 @@ function RecoveredDocumentEditor({
     readOnly: locked,
     beforeWrite: () => saveRef.current(),
     compact,
+    onOpenTicket: onOpenTicket
+      ? (reference) => navigate(() => onOpenTicket(reference))
+      : undefined,
   });
   const roleMetadata =
     role?.kind === "instructions" ? (

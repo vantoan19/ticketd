@@ -26,6 +26,7 @@ export function useDocumentDiscussions({
   readOnly,
   beforeWrite,
   compact = false,
+  onOpenTicket,
 }: {
   /** Null while there is nothing to discuss, such as a Document not yet saved. */
   documentId: string | null;
@@ -36,6 +37,7 @@ export function useDocumentDiscussions({
   /** Saves what is on screen, so a selection can be found in the stored text. */
   beforeWrite: () => Promise<void>;
   compact?: boolean;
+  onOpenTicket?: ((reference: string) => void) | undefined;
 }) {
   // Also moves when an Agent's Chat does, so pickup is shown as it happens.
   const { revision } = useChatFeature();
@@ -43,6 +45,7 @@ export function useDocumentDiscussions({
   const [selection, setSelection] = useState<NewSelection | null>(null);
   const [draft, setDraft] = useKept(`comment:${documentId}`, "");
   const back = useReturnedDiscussion(documentId);
+  const [focus, setFocus] = useState<string | null>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const {
     items,
@@ -79,6 +82,11 @@ export function useDocumentDiscussions({
   useMarks(body, items);
 
   // Coming back from the Chat: the panel opens at the passage it is about.
+  if (back && back !== focus) {
+    setFocus(back);
+    // The one asked for may be resolved.
+    setResolved(true);
+  }
   if (back && !open) setOpen(true);
   useEffect(() => {
     const item = items.find((candidate) => candidate.id === back);
@@ -123,6 +131,7 @@ export function useDocumentDiscussions({
   };
 
   const close = () => {
+    setFocus(null);
     setOpen(false);
     toggle.current?.focus();
   };
@@ -210,6 +219,9 @@ export function useDocumentDiscussions({
             reloadKey={`${threadKey}:${revision}`}
             write={write}
             onShow={() => showPassage(body, item)}
+            focused={item.id === focus}
+            onSaved={reload}
+            onOpenTicket={onOpenTicket}
           />
         ))}
       </ul>

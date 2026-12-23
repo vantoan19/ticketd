@@ -52,6 +52,7 @@ async fn open_with(fixture: &str, session: SessionStart) -> (Peer, Result<Opened
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -835,6 +836,7 @@ async fn a_native_claude_process_blocks_removal_after_the_bridge_is_lost() {
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -932,6 +934,7 @@ async fn a_new_session_opens_with_new_chats_picks() {
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings {
             model: Some("sonnet".to_owned()),
@@ -962,6 +965,7 @@ async fn a_chat_taken_over_from_a_run_resumes_with_new_chats_defaults() {
         ticketd_cli: None,
         codex_account: None,
         taken_over: true,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -985,6 +989,7 @@ async fn a_chat_taken_over_before_its_session_exists_opens_with_new_chats_defaul
         ticketd_cli: None,
         codex_account: None,
         taken_over: true,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -1017,6 +1022,7 @@ async fn a_resumed_chat_opens_with_the_settings_it_last_ran_with() {
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: Some(recorded.to_string()),
         settings: StartSettings::default(),
     };
@@ -1045,6 +1051,7 @@ async fn a_resumed_chat_in_full_access_stays_in_it() {
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: Some(recorded.to_string()),
         settings: StartSettings::default(),
     };
@@ -1074,6 +1081,7 @@ async fn a_resumed_chat_opens_with_the_effort_it_last_ran_with() {
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: Some(recorded.to_string()),
         settings: StartSettings::default(),
     };
@@ -1149,6 +1157,7 @@ async fn a_record_from_an_earlier_ticketd_reopens_asking_before_edits() {
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: Some(earlier.to_string()),
         settings: StartSettings::default(),
     };
@@ -1695,6 +1704,7 @@ async fn an_unattended_session_opens_with_the_agents_settings_and_reports_limit_
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -3416,6 +3426,7 @@ async fn claude_code_s_version_is_asked_once_until_the_executable_changes() {
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
+        isolate_memory: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };

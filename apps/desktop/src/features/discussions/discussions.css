@@ -148,6 +148,29 @@
   -webkit-line-clamp: 3;
   line-clamp: 3;
 }
+
+.document-discussion-outcomes {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+}
+
+.ticket-origins {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.ticket-origins li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+}
 .document-discussions-submit {
   justify-content: flex-end;
   align-self: stretch;

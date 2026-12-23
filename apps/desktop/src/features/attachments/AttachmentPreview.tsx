@@ -641,6 +641,7 @@ export function AttachmentPreview({
     shownLocator: shownPreview.info?.attachment.locator ?? null,
     picture: showsPicture(shownPreview),
     places: previewPlaces(shownPreview),
+    onLeave: onClose,
     onViewRevision: (revisionId) =>
       void preview.action("open the reviewed version", async () => {
         const revisions = await attachments.history(file!.id);

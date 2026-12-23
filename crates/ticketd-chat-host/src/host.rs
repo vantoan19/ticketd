@@ -1121,6 +1121,30 @@ impl ChatHost {
         .await
     }
 
+    /// As [`Self::send_linking`], under an ID the caller chose, so that what it recorded
+    /// under that ID beforehand, such as a recipient, belongs to this input.
+    pub async fn send_identified(
+        &self,
+        chat_id: &str,
+        command_id: &str,
+        text: &str,
+        mode: SendMode,
+        attachments: Vec<ChatAttachmentContent>,
+        links: Vec<ChatLink>,
+    ) -> Result<ChatMessage, HostError> {
+        self.send_with_change(
+            chat_id,
+            Some(command_id),
+            text,
+            mode,
+            attachments,
+            (!links.is_empty()).then_some(ChatInputChange::Link(links)),
+        )
+        .await?
+        .into_message()
+        .map_err(HostError::from)
+    }
+
     /// Saves a person's links with their input before updating the harness context.
     pub async fn send_linking(
         &self,

@@ -6,6 +6,8 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod agent_memory;
+mod agent_memory_sync;
 mod agent_templates;
 mod agents;
 mod attachment_backups;
@@ -40,10 +42,12 @@ mod backup_safety;
 mod change_token;
 mod chat_addressing;
 mod chat_credit;
+mod chat_guests;
 mod chats;
 mod context_graph;
 mod current_work;
 mod device_references;
+mod discussion_outcomes;
 mod discussions;
 mod document_link_parity;
 mod document_row_context;
@@ -82,6 +86,7 @@ mod plan_records_sync;
 mod plan_work;
 mod portable_export;
 mod project_remotes;
+mod proposals;
 mod provenance;
 mod publication;
 mod pull_request_sync;

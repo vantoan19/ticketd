@@ -2,7 +2,7 @@
  * Discussions on a File: the viewer's button, the panel beside the File and the pins on a
  * picture. Writing a comment starts no Chat.
  */
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { MessageSquare, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import {
 } from "@/lib/api/discussions";
 import { agentRequests } from "@/lib/api/agent-requests";
 import { useChatFeature } from "@/features/chats/use-chats";
+import { TicketNavigation } from "@/features/tickets/navigation";
 import { AskComposer } from "./AskComposer";
 import { useKept } from "./kept";
 import { placeName } from "./place-words";
@@ -35,6 +36,7 @@ export function useFileDiscussions({
   picture,
   onViewRevision,
   places = null,
+  onLeave,
 }: {
   /** Null while there is no File to discuss. */
   fileId: string | null;
@@ -47,9 +49,12 @@ export function useFileDiscussions({
   onViewRevision?: ((revisionId: string) => void) | undefined;
   /** Set when the preview on screen can hold pages' regions or a report's passages. */
   places?: PreviewPlaceKind | null | undefined;
+  /** Closes a viewer that would cover the ticket being opened. */
+  onLeave?: (() => void) | undefined;
 }) {
   // Also moves when an Agent's Chat does, so pickup is shown as it happens.
   const { revision } = useChatFeature();
+  const openTicket = useContext(TicketNavigation);
   const [open, setOpen] = useState(false);
   // Words typed about one File are never sent to another.
   const [draft, setDraft] = useKept(`file:${fileId}`, "");
@@ -76,7 +81,11 @@ export function useFileDiscussions({
 
   // Coming back from the Chat: the panel opens at the pin it is about.
   if (back && !open) setOpen(true);
-  if (back && active !== back) setActive(back);
+  if (back && active !== back) {
+    setActive(back);
+    // The one asked for may be resolved.
+    list.setResolved(true);
+  }
   const found = items.some((item) => item.id === back);
   // A resolved discussion is not listed until asked for.
   const { loaded, resolved, setResolved } = list;
@@ -294,6 +303,16 @@ export function useFileDiscussions({
               selection={null}
               reloadKey={`${list.reloadKey}:${revision}`}
               write={write}
+              focused={item.id === active}
+              onSaved={list.reload}
+              onOpenTicket={
+                openTicket
+                  ? (reference) => {
+                      onLeave?.();
+                      openTicket(reference);
+                    }
+                  : undefined
+              }
               location={
                 <div
                   className="document-discussions-target"

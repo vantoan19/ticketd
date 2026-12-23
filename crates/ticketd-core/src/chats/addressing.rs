@@ -15,12 +15,30 @@ use crate::{ChatDelivery, ChatMessage, ChatRole, ChatTurnState, Error, Workspace
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
-    migrations: &[Migration {
-        id: "chats.addressed_input",
-        requires: &[],
-        apply: |tx| {
-            tx.execute_batch(
-                "CREATE TABLE IF NOT EXISTS chat_participants (
+    migrations: &[
+        Migration {
+            id: "chats.session_resets",
+            requires: &["chats.addressed_input"],
+            apply: |tx| {
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS chat_session_resets (
+                   chat_id TEXT NOT NULL, participant TEXT NOT NULL,
+                   receipt_rowid INTEGER NOT NULL, PRIMARY KEY (chat_id, participant));",
+                )?;
+                Ok(())
+            },
+            tables: &[Table::omitted(
+                "chat_session_resets",
+                "device-local mark of when a participant's session was replaced",
+                Unchanged,
+            )],
+        },
+        Migration {
+            id: "chats.addressed_input",
+            requires: &[],
+            apply: |tx| {
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS chat_participants (
                    chat_id TEXT NOT NULL PRIMARY KEY, participant TEXT NOT NULL);
                  CREATE TABLE IF NOT EXISTS chat_session_participants (
                    session_id TEXT NOT NULL PRIMARY KEY, chat_id TEXT NOT NULL,
@@ -29,27 +47,28 @@ pub(crate) const STORAGE: Storage = Storage {
                    attempt_id TEXT NOT NULL, chat_id TEXT NOT NULL, participant TEXT NOT NULL,
                    native_session_id TEXT, section_id TEXT NOT NULL, version TEXT NOT NULL,
                    kind TEXT NOT NULL, PRIMARY KEY (attempt_id, section_id));",
-            )?;
-            Ok(())
+                )?;
+                Ok(())
+            },
+            tables: &[
+                Table::omitted(
+                    "chat_participants",
+                    "device-local choice of which native session answers next",
+                    Unchanged,
+                ),
+                Table::omitted(
+                    "chat_session_participants",
+                    "device-local association between native sessions and participants",
+                    Unchanged,
+                ),
+                Table::omitted(
+                    "chat_context_receipts",
+                    "device-local record of which section versions each session may have received",
+                    Unchanged,
+                ),
+            ],
         },
-        tables: &[
-            Table::omitted(
-                "chat_participants",
-                "device-local choice of which native session answers next",
-                Unchanged,
-            ),
-            Table::omitted(
-                "chat_session_participants",
-                "device-local association between native sessions and participants",
-                Unchanged,
-            ),
-            Table::omitted(
-                "chat_context_receipts",
-                "device-local record of which section versions each session may have received",
-                Unchanged,
-            ),
-        ],
-    }],
+    ],
 };
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -103,6 +122,10 @@ pub struct AddressedInput {
     pub participant: String,
     /// In the order the Harness is to receive them.
     pub sections: Vec<ContextSection>,
+    /// The participant's session holds something that must not be used again, so it is
+    /// replaced before this input is sent.
+    #[serde(default)]
+    pub retire_session: bool,
 }
 
 /// What the host is told about one saved input just before it would be sent.
@@ -216,6 +239,60 @@ impl Workspace {
             }
             Ok(())
         })
+    }
+
+    /// Leave the participant's native session behind: the next one opened for it in
+    /// this Chat is new. The transcript and every other session are kept. Starts nothing.
+    pub fn retire_chat_participant_session(
+        &mut self,
+        chat_id: &str,
+        participant: &str,
+    ) -> Result<(), Error> {
+        self.chat_write(|connection| {
+            connection.execute(
+                "INSERT INTO chat_session_resets (chat_id, participant, receipt_rowid)
+                 SELECT ?1, ?2, COALESCE(MAX(rowid), 0) FROM chat_context_receipts
+                 WHERE chat_id = ?1 AND participant = ?2
+                 ON CONFLICT (chat_id, participant)
+                 DO UPDATE SET receipt_rowid = excluded.receipt_rowid",
+                params![chat_id, participant],
+            )?;
+            // No participant has this name, so the session is never resumed again.
+            connection.execute(
+                "UPDATE chat_session_participants SET participant = participant || '#retired'
+                 WHERE chat_id = ?1 AND participant = ?2",
+                params![chat_id, participant],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// The section IDs and versions of the saved facts that may be in the history of the
+    /// participant's current session: supplied since it was last retired, by an attempt
+    /// that may have arrived.
+    pub(crate) fn chat_session_memories(
+        &self,
+        chat_id: &str,
+        participant: &str,
+    ) -> Result<Vec<(String, String)>, Error> {
+        let mut statement = self.connection.prepare(
+            "SELECT DISTINCT r.section_id, r.version FROM chat_context_receipts r
+             JOIN chat_submission_attempts a ON a.id = r.attempt_id
+             WHERE r.chat_id = ?1 AND r.participant = ?2 AND r.kind = 'memory'
+               AND a.delivery IN ('possible', 'acknowledged', 'uncertain')
+               AND r.rowid > COALESCE((SELECT receipt_rowid FROM chat_session_resets
+                 WHERE chat_id = ?1 AND participant = ?2), 0)",
+        )?;
+        Ok(statement
+            .query_map([chat_id, participant], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// The person's words of a saved input.
+    pub(crate) fn chat_input_text(&self, message_id: &str) -> Result<String, Error> {
+        super::read_message(&self.connection, message_id)?
+            .map(|message| message.text)
+            .ok_or_else(|| Error::Chat("saved input is missing".to_owned()))
     }
 
     /// Every receipt of a Chat, oldest first.

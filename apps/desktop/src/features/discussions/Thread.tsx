@@ -1,6 +1,7 @@
 /** One discussion in the panel, and the box comments are written in. */
 import {
   useEffect,
+  useRef,
   useState,
   type FormEvent,
   type KeyboardEvent,
@@ -24,6 +25,7 @@ import { agentRequests, type AgentRequest } from "@/lib/api/agent-requests";
 import { AskComposer } from "./AskComposer";
 import { useKept } from "./kept";
 import { RequestStatus } from "./RequestStatus";
+import { CreateTicketForm, Outcomes } from "./Outcomes";
 
 export type Write = (
   key: string,
@@ -40,6 +42,9 @@ export function Thread({
   onShow,
   location,
   moves,
+  focused,
+  onSaved,
+  onOpenTicket,
 }: {
   discussion: Discussion;
   readOnly: boolean;
@@ -51,8 +56,17 @@ export function Thread({
   location?: ReactNode;
   /** That source's actions for moving it. */
   moves?: ReactNode;
+  /** Asked for from elsewhere: open it and bring it into view. */
+  focused: boolean;
+  onSaved: () => void;
+  onOpenTicket?: ((reference: string) => void) | undefined;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const row = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (focused) row.current?.scrollIntoView?.({ block: "nearest" });
+  }, [focused]);
   const [entries, setEntries] = useState<DiscussionEntry[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
@@ -60,7 +74,7 @@ export function Thread({
   const [reply, setReply] = useKept(`reply:${id}`, "");
   const [requests, setRequests] = useState<AgentRequest[]>([]);
   // A discussion with an Agent stays open, so its reply is seen when it arrives.
-  const showAll = expanded || requests.length > 0;
+  const showAll = expanded || requests.length > 0 || focused;
   const changed = state.state === "ambiguous" || state.state === "missing";
 
   useEffect(() => {
@@ -155,7 +169,7 @@ export function Thread({
   const hidden = discussion.entry_count - 1;
 
   return (
-    <li className="document-discussion">
+    <li ref={row} className="document-discussion">
       {location}
       {anchor && (
         <>
@@ -186,6 +200,7 @@ export function Thread({
           More replies
         </Button>
       )}
+      <Outcomes outcomes={discussion.outcomes} onOpenTicket={onOpenTicket} />
       <div className="document-discussion-actions">
         {!showAll && (hidden > 0 || !readOnly) && (
           <Button
@@ -218,6 +233,20 @@ export function Thread({
             }
           >
             {discussion.resolved_at ? "Reopen" : "Resolve"}
+          </Button>
+        )}
+        {!readOnly && !creating && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            onClick={() => {
+              // The latest reply is the conclusion the ticket starts from.
+              setExpanded(true);
+              setCreating(true);
+            }}
+          >
+            Create ticket
           </Button>
         )}
         {moves}
@@ -256,6 +285,17 @@ export function Thread({
           </>
         )}
       </div>
+      {creating && !readOnly && (hidden <= 0 || entries.length > 0) && (
+        <CreateTicketForm
+          discussionId={id}
+          conclusion={shown.at(-1)?.body ?? ""}
+          onCancel={() => setCreating(false)}
+          onSaved={() => {
+            setCreating(false);
+            onSaved();
+          }}
+        />
+      )}
       {showAll && !readOnly && (
         <AskComposer
           keptKey={id}

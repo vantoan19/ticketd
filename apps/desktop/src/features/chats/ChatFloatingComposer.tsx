@@ -48,11 +48,13 @@ export type InspectorComposerBridge = {
     text: string,
     links: LinkRef[],
     attachments?: ChatAttachmentInput[],
+    recipient?: string,
   ) => Promise<SaveResult>;
   onQueue: (
     text: string,
     links: LinkRef[],
     attachments?: ChatAttachmentInput[],
+    recipient?: string,
   ) => Promise<SaveResult>;
   onStop?: (() => Promise<void> | void) | undefined;
   onChangeSetting: (
