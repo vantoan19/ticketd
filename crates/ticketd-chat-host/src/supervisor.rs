@@ -29,8 +29,8 @@ use ticketd_core::{
     ChatInteractionState, ChatItem, ChatMessage, ChatMessageNote, ChatMessageNoteKind,
     ChatObservation, ChatObservationBatch, ChatOwner, ChatRole, ChatSessionOrigin, ChatSubAgent,
     ChatSubAgentInputOutcome, ChatSubAgentState, ChatSubAgentStopper, ChatSubmissionIntent,
-    ChatToolState, ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter, ChatTurnState, Error,
-    FailureKind,
+    ChatToolState, ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter, ChatTurnState,
+    ContextSectionKind, Error, FailureKind,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -3692,9 +3692,15 @@ impl Supervisor {
                 } else {
                     Ok(None)
                 };
-                // Only a Home Chat has Agent defaults, sent with each new Turn. An
-                // addressed input carries its recipient's own and never the Home's.
-                let agent = if starts_turn && !unattended_run && address.is_none() {
+                // Only a Home Chat has Agent defaults, sent with each new Turn. An input
+                // that carries its recipient's own is never given the Home's as well.
+                let has_defaults = address.as_ref().is_some_and(|address| {
+                    address
+                        .sections
+                        .iter()
+                        .any(|section| section.kind == ContextSectionKind::AgentDefaults)
+                });
+                let agent = if starts_turn && !unattended_run && !has_defaults {
                     core.agent_turn_context(chat)
                 } else {
                     Ok(None)
