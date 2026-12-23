@@ -191,6 +191,83 @@ fn a_replayed_file_comment_is_saved_once() {
     assert_eq!(first.id, again.id);
 }
 
+fn pdf_place(page: u32) -> FileLocator {
+    FileLocator::PdfRegion {
+        page,
+        x: 1000,
+        y: 2000,
+        width: 500,
+        height: 250,
+        excerpt: "Retry automatically after three failures.".into(),
+    }
+}
+
+fn html_place() -> FileLocator {
+    FileLocator::HtmlPassage {
+        page: "index.html".into(),
+        selector: "main > p:nth-of-type(2)".into(),
+        quote: "Retry automatically".into(),
+        heading: "Delivery".into(),
+        excerpt: "Retry automatically after three failures.".into(),
+    }
+}
+
+#[test]
+fn a_pdf_and_an_html_location_keep_their_context_when_the_file_changes() {
+    let (dir, mut workspace) = workspace();
+    let pdf = file(&mut workspace, "plan.pdf", b"%PDF-1.7 first");
+    let report = file(&mut workspace, "report.html", b"<p>Retry automatically</p>");
+    for (target, place) in [(&pdf, pdf_place(3)), (&report, html_place())] {
+        let started = workspace
+            .start_file_discussion(&target.id, None, &place, None, "Why?", None)
+            .unwrap();
+        assert_eq!(
+            started.anchor_state,
+            AnchorState::Attached { occurrence: 0 }
+        );
+
+        replace(&mut workspace, dir.path(), target, b"a different version");
+
+        let after = workspace.discussion(&started.id, 50, 0).unwrap().discussion;
+        assert_eq!(after.anchor_state, AnchorState::Changed);
+        let anchor = after.file.unwrap();
+        assert_eq!(anchor.pinned.locator, place);
+        assert_eq!(anchor.original.locator, place);
+    }
+}
+
+#[test]
+fn a_pdf_or_html_location_is_refused_when_it_cannot_name_a_place() {
+    let (_dir, mut workspace) = workspace();
+    let pdf = file(&mut workspace, "plan.pdf", b"%PDF-1.7");
+    let report = file(&mut workspace, "report.html", b"<p>Hi</p>");
+    let mut long = html_place();
+    if let FileLocator::HtmlPassage { quote, .. } = &mut long {
+        *quote = "x".repeat(2001);
+    }
+    let empty = FileLocator::HtmlPassage {
+        page: "index.html".into(),
+        selector: String::new(),
+        quote: "Hi".into(),
+        heading: String::new(),
+        excerpt: String::new(),
+    };
+    for (target, place) in [
+        (&pdf, pdf_place(0)),
+        (&report, pdf_place(1)),
+        (&pdf, html_place()),
+        (&report, long),
+        (&report, empty),
+    ] {
+        assert!(
+            workspace
+                .start_file_discussion(&target.id, None, &place, None, "?", None)
+                .is_err(),
+            "{place:?}"
+        );
+    }
+}
+
 #[test]
 fn a_ticket_from_a_file_comment_leads_back_to_the_file_even_after_it_is_deleted() {
     let (_dir, mut workspace) = workspace();

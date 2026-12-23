@@ -495,11 +495,17 @@ impl Workspace {
     }
 
     fn file_place(&self, attachment_id: &str, pinned: &FileRevisionRef) -> Result<Place, Error> {
+        // Words taken from the File stay apart from instructions, and match memories.
+        let (quote, excerpt) = file_words(pinned);
+        let topic = match &quote {
+            Some(quote) => format!("{}\n{quote}", pinned.filename),
+            None => pinned.filename.clone(),
+        };
         Ok(Place {
             about: file_passage(attachment_id, pinned),
-            quote: None,
-            excerpt: None,
-            topic: pinned.filename.clone(),
+            quote,
+            excerpt,
+            topic,
             project_id: None,
             link: self.attachment_uri(attachment_id)?,
         })
@@ -1169,7 +1175,7 @@ fn file_passage(attachment_id: &str, pinned: &FileRevisionRef) -> String {
     if let Some(revision) = &pinned.revision_id {
         location.push_str(&format!("\nReviewed revision: {revision}."));
     }
-    match pinned.locator {
+    match &pinned.locator {
         FileLocator::Whole => location.push_str("\nThe question is about the whole File."),
         FileLocator::ImageRegion {
             x,
@@ -1179,8 +1185,37 @@ fn file_passage(attachment_id: &str, pinned: &FileRevisionRef) -> String {
         } => location.push_str(&format!(
             "\nImage region, in parts of {REGION_SCALE} from the top left: x {x}, y {y}, width {width}, height {height}."
         )),
+        FileLocator::PdfRegion {
+            page,
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => location.push_str(&format!(
+            "\nPDF page {page}, region in parts of {REGION_SCALE} from the top left: x {x}, y {y}, width {width}, height {height}."
+        )),
+        FileLocator::HtmlPassage {
+            page,
+            selector,
+            heading,
+            ..
+        } => location.push_str(&format!(
+            "\nHTML report page {page:?}, element {selector:?}, under the heading {heading:?}."
+        )),
     }
     location
+}
+
+/// The words kept with a location: those picked, and the text around them when that
+/// is kept apart.
+fn file_words(pinned: &FileRevisionRef) -> (Option<String>, Option<String>) {
+    let kept = |words: &str| (!words.is_empty()).then(|| words.to_owned());
+    match &pinned.locator {
+        FileLocator::Whole | FileLocator::ImageRegion { .. } => (None, None),
+        FileLocator::PdfRegion { excerpt, .. } => (kept(excerpt), None),
+        FileLocator::HtmlPassage { quote, excerpt, .. } => (kept(quote), kept(excerpt)),
+    }
 }
 
 fn held(reason: &str) -> Addressing {

@@ -651,6 +651,62 @@ fn a_replaced_image_holds_the_queued_question_and_refuses_a_new_one() {
 }
 
 #[test]
+fn an_agent_invited_from_a_pdf_region_or_a_passage_is_given_the_words_kept_with_it() {
+    let places = [
+        (
+            "plan.pdf",
+            FileLocator::PdfRegion {
+                page: 3,
+                x: 1000,
+                y: 2000,
+                width: 500,
+                height: 250,
+                excerpt: "Retry after three failures.".into(),
+            },
+            vec!["page 3", "x 1000", "> Retry after three failures."],
+        ),
+        (
+            "report.html",
+            FileLocator::HtmlPassage {
+                page: "report.html".into(),
+                selector: "p:nth-of-type(2)".into(),
+                quote: "three failures".into(),
+                heading: "Delivery".into(),
+                excerpt: "Retry after three failures.".into(),
+            },
+            vec![
+                "Delivery",
+                "p:nth-of-type(2)",
+                "> three failures",
+                "> Retry after",
+            ],
+        ),
+    ];
+    for (name, place, parts) in places {
+        let mut f = fixture();
+        let file = f
+            .workspace
+            .import_attachment_bytes(name, name, b"bytes", |_, _| true)
+            .unwrap();
+        let discussion = f
+            .workspace
+            .start_file_discussion(&file.id, None, &place, None, "Why?", None)
+            .unwrap();
+        let sections = f
+            .workspace
+            .preview_agent_context(&discussion.id, &f.agent, "Why?", &[])
+            .unwrap();
+        let given: String = sections
+            .iter()
+            .map(|section| section.body.as_str())
+            .collect();
+        for part in parts {
+            assert!(given.contains(part), "{part}: {given}");
+        }
+    }
+}
+
+#[test]
 fn a_first_comment_on_a_file_can_be_previewed_and_sent_to_an_agent() {
     let mut f = fixture();
     let file = f
