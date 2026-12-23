@@ -103,6 +103,7 @@ struct StatusTransition {
     number: i64,
     fields: crate::HistoryEntry,
     sync_snapshot: bool,
+    entry_id: Option<i64>,
 }
 
 struct ReviewIdentity {
@@ -123,7 +124,14 @@ fn review_identities(
             .push(entry);
     }
     let mut statement = connection.prepare_cached(&format!(
-        "SELECT t.reference, h.number, h.from_value, h.to_value, h.timestamp, h.editing_agent, h.sync_snapshot
+        "SELECT t.reference, h.number, h.from_value, h.to_value, h.timestamp, h.editing_agent, h.sync_snapshot,
+                CASE WHEN h.to_value = 'In review' THEN (
+                    SELECT i.id FROM workspace_events e
+                    JOIN inbox_entries i ON i.id = json_extract(e.current, '$._inbox_review[1]')
+                    WHERE e.at = h.timestamp AND e.ticket_id = h.ticket_id AND e.type = 'ticket.status_changed'
+                      AND json_extract(e.current, '$._inbox_review[0]') = h.number
+                      AND i.ticket_id = h.ticket_id AND i.person = ?1 AND {REVIEW_ENTRY}
+                ) END
          FROM ticket_history h JOIN tickets t ON t.id = h.ticket_id
          JOIN (
              SELECT DISTINCT i.ticket_id FROM inbox_entries i WHERE i.person = ?1 AND {REVIEW_ENTRY}
@@ -148,6 +156,7 @@ fn review_identities(
                     editing_agent: row.get(5)?,
                 },
                 sync_snapshot: row.get(6)?,
+                entry_id: row.get(7)?,
             });
     }
 
@@ -187,9 +196,11 @@ fn review_identities(
             };
             matched = Some((row.number, entry.id));
         }
-        let entry_id = matched
-            .filter(|(number, _)| *number == current.number)
-            .map(|(_, id)| id);
+        let entry_id = current.entry_id.or_else(|| {
+            matched
+                .filter(|(number, _)| *number == current.number)
+                .map(|(_, id)| id)
+        });
         // Existing Undo records store the transition fields, so expose that
         // signature only when it identifies this one raw history row.
         let transition = (!history
@@ -241,6 +252,62 @@ pub(crate) fn record(
     // unattributed changes; changes attributed to an agent or a source still do.
     connection.execute("INSERT INTO inbox_entries (person, ticket_id, kind, from_value, to_value, editing_agent) SELECT person, ticket_id, ?2, ?3, ?4, ?5 FROM ticket_follows WHERE ticket_id = ?1 AND (?5 IS NOT NULL OR NOT EXISTS (SELECT 1 FROM sqlite_temp_master WHERE name = 'acting_person'))", params![ticket_id, kind, from, to, agent])?;
     Ok(())
+}
+
+pub(crate) struct ReviewNotificationBoundary {
+    event_id: i64,
+    entry_id: i64,
+}
+
+impl ReviewNotificationBoundary {
+    pub(crate) fn capture(connection: &Connection) -> Result<Self, Error> {
+        Ok(connection
+            .prepare_cached(
+                "SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'workspace_events'), 0),
+                        COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'inbox_entries'), 0)",
+            )?
+            .query_row([], |row| {
+                Ok(Self { event_id: row.get(0)?, entry_id: row.get(1)? })
+            })?)
+    }
+
+    pub(crate) fn record(
+        self,
+        connection: &Connection,
+        ticket: &str,
+        from: &str,
+        agent: Option<&str>,
+    ) -> Result<(), Error> {
+        let event: Option<(i64, String)> = connection
+            .prepare_cached(
+                "SELECT id, at FROM workspace_events
+                 WHERE id > ?2 AND ticket_id = ?1 AND type = 'ticket.status_changed'",
+            )?
+            .query_row(params![ticket, self.event_id], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .optional()?;
+        // The status history and event describe the same instant. The indexed
+        // timestamp finds candidates; the two stored numbers prove the match.
+        crate::history::record_at(
+            connection,
+            ticket,
+            "status",
+            from,
+            "In review",
+            agent,
+            event.as_ref().map(|(_, at)| at.as_str()),
+        )?;
+        if let Some((event, _)) = event {
+            connection.prepare_cached(&format!(
+                "UPDATE workspace_events SET current = json_set(current, '$._inbox_review', json_array(
+                    (SELECT MAX(number) FROM ticket_history WHERE ticket_id = ?3 AND kind = 'status'), i.id))
+                 FROM inbox_entries i WHERE workspace_events.id = ?1
+                   AND i.id > ?2 AND i.ticket_id = ?3 AND i.person = ?4 AND {REVIEW_ENTRY}",
+            ))?.execute(params![event, self.entry_id, ticket, LOCAL_PERSON])?;
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn remove_activity_entries(

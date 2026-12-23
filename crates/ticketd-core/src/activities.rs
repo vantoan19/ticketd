@@ -320,25 +320,30 @@ pub(crate) fn inbox_review_report(
     ticket: &str,
     review_number: i64,
 ) -> Result<Option<LatestUpdate>, Error> {
-    let Some(boundary) = review_event_boundary(conn, ticket, review_number)? else {
+    let Some((boundary, undone_intervals)) = review_event_window(conn, ticket, review_number)?
+    else {
         return Ok(None);
     };
     eligible_review_report(
         conn,
-        "(?2 = 0 OR a.id IN (
+        "((?2 = 0 AND ?3 = '[]') OR a.id IN (
              SELECT json_extract(e.current, '$.id') FROM workspace_events e
              WHERE e.ticket_id = ?1 AND e.type = 'activity.created'
                AND e.id > ?2 AND e.actor != 'workspace_sync'
+               AND NOT EXISTS (SELECT 1 FROM json_each(?3) undone
+                   WHERE e.id BETWEEN json_extract(undone.value, '$[0]') AND json_extract(undone.value, '$[1]'))
          ))",
-        params![ticket, boundary],
+        params![ticket, boundary, serde_json::to_string(&undone_intervals)?],
     )
 }
 
-fn review_event_boundary(
+type ReviewEventWindow = (i64, Vec<(i64, i64)>);
+
+fn review_event_window(
     conn: &Connection,
     ticket: &str,
     review_number: i64,
-) -> Result<Option<i64>, Error> {
+) -> Result<Option<ReviewEventWindow>, Error> {
     let mut history = conn.prepare_cached(
         "SELECT number, from_value, to_value FROM ticket_history
          WHERE ticket_id = ?1 AND kind = 'status' ORDER BY number",
@@ -356,12 +361,27 @@ fn review_event_boundary(
     if history.last().is_none_or(|row| row.0 != review_number) {
         return Ok(None);
     }
-    let Some(reset) = history.iter().rfind(|row| {
+
+    let mut cycle = history.as_slice();
+    let mut undos = Vec::new();
+    while let [earlier @ .., original, decision, restored] = cycle
+        && original.2 == "In review"
+        && decision.1 == "In review"
+        && decision.2 == restored.1
+        && restored.2 == "In review"
+        && matches!(decision.2.as_str(), "Done" | "In progress")
+        && confirmed_review_undo(conn, ticket, original.0, decision.0, restored.0)?
+    {
+        undos.push((decision.0, restored.0));
+        cycle = &cycle[..earlier.len() + 1];
+    }
+    let reset = cycle.iter().rfind(|row| {
         matches!(
             row.1.as_str(),
             "In review" | "Done" | "Canceled" | "Duplicate"
         )
-    }) else {
+    });
+    if reset.is_none() {
         // A synced origin can supply history that has no local raw row.
         let imported_reset: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM visible_ticket_history
@@ -370,8 +390,13 @@ fn review_event_boundary(
             [ticket],
             |row| row.get(0),
         )?;
-        return Ok((!imported_reset).then_some(0));
-    };
+        if imported_reset {
+            return Ok(None);
+        }
+        if undos.is_empty() {
+            return Ok(Some((0, Vec::new())));
+        }
+    }
     let mut events = conn.prepare_cached(
         "SELECT id, json_extract(previous, '$.status'), json_extract(current, '$.status')
          FROM workspace_events WHERE ticket_id = ?1 AND type = 'ticket.status_changed'
@@ -381,33 +406,81 @@ fn review_event_boundary(
         .query_map([ticket], status_row)?
         .collect::<Result<Vec<_>, _>>()?;
     // The event log and raw history each order transitions without wall clocks.
-    // The reset event must match the same history row in both directions,
+    // Each boundary event must match the same history row in both directions,
     // even when the event log has missing or expired rows.
     let mut forward = history.iter();
-    let mut reset_index = None;
-    let mut last = None;
-    for (index, event) in events.iter().enumerate() {
+    let mut earliest_matches = Vec::with_capacity(events.len());
+    for event in &events {
         let Some(row) = forward.find(|row| row.1 == event.1 && row.2 == event.2) else {
             return Ok(None);
         };
-        if row.0 == reset.0 {
-            reset_index = Some(index);
-        }
-        last = Some(row.0);
+        earliest_matches.push(row.0);
     }
-    let Some(reset_index) = reset_index.filter(|_| last == Some(review_number)) else {
+    if earliest_matches.last() != Some(&review_number) {
         return Ok(None);
-    };
+    }
     let mut backward = history.iter().rev();
-    for (index, event) in events.iter().enumerate().rev() {
+    let mut boundaries = std::collections::HashMap::new();
+    for (earliest, event) in earliest_matches.into_iter().zip(events.iter()).rev() {
         let Some(row) = backward.find(|row| row.1 == event.1 && row.2 == event.2) else {
             return Ok(None);
         };
-        if index == reset_index {
-            return Ok((row.0 == reset.0).then_some(event.0));
+        if row.0 == earliest {
+            boundaries.insert(row.0, event.0);
         }
     }
-    Ok(None)
+    let start = match reset {
+        Some(reset) => boundaries.get(&reset.0).copied(),
+        None => Some(0),
+    };
+    let undone_intervals = undos
+        .into_iter()
+        .map(|(decision, restored)| {
+            Some((*boundaries.get(&decision)?, *boundaries.get(&restored)?))
+        })
+        .collect::<Option<Vec<_>>>();
+    Ok(start.zip(undone_intervals))
+}
+
+fn confirmed_review_undo(
+    conn: &Connection,
+    ticket: &str,
+    original: i64,
+    decision: i64,
+    restored: i64,
+) -> Result<bool, Error> {
+    // The guarded inverse of Move to Done and the dedicated Undo Send back both
+    // save receipts. A bare transition back into review starts another cycle.
+    Ok(conn.prepare_cached(
+        "SELECT EXISTS (
+            SELECT 1 FROM request_outcomes undo
+            WHERE json_extract(undo.outcome, '$.value.id') = ?1
+              AND json_extract(undo.outcome, '$.value.status_history_number') = ?4
+              AND (
+                (json_extract(undo.request, '$.operation') = 'undo_send_back' AND EXISTS (
+                    SELECT 1 FROM request_outcomes sent
+                    WHERE sent.id = json_extract(undo.request, '$.send_request_id')
+                      AND json_extract(sent.request, '$.expected_status_history_number') = ?2
+                      AND json_extract(sent.outcome, '$.value.status_history_number') = ?3
+                      AND json_extract(sent.outcome, '$.value.ticket.id') = ?1
+                )) OR (
+                    json_extract(undo.request, '$.operation') = 'change_ticket'
+                    AND json_extract(undo.request, '$.patch.status') = 'In review'
+                    AND json_extract(undo.request, '$.patch.expected_status') = 'Done'
+                    AND json_extract(undo.request, '$.patch.expected_status_history_number') = ?3
+                    AND EXISTS (
+                        SELECT 1 FROM request_outcomes done
+                        WHERE json_extract(done.outcome, '$.value.id') = ?1
+                          AND json_extract(done.outcome, '$.value.status_history_number') = ?3
+                          AND json_extract(done.request, '$.operation') = 'change_ticket'
+                          AND json_extract(done.request, '$.patch.status') = 'Done'
+                          AND json_extract(done.request, '$.patch.expected_status') = 'In review'
+                          AND json_extract(done.request, '$.patch.expected_status_history_number') = ?2
+                    )
+                )
+              )
+        )",
+    )?.query_row(params![ticket, original, decision, restored], |row| row.get(0))?)
 }
 
 fn eligible_review_report(
