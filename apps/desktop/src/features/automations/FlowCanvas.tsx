@@ -460,7 +460,7 @@ function CardNode({ data }: NodeProps<Node<CardData>>) {
             <span className="flow-card-menu nodrag nopan">
               <IconButton
                 label="Delete step…"
-                variant="destructive"
+                variant="ghost"
                 onClick={() => onDeleteStep(card.id)}
               >
                 <Trash2 aria-hidden="true" />

@@ -551,7 +551,11 @@ export function NewChat({
       },
       (reason: unknown) => {
         if (current)
-          setCatalogFailure(chatFailure(reason, "list Codex accounts"));
+          setCatalogFailure(
+            chatFailure(reason, "list Codex accounts", undefined, {
+              readable: true,
+            }),
+          );
       },
     );
     return () => {
@@ -1299,7 +1303,9 @@ export function NewChat({
             {/* Suggestions or the harness's notice, never both: the notice's
               actions come next in Tab order. */}
             {found.length > 0 &&
-              (!codex || accountAgent?.status !== "ready") && (
+              (!codex || accountAgent?.status !== "ready") &&
+              (Boolean(accountId) ||
+                Boolean(harness && !codex && harness.usable)) && (
                 <div
                   className="chat-fine chat-new-usage-row flex items-center gap-1 aria-hidden:invisible"
                   aria-hidden={accountsOpen}

@@ -5973,9 +5973,17 @@ test("reopening the New Chat account picker refreshes its list and keeps an expl
   );
   fireEvent.click(await screen.findByRole("menuitemradio", { name: "Work" }));
 
-  catalog.mockRejectedValue(new Error("Catalog unavailable"));
+  catalog.mockRejectedValue(
+    new Error("Could not read the Codex accounts on this computer."),
+  );
   fireEvent.keyDown(button("Account: Work"), { key: "ArrowDown" });
-  await screen.findByText(/couldn.t list Codex accounts/i);
+  const catalogAlert = await screen.findByText(/couldn.t list Codex accounts/i);
+  expect(catalogAlert.closest('[role="alert"]')?.textContent).toContain(
+    "Could not read the Codex accounts on this computer.",
+  );
+  expect(catalogAlert.closest('[role="alert"]')?.textContent).not.toContain(
+    "Check the saved state",
+  );
   await userEvent.setup().keyboard("{Escape}");
 
   catalog.mockResolvedValue([work, personal]);
@@ -6006,6 +6014,17 @@ test("reopening the New Chat account picker refreshes its list and keeps an expl
     ).toBeNull(),
   );
   expect(screen.getByText(/couldn.t choose the folder/i)).toBeTruthy();
+});
+
+test("New Chat hides the orphan Force refresh icon when no usage controls apply", async () => {
+  const client = await open([]);
+  rememberHarness("claude-code");
+  client.setHarnesses([
+    { id: "claude-code", name: "Claude Code", status: "not_installed" },
+  ]);
+  fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+  await screen.findByText(/isn.t installed/i);
+  expect(screen.queryByRole("button", { name: "Force refresh" })).toBeNull();
 });
 
 test("a ready named account offers Codex models when System login is signed out", async () => {

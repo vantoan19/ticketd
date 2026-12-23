@@ -55,6 +55,13 @@
 :where(.ticket-detail[data-width~="max-400"]) .ticket-position-count {
   display: none;
 }
+:where(.ticket-detail[data-width~="max-480"])
+  .ticket-position-count[data-empty],
+html[data-window-bar]
+  :where(.ticket-detail[data-width~="max-509"])
+  .ticket-position-count[data-empty] {
+  display: none;
+}
 /* Keep the reference and actions in separate rows when they cannot fit. */
 :where(.ticket-detail[data-width~="max-400"])
   .detail-header.ui-pane-header[data-slot="pane-header"] {

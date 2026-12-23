@@ -24,6 +24,8 @@
   min-width: 0;
   min-height: 0;
   height: 100%;
+  container-name: attachment-preview;
+  container-type: inline-size;
 }
 :is(.attachment-preview, .attachment-contact-sheet) > .ui-pane-header {
   position: relative;
@@ -115,12 +117,21 @@
 .attachment-workspace[data-narrow] [data-open-viewer] > span {
   display: none;
 }
-@container (width < 420px) {
+@container attachment-preview (width < 560px) {
   [data-open-viewer] {
     width: var(--header-control-height);
     padding-inline: 0;
   }
   [data-open-viewer] > span {
+    display: none;
+  }
+}
+@container attachment-preview (width < 760px) {
+  [data-window-caption] [data-open-viewer] {
+    width: var(--header-control-height);
+    padding-inline: 0;
+  }
+  [data-window-caption] [data-open-viewer] > span {
     display: none;
   }
 }

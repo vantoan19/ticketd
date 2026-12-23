@@ -227,8 +227,11 @@
   --radius: 7px;
   --radius-card: 9px;
   --control-height: 28px;
+  --sidebar-row-height: 32px;
+  --text-sidebar: 14px;
+  --text-sidebar-line: 20px;
   --pane-header-height: 48px;
-  --workspace-navigation-width: 244px;
+  --workspace-navigation-width: 248px;
   --workspace-navigation-rail-width: 48px;
   --record-inspector-width: 280px;
   --ticket-prose-measure: 712px;
@@ -2589,7 +2592,7 @@ html[data-window-bar] .workspace .ui-management-page {
   display: flex;
   flex-direction: column;
   /* Give the destination rows matching insets on both sides. */
-  padding: 0 10px;
+  padding: 0 12px;
   box-shadow: inset -1px 0 var(--border);
   /* Labels clip as the sidebar narrows to the rail. */
   overflow-x: clip;
@@ -2703,7 +2706,10 @@ html[data-window-bar] .workspace .ui-management-page {
   color: var(--muted-foreground);
 }
 .sidebar-jump {
-  margin-bottom: 8px;
+  margin: 4px 0 12px;
+}
+.sidebar-jump button {
+  font-size: var(--text-ui);
 }
 .sidebar:not([data-collapsed]) .sidebar-jump button {
   background: var(--recessed);
@@ -2856,15 +2862,16 @@ html[data-window-bar] .workspace .ui-management-page {
 .sidebar-nav button {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
-  height: var(--control-height);
+  height: var(--sidebar-row-height);
   padding: 0 10px;
   border-radius: var(--radius);
   text-align: left;
-  color: var(--foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  color: color-mix(in srgb, var(--foreground) 84%, var(--muted-foreground));
+  font-size: var(--text-sidebar);
+  font-weight: 400;
+  line-height: var(--text-sidebar-line);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -2921,6 +2928,7 @@ html[data-window-bar] .workspace .ui-management-page {
 .sidebar-nav button[data-active="true"] {
   background: transparent;
   color: var(--foreground);
+  font-weight: 500;
 }
 .sidebar-nav button[data-active="true"] > :is(svg, .sidebar-project-unlinked) {
   color: inherit;
@@ -2937,15 +2945,15 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   flex: none;
 }
 .sidebar-heading {
-  color: var(--foreground);
+  color: var(--muted-foreground);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: var(--control-height);
-  margin: 12px 0 2px;
+  height: 26px;
+  margin: 18px 0 4px;
   padding-left: 10px;
   font-size: var(--text-caption);
-  font-weight: 600;
+  font-weight: 500;
   line-height: var(--text-caption-line);
 }
 /* Projects and Plans headings open their page: the nav row's hover and
@@ -2966,10 +2974,12 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 }
 .sidebar-heading-link:hover {
   background: var(--hover);
+  color: var(--foreground);
 }
 .sidebar-heading-link[aria-current="page"] {
   background: var(--accent);
   color: var(--foreground);
+  font-weight: 500;
 }
 .sidebar-heading + .sidebar-nav {
   margin-top: 0;
@@ -2977,15 +2987,15 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 @media (max-height: 829px) {
   .sidebar-heading {
     height: 24px;
-    margin-top: 8px;
+    margin-top: 12px;
   }
 }
 @media (max-height: 797px) {
   .sidebar-heading {
-    margin-block: 6px 0;
+    margin-block: 8px 2px;
   }
   .sidebar .sidebar-nav ul {
-    gap: 0;
+    gap: 1px;
   }
 }
 /* Collapsed: a 48px icon column. Names stay on the buttons as tooltips and

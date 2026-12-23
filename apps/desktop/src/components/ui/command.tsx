@@ -124,7 +124,7 @@ function CommandInput({
         {...props}
       />
       {trailing}
-      {escapeHint && <Kbd aria-hidden="true">esc</Kbd>}
+      {escapeHint && <Kbd aria-hidden="true">Esc</Kbd>}
     </div>
   );
 }

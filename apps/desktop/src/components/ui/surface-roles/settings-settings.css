@@ -16,13 +16,18 @@ body:has(.workspace.settings-open) {
 .settings-nav-row {
   border-radius: var(--radius);
   text-align: left;
-  color: var(--muted-foreground);
+  color: color-mix(in srgb, var(--foreground) 84%, var(--muted-foreground));
+  font-size: var(--text-sidebar);
+  font-weight: 400;
+  line-height: var(--text-sidebar-line);
 }
 .settings-back {
+  color: var(--muted-foreground);
   font-weight: 400;
 }
 .settings-nav-row[aria-current="page"] {
   color: var(--foreground);
+  font-weight: 500;
 }
 /* The open page's fill is the Glide that travels between rows. */
 .settings-nav-row > [data-slot="glide"] {
@@ -44,11 +49,11 @@ body:has(.workspace.settings-open) {
 .settings-nav ul {
   list-style: none;
 }
-.settings-nav-heading {
+.settings-nav > nav .settings-nav-heading {
   font-size: var(--text-caption);
-  font-weight: 600;
+  font-weight: 500;
   line-height: 16px;
-  color: var(--foreground);
+  color: var(--muted-foreground);
 }
 .settings-nav-search > .ui-search-input > input,
 .shortcut-filter > .ui-search-input > input {

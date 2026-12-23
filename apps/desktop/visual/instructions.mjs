@@ -196,7 +196,7 @@ async function rows(menu, role, names) {
   for (const name of names)
     pixels(
       (await box(named(menu, role, name))).height,
-      32,
+      28,
       name + " menu row height",
     );
 }

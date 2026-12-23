@@ -170,13 +170,17 @@
   padding: 8px 10px;
 }
 .attachment-mrow.ui-item {
-  --library-row-tags-width: min(58%, 176px);
+  --library-row-tags-width: 152px;
   display: grid;
   grid-template-columns: 48px minmax(0, 1fr) auto;
   grid-template-rows: auto auto;
   gap: 0 8px;
   align-content: center;
   padding: 8px 10px;
+}
+.attachment-mrow.ui-item:has(.attachment-mrow-tag-lane) {
+  grid-template-columns: 48px minmax(0, 1fr) minmax(0, auto) auto;
+  gap: 0;
 }
 .attachment-mrow > .attachment-mrow-main {
   grid-area: 1 / 1 / -1 / -1;
@@ -194,22 +198,34 @@
 .attachment-mrow .attachment-mrow-name {
   grid-area: 1 / 2 / 2 / 3;
 }
+.attachment-mrow:has(.attachment-mrow-tag-lane) .attachment-mrow-name {
+  grid-area: 1 / 2 / 2 / 4;
+  margin-inline-start: 8px;
+}
 .attachment-mrow .attachment-mrow-caption {
   grid-area: 2 / 2 / 3 / -1;
   align-self: center;
 }
 .attachment-mrow:has(.attachment-mrow-tag-lane) .attachment-mrow-caption {
-  max-width: calc(100% - var(--library-row-tags-width));
+  grid-area: 2 / 2 / 3 / 3;
+  margin-inline-start: 8px;
 }
 .attachment-mrow-time {
   grid-area: 1 / 3 / 2 / 4;
   align-self: start;
 }
+.attachment-mrow:has(.attachment-mrow-tag-lane) .attachment-mrow-time {
+  grid-area: 1 / 4 / 2 / 5;
+  margin-inline-start: 8px;
+}
 .attachment-mrow-tag-lane {
   display: flex;
-  grid-area: 2 / 2 / 3 / -1;
+  grid-area: 2 / 3 / 3 / -1;
+  justify-self: end;
   align-items: center;
   min-width: 0;
+  max-width: var(--library-row-tags-width);
+  margin-inline-start: 8px;
   pointer-events: none;
 }
 .attachment-mrow-tag-lane > * {

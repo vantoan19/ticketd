@@ -408,7 +408,13 @@ export function TicketHeader({
                             <span className="sr-only">{positionText}</span>
                           </>
                         ) : (
-                          "–"
+                          <span
+                            className="ticket-position-count"
+                            data-empty=""
+                            aria-hidden="true"
+                          >
+                            –
+                          </span>
                         )}
                       </span>
                     </Tooltip>
