@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used)] // Setup failures fail the test.
+#![allow(clippy::unwrap_used, clippy::panic)] // Setup and assertions that fail fail the test.
 
 //! What a requested change did to its target, read from the target itself.
 
