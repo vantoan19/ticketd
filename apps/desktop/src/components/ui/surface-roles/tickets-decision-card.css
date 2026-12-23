@@ -17,8 +17,13 @@
 .ticket-decision-card.ui-card[data-latest] {
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
-  background: color-mix(in srgb, var(--card), var(--recessed) 60%);
+  background: color-mix(in srgb, var(--card), var(--recessed) 32%);
   box-shadow: none;
+}
+
+:is(:root[data-theme="dark"], [data-theme-preview="dark"])
+  .ticket-decision-card.ui-card[data-latest] {
+  background: var(--sheet);
 }
 
 .ticket-decision-card[data-latest] .ticket-decision-sheet {

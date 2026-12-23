@@ -35,6 +35,16 @@
   }
 }
 
+.ticket-decision-card[data-latest] .ticket-decision-sheet {
+  --ticket-sheet-top: 16px;
+  --ticket-sheet-inline: 16px;
+  padding-bottom: 16px;
+}
+
+.ticket-decision-card[data-latest] .ticket-latest-actions {
+  margin-top: 4px;
+}
+
 .ticket-latest-actions {
   display: flex;
   flex-wrap: wrap;

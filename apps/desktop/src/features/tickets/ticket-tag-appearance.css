@@ -108,17 +108,18 @@ button.ticket-tag-icon-only:focus-visible {
   min-width: 0;
   padding: 2px 7px;
   border: 0;
-  background: transparent;
+  background: var(--chip-well);
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   font-weight: 400;
   line-height: var(--text-caption-line);
-  box-shadow: inset 0 0 0 1px var(--input);
+  box-shadow: none;
 }
 .ui-badge-ticket-tag.ui-badge[data-tag-size="navigator"] {
   padding: 0 8px;
 }
 .ui-badge-ticket-tag[data-tag-look="outline"] {
+  background: transparent;
   color: var(--foreground);
   box-shadow: inset 0 0 0 1px var(--ticket-tag-mark);
 }
@@ -139,10 +140,12 @@ button.ticket-tag-icon-only:focus-visible {
   min-height: 22px;
   padding: 2px 7px;
   border-radius: var(--radius);
-  background: var(--sheet);
-  color: var(--foreground);
   font-weight: 500;
-  box-shadow: var(--shadow-border-base);
+}
+.ui-badge-ticket-tag.ui-badge[data-tag-size="property"][data-tag-look="quiet"] {
+  background: var(--chip-well);
+  color: var(--foreground);
+  box-shadow: none;
 }
 .ui-badge-ticket-tag[data-tag-size="property"]
   .ticket-tag-marker[data-tag-color="neutral"]
@@ -269,13 +272,13 @@ button.ticket-more-tags:focus-visible {
   padding: 0 7px;
   border: 0;
   border-radius: var(--radius);
-  background: var(--well-tray);
+  background: var(--chip-well);
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   line-height: var(--text-caption-line);
-  box-shadow: inset 0 0 0 1px var(--well-ring);
+  box-shadow: none;
   cursor: pointer;
   transition:
     background-color var(--dur-1) var(--ease-out),

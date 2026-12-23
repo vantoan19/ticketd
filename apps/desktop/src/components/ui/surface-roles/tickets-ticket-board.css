@@ -6,6 +6,10 @@
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
+:is(:root[data-theme="dark"], [data-theme-preview="dark"])
+  .board-column.ui-card-well {
+  background: var(--sheet);
+}
 /* The loading rule: nothing for the loading delay, then a fade in. */
 .board-column-note[data-loading] {
   animation: skeleton-appear var(--dur-enter) var(--ease-out)
