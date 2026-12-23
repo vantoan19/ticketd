@@ -1301,7 +1301,7 @@ export function NewChat({
             {found.length > 0 &&
               (!codex || accountAgent?.status !== "ready") && (
                 <div
-                  className="chat-fine flex items-center gap-2 aria-hidden:invisible"
+                  className="chat-fine chat-new-usage-row flex items-center gap-1 aria-hidden:invisible"
                   aria-hidden={accountsOpen}
                 >
                   {accountId && (
