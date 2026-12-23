@@ -96,6 +96,11 @@ function Harness({ places }: { places: "pdf" | "html" | null }) {
 }
 
 function listed(...items: Discussion[]) {
+  vi.mocked(discussions.thread).mockImplementation(async (id) => ({
+    discussion: items.find((item) => item.id === id)!,
+    entries: [],
+    next_offset: null,
+  }));
   vi.mocked(discussions.listFile).mockResolvedValue({
     discussions: items,
     next_offset: null,
