@@ -53,6 +53,12 @@ pub fn agent_memory_decline(id: String) -> Result<(), String> {
     write(|workspace| workspace.decline_agent_memory_suggestion(&id))
 }
 
+/// Whether an app keeps one Agent's saved memory to it, which decides if it is used.
+#[tauri::command]
+pub fn agent_memory_isolated(harness: String) -> bool {
+    ticketd_core::memory_recall_isolated(&harness)
+}
+
 command_family![
     agent_memory_list: blocking,
     agent_memory_save: blocking,
@@ -60,4 +66,5 @@ command_family![
     agent_memory_forget: blocking,
     agent_memory_accept: blocking,
     agent_memory_decline: blocking,
+    agent_memory_isolated: blocking,
 ];

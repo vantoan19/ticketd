@@ -10,7 +10,7 @@ import type { ChangeTarget } from "./discussion-changes";
 import { discussionSourceSchema, type FileLocator } from "./discussions";
 import type { ValidatedWire } from "./validated-wire";
 
-const requestSchema = lazySchema(() =>
+export const requestSchema = lazySchema(() =>
   z.object({
     id: z.string(),
     discussion_id: z.string(),

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { requestSchema } from "./agent-requests";
 import { invoke } from "@/lib/api/bridge-failure";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import type { ChangeRequest as WireChange } from "./bindings/ChangeRequest";
@@ -6,24 +7,7 @@ import type { ValidatedWire } from "./validated-wire";
 
 const changeSchema = lazySchema(() =>
   z.object({
-    request: z.object({
-      id: z.string(),
-      discussion_id: z.string(),
-      agent_id: z.string(),
-      agent_name: z.string(),
-      chat_id: z.string(),
-      question_entry_id: z.string(),
-      answer_entry_id: z.string().nullable(),
-      message_id: z.string().nullable(),
-      state: z.enum([
-        "waiting",
-        "working",
-        "unconfirmed",
-        "answered",
-        "unanswered",
-        "stopped",
-      ]),
-    }),
+    request: requestSchema,
     target: z.discriminatedUnion("kind", [
       z.object({ kind: z.literal("document"), id: z.string() }),
       z.object({ kind: z.literal("folder"), path: z.string() }),
