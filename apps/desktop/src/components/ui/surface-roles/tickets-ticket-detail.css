@@ -144,8 +144,8 @@
   .ticket-rail-chat-row
   > [data-slot="dropdown-menu-trigger"] {
   border-radius: var(--radius);
-  background: var(--well-tray);
-  box-shadow: inset 0 0 0 1px var(--well-ring);
+  background: var(--chip-well);
+  box-shadow: none;
   color: var(--foreground);
   font-size: var(--text-caption);
   line-height: var(--text-preview-line);

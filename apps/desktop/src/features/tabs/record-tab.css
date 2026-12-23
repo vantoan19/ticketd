@@ -406,17 +406,11 @@
   line-height: var(--text-meta-line);
 }
 
-/* Activity: All | Updates, the update as a plain line, the composer last. */
+/* Activity: Updates | All, the update as a plain line, the composer last. */
 :is(.record-tab-ticket-body, .record-tab-plan-body)
   .activity
   > [data-slot="section-header"] {
   margin-block-end: 0;
-}
-:is(.record-tab-ticket-body, .record-tab-plan-body)
-  .activity
-  .ui-segmented
-  > button:nth-child(2) {
-  order: -1;
 }
 :is(.record-tab-ticket-body, .record-tab-plan-body) .activity > .ui-timeline {
   order: 1;

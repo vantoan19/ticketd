@@ -371,7 +371,11 @@ function PlanOverviewRow({
           <Reference>{ticket.reference}</Reference>{" "}
           <span className="plan-overview-row-title">{ticket.title}</span>
           {meta && (
-            <span className="plan-overview-row-meta" id={metaId}>
+            <span
+              className="plan-overview-row-meta"
+              id={metaId}
+              data-blocker={blocker ? "" : undefined}
+            >
               {meta}
             </span>
           )}

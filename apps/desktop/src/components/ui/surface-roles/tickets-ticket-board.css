@@ -113,6 +113,15 @@
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
+:is(:root[data-theme="dark"], [data-theme-preview="dark"])
+  :is(.board-card-tags, .board-card-top)
+  .ui-badge-ticket-tag.ui-badge:not(
+    [data-tag-look="outline"],
+    [data-tag-look="tint"],
+    [data-tag-look="solid"]
+  ) {
+  background: var(--accent);
+}
 .board-card-state,
 .board-card-context {
   white-space: nowrap;

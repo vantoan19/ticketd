@@ -40,6 +40,22 @@
   line-height: var(--text-meta-line);
 }
 
+.plan-overview-row-meta[data-blocker] {
+  color: var(--status-blocked);
+}
+
+.status-glyph.plan-overview-row-status[data-status="In progress"] {
+  color: var(--icon-caution);
+}
+
+.status-glyph.plan-overview-row-status[data-status="In review"] {
+  color: var(--violet);
+}
+
+.status-glyph.plan-overview-row-status[data-status="Done"] {
+  color: var(--icon-positive);
+}
+
 .plan-overview-row-time {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
