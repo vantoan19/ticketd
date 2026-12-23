@@ -22,6 +22,7 @@ import { useDocumentDiscussions } from "./use-document-discussions";
 
 vi.mock("@/lib/api/discussions", () => ({
   discussions: {
+    seen: vi.fn(async () => {}),
     list: vi.fn(),
     thread: vi.fn(),
     start: vi.fn(),
@@ -69,11 +70,13 @@ const discussion: Discussion = {
   id: "d1",
   source: { kind: "document", id: "doc" },
   anchor: null,
+  file: null,
   anchor_state: { state: "whole" },
   resolved_at: null,
   created_at: "2026-01-01T00:00:00.000Z",
   updated_at: "2026-01-01T00:00:00.000Z",
   entry_count: 1,
+  outcomes: [],
   first_entry: entry("Is this safe?"),
 };
 
@@ -301,7 +304,7 @@ describe("asking a saved Agent from a discussion", () => {
     await openPanel();
     type("New comment", "Half written");
     first.unmount();
-    act(() => returnToDiscussion({ documentId: "doc", discussionId: "d1" }));
+    act(() => returnToDiscussion({ sourceId: "doc", discussionId: "d1" }));
     render(<Wrapped />);
     const box = await screen.findByRole("textbox", { name: "New comment" });
     expect((box as HTMLTextAreaElement).value).toBe("Half written");

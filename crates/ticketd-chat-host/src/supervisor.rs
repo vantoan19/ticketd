@@ -29,8 +29,8 @@ use ticketd_core::{
     ChatInteractionState, ChatItem, ChatMessage, ChatMessageNote, ChatMessageNoteKind,
     ChatObservation, ChatObservationBatch, ChatOwner, ChatRole, ChatSessionOrigin, ChatSubAgent,
     ChatSubAgentInputOutcome, ChatSubAgentState, ChatSubAgentStopper, ChatSubmissionIntent,
-    ChatToolState, ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter, ChatTurnState, Error,
-    FailureKind,
+    ChatToolState, ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter, ChatTurnState,
+    ContextSectionKind, Error, FailureKind,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -387,6 +387,10 @@ fn is_slash_command(text: &str) -> bool {
     text.trim_start().starts_with('/')
 }
 
+/// Said in the Chat when a participant's session is replaced.
+const FRESH_SESSION: &str = "Started a fresh session for this Agent: a saved memory it had been \
+                             given is no longer used.";
+
 enum PreparedDispatch<T> {
     Ready(T),
     Skipped,
@@ -395,6 +399,8 @@ enum PreparedDispatch<T> {
     Held(String),
     /// Another participant's session has to be opened first.
     SwitchParticipant,
+    /// The participant's session was retired: a new one has to be opened first.
+    FreshSession,
 }
 
 enum DispatchProgress {
@@ -721,27 +727,32 @@ fn prompt_admission_refused(refusal: &Refusal) -> bool {
     )
 }
 
+/// What the application tells a Chat about the input it is about to send.
+pub(crate) struct Sources {
+    pub(crate) context: Option<ContextSource>,
+    pub(crate) addressing: Option<AddressSource>,
+}
+
 impl Supervisor {
     pub(crate) fn spawn(
         chat: &Chat,
         persistence: Arc<Persistence>,
         adapter: Option<Arc<dyn HarnessAdapter>>,
-        context: Option<ContextSource>,
+        sources: Sources,
         board: Arc<Board>,
         unattended: Option<Arc<UnattendedChat>>,
         lifecycle: Arc<HostLifecycle>,
-        addressing: Option<AddressSource>,
     ) -> CommandSender {
         let (mut supervisor, sender) = Self::new(
             chat,
             persistence,
             adapter,
-            context,
+            sources.context,
             board,
             unattended,
             lifecycle,
         );
-        supervisor.addressing = addressing;
+        supervisor.addressing = sources.addressing;
         let span = supervisor.span.clone();
         tokio::spawn(supervisor.run().instrument(span));
         sender
@@ -2587,6 +2598,7 @@ impl Supervisor {
             unattended: self.unattended.as_ref().map(|run| run.settings.clone()),
             ticketd_cli: None,
             taken_over: false,
+            isolate_memory: false,
         };
         let start_claimed = Arc::new(AtomicBool::new(false));
         let worker_start = start_claimed.clone();
@@ -2690,6 +2702,9 @@ impl Supervisor {
                     })
                     .await
                     .unwrap_or_default();
+                // A participant keeps its own saved facts, so its session stays out
+                // of the memory the Harness shares across sessions.
+                request.isolate_memory = participant.is_some();
                 if !lifecycle.serves_workspace_generation(workspace_generation)
                     || worker_start.swap(true, Ordering::SeqCst)
                 {
@@ -3515,22 +3530,33 @@ impl Supervisor {
         let (chat, message) = (self.chat_id.clone(), message_id.to_owned());
         let aligned = self
             .write_input_off_task(Duration::ZERO, move |core| {
-                let participant = match source(core, &chat, &message) {
-                    Ok(Addressing::Ordinary) => None,
-                    Ok(Addressing::Addressed(address)) => Some(address.participant),
+                let (participant, retire) = match source(core, &chat, &message) {
+                    Ok(Addressing::Ordinary) => (None, false),
+                    Ok(Addressing::Addressed(address)) => {
+                        (Some(address.participant), address.retire_session)
+                    }
                     Ok(Addressing::Held { reason }) | Err(reason) => return Ok(Err(reason)),
                 };
-                Ok(Ok(
-                    if core.set_chat_participant(&chat, participant.as_deref())? {
-                        Some(core.chat(&chat)?)
-                    } else {
-                        None
-                    },
-                ))
+                let mut changed = core.set_chat_participant(&chat, participant.as_deref())?;
+                if retire && let Some(participant) = &participant {
+                    core.retire_chat_participant_session(&chat, participant)?;
+                    changed = true;
+                }
+                let aligned = if changed {
+                    Some(core.chat(&chat)?)
+                } else {
+                    None
+                };
+                Ok(Ok((aligned, retire)))
             })
             .await;
         match aligned {
-            Ok(Ok(chat)) => Ok(chat),
+            Ok(Ok((chat, retired))) => {
+                if retired {
+                    self.notice(FRESH_SESSION.to_owned());
+                }
+                Ok(chat)
+            }
             Ok(Err(reason)) => Err(Unaligned::Held(reason)),
             Err(_) => Err(Unaligned::Later),
         }
@@ -3617,6 +3643,13 @@ impl Supervisor {
                         core.set_chat_participant(chat, participant)?;
                         return Ok(PreparedDispatch::SwitchParticipant);
                     }
+                    if let Some(to) = address.as_ref().filter(|to| to.retire_session) {
+                        if !starts_turn {
+                            return Ok(PreparedDispatch::NeedsNewTurn);
+                        }
+                        core.retire_chat_participant_session(chat, &to.participant)?;
+                        return Ok(PreparedDispatch::FreshSession);
+                    }
                     // A Steer is the person's correction only: any change of context
                     // needs a turn of its own.
                     if !starts_turn && section_versions(address.as_ref()) != turn_context {
@@ -3659,8 +3692,15 @@ impl Supervisor {
                 } else {
                     Ok(None)
                 };
-                // Only a Home Chat has Agent defaults, sent with each new Turn.
-                let agent = if starts_turn && !unattended_run {
+                // Only a Home Chat has Agent defaults, sent with each new Turn. An input
+                // that carries its recipient's own is never given the Home's as well.
+                let has_defaults = address.as_ref().is_some_and(|address| {
+                    address
+                        .sections
+                        .iter()
+                        .any(|section| section.kind == ContextSectionKind::AgentDefaults)
+                });
+                let agent = if starts_turn && !unattended_run && !has_defaults {
                     core.agent_turn_context(chat)
                 } else {
                     Ok(None)
@@ -3681,6 +3721,10 @@ impl Supervisor {
             }
             Ok(PreparedDispatch::NeedsNewTurn) => return DispatchProgress::Finished,
             Ok(PreparedDispatch::SwitchParticipant) => return DispatchProgress::Reopen,
+            Ok(PreparedDispatch::FreshSession) => {
+                self.notice(FRESH_SESSION.to_owned());
+                return DispatchProgress::Reopen;
+            }
             Ok(PreparedDispatch::Held(reason)) => {
                 self.hold_addressed(&reason);
                 return DispatchProgress::Finished;

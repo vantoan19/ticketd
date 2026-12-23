@@ -1139,12 +1139,16 @@ function RecoveredDocumentEditor({
   const role = row ? row.role : reader?.role;
   const [bodyElement, setBodyElement] = useState<HTMLDivElement | null>(null);
   const discussions = useDocumentDiscussions({
+    active,
     documentId: reader?.id ?? null,
     reloadKey: savedDocument?.updated_at ?? "",
     body: bodyElement,
     readOnly: locked,
     beforeWrite: () => saveRef.current(),
     compact,
+    onOpenTicket: onOpenTicket
+      ? (reference) => navigate(() => onOpenTicket(reference))
+      : undefined,
   });
   const roleMetadata =
     role?.kind === "instructions" ? (

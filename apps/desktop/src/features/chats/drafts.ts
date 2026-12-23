@@ -16,6 +16,7 @@ import {
 } from "@/features/chats/composer-attachments";
 import { linksOf, type Token } from "@/features/chats/composer-mentions";
 import { QuestionDrafts } from "@/features/chats/question-drafts";
+import type { AgentChoice } from "@/features/chats/recipient";
 import { discardSubAgentDrafts } from "@/features/chats/sub-agent-drafts";
 import { discardSubAgentLinkWrites } from "@/features/chats/sub-agent-link-writes";
 
@@ -31,6 +32,8 @@ type Snapshot = {
   pendingCreate: PendingCreate | null;
   restored: boolean;
   queueEdits: string[];
+  /** The saved Agent the next message is for; null is the Chat's own Harness. */
+  recipient: AgentChoice | null;
 };
 export type PendingCreate = {
   request: Parameters<ChatClient["createChat"]>[0];
@@ -46,6 +49,8 @@ export type PendingCreate = {
 type QueuedDraft = {
   text: string;
   attachments: ChatAttachmentInput[];
+  /** Who the queued message was for; absent leaves the draft's choice. */
+  recipient?: AgentChoice | null;
 };
 
 type QueueSave = {
@@ -93,6 +98,7 @@ export class ComposerDraft {
       pendingCreate: null,
       restored: false,
       queueEdits: [],
+      recipient: null,
     };
     this.view = this.state;
     if (attachments !== NO_ATTACHMENTS)
@@ -149,6 +155,11 @@ export class ComposerDraft {
       restored: Boolean(text.trim()) && this.state.restored,
     });
     return true;
+  }
+
+  /** Kept after a send, so a follow-up reaches the same Agent. */
+  setRecipient(recipient: AgentChoice | null) {
+    if (!this.locked()) this.update({ recipient });
   }
 
   setPendingCreate(pendingCreate: PendingCreate | null) {
@@ -370,6 +381,9 @@ export class ComposerDraft {
       this.state = {
         ...this.state,
         queueEdits: [...this.state.queueEdits, queuedId],
+        ...(payload.recipient !== undefined && {
+          recipient: payload.recipient,
+        }),
       };
       this.append(payload);
     }

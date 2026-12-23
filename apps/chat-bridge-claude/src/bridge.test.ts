@@ -833,6 +833,17 @@ describe("open", () => {
     }
   });
 
+  it("turns auto memory off for a saved Agent's session only", async () => {
+    const agent = await harness().open(1, { isolate_memory: true });
+    const ordinary = await harness().open(1);
+
+    expect(agent.options.env?.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
+    expect(ordinary.options.env).not.toHaveProperty(
+      "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+      "1",
+    );
+  });
+
   it("never runs an unattended session in full access", async () => {
     const fake = await harness().open(1, {
       permission_mode: "bypassPermissions",

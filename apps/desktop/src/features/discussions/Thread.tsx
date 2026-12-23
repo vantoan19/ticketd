@@ -1,6 +1,7 @@
 /** One discussion in the panel, and the box comments are written in. */
 import {
   useEffect,
+  useRef,
   useState,
   type FormEvent,
   type KeyboardEvent,
@@ -24,6 +25,7 @@ import { agentRequests, type AgentRequest } from "@/lib/api/agent-requests";
 import { AskComposer } from "./AskComposer";
 import { useKept } from "./kept";
 import { RequestStatus } from "./RequestStatus";
+import { CreateTicketForm, Outcomes } from "./Outcomes";
 
 export type Write = (
   key: string,
@@ -35,18 +37,39 @@ export function Thread({
   discussion,
   readOnly,
   selection,
+  canSelect = true,
   reloadKey,
   write,
   onShow,
+  location,
+  moves,
+  focused,
+  onSaved,
+  onOpenTicket,
 }: {
   discussion: Discussion;
   readOnly: boolean;
   selection: NewSelection | null;
+  /** False where the source's text is not on screen to select from. */
+  canSelect?: boolean;
   reloadKey: string;
   write: Write;
-  onShow: () => void;
+  onShow?: () => void;
+  /** Where a source other than a Document says the discussion sits. */
+  location?: ReactNode;
+  /** That source's actions for moving it. */
+  moves?: ReactNode;
+  /** Asked for from elsewhere: open it and bring it into view. */
+  focused: boolean;
+  onSaved: () => void;
+  onOpenTicket?: ((reference: string) => void) | undefined;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const row = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (focused) row.current?.scrollIntoView?.({ block: "nearest" });
+  }, [focused]);
   const [entries, setEntries] = useState<DiscussionEntry[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
@@ -54,7 +77,7 @@ export function Thread({
   const [reply, setReply] = useKept(`reply:${id}`, "");
   const [requests, setRequests] = useState<AgentRequest[]>([]);
   // A discussion with an Agent stays open, so its reply is seen when it arrives.
-  const showAll = expanded || requests.length > 0;
+  const showAll = expanded || requests.length > 0 || focused;
   const changed = state.state === "ambiguous" || state.state === "missing";
 
   useEffect(() => {
@@ -134,9 +157,11 @@ export function Thread({
     if (sent) setReply("");
     return sent;
   };
+  const { kind, id: sourceId } = discussion.source;
   const target = {
     discussionId: id,
-    documentId: discussion.source.id,
+    documentId: kind === "document" ? sourceId : null,
+    ...(kind === "plan" && { planId: sourceId }),
     selection: null,
   };
   const stop = (requestId: string) =>
@@ -148,7 +173,8 @@ export function Thread({
   const hidden = discussion.entry_count - 1;
 
   return (
-    <li className="document-discussion">
+    <li ref={row} className="document-discussion" data-discussion={id}>
+      {location}
       {anchor && (
         <>
           <blockquote>{anchor.original_quote}</blockquote>
@@ -178,6 +204,7 @@ export function Thread({
           More replies
         </Button>
       )}
+      <Outcomes outcomes={discussion.outcomes} onOpenTicket={onOpenTicket} />
       <div className="document-discussion-actions">
         {!showAll && (hidden > 0 || !readOnly) && (
           <Button
@@ -212,24 +239,42 @@ export function Thread({
             {discussion.resolved_at ? "Reopen" : "Resolve"}
           </Button>
         )}
+        {!readOnly && !creating && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            onClick={() => {
+              // The latest reply is the conclusion the ticket starts from.
+              setExpanded(true);
+              setCreating(true);
+            }}
+          >
+            Create ticket
+          </Button>
+        )}
+        {moves}
         {!readOnly && changed && (
           <>
-            <Button
-              type="button"
-              variant="outline"
-              size="compact"
-              disabled={!selection}
-              title={selection ? undefined : "Select the new text first"}
-              onClick={() =>
-                void write(
-                  JSON.stringify(["relocate", id, selection]),
-                  "move the comment",
-                  (requestId) => discussions.relocate(id, selection, requestId),
-                )
-              }
-            >
-              Move to selection
-            </Button>
+            {canSelect && (
+              <Button
+                type="button"
+                variant="outline"
+                size="compact"
+                disabled={!selection}
+                title={selection ? undefined : "Select the new text first"}
+                onClick={() =>
+                  void write(
+                    JSON.stringify(["relocate", id, selection]),
+                    "move the comment",
+                    (requestId) =>
+                      discussions.relocate(id, selection, requestId),
+                  )
+                }
+              >
+                Move to selection
+              </Button>
+            )}
             <Button
               type="button"
               variant="ghost"
@@ -247,6 +292,17 @@ export function Thread({
           </>
         )}
       </div>
+      {creating && !readOnly && (hidden <= 0 || entries.length > 0) && (
+        <CreateTicketForm
+          discussionId={id}
+          conclusion={shown.at(-1)?.body ?? ""}
+          onCancel={() => setCreating(false)}
+          onSaved={() => {
+            setCreating(false);
+            onSaved();
+          }}
+        />
+      )}
       {showAll && !readOnly && (
         <AskComposer
           keptKey={id}
@@ -258,6 +314,10 @@ export function Thread({
           onChange={setReply}
           onComment={send}
           onAsk={ask}
+          {...(discussion.source.kind === "attachment" && {
+            quotedFrom: "About this File",
+          })}
+          {...(kind === "plan" && { quotedFrom: "About this Plan" })}
           placeholder="Reply"
         />
       )}

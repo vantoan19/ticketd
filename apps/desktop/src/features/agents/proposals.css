@@ -1,0 +1,42 @@
+.suggestion,
+.change-history {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.suggestion + .suggestion {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+.suggestion dl,
+.change-history dl {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+}
+.suggestion dd,
+.change-history dd {
+  margin: 0;
+}
+.suggestion dd > span,
+.suggestion-now,
+.suggestion dt,
+.change-history dt {
+  color: var(--muted-foreground);
+}
+.suggestion pre,
+.change-history pre {
+  max-height: 200px;
+  overflow: auto;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: inherit;
+}
+.suggestion-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

@@ -32,6 +32,7 @@ pub fn bare(result: WriteResult) -> Result<String, Failure> {
         WriteResult::TicketTagMove(value) => serde_json::to_string(&value)?,
         WriteResult::Activity(value) => serde_json::to_string(&value)?,
         WriteResult::Evidence(value) => serde_json::to_string(&value)?,
+        WriteResult::Proposal(value) => serde_json::to_string(&value)?,
         WriteResult::PlanUpdate(value) => serde_json::to_string(&value)?,
         WriteResult::Discussion(value) => serde_json::to_string(&value)?,
         WriteResult::DiscussionEntry(value) => serde_json::to_string(&value)?,

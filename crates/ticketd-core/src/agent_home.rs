@@ -36,6 +36,12 @@ fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
     Ok(())
 }
 
+/// Every saved Agent looks records up as it needs them; none has knowledge to set up.
+const WORKSPACE_LOOKUP: &str = "Earlier work may already answer this. Look it up as needed \
+     with `ticketd search`, `ticketd document search` and `ticketd attachment search`; a \
+     Document need not be linked to be relevant. File search matches names and details, not \
+     contents: say when you found a File you could not read.";
+
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AgentHome {
@@ -92,12 +98,19 @@ impl Workspace {
             let mut statement = workspace.connection.prepare(
                 "SELECT agent_id, chat_id FROM agent_home_chats
                  UNION SELECT participant, chat_id FROM chat_session_participants
-                 UNION SELECT participant, chat_id FROM chat_participants",
+                 UNION SELECT participant, chat_id FROM chat_participants
                  UNION SELECT agent_id, chat_id FROM agent_requests
+                 UNION SELECT agent_id, chat_id FROM chat_agent_requests",
             )?;
             let mut rows = statement.query([])?;
             while let Some(row) = rows.next()? {
-                by_agent.entry(row.get(0)?).or_default().insert(row.get(1)?);
+                // A guest's session is kept per Project, as `<agent>/project:<id>`.
+                let participant: String = row.get(0)?;
+                let agent_id = participant.split('/').next().unwrap_or_default();
+                by_agent
+                    .entry(agent_id.to_owned())
+                    .or_default()
+                    .insert(row.get(1)?);
             }
             // Participants are opaque IDs to Chat; only saved Agents are listed.
             Ok(workspace
@@ -164,6 +177,18 @@ impl Workspace {
         })
     }
 
+    /// The Agent this Chat is, or was, a Home of.
+    pub fn home_chat_agent(&self, chat_id: &str) -> Result<Option<String>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT agent_id FROM agent_home_chats WHERE chat_id = ?1",
+                [chat_id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     /// What a new Turn in this Chat carries about its saved Agent: `None` for a Chat
     /// that is no Agent's Home. The person's own words are sent after it, unchanged.
     /// It is read for each Turn, so an edit applies from the next one.
@@ -196,7 +221,18 @@ impl Workspace {
                     let _ = write!(text, "\n\n{label}:\n{}", value.trim());
                 }
             }
-            text.push_str("\n\nEnd of Agent defaults.");
+            text.push_str(
+                "\n\nWhen the person asks you to remember something, or states a lasting preference, \
+                 offer it with `ticketd memory suggest --all-projects --text \"...\"`, or with \
+                 `--project <id>` in place of `--all-projects`. It is saved only if they accept it, \
+                 so do not say it is remembered.",
+            );
+            text.push_str(
+                "\n\nTo suggest a change to these defaults or to an Automation, run \
+                 `ticketd proposal add --help`. The person decides whether it applies.",
+            );
+            text.push_str("\n\nEnd of Agent defaults.\n\n");
+            text.push_str(WORKSPACE_LOOKUP);
             Ok(Some(text))
         })
     }
