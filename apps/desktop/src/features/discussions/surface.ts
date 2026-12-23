@@ -55,11 +55,11 @@ export function ticketSurface(
     elementOf: (source) => {
       if (source.kind === "ticket") return description();
       const update = source.id.slice(ticketId.length + 1);
-      return (
-        column?.querySelector<HTMLElement>(
-          `[data-update-id="${CSS.escape(update)}"] .activity-note`,
-        ) ?? null
+      const rows = column?.querySelectorAll<HTMLElement>("[data-update-id]");
+      const row = Array.from(rows ?? []).find(
+        (candidate) => candidate.dataset.updateId === update,
       );
+      return row?.querySelector<HTMLElement>(".activity-note") ?? null;
     },
   };
 }

@@ -156,6 +156,11 @@ beforeEach(() => {
     next_offset: null,
   });
   vi.mocked(discussions.start).mockResolvedValue(discussion());
+  vi.mocked(discussions.thread).mockResolvedValue({
+    discussion: discussion(),
+    entries: [],
+    next_offset: null,
+  });
 });
 
 afterEach(() => {
