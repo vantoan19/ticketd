@@ -50,7 +50,10 @@ export function Thread({
   focused,
   onSaved,
   onOpenTicket,
+  onLeave,
 }: {
+  /** Closes a viewer that would cover the Chat being opened. */
+  onLeave?: (() => void) | undefined;
   discussion: Discussion;
   readOnly: boolean;
   /** A passage selected in this thread's own source. */
@@ -213,7 +216,12 @@ export function Thread({
         ))}
       </ol>
       {failure && <FailureAlert size="compact" failure={failure} />}
-      <RequestStatus requests={requests} reloadKey={reloadKey} onStop={stop} />
+      <RequestStatus
+        requests={requests}
+        reloadKey={reloadKey}
+        onStop={stop}
+        onLeave={onLeave}
+      />
       {next !== null && showAll && (
         <Button type="button" variant="ghost" size="compact" onClick={more}>
           More replies

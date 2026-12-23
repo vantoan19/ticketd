@@ -9,6 +9,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { agentsClient, type Agent } from "@/features/agents/client";
+import { adviceClient, type Advice } from "@/lib/api/advice";
 import { agentRequests } from "@/lib/api/agent-requests";
 import { discussions, type Discussion } from "@/lib/api/discussions";
 import { TicketNavigation } from "@/features/tickets/navigation";
@@ -35,6 +36,9 @@ vi.mock("@/lib/api/agent-requests", () => ({
     send: vi.fn(),
     stop: vi.fn(),
   },
+}));
+vi.mock("@/lib/api/advice", () => ({
+  adviceClient: { asked: vi.fn(async () => []) },
 }));
 vi.mock("@/features/agents/client", () => ({
   agentsClient: { list: vi.fn() },
@@ -141,6 +145,7 @@ beforeEach(() => {
   listed();
   vi.mocked(agentsClient.list).mockResolvedValue([]);
   vi.mocked(agentRequests.list).mockResolvedValue([]);
+  vi.mocked(adviceClient.asked).mockResolvedValue([]);
   vi.mocked(discussions.thread).mockImplementation(async () => ({
     discussion: discussion(),
     entries: [discussion().first_entry!],
@@ -333,6 +338,41 @@ describe("File discussions", () => {
 
     expect(await screen.findByText("This button")).toBeTruthy();
     expect(agentRequests.send).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["its Chat", "Open Chat"],
+    ["an adviser's Chat", "Advice from Payments"],
+  ])("opening %s leaves the viewer first", async (_case, name) => {
+    const user = userEvent.setup();
+    listed(discussion());
+    vi.mocked(agentRequests.list).mockResolvedValue([
+      {
+        id: "r1",
+        discussion_id: "d1",
+        agent_id: "a1",
+        agent_name: "Designer",
+        chat_id: "chat-1",
+        question_entry_id: "e1",
+        answer_entry_id: "e2",
+        message_id: "m1",
+        state: "answered",
+      },
+    ]);
+    vi.mocked(adviceClient.asked).mockResolvedValue([
+      {
+        id: "v1",
+        discussion_request_id: "r1",
+        chat_id: "chat-2",
+        adviser_name: "Payments",
+        state: "answered",
+        stop_unconfirmed: false,
+      } as Advice,
+    ]);
+    render(<Harness />);
+    await openPanel(user);
+    await user.click(await screen.findByRole("button", { name }));
+    expect(onLeave).toHaveBeenCalled();
   });
 
   test("a ticket made from a comment opens and leaves the viewer", async () => {

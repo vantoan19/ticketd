@@ -332,6 +332,7 @@ export function useFileDiscussions({
               reloadKey={`${list.reloadKey}:${revision}`}
               write={write}
               focused={item.id === active}
+              onLeave={onLeave}
               onSaved={list.reload}
               onOpenTicket={
                 openTicket
