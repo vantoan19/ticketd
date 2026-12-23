@@ -17,6 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { WaitingGate } from "@/components/ui/waiting";
 import { PlanDiscussions } from "@/features/discussions/PlanDiscussions";
+import { useReturnedDiscussion } from "@/features/discussions/return-to";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import type { Project } from "@/lib/api/client";
 import type { RecordClickOptions } from "@/features/tabs/record-tab-navigation";
@@ -88,6 +89,9 @@ export function PlanOverview({
   const layout = beside ? "navigator" : "single";
   const [pane, setPane] = useState<NarrowPane>(narrow ? "plan" : "tickets");
   const [unread, setUnread] = useState(false);
+  // Coming back from an Agent's Chat lands on the pane that holds the comments.
+  const back = useReturnedDiscussion(plan.id);
+  if (back && pane !== "plan") setPane("plan");
   const shown = useVisible() && activityVisible;
   const planShown = !beside && pane === "plan";
   const ticketsShown = beside || pane === "tickets";

@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 use tauri::State;
-use ticketd_core::{AgentRequest, ContextSection, DiscussionSource, DiscussionSourceKind};
+use ticketd_core::{AgentRequest, ContextSection, DiscussionSource, NewSelection};
 
 use super::{BridgeFailure, open_workspace};
 use crate::chat_commands::ChatBridge;
@@ -14,18 +14,32 @@ use crate::chats::{AgentSend, ChatFailure};
 pub struct ChatSource {
     pub discussion_id: String,
     pub source: DiscussionSource,
-    /// Set when the source is a Document.
-    pub document_id: Option<String>,
 }
 
 #[tauri::command]
 fn agent_context_preview(
-    discussion_id: String,
+    discussion_id: Option<String>,
+    document_id: Option<String>,
+    plan_id: Option<String>,
+    selection: Option<NewSelection>,
     agent_id: String,
     excluded: Vec<String>,
 ) -> Result<Vec<ContextSection>, BridgeFailure> {
     open_workspace()
-        .and_then(|workspace| workspace.preview_agent_context(&discussion_id, &agent_id, &excluded))
+        .and_then(|workspace| match &discussion_id {
+            Some(id) => workspace.preview_agent_context(id, &agent_id, &excluded),
+            None => match &plan_id {
+                Some(plan) => {
+                    workspace.preview_new_plan_discussion_context(plan, &agent_id, &excluded)
+                }
+                None => workspace.preview_new_discussion_context(
+                    document_id.as_deref().unwrap_or_default(),
+                    selection.as_ref(),
+                    &agent_id,
+                    &excluded,
+                ),
+            },
+        })
         .map_err(BridgeFailure::from)
 }
 
@@ -53,8 +67,6 @@ fn chat_source(chat_id: String) -> Result<Option<ChatSource>, BridgeFailure> {
             let discussion = workspace.discussion(&discussion_id, 1, 0)?.discussion;
             Ok(Some(ChatSource {
                 discussion_id,
-                document_id: (discussion.source.kind == DiscussionSourceKind::Document)
-                    .then(|| discussion.source.id.clone()),
                 source: discussion.source,
             }))
         })

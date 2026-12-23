@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { discussions, type Discussion } from "@/lib/api/discussions";
+import { forgetKept } from "./kept";
 import { PlanDiscussions } from "./PlanDiscussions";
 
 vi.mock("@/lib/api/discussions", () => ({
@@ -22,6 +23,13 @@ vi.mock("@/lib/api/discussions", () => ({
     setResolved: vi.fn(),
     relocate: vi.fn(),
   },
+}));
+
+vi.mock("@/lib/api/agent-requests", () => ({
+  agentRequests: { list: vi.fn(async () => []) },
+}));
+vi.mock("@/features/agents/client", () => ({
+  agentsClient: { list: vi.fn(async () => []) },
 }));
 
 const discussion = (
@@ -94,6 +102,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  forgetKept();
   vi.clearAllMocks();
 });
 

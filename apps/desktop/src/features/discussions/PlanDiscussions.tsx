@@ -2,13 +2,18 @@
  * Comments on a Plan, with those on its spec Document beside them: a requirement keeps
  * one discussion, owned by the spec, wherever it is read from.
  */
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { MessageSquare } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { useChatFeature } from "@/features/chats/use-chats";
+import { agentRequests } from "@/lib/api/agent-requests";
 import { discussions } from "@/lib/api/discussions";
 import type { View } from "@/lib/api/plans";
-import { Composer, Thread } from "./Thread";
+import { AskComposer } from "./AskComposer";
+import { useKept } from "./kept";
+import { returned, useReturnedDiscussion } from "./return-to";
+import { Thread } from "./Thread";
 import { useDiscussionList } from "./use-discussion-list";
 import "./discussions.css";
 
@@ -27,7 +32,10 @@ export function PlanDiscussions({
   onOpenSpec: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useKept(`comment:${planId}`, "");
+  const back = useReturnedDiscussion(planId);
+  // Also moves when an Agent's Chat does, so pickup is shown as it happens.
+  const { revision } = useChatFeature();
   const toggle = useRef<HTMLButtonElement>(null);
   const panelId = useId();
   const onPlan = useDiscussionList({
@@ -58,6 +66,35 @@ export function PlanDiscussions({
     if (saved) setDraft("");
   };
 
+  const ask = async (agentId: string, excluded: string[]) => {
+    const words = draft.trim();
+    if (!words) return false;
+    const sent = await onPlan.write(
+      JSON.stringify(["ask", agentId, excluded, words]),
+      "send to the Agent",
+      (requestId) =>
+        agentRequests.send(
+          { discussionId: null, documentId: null, planId, selection: null },
+          { requestId, agentId, question: words, excluded },
+        ),
+    );
+    if (sent) setDraft("");
+    // A send can be saved and then fail to start; show where it stands.
+    else onPlan.reload();
+    return sent;
+  };
+
+  // Coming back from the Chat: the panel opens at the discussion it is about.
+  const panel = useRef<HTMLDivElement>(null);
+  if (back && !open) setOpen(true);
+  useEffect(() => {
+    if (!back || !onPlan.items.some((item) => item.id === back)) return;
+    panel.current
+      ?.querySelector(`[data-discussion="${back}"]`)
+      ?.scrollIntoView?.({ block: "center" });
+    returned();
+  }, [back, onPlan.items]);
+
   return (
     <div className="plan-discussions">
       <Button
@@ -75,6 +112,7 @@ export function PlanDiscussions({
       </Button>
       {open && (
         <div
+          ref={panel}
           id={panelId}
           className="plan-discussions-panel"
           onKeyDown={(event) => {
@@ -95,12 +133,20 @@ export function PlanDiscussions({
             Show resolved
           </Button>
           {!readOnly && (
-            <Composer
+            <AskComposer
+              keptKey={`plan:${planId}`}
+              target={{
+                discussionId: null,
+                documentId: null,
+                planId,
+                selection: null,
+              }}
               label="New comment"
-              submit="Comment"
+              comment="Comment"
               value={draft}
               onChange={setDraft}
-              onSubmit={start}
+              onComment={start}
+              onAsk={ask}
               placeholder="Comment on the Plan"
             />
           )}
@@ -108,6 +154,7 @@ export function PlanDiscussions({
             label="On the Plan"
             list={onPlan}
             readOnly={readOnly}
+            revision={revision}
             onShow={onOpenSpec}
           />
           {spec && (
@@ -127,6 +174,7 @@ export function PlanDiscussions({
                 label={`Comments on ${spec.heading}`}
                 list={onSpec}
                 readOnly={readOnly || spec.trashed}
+                revision={revision}
                 onShow={onOpenSpec}
               />
             </section>
@@ -141,11 +189,13 @@ function Threads({
   label,
   list,
   readOnly,
+  revision,
   onShow,
 }: {
   label: string;
   list: List;
   readOnly: boolean;
+  revision: unknown;
   onShow: () => void;
 }) {
   return (
@@ -166,7 +216,7 @@ function Threads({
             // A passage can only be picked where it is on screen: in the spec.
             selection={null}
             canSelect={false}
-            reloadKey={list.reloadKey}
+            reloadKey={`${list.reloadKey}:${revision}`}
             write={list.write}
             onShow={onShow}
           />

@@ -1105,6 +1105,25 @@ describe("input lifecycle", () => {
     });
   });
 
+  it("sends supplied context as labelled parts ahead of the person's words", async () => {
+    const h = harness();
+    const fake = await h.open();
+    await h.send(
+      submit("s1", {
+        text: "Is this safe?",
+        context: ["Agent defaults", "Quoted passage"],
+      }),
+    );
+    expect((await fake.readInput()).message).toEqual({
+      role: "user",
+      content: [
+        { type: "text", text: "Agent defaults" },
+        { type: "text", text: "Quoted passage" },
+        { type: "text", text: "Is this safe?" },
+      ],
+    });
+  });
+
   it("keeps one active turn unless the host explicitly sends into it", async () => {
     const h = harness();
     await h.open();

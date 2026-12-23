@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use ticketd_chat_host::{SendMode, StartSettings};
 use ticketd_core::{
-    AgentRequest, AgentRequestState, DiscussionSourceKind, NewAgentRequest, NewChat,
+    AgentRequest, AgentRequestState, DiscussionSource, DiscussionSourceKind, NewAgentRequest,
+    NewChat, NewSelection,
 };
 
 use super::{Chats, Outcome, blocking, failed, managed_chat_folders};
@@ -14,7 +15,14 @@ use super::{Chats, Outcome, blocking, failed, managed_chat_folders};
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct AgentSend {
     pub request_id: String,
-    pub discussion_id: String,
+    /// `None` starts a new discussion with the question, on the Plan, or on `selection`
+    /// or the whole of the Document.
+    pub discussion_id: Option<String>,
+    #[serde(default)]
+    pub document_id: Option<String>,
+    #[serde(default)]
+    pub plan_id: Option<String>,
+    pub selection: Option<NewSelection>,
     pub agent_id: String,
     pub question: String,
     pub excluded: Vec<String>,
@@ -41,18 +49,24 @@ impl Chats {
                 return Err(failed(chats.unavailable(&harness)));
             }
             let folder = managed_chat_folders(&workspace)?.join(&send.request_id);
-            let discussion = workspace.discussion(&send.discussion_id, 1, 0)?.discussion;
-            let subject = match discussion.source.kind {
+            let source = match &send.discussion_id {
+                Some(id) => workspace.discussion(id, 1, 0)?.discussion.source,
+                None => match send.plan_id {
+                    Some(id) => DiscussionSource::plan(id),
+                    None => DiscussionSource::document(send.document_id.unwrap_or_default()),
+                },
+            };
+            let subject = match source.kind {
                 DiscussionSourceKind::Document => {
-                    let document = workspace.show_document(&discussion.source.id)?;
+                    let document = workspace.show_document(&source.id)?;
                     document.title.unwrap_or(document.heading)
                 }
-                DiscussionSourceKind::Plan => workspace.show_plan(&discussion.source.id)?.plan.name,
+                DiscussionSourceKind::Plan => workspace.show_plan(&source.id)?.plan.name,
             };
             let title = format!("{} on {subject}", agent.name);
-            let request = workspace.request_agent(NewAgentRequest {
+            let draft = NewAgentRequest {
                 request_id: send.request_id,
-                discussion_id: send.discussion_id,
+                discussion_id: send.discussion_id.clone().unwrap_or_default(),
                 agent_id: send.agent_id,
                 question: send.question,
                 excluded: send.excluded,
@@ -63,7 +77,18 @@ impl Chats {
                     folder_managed: true,
                     links: Vec::new(),
                 },
-            })?;
+            };
+            let request = if send.discussion_id.is_some() {
+                workspace.request_agent(draft)?
+            } else if source.kind == DiscussionSourceKind::Plan {
+                workspace.request_agent_in_new_plan_discussion(&source.id, draft)?
+            } else {
+                workspace.request_agent_in_new_discussion(
+                    &source.id,
+                    send.selection.as_ref(),
+                    draft,
+                )?
+            };
             let chat = workspace.chat(&request.chat_id)?;
             if chat.folder_managed {
                 std::fs::create_dir_all(&chat.execution_folder).map_err(|error| {
