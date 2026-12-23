@@ -4,8 +4,8 @@
 use serde::Serialize;
 use tauri::State;
 use ticketd_core::{
-    AgentRequest, ChangeRequest, ChangeTarget, ChatAgents, ContextSection, DiscussionOutcome,
-    DiscussionSource, NewSelection,
+    AgentRequest, ChangeRequest, ChangeTarget, ChatAgents, ContextSection, DiscussionHistory,
+    DiscussionOutcome, DiscussionSource, NewSelection,
 };
 
 use super::{BridgeFailure, open_workspace};
@@ -78,6 +78,13 @@ fn discussion_agent_requests(discussion_id: String) -> Result<Vec<AgentRequest>,
 fn discussion_chat(discussion_id: String) -> Result<Option<String>, BridgeFailure> {
     open_workspace()
         .and_then(|workspace| workspace.discussion_chat(&discussion_id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn discussion_history(discussion_id: String) -> Result<DiscussionHistory, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.discussion_history(&discussion_id))
         .map_err(BridgeFailure::from)
 }
 
@@ -158,6 +165,7 @@ command_family![
     agent_context_preview: blocking,
     discussion_agent_requests: blocking,
     discussion_chat: blocking,
+    discussion_history: blocking,
     chat_source: blocking,
     discussion_change_requests: blocking,
     discussion_record_change: blocking,

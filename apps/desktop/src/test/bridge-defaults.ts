@@ -108,6 +108,8 @@ export function bridgeDefault(
     case "discussion_chat":
     case "discussions_seen":
       return null;
+    case "discussion_history":
+      return "no_agent";
     case "source_discussions":
     case "file_discussions":
       return { discussions: [], next_offset: null };

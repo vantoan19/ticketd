@@ -237,6 +237,7 @@ export type BridgeCommand =
   | "discussion_chat"
   | "discussion_create_ticket"
   | "discussion_outcome"
+  | "discussion_history"
   | "discussion_record_change"
   | "discussion_relocate"
   | "discussion_reply"

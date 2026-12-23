@@ -35,6 +35,7 @@ pub enum RecordKind {
     AutomationAgent,
     AgentMemory,
     RecordOrigin,
+    Discussion,
 }
 
 impl RecordKind {
@@ -53,6 +54,7 @@ impl RecordKind {
             Self::AutomationAgent => "automation_agent",
             Self::AgentMemory => "agent_memory",
             Self::RecordOrigin => "record_origin",
+            Self::Discussion => "discussion",
         }
     }
 }
@@ -73,6 +75,7 @@ impl FromSql for RecordKind {
             "automation_agent" => Ok(Self::AutomationAgent),
             "agent_memory" => Ok(Self::AgentMemory),
             "record_origin" => Ok(Self::RecordOrigin),
+            "discussion" => Ok(Self::Discussion),
             _ => Err(rusqlite::types::FromSqlError::InvalidType),
         }
     }
@@ -89,7 +92,8 @@ pub struct DirtyRecord {
 }
 
 use RecordKind::{
-    Attachment, Automation, AutomationAgent, Document, Plan, Project, Ticket, WorkspaceInstructions,
+    Attachment, Automation, AutomationAgent, Discussion, Document, Plan, Project, Ticket,
+    WorkspaceInstructions,
 };
 
 /// Each table holding synced content, the record that owns a row, and the
@@ -100,7 +104,7 @@ use RecordKind::{
 /// credentials, whether an Automation is on), indexes derived from bodies, the
 /// bare `tags` vocabulary, and what a tracker refresh rewrites (`source_sync`,
 /// `source_conversation`).
-const CAPTURED: [(&str, RecordKind, &str); 28] = [
+const CAPTURED: [(&str, RecordKind, &str); 32] = [
     ("tickets", Ticket, "id"),
     ("activities", Ticket, "ticket_id"),
     ("evidence", Ticket, "ticket_id"),
@@ -129,6 +133,10 @@ const CAPTURED: [(&str, RecordKind, &str); 28] = [
     ("attachments", Attachment, "id"),
     ("automations", Automation, "id"),
     ("automation_agents", AutomationAgent, "id"),
+    ("discussions", Discussion, "id"),
+    ("discussion_entries", Discussion, "discussion_id"),
+    ("discussion_file_anchors", Discussion, "discussion_id"),
+    ("discussion_outcomes", Discussion, "discussion_id"),
 ];
 
 /// Safe to run again after a later migration rebuilds a captured table.

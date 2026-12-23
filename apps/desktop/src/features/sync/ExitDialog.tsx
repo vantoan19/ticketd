@@ -5,6 +5,7 @@ import {
   FileText,
   Folder,
   Layers,
+  MessageSquare,
   Paperclip,
   Power,
   Ticket,
@@ -35,6 +36,7 @@ const ICONS: Record<SyncPendingItem["kind"], LucideIcon> = {
   attachment: Paperclip,
   attachment_tags: Tags,
   record_origin: FileText,
+  discussion: MessageSquare,
 };
 
 /** `count` is how many uploads wait; `pending` may list only the first of them. */

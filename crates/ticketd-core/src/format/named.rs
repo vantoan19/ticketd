@@ -106,25 +106,3 @@ pub(super) fn apply(
     }
     Ok(())
 }
-
-/// Add the columns a table does not have yet, so a Workspace that already has one
-/// still completes its migration.
-pub(crate) fn add_missing_columns(
-    tx: &rusqlite::Transaction<'_>,
-    table: &str,
-    columns: &[(&str, &str)],
-) -> Result<(), crate::Error> {
-    for (column, definition) in columns {
-        let present: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
-            [table, column],
-            |row| row.get(0),
-        )?;
-        if !present {
-            tx.execute_batch(&format!(
-                "ALTER TABLE {table} ADD COLUMN {column} {definition}"
-            ))?;
-        }
-    }
-    Ok(())
-}
