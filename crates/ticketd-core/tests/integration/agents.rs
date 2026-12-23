@@ -292,7 +292,7 @@ fn an_agent_has_no_home_chat_until_one_is_started_and_a_successor_keeps_the_earl
 
     let home = workspace.agent_home(&agent.id).unwrap();
     assert_eq!(home.chat_id.as_deref(), Some(second.as_str()));
-    assert_eq!(home.earlier_chat_ids, [first.clone()]);
+    assert_eq!(home.earlier_chat_ids, std::slice::from_ref(&first));
 
     workspace.set_chat_trashed(&second, true).unwrap();
     let home = workspace.agent_home(&agent.id).unwrap();

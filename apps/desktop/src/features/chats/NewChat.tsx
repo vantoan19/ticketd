@@ -154,6 +154,7 @@ export function NewChat({
   focusRequest = 0,
   projects,
   home,
+  compose,
 }: {
   projects?: readonly Project[] | undefined;
   /** This first message starts a saved Agent's Home Chat, with its "Runs with". */
@@ -163,6 +164,12 @@ export function NewChat({
     replaces: string | null;
     harness: string;
     model: string | null;
+  };
+  /** A first message another screen words from what the person types here. */
+  compose?: {
+    draftKey: string;
+    heading: string;
+    message: (typed: string) => string;
   };
   /**
    * Shown because no Chat is open (U1): nothing to close, and it waits for
@@ -190,7 +197,8 @@ export function NewChat({
   const [accountsOpen, setAccountsOpen] = useState(false);
   const beside = useContext(BesideTicket) !== null;
   // An Agent's unsent Home message is its own, apart from New Chat's.
-  const draftKey = home ? `agent:${home.agentId}` : NEW_CHAT;
+  const draftKey =
+    compose?.draftKey ?? (home ? `agent:${home.agentId}` : NEW_CHAT);
   const draft = draftOf(client, draftKey);
   // A prefill nobody edited is replaced; a draft someone typed is kept, with
   // the offered prompt one click away.
@@ -820,7 +828,7 @@ export function NewChat({
             {home ? (
               <h2 id="chat-heading">Message {home.name}</h2>
             ) : (
-              <h2>What should we work on?</h2>
+              <h2>{compose?.heading ?? "What should we work on?"}</h2>
             )}
             <div
               className="chat-new-composer"
@@ -933,7 +941,8 @@ export function NewChat({
                 }
                 onSend={async (typed, mentioned, attachments) => {
                   if (!ready || !harness) return;
-                  const message = quotedMessage(quotes, typed);
+                  const quoted = quotedMessage(quotes, typed);
+                  const message = compose?.message(quoted) ?? quoted;
                   const target = {
                     folder: selectedWorktree?.path ?? folder,
                     ...(selectedWorktree && {
