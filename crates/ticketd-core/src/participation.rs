@@ -431,7 +431,7 @@ impl Workspace {
                 .unwrap_or(sections.len());
             sections.insert(
                 at,
-                section(
+                ContextSection::new(
                     format!("discussion:{id}:change"),
                     ContextSectionKind::TaskContext,
                     crate::change_requests::instruction(target),
