@@ -3,11 +3,11 @@
 
 use serde::Serialize;
 use tauri::State;
-use ticketd_core::{AgentRequest, ContextSection, DiscussionSource};
+use ticketd_core::{AgentRequest, ContextSection, DiscussionSource, NewSelection};
 
 use super::{BridgeFailure, open_workspace};
 use crate::chat_commands::ChatBridge;
-use crate::chats::{AgentSend, ChatFailure};
+use crate::chats::{AgentSend, ChatFailure, FileAsk};
 
 /// The discussion a Chat answers, and the record it leads back to.
 #[derive(Debug, Clone, Serialize)]
@@ -18,12 +18,31 @@ pub struct ChatSource {
 
 #[tauri::command]
 fn agent_context_preview(
-    discussion_id: String,
+    discussion_id: Option<String>,
+    document_id: Option<String>,
+    selection: Option<NewSelection>,
+    file: Option<FileAsk>,
     agent_id: String,
     excluded: Vec<String>,
 ) -> Result<Vec<ContextSection>, BridgeFailure> {
     open_workspace()
-        .and_then(|workspace| workspace.preview_agent_context(&discussion_id, &agent_id, &excluded))
+        .and_then(|workspace| match (&discussion_id, &file) {
+            (Some(id), _) => workspace.preview_agent_context(id, &agent_id, &excluded),
+            (None, Some(file)) => workspace.preview_new_file_discussion_context(
+                &file.attachment_id,
+                file.revision_id.as_deref(),
+                &file.locator,
+                file.expected_locator.as_deref(),
+                &agent_id,
+                &excluded,
+            ),
+            (None, None) => workspace.preview_new_discussion_context(
+                document_id.as_deref().unwrap_or_default(),
+                selection.as_ref(),
+                &agent_id,
+                &excluded,
+            ),
+        })
         .map_err(BridgeFailure::from)
 }
 

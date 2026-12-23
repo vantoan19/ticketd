@@ -80,6 +80,8 @@ export function useDiscussionList({
       return true;
     } catch (reason) {
       setFailure(describeFailure(reason, action, { readable: true }));
+      // A send can be saved and then fail to start; show where it stands.
+      reload();
       return false;
     }
   };

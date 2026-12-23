@@ -2,7 +2,7 @@
  * Discussions on a File: the viewer's button, the panel beside the File and the pins on a
  * picture. Writing a comment starts no Chat.
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MessageSquare, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,12 +13,17 @@ import {
   type Discussion,
   type FileLocator,
 } from "@/lib/api/discussions";
+import { agentRequests } from "@/lib/api/agent-requests";
+import { useChatFeature } from "@/features/chats/use-chats";
+import { AskComposer } from "./AskComposer";
+import { useKept } from "./kept";
 import { placeName } from "./place-words";
 import { RegionLayer, type Pin } from "./RegionLayer";
 import type { Region } from "./region";
-import { usePreviewPlaces, type PreviewPlaceKind } from "./use-preview-places";
-import { Composer, Thread } from "./Thread";
+import { returned, useReturnedDiscussion } from "./return-to";
+import { Thread } from "./Thread";
 import { useDiscussionList } from "./use-discussion-list";
+import { usePreviewPlaces, type PreviewPlaceKind } from "./use-preview-places";
 import "./discussions.css";
 
 const WHOLE: FileLocator = { kind: "whole" };
@@ -30,7 +35,6 @@ export function useFileDiscussions({
   picture,
   onViewRevision,
   places = null,
-  focus,
 }: {
   /** Null while there is no File to discuss. */
   fileId: string | null;
@@ -43,21 +47,17 @@ export function useFileDiscussions({
   onViewRevision?: ((revisionId: string) => void) | undefined;
   /** Set when the preview on screen can hold pages' regions or a report's passages. */
   places?: PreviewPlaceKind | null | undefined;
-  /** A discussion to open and show, such as one a Chat points back to. */
-  focus?: string | undefined;
 }) {
+  // Also moves when an Agent's Chat does, so pickup is shown as it happens.
+  const { revision } = useChatFeature();
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState("");
+  // Words typed about one File are never sent to another.
+  const [draft, setDraft] = useKept(`file:${fileId}`, "");
+  const back = useReturnedDiscussion(fileId);
   const [region, setRegion] = useState<Region | null>(null);
   const [picking, setPicking] = useState(false);
   const [active, setActive] = useState<string | null>(null);
   const toggle = useRef<HTMLButtonElement>(null);
-  // Words typed about one File are never sent to another.
-  const [draftedOn, setDraftedOn] = useState(fileId);
-  if (draftedOn !== fileId) {
-    setDraftedOn(fileId);
-    setDraft("");
-  }
   const list = useDiscussionList({
     sourceId: fileId,
     load: discussions.listFile,
@@ -73,6 +73,17 @@ export function useFileDiscussions({
     setPicking(false);
     setActive(null);
   }
+
+  // Coming back from the Chat: the panel opens at the pin it is about.
+  if (back && !open) setOpen(true);
+  if (back && active !== back) setActive(back);
+  const found = items.some((item) => item.id === back);
+  // A resolved discussion is not listed until asked for.
+  const { loaded, resolved, setResolved } = list;
+  if (back && loaded && !found && !resolved) setResolved(true);
+  useEffect(() => {
+    if (found) returned();
+  }, [found]);
 
   const target = (locator: FileLocator) => ({
     revisionId: revisionId ?? null,
@@ -96,24 +107,14 @@ export function useFileDiscussions({
       setOpen(true);
     },
   });
-  // Each step happens once: open the thread, then scroll to it when a preview can.
-  const [opened, setOpened] = useState<string | null>(null);
-  const [placed, setPlaced] = useState<string | null>(null);
-  const wanted = items.find((item) => item.id === focus);
-  if (focus && wanted) {
-    if (opened !== focus) {
-      setOpened(focus);
-      setOpen(true);
-      setActive(focus);
-    }
-    if (placed !== focus && places) {
-      setPlaced(focus);
-      preview.show(wanted);
-    }
+  // Coming back also scrolls there, once a preview that can is on screen.
+  const [returning, setReturning] = useState<string | null>(null);
+  if (back && returning !== back) setReturning(back);
+  const goal = places && items.find((item) => item.id === returning);
+  if (goal) {
+    setReturning(null);
+    preview.show(goal);
   }
-  // A resolved discussion is not listed until asked for.
-  const { loaded, resolved, setResolved } = list;
-  if (focus && !wanted && loaded && !resolved) setResolved(true);
   const pins: Pin[] = items.flatMap((item, index) => {
     const locator = item.file?.pinned.locator;
     return locator?.kind === "image_region" &&
@@ -137,6 +138,34 @@ export function useFileDiscussions({
       setRegion(null);
       preview.clear();
     }
+  };
+  const askAbout = (to: ReturnType<typeof target>) => ({
+    discussionId: null,
+    documentId: null,
+    selection: null,
+    ...(fileId && { file: { attachmentId: fileId, ...to } }),
+  });
+  const ask = async (agentId: string, excluded: string[]) => {
+    const words = draft.trim();
+    if (!fileId || !words) return false;
+    const to = target(region ?? preview.draft ?? WHOLE);
+    const sent = await write(
+      JSON.stringify(["ask", to, agentId, excluded, words]),
+      "send to the Agent",
+      (requestId) =>
+        agentRequests.send(askAbout(to), {
+          requestId,
+          agentId,
+          question: words,
+          excluded,
+        }),
+    );
+    if (sent) {
+      setDraft("");
+      setRegion(null);
+      preview.clear();
+    }
+    return sent;
   };
   const move = (item: Discussion, locator: FileLocator) => {
     const to = target(locator);
@@ -204,12 +233,16 @@ export function useFileDiscussions({
           onRetry={list.reload}
         />
       )}
-      <Composer
+      <AskComposer
+        keptKey={`file:${fileId}`}
+        target={askAbout(target(region ?? preview.draft ?? WHOLE))}
         label="New comment"
-        submit="Comment"
+        comment="Comment"
+        quotedFrom="About this File"
         value={draft}
         onChange={setDraft}
-        onSubmit={start}
+        onComment={start}
+        onAsk={ask}
         placeholder={
           region
             ? "Comment on this region"
@@ -241,7 +274,7 @@ export function useFileDiscussions({
             )}
           </div>
         )}
-      </Composer>
+      </AskComposer>
       <ul className="document-discussions-list">
         {items.map((item, index) => {
           const anchor = item.file;
@@ -255,7 +288,7 @@ export function useFileDiscussions({
               discussion={item}
               readOnly={false}
               selection={null}
-              reloadKey={list.reloadKey}
+              reloadKey={`${list.reloadKey}:${revision}`}
               write={write}
               location={
                 <div

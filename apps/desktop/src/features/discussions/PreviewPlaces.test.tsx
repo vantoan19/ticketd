@@ -10,6 +10,7 @@ import {
 } from "@/lib/api/discussions";
 import type { HtmlPlacing } from "@/features/attachments/HtmlStage";
 import type { PdfPlacing } from "@/features/attachments/PdfStage";
+import { returnToDiscussion } from "./return-to";
 import { useFileDiscussions } from "./use-file-discussions";
 
 vi.mock("@/lib/api/discussions", () => ({
@@ -69,19 +70,12 @@ function discussion(
 let pdf: PdfPlacing | undefined;
 let html: HtmlPlacing | undefined;
 
-function Harness({
-  places,
-  focus,
-}: {
-  places: "pdf" | "html" | null;
-  focus?: string;
-}) {
+function Harness({ places }: { places: "pdf" | "html" | null }) {
   const comments = useFileDiscussions({
     fileId: "f1",
     shownLocator: "f1/bytes/report",
     picture: false,
     places,
-    focus,
   });
   useEffect(() => {
     pdf = comments.pdf;
@@ -209,9 +203,10 @@ test("a changed or unpreviewable File keeps the reference and offers relocation"
   ).toEqual({ kind: "whole" });
 });
 
-test("a discussion asked for by ID opens with its place shown", async () => {
+test("coming back from the Chat opens the thread and shows its place", async () => {
   listed(discussion(htmlPlace));
-  render(<Harness places="html" focus="d1" />);
+  render(<Harness places="html" />);
+  act(() => returnToDiscussion({ sourceId: "f1", discussionId: "d1" }));
   await waitFor(() =>
     expect(html!.show).toEqual({
       page: "index.html",
@@ -222,7 +217,7 @@ test("a discussion asked for by ID opens with its place shown", async () => {
   expect(screen.getByRole("complementary", { name: "Comments" })).toBeTruthy();
 });
 
-test("a discussion asked for by ID opens even when resolved or without a preview", async () => {
+test("coming back to a resolved discussion lists it, with or without a preview", async () => {
   const done = discussion(htmlPlace, {
     resolved_at: "2026-12-22T11:00:00.000Z",
   });
@@ -230,6 +225,7 @@ test("a discussion asked for by ID opens even when resolved or without a preview
     discussions: resolved ? [done] : [],
     next_offset: null,
   }));
-  render(<Harness places={null} focus="d1" />);
+  render(<Harness places={null} />);
+  act(() => returnToDiscussion({ sourceId: "f1", discussionId: "d1" }));
   expect(await screen.findByText("Delivery")).toBeTruthy();
 });

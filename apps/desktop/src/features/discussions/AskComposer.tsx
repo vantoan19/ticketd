@@ -1,0 +1,311 @@
+/**
+ * The comment box when a saved Agent can be asked: pick or mention one, see what would
+ * be supplied, then send, or keep the words as a comment. Nothing starts until Send.
+ */
+import { useEffect, useState, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { agentsClient, type Agent } from "@/features/agents/client";
+import {
+  agentRequests,
+  type AskTarget,
+  type ContextSection,
+} from "@/lib/api/agent-requests";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
+import { useKept } from "./kept";
+import { Composer } from "./Thread";
+
+const NOBODY = "";
+/** An "@" being typed at the end of the words. */
+const MENTION = /(?:^|\s)@([\p{L}\p{N}_-]*)$/u;
+
+function useAgents() {
+  const [agents, setAgents] = useState<Agent[]>([]);
+  useEffect(() => {
+    let stale = false;
+    agentsClient.list().then(
+      (list) => {
+        if (!stale) setAgents(list);
+      },
+      // Commenting still works; only asking is unavailable.
+      () => {},
+    );
+    return () => {
+      stale = true;
+    };
+  }, []);
+  return agents;
+}
+
+export function AskComposer({
+  keptKey,
+  target,
+  defaultAgentId = null,
+  label,
+  comment,
+  placeholder,
+  value,
+  onChange,
+  onComment,
+  onAsk,
+  quotedFrom = "Quoted from the Document",
+  children,
+}: {
+  keptKey: string;
+  target: AskTarget;
+  /** The Agent last asked here, so a follow-up needs no handle. */
+  defaultAgentId?: string | null;
+  label: string;
+  /** What the send button says when no Agent is chosen. */
+  comment: string;
+  placeholder: string;
+  value: string;
+  onChange: (value: string) => void;
+  onComment: () => Promise<void>;
+  onAsk: (agentId: string, excluded: string[]) => Promise<boolean>;
+  children?: ReactNode;
+  /** The heading over what the source itself adds to the context. */
+  quotedFrom?: string;
+}) {
+  const agents = useAgents();
+  const [choice, setChoice] = useKept<string | null>(`to:${keptKey}`, null);
+  const chosen = choice === null ? defaultAgentId : choice;
+  const agent = agents.find((candidate) => candidate.id === chosen);
+  const [left, setLeft] = useState<{ agentId: string; ids: string[] }>({
+    agentId: NOBODY,
+    ids: [],
+  });
+  const excluded = agent && left.agentId === agent.id ? left.ids : [];
+
+  const partial = MENTION.exec(value)?.[1];
+  const mentioned =
+    partial === undefined
+      ? []
+      : agents.filter(
+          (candidate) =>
+            candidate.handle.startsWith(partial.toLowerCase()) &&
+            !(candidate.id === agent?.id && candidate.handle === partial),
+        );
+
+  const submit = async () => {
+    if (!agent) return onComment();
+    if (await onAsk(agent.id, excluded)) setLeft({ agentId: NOBODY, ids: [] });
+  };
+
+  return (
+    <Composer
+      label={label}
+      submit={agent ? `Send to ${agent.name}` : comment}
+      value={value}
+      placeholder={placeholder}
+      onChange={onChange}
+      onSubmit={submit}
+      suggestions={
+        mentioned.length > 0 && (
+          <div
+            role="group"
+            aria-label="Agents"
+            className="document-discussions-mentions"
+          >
+            <span className="document-discussion-author">Agents</span>
+            {mentioned.map((candidate) => (
+              <Button
+                key={candidate.id}
+                type="button"
+                variant="ghost"
+                size="compact"
+                onClick={() => {
+                  onChange(
+                    `${value.slice(0, value.length - (partial?.length ?? 0))}${candidate.handle} `,
+                  );
+                  setChoice(candidate.id);
+                }}
+              >
+                {candidate.name} @{candidate.handle}
+              </Button>
+            ))}
+          </div>
+        )
+      }
+      actions={
+        agents.length > 0 && (
+          <>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type="button" variant="ghost" size="compact">
+                  {agent ? agent.name : "Ask an Agent"}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuLabel>Agents</DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={agent?.id ?? NOBODY}
+                  onValueChange={setChoice}
+                >
+                  {agents.map((candidate) => (
+                    <DropdownMenuRadioItem
+                      key={candidate.id}
+                      value={candidate.id}
+                    >
+                      {candidate.name}
+                    </DropdownMenuRadioItem>
+                  ))}
+                  <DropdownMenuRadioItem value={NOBODY}>
+                    No Agent
+                  </DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            {agent && (
+              <>
+                <Context
+                  target={target}
+                  agentId={agent.id}
+                  quotedFrom={quotedFrom}
+                  excluded={excluded}
+                  onExclude={(ids) => setLeft({ agentId: agent.id, ids })}
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="compact"
+                  disabled={!value.trim()}
+                  onClick={() => void onComment()}
+                >
+                  Comment only
+                </Button>
+              </>
+            )}
+          </>
+        )
+      }
+    >
+      {children}
+    </Composer>
+  );
+}
+
+/** What the next send would supply: the Agent's instructions apart from quoted text. */
+function Context({
+  target,
+  agentId,
+  quotedFrom,
+  excluded,
+  onExclude,
+}: {
+  target: AskTarget;
+  agentId: string;
+  quotedFrom: string;
+  excluded: string[];
+  onExclude: (ids: string[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [loaded, setLoaded] = useState<{
+    agentId: string;
+    sections: ContextSection[];
+  } | null>(null);
+  // Another recipient's context is never shown as this one's.
+  const sections = loaded?.agentId === agentId ? loaded.sections : [];
+  const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const { discussionId, documentId, selection } = target;
+  const passage = JSON.stringify(selection);
+  const file = JSON.stringify(target.file ?? null);
+
+  useEffect(() => {
+    if (!open) return;
+    let stale = false;
+    agentRequests
+      .preview(
+        {
+          discussionId,
+          documentId,
+          selection: JSON.parse(passage) as AskTarget["selection"],
+          ...(file !== "null" && {
+            file: JSON.parse(file) as NonNullable<AskTarget["file"]>,
+          }),
+        },
+        agentId,
+        [],
+      )
+      .then(
+        (next) => {
+          if (stale) return;
+          setLoaded({
+            agentId,
+            sections: next.filter((section) => section.body),
+          });
+          setFailure(null);
+        },
+        (reason: unknown) => {
+          if (!stale)
+            setFailure(
+              describeFailure(reason, "show the context", { readable: true }),
+            );
+        },
+      );
+    return () => {
+      stale = true;
+    };
+  }, [open, agentId, discussionId, documentId, passage, file]);
+
+  const group = (title: string, members: ContextSection[]) =>
+    members.length > 0 && (
+      <section aria-label={title}>
+        <h3>{title}</h3>
+        {members.map((section) => (
+          <label key={section.id}>
+            <input
+              type="checkbox"
+              checked={!excluded.includes(section.id)}
+              onChange={(event) =>
+                onExclude(
+                  event.target.checked
+                    ? excluded.filter((id) => id !== section.id)
+                    : [...excluded, section.id],
+                )
+              }
+            />
+            <span>{section.body}</span>
+          </label>
+        ))}
+      </section>
+    );
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button type="button" variant="ghost" size="compact">
+          Context
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent>
+        <div className="document-discussions-context">
+          {failure && <p role="alert">{failure.title}</p>}
+          {group(
+            "Instructions",
+            sections.filter((section) => section.kind !== "task_context"),
+          )}
+          {group(
+            quotedFrom,
+            sections.filter((section) => section.kind === "task_context"),
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}

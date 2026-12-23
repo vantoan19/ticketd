@@ -24,12 +24,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use ticketd_core::{
-    AddressedInput, Addressing, Chat, ChatAttachmentContent, ChatBackgroundTaskRuns, ChatContextRecord, ChatInputChange,
-    ChatInputReceipt, ChatInteractionKind, ChatInteractionState, ChatItem, ChatMessage,
-    ChatMessageNote, ChatMessageNoteKind, ChatObservation, ChatObservationBatch, ChatOwner,
-    ChatRole, ChatSessionOrigin, ChatSubAgent, ChatSubAgentInputOutcome, ChatSubAgentState,
-    ChatSubAgentStopper, ChatSubmissionIntent, ChatToolState, ChatTurnOrigin, ChatTurnReceipt,
-    ChatTurnStarter, ChatTurnState, Error, FailureKind,
+    AddressedInput, Addressing, Chat, ChatAttachmentContent, ChatBackgroundTaskRuns,
+    ChatContextRecord, ChatInputChange, ChatInputReceipt, ChatInteractionKind,
+    ChatInteractionState, ChatItem, ChatMessage, ChatMessageNote, ChatMessageNoteKind,
+    ChatObservation, ChatObservationBatch, ChatOwner, ChatRole, ChatSessionOrigin, ChatSubAgent,
+    ChatSubAgentInputOutcome, ChatSubAgentState, ChatSubAgentStopper, ChatSubmissionIntent,
+    ChatToolState, ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter, ChatTurnState, Error,
+    FailureKind,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -59,8 +60,8 @@ fn now_millis() -> i64 {
             i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
         })
 }
-use crate::outcome::{settle, tool_state};
 use crate::addressed::{self, AddressSource};
+use crate::outcome::{settle, tool_state};
 use crate::subscription::ChatUpdate;
 use crate::unattended::{UnattendedChat, set_aside_first_message};
 use crate::{
@@ -720,27 +721,32 @@ fn prompt_admission_refused(refusal: &Refusal) -> bool {
     )
 }
 
+/// What the application tells a Chat about the input it is about to send.
+pub(crate) struct Sources {
+    pub(crate) context: Option<ContextSource>,
+    pub(crate) addressing: Option<AddressSource>,
+}
+
 impl Supervisor {
     pub(crate) fn spawn(
         chat: &Chat,
         persistence: Arc<Persistence>,
         adapter: Option<Arc<dyn HarnessAdapter>>,
-        context: Option<ContextSource>,
+        sources: Sources,
         board: Arc<Board>,
         unattended: Option<Arc<UnattendedChat>>,
         lifecycle: Arc<HostLifecycle>,
-        addressing: Option<AddressSource>,
     ) -> CommandSender {
         let (mut supervisor, sender) = Self::new(
             chat,
             persistence,
             adapter,
-            context,
+            sources.context,
             board,
             unattended,
             lifecycle,
         );
-        supervisor.addressing = addressing;
+        supervisor.addressing = sources.addressing;
         let span = supervisor.span.clone();
         tokio::spawn(supervisor.run().instrument(span));
         sender
@@ -2665,15 +2671,16 @@ impl Supervisor {
                     .ok()
                     .flatten();
                 let read_chat = request.chat_id.clone();
-                let (previous_context, participant, task_runs) = tokio::task::spawn_blocking(move || {
-                    let Ok(workspace) = open_workspace() else {
-                        return Default::default();
-                    };
-                    let participant = workspace.chat_participant(&read_chat).ok().flatten();
-                    // A participant's session is told the records again: the latest
-                    // context record may belong to another session of this Chat.
-                    let previous = (origin == ChatSessionOrigin::NativeResume
-                        && participant.is_none())
+                let (previous_context, participant, task_runs) =
+                    tokio::task::spawn_blocking(move || {
+                        let Ok(workspace) = open_workspace() else {
+                            return Default::default();
+                        };
+                        let participant = workspace.chat_participant(&read_chat).ok().flatten();
+                        // A participant's session is told the records again: the latest
+                        // context record may belong to another session of this Chat.
+                        let previous = (origin == ChatSessionOrigin::NativeResume
+                            && participant.is_none())
                         .then(|| {
                             workspace
                                 .chat_latest_context_record(&read_chat, CONTEXT_RECORD_NAME)
@@ -2681,13 +2688,13 @@ impl Supervisor {
                                 .flatten()
                         })
                         .flatten();
-                    let tasks = workspace
-                        .chat_background_task_runs(&read_chat)
-                        .unwrap_or_default();
-                    (previous, participant, tasks)
-                })
-                .await
-                .unwrap_or_default();
+                        let tasks = workspace
+                            .chat_background_task_runs(&read_chat)
+                            .unwrap_or_default();
+                        (previous, participant, tasks)
+                    })
+                    .await
+                    .unwrap_or_default();
                 if !lifecycle.serves_workspace_generation(workspace_generation)
                     || worker_start.swap(true, Ordering::SeqCst)
                 {

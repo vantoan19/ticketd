@@ -503,11 +503,8 @@ export function AttachmentPreview({
   source,
   showDetailsOnOpen,
   start,
-  discussionId,
 }: {
   target: PreviewTarget;
-  /** Opens at this discussion's place, such as from a Chat that points back to it. */
-  discussionId?: string | undefined;
   /** Opens already renaming or choosing a replacement (a card's menu asked for it). */
   start?: "rename" | "replace";
   showDetailsOnOpen?: boolean;
@@ -644,7 +641,6 @@ export function AttachmentPreview({
     shownLocator: shownPreview.info?.attachment.locator ?? null,
     picture: showsPicture(shownPreview),
     places: previewPlaces(shownPreview),
-    focus: discussionId,
     onViewRevision: (revisionId) =>
       void preview.action("open the reviewed version", async () => {
         const revisions = await attachments.history(file!.id);

@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 mod files;
+pub(crate) use files::pin as pin_file;
 pub use files::{FileAnchor, FileLocator, FileRevisionRef, REGION_SCALE};
 
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
@@ -19,12 +20,13 @@ use crate::{Error, Workspace, read_scope};
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
-    migrations: &[Migration {
-        id: "discussions.create",
-        requires: &[],
-        apply: |tx| {
-            tx.execute_batch(
-                "CREATE TABLE IF NOT EXISTS discussions (
+    migrations: &[
+        Migration {
+            id: "discussions.create",
+            requires: &[],
+            apply: |tx| {
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS discussions (
                    id TEXT NOT NULL PRIMARY KEY,
                    source_kind TEXT NOT NULL, source_id TEXT NOT NULL,
                    quote TEXT, original_quote TEXT, prefix TEXT, suffix TEXT,
@@ -45,38 +47,40 @@ pub(crate) const STORAGE: Storage = Storage {
                    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));
                  CREATE INDEX IF NOT EXISTS discussion_entries_by_discussion
                    ON discussion_entries(discussion_id, created_at, id);",
-            )?;
-            Ok(())
+                )?;
+                Ok(())
+            },
+            tables: &[
+                Table::exported(
+                    "discussions",
+                    "id, source_kind, source_id, quote, original_quote, prefix, suffix, position, revision, resolved_at, created_at, updated_at",
+                    Moves,
+                ),
+                Table::exported(
+                    "discussion_entries",
+                    "id, discussion_id, parent_id, kind, body, editing_agent, created_at, updated_at",
+                    Moves,
+                ),
+            ],
         },
-        tables: &[
-            Table::exported(
-                "discussions",
-                "id, source_kind, source_id, quote, original_quote, prefix, suffix, position, revision, resolved_at, created_at, updated_at",
-                Moves,
-            ),
-            Table::exported(
-                "discussion_entries",
-                "id, discussion_id, parent_id, kind, body, editing_agent, created_at, updated_at",
-                Moves,
-            ),
-        ],
-    }, Migration {
-        id: "discussions.file_anchors",
-        requires: &["discussions.create"],
-        apply: |tx| {
-            tx.execute_batch(
-                "CREATE TABLE IF NOT EXISTS discussion_file_anchors (
+        Migration {
+            id: "discussions.file_anchors",
+            requires: &["discussions.create"],
+            apply: |tx| {
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS discussion_file_anchors (
                    discussion_id TEXT NOT NULL PRIMARY KEY REFERENCES discussions(id),
                    pinned TEXT NOT NULL, original TEXT NOT NULL);",
-            )?;
-            Ok(())
+                )?;
+                Ok(())
+            },
+            tables: &[Table::exported(
+                "discussion_file_anchors",
+                "discussion_id, pinned, original",
+                Moves,
+            )],
         },
-        tables: &[Table::exported(
-            "discussion_file_anchors",
-            "discussion_id, pinned, original",
-            Moves,
-        )],
-    }],
+    ],
 };
 
 /// How much text on each side of a passage is kept to tell repeats apart.
@@ -543,6 +547,15 @@ fn comment_body(body: &str) -> Result<&str, Error> {
         return Err(Error::CommentTooLong);
     }
     Ok(body)
+}
+
+/// The anchor a discussion started on `selection` would get. Reads only.
+pub(crate) fn anchor_for(
+    conn: &Connection,
+    source: &DiscussionSource,
+    selection: &NewSelection,
+) -> Result<DiscussionAnchor, Error> {
+    writable_text(conn, &source.id)?.anchor(selection)
 }
 
 fn insert_entry(

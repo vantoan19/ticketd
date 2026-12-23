@@ -109,11 +109,8 @@ impl FileView {
         }
         let opens = |revision: &Revision| {
             revision.available()
-                && crate::attachment_previews::open_snapshot(
-                    conn,
-                    &revision.snapshot(file.clone()),
-                )
-                .is_ok()
+                && crate::attachment_previews::open_snapshot(conn, &revision.snapshot(file.clone()))
+                    .is_ok()
         };
         let reviewed = revisions
             .iter()
@@ -196,7 +193,7 @@ fn region_inside(x: u32, y: u32, width: u32, height: u32) -> Result<(), Error> {
 
 /// Record what the person is looking at. `expected_locator` is the File locator they were
 /// shown, so a replacement made meanwhile is refused instead of being pinned unseen.
-fn pin(
+pub(crate) fn pin(
     conn: &Connection,
     attachment_id: &str,
     revision_id: Option<&str>,

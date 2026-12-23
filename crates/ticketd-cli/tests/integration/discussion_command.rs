@@ -137,7 +137,16 @@ fn comment_on_an_image_region_and_relocate_it_to_the_whole_file() {
     assert!(
         !invoke(
             dir,
-            &["discussion", "comment", "--attachment", id, "--quote", "x", "--body", "y"],
+            &[
+                "discussion",
+                "comment",
+                "--attachment",
+                id,
+                "--quote",
+                "x",
+                "--body",
+                "y"
+            ],
         )
         .status
         .success()
