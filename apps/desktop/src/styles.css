@@ -176,7 +176,7 @@
   --shadow-paper-button: 0 0 0 1px #0000001b, 0 1px 2px #0000000a;
   --hairline: #ededed;
   --spine: var(--border);
-  --chip-well: #0000000b;
+  --chip-well: var(--recessed);
   --surface: var(--background);
   --recessed: var(--well);
   --segmented-track: var(--recessed);
@@ -208,12 +208,12 @@
   --input-focus: var(--ring);
   --interactive: #0072f5;
   --link-foreground: #005fcc;
-  --destructive: #b52729;
+  --destructive: #991b1b;
   /* The red of the Windows close button, which the in-app title bar repeats. */
   --window-close: #c42b1c;
   --window-close-foreground: #ffffff;
   --error-surface: #fff0ee;
-  --error-foreground: var(--destructive);
+  --error-foreground: #b52729;
   /* Menus and pickers float over the shared docked surface. */
   --popover: var(--surface);
   --scrim-soft: rgb(17 17 17 / 14%);
@@ -538,7 +538,7 @@
   --shadow-paper-button: 0 0 0 1px #ffffff2e, inset 0 1px 0 #ffffff14;
   --hairline: #262626;
   --spine: var(--border);
-  --chip-well: #ffffff16;
+  --chip-well: var(--recessed);
   --tag-red-mark: #ff6166;
   --tag-red-tint: #472020;
   --tag-orange-mark: #ff7a33;
@@ -583,8 +583,8 @@
   --ring: #83b3ff;
   --control-boundary: #898989;
   --error-surface: #391d20;
-  --error-foreground: var(--destructive);
-  --destructive: #ff9087;
+  --error-foreground: #ff9087;
+  --destructive: #ff7a7f;
   --shadow-border-base: 0 0 0 1px #ffffff24;
   /* Dark tooltip elevation keeps a ring visible against the workspace. */
   --shadow-tooltip:

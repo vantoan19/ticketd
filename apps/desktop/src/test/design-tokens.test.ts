@@ -506,3 +506,57 @@ it("dark ink tokens meet WCAG contrast on docked, raised and editable surfaces",
     expect(light.get(token), `light ${token}`).toBeDefined();
   }
 });
+
+it("Desktop 70 token reconciliation keeps destructive, error, chip-well, and sidebar-accent exact", () => {
+  const css = readFileSync(join(srcDir, "styles.css"), "utf8");
+  const light = parseTokenBlock(css, "[data-theme-preview] {");
+  const dark = parseTokenBlock(css, '[data-theme-preview="dark"] {');
+
+  expect(resolveHex("--chip-well", light)).toBe("#f5f5f5");
+  expect(resolveHex("--chip-well", dark, light)).toBe("#232323");
+
+  expect(resolveHex("--destructive", light)).toBe("#991b1b");
+  expect(resolveHex("--destructive", dark, light)).toBe("#ff7a7f");
+  expect(resolveHex("--error-foreground", light)).toBe("#b52729");
+  expect(resolveHex("--error-foreground", dark, light)).toBe("#ff9087");
+
+  // Active sidebar rows match Desktop 70 pixels (#ebebeb / #303030).
+  expect(resolveHex("--sidebar-accent", light)).toBe("#ebebeb");
+  expect(resolveHex("--sidebar-accent", dark, light)).toBe("#303030");
+
+  // Document reader heading ladder stays above h3 (17/26).
+  expect(light.get("--text-reading-section")).toBe("22px");
+  expect(light.get("--text-reading-section-line")).toBe("30px");
+
+  // Light destructive and both error-foreground pairs meet WCAG 4.5:1.
+  for (const surface of [
+    "--background",
+    "--recessed",
+    "--surface",
+    "--card",
+    "--popover",
+    "--error-surface",
+  ] as const) {
+    expect(
+      contrastRatio(
+        resolveHex("--destructive", light),
+        resolveHex(surface, light),
+      ),
+      `light --destructive on ${surface}`,
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      contrastRatio(
+        resolveHex("--error-foreground", light),
+        resolveHex(surface, light),
+      ),
+      `light --error-foreground on ${surface}`,
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      contrastRatio(
+        resolveHex("--error-foreground", dark, light),
+        resolveHex(surface, dark, light),
+      ),
+      `dark --error-foreground on ${surface}`,
+    ).toBeGreaterThanOrEqual(4.5);
+  }
+});

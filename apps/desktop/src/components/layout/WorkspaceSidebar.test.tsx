@@ -112,3 +112,16 @@ test("Inbox's Mark all as read is unavailable with nothing unread", () => {
       .getAttribute("aria-disabled"),
   ).toBe("true");
 });
+
+test("renders the Desktop 70 wordmark, search jump hint, and section hierarchy", () => {
+  const { container } = mount({});
+  const wordmark = container.querySelector(".sidebar-wordmark");
+  expect(wordmark?.textContent).toBe("ticketd_");
+  expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "New ticket" })).toBeTruthy();
+  const jump = screen.getByRole("button", { name: "Search or jump to…" });
+  expect(jump.querySelector(".ui-button-key-hint")?.textContent).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Projects" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Plans" })).toBeTruthy();
+  expect(screen.getByText("Context").className).toContain("sidebar-heading");
+});
