@@ -5,8 +5,11 @@ import type { DiscussionOutcome } from "./DiscussionOutcome";
 /**
  * A discussion a ticket came from.
  */
-export type TicketDiscussionOrigin = { outcome: DiscussionOutcome, discussion: Discussion,
-/**
- * The heading of the record the discussion is on.
- */
-source_title: string, };
+export type TicketDiscussionOrigin = {
+  outcome: DiscussionOutcome;
+  discussion: Discussion;
+  /**
+   * The heading of the record the discussion is on.
+   */
+  source_title: string;
+};

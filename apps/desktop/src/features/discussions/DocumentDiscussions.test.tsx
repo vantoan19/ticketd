@@ -262,6 +262,8 @@ const made = (id = "a1") => ({
   id,
   discussion_id: "d1",
   kind: "ticket" as const,
+  revision: null,
+  partial: false,
   target_id: "t1",
   quote: "retried",
   editing_agent: null,

@@ -4,7 +4,10 @@
  * The destination as it reads now.
  */
 export type OutcomeTarget = {
-/**
- * What a person calls it, such as a ticket reference.
- */
-reference: string, title: string, trashed: boolean, };
+  /**
+   * What a person calls it, such as a ticket reference.
+   */
+  reference: string;
+  title: string;
+  trashed: boolean;
+};

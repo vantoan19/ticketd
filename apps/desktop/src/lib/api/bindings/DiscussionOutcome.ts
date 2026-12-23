@@ -3,19 +3,32 @@ import type { DiscussionOutcomeKind } from "./DiscussionOutcomeKind";
 import type { OutcomeTarget } from "./OutcomeTarget";
 
 export type DiscussionOutcome = {
-/**
- * The action ID of the request that made it.
- */
-id: string, discussion_id: string, kind: DiscussionOutcomeKind, target_id: string,
-/**
- * The passage the discussion was on when the conclusion was drawn.
- */
-quote: string | null,
-/**
- * The agent that made it; none means the person.
- */
-editing_agent: string | null, created_at: string,
-/**
- * None when the destination is not in this Workspace.
- */
-target: OutcomeTarget | null, };
+  /**
+   * The action ID of the request that made it.
+   */
+  id: string;
+  discussion_id: string;
+  kind: DiscussionOutcomeKind;
+  target_id: string;
+  /**
+   * The passage the discussion was on when the conclusion was drawn.
+   */
+  quote: string | null;
+  /**
+   * The agent that made it; none means the person.
+   */
+  editing_agent: string | null;
+  created_at: string;
+  /**
+   * For a change, identifies what was read from the target when the person confirmed it.
+   */
+  revision: string | null;
+  /**
+   * The person recorded that only part of what was asked is there.
+   */
+  partial: boolean;
+  /**
+   * None when the destination is not in this Workspace.
+   */
+  target: OutcomeTarget | null;
+};
