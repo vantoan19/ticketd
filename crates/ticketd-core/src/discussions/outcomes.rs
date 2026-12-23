@@ -6,7 +6,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
 use super::{Discussion, DiscussionSourceKind, ensure_writable, find, get};
-use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
+use crate::format::{ChangeToken::Moves, Storage, Table, add_column_if_missing, named::Migration};
 use crate::{Error, Ticket, TicketPatch, Workspace, read_scope};
 
 pub(crate) const STORAGE: Storage = Storage {
@@ -18,11 +18,13 @@ const CHANGES: Migration = Migration {
     id: "discussions.change_outcomes",
     requires: &["discussions.outcomes"],
     apply: |tx| {
-        tx.execute_batch(
-            "ALTER TABLE discussion_outcomes ADD COLUMN revision TEXT;
-             ALTER TABLE discussion_outcomes ADD COLUMN partial INTEGER NOT NULL DEFAULT 0;",
-        )?;
-        Ok(())
+        add_column_if_missing(tx, "discussion_outcomes", "revision", "TEXT")?;
+        add_column_if_missing(
+            tx,
+            "discussion_outcomes",
+            "partial",
+            "INTEGER NOT NULL DEFAULT 0",
+        )
     },
     tables: &[Table::exported(
         "discussion_outcomes",
