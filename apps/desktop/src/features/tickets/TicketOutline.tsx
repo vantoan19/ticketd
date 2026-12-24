@@ -102,6 +102,7 @@ export function TicketOutline({
       });
       // Scrolled to the end, the last section can no longer reach the line.
       const end =
+        scroller.scrollHeight > scroller.clientHeight &&
         scroller.scrollTop > 0 &&
         scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1;
       const index = end ? tracked.length - 1 : currentHeading(offsets, line);
