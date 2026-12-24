@@ -292,14 +292,12 @@
   --status-neutral: var(--disabled-foreground);
   /* WCAG-safe semantic icon ink roles (Paper & Dot, DESIGN.md section 2).
      Raw --status-blocked stays strictly for StatusDot fills. */
-  --icon-positive: #18794e;
-  --icon-caution: #a15200;
+  --icon-positive: #08765c;
+  --icon-caution: #9b4907;
+  /* Ticket states: In progress and In review. */
+  --icon-progress: #9a5b06;
+  --icon-review: #7450af;
   --caution-surface: #fff6e7;
-  /* Ticket states on a Plan's Flow and Overview. */
-  --plan-ready: #08765c;
-  --plan-progress: #9a5b06;
-  --plan-review: #7450af;
-  --plan-alert: #9b4907;
   /* Indicator colors beyond the status set: Taken over and If, Change ticket,
      Notify me (DESIGN.md section 2). */
   --violet: #7820bc;
@@ -635,13 +633,11 @@
   --status-blocked: #ff990a;
   --status-unread: #58b4ff;
   --status-neutral: var(--disabled-foreground);
-  --icon-positive: #5ce09e;
-  --icon-caution: #ffbe55;
+  --icon-positive: #79d4b2;
+  --icon-caution: #ffc078;
+  --icon-progress: #edb158;
+  --icon-review: #c7abfd;
   --caution-surface: #302316;
-  --plan-ready: #79d4b2;
-  --plan-progress: #edb158;
-  --plan-review: #c7abfd;
-  --plan-alert: #ffc078;
   --violet: #cf9eff;
   --teal: #45dec5;
   --pink: #ea3e83;

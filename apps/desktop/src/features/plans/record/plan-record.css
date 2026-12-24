@@ -180,7 +180,7 @@
   .evidence-section
   .evidence-item:has(.evidence-kind-icon[aria-label="Verification"])
   .evidence-item-value {
-  color: var(--plan-ready);
+  color: var(--icon-positive);
 }
 .plan-record-column .ticket-files-grid.file-grid {
   display: grid;

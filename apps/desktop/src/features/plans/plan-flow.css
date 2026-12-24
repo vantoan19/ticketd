@@ -109,13 +109,13 @@
   height: 14px;
 }
 .plan-map [data-group="Ready"] > svg {
-  color: var(--plan-ready);
+  color: var(--icon-positive);
 }
 .plan-map [data-group="In progress"] > svg {
-  color: var(--plan-progress);
+  color: var(--icon-progress);
 }
 .plan-map [data-group="In review"] > svg {
-  color: var(--plan-review);
+  color: var(--icon-review);
 }
 .plan-map [data-group="Blocked"] > svg {
   color: var(--error-foreground);
@@ -260,7 +260,7 @@
   .plan-map-meta
   .ticket-agent-signal[data-waiting]
   .ticket-agent-signal-label {
-  color: var(--plan-alert);
+  color: var(--icon-caution);
 }
 .plan-map .plan-map-meta .ticket-agent-signal .chat-spin {
   width: 12px;
