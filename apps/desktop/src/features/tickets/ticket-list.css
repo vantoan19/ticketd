@@ -247,6 +247,15 @@
 .ticket-group-header h2 {
   padding-block: 8px;
 }
+/* A heading that folds its group is as tall as its button. */
+.ticket-group-header h2:has(> .ui-button) {
+  padding-block: 2px;
+}
+.ticket-group-header h2 > .ui-button {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 500;
+}
 .ticket-group-header svg {
   flex: none;
 }

@@ -31,6 +31,9 @@
 .plan-index-time {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+.plan-index-summary > span,
+.plan-index-time {
   font-variant-numeric: tabular-nums;
 }
 .plan-index-purpose,

@@ -815,6 +815,18 @@
   box-shadow: inset 0 -1px 0 var(--group-hairline);
 }
 
+/* The viewer beside a record keeps its steps muted and "Fit" small. */
+.main-tab-file-stage .view-bar .ui-button-ghost[data-size^="icon"] {
+  color: var(--muted-foreground);
+}
+.main-tab-file-stage .view-bar .ui-button[aria-pressed] {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.main-tab-file-stage .view-bar-group {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
 .main-tab-file-path {
   min-width: 0;
   margin-right: auto;
