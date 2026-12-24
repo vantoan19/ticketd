@@ -35,6 +35,10 @@
 .plan-map-foot {
   border-top: 1px solid var(--border);
 }
+.plan-map :is(.plan-map-top, .plan-map-foot) .ui-button svg {
+  width: 16px;
+  height: 16px;
+}
 .plan-map :is(.plan-map-top, .plan-map-foot) .ui-button {
   flex: none;
   height: 28px;
@@ -106,7 +110,13 @@
   height: 14px;
 }
 .plan-map [data-group="Ready"] > svg {
-  color: var(--icon-positive);
+  color: var(--plan-ready);
+}
+.plan-map [data-group="In progress"] > svg {
+  color: var(--plan-progress);
+}
+.plan-map [data-group="In review"] > svg {
+  color: var(--plan-review);
 }
 .plan-map [data-group="Blocked"] > svg {
   color: var(--error-foreground);
