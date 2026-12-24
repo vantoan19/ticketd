@@ -550,3 +550,6 @@
 .ticket-decision-sheet:has(+ .ticket-decision-lip > .ticket-approval-choices) {
   padding-bottom: 12px;
 }
+.ticket-latest-actions .ticket-reply textarea.ui-input {
+  background: var(--background);
+}
