@@ -62,9 +62,8 @@
 .ticket-files-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin: -3px;
-  padding: 3px;
+  margin: 0;
+  padding: 0;
 }
 .ticket-files-list-item {
   display: flex;
@@ -76,22 +75,21 @@
   display: flex;
   flex: 1 1 auto;
   align-items: center;
-  gap: 9px;
+  gap: 12px;
   min-width: 0;
-  min-height: 36px;
-  padding: 5px 8px;
+  min-height: 44px;
+  padding: 4px 8px;
 }
 .ticket-files-list-icon {
-  display: none;
+  flex: none;
+  width: 36px;
+  height: 26px;
+  padding: 5px;
 }
 .ticket-files-list-badge {
   flex: none;
   min-width: 48px;
   padding: 1px 6px;
-}
-.ticket-files-list-row > .ticket-files-list-badge {
-  min-width: 24px;
-  padding-inline: 0;
 }
 .ticket-files-list-name {
   flex: 1 1 auto;
@@ -107,9 +105,17 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The action lies over the row's end, so every row keeps the full width. */
+.ticket-files-list-item {
+  position: relative;
+}
+.ticket-files-list-item:has(.ticket-files-list-action):is(:hover, :focus-within)
+  .ticket-files-list-row {
+  padding-inline-end: 44px;
+}
 .ticket-files-list-action {
-  flex: none;
-  margin-inline-end: 4px;
+  position: absolute;
+  inset-inline-end: 4px;
   opacity: 0;
   transition: opacity var(--dur-1) var(--ease-out);
 }
@@ -118,6 +124,10 @@
   opacity: 1;
 }
 @media (hover: none) {
+  .ticket-files-list-item:has(.ticket-files-list-action)
+    .ticket-files-list-row {
+    padding-inline-end: 44px;
+  }
   .ticket-files-list-action {
     opacity: 1;
   }
@@ -233,4 +243,13 @@
 }
 .ticket-detail .ticket-files .file-grid .file-card-frame > .file-card-page {
   background: var(--surface);
+}
+.ticket-detail .ticket-files-list-row .file-thumb {
+  width: 36px;
+  height: 26px;
+}
+/* A picture's thumbnail keeps its own shape; the box is the list's icon box. */
+.ticket-detail .ticket-files-list-row .ui-badge.file-thumb,
+.ticket-detail .ticket-files-list-row .file-thumb img {
+  border-radius: var(--tag-radius);
 }

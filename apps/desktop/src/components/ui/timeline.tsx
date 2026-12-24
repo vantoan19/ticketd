@@ -227,7 +227,7 @@ function SpineRow({
     >
       <span data-slot="spine-node" className="ui-spine-node">
         {typeof icon === "string" ? (
-          <DesktopIcon name={icon} size={14} />
+          <DesktopIcon name={icon} size={12} />
         ) : (
           React.createElement(icon, { "aria-hidden": true })
         )}
