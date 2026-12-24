@@ -198,51 +198,6 @@
 }
 
 .tabs-tab-label {
-  font-style: italic;
-  font-synthesis: style;
-}
-
-.tabs-tab:has(> .tabs-tab-trigger:focus-visible) {
-  outline: 2px solid var(--ring);
-  outline-offset: 0;
-}
-
-.tabs-tab-trigger {
-  flex: 1 1 0;
-  min-width: 0;
-  height: 100%;
-  display: inline-flex;
-  align-items: center;
-  gap: inherit;
-  padding: 0;
-  background: transparent;
-  border: 0;
-  border-radius: inherit;
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-  text-align: left;
-}
-
-.tabs-tab-trigger:focus-visible {
-  outline: none;
-}
-
-.tabs-tab-icon {
-  width: 16px;
-  height: 16px;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--disabled-foreground);
-}
-
-.tabs-tab:is(.on, :hover) .tabs-tab-icon {
-  color: var(--foreground);
-}
-
-.tabs-tab-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -252,8 +207,8 @@
 
 .tabs-tab-close {
   position: relative;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   flex: none;
   margin: 0 -4px 0 auto;
   display: none;
@@ -282,6 +237,30 @@
   color: var(--foreground);
 }
 
+/* A page that waits for an answer: an amber dot where Close is, so the tab keeps its width. */
+.tabs-tab[data-mark] {
+  color: var(--foreground);
+}
+
+.tabs-tab[data-mark]:not(:hover, :focus-within) .tabs-tab-close {
+  display: grid;
+}
+
+.tabs-tab[data-mark]:not(:hover, :focus-within) .tabs-tab-close svg {
+  visibility: hidden;
+}
+
+.tabs-tab[data-mark]:not(:hover, :focus-within) .tabs-tab-close::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 6px;
+  height: 6px;
+  margin: auto;
+  border-radius: var(--radius-pill);
+  background: var(--icon-caution);
+}
+
 .tabs-tab-close:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
@@ -306,7 +285,7 @@
   width: auto;
   min-width: 28px;
   padding: 0 4px 0 8px;
-  gap: 2px;
+  gap: 8px;
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
@@ -442,8 +421,42 @@
   height: 40px;
   min-height: 40px;
   align-items: center;
+  padding-inline: 16px 12px;
   border-bottom: 1px solid var(--group-hairline);
   box-shadow: none;
+}
+
+/* Changes read at the diff size beside a Chat, ticket or Plan. */
+.tabs-panel
+  .chat-file-stage[data-surface]
+  :is(
+    .diff-line-code,
+    .diff-line-number,
+    .diff-hunk-header,
+    .diff-stage-path,
+    .diff-stage-stats
+  ) {
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
+}
+
+.tabs-panel .chat-file-stage[data-surface] .diff-hunk-header {
+  padding-inline: 16px;
+  color: var(--muted-foreground);
+  background: var(--well);
+}
+
+@media not (pointer: coarse) {
+  .tabs-panel .chat-file-stage[data-surface] .diff-line-row {
+    min-height: 21px;
+  }
+}
+
+.tabs-panel .chat-git-ahead {
+  font-family: inherit;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
 }
 
 .tabs-body {
@@ -779,4 +792,12 @@
   color: var(--muted-foreground);
   font-size: var(--text-meta);
   line-height: var(--text-meta-line);
+}
+
+/* The branch stays on one line beside a Chat; the rest of the bar keeps its words. */
+.tabs-panel .git-inspect-branch > bdo {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

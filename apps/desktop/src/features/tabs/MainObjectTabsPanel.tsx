@@ -84,15 +84,16 @@ function defaultTabIcon(tab: OwnerTab): ReactNode {
   switch (tab.kind) {
     case "attachment":
     case "file":
-      return <DesktopIcon name="FileText" />;
+      return <DesktopIcon name="FileText" size={15} />;
     case "record":
       if (tab.recordKind === "ticket") {
         return <TicketTabIcon reference={tab.reference ?? tab.id} />;
       }
-      if (tab.recordKind === "plan") return <DesktopIcon name="Layers" />;
-      return <DesktopIcon name="FileText" />;
+      if (tab.recordKind === "plan")
+        return <DesktopIcon name="Layers" size={15} />;
+      return <DesktopIcon name="FileText" size={15} />;
     default:
-      return <DesktopIcon name="FileText" />;
+      return <DesktopIcon name="FileText" size={15} />;
   }
 }
 

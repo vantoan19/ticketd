@@ -457,16 +457,15 @@ button.chat-steps:hover .chat-step-command {
 }
 .chat-approval-command {
   border-radius: var(--radius);
-  background: var(--well-tray);
-  box-shadow: var(--shadow-tray);
+  background: var(--recessed);
 }
 .chat-approval-command > .chat-out {
   border-radius: 0;
   background: transparent;
   box-shadow: none;
-  white-space: pre;
-  font-size: var(--text-caption);
-  line-height: var(--text-preview-line);
+  white-space: pre-wrap;
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
 }
 .chat-composer {
   border-radius: var(--radius-panel);
@@ -708,8 +707,8 @@ button.chat-steps:hover .chat-step-command {
 }
 .chat-request-title {
   color: var(--foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   font-weight: 500;
 }
 .chat-request-title code {
@@ -718,25 +717,53 @@ button.chat-steps:hover .chat-step-command {
 .chat-request-age,
 .chat-request-count {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
+}
+.chat-activity > :is(section, [data-request]) {
+  box-shadow: 0 0 0 1px var(--input);
+}
+.chat-request-count {
+  border-inline-start: 1px solid var(--group-hairline);
+  color: var(--foreground);
+}
+.chat-request-pager {
+  color: var(--muted-foreground);
 }
 .chat-request-reason {
   color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .chat-request-footer {
+  border-top: 1px solid var(--group-hairline);
   background: transparent;
-  box-shadow: inset 0 1px 0 var(--group-hairline);
+}
+.chat-request-footer [data-choice] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chat-request-footer [data-choice]:not([data-approval-primary]) {
+  color: var(--foreground);
+}
+.chat-request-footer [data-choice] svg.lucide-x {
+  color: var(--foreground);
+}
+.chat-request-footer [data-approval-primary] {
+  font-weight: 500;
+}
+.chat-request-footer .ui-button-key-hint {
+  border-radius: calc(var(--radius-segment) - 1px);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent);
+  font-family: inherit;
+  font-weight: 500;
 }
 .chat-option {
   border-radius: var(--radius);
   color: var(--foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
-  font-weight: 500;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   text-align: left;
 }
 .chat-option:hover:not([aria-disabled="true"]),
@@ -747,7 +774,7 @@ button.chat-steps:hover .chat-step-command {
   color: var(--muted-foreground);
 }
 .chat-option-deny {
-  color: var(--destructive);
+  color: var(--icon-foreground);
 }
 .chat-option:focus-visible {
   outline: 2px solid var(--ring);
@@ -755,9 +782,6 @@ button.chat-steps:hover .chat-step-command {
 }
 .chat-option small {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 400;
 }
 .chat-request-error {
   color: var(--error-foreground);
@@ -774,8 +798,8 @@ button.chat-steps:hover .chat-step-command {
   color: var(--disabled-foreground);
 }
 .chat-queue-head {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   color: var(--muted-foreground);
 }
 .chat-queue[data-single] .chat-queue-head {
@@ -790,8 +814,17 @@ button.chat-steps:hover .chat-step-command {
 }
 .chat-queue-text {
   white-space: nowrap;
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.chat-queue-actions .ui-button,
+.chat-queue-files {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chat-queue-files {
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
 }
 .chat-queue-note {
   color: var(--muted-foreground);
