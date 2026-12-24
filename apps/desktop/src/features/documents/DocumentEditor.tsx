@@ -1685,6 +1685,7 @@ function RecoveredDocumentEditor({
       )}
       {panel === "link" && (
         <DocumentPicker
+          rows={0}
           exclude={[initial.id]}
           onPick={(picked) => {
             const link = documentLinkMarkdown(picked.id, picked.heading);
@@ -1967,6 +1968,7 @@ function RecoveredDocumentEditor({
               : "form"
         }
         aria-label={panelLabel}
+        {...(panel === "link" && { className: "document-link-pick" })}
         onEscapeKeyDown={(event) => {
           if (creatingTicket.current) event.preventDefault();
         }}
