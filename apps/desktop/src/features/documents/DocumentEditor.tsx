@@ -2632,7 +2632,7 @@ function RecoveredDocumentEditor({
             />
           )}
         {!capture && suggestion && (
-          <p>
+          <p className="text-muted-foreground">
             Connected to {suggestion}{" "}
             <Button
               variant="ghost"

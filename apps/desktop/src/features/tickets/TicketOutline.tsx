@@ -22,7 +22,7 @@ const SECTION_LANDMARKS = [
   {
     offset: LATEST_UPDATE_OFFSET,
     selector:
-      '.ticket-decision-card:is([aria-label="Latest update"], [aria-label="Ready for review"], [aria-label="Request from an agent"])',
+      '.ticket-decision-card:is([aria-label="Latest update"], [aria-label="Ready for review"], [aria-label="Request from an agent"], [aria-label="Done"], [aria-label="Sent back"])',
   },
   {
     offset: DESCRIPTION_OFFSET,
