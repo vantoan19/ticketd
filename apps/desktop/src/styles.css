@@ -805,22 +805,9 @@
   border-radius: var(--radius);
   font-size: var(--text-ui);
   font-weight: 400;
-  line-height: 14px;
-}
-.ui-button:is(
-  [data-size="compact"],
-  [data-size="compact-wrap"],
-  [data-size="compact-responsive"]
-) {
-  font-size: var(--text-meta);
   line-height: var(--text-ui-line);
 }
-.ui-button:where(
-  .ui-button-primary,
-  .ui-button-outline,
-  .ui-button-secondary,
-  .ui-button-ghost-destructive
-) {
+.ui-button:where(.ui-button-primary) {
   font-weight: 500;
 }
 .ui-button:focus-visible {
@@ -832,20 +819,12 @@
      Keep focus inside the row so clipping and selected neighbors cannot hide it. */
   outline-offset: var(--focus-outline-inset);
 }
-.ui-button.ui-button-compact-caption {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 400;
-}
 .ui-button-quiet,
 .ui-button-icon-quiet {
   min-height: 26px;
 }
 .ui-button.ui-button-quiet {
   gap: 5px;
-  font-size: var(--text-caption);
-  line-height: var(--text-preview-line);
-  font-weight: 500;
 }
 .ui-button.ui-button-heading-disclosure {
   min-height: var(--control-height);
@@ -857,9 +836,6 @@
 .ui-button.ui-button-quiet-disclosure {
   min-height: 22px;
   gap: 4px;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 500;
 }
 @media (pointer: coarse) {
   .ui-button.ui-button-heading-disclosure,
@@ -1088,6 +1064,10 @@
 .ui-segmented :is([role="radio"], [role="tab"]) {
   font-size: var(--text-code);
   line-height: var(--text-ui-line);
+}
+.ui-segmented :is([role="radio"], [role="tab"]),
+.ui-segmented .ui-glide {
+  border-radius: calc(var(--radius) - 1px);
 }
 .ui-segmented .ui-glide {
   background: var(--segmented-thumb);
@@ -2178,14 +2158,14 @@ body:has([data-slot="dialog-overlay"])
   gap: 4px;
   max-width: 100%;
   height: 20px;
-  padding: 0 8px;
+  padding: 2px 8px;
   overflow: hidden;
   border-radius: var(--radius-pill);
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--input);
   color: var(--muted-foreground);
   font-size: var(--text-caption);
-  line-height: 20px;
+  line-height: var(--text-caption-line);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2205,8 +2185,7 @@ body:has([data-slot="dialog-overlay"])
 }
 .ui-badge-sm {
   height: 18px;
-  padding: 0 6px;
-  line-height: 18px;
+  padding: 1px 6px;
 }
 .ui-badge-filled {
   background: var(--recessed);
@@ -2221,7 +2200,7 @@ body:has([data-slot="dialog-overlay"])
 .ui-badge-doc {
   gap: 6px;
   height: 28px;
-  line-height: 28px;
+  padding-block: 6px;
   border-radius: var(--radius);
   color: var(--foreground);
 }
@@ -2248,7 +2227,8 @@ body:has([data-slot="dialog-overlay"])
 }
 .ui-reference {
   flex: none;
-  font-family: var(--font-mono);
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-code);
   font-weight: 400;
   line-height: var(--text-ui-line);
@@ -2258,8 +2238,9 @@ body:has([data-slot="dialog-overlay"])
 .ui-count {
   flex: none;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
 }
 .ui-section-header {
@@ -4501,6 +4482,10 @@ kbd,
 [data-slot="kbd"] {
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
+}
+
+:is(.detail-header, .ui-pane-header) .ui-button[data-size="sm"] {
+  padding-inline: 8px;
 }
 
 /* A header's quiet actions use the icon ink; hover and pressed states outrank it. */
