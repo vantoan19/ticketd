@@ -62,6 +62,10 @@
   margin-top: 0;
   min-height: 0;
 }
+.source-conversation .description-document .markdown-document p {
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
 .source-conversation-fold {
   margin-inline-start: 40px;
 }

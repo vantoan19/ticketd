@@ -42,6 +42,11 @@ const SECTION_LANDMARKS = [
     selector: 'section.ticket-files [data-slot="section-header"] h2',
   },
   {
+    offset: -102.5,
+    selector: "section.source-conversation h2",
+    label: "Discussion",
+  },
+  {
     offset: -103,
     selector: 'section.activity [data-slot="section-header"] h2',
   },

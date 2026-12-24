@@ -99,8 +99,8 @@
   line-height: var(--text-ui-line);
 }
 .source-description .source-readonly-bar .source-card-actions .ui-button {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .source-readonly-note {
   color: var(--muted-foreground);
@@ -116,8 +116,9 @@
   border: 0;
   border-radius: var(--radius-sheet);
   background: transparent;
-  color: var(--muted-foreground);
+  color: var(--foreground);
   font-size: var(--text-ui);
+  font-weight: 500;
   line-height: var(--text-ui-line);
   text-align: start;
   cursor: pointer;
@@ -138,10 +139,10 @@
   font-weight: 500;
 }
 .source-conversation-freshness {
-  color: var(--disabled-foreground);
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
   white-space: nowrap;
 }
 .source-conversation-body {
