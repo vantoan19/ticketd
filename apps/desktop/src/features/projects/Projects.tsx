@@ -548,11 +548,7 @@ export function Projects({
   return (
     // The page stays mounted while another is shown; its entrance (enter.ts)
     // plays again each time it comes back from `hidden`.
-    <ManagementPage
-      ownEntrance
-      className="projects-page"
-      aria-labelledby="projects-heading"
-    >
+    <ManagementPage ownEntrance aria-labelledby="projects-heading">
       <div ref={page} {...enter(0)}>
         <PageHeader
           title="Projects"
