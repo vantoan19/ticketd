@@ -87,7 +87,7 @@ import {
 import {
   progressSummary,
   readiness,
-  readinessLabel,
+  blockedLabel,
   readyForReview,
   rowContextItem,
   type RowContextKind,
@@ -1245,11 +1245,6 @@ const BoardCard = memo(function BoardCard({
           ? "Ready for review"
           : "";
   const state = readiness(ticket);
-  // Several blockers read as one count.
-  const blockedLabel =
-    state.kind === "blocked" && state.more > 0
-      ? `Blocked by ${state.more + 1} tickets`
-      : readinessLabel(state);
   const unread = attention?.entries.some(
     (entry) =>
       entry.reference === ticket.reference &&
@@ -1455,7 +1450,7 @@ const BoardCard = memo(function BoardCard({
                 state.kind === "blocked" && (
                   <span className="board-card-state">
                     <StatusDot tone="blocked" size={6} />
-                    {blockedLabel}
+                    {blockedLabel(state)}
                   </span>
                 )
               )}

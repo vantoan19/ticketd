@@ -64,9 +64,7 @@ describe("ChatGitCommitCard", () => {
     );
 
     expect(screen.getByText("chat-7277")).toBeTruthy();
-    expect(screen.getByText("Checkout").parentElement?.textContent).toContain(
-      "review-retries · 2 changed",
-    );
+    expect(screen.queryByText("Checkout")).toBeNull();
     expect(screen.getByText("No checks reported")).toBeTruthy();
   });
 
@@ -103,7 +101,7 @@ describe("ChatGitCommitCard", () => {
     );
 
     expect(screen.getByText("a4f2c91").className).toContain("git-sha-pill");
-    expect(screen.getAllByText("chat-7277")).toHaveLength(2);
+    expect(screen.getByText("chat-7277")).toBeTruthy();
     expect(screen.getByText("↑2")).toBeTruthy();
     expect(screen.getByText("Add WAL startup performance guard")).toBeTruthy();
     expect(
@@ -111,7 +109,7 @@ describe("ChatGitCommitCard", () => {
     ).toBeTruthy();
 
     const meta = document.querySelector(".git-commit-meta");
-    expect(meta?.textContent).toBe("3 files (+84 \u221219)");
+    expect(meta?.textContent).toBe("3 files +84 \u221219");
     expect(document.querySelector('[data-slot="status-dot"]')).toBeTruthy();
     expect(screen.getByText("Checks passed")).toBeTruthy();
 
