@@ -86,9 +86,7 @@ pub(crate) fn live_requests_outside(
 const MAX_TEXT_BYTES: usize = 1024 * 1024;
 const MAX_LAST_MESSAGES: usize = 200;
 const HISTORY_ITEMS: usize = 10_000;
-/// How long a harness's listed models are reused before asking again.
-/// Model catalogs can change server-side while the CLI version stays the same.
-const OPTIONS_TTL: Duration = Duration::from_secs(5 * 60);
+use ticketd_chat_host::OPTIONS_TTL;
 const RESTORING_WORKSPACE: &str =
     "The workspace is being restored from a backup. Try again when it has finished.";
 
@@ -1367,12 +1365,19 @@ struct RestoreAdmission<'a>(&'a Chats);
 
 impl Drop for RestoreAdmission<'_> {
     fn drop(&mut self) {
-        let mut restore = lock(&self.0.restore_state);
-        if let Some(host) = self.0.started_host() {
-            host.invalidate_all_usage();
-            host.finish_restore();
+        let host = {
+            let mut restore = lock(&self.0.restore_state);
+            let host = self.0.started_host();
+            if let Some(host) = &host {
+                host.invalidate_all_usage();
+                host.finish_restore();
+            }
+            restore.replacing = false;
+            host
+        };
+        if let Some(host) = host {
+            self.0.resume_usage_after_invalidation(&host);
         }
-        restore.replacing = false;
         self.0.wake_usage();
     }
 }
@@ -1665,6 +1670,7 @@ impl Chats {
     pub fn cancel_quit(&self) {
         if let Some(host) = self.started_host() {
             host.cancel_quit();
+            self.resume_usage_after_invalidation(&host);
         }
         self.wake_usage();
     }

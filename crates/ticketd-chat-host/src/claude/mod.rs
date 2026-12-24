@@ -24,7 +24,7 @@ pub(crate) mod tests;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -83,8 +83,7 @@ pub(crate) fn make_adapter(
     }
 }
 
-/// Mirrors desktop `OPTIONS_TTL` so cached model lists expire when server catalogs change.
-const OPTIONS_TTL: Duration = Duration::from_secs(5 * 60);
+use crate::OPTIONS_TTL;
 
 /// Hosts Chats on the Claude Code installation found in the launch environment, or
 /// on an executable the user selected, through the bridge at the given path.
@@ -496,34 +495,73 @@ mod offered_cache_tests {
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
-    use super::{ClaudeAdapter, OPTIONS_TTL};
-    use crate::HarnessOptions;
+    use super::ClaudeAdapter;
+    use crate::{HarnessAdapter, HarnessOptions, Inspection, OPTIONS_TTL};
+
+    #[tokio::test]
+    async fn inspect_not_installed_clears_cached_options_through_public_seam() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("removed-claude");
+        let adapter = ClaudeAdapter::with_executable(dir.path().join("bridge"), &missing);
+        adapter.store_offered(missing.clone(), HarnessOptions::default(), Instant::now());
+
+        assert!(matches!(adapter.inspect().await, Inspection::NotInstalled));
+        assert!(adapter.options().await.is_err());
+        assert!(adapter.cached_offered(&missing, Instant::now()).is_none());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn options_caches_standalone_reads_expires_after_ttl_and_invalidates_on_path_change() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = dir.path().join("fake-bridge.sh");
+        let count_file = dir.path().join("calls");
+        let exe_a = dir.path().join("claude-a");
+        let exe_b = dir.path().join("claude-b");
+        fs::write(&exe_a, "").unwrap();
+        fs::write(&exe_b, "").unwrap();
+        let script = format!(
+            "#!/bin/sh\nprintf 'x\\n' >> '{}'\nwhile IFS= read -r line; do\n  case \"$line\" in\n    *\"\\\"cmd\\\":\\\"options\\\"\"*)\n      printf '{{\"v\":1,\"event\":\"options\",\"models\":[{{\"value\":\"m1\",\"displayName\":\"M1\"}}],\"efforts\":[],\"permissions\":[]}}\\n'\n      exit 0\n      ;;\n  esac\ndone\n",
+            count_file.display()
+        );
+        fs::write(&bridge, script).unwrap();
+        fs::set_permissions(&bridge, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let adapter = ClaudeAdapter::with_executable(&bridge, &exe_a);
+        assert!(adapter.options().await.is_ok());
+        assert!(adapter.options().await.is_ok());
+        let calls = fs::read_to_string(&count_file).unwrap().lines().count();
+        assert_eq!(calls, 1, "second options() call should hit cache");
+
+        // Force expiry by storing an entry older than OPTIONS_TTL.
+        let expired = Instant::now() - OPTIONS_TTL - Duration::from_secs(1);
+        adapter.store_offered(exe_a.clone(), HarnessOptions::default(), expired);
+        assert!(adapter.options().await.is_ok());
+        let calls = fs::read_to_string(&count_file).unwrap().lines().count();
+        assert_eq!(calls, 2, "expired cache entry must re-probe");
+
+        // Changing the selected executable must miss cache.
+        let mut other = adapter.clone();
+        other.selected = Some(exe_b);
+        assert!(other.options().await.is_ok());
+        let calls = fs::read_to_string(&count_file).unwrap().lines().count();
+        assert_eq!(calls, 3, "different executable path must miss cache");
+    }
 
     #[test]
-    fn offered_cache_checks_executable_path_and_ttl_and_clears_on_uninstall() {
+    fn offered_cache_ttl_boundary_uses_shared_options_ttl() {
         let adapter = ClaudeAdapter::new("bridge");
-        let exe_a = PathBuf::from("/opt/claude-a/claude");
-        let exe_b = PathBuf::from("/opt/claude-b/claude");
+        let exe = PathBuf::from("/opt/claude/claude");
         let start = Instant::now();
-
-        adapter.store_offered(exe_a.clone(), HarnessOptions::default(), start);
-        assert!(adapter.cached_offered(&exe_a, start).is_some());
+        adapter.store_offered(exe.clone(), HarnessOptions::default(), start);
         assert!(
             adapter
-                .cached_offered(&exe_a, start + OPTIONS_TTL - Duration::from_secs(1))
+                .cached_offered(&exe, start + OPTIONS_TTL - Duration::from_secs(1))
                 .is_some()
         );
-        assert!(
-            adapter
-                .cached_offered(&exe_a, start + OPTIONS_TTL)
-                .is_none(),
-            "cached options must expire after OPTIONS_TTL"
-        );
-        assert!(
-            adapter.cached_offered(&exe_b, start).is_none(),
-            "cached options must not match a different executable"
-        );
-        adapter.clear_offered();
-        assert!(adapter.cached_offered(&exe_a, start).is_none());
+        assert!(adapter.cached_offered(&exe, start + OPTIONS_TTL).is_none());
     }
 }

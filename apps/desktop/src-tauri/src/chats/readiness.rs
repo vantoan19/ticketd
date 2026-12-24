@@ -590,6 +590,9 @@ impl Chats {
             && let Some((previous, _)) = &entry.checked
             && previous.status == HarnessState::Ready
         {
+            let Some(executable) = previous.path.as_deref().map(PathBuf::from) else {
+                return host.usage_login_is_current(update);
+            };
             let Some(generation) = host.invalidate_current_usage_login(update) else {
                 return false;
             };
@@ -599,7 +602,7 @@ impl Chats {
             let mut status = harness_status(
                 descriptor,
                 Inspection::Installed {
-                    executable: previous.path.map(PathBuf::from).unwrap_or_default(),
+                    executable,
                     version: previous.version,
                     login,
                     capabilities: ticketd_chat_host::Capabilities {
@@ -609,6 +612,9 @@ impl Chats {
                     },
                 },
             );
+            if target.account_id.is_some() {
+                status.usable = status.status == HarnessState::Ready;
+            }
             status.usage_generation = generation;
             entry.checked = Some((status.clone(), Instant::now() + RETRY_DELAY));
             let _ = self.readiness.updates.send(HarnessReadiness::observation(
@@ -748,6 +754,38 @@ impl Chats {
         eligible.extend(&live.profiles);
         eligible.retain(|id| profiles.contains(id));
         (eligible, retry)
+    }
+
+    /// Rebinds Codex usage executables after `invalidate_all_usage()` when quitting is
+    /// cancelled or backup restore finishes so ready slots do not stay stranded.
+    pub(crate) fn resume_usage_after_invalidation(&self, host: &ChatHost) {
+        self.check_codex_installation(host);
+        let Some(fingerprint) = lock(&self.readiness.last_installation)
+            .as_ref()
+            .and_then(|installation| installation.fingerprint)
+        else {
+            return;
+        };
+        let to_bind: Vec<(UsageTarget, PathBuf)> = lock(&self.readiness.entries)
+            .iter()
+            .filter_map(|(&target, entry)| {
+                let (status, _) = entry.checked.as_ref()?;
+                (target.harness_id == "codex"
+                    && !entry.paused
+                    && !entry.removed
+                    && status.status == HarnessState::Ready)
+                    .then(|| {
+                        status
+                            .path
+                            .as_deref()
+                            .map(|path| (target, PathBuf::from(path)))
+                    })
+                    .flatten()
+            })
+            .collect();
+        for (target, path) in to_bind {
+            host.bind_usage_executable(target, path, fingerprint);
+        }
     }
 
     pub(crate) fn ready_usage_targets(&self, host: &ChatHost) -> Vec<UsageTarget> {

@@ -1688,7 +1688,7 @@ test.each(["unchanged", "model changed", "harness changed"])(
   },
 );
 
-test("New Chat blocks Start Chat while harnessOptions is pending so NO_PICK is never sent", async () => {
+test("New Chat blocks Start Chat while harnessOptions is pending", async () => {
   localStorage.clear();
   const client = await open([]);
   client.setHarnesses([{ id: "codex", name: "Codex", status: "ready" }]);
@@ -1752,6 +1752,11 @@ test("Force refresh in New Chat retries failed harnessOptions even when path and
   await waitFor(() =>
     expect(optionsSpy.mock.calls.length).toBeGreaterThan(before),
   );
+  expect(
+    await screen.findByRole("button", {
+      name: /Codex, model GPT-5\.5 Codex/,
+    }),
+  ).toBeTruthy();
 });
 
 test.each(["another Chat", "narrow list"])(

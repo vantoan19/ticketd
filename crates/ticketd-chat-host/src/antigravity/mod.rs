@@ -28,6 +28,7 @@ use crate::{
 pub(crate) use steps::read_steps;
 
 pub(crate) const MINIMUM_VERSION: (u64, u64, u64) = (1, 5, 2);
+pub(super) const DISABLE_AUTO_UPDATE: (&str, &str) = ("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
 const REQUIREMENT: &str = "Antigravity CLI 1.5.2 or newer";
 /// Antigravity's native question tool. Over ACP, agy writes the question straight into
 /// `agent_message_chunk` instead of requesting an interactive reply, so it has no step row.
@@ -132,11 +133,10 @@ impl Antigravity {
                 };
             }
         };
-        let version =
-            match version_output(&executable, &[("AGY_CLI_DISABLE_AUTO_UPDATE", "true")]).await {
-                Ok(version) => version.trim().to_owned(),
-                Err(reason) => return Installation::ProbeFailed { reason },
-            };
+        let version = match version_output(&executable, &[DISABLE_AUTO_UPDATE]).await {
+            Ok(version) => version.trim().to_owned(),
+            Err(reason) => return Installation::ProbeFailed { reason },
+        };
         match parse_version(&version) {
             Some(found) if found >= MINIMUM_VERSION => Installation::Compatible {
                 executable,
@@ -194,7 +194,7 @@ impl HarnessAdapter for Antigravity {
             |command| {
                 command
                     .stderr(Stdio::null())
-                    .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+                    .env(DISABLE_AUTO_UPDATE.0, DISABLE_AUTO_UPDATE.1);
             },
         ) {
             Ok(io) => runtime::probe_login(io).await,
@@ -286,7 +286,7 @@ impl HarnessAdapter for Antigravity {
             |command| {
                 command
                     .current_dir(folder)
-                    .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+                    .env(DISABLE_AUTO_UPDATE.0, DISABLE_AUTO_UPDATE.1);
             },
         )
         .map_err(|error| {

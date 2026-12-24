@@ -713,6 +713,7 @@ async fn catalog_errors_and_installation_changes_never_publish_obsolete_readines
             .ready_usage_targets(&host)
             .contains(&UsageTarget::codex(work))
     );
+
     let checking = tokio::spawn({
         let host = host.clone();
         async move {
@@ -730,5 +731,92 @@ async fn catalog_errors_and_installation_changes_never_publish_obsolete_readines
     assert!(host.cached_usages().is_empty());
 
     assert_eq!(adapter.installs.load(Ordering::Relaxed), 1);
+    chats.quit().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancel_quit_rebinds_ready_codex_slots_and_named_identity_unknown_stays_unusable() {
+    use ticketd_chat_host::LoginState::SignedIn;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    drop(Workspace::open(&path).unwrap());
+    let work = Uuid::new_v4();
+    let (login_tx, mut login_rx) = mpsc::unbounded_channel();
+    let (usage_tx, mut usage_rx) = mpsc::unbounded_channel();
+    let adapter = Arc::new(ProfileAdapter {
+        profiles: Mutex::new(Some((vec![work], Some(work)))),
+        installs: AtomicU64::new(0),
+        fingerprint: AtomicU64::new(0),
+        logins: login_tx,
+        usage: usage_tx,
+        runtimes: HashMap::new(),
+    });
+    let chats = Chats::new(
+        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        vec![adapter],
+        Vec::new(),
+        None,
+    );
+    let mut updates = chats.subscribe_readiness();
+    chats.track_codex_accounts(HashSet::from([work])).unwrap();
+    let host = chats.started_usage_host().unwrap();
+    chats.refresh_due_readiness();
+    let (id, ready) = login_rx.recv().await.unwrap();
+    assert_eq!(id, Some(work));
+    ready.send(SignedIn).unwrap();
+    assert!(updates.recv().await.unwrap().status.unwrap().usable);
+
+    // SP1/ST2: invalidate_all() marks bound Codex slots Invalidated, and cancel_quit() rebinds them.
+    let target = UsageTarget::codex(work);
+    assert_eq!(host.due_usage_targets(&[target], Instant::now()), [target]);
+    host.invalidate_all_usage();
+    assert!(
+        host.due_usage_targets(&[target], Instant::now()).is_empty(),
+        "Invalidated slot must be skipped while stranded"
+    );
+    chats.cancel_quit();
+    assert_eq!(
+        host.due_usage_targets(&[target], Instant::now()),
+        [target],
+        "cancel_quit must rebind ready Codex slots so usage polling resumes"
+    );
+
+    // SP2/ST1: named Codex account receiving IdentityUnknown stays unusable with problem/command.
+    let read = tokio::spawn({
+        let host = host.clone();
+        async move {
+            let _ = host.read_target_usage(target, true).await;
+        }
+    });
+    let (usage_id, usage_reply) = usage_rx.recv().await.unwrap();
+    assert_eq!(usage_id, Some(work));
+    assert!(
+        usage_reply
+            .send(ticketd_chat_host::HarnessUsage::empty(
+                ticketd_chat_host::UsageState::IdentityUnknown,
+            ))
+            .is_ok()
+    );
+    read.await.unwrap();
+    let latest = host
+        .cached_usages()
+        .into_iter()
+        .find(|u| u.account_id == Some(work))
+        .expect("expected cached IdentityUnknown update for named account");
+    assert!(chats.accept_usage_update(&host, &latest));
+    let mut got = None;
+    while let Ok(ev) = updates.try_recv() {
+        if ev.account_id == Some(work) && ev.status.is_some() {
+            got = ev.status;
+        }
+    }
+    let status = got.expect("expected SignInUnknown status update for named account");
+    assert_eq!(status.status, HarnessState::SignInUnknown);
+    assert!(
+        !status.usable,
+        "named Codex account must stay unusable on SignInUnknown"
+    );
+    assert!(status.problem.is_some());
+    assert!(status.command.is_some());
     chats.quit().await;
 }

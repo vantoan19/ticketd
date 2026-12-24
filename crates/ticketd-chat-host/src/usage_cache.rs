@@ -80,7 +80,6 @@ struct CachedEntry {
     login_epoch: u64,
     next_auto_at: Instant,
     failure_streak: u32,
-    previous: Option<(HarnessUsage, Instant)>,
 }
 
 impl CachedEntry {
@@ -89,6 +88,7 @@ impl CachedEntry {
         target: UsageTarget,
         generation: u64,
         observation: u64,
+        retained_previous: Option<&(HarnessUsage, Instant)>,
         now: Instant,
     ) -> HarnessUsageUpdate {
         HarnessUsageUpdate {
@@ -98,9 +98,7 @@ impl CachedEntry {
             login_epoch: self.login_epoch,
             observation,
             usage: self.usage.clone(),
-            previous: self
-                .previous
-                .as_ref()
+            previous: retained_previous
                 .filter(|(_, expires)| {
                     self.usage.state == UsageState::Unavailable && now < *expires
                 })
@@ -194,29 +192,24 @@ impl UsageSlot {
         } else {
             0
         };
-        let previous = if usage.state == UsageState::Reported {
-            let kept = Some((usage.clone(), now + USAGE_DISPLAY_TTL));
-            self.retained_previous = kept.clone();
-            kept
+        if usage.state == UsageState::Reported {
+            self.retained_previous = Some((usage.clone(), now + USAGE_DISPLAY_TTL));
         } else if usage.state == UsageState::Unavailable {
-            let kept = self
+            let still_valid = self
                 .retained_previous
                 .as_ref()
-                .filter(|(last, expires)| {
+                .is_some_and(|(last, expires)| {
                     now < *expires
                         && usage.identity.is_some()
                         && usage.identity == last.identity
                         && (usage.plan.is_none() || usage.plan == last.plan)
-                })
-                .cloned();
-            if kept.is_none() {
+                });
+            if !still_valid {
                 self.retained_previous = None;
             }
-            kept
         } else {
             self.retained_previous = None;
-            None
-        };
+        }
         let next_auto_at = now
             + if failure_streak == 0 {
                 next_success_delay(&usage)
@@ -229,7 +222,6 @@ impl UsageSlot {
             login_epoch,
             next_auto_at,
             failure_streak,
-            previous,
         });
     }
 }
@@ -365,9 +357,15 @@ impl UsageCache {
         slots
             .iter()
             .filter_map(|(&harness_id, slot)| {
-                slot.cached
-                    .as_ref()
-                    .map(|entry| entry.update(harness_id, slot.generation, slot.observation, now))
+                slot.cached.as_ref().map(|entry| {
+                    entry.update(
+                        harness_id,
+                        slot.generation,
+                        slot.observation,
+                        slot.retained_previous.as_ref(),
+                        now,
+                    )
+                })
             })
             .collect()
     }
@@ -625,20 +623,24 @@ impl UsageCache {
                 }),
             };
             let now = Instant::now();
-            let (next, published) = {
+            let (next, recorded) = {
                 let mut slots = self.slots();
                 let slot = slots.entry(key).or_default();
-                let mut published = false;
+                let mut recorded = false;
                 let result = if generation == slot.generation
                     && let Some(usage) = usage
                     && (login_epoch == slot.login_epoch || !is_login_failure(usage.state))
                 {
                     slot.record(usage.clone(), login_epoch, now);
+                    recorded = true;
                     if let Some(entry) = &slot.cached {
-                        published = self
-                            .updates
-                            .send(entry.update(key, generation, slot.observation, now))
-                            .is_ok();
+                        let _ = self.updates.send(entry.update(
+                            key,
+                            generation,
+                            slot.observation,
+                            slot.retained_previous.as_ref(),
+                            now,
+                        ));
                     }
                     usage
                 } else {
@@ -661,9 +663,9 @@ impl UsageCache {
                     slot.active = None;
                     None
                 };
-                (next, published)
+                (next, recorded)
             };
-            if !published {
+            if !recorded {
                 self.probe_activity
                     .send_modify(|tick| *tick = tick.wrapping_add(1));
             }
@@ -810,17 +812,33 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn dropped_probe_notifies_probe_activity_channel() {
         let cache = Arc::new(UsageCache::default());
+        let mut updates = cache.subscribe();
         let activity = cache.subscribe_activity();
         let target = UsageTarget::system("codex");
         cache.bind_executable(target, PathBuf::from("/fake/codex"), 1);
-        let adapter: Arc<dyn HarnessAdapter> = Arc::new(ScriptedUsageAdapter {
-            fingerprint: Arc::new(Mutex::new(Some(99))),
+        let matching_adapter: Arc<dyn HarnessAdapter> = Arc::new(ScriptedUsageAdapter {
+            fingerprint: Arc::new(Mutex::new(Some(1))),
             next_usage: Arc::new(Mutex::new(reported("id-1", 10.0))),
             probe_called: Arc::new(AtomicBool::new(false)),
         });
+        let ok = cache.read(target, matching_adapter, false).await;
+        assert_eq!(ok.state, UsageState::Reported);
+        let _ = updates.recv().await.unwrap();
+        assert!(
+            !activity.has_changed().unwrap(),
+            "a recorded update must not fire probe_activity"
+        );
 
-        let result = cache.read(target, adapter, false).await;
+        let mismatched_adapter: Arc<dyn HarnessAdapter> = Arc::new(ScriptedUsageAdapter {
+            fingerprint: Arc::new(Mutex::new(Some(99))),
+            next_usage: Arc::new(Mutex::new(reported("id-1", 20.0))),
+            probe_called: Arc::new(AtomicBool::new(false)),
+        });
+        let result = cache.read(target, mismatched_adapter, true).await;
         assert_eq!(result.state, UsageState::Unavailable);
-        assert!(activity.has_changed().unwrap());
+        assert!(
+            activity.has_changed().unwrap(),
+            "a dropped probe must wake probe_activity even while updates has subscribers"
+        );
     }
 }

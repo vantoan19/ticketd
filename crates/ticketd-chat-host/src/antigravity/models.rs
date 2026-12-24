@@ -20,7 +20,7 @@ pub(super) async fn listed(executable: &Path) -> Result<Vec<ModelChoice>, String
     command
         .stdin(Stdio::null())
         .stderr(Stdio::null())
-        .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+        .env(super::DISABLE_AUTO_UPDATE.0, super::DISABLE_AUTO_UPDATE.1);
     let output = tokio::time::timeout(CHECK_TIMEOUT, async {
         let mut child = command
             .spawn()
