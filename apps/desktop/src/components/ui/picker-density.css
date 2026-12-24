@@ -94,7 +94,6 @@
   [data-slot="choice-check"]
   svg {
   color: var(--ring);
-  stroke-width: 2.25;
 }
 
 .pick-none {
@@ -122,4 +121,9 @@
   [data-slot="select-content"] [data-slot="select-item"] {
     min-height: var(--target-coarse);
   }
+}
+
+/* A choice row reads at the list's own line, also where the row is tall. */
+[data-choice-size] [data-slot="command-item"] {
+  line-height: var(--text-ui-line);
 }
