@@ -154,6 +154,7 @@
   min-height: 28px;
   border-radius: var(--radius);
   background: var(--recessed);
+  box-shadow: none;
 }
 .plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
   .plan-overview-switch
@@ -229,4 +230,9 @@
   .plan-overview-title {
   font-size: var(--text-ticket-title-compact);
   line-height: var(--text-ticket-title-compact-line);
+}
+.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
+  .plan-overview-split
+  .plan-overview-column {
+  gap: 32px;
 }

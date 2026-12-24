@@ -4,7 +4,7 @@
 .plan-record-column {
   display: flex;
   flex-direction: column;
-  gap: 32px;
+  gap: 48px;
   min-width: 0;
 }
 .plan-record-column > .plan-record-section {
@@ -27,13 +27,6 @@
 .plan-record-column .ticket-files {
   gap: 10px;
 }
-/* The 576px text column holds three 140px cards: the row wraps, as in the
-   design, rather than scrolling sideways. */
-.plan-record-column .ticket-files-grid:not([data-show-all]) {
-  flex-wrap: wrap;
-  overflow: visible;
-  gap: 12px;
-}
 /* One entry has nothing to connect to: the rail waits for a second. */
 .plan-record-column .ui-timeline:has(> li:only-child)::before {
   display: none;
@@ -48,55 +41,45 @@
   font-size: var(--text-code);
 }
 
-/* The Latest update jump card: Paper & Dot, no colored stripe. Unread it is a
-   card; seen it is a quiet well. */
+/* The Latest update jump card: a bordered card with the first sentence as its
+   headline, indented under its author. */
 .plan-latest-card {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
   width: 100%;
-  padding: 16px 20px;
-  border: 0;
+  padding: 16px;
+  border: 1px solid var(--input);
   border-radius: var(--radius-card);
   background: var(--card);
-  box-shadow: var(--shadow-card);
   color: var(--foreground);
   text-align: start;
   cursor: pointer;
   transition: background-color var(--dur-2) var(--ease-out);
 }
 .plan-latest-card:hover {
-  background: var(--card-hover);
-}
-.plan-latest-card[data-unread="false"] {
-  border-radius: var(--radius-panel);
-  background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--border);
-}
-.plan-latest-card[data-unread="false"]:hover {
   background: var(--hover);
 }
 .plan-latest-byline {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-height: 20px;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .plan-latest-author {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   color: var(--foreground);
-  font-size: var(--text-ui);
   font-weight: 500;
-  line-height: var(--text-ui-line);
 }
 .plan-latest-author > svg {
-  width: 14px;
-  height: 14px;
+  width: 20px;
+  height: 20px;
 }
 .plan-latest-new {
   display: inline-flex;
@@ -108,9 +91,6 @@
 }
 .plan-latest-jump {
   margin-inline-start: auto;
-  color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
 }
 .plan-latest-card:hover .plan-latest-jump {
   color: var(--foreground);
@@ -118,10 +98,190 @@
 .plan-latest-brief {
   display: -webkit-box;
   overflow: hidden;
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
+  padding-inline-start: 28px;
+  color: var(--icon-foreground);
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
-  /* The design's paragraph balances its last line. */
   text-wrap: pretty;
+}
+.plan-latest-brief > strong {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--foreground);
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  font-weight: 500;
+}
+
+/* Section headings, their actions, and the rows under them (Desktop 73). */
+.plan-record-column .plan-record-section [data-slot="section-header"] {
+  min-height: 28px;
+}
+.plan-record-column .plan-record-section [data-slot="section-header"] h2 {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.plan-record-column
+  .plan-record-section
+  [data-slot="section-header"]
+  h2
+  .ui-count,
+.plan-record-column
+  .plan-record-section
+  [data-slot="section-header"]
+  > .ui-count {
+  margin-inline-start: 4px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
+.plan-record-column .plan-record-section [data-slot="section-header"] button {
+  height: 28px;
+  padding: 0 8px;
+  gap: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.plan-record-column .evidence-section .evidence-item {
+  padding-block: 10px;
+  row-gap: 2px;
+}
+.plan-record-column .evidence-section .evidence-item-title strong {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+}
+.plan-record-column .evidence-section .evidence-item-name > div:nth-child(2) {
+  margin-top: 2px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
+.plan-record-column .evidence-section .evidence-item-value {
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.plan-record-column .evidence-section .evidence-item-meta time {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+}
+.plan-record-column
+  .evidence-section
+  .evidence-item:has(.evidence-kind-icon[aria-label="Verification"])
+  .evidence-item-value {
+  color: var(--plan-ready);
+}
+.plan-record-column .ticket-files-grid.file-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: -3px;
+  padding: 3px;
+  overflow: visible;
+}
+.plan-record-column .ticket-files-grid > .file-card-item,
+.plan-record-column .ticket-files-grid .file-card {
+  width: 100%;
+  min-width: 0;
+}
+.plan-record-column .ticket-files .file-card-frame {
+  container-type: inline-size;
+}
+/* A Document's first page: its type follows the card's width. */
+.plan-record-column .ticket-files .file-card-frame > .file-card-page {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  gap: clamp(2px, 1.65cqw, 6px);
+  padding: clamp(9px, 6cqw, 20px);
+  transform: none;
+}
+.plan-record-column .ticket-files .file-card-page > strong {
+  flex: none;
+  margin-bottom: 2px;
+  font-size: clamp(10px, 5.7cqw, 15px);
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+}
+.plan-record-column .ticket-files .file-card-page > span {
+  font-size: clamp(7px, 3.6cqw, 11px);
+  line-height: 1.35;
+  opacity: 0.72;
+}
+.plan-record-column .ticket-files .file-card-page > span:nth-child(2n) {
+  font-weight: 600;
+  opacity: 0.92;
+}
+.plan-record-column .ticket-files :is(.file-card-name, .file-card-caption) {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.plan-record-column .ticket-files .file-card-name {
+  font-weight: 500;
+}
+.plan-record-column[data-width~="max-480"] .ticket-files-grid.file-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.plan-record-column .evidence-section .evidence-kind-icon {
+  display: flex;
+  width: 24px;
+  height: 24px;
+  padding: 4px;
+  border-radius: calc(var(--radius) - 1px);
+  background: color-mix(in srgb, var(--status-ready) 11%, transparent);
+}
+.plan-record-column .ticket-files .file-card-frame {
+  border-radius: var(--radius-card);
+  background: var(--recessed);
+  box-shadow: 0 0 0 1px var(--input);
+}
+.plan-record-column .ticket-files .file-card-frame > .file-card-page {
+  background: var(--sheet);
+}
+.plan-record-column .activity [data-slot="segmented-control"] {
+  height: 28px;
+  border-radius: var(--radius);
+}
+.plan-record-column .activity [data-slot="segmented-control"] [role="radio"] {
+  height: 24px;
+  min-width: max-content;
+  padding: 0 12px;
+  border-radius: calc(var(--radius) - 1px);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
+.plan-record-column
+  .activity
+  [data-slot="segmented-control"]
+  [data-slot="glide"] {
+  border-radius: calc(var(--radius) - 1px);
+}
+.plan-record-column .activity-composer {
+  border: 1px solid var(--input);
+  border-radius: var(--radius-card);
+  box-shadow: none;
+}
+.plan-record-column .activity-composer-idle {
+  min-height: 44px;
+}
+.plan-record-column
+  .evidence-section
+  .evidence-kind-icon[aria-label="Verification"] {
+  color: var(--status-ready);
+}
+.plan-record-column .activity-composer-prompt,
+.plan-record-column .activity-composer-idle [data-slot="kbd"] {
+  color: var(--muted-foreground);
 }
