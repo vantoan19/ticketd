@@ -731,7 +731,7 @@
   box-shadow: inset 0 0 0 1.5px var(--foreground);
 }
 /* In the foot row (legendInFoot) the legend is a row item, pushed to the end. */
-.ui-graph-foot:has(> .ui-graph-legend) .ui-graph-footnote {
+.ui-graph-foot:has(> .ui-graph-legend) .ui-graph-footnote:not(:has(button)) {
   margin-bottom: 4px;
 }
 /* In the foot row (legendInFoot) the legend still sits in the canvas's corner. */
