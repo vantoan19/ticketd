@@ -163,7 +163,7 @@ test("a running plan lives in the dock; an unfinished one becomes a card that sa
   client.push("c1", reply);
   client.patch("c1", { activity: "idle" });
   const card = await screen.findByRole("region", { name: "Plan, 1 of 2 done" });
-  expect(within(card).getByText("Not finished")).toBeTruthy();
+  expect(within(card).getByText("· Not finished", { exact: false })).toBeTruthy();
   const doneIcon = within(card).getByRole("img", { name: "Done" });
   expect(doneIcon.getAttribute("width")).toBe("14");
   expect(doneIcon.getAttribute("height")).toBe("14");
@@ -1278,7 +1278,7 @@ test("T-AX238: assistant turn with git commit step renders Commit Receipt Card, 
   expect(within(card).getByText("perf: enable WAL checkpoint")).toBeTruthy();
   expect(within(card).getByText("↑1")).toBeTruthy();
   expect(card.querySelector(".git-commit-meta")?.textContent).toBe(
-    "1 file (+42 \u22128)",
+    "1 file +42 \u22128",
   );
   expect(card.querySelector('[data-slot="status-dot"]')).toBeTruthy();
   expect(within(card).getByText(/passed/)).toBeTruthy();

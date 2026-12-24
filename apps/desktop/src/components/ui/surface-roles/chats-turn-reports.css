@@ -1,7 +1,6 @@
 /* Shared visual roles. Loaded with the owning layout to preserve lazy CSS order. */
 
 .chat-report-row [data-outcome],
-.chat-plan [data-outcome],
 .chat-file [data-outcome] {
   color: var(--foreground);
   font-weight: 500;
@@ -25,6 +24,9 @@
 }
 .chat-plan-steps {
   list-style: none;
+}
+.chat-plan-state {
+  color: var(--muted-foreground);
 }
 .chat-plan-steps li[data-done] {
   color: var(--muted-foreground);

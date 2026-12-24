@@ -57,6 +57,14 @@
 .chat-plan-steps li > svg {
   flex: none;
 }
+.chat-plan-steps li[data-fold] > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.chat-plan-steps li[data-fold] > button[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
 
 /* The plan's recessed 28px pill in the dock. */
 .chat-plan-pill {
