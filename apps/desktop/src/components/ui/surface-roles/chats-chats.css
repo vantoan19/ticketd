@@ -2048,3 +2048,11 @@ button.chat-steps:hover .chat-step-command {
   margin-inline-start: 8px;
   color: var(--muted-foreground);
 }
+
+[data-chat-rail] .rail-row:not([data-static]):hover {
+  background: var(--hover);
+  box-shadow: none;
+}
+[data-chat-rail] .rail-row[aria-current="true"]:hover {
+  background: var(--accent);
+}
