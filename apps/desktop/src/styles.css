@@ -2004,6 +2004,27 @@ body:has([data-slot="dialog-overlay"])
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
+/* A workspace that cannot save: taller, on the caution surface, Retry first. */
+.workspace-band[data-notice="failure"] {
+  height: auto;
+  min-height: 44px;
+  gap: 8px;
+  padding: 8px 12px 8px 16px;
+  background: var(--caution-surface);
+}
+.workspace-band[data-notice="failure"]
+  .workspace-band-message
+  > span:last-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.workspace-band[data-notice="failure"] .ui-button {
+  height: 28px;
+  min-height: 28px;
+  padding-inline: 12px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
 .workspace-band-message > span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -6004,6 +6025,9 @@ kbd,
 }
 .workspace-band-reserve {
   min-height: 40px;
+}
+.workspace-band-reserve:has([data-notice="failure"]) {
+  min-height: 44px;
 }
 .workspace-band-slot .workspace-band {
   animation: band-in var(--dur-enter) var(--ease-out) var(--dur-1) backwards;
