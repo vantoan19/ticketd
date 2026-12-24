@@ -370,7 +370,3 @@
   background: var(--hover);
   color: var(--foreground);
 }
-
-.ticket-detail .editor-title textarea:focus-visible {
-  border-radius: 4px;
-}
