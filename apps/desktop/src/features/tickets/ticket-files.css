@@ -5,17 +5,6 @@
   min-width: 0;
   gap: 12px;
 }
-
-:where(.ticket-detail)
-  .detail-document
-  > :is(
-    .subtickets,
-    .evidence-section,
-    .detail-connected:has(> :is(.subtickets, .ticket-files)),
-    .activity
-  ) {
-  margin-block-start: 38px;
-}
 :where(.plan-record-column)
   :is(.evidence-section, .ticket-files, .activity)
   > [data-slot="section-header"] {
@@ -188,4 +177,46 @@
 }
 .ticket-file-lightbox-content {
   min-width: 0;
+}
+
+/* A Document's first page fills its frame, its type following the card's width. */
+/* A Document's first page is drawn at reading sizes and scaled with its card. */
+.ticket-detail .ticket-files .file-card-frame > .file-card-page {
+  --page-scale: calc(var(--file-card-width) * 0.003);
+  inset: 0 auto auto 0;
+  width: calc(100% / var(--page-scale));
+  height: calc(100% / var(--page-scale));
+  gap: 6px;
+  padding: 20px;
+  transform: scale(var(--page-scale));
+  transform-origin: top left;
+}
+.ticket-detail .ticket-files .file-card-page > strong {
+  margin-bottom: 2px;
+  font-size: var(--text-reading-heading);
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+}
+.ticket-detail .ticket-files .file-card-page > span {
+  color: color-mix(in srgb, var(--foreground) 79%, var(--surface));
+  font-size: var(--text-caption);
+  line-height: 1.35;
+  opacity: 0.72;
+}
+.ticket-detail .ticket-files .file-card-page > span:nth-child(2n) {
+  font-weight: 600;
+  opacity: 0.92;
+}
+.ticket-detail .ticket-files .file-card-name {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ticket-detail .ticket-files .file-card-caption {
+  margin-top: 0;
+  padding-top: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ticket-detail .ticket-files-grid[data-ticket-files] {
+  row-gap: 24px;
 }

@@ -294,11 +294,8 @@ test("a truncated report stays readable while Retry loads its full text", async 
   expect(error.textContent).toContain("Couldn't load the full report");
   expect(card.getByText("Implemented the rail.")).toBeTruthy();
   fireEvent.click(within(error).getByRole("button", { name: "Retry" }));
-  expect(
-    await card.findByText(
-      "Implemented the rail. Verified keyboard navigation.",
-    ),
-  ).toBeTruthy();
+  expect(await card.findByText("Verified keyboard navigation.")).toBeTruthy();
+  expect(card.getByText("Implemented the rail.")).toBeTruthy();
   expect(card.queryByRole("alert")).toBeNull();
   expect(readFullReport.mock.calls).toEqual([
     [{ reference: ticket.reference, id: report.activity_id }],

@@ -16,7 +16,8 @@ export type StatusDotTone =
 const TONE_COLOR: Record<StatusDotTone, string> = {
   ready: "bg-status-ready",
   checked: "bg-status-checked",
-  blocked: "bg-status-blocked",
+  /** Blocked and failed: red. Amber is only for `attention`, "you are needed". */
+  blocked: "bg-(--error-foreground)",
   unread: "bg-status-unread",
   neutral: "bg-status-neutral",
   positive: "bg-status-ready",
@@ -28,7 +29,7 @@ const TONE_COLOR: Record<StatusDotTone, string> = {
 /** A small colored dot. Always place it beside a word; color alone carries no meaning. */
 export function StatusDot({
   tone,
-  size = 8,
+  size = 6,
   className,
 }: {
   tone: StatusDotTone;

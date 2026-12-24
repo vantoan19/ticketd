@@ -1,8 +1,5 @@
 @import "../../components/ui/surface-roles/tickets-evidence.css";
 
-.evidence-section {
-  margin-top: 28px;
-}
 .evidence-section [data-slot="section-header"] {
   margin-bottom: 12px;
 }
@@ -57,7 +54,8 @@
   padding-inline: 0;
 }
 .detail-document .evidence-proof-tray .evidence-item {
-  column-gap: 10px;
+  column-gap: 8px;
+  padding-block: 8px;
 }
 .evidence-proof-tray .evidence-kind-icon {
   display: inline-grid;

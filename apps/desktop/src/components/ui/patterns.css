@@ -190,13 +190,12 @@
   flex: none;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   height: var(--pane-header-height);
   min-width: 0;
-  padding: 0 10px 0 20px;
-  /* The line is inside the box, so the row below cannot paint over it
-     (DESIGN.md section 5). */
-  box-shadow: inset 0 -1px 0 0 var(--header-boundary);
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--header-boundary);
+  background: var(--surface);
 }
 .ui-pane-header[data-leading] {
   padding-inline-start: 8px;
@@ -205,11 +204,8 @@
   display: flex;
   flex: 0 1 auto;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
-}
-.ui-pane-header-title > [data-slot="count"] {
-  margin-left: 2px;
 }
 .ui-pane-header-title > h1,
 .ui-pane-header-title > h2,
@@ -217,9 +213,9 @@
   min-width: 0;
   overflow: hidden;
   color: var(--foreground);
-  font-size: var(--text-ui);
+  font-size: var(--text-row);
   font-weight: 500;
-  line-height: var(--text-ui-line);
+  line-height: var(--text-row-line);
   letter-spacing: normal;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -231,13 +227,16 @@
   min-width: 0;
   margin-inline-start: -8px;
 }
-.ui-pane-header-title > [data-control] > [data-slot="button"] {
+.ui-pane-header-title > [data-control] > .ui-button {
   min-width: 0;
-  padding-inline: 8px 6px;
+  gap: 4px;
+  padding-inline: 8px;
   color: var(--foreground);
+  font-size: var(--text-row);
   font-weight: 500;
+  line-height: var(--text-row-line);
 }
-.ui-pane-header-title > [data-control] > [data-slot="button"] > svg {
+.ui-pane-header-title > [data-control] > .ui-button > svg {
   color: var(--muted-foreground);
 }
 .ui-pane-header-title > :not(h1, h2, [data-slot="pane-heading"]) {
@@ -253,7 +252,7 @@
 }
 .ui-pane-header-icon {
   display: inline-flex;
-  color: var(--muted-foreground);
+  color: var(--icon-foreground);
 }
 .ui-pane-header-icon svg {
   width: 16px;
@@ -325,12 +324,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-@media (max-width: 768px) {
+@media (max-width: 600px) {
   .ui-pane-header {
-    padding-inline: 16px 8px;
-  }
-  .ui-pane-header[data-leading] {
-    padding-inline-start: 8px;
+    gap: 4px;
+    padding-inline: 8px;
   }
 }
 
