@@ -57,6 +57,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { useNow } from "@/lib/use-now";
+import { BoardColumnSkeleton } from "./BoardColumnSkeleton";
 import { useWaitingDelay } from "@/lib/waiting";
 import { emptyCopy } from "@/lib/empty-copy";
 import { ticketStatuses } from "@/lib/statuses";
@@ -869,14 +870,7 @@ export function TicketBoard({
                         )}
                         {cards}
                         {loading && total === null && waitingColumns && (
-                          <p
-                            className="board-column-note"
-                            data-loading=""
-                            data-immediate=""
-                            role="status"
-                          >
-                            Loading tickets…
-                          </p>
+                          <BoardColumnSkeleton status={status} />
                         )}
                         {!loading &&
                           !error &&
@@ -1456,7 +1450,7 @@ const BoardCard = memo(function BoardCard({
               )}
               {due && !pullRequestFlag && (
                 <span className="board-card-state">
-                  <DesktopIcon name="AlarmClock" size={14} />
+                  <DesktopIcon name="AlarmClock" />
                   Reminder due
                 </span>
               )}
