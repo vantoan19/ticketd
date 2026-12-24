@@ -1,4 +1,4 @@
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   Command,
   CommandEmpty,
@@ -29,6 +29,8 @@ export type Choice = {
   group?: string;
   /** Use when distinct groups can have the same heading. */
   groupId?: string;
+  /** How many rows the heading says it holds. */
+  groupCount?: number;
   /** Why a disabled row is unavailable; a 12/16 line under the label. */
   reason?: string;
 };
@@ -37,6 +39,7 @@ export type Choice = {
 export type ChoiceGroup = {
   id?: string;
   heading?: string;
+  count?: number;
   choices: Choice[];
   separator?: boolean;
 };
@@ -55,6 +58,7 @@ function groupChoices(choices: Choice[]): ChoiceGroup[] {
       groups.push({
         ...(choice.group && { heading: choice.group, separator: true }),
         ...(choice.groupId && { id: choice.groupId }),
+        ...(choice.groupCount !== undefined && { count: choice.groupCount }),
         choices: [choice],
       });
     }
@@ -75,6 +79,9 @@ function groupChoices(choices: Choice[]): ChoiceGroup[] {
  * - `clear`: the clearing choice ("No project"), drawn last after a separator.
  * - `onQueryChange`: the caller searches (an async picker) and passes the
  *   results in `groups`; without it the list filters its own rows by label.
+ * - `unmatched`: a sentence for a search that found nothing while `clear` stays
+ *   offered. Nothing is highlighted then, so Return does nothing until the
+ *   person moves to the row.
  * - `rows`: a fixed list height in rows, so results never resize the overlay;
  *   otherwise the list grows up to 320px and then scrolls.
  *
@@ -97,7 +104,9 @@ export function ChoiceList({
   rows,
   autoFocus = true,
   wrapLabels = false,
+  unmatched,
 }: {
+  unmatched?: ReactNode;
   /** Names the list for assistive technology ("Project choices"). */
   label: string;
   groups: ChoiceGroup[] | Choice[];
@@ -134,6 +143,8 @@ export function ChoiceList({
       : (selected?.includes(value) ?? false);
   const marks = selected !== undefined;
   const multi = selected !== undefined && typeof selected !== "string";
+  // Whether the person has moved onto a row since the last search.
+  const [armed, setArmed] = useState(false);
   const typed = query.trim();
   const needle = typed.toLowerCase();
   const localQuery = onQueryChange ? "" : needle;
@@ -185,11 +196,24 @@ export function ChoiceList({
     .map((set) => ({ ...set, choices: set.choices.filter(matches) }))
     .filter((set) => set.choices.length > 0);
   const current = typeof selected === "string" ? selected : undefined;
+  const nothing = Boolean(unmatched) && visibleSets.length === 0;
+  const holdReturn = (event: KeyboardEvent) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") setArmed(true);
+    else if (event.key === "Enter" && !armed) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
   return (
     <Command
       label={label}
       data-choice-size={size}
       shouldFilter={false}
+      {...(nothing && {
+        "data-unarmed": armed ? undefined : "",
+        onKeyDownCapture: holdReturn,
+        onPointerMove: () => setArmed(true),
+      })}
       {...(current !== undefined && {
         defaultValue: current || clear?.label || "",
       })}
@@ -202,6 +226,7 @@ export function ChoiceList({
           value={query}
           onValueChange={(next) => {
             setOwnQuery(next);
+            setArmed(false);
             onQueryChange?.(next);
           }}
         />
@@ -219,7 +244,12 @@ export function ChoiceList({
             {notice}
           </div>
         )}
-        {empty !== null && (
+        {nothing && (
+          <p className="pick-none" role="status">
+            {unmatched}
+          </p>
+        )}
+        {empty !== null && !nothing && (
           <CommandEmpty>
             {typeof empty === "function" ? empty(typed) : empty}
           </CommandEmpty>
@@ -230,7 +260,17 @@ export function ChoiceList({
               <CommandSeparator alwaysRender />
             )}
             <CommandGroup
-              {...(set.heading && { heading: set.heading })}
+              {...(set.heading && {
+                heading:
+                  set.count === undefined ? (
+                    set.heading
+                  ) : (
+                    <>
+                      {set.heading}{" "}
+                      <span className="pick-count">{set.count}</span>
+                    </>
+                  ),
+              })}
               {...(set.id && { value: set.id })}
             >
               {set.choices.map(row)}

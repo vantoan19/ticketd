@@ -31,6 +31,21 @@
 .ui-item-navigator:has(.ticket-row[aria-pressed="true"]) {
   background: var(--accent);
 }
+/* Checked neighbours are one tint, so a full-width darker line separates them. */
+.ui-item-ledger:has(.ticket-select input:checked)
+  + .ui-item-ledger:has(.ticket-select input:checked) {
+  box-shadow: inset 0 1px
+    color-mix(in srgb, var(--foreground) 13%, var(--accent));
+}
+.ui-item-ledger:has(.ticket-select input:checked)
+  + .ui-item-ledger:has(.ticket-select input:checked)::before {
+  content: none;
+}
+.ticket-list
+  .ui-item-ledger:has(.ticket-select input:checked)
+  .ui-badge-ticket-tag {
+  background: var(--background);
+}
 .ticket-list .ticket-row {
   background: transparent;
 }
@@ -158,8 +173,7 @@
 }
 .bulk-count {
   font-size: var(--text-ui);
-  font-weight: 500;
-  line-height: 20px;
+  line-height: var(--text-ui-line);
 }
 .bulk-menu-count {
   color: var(--muted-foreground);

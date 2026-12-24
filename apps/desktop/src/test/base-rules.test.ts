@@ -161,7 +161,7 @@ it("PopoverFooter uses the transparent F2 Edge-to-Edge Hairline contract for act
   expect(actions?.body).toContain("padding: 10px 16px");
 });
 
-it("searchable picker inputs use a 36px hairline-separated search row and the palette uses 44px", () => {
+it("searchable picker inputs use a 36px hairline-separated search row and the palette uses 52px", () => {
   const wrapper = rules.find((rule) =>
     rule.selectors.includes('[data-slot="command-input-wrapper"]'),
   );
@@ -178,7 +178,7 @@ it("searchable picker inputs use a 36px hairline-separated search row and the pa
       '[data-variant="palette"] [data-slot="command-input-wrapper"]',
     ),
   );
-  expect(paletteWrapper?.body).toContain("height: 44px");
+  expect(paletteWrapper?.body).toContain("height: 52px");
 });
 
 it("FloatingPromptCard uses the elevated popover surface tokens", () => {
@@ -327,13 +327,15 @@ it("Settings and summary cards use paper surfaces, transparent footers, and acce
   ).toBeUndefined();
 });
 
-it("CommandPalette uses a transparent F2 hairline footer and mono shortcuts, and AttachmentPreview uses group-hairline dividers", () => {
+it("CommandPalette uses a transparent hairline footer and Geist shortcuts, and AttachmentPreview uses group-hairline dividers", () => {
   const paletteFooter = rules.find((rule) =>
     rule.selectors.includes(".ui-palette-footer"),
   );
-  expect(paletteFooter?.body).toContain("min-height: 36px");
+  expect(paletteFooter?.body).toContain("height: 40px");
   expect(paletteFooter?.body).toContain("background: transparent");
-  expect(paletteFooter?.body).toContain("inset 0 1px 0 var(--group-hairline)");
+  expect(paletteFooter?.body).toContain(
+    "border-top: 1px solid var(--group-hairline)",
+  );
   expect(paletteFooter?.body).not.toContain("--footer-band");
 
   const paletteShortcut = rules.find((rule) =>
@@ -341,7 +343,7 @@ it("CommandPalette uses a transparent F2 hairline footer and mono shortcuts, and
       '[data-variant="palette"] [data-slot="command-shortcut"]',
     ),
   );
-  expect(paletteShortcut?.body).toContain("font-family: var(--font-mono)");
+  expect(paletteShortcut?.body).toContain("font-family: inherit");
 
   const previewRoles = readFileSync(
     join(

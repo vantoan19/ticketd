@@ -912,6 +912,42 @@ test.each([
   },
 );
 
+test("the newest update stays in the card while an agent works", async () => {
+  ticket = { ...review, status: "In progress" };
+  latest = update("Started the Windows smoke check.");
+  render(
+    ticketView(vi.fn(), [ticket], undefined, {
+      kind: "working",
+      agents: [
+        {
+          id: "trace-worker",
+          chat_id: "trace-chat",
+          chat_title: "Trace comparison",
+          retention: "active",
+          harness_name: "Codex",
+          title: "Compare traces",
+          started_at: latest.reported_at,
+          work: {
+            id: "check-traces",
+            task: "Compare traces",
+            state: "working",
+            unidentified_sub_agent: false,
+          },
+        },
+      ],
+    }),
+  );
+  const card = within(
+    await screen.findByRole("region", { name: "Latest update" }),
+  );
+  expect(
+    await card.findByText("Started the Windows smoke check."),
+  ).toBeTruthy();
+  expect(card.getByRole("region", { name: "Working" }).textContent).toContain(
+    "Compare traces",
+  );
+});
+
 function evidenceRecord(
   kind: Evidence["kind"],
   name: string,

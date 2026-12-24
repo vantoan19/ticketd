@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -7,7 +8,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ArchiveRestore, Layers, Plus } from "lucide-react";
+import { ArchiveRestore, Layers } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { enter } from "@/components/ui/enter";
 import { Count } from "@/components/ui/count";
@@ -140,7 +142,6 @@ export function PlanList({
           title="Plans"
           titleId="plan-index-heading"
           {...(shown.length > 0 && { count: <Count>{shown.length}</Count> })}
-          lede="A Plan groups the tickets that ship together, across projects."
           actions={
             <>
               {onArchivedChange && (
@@ -158,7 +159,8 @@ export function PlanList({
               )}
               <Tooltip content="New Plan" shortcut={shortcutLabel("new-plan")}>
                 <Button size="sm" onClick={() => setCreating(true)}>
-                  <Plus data-icon="inline-start" /> New Plan
+                  <DesktopIcon name="Plus" size={14} data-icon="inline-start" />{" "}
+                  New Plan
                 </Button>
               </Tooltip>
             </>
@@ -224,11 +226,27 @@ function LoadingPlans({ count }: { count: number }) {
   );
 }
 
+const GROUP_ABOVE = 9;
+const GROUP_NAMES = [
+  "Waiting for you",
+  "In progress",
+  "Not started",
+  "All done",
+];
+
+function planGroup(counts: PlanIndexData["counts"]) {
+  if (!counts) return 2;
+  if (counts.in_review) return 0;
+  if (counts.in_progress || (counts.done && counts.todo)) return 1;
+  return counts.todo || !counts.done ? 2 : 3;
+}
+
 const unknownPlanData: PlanIndexData = { counts: undefined, details: null };
 
 type RowObservation = {
   answered: boolean;
   review: boolean;
+  group: number;
   updated: number;
   failure: FailureDescription | null;
   retry: () => Promise<void>;
@@ -276,14 +294,60 @@ function PlanIndexRows({
     ...pinnedOrder.filter((id) => current.has(id)),
     ...arrived.map((plan) => plan.id),
   ];
+  // Many Plans read in groups, in the order a person needs them. Each group
+  // keeps the order above.
+  const grouped = !archived && !loading && order.length > GROUP_ABOVE;
+  const groups = GROUP_NAMES.flatMap((name, index) => {
+    const ids = grouped
+      ? order.filter((id) => (observations.get(id)?.group ?? 2) === index)
+      : [];
+    return ids.length ? [{ name, ids, done: index === 3 }] : [];
+  });
+  const shownOrder = grouped ? groups.flatMap((group) => group.ids) : order;
   const list = useRef<HTMLUListElement>(null);
-  const focus = useGroupedListFocus(list, order, "list-move");
+  const focus = useGroupedListFocus(list, shownOrder, "list-move");
   const failed = plans.flatMap((plan) => {
     const row = observations.get(plan.id);
     return row?.failure ? [{ failure: row.failure, retry: row.retry }] : [];
   });
   const retryable = failed.filter((row) => row.failure.action === "retry");
   const failure = (retryable[0] ?? failed[0])?.failure;
+
+  function row(id: string, done: boolean) {
+    const plan = current.get(id);
+    if (!plan) return null;
+    return (
+      <ReadPlanIndexRow
+        key={id}
+        plan={plan}
+        done={done}
+        step={shownOrder.indexOf(id) + 1}
+        onOpen={() => onOpen(id)}
+        focus={focus.item(id)}
+        observe={observe}
+      >
+        {archived && (
+          <span className="plan-index-action">
+            <Tooltip
+              content="Reactivate Plan"
+              shortcut={shortcutLabel("list-open")}
+            >
+              <Button
+                variant="outline"
+                size="compact"
+                disabled={pending === id}
+                aria-label={`Reactivate ${plan.name}`}
+                onClick={() => void reactivate(plan)}
+              >
+                <ArchiveRestore data-icon="inline-start" />{" "}
+                <span className="plan-index-action-label">Reactivate</span>
+              </Button>
+            </Tooltip>
+          </span>
+        )}
+      </ReadPlanIndexRow>
+    );
+  }
 
   return (
     <>
@@ -302,42 +366,17 @@ function PlanIndexRows({
         role="list"
         aria-label={archived ? "Archived Plans" : "Active Plans"}
       >
-        {order.map((id, index) => {
-          const plan = current.get(id);
-          if (!plan) return null;
-          return (
-            <ReadPlanIndexRow
-              key={id}
-              plan={plan}
-              step={index + 1}
-              onOpen={() => onOpen(id)}
-              focus={focus.item(id)}
-              observe={observe}
-            >
-              {archived && (
-                <span className="plan-index-action">
-                  <Tooltip
-                    content="Reactivate Plan"
-                    shortcut={shortcutLabel("list-open")}
-                  >
-                    <Button
-                      variant="outline"
-                      size="compact"
-                      disabled={pending === id}
-                      aria-label={`Reactivate ${plan.name}`}
-                      onClick={() => void reactivate(plan)}
-                    >
-                      <ArchiveRestore data-icon="inline-start" />{" "}
-                      <span className="plan-index-action-label">
-                        Reactivate
-                      </span>
-                    </Button>
-                  </Tooltip>
-                </span>
-              )}
-            </ReadPlanIndexRow>
-          );
-        })}
+        {grouped
+          ? groups.map((group) => (
+              <Fragment key={group.name}>
+                <li className="plan-index-group">
+                  <h2>{group.name}</h2>
+                  <Count>{group.ids.length}</Count>
+                </li>
+                {group.ids.map((id) => row(id, group.done))}
+              </Fragment>
+            ))
+          : order.map((id) => row(id, false))}
       </ul>
     </>
   );
@@ -345,6 +384,7 @@ function PlanIndexRows({
 
 function ReadPlanIndexRow({
   plan,
+  done,
   step,
   onOpen,
   focus,
@@ -352,6 +392,7 @@ function ReadPlanIndexRow({
   children,
 }: {
   plan: Plan;
+  done: boolean;
   step: number;
   onOpen: () => void;
   focus: GroupedListItemProps;
@@ -366,6 +407,7 @@ function ReadPlanIndexRow({
     observe(plan.id, {
       answered: current || failure !== null,
       review: (value?.counts?.in_review ?? 0) > 0,
+      group: planGroup(value?.counts),
       updated: Date.parse(value?.details?.updated_at ?? "") || 0,
       failure,
       retry,
@@ -374,7 +416,7 @@ function ReadPlanIndexRow({
 
   return (
     <PlanRowMenu plan={plan} ring="card" onOpen={onOpen}>
-      <li {...enter(step)}>
+      <li {...enter(step)} data-done={done || undefined}>
         {value || failure ? (
           <PlanIndexRow
             plan={plan}

@@ -195,7 +195,6 @@
   .ticket-detail-rail
     .ticket-rail-property
     .rail-row:has(.ticket-context-tags) {
-    height: 28px;
     min-height: 28px;
   }
 }
@@ -262,7 +261,6 @@
 }
 .ticket-rail-property .ticket-tags-row {
   width: 100%;
-  padding-inline-start: 7px;
 }
 .ticket-rail-property .ticket-tags-row > .ticket-command-anchor {
   min-width: 0;
@@ -749,4 +747,18 @@
 }
 .ticket-context-line .rail-row:has(.ticket-context-chevron) {
   padding-inline-end: 2px;
+}
+.ticket-rail-property .ticket-tags-row .ticket-context-tags {
+  gap: 4px;
+}
+.ticket-rail-property .ticket-tags-row .ui-badge-ticket-tag.ui-badge {
+  padding: 3px 8px;
+}
+.ticket-rail-property .ticket-tags-row .rail-row:has(.ticket-context-tags) {
+  padding-block: 4px;
+}
+.ticket-rail-property .ticket-tags-row .ticket-tags-overflow-btn {
+  padding-inline: 8px;
+  border-radius: var(--radius);
+  font-weight: 400;
 }

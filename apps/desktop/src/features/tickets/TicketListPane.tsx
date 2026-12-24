@@ -10,14 +10,7 @@ import {
 import { m } from "motion/react";
 import { Presence } from "@/components/ui/motion";
 import { blur, exitTransition } from "@/lib/motion-tokens";
-import {
-  ArchiveRestore,
-  Layers,
-  SearchX,
-  Ticket as TicketIcon,
-  Trash2,
-  X,
-} from "lucide-react";
+import { ArchiveRestore, Layers, Ticket as TicketIcon, X } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Kbd } from "@/components/ui/kbd";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
@@ -518,10 +511,13 @@ function TicketListBody({
     );
   // What an empty list or board says (P9): one state for the whole view.
   const emptyView = trash ? (
-    <EmptyState icon={<Trash2 />} {...copyProps(emptyCopy("tickets-trash"))} />
+    <EmptyState
+      icon={<DesktopIcon name="Trash2" />}
+      {...copyProps(emptyCopy("tickets-trash"))}
+    />
   ) : filtered ? (
     <EmptyState
-      icon={<SearchX />}
+      icon={<DesktopIcon name="SearchX" />}
       role="status"
       {...copyProps(
         emptyCopy(
