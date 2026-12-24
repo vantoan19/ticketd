@@ -265,3 +265,40 @@
   [data-slot="dialog-description"] {
   font-variant-numeric: normal;
 }
+@media (max-width: 680px) {
+  .ui-dialog:has(.restore-compare, .restore-file) {
+    top: 12px;
+    width: min(620px, calc(100vw - 24px));
+    max-height: calc(100dvh - 24px);
+  }
+  .ui-dialog:has(.restore-compare, .restore-file) .restore-file-path {
+    flex-basis: 100%;
+  }
+  .ui-dialog:has(.restore-compare, .restore-file) .restore-file {
+    gap: 8px;
+  }
+}
+@media (max-width: 520px) {
+  .ui-dialog:has(.restore-compare, .restore-file)
+    .dialog-shell-note:not(:empty) {
+    flex: 1 1 100%;
+  }
+  .ui-dialog:has(.restore-compare, .restore-file)
+    .dialog-shell-form
+    .dialog-shell-footer {
+    gap: 8px;
+  }
+  .ui-dialog:has(.restore-compare, .restore-file)
+    .restore-compare
+    tbody
+    :is(th, td) {
+    padding-block: 8px;
+    padding-inline-end: 8px;
+  }
+}
+@media (max-width: 520px) {
+  .ui-dialog:has(.restore-facts) .dialog-shell-form .sync-summary {
+    grid-template-columns: minmax(0, 90px) minmax(0, 1fr);
+    gap: 8px 12px;
+  }
+}

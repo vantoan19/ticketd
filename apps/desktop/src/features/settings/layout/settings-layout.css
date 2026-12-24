@@ -289,3 +289,150 @@
 .settings-page .shortcut-keys {
   flex-wrap: wrap;
 }
+
+/* Narrow windows and columns: less page inset, a quieter title, shorter gaps
+   between sections, and rows whose buttons drop under their text. */
+@media (max-width: 900px) {
+  .settings-page .settings-page-column {
+    padding-inline: 24px;
+  }
+}
+@media (max-width: 767px) {
+  .settings-page .settings-page-column {
+    padding: 24px 16px 32px;
+  }
+  .settings-panel-bar
+    .ui-button[data-responsive-navigation="settings-navigation"] {
+    margin-inline-start: 0;
+    padding-inline: 8px;
+    min-width: 0;
+  }
+}
+@container cfg-column (width < 600px) {
+  .settings-page .settings-page-header {
+    gap: 12px;
+  }
+  .settings-page .settings-page-title-line h1 {
+    font-weight: 400;
+  }
+}
+@media (max-width: 515px) {
+  .settings-page
+    .settings-page-column
+    :not(.settings-page-header)
+    + .settings-section:not(.worktree-section, .browser-site),
+  .settings-page .settings-page-column > .settings-list,
+  .settings-page .settings-page-header + .shortcut-filter {
+    margin-top: 24px;
+  }
+  .settings-page .settings-list-row {
+    padding-inline: 12px;
+  }
+  .settings-page .settings-list-footer {
+    padding-inline: 12px;
+  }
+  .settings-page
+    [data-slot="choice-tiles"]
+    > [data-slot="choice-tile"]:not(.mgmt-theme-tiles *) {
+    padding-inline: 12px;
+  }
+  .settings-page .cli-details :is(dt, dd) {
+    padding-inline: 12px;
+  }
+  .settings-page .cli-details dd {
+    padding-left: 0;
+  }
+}
+@container cfg-column (width < 485px) {
+  .settings-page
+    .settings-list-row:not([data-variant="stacked"]):has(
+      .ui-button:not([data-size^="icon"])
+    ) {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .settings-page
+    .settings-list-row:not([data-variant="stacked"]):has(
+      .ui-button:not([data-size^="icon"])
+    )
+    .settings-list-row-main {
+    flex-basis: calc(100% - 44px);
+  }
+  .settings-page
+    .settings-list-row:has(.ui-button:not([data-size^="icon"]))
+    .settings-list-row-trailing {
+    flex-wrap: wrap;
+  }
+  .settings-page
+    .settings-list-row:has(> [data-slot="icon-tile"])
+    > .settings-list-row-trailing:has(.ui-button:not([data-size^="icon"])) {
+    margin-inline-start: 32px;
+  }
+  .settings-page
+    :is(.settings-list-row-trailing, .settings-list-footer-actions)
+    > .ui-button[data-variant="ghost"]:first-child {
+    margin-inline-start: -12px;
+  }
+  .settings-page
+    .settings-list-row-trailing:has(> .ui-button:not([data-size^="icon"]))
+    > .ui-button[data-size^="icon"]:first-child {
+    margin-inline-start: -6px;
+  }
+  .settings-page .settings-list-footer {
+    gap: 8px;
+  }
+  .settings-page .settings-list-footer-text {
+    flex-basis: 100%;
+  }
+  .settings-page .settings-list-footer-actions {
+    margin: 0;
+  }
+  .settings-page .cli-details {
+    grid-template-columns: 88px minmax(0, 1fr);
+  }
+  .settings-page .cli-details dt {
+    padding-right: 4px;
+  }
+}
+/* Restore points stack each point's counts under its date. */
+@container cfg-column (width < 560px) {
+  .settings-page
+    .settings-list[aria-label="Restore points"]
+    .settings-list-row[data-tight] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    gap: 4px 8px;
+    padding-block: 12px;
+  }
+  .settings-page
+    .settings-list[aria-label="Restore points"]
+    .settings-list-row[data-tight]
+    .settings-list-row-main {
+    grid-area: 1 / 1;
+  }
+  .settings-page
+    .settings-list[aria-label="Restore points"]
+    .settings-list-row[data-tight]
+    .settings-list-row-trailing {
+    display: contents;
+  }
+  .settings-page
+    .settings-list[aria-label="Restore points"]
+    .settings-list-row[data-tight]
+    .settings-hint {
+    grid-area: 2 / 1;
+    display: block;
+    text-align: left;
+  }
+  .settings-page
+    .settings-list[aria-label="Restore points"]
+    .settings-list-row[data-tight]
+    .settings-list-row-trailing
+    .ui-button {
+    grid-area: 1 / 2 / 3;
+    justify-self: end;
+    align-self: center;
+  }
+}
