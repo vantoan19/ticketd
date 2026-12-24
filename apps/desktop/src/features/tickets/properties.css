@@ -386,3 +386,7 @@
   width: 12px;
   height: 12px;
 }
+
+.ticket-detail-rail .ticket-rail-property svg:not(.status-glyph) {
+  color: color-mix(in srgb, var(--foreground) 76.3%, var(--surface));
+}
