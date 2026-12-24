@@ -192,7 +192,7 @@ export function TagsPage() {
         {short && (
           <button
             type="button"
-            className="tags-more"
+            className="settings-more"
             onClick={() => setOpened(new Set([...opened, key]))}
           >
             Show {found.length - SHOWN_TAGS} more

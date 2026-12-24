@@ -139,25 +139,6 @@
 .tags-unused {
   grid-column: 1 / -1;
 }
-.settings-tag-list .tags-more {
-  display: block;
-  width: 100%;
-  height: 40px;
-  padding: 0 16px;
-  border-top: 1px solid var(--group-hairline);
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  text-align: start;
-}
-.settings-tag-list .tags-more:hover {
-  background: var(--hover);
-  color: var(--foreground);
-}
-.settings-tag-list .tags-more:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
-}
 .settings-section [role="group"][aria-label^="Applies to"] .ui-badge {
   border-radius: var(--radius-pill);
 }

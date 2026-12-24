@@ -110,7 +110,7 @@ function CommandInput({
       {!scope && (
         <DesktopIcon
           name="Search"
-          size={14}
+          size={escapeHint ? 16 : 14}
           className="text-muted-foreground"
         />
       )}
@@ -124,7 +124,7 @@ function CommandInput({
         {...props}
       />
       {trailing}
-      {escapeHint && <Kbd aria-hidden="true">Esc</Kbd>}
+      {escapeHint && <Kbd aria-hidden="true">esc</Kbd>}
     </div>
   );
 }

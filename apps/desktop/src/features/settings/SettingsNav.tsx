@@ -81,7 +81,12 @@ function useSettingsNavItems(browserSupported: boolean) {
     if (!need) return null;
     return {
       label: need.mark,
-      tone: need.kind === "update" ? "unread" : "attention",
+      tone:
+        need.kind === "update"
+          ? "unread"
+          : need.kind === "logging"
+            ? "neutral"
+            : "attention",
     };
   };
   return { items, indicator };
