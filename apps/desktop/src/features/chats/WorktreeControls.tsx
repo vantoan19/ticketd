@@ -101,7 +101,9 @@ export function WorktreeToggle({
   onToggle: (enabled: boolean) => void;
 }) {
   const baseName = refLabel(options.base_ref).split("/").at(-1);
-  const worktreeLabel = enabled ? options.branch.trim() || baseName : "Off";
+  // The chip leaves out the prefix ticketd gives its own branches.
+  const branch = options.branch.trim().replace(/^ticketd\//, "");
+  const worktreeLabel = enabled ? branch || baseName : "Off";
   return (
     <label className="worktree-chip" data-active={enabled ? "" : undefined}>
       <input

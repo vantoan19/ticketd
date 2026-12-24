@@ -249,6 +249,7 @@ function renderTabStage(
   store: OwnerTabs,
   extensions: MainObjectTabsExtensions,
   runtimeStage: (tab: OwnerTab, active: boolean) => ReactNode,
+  setTabUnsaved: (key: string, unsaved: boolean) => void,
 ): ReactNode {
   if (tab.kind === "record" && tab.recordKind === "document") {
     return (
@@ -259,6 +260,7 @@ function renderTabStage(
         preview={tab.preview}
         currentTicket={owner.kind === "ticket" ? owner.id : null}
         onKeepPreview={() => store.keep(tab.key)}
+        onUnsavedChange={(next) => setTabUnsaved(tab.key, next)}
         onTitleChange={(nextTitle) => {
           store.update(tab.key, (current) =>
             current.title === nextTitle
@@ -351,7 +353,7 @@ export function MainObjectTabsPanel({
     },
   });
 
-  const { tabItem } = runtime;
+  const { tabItem, unsaved } = runtime;
   const hasReads = useContext(ReadsContext) !== null;
   const items = useMemo<TabsPanelItem[]>(
     () =>
@@ -372,9 +374,10 @@ export function MainObjectTabsPanel({
             ...(tooltip.always && { tooltipAlways: true }),
           }),
           ...tabItem(tab),
+          ...(unsaved[tab.key] && { mark: "unsaved" as const }),
         };
       }),
-    [tabState.open, tabItem, hasReads],
+    [tabState.open, tabItem, unsaved, hasReads],
   );
 
   const activeKey = tabState.active ?? items[0]?.key ?? null;
@@ -506,6 +509,7 @@ export function MainObjectTabsPanel({
                     store,
                     extensions,
                     runtime.renderStage,
+                    runtime.setTabUnsaved,
                   )}
                 </div>
               );

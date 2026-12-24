@@ -684,7 +684,7 @@ export function TicketContextLine({
             label="Add ticket property"
             size="icon-compact"
           >
-            <DesktopIcon name="Plus" />
+            <DesktopIcon name="Plus" size="inherit" />
           </IconButton>
         )
       }

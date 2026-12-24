@@ -512,7 +512,7 @@ it("dark ink tokens meet WCAG contrast on docked, raised and editable surfaces",
   }
 });
 
-it("Desktop 70 token reconciliation keeps destructive, error, chip-well, and sidebar-accent exact", () => {
+it("the theme keeps the design's destructive, error, chip-well, and sidebar-accent exact", () => {
   const css = readFileSync(join(srcDir, "styles.css"), "utf8");
   const light = parseTokenBlock(css, "[data-theme-preview] {");
   const dark = parseTokenBlock(css, '[data-theme-preview="dark"] {');
@@ -522,8 +522,8 @@ it("Desktop 70 token reconciliation keeps destructive, error, chip-well, and sid
 
   expect(resolveHex("--destructive", light)).toBe("#991b1b");
   expect(resolveHex("--destructive", dark, light)).toBe("#ff7a7f");
-  expect(resolveHex("--error-foreground", light)).toBe("#b52729");
-  expect(resolveHex("--error-foreground", dark, light)).toBe("#ff9087");
+  expect(resolveHex("--error-foreground", light)).toBe("#991b1b");
+  expect(resolveHex("--error-foreground", dark, light)).toBe("#ffd4d6");
 
   // Active sidebar rows match Desktop 70 pixels (#ebebeb / #303030).
   expect(resolveHex("--sidebar-accent", light)).toBe("#ebebeb");

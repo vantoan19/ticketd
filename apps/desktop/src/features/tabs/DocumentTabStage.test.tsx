@@ -845,6 +845,7 @@ describe("T-UB775: Edit a Document beside the main object", () => {
 
     const onKeepPreview = vi.fn();
     const onTitleChange = vi.fn();
+    const onUnsavedChange = vi.fn();
 
     const StageWrapper = ({ show }: { show: boolean }) => (
       <TooltipProvider>
@@ -859,6 +860,7 @@ describe("T-UB775: Edit a Document beside the main object", () => {
                   preview
                   onKeepPreview={onKeepPreview}
                   onTitleChange={onTitleChange}
+                  onUnsavedChange={onUnsavedChange}
                 />
               ) : (
                 <div>Tab closed</div>
@@ -924,6 +926,8 @@ describe("T-UB775: Edit a Document beside the main object", () => {
           .textContent,
       ).toContain("Not saved"),
     );
+    // The tab is marked while the text is not saved.
+    expect(onUnsavedChange).toHaveBeenLastCalledWith(true);
 
     // Close and reopen: DraftRecoveryProvider restores the unsaved draft automatically
     rerender(<StageWrapper show={false} />);

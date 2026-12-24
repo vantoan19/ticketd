@@ -885,6 +885,14 @@
 .chat-ai [data-chat-file-opener] .file-card-open {
   padding: 0;
 }
+.chat-ai [data-chat-file-opener] .file-card:has(button:hover) {
+  box-shadow: 0 0 0 1px var(--control-boundary);
+}
+/* The card clips its own buttons' rings, so it wears the ring itself. */
+.chat-ai [data-chat-file-opener] .file-card:has(button:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
 .chat-ai [data-chat-file-opener] .file-card-band {
   flex-direction: row;
   align-items: center;
@@ -2686,6 +2694,9 @@ button.web-source-pill {
   overflow: hidden;
 }
 /* Remove shows on hover or focus, over the chip's end. */
+.chat-new .chat-chip > button:first-child {
+  gap: 8px;
+}
 .chat-chip > button[data-chat-link-remove] {
   position: absolute;
   top: 0;
@@ -3443,6 +3454,17 @@ button.web-source-pill {
   min-height: 28px;
   margin: 0;
 }
+/* One line: the words stay whole and the source's name is cut. */
+.chat-started > * {
+  flex: none;
+  white-space: nowrap;
+}
+.chat-started .chat-started-link {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 /* The tray's neutral notice after a restart: nothing waits for the person. */
 .chat-restart-notice {
@@ -4010,12 +4032,14 @@ button.web-source-pill {
 
 [data-chat-rail] .rail-list,
 [data-chat-rail] .rail-sublist {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
   margin: 0;
   padding: 0;
   list-style: none;
+}
+[data-chat-rail] .rail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 
 [data-chat-rail] .rail-list[hidden] {
@@ -4694,7 +4718,66 @@ button.web-source-pill {
   padding: 8px;
 }
 .chat-new .chat-composer .worktree-chip {
+  gap: 8px;
   padding-inline: 8px;
+}
+/* Choosing the branch a new worktree starts from. */
+.ui-popover[data-slot="popover-content"][aria-label="Branch from"] {
+  width: min(320px, calc(100vw - 24px));
+  padding: 8px;
+}
+.ui-popover[aria-label="Branch from"] > .flex:first-child {
+  height: 28px;
+  margin-bottom: 4px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-popover[aria-label="Branch from"] > .flex:first-child .ui-button {
+  width: 28px;
+  height: 28px;
+  color: var(--icon-foreground);
+}
+.ui-popover[aria-label="Branch from"] [data-slot="command-input-wrapper"] {
+  gap: 8px;
+  height: 32px;
+  margin-inline: 0;
+  padding-inline: 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--recessed);
+}
+.ui-popover[aria-label="Branch from"]
+  [data-slot="command-input-wrapper"]:focus-within {
+  outline: 1px solid var(--ring);
+  outline-offset: -1px;
+}
+.ui-popover[aria-label="Branch from"] [data-slot="command-input"] {
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-popover[aria-label="Branch from"] [data-slot="command-group"] {
+  padding: 4px 0 0;
+}
+.ui-popover[aria-label="Branch from"] [cmdk-group-heading] {
+  padding: 4px 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  font-weight: 400;
+  line-height: var(--text-caption-line);
+}
+.ui-popover[aria-label="Branch from"] [role="option"] {
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-popover[aria-label="Branch from"] [role="option"] span {
+  font-size: inherit;
+  line-height: inherit;
 }
 .chat-new .chat-composer .worktree-chip[data-active] {
   max-width: 158px;
@@ -4730,7 +4813,12 @@ button.web-source-pill {
   padding-top: 20px;
 }
 @media (max-width: 640px) {
-  .chats-workspace .chat-pane.chat-pane > .detail-header {
+  .chats-workspace .chat-pane.chat-pane > .detail-header,
+  .chats-workspace
+    .chat-pane.chat-pane
+    > .detail-header:has(
+      > .detail-title-group > [data-slot="return-crumb"]:first-child
+    ) {
     gap: 4px;
     padding-inline: 16px 8px;
   }
@@ -4763,6 +4851,23 @@ button.web-source-pill {
 .chat-guide-note {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+.chat-guide-note .project-icon {
+  border-radius: calc(var(--radius-segment) - 1px);
+}
+[data-slot="popover-content"][aria-label="Workflow guide"] .ui-popover-footer {
+  gap: 8px;
+  padding: 8px;
+}
+[data-slot="popover-content"][aria-label="Workflow guide"]
+  .ui-popover-footer
+  .ui-button:not([data-variant="default"]) {
+  padding-inline: 8px;
+}
+[data-slot="popover-content"][aria-label="Workflow guide"]
+  .ui-popover-footer
+  .ui-button-primary {
+  padding-inline: 12px;
 }
 .detail-actions > [data-subagent-level] {
   gap: 4px;

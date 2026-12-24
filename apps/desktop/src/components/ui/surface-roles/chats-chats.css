@@ -1222,6 +1222,9 @@ button.chat-steps:hover .chat-step-command {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
+.chat-new .chat-suggestion:focus-visible:not(:hover) {
+  background: transparent;
+}
 .chat-suggestion-words {
   white-space: nowrap;
 }
@@ -1492,7 +1495,7 @@ button.chat-steps:hover .chat-step-command {
 .chat-started {
   color: var(--muted-foreground);
   font-size: var(--text-ui);
-  line-height: 20px;
+  line-height: var(--text-ui-line);
 }
 .chat-started .chat-row-icon {
   color: var(--muted-foreground);

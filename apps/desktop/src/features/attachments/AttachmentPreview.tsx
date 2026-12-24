@@ -137,6 +137,41 @@ function usePreviewDetails(showOnOpen = false) {
   };
 }
 
+/** Below this a Files preview has no room for Details beside the file. */
+const DETAILS_ROOM = 696;
+
+/**
+ * Details beside a file in the Files pane. A narrow pane folds it away; asking
+ * for it there lays it over the file.
+ */
+function usePaneDetails(pane: RefObject<HTMLElement | null>) {
+  const details = usePreviewDetails();
+  const [narrow, setNarrow] = useState(false);
+  const [asked, setAsked] = useState(false);
+  useLayoutEffect(() => {
+    const element = pane.current;
+    if (!element) return;
+    // A pane that is not laid out yet has no width to judge.
+    const measure = () =>
+      setNarrow(element.clientWidth > 0 && element.clientWidth < DETAILS_ROOM);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [pane]);
+  const shown = details.shown && (!narrow || asked);
+  return {
+    narrow,
+    shown,
+    toggle: () => {
+      if (narrow) setAsked(true);
+      // Already the preference: only the narrow pane was holding it back.
+      if (shown || !details.shown) details.toggle();
+    },
+  };
+}
+
 function PreviewBody({
   sidePanel,
   alternateStage,
@@ -1435,7 +1470,8 @@ export function AttachmentPreviewPane({
   useEffect(() => {
     if (renamed) onRenamed?.(renamed);
   }, [renamed, onRenamed]);
-  const details = usePreviewDetails();
+  const paneRef = useRef<HTMLElement>(null);
+  const details = usePaneDetails(paneRef);
   const compact = useCompact();
   const [renaming, setRenaming] = useState(renameRequest > 0);
   const [mergeSource, setMergeSource] = useState<Attachment>();
@@ -1491,8 +1527,9 @@ export function AttachmentPreviewPane({
   }, [initial.id, paneWidth?.expanded]);
   return (
     <section
+      ref={paneRef}
       className="attachment-preview"
-      data-overlay-details={!paneWidth || undefined}
+      data-overlay-details={!paneWidth || details.narrow || undefined}
       aria-labelledby={titleId}
       onKeyDown={(event) => {
         if (event.defaultPrevented || mergeSource) return;

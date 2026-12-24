@@ -6,6 +6,7 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  container: contact-sheet / inline-size;
 }
 .attachment-contact-sheet .ui-pane-header-title {
   flex: 1 1 auto;
@@ -169,4 +170,41 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
   overflow-wrap: anywhere;
+}
+
+/* In a narrow pane the ticket's name keeps the first row; the actions take the second. */
+@container contact-sheet (max-width: 580px) {
+  .attachment-contact-sheet > .ui-pane-header.ui-pane-header {
+    flex-wrap: wrap;
+    gap: 8px 4px;
+    height: auto;
+    min-height: 88px;
+    padding: 12px;
+    padding-inline-start: 12px;
+  }
+  .attachment-contact-sheet > .ui-pane-header .ui-pane-header-title {
+    min-height: 28px;
+  }
+  .attachment-contact-sheet > .ui-pane-header .ui-pane-header-actions {
+    flex: 1 0 100%;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+  .attachment-contact-sheet .attachment-contact-summary {
+    margin-inline-end: auto;
+  }
+  .attachment-contact-sheet .attachment-contact-heading h2 {
+    white-space: normal;
+    text-wrap: balance;
+  }
+  .attachment-contact-sheet [data-collapsed] .ui-button-outline {
+    width: auto;
+    padding-inline: 12px;
+  }
+}
+@container contact-sheet (max-width: 576px) {
+  .attachment-contact-grid {
+    gap: 24px 12px;
+    padding: 16px;
+  }
 }

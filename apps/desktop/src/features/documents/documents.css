@@ -489,6 +489,10 @@
   flex: none;
   margin-right: 4px;
 }
+/* In dark the separator steps back further than the crumbs it parts. */
+:root[data-theme="dark"] .document-bar .document-crumb-sep {
+  color: var(--faint);
+}
 /* The "Documents" crumb gives its padding back like the Plan crumb: its arrow sits on the bar's
    12px inset and the "/" is 6px away. */
 .document-bar .document-return {
@@ -1103,15 +1107,54 @@
 :where([data-width~="max-479"]) .document-actions {
   gap: 2px;
 }
+/* A narrow reader keeps the edit bar to one row: icons alone and a short status. */
+:where([data-width~="max-509"]) .document-workspace .floating-edit-position {
+  inset-inline: 8px;
+  bottom: 12px;
+}
 :where([data-width~="max-509"]) .document-workspace .floating-edit-bar {
   flex-wrap: wrap;
   justify-content: center;
+  gap: 4px;
   height: auto;
   padding-block: 4px;
 }
+:where([data-width~="max-509"]) .document-workspace .floating-edit-tools {
+  padding-inline: 4px;
+}
+:where([data-width~="max-509"])
+  .document-workspace
+  .floating-edit-bar
+  .editor-controls
+  > .ui-button {
+  width: 28px;
+  padding: 0;
+  gap: 0;
+  font-size: 0;
+}
 :where([data-width~="max-509"]) .document-workspace .floating-edit-status {
-  flex: 0 0 100%;
-  text-align: center;
+  width: auto;
+  min-width: 0;
+  max-width: 104px;
+  padding-inline: 4px;
+}
+:where([data-width~="max-509"])
+  .document-workspace
+  .floating-edit-status
+  > [role="status"] {
+  white-space: normal;
+}
+:where([data-width~="max-509"])
+  .document-workspace
+  .floating-edit-position
+  .ui-button[aria-label="Done editing"] {
+  padding-inline: 8px;
+}
+:where([data-width~="max-509"])
+  .document-workspace
+  .floating-edit-position
+  kbd {
+  display: none;
 }
 
 .document-return {
@@ -1156,9 +1199,6 @@
 .document-workspace .floating-edit-feedback .ui-notice-title {
   padding: 12px 16px 0;
   font-weight: 500;
-}
-.document-workspace .floating-edit-feedback .ui-notice-error .ui-notice-title {
-  color: var(--destructive);
 }
 .document-workspace
   .floating-edit-position
@@ -2126,6 +2166,29 @@
 }
 
 /* Compare two versions: one block for each passage that differs, saved text left, the draft right. */
+/* The New Document and Compare dialogs take the larger corner and the menu
+   shadow. Compare stands on the card surface; a capture's form paints its own. */
+.ui-dialog.ui-dialog:has(.document-compare, .document-main) {
+  border-radius: var(--radius-tray);
+  box-shadow: var(--shadow-menu);
+}
+.ui-dialog.ui-dialog:has(.document-compare) {
+  background: var(--card);
+}
+.ui-dialog.ui-dialog:has(.document-main) {
+  --surface: var(--background);
+}
+.ui-dialog:has(.document-main)
+  :is([data-slot="dialog-shell-header"], .dialog-shell-footer) {
+  --group-hairline: var(--border);
+  --hairline: var(--border);
+}
+.ui-dialog .document-main input.ui-input[data-variant="capture-title"] {
+  width: 100%;
+  height: 28px;
+  margin-inline: 0;
+  padding-inline: 0;
+}
 .ui-dialog:has(.document-compare) {
   width: min(760px, calc(100vw - 32px));
   border-radius: var(--radius-tray);
@@ -2139,7 +2202,7 @@
   width: 28px;
   height: 28px;
   padding: 0;
-  color: var(--muted-foreground);
+  color: var(--icon-foreground);
 }
 .ui-dialog:has(.document-compare) [data-slot="dialog-shell-header"] {
   padding: 16px 48px 0 16px;
