@@ -169,8 +169,24 @@
   align-self: center;
   padding: 32px 32px 0;
 }
-:where(.ticket-detail[data-width~="max-480"]) .inbox-triage-document {
+:where(.ticket-detail[data-width~="max-719"]) .inbox-triage-document {
+  padding: 24px 24px 0;
+}
+:where(.ticket-detail[data-width~="max-519"]) .inbox-triage-document {
   padding: 16px 16px 0;
+}
+/* A narrow card keeps the actions and drops their key caps. */
+.ticket-detail[data-width~="max-640"] .inbox-triage-lip .ui-button-key-hint {
+  display: none;
+}
+.ticket-detail[data-width~="max-640"] .inbox-triage-card {
+  padding: 12px;
+}
+.ticket-detail[data-width~="max-640"]
+  .inbox-triage-lip
+  > .ui-card-footer[data-size="wide"] {
+  padding: 8px;
+  gap: 4px;
 }
 /* The Ticket under the triage card starts as close as the card does above. */
 .ticket-detail
@@ -179,7 +195,13 @@
   > .detail-document:not(.grid) {
   padding-top: 32px;
 }
-.ticket-detail[data-width~="max-480"]
+.ticket-detail[data-width~="max-719"]
+  .detail-scroll:has(> .inbox-triage-document)
+  > .detail-content
+  > .detail-document:not(.grid) {
+  padding-top: 24px;
+}
+.ticket-detail[data-width~="max-519"]
   .detail-scroll:has(> .inbox-triage-document)
   > .detail-content
   > .detail-document:not(.grid) {
