@@ -97,6 +97,7 @@ import { ActivityScrollSection } from "./ActivityScrollSection";
 import { z } from "zod";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { editedUpdateFills, useOpenTicket } from "./open-ticket";
+import { lonePictureCount, UpdatePictures } from "./UpdatePictures";
 import { updateClampLines } from "./update-clamp";
 import { NewUpdateDot } from "./NewUpdateDot";
 import { LatestUpdateSpineNode } from "./LatestUpdate";
@@ -1460,21 +1461,14 @@ function RecoveredActivity({
                     },
                   )}
                 >
-                  <div className="markdown-preview activity-note">
-                    <Clamp
-                      lines={updateClampLines(item.note.brief, 4)}
-                      variant="quiet-disclosure"
-                      expandLabel="Show full update"
-                      revealFocused={revealFocusedInDetail}
-                    >
-                      <MarkdownDocument
-                        source={item.note.brief}
-                        select={select}
-                        revision={revision}
-                        attachmentCards
-                      />
-                    </Clamp>
-                  </div>
+                  <UpdateBody brief={item.note.brief}>
+                    <MarkdownDocument
+                      source={item.note.brief}
+                      select={select}
+                      revision={revision}
+                      attachmentCards
+                    />
+                  </UpdateBody>
                 </div>
               )}
               {detailsFor(item.note.supporting_document_id, "strip")}
@@ -1659,6 +1653,31 @@ function RecoveredActivity({
         />
       )}
     </ActivityScrollSection>
+  );
+}
+
+/** An update's text: clamped, or folded by its pictures. */
+function UpdateBody({
+  brief,
+  children,
+}: {
+  brief: string;
+  children: ReactNode;
+}) {
+  const pictures = lonePictureCount(brief);
+  if (pictures >= 3)
+    return <UpdatePictures count={pictures}>{children}</UpdatePictures>;
+  return (
+    <div className="markdown-preview activity-note">
+      <Clamp
+        lines={updateClampLines(brief, 4)}
+        variant="quiet-disclosure"
+        expandLabel="Show full update"
+        revealFocused={revealFocusedInDetail}
+      >
+        {children}
+      </Clamp>
+    </div>
   );
 }
 

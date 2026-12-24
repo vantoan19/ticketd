@@ -1,0 +1,25 @@
+// @vitest-environment jsdom
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, it } from "vitest";
+import { lonePictureCount, UpdatePictures } from "./UpdatePictures";
+
+it("counts pictures that stand on their own line", () => {
+  const picture = "![Bag](ticketd://attachment/a)";
+  expect(lonePictureCount(`Text\n\n${picture}\n\n${picture}`)).toBe(2);
+  expect(lonePictureCount(`See ${picture} here`)).toBe(0);
+});
+
+it("opens the pictures past the first two rows on request", async () => {
+  const { container } = render(
+    <UpdatePictures count={21}>
+      <p>text</p>
+    </UpdatePictures>,
+  );
+  const note = container.firstElementChild;
+  expect(note).toHaveAttribute("data-pictures", "first");
+  await userEvent.click(
+    screen.getByRole("button", { name: "Show 13 more pictures" }),
+  );
+  expect(note).toHaveAttribute("data-pictures", "all");
+});
