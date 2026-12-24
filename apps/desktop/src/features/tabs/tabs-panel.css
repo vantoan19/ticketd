@@ -259,7 +259,7 @@
   display: none;
   place-items: center;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-segment);
   background: transparent;
   color: var(--muted-foreground);
   cursor: pointer;
@@ -302,7 +302,7 @@
   color: var(--icon-foreground);
 }
 
-.tph-actions .tabs-count {
+.tph-actions [data-tabs-count] {
   width: auto;
   min-width: 28px;
   padding: 0 4px 0 8px;
@@ -311,12 +311,12 @@
   font-variant-numeric: tabular-nums;
 }
 
-.tabs-count svg {
+.tph-actions [data-tabs-count] svg {
   width: 14px;
   height: 14px;
 }
 
-.tabs-list-menu {
+[data-tabs-list] {
   width: min(400px, calc(100vw - 24px));
   max-height: min(520px, calc(100vh - 72px));
 }

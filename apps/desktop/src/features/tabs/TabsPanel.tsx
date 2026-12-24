@@ -595,14 +595,14 @@ export function TabsPanel({
                   type="button"
                   variant="ghost"
                   size="compact"
-                  className="tabs-count"
+                  data-tabs-count=""
                   aria-label={`All ${tabs.length} tabs`}
                 >
                   {tabs.length}
                   <DesktopIcon name="ChevronDown" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="tabs-list-menu">
+              <DropdownMenuContent align="end" data-tabs-list="">
                 <DropdownMenuRadioGroup
                   aria-label="All tabs"
                   value={activeTab?.key ?? ""}
