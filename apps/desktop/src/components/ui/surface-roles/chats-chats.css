@@ -1709,10 +1709,10 @@ button.chat-steps:hover .chat-step-command {
 .chat-task-group,
 .chat-task-note {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
 }
-.chat-task-total,
 .chat-task-depth {
   font-family: var(--font-mono);
 }
