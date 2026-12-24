@@ -97,6 +97,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+.inbox-more {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+}
 .inbox-agent-name {
   color: var(--foreground);
 }
@@ -189,4 +195,7 @@
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+.inbox-skeleton-row {
+  border-block-end: 1px solid var(--hairline);
 }

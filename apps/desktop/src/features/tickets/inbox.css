@@ -110,6 +110,16 @@
 .inbox-entry[data-static] .inbox-ticket {
   cursor: default;
 }
+.inbox-more {
+  position: absolute;
+  right: 8px;
+  bottom: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.inbox-entry:has(> .inbox-more) .inbox-summary {
+  padding-right: 64px;
+}
 /* The time sits on the trailing edge; actions overlay it (list I-06). */
 .inbox-trailing {
   position: relative;
@@ -299,10 +309,17 @@
 .inbox-loading {
   pointer-events: none;
 }
-.inbox-loading-summary {
+.inbox-skeleton-row {
   display: flex;
   align-items: center;
-  height: var(--text-preview-line);
+  gap: 12px;
+  height: 64px;
+  padding: 0 24px;
+}
+.inbox-skeleton-row > div {
+  display: grid;
+  flex: 1;
+  gap: 10px;
 }
 
 .ticket-detail[data-expanded] .inbox-triage-document {
