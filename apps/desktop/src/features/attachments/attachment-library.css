@@ -22,7 +22,7 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  width: 340px;
+  width: 320px;
   min-height: 0;
   min-width: 0;
 }
@@ -41,11 +41,11 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding-block: 4px 16px;
+  padding-block: 8px 16px;
 }
 .attachment-list-pane > [data-slot="pane-header"] {
   gap: 8px;
-  padding-inline: 10px;
+  padding-inline: 16px 12px;
 }
 .attachment-workspace[data-narrow]
   .attachment-list-pane
@@ -99,14 +99,19 @@
 }
 .attachment-view-bar {
   flex: none;
-  padding: 6px 10px 4px;
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--hairline);
 }
 .attachment-view-bar > [data-slot="segmented-control"] {
   width: 100%;
-  height: 30px;
+  height: 28px;
 }
 .attachment-view-bar [role="radio"] {
-  height: 26px;
+  height: 24px;
+  color: var(--muted-foreground);
+}
+.attachment-view-bar [role="radio"][aria-checked="true"] {
+  color: var(--foreground);
 }
 .attachment-chip-row {
   display: flex;
@@ -127,28 +132,33 @@
   .attachment-list-heading {
   padding-top: 18px;
 }
-.attachment-work-group {
-  margin-block-start: 2px;
-}
-.attachment-work-group:not([data-open])
-  + .attachment-work-group:not(.attachment-finished-group) {
-  margin-block-start: 0;
-}
+.attachment-work-group[data-open] + .attachment-work-group,
 .attachment-work-group.attachment-finished-group {
-  margin-block-start: 10px;
+  margin-block-start: 16px;
 }
 .attachment-list-scroll .ui-group-header {
   padding: 0 8px;
 }
 .attachment-list-scroll .ui-group-toggle {
-  min-height: 32px;
-  padding: 6px 10px;
+  gap: 8px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
 }
 .attachment-list-scroll .ui-group-toggle svg {
   margin: 0;
 }
 .attachment-list-scroll .ui-group-name {
   display: block;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .attachment-list-scroll .attachment-finished-group .ui-group-header {
   position: relative;
@@ -163,6 +173,7 @@
 .attachment-rows {
   display: flex;
   flex-direction: column;
+  gap: 1px;
   margin: 0;
   padding: 0 8px;
 }
@@ -171,6 +182,12 @@
   position: relative;
   min-height: 0;
   padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+/* Rows stand apart by their space, without a ledger line. */
+.attachment-rows .ui-item::before {
+  content: none;
 }
 .attachment-mrow-main {
   display: grid;
@@ -264,7 +281,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  height: 16px;
+  height: 18px;
 }
 .attachment-mrow-caption > * {
   flex: none;
@@ -404,4 +421,33 @@
   align-items: center;
   gap: 12px;
   padding: 4px 0 8px;
+}
+.attachment-workspace .attachment-rows .attachment-mrow.ui-item {
+  gap: 0 12px;
+  min-height: 64px;
+  padding: 12px 8px;
+  border-radius: var(--radius);
+}
+.attachment-workspace .attachment-rows .attachment-mrow .attachment-mrow-name {
+  font-size: var(--text-row);
+  font-weight: 500;
+  line-height: var(--text-row-line);
+}
+.attachment-workspace
+  .attachment-mrow
+  :is(.attachment-mrow-caption, .attachment-mrow-facts, .attachment-mrow-time) {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+}
+.attachment-workspace .attachment-mrow .file-thumb {
+  overflow: hidden;
+  border-radius: var(--radius-segment);
+  background: var(--recessed);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  color: var(--muted-foreground);
+}
+.attachment-list-pane > [data-slot="pane-header"] button {
+  color: var(--muted-foreground);
 }
