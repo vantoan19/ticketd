@@ -12,6 +12,7 @@
   border-color: var(--border);
 }
 .inbox section h2 .ui-count {
+  padding-inline: 1px;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }

@@ -527,7 +527,7 @@ test("file notices of an S3 binding name the object and the bucket, not Drive", 
 test("the Inbox shows its empty state only after both initial sync review reads settle", async () => {
   const conflicts = deferred<ConflictSummary[]>();
   const noticesDeferred = deferred<Notice[]>();
-  const settledMessage = /^(You're all caught up|Your Inbox is empty)$/;
+  const settledMessage = "You're all caught up";
   vi.mocked(syncReview.conflicts).mockReturnValue(conflicts.promise);
   vi.mocked(syncReview.notices).mockReturnValue(noticesDeferred.promise);
 
@@ -543,7 +543,7 @@ test("the Inbox shows its empty state only after both initial sync review reads 
   await act(async () => {
     noticesDeferred.resolve([]);
   });
-  expect(await screen.findByText("Your Inbox is empty")).toBeTruthy();
+  expect(await screen.findByText("You're all caught up")).toBeTruthy();
 });
 
 test("failed initial sync review read shows failure with Retry, never caught up, and recovers on Retry", async () => {
