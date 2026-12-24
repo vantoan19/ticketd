@@ -42,6 +42,11 @@ const SECTION_LANDMARKS = [
     selector: 'section.ticket-files [data-slot="section-header"] h2',
   },
   {
+    offset: -102.5,
+    selector: "section.source-conversation h2",
+    label: "Discussion",
+  },
+  {
     offset: -103,
     selector: 'section.activity [data-slot="section-header"] h2',
   },
@@ -95,7 +100,12 @@ export function TicketOutline({
           ? bounds.top
           : Number.POSITIVE_INFINITY;
       });
-      const index = currentHeading(offsets, line);
+      // Scrolled to the end, the last section can no longer reach the line.
+      const end =
+        scroller.scrollHeight > scroller.clientHeight &&
+        scroller.scrollTop > 0 &&
+        scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1;
+      const index = end ? tracked.length - 1 : currentHeading(offsets, line);
       const visible = index === null ? undefined : tracked[index]?.offset;
       if (
         chosen.current &&

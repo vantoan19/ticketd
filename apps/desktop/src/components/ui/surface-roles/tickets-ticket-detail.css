@@ -336,7 +336,6 @@
   font-size: var(--text-caption);
   line-height: 16px;
 }
-.source-number,
 .rail-source-identity .source-link {
   font-family: var(--font-mono);
   font-size: var(--text-code);

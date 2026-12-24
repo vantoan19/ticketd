@@ -24,3 +24,8 @@ function subscribe(listener: () => void) {
 export function useNow(): number {
   return useSyncExternalStore(subscribe, () => now);
 }
+
+/** Reads something off the same tick; renders again only when it changes. */
+export function useNowSelector<T>(select: (now: number) => T): T {
+  return useSyncExternalStore(subscribe, () => select(now));
+}

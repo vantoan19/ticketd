@@ -143,7 +143,7 @@ export function SourceDescription({
               <span className="source-card-actions">
                 <PopoverTrigger asChild>
                   <Button
-                    variant="ghost"
+                    variant="paper"
                     size="compact"
                     aria-label="Explain read-only description"
                   >

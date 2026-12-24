@@ -213,7 +213,10 @@
   display: inline;
 }
 
-:where(.ticket-detail[data-width~="max-600"])
+/* The preview beside the Board keeps its key hint. */
+:where(
+    .ticket-detail[data-width~="max-600"]:not(.ticket-workspace[data-peek] *)
+  )
   :is(.ticket-decision-lip, .ticket-latest-actions)
   .ui-button-key-hint {
   display: none;

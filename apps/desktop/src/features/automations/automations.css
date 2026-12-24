@@ -541,23 +541,28 @@
   grid-template-columns: minmax(0, 1fr);
 }
 @container automation-editor (width < 660px) {
-  .auto-editor > .detail-header {
+  /* The switch and close stay beside the name; Steps and Runs take a second
+     row under it. */
+  [data-management-pane] .auto-editor > .detail-header,
+  .auto-editor.auto-editor > .detail-header {
     height: auto;
     min-height: var(--pane-header-height);
-    flex-wrap: wrap;
-    row-gap: 12px;
-    padding-block: 10px 8px;
+    flex-wrap: nowrap;
+    align-items: flex-start;
+    padding: 10px 12px 9px;
   }
 
   .auto-editor.chat-pane > .detail-header > .detail-title-group {
-    flex: 1 1 100%;
+    flex: 1 1 0;
+    flex-wrap: wrap;
+    row-gap: 9px;
     min-width: 0;
     height: auto;
     min-height: var(--header-control-height);
   }
 
   .auto-editor > .detail-header .chat-head-title {
-    flex: 1 1 0;
+    flex: 1 1 calc(100% - 36px);
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -568,23 +573,27 @@
     > .detail-header
     .chat-head-title
     + [data-slot="segmented-control"] {
-    margin-left: 8px;
+    margin-left: 0;
   }
 
   .auto-editor > .detail-header > .detail-actions {
+    flex: none;
     margin-inline-start: 0;
-    flex-wrap: wrap;
   }
 
   .flow-body:not([data-panel="none"]) {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(150px, 1fr) minmax(180px, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(120px, min(252px, 40%));
     overflow: auto;
   }
 
   .flow-body > .flow-panel {
     border-inline-start: 0;
     border-block-start: 1px solid var(--border);
+  }
+
+  [data-management-pane] .flow-body .flow-panel-section {
+    padding-block: 12px;
   }
 }
 /* A column: the notice bar, when there is one, then the flow under it, so the
@@ -1355,6 +1364,18 @@
   max-height: calc((1.2 - var(--flow-label-scale, 1)) * 999px);
 }
 
+[data-management-pane] .flow-canvas[data-slim] .flow-card-main {
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 8px;
+  padding: 4px 8px;
+}
+
+[data-management-pane] .flow-canvas[data-slim] .flow-card-icon {
+  width: 16px;
+  height: 16px;
+  background: none;
+}
+
 .flow-card-text {
   gap: 2px;
 }
@@ -1495,6 +1516,9 @@
   font-size: var(--text-reading);
   line-height: var(--text-reading-line);
   font-weight: 500;
+}
+.ticket-notices .ui-notice > .run-notice-message {
+  flex-basis: 330px;
 }
 .ticket-notices .ui-notice:has(> .run-notice-message) {
   border: 1px solid var(--hairline);
