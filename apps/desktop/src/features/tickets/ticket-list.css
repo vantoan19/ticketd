@@ -225,6 +225,7 @@
   width: 14px;
   height: 14px;
   margin: 0;
+  border-radius: var(--tag-radius);
 }
 .ticket-rows li.ticket-group-header {
   position: sticky;
@@ -391,7 +392,7 @@
   align-items: center;
   gap: 4px;
   height: 40px;
-  padding: 0 6px 0 12px;
+  padding: 0 8px;
 }
 .bulk-bar [data-slot="button"] > svg {
   width: 14px;
@@ -455,10 +456,13 @@
 }
 .ticket-availability .ui-button,
 .ticket-list .ui-pane-header-actions .ui-button,
+.ticket-list .filter-chips > .ui-button {
+  padding-inline: 8px;
+}
 .ticket-list .filter-chips-tail .ui-button {
   height: 28px;
   gap: 8px;
-  padding-inline: 8px;
+  padding-inline: 10px;
   color: var(--icon-foreground);
   font-size: var(--text-ui);
   font-weight: 400;

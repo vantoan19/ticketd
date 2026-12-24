@@ -380,13 +380,17 @@
 }
 .board-unlocks-content {
   display: grid;
-  gap: 8px;
   max-height: calc(var(--radix-popover-content-available-height) - 32px);
   overflow: auto;
 }
-.board-unlocks-content > p {
-  margin: -6px 0 0;
+[data-slot="popover-content"]:has(> .board-unlocks-content) {
+  padding: 12px 8px 8px;
+}
+.board-unlocks-content > :not(ul) {
   padding-inline: 8px;
+}
+.board-unlocks-content > p {
+  margin: 2px 0 8px;
 }
 .board-unlocks-group {
   margin: 0;
@@ -410,8 +414,12 @@
 .board-unlocks-row > svg {
   flex: none;
 }
+.board-unlocks-row:not(:hover, :focus-visible) > svg:last-child {
+  opacity: 0;
+}
 .board-unlocks-row > span {
   display: grid;
+  gap: 2px;
   flex: 1;
   min-width: 0;
 }
@@ -549,6 +557,7 @@
 .board-card-status .status-glyph {
   width: 14px;
   height: 14px;
+  color: inherit;
 }
 
 .board-column[data-folded] {
@@ -665,4 +674,18 @@
 }
 .board-card-tags[data-multi] .ticket-row-tags {
   justify-content: flex-start;
+}
+
+.board-skeleton {
+  display: grid;
+  gap: 8px;
+}
+.board-skeleton-card {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  padding: 14px;
+}
+.board-skeleton-card [data-slot="skeleton"] {
+  max-width: 100%;
 }

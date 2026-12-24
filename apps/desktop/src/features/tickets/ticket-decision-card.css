@@ -397,6 +397,7 @@
   line-height: var(--text-ui-line);
   font-weight: 400;
 }
+.ticket-decision-card .ticket-review-ribbon-actions .ui-button kbd,
 .ticket-decision-card .ticket-report-actions .ui-button kbd {
   padding: 0;
   border: 0;

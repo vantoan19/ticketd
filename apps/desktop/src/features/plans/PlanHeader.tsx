@@ -12,16 +12,13 @@ import {
 import {
   ArchiveRestore,
   ChevronDown,
-  Layers,
-  MessageCircle,
-  MoreHorizontal,
   Network,
-  Plus,
   SlidersHorizontal,
 } from "lucide-react";
 import { shortcutLabel } from "@/lib/shortcuts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Count } from "@/components/ui/count";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import {
@@ -331,7 +328,7 @@ export function PlanHeader({
         icon={
           hosting ? (
             // Design v4: the Plan's own icon leads a main object's header.
-            <Layers aria-hidden="true" />
+            <DesktopIcon name="Layers" />
           ) : view ? (
             <PlanRing name={current.name} counts={view.counts} decorative />
           ) : (
@@ -378,7 +375,7 @@ export function PlanHeader({
                 label="Start chat with this plan"
                 onClick={startChat}
               >
-                <MessageCircle />
+                <DesktopIcon name="MessageCircle" size={14} />
               </IconButton>
             )}
             {view && !loadError && !current.archived && !condensed && (
@@ -391,7 +388,7 @@ export function PlanHeader({
                     className="w-full"
                     onClick={startChat}
                   >
-                    <MessageCircle aria-hidden="true" />
+                    <DesktopIcon name="MessageCircle" size={14} />
                     <span>Start chat</span>
                   </Button>
                 </Tooltip>
@@ -411,7 +408,7 @@ export function PlanHeader({
               // The Overview has Add tickets beside its Plan | Tickets switch.
               <PaneHeaderButton
                 variant={condensed ? "ghost" : "outline"}
-                icon={<Plus />}
+                icon={<DesktopIcon name="Plus" size={14} />}
                 label="Add tickets"
                 iconOnly={condensed || narrow}
                 disabled={pending}
@@ -435,7 +432,7 @@ export function PlanHeader({
                   <PopoverAnchor asChild>
                     <DropdownMenuTrigger asChild>
                       <IconButton ref={actionsButton} label="Plan actions">
-                        <MoreHorizontal />
+                        <DesktopIcon name="Ellipsis" />
                       </IconButton>
                     </DropdownMenuTrigger>
                   </PopoverAnchor>
