@@ -548,7 +548,11 @@ export function Projects({
   return (
     // The page stays mounted while another is shown; its entrance (enter.ts)
     // plays again each time it comes back from `hidden`.
-    <ManagementPage ownEntrance aria-labelledby="projects-heading">
+    <ManagementPage
+      ownEntrance
+      className="projects-page"
+      aria-labelledby="projects-heading"
+    >
       <div ref={page} {...enter(0)}>
         <PageHeader
           title="Projects"
@@ -628,6 +632,7 @@ export function Projects({
                   >
                     <m.li
                       className="project-row"
+                      data-project={item.id}
                       hidden={Boolean(item.archived) !== archived}
                       data-open={isOpen || undefined}
                       onFocusCapture={(event) => {

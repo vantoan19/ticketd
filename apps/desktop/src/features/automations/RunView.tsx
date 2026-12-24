@@ -529,6 +529,7 @@ export function RunView({
   return (
     <section
       className="ticket-detail chat-pane run-view"
+      data-management-pane="run"
       aria-labelledby={headingId}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.defaultPrevented) return;

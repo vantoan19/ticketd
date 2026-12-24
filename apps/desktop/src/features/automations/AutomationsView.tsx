@@ -783,6 +783,7 @@ export function AutomationsView({
                   <button
                     type="button"
                     className="chat-row"
+                    data-automation-agent={agent.id}
                     aria-current={agent.id === openId ? "true" : undefined}
                     onClick={() => setOpenId(agent.id)}
                   >

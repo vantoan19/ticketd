@@ -688,6 +688,7 @@ export function AutomationEditor({
     <section
       ref={section}
       className="ticket-detail chat-pane auto-editor"
+      data-management-pane="automation"
       aria-labelledby={headingId}
       onBlur={commit}
     >
