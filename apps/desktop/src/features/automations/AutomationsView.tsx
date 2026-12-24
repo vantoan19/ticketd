@@ -12,10 +12,8 @@ import {
   ArrowRight,
   Bot,
   CalendarClock,
-  ChevronDown,
   FlaskConical,
   History,
-  SquarePen,
   Tag,
   Workflow,
 } from "lucide-react";
@@ -676,7 +674,7 @@ export function AutomationsView({
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="sm">
                   <span className="truncate">{title}</span>
-                  <ChevronDown aria-hidden />
+                  <DesktopIcon name="ChevronDown" size={14} />
                   {needsYou && (
                     <>
                       <StatusDot tone="attention" size={6} />
@@ -732,7 +730,7 @@ export function AutomationsView({
           actions={
             tab === "agents" ? (
               <IconButton label="New agent" onClick={() => void createAgent()}>
-                <SquarePen aria-hidden />
+                <DesktopIcon name="SquarePen" size={15} />
               </IconButton>
             ) : (
               tab === "automations" && (
@@ -740,7 +738,7 @@ export function AutomationsView({
                   label="New Automation"
                   onClick={() => void createAutomation()}
                 >
-                  <SquarePen aria-hidden />
+                  <DesktopIcon name="SquarePen" size={15} />
                 </IconButton>
               )
             )
@@ -913,16 +911,21 @@ export function AutomationsView({
           {!narrow && examples}
         </div>
       ) : (
-        <EmptyState
-          size="hint"
-          title={
-            tab === "runs"
-              ? "Open a run to see its steps."
+        <div className="auto-no-selection">
+          <DesktopIcon
+            name={
+              tab === "runs" ? "History" : tab === "agents" ? "Bot" : "Workflow"
+            }
+            size="inherit"
+          />
+          <p>
+            {tab === "runs"
+              ? "Select a run to see its steps and timeline."
               : tab === "agents"
-                ? "Open an agent, or make a new one."
-                : "Open an Automation, or make a new one."
-          }
-        />
+                ? "Select an agent to see its settings."
+                : "Select an Automation to see its steps and runs."}
+          </p>
+        </div>
       )}
     </section>
   );

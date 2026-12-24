@@ -11,6 +11,34 @@
 .auto-detail-pane > [data-size="hint"] {
   flex: 1;
 }
+.auto-no-selection {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 0;
+  padding: 16px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-align: center;
+}
+.auto-no-selection svg {
+  width: 22px;
+  height: 22px;
+}
+.ticket-list.auto-list-pane.chat-pane .ui-pane-header-title h1 button {
+  gap: 4px;
+}
+.ticket-list.auto-list-pane.chat-pane .ui-pane-header-title h1 button svg {
+  color: var(--icon-foreground);
+}
+.ticket-list.auto-list-pane.chat-pane .ui-pane-header-actions .ui-button svg {
+  width: 15px;
+  height: 15px;
+}
 
 /* --- The agent editor: one reading column of fields. --- */
 .agent-form {
@@ -90,7 +118,8 @@
 }
 
 /* --- The lists of Automations, agents and runs (Desktop 73). --- */
-.auto-list-pane .chat-rows {
+.ticket-list.auto-list-pane.chat-pane .chat-rows,
+.ticket-list.auto-list-pane.chat-pane > .ui-pane-header + .chat-rows {
   padding: 8px 8px 16px;
 }
 .auto-list-pane .chat-rows li {
@@ -99,6 +128,9 @@
 }
 .auto-list-pane .chat-rows li + li {
   margin-top: 1px;
+}
+.auto-list-pane .chat-rows > li:has(> section) {
+  margin: 0;
 }
 .auto-list-pane .chat-row[data-slot="item"] {
   grid-template-rows: 18px 18px;
@@ -182,7 +214,8 @@
   margin-inline-start: 8px;
   font-variant-numeric: tabular-nums;
 }
-.chat-rows > section + section::before {
+.chat-rows > section + section::before,
+.chat-rows > li + li > section::before {
   content: "";
   display: block;
   height: 1px;
@@ -974,4 +1007,7 @@
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
+}
+.ticket-list.auto-list-pane.chat-pane .ui-pane-header-title {
+  gap: 8px;
 }
