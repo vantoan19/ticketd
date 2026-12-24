@@ -35,3 +35,10 @@
   .ui-button[data-variant="ghost"] {
   color: var(--foreground);
 }
+@media (max-width: 680px) {
+  .ui-dialog:has(.usage-detail) {
+    top: 12px;
+    width: min(400px, calc(100vw - 24px));
+    max-height: calc(100dvh - 24px);
+  }
+}
