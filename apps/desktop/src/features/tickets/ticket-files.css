@@ -201,8 +201,8 @@
   inset: 0;
   width: 100%;
   height: 100%;
-  gap: min(6px, 1.65cqw);
-  padding: min(20px, 6cqw);
+  gap: clamp(2px, 1.65cqw, 6px);
+  padding: clamp(9px, 6cqw, 20px);
   transform: none;
 }
 :is(.ticket-detail, .plan-record-column)
@@ -211,14 +211,14 @@
   > strong {
   flex: none;
   margin-bottom: 2px;
-  --text-page-title: min(var(--text-doc), 5.7cqw);
+  --text-page-title: clamp(10px, 5.7cqw, var(--text-doc));
   font-size: var(--text-page-title);
   line-height: 1.3;
   letter-spacing: -0.02em;
 }
 :is(.ticket-detail, .plan-record-column) .ticket-files .file-card-page > span {
   color: color-mix(in srgb, var(--foreground) 79%, var(--surface));
-  --text-page-line: min(var(--text-caption), 3.6cqw);
+  --text-page-line: clamp(7px, 3.6cqw, var(--text-caption));
   font-size: var(--text-page-line);
   line-height: 1.35;
   opacity: 0.72;

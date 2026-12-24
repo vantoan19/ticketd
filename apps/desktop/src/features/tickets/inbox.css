@@ -21,6 +21,13 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+/* With no entry to show, the empty state sits in the middle of the pane. */
+.inbox-body > .ui-empty:only-child {
+  margin-block: auto;
+}
+.inbox-body .ui-empty-sentence {
+  max-width: 300px;
+}
 /* Attention groups use quiet headings above inset rows (S08). */
 .inbox section h2 {
   position: sticky;

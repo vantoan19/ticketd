@@ -508,7 +508,17 @@
 }
 .ticket-workspace[data-peek] {
   position: relative;
-  --ticket-peek-width: min(728px, calc(100% - 300px));
+  --ticket-peek-width: clamp(460px, 39vw, 620px);
+}
+@media (width < 1110px) {
+  .ticket-workspace[data-peek] {
+    --ticket-peek-width: clamp(420px, 46vw, 480px);
+  }
+}
+@media (width < 836px) {
+  .ticket-workspace[data-peek] {
+    --ticket-peek-width: 100%;
+  }
 }
 /* The columns hold their width behind the peek, while the controls stay reachable. */
 .ticket-workspace[data-peek] header:has(#tickets-heading),
@@ -542,16 +552,6 @@
   z-index: 20;
   width: var(--ticket-peek-width) !important;
   flex: none !important;
-}
-.ticket-peek-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  margin-top: 24px;
-}
-.ticket-peek-footer > [data-slot="button"]:last-child {
-  margin-inline-start: auto;
 }
 /* Card status glyphs keep the 14px specimen size inside shared buttons. */
 .board-card-status .status-glyph {

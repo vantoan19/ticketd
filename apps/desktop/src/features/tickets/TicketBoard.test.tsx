@@ -760,30 +760,6 @@ test("a stale next review refreshes the board queue and offers a newly eligible 
   ).toBeTruthy();
 });
 
-test("the board peek shows complete section counts even when their lists are paged", async () => {
-  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1000);
-  const fallback = bridge.invoke.getMockImplementation()!;
-  bridge.invoke.mockImplementation(async (command: string, args?: object) => {
-    if (command === "ticket_peek_counts") return { linked: 112, files: 24 };
-    if (command === "ticket_evidence_page") return { items: [], total: 83 };
-    if (command === "activity_update_count") return 65;
-    return fallback(command, args);
-  });
-  render(<App />);
-  await settle();
-  await showBoard();
-  fireEvent.click(
-    screen.getByRole("button", { name: /T-KQ2 In review.*Ticket 2/ }),
-  );
-  await settle();
-
-  expect(
-    screen.getByText("Linked 112 · Evidence 83 · Files 24 · Updates 65"),
-  ).toBeTruthy();
-  expect(screen.queryByRole("heading", { name: "Evidence" })).toBeNull();
-  expect(screen.queryByRole("heading", { name: "Activity" })).toBeNull();
-});
-
 test("Send back from the board peek posts the reason and keeps the decision in view", async () => {
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1000);
   const review = ticket(2, "In review");

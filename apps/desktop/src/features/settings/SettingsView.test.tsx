@@ -315,7 +315,9 @@ test("Storage compares owned worktrees and opens a checkout folder", async () =>
     expect((await screen.findByRole("tooltip")).textContent).toBe(text);
     act(() => element.blur());
   };
-  const name = within(table).getByText("large-build");
+  const name = within(table)
+    .getByText("large-build")
+    .closest<HTMLElement>("[tabindex]")!;
   fireEvent.keyDown(document.body, { key: "Tab" });
   act(() => name.focus());
   const identity = await screen.findByRole("tooltip");
