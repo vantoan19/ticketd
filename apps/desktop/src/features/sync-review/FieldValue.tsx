@@ -1,5 +1,6 @@
 import { StatusIcon } from "@/features/tickets/StatusIcon";
-import { diffLines, diffWords } from "./text-diff";
+import { diffLines, diffWords, foldLines } from "./text-diff";
+import { Fragment } from "react";
 import { plural } from "@/lib/format";
 
 /**
@@ -16,12 +17,18 @@ export function FieldValue({
   against,
   imagePng,
   mark = "ins",
+  comparing,
 }: {
   field: string;
   value: string;
   against?: string;
   imagePng?: string | undefined;
   mark?: "ins" | "del";
+  /**
+   * The two-computer comparison: it folds only runs of three or more equal
+   * lines, and `full` opens them.
+   */
+  comparing?: { full: boolean };
 }) {
   // Choosing an empty value clears the other side's text: say so, never a blank card.
   if (!value.trim())
@@ -48,7 +55,49 @@ export function FieldValue({
       </span>
     );
   const Mark = mark;
-  if (against !== undefined && value.split("\n").length > foldFrom) {
+  const folded =
+    against !== undefined && comparing && !comparing.full
+      ? foldLines(value, against)
+      : null;
+  if (folded) {
+    return (
+      <span className="sync-body">
+        {folded.map((line, index) => {
+          if (line.kind === "folded")
+            return (
+              <span key={index} className="sync-same">
+                {plural(line.count, "line")} are the same
+              </span>
+            );
+          const marked = line.parts.some(
+            (part) => part.changed && part.text.trim(),
+          );
+          const words = line.parts.map((part, at) =>
+            part.changed && part.text.trim() ? (
+              <Mark key={at}>{part.text}</Mark>
+            ) : (
+              part.text
+            ),
+          );
+          return marked ? (
+            <span key={index} className="sync-diff">
+              {words}
+            </span>
+          ) : (
+            <Fragment key={index}>
+              {words}
+              {"\n"}
+            </Fragment>
+          );
+        })}
+      </span>
+    );
+  }
+  if (
+    !comparing &&
+    against !== undefined &&
+    value.split("\n").length > foldFrom
+  ) {
     return (
       <span className="sync-body" data-lines="">
         {diffLines(value, against).before.map((line, index) =>

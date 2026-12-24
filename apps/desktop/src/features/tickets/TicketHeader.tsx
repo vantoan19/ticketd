@@ -5,15 +5,7 @@ import { formatDateTime, relativeDateTime } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
-import {
-  Bell,
-  Download,
-  Eye,
-  EyeOff,
-  FileText,
-  History,
-  Link2,
-} from "lucide-react";
+import { Link2 } from "lucide-react";
 import { MainObjectHeaderControls } from "@/features/tabs/MainObjectWorkspace";
 import { StatusIcon } from "./StatusIcon";
 import { Button } from "@/components/ui/button";
@@ -510,7 +502,7 @@ export function TicketHeader({
                           )
                         }
                       >
-                        <FileText aria-hidden="true" />
+                        <DesktopIcon name="FileText" size="inherit" />
                         Copy as Markdown
                       </DropdownMenuItem>
                       <CopyForAgentRow
@@ -539,9 +531,9 @@ export function TicketHeader({
                                 onSelect={() => void follow.toggle()}
                               >
                                 {follow.following ? (
-                                  <EyeOff aria-hidden="true" />
+                                  <DesktopIcon name="EyeOff" size="inherit" />
                                 ) : (
-                                  <Eye aria-hidden="true" />
+                                  <DesktopIcon name="Eye" size="inherit" />
                                 )}
                                 <span className="flex min-w-0 flex-col">
                                   {follow.following ? "Unfollow" : "Follow"}
@@ -562,7 +554,7 @@ export function TicketHeader({
                                 }
                                 onSelect={openReminder}
                               >
-                                <Bell aria-hidden="true" />
+                                <DesktopIcon name="Bell" size="inherit" />
                                 Remind me…
                                 {remindKey && (
                                   <DropdownMenuShortcut>
@@ -582,14 +574,14 @@ export function TicketHeader({
                         <OpenInGraphRow onSelect={onOpenGraph} />
                       )}
                       <DropdownMenuItem onSelect={() => setHistoryOpen(true)}>
-                        <History aria-hidden="true" />
+                        <DesktopIcon name="RotateCcwClock" size="inherit" />
                         History…
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         disabled={exporter.busy}
                         onSelect={() => void exporter.run()}
                       >
-                        <Download aria-hidden="true" />
+                        <DesktopIcon name="Download" size="inherit" />
                         Export Markdown with files…
                       </DropdownMenuItem>
                       {/* Only once a source that publishes is set up: without one

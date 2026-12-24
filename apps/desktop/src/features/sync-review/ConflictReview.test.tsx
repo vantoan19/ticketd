@@ -362,7 +362,7 @@ test("values that changed during the review are loaded again and nothing is save
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
   expect((await screen.findByRole("alert")).textContent).toContain(
-    "changed while you were reviewing",
+    "changed during review",
   );
   // The other side's new value is shown, and the choice made on the old one is gone.
   const local = await screen.findByRole("radio", {

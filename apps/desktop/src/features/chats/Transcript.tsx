@@ -207,6 +207,10 @@ export type TranscriptActions = {
   showSubAgent?: ShowSubAgent;
   exportAttachment: (file: ChatAttachment) => Promise<void>;
   openPreview?: OpenChatFile;
+  /** Offered under a text message that was never sent; absent where the Chat
+   * takes no new messages. */
+  sendAgain?: (text: string) => void;
+  editAgain?: (text: string) => void;
 };
 
 const DELIVERY_CAPTION = {
@@ -406,10 +410,10 @@ export function SentAttachment({
  */
 function UserMessage({
   item,
-  exportAttachment,
+  actions: { exportAttachment, sendAgain, editAgain },
 }: {
   item: ItemOf<"user">;
-  exportAttachment: TranscriptActions["exportAttachment"];
+  actions: TranscriptActions;
 }) {
   const { opening, waiting, harness, interruptsTools } =
     useContext(UserMessageContext);
@@ -503,17 +507,35 @@ function UserMessage({
             </ul>
           ))}
         {long && (
-          <Button
-            variant="ghost"
-            size="inline"
+          <button
+            type="button"
             data-chat-you-more=""
             aria-expanded={more}
             onClick={() => setMore(!more)}
           >
             {more ? "Show less" : "Show more"}
-          </Button>
+          </button>
         )}
-        {caption && <div className="chat-caption">{caption}</div>}
+        {caption && (
+          <div className="chat-caption">
+            {caption}
+            {item.delivery === "not_sent" &&
+              sendAgain &&
+              editAgain &&
+              !item.images?.length &&
+              !item.attachments?.length && (
+                <span className="chat-caption-actions">
+                  <span aria-hidden>·</span>
+                  <button type="button" onClick={() => sendAgain(item.text)}>
+                    Send again
+                  </button>
+                  <button type="button" onClick={() => editAgain(item.text)}>
+                    Edit
+                  </button>
+                </span>
+              )}
+          </div>
+        )}
         {item.note && <NoteCaption note={item.note} />}
       </Arrives>
     </div>
@@ -2165,9 +2187,7 @@ const Item = memo(function Item({
         />
       );
     case "user":
-      return (
-        <UserMessage item={item} exportAttachment={actions.exportAttachment} />
-      );
+      return <UserMessage item={item} actions={actions} />;
     case "response":
       // Outside any turn the response is its own final one.
       return (

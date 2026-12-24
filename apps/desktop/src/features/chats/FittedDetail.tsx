@@ -41,7 +41,7 @@ export function FittedDetail({
     if (!element || element.scrollWidth <= element.clientWidth + 1) return;
     let next: number | null = null;
     if (agents) next = level < 2 ? level + 1 : null;
-    else if (level === 0 && (working || element.clientWidth < 24)) next = 3;
+    else if (level === 0 && (working || element.clientWidth < 48)) next = 3;
     if (next === null) return;
     const frame = requestAnimationFrame(() => setFit({ key, level: next }));
     return () => cancelAnimationFrame(frame);

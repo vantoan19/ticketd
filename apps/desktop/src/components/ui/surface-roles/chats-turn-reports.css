@@ -137,7 +137,7 @@ div.chat-file-main .chat-file-path {
   font-size: var(--text-code);
   font-weight: 400;
   line-height: inherit;
-  border-radius: var(--radius-segment);
+  border-radius: calc(var(--radius-segment) - 1px);
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--group-hairline);
   -webkit-box-decoration-break: clone;
