@@ -54,10 +54,7 @@
   min-width: 0;
 }
 /* One proof, one line: a check, "name · value", and a mark that it opens. */
-.ticket-decision-card
-  .ticket-latest-actions
-  .ticket-report-proof
-  .ui-button {
+.ticket-decision-card .ticket-latest-actions .ticket-report-proof .ui-button {
   height: 28px;
   padding-inline: 8px;
   gap: 8px;
@@ -136,7 +133,7 @@
 /* Drawn, not written: the name is read without it. */
 .ticket-report-byline time::before {
   content: "·" / "";
-  margin-inline-end: var(--report-byline-gap, 6px);
+  margin-inline-end: calc(var(--spacing) * 2);
 }
 
 .ticket-report-review-heading {

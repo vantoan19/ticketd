@@ -204,7 +204,11 @@ export function TicketFiles({
                       aria-label="Add files"
                       onClick={() => setPicker(true)}
                     >
-                      <DesktopIcon name="Plus" size={14} data-icon="inline-start" />
+                      <DesktopIcon
+                        name="Plus"
+                        size={14}
+                        data-icon="inline-start"
+                      />
                       {!compact && "Add"}
                     </Button>
                   )}

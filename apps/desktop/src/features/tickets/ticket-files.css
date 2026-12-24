@@ -211,13 +211,15 @@
   > strong {
   flex: none;
   margin-bottom: 2px;
-  font-size: min(var(--text-doc), 5.7cqw);
+  --text-page-title: min(var(--text-doc), 5.7cqw);
+  font-size: var(--text-page-title);
   line-height: 1.3;
   letter-spacing: -0.02em;
 }
 :is(.ticket-detail, .plan-record-column) .ticket-files .file-card-page > span {
   color: color-mix(in srgb, var(--foreground) 79%, var(--surface));
-  font-size: min(var(--text-caption), 3.6cqw);
+  --text-page-line: min(var(--text-caption), 3.6cqw);
+  font-size: var(--text-page-line);
   line-height: 1.35;
   opacity: 0.72;
 }

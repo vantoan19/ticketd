@@ -5,7 +5,15 @@ import { formatDateTime, relativeDateTime } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
-import { Bell, Download, Eye, EyeOff, FileText, History, Link2 } from "lucide-react";
+import {
+  Bell,
+  Download,
+  Eye,
+  EyeOff,
+  FileText,
+  History,
+  Link2,
+} from "lucide-react";
 import { MainObjectHeaderControls } from "@/features/tabs/MainObjectWorkspace";
 import { StatusIcon } from "./StatusIcon";
 import { Button } from "@/components/ui/button";

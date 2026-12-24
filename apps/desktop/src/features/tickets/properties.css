@@ -392,7 +392,10 @@
 }
 
 /* A row's chevron is quieter than the icon of its value. */
-.ticket-detail-rail .ticket-rail-property :is(.rail-row-trailing, .rail-row) > svg:last-child {
+.ticket-detail-rail
+  .ticket-rail-property
+  :is(.rail-row-trailing, .rail-row)
+  > svg:last-child {
   color: var(--muted-foreground);
 }
 .ticket-detail-rail .ticket-rail-property .rail-row-trailing > svg {

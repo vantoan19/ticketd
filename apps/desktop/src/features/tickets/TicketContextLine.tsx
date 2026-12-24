@@ -9,7 +9,20 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { Ban, Bell, Check, ChevronDown, CornerDownRight, CornerUpLeft, Folder, Layers, Link2, Plus, Tag, X } from "lucide-react";
+import {
+  Ban,
+  Bell,
+  Check,
+  ChevronDown,
+  CornerDownRight,
+  CornerUpLeft,
+  Folder,
+  Layers,
+  Link2,
+  Plus,
+  Tag,
+  X,
+} from "lucide-react";
 import { TicketTagPill, TicketTagsOverflowPopover } from "./TicketTagPill";
 import { useTicketTagDisplay } from "./ticket-tag-display";
 import { tagGlyph } from "@/features/settings/tags/tag-glyphs";

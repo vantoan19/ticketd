@@ -56,7 +56,9 @@
   line-height: var(--text-ui-line);
 }
 .ticket-detail-rail
-  > :is(.ticket-rail-properties, .ticket-outline, .linked-work):not(:last-child) {
+  > :is(.ticket-rail-properties, .ticket-outline, .linked-work):not(
+    :last-child
+  ) {
   border-block-end: 1px solid var(--hairline);
 }
 .ticket-rail-property[data-tone="muted"] {

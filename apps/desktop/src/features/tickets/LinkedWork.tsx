@@ -11,7 +11,14 @@ import {
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { createPortal } from "react-dom";
 import { Progress } from "@/components/ui/progress";
-import { ArrowUpRight, ChevronRight, Copy, MoreHorizontal, Unlink, X } from "lucide-react";
+import {
+  ArrowUpRight,
+  ChevronRight,
+  Copy,
+  MoreHorizontal,
+  Unlink,
+  X,
+} from "lucide-react";
 import {
   ContextMenuItem,
   ContextMenuSeparator,

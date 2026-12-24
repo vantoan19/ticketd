@@ -14,7 +14,16 @@ import { IconButton } from "@/components/ui/icon-button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Time } from "@/components/ui/time";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { ChevronDown, ChevronUp, Copy, Link2, MoreHorizontal, Pencil, RefreshCw, Trash2 } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Link2,
+  MoreHorizontal,
+  Pencil,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 import { EvidenceEditor } from "./EvidenceEditor";
 import { useEvidenceDraft } from "./use-evidence-draft";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
