@@ -187,3 +187,13 @@
 .ui-dialog[data-surface="create"] .dialog-shell-compact-actions .ui-button {
   color: var(--icon-foreground);
 }
+
+/* The create dialog is a raised panel; dark sets it off the page. */
+.ui-dialog.ui-dialog[data-surface="create"] {
+  background: var(--popover);
+}
+.ui-dialog[data-surface="create"]
+  [data-state="unchecked"]
+  [data-slot="switch-thumb"] {
+  background: var(--segmented-thumb);
+}
