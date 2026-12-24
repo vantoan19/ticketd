@@ -29,7 +29,7 @@ import {
   useStatusLineInset,
 } from "@/components/ui/use-status-line";
 import { emptyCopy } from "@/lib/empty-copy";
-import { noun, ofTotal } from "@/lib/format";
+import { noun } from "@/lib/format";
 import {
   usePlanAction,
   type PlanViewState,
@@ -676,10 +676,8 @@ function TicketListBody({
             !bare && (
               // The noun sits outside Count so the number alone crossfades.
               <>
-                <Count>
-                  {filtered && scopeTotal != null
-                    ? ofTotal(headerTotal, scopeTotal)
-                    : headerTotal}
+                <Count of={(filtered ? scopeTotal : null) ?? undefined}>
+                  {headerTotal}
                 </Count>
                 {!(filtered && scopeTotal != null) && (
                   <span className="sr-only">
@@ -724,6 +722,13 @@ function TicketListBody({
                   }
                   tickets={workspace.layout === "list" ? tickets : undefined}
                   onOpen={onOpen}
+                  unknown={
+                    workspace.layout === "board"
+                      ? workspace.board.columns.some(
+                          (column) => column.total === null,
+                        )
+                      : waiting || listFailed || workspace.listKnown === false
+                  }
                 />
               )}
               {!trash && (!bare || scopedProject) && (
@@ -836,16 +841,17 @@ function TicketListBody({
               >
                 {listFailed ? (
                   <FailureState
-                    failure={
-                      listFailure ?? {
+                    failure={{
+                      ...(listFailure ?? {
                         code: "failed",
                         title: "Couldn't load tickets",
                         sentence:
-                          "ticketd couldn't read the list. Nothing changed.",
+                          "Nothing was changed. Try again, or open Details to see why.",
                         action: "retry",
                         details: "",
-                      }
-                    }
+                      }),
+                      ...(trash && { title: "Couldn’t load Trash" }),
+                    }}
                     onRetry={() =>
                       void (
                         workspace.retryList?.() ??

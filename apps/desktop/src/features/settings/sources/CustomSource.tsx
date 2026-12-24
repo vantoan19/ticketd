@@ -199,14 +199,16 @@ export function CustomSourceEmpty({
       hidden={hidden}
       label={connector.name}
       icon={CircleDot}
-      iconContent={<SourceIcon svg={connector.presentation?.icon_svg} />}
+      iconContent={
+        <SourceIcon svg={connector.presentation?.icon_svg} size={20} />
+      }
       titleAccessory={<CustomTag />}
       lede={`Your ${connector.name} issues arrive as tickets. Edit them in ${connector.name}.`}
     >
       <SettingsSection title="Connections">
         <SettingsList>
           <EmptyState
-            icon={<CircleDot />}
+            icon={<CircleDot size={20} />}
             title="Not connected yet"
             description={`${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}.`}
             action={

@@ -843,7 +843,8 @@ test("editing a queued message appends its text and saved files to the current d
   );
   fireEvent.keyDown(box(), { key: "Enter" });
   const queue = await screen.findByRole("list", { name: "Queued messages" });
-  expect(within(queue).getByText("Queued text · notes.txt")).toBeTruthy();
+  expect(within(queue).getByText("Queued text")).toBeTruthy();
+  expect(within(queue).getByText("1 file: notes.txt")).toBeTruthy();
   const queuedId = (await client.openChat("c1")).chat.queue[0]?.id;
   type("Existing draft", "Queue for Codex");
   fireEvent.change(screen.getByLabelText("Choose files to attach"), {
@@ -1191,7 +1192,8 @@ test("a saved queue edit reopens and a lost Remove reply leaves its draft usable
   });
   const queue = await screen.findByRole("list", { name: "Queued messages" });
   expect(within(queue).getByText("Editing")).toBeTruthy();
-  expect(within(queue).getByText("Original text · notes.txt")).toBeTruthy();
+  expect(within(queue).getByText("Original text")).toBeTruthy();
+  expect(within(queue).getByText("1 file: notes.txt")).toBeTruthy();
   expect(within(queue).queryByRole("button", { name: "Send now" })).toBeNull();
   expect(composer()).toHaveProperty("value", "");
   fireEvent.click(

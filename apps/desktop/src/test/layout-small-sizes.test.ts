@@ -7,13 +7,11 @@ import { expect, it } from "vitest";
 const src = (...parts: string[]) =>
   readFileSync(join(__dirname, "..", ...parts), "utf8");
 
-it("the Ticket sources table keeps one line per cell and drops the sign-in column when narrow", () => {
+it("the Ticket sources table wraps its cells and drops the sign-in column when narrow", () => {
   const table = src("features", "settings", "pages", "sources-table.css");
+  expect(table).toMatch(/overflow-wrap: anywhere;/);
   expect(table).toMatch(
-    /\.sources-table thead th,\s*\.sources-table tbody td \{\s*white-space: nowrap;/,
-  );
-  expect(table).toMatch(
-    /@media \(max-width: 900px\) \{\s*\.sources-table \.sources-table-signs \{\s*display: none;/,
+    /@container cfg-column \(width < 640px\) \{\s*\.sources-table \.sources-table-signs \{\s*display: none;/,
   );
 });
 

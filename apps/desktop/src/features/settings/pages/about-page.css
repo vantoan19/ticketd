@@ -58,3 +58,6 @@
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
+.about-update-title {
+  --status-dot-size: 8px;
+}

@@ -317,8 +317,8 @@ test.each([false, true])(
     ) as HTMLElement | null;
     expect(dot).not.toBeNull();
     expect(dot?.getAttribute("aria-hidden")).toBe("true");
-    expect(dot?.style.width).toBe("6px");
-    expect(dot?.style.height).toBe("6px");
+    expect(dot?.style.width).toBe("var(--status-dot-size, 6px)");
+    expect(dot?.style.height).toBe("var(--status-dot-size, 6px)");
 
     expect(
       claudeTab.querySelector(

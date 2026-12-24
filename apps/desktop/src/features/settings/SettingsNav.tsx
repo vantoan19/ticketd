@@ -147,9 +147,14 @@ export function SettingsNav({
   // A short window scrolls the list: keep the open page's row in sight.
   const list = useRef<HTMLElement>(null);
   useEffect(() => {
-    list.current
-      ?.querySelector('[aria-current="page"]')
-      ?.scrollIntoView?.({ block: "nearest" });
+    const nav = list.current;
+    const row = nav?.querySelector('[aria-current="page"]');
+    if (!nav || !row) return;
+    // Only a row out of sight moves the list: one near the edge stays put.
+    const box = nav.getBoundingClientRect();
+    const { top, bottom } = row.getBoundingClientRect();
+    if (top < box.top || bottom > box.bottom)
+      row.scrollIntoView?.({ block: "nearest" });
   }, [selected]);
   // The chord SettingsView listens for.
   const shortcutLabel = modifierKeyLabel() === "⌘" ? "⌘F" : "Ctrl+F";

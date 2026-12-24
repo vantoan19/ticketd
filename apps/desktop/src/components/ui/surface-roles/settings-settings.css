@@ -201,3 +201,154 @@ body:has(.workspace.settings-open) {
   > .ui-button[data-variant="ghost"] {
   color: var(--muted-foreground);
 }
+.settings-page .settings-list-row-title label {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+/* The restore reviews, at interface size. */
+.ui-dialog:has(.restore-compare, .restore-file) {
+  border: 0;
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-modal);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has(.restore-compare, .restore-file)
+  .dialog-shell-form
+  .dialog-shell-body {
+  border: 0;
+  box-shadow: inset 0 1px 0 var(--border);
+}
+.ui-dialog:has(.restore-compare, .restore-file)
+  .dialog-shell-form
+  .dialog-shell-footer {
+  border: 0;
+  background: var(--surface);
+  box-shadow: inset 0 1px 0 var(--border);
+}
+.ui-dialog:has(.restore-compare, .restore-file) .dialog-shell-note {
+  text-align: left;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has(.restore-compare, .restore-file)
+  .dialog-shell-footer
+  .ui-button[data-variant="ghost"] {
+  color: var(--foreground);
+}
+.ui-dialog:has(.restore-compare, .restore-file)
+  .dialog-shell-footer
+  .ui-button-destructive {
+  background: var(--error-surface);
+  color: var(--error-foreground);
+  font-weight: 500;
+}
+.ui-dialog:has(.restore-compare, .restore-file) .dialog-shell-form .ui-notice {
+  border: 0;
+  border-radius: var(--radius-card);
+}
+.ui-dialog:has(.restore-compare, .restore-file) .restore-compare :is(th, td) {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has(.restore-compare, .restore-file)
+  .restore-compare
+  :is(thead th, thead td, tbody th) {
+  color: var(--muted-foreground);
+}
+.ui-dialog:has(.restore-compare, .restore-file)
+  .restore-compare
+  [data-differs="true"] {
+  font-weight: 400;
+}
+.ui-dialog:has(.restore-compare, .restore-file)
+  .restore-file-path
+  .ui-path-name {
+  font-family: Geist, sans-serif;
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has(.restore-compare, .restore-file)
+  .restore-file-path
+  .ui-path-folder {
+  font-size: var(--text-code);
+  line-height: 20px;
+}
+.ui-dialog:has(.restore-compare, .restore-file)
+  .restore-file
+  [data-slot="status-label"] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has(.restore-compare, .restore-file)
+  .restore-compare
+  thead
+  :is(th, td) {
+  font-variant-numeric: normal;
+}
+.ui-dialog:has(.restore-compare, .restore-file)
+  .dialog-shell-form
+  :is(button, textarea):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+/* A state written beside a row's name carries the name's weight. */
+.settings-page[data-github]
+  .settings-list-row-title
+  > span
+  [data-slot="status-label"] {
+  font-weight: 500;
+}
+/* A conflict under a row is a line of text, not a filled block. */
+.settings-page .quick-capture-row-alert > .ui-notice {
+  padding: 0;
+  background: none;
+}
+/* The one-time code to type on GitHub, set apart from the sentence. */
+.github-device-code {
+  --code-radius: 4px;
+  display: inline-block;
+  margin: 0 2px;
+  padding: 1px 6px;
+  border-radius: var(--code-radius);
+  background: var(--recessed);
+  color: var(--foreground);
+  line-height: 20px;
+}
+.settings-page [data-slot="field-label"] {
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+}
+.settings-page [data-slot="field-description"] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.settings-page .github-login-form [data-slot="input"] {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.settings-page .ui-badge-experimental {
+  --badge-radius: 4px;
+  border-radius: var(--badge-radius);
+}
+.ui-dialog:has(.restore-compare) .ui-notice {
+  box-shadow: none;
+}
+.settings-page .codex-account-row .ui-meter-value,
+.settings-page .settings-list-row-detail :is(.min-w-9, .account-reset) {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has(.program-facts) .dialog-shell-footer {
+  border: 0;
+  background: var(--surface);
+  box-shadow: inset 0 1px 0 var(--border);
+}
+.ui-dialog .program-facts .cli-code {
+  line-height: 20px;
+}
+.ui-dialog:has(.program-facts) .dialog-shell-note {
+  text-align: left;
+}

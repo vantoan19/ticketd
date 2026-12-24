@@ -1,3 +1,4 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useId, useRef, useState } from "react";
 import { Plus, RefreshCw, Unlink } from "@/features/settings/icons";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -86,7 +87,7 @@ export function GithubRepositories({
       className="github-repositories"
       caption={
         last
-          ? `Refreshed ${relativeDateTime(last, now)}, then every 5 minutes while ticketd is open.`
+          ? `Refreshed ${relativeDateTime(last, now)}. Checks every 5 minutes while ticketd is open.`
           : repositories.length || integration.has_tracked_tickets
             ? "Refreshes every 5 minutes while ticketd is open."
             : "No repositories added."
@@ -167,9 +168,7 @@ export function GithubRepositories({
               disabled={!!projectSetup && !addingForProject}
               onClick={() => setAdding(true)}
             >
-              <span className="text-(length:--text-meta) font-normal">
-                Add a repository
-              </span>
+              Add a repository
             </button>
           }
         />
@@ -249,6 +248,12 @@ function RepositoryRow({
   return (
     <>
       <SettingsRow
+        className="github-repository-row"
+        leading={
+          <span className="github-add-icon github-row-chevron">
+            <DesktopIcon name="ChevronRight" />
+          </span>
+        }
         title={
           <button
             ref={toggle}

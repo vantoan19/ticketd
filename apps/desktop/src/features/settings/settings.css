@@ -239,3 +239,6 @@
 .settings-nav-search > .ui-search-input > input:focus-visible {
   outline-offset: -2px;
 }
+.settings-nav-dot {
+  --status-dot-size: 8px;
+}

@@ -402,6 +402,9 @@ export function useOwnerTabsRuntime({
     [apiOwner, setHiddenOnTab, terminalClient],
   );
 
+  /** The Browser tabs whose page waits for an answer. */
+  const [browserAsks, setBrowserAsks] = useState<Record<string, boolean>>({});
+
   const handleBrowserTabChange = useCallback(
     (tab: BrowserOwnerTab, change: BrowserTabMetadataChange) => {
       if (change.loading !== undefined) {
@@ -474,9 +477,10 @@ export function useOwnerTabsRuntime({
           .filter(Boolean)
           .join(" · ");
         return {
+          ...(browserAsks[tab.key] && { mark: "asks" as const }),
           icon: browserLoading[tab.key] ? (
             <LoaderCircle
-              size={16}
+              size={15}
               className="animate-spin"
               aria-hidden="true"
             />
@@ -489,6 +493,7 @@ export function useOwnerTabsRuntime({
       return undefined;
     },
     [
+      browserAsks,
       browserLoading,
       defaultFolder,
       handleToggleTerminalHidden,
@@ -543,6 +548,13 @@ export function useOwnerTabsRuntime({
           onOpenNewTab={(url) => openBrowser(url, { keep: true })}
           onKeepPreview={() => store.keep(tab.key)}
           onTabChange={(change) => handleBrowserTabChange(tab, change)}
+          onAsksChange={(asking) =>
+            setBrowserAsks((previous) =>
+              Boolean(previous[tab.key]) === asking
+                ? previous
+                : { ...previous, [tab.key]: asking },
+            )
+          }
         />
       );
     }

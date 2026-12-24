@@ -147,8 +147,11 @@ export function GithubSignInRow({
             <span role="status">
               {pending.code ? (
                 <>
-                  Enter <code className="font-mono">{pending.code}</code> in
-                  your browser to sign in to {host.host}.
+                  Enter{" "}
+                  <code className="github-device-code font-mono">
+                    {pending.code}
+                  </code>{" "}
+                  in your browser to sign in to {host.host}.
                 </>
               ) : (
                 `Waiting for GitHub to open ${host.host} in your browser.`

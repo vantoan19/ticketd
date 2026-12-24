@@ -715,7 +715,7 @@
   gap: 4px;
   padding-inline: 9px 4px;
   font-size: var(--text-code);
-  line-height: var(--text-ui-line);
+  line-height: var(--text-caption-line);
 }
 .ui-badge-filter [data-slot="badge-edit"] {
   display: inline-flex;
