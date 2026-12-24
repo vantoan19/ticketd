@@ -227,7 +227,7 @@ export function TicketFiles({
                     >
                       <DesktopIcon
                         name="Plus"
-                        size={14}
+                        size={compact ? 16 : 14}
                         data-icon="inline-start"
                       />
                       {!compact && "Add"}

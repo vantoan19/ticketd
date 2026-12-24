@@ -90,18 +90,11 @@ function AttachmentListRow({
         aria-describedby={summaryId}
         onClick={() => onOpen(file)}
       >
-        {compact ? (
-          <FileIcon
-            family={fileType(file.original_filename).family}
-            className="ticket-files-list-icon"
-          />
-        ) : (
-          <AttachmentThumbnail
-            file={file}
-            size="row"
-            storage={thumbnailStorage}
-          />
-        )}
+        <AttachmentThumbnail
+          file={file}
+          size="row"
+          storage={thumbnailStorage}
+        />
         <Tooltip content={file.display_name} overflowOnly>
           <span className="ticket-files-list-name">{file.display_name}</span>
         </Tooltip>

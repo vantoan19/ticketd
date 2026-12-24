@@ -981,3 +981,86 @@
 .record-tab-plan-body .plan-record-column .evidence-item {
   padding-block: 4px;
 }
+
+/* Beside a Chat the ticket follows the ticket page in a narrow pane: wider
+   sides, 24px property row, 32px between sections, 44px file rows. */
+.chats-workspace .tabs-panel {
+  .reader-bar .ui-button-outline {
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .record-tab-ticket-body {
+    padding: 24px 24px 32px;
+
+    .editor-title {
+      min-height: 36px;
+    }
+
+    .ticket-context-line :is(.ticket-tags-row, .ticket-context-property) {
+      min-height: 24px;
+    }
+
+    .detail-document .ticket-context-line .rail-row {
+      height: 24px;
+      min-height: 24px;
+      padding: 0;
+      gap: 5px;
+      line-height: var(--text-row-line);
+      background: transparent;
+      color: var(--muted-foreground);
+
+      .rail-row-value,
+      .ui-crossfade > span {
+        color: inherit;
+      }
+
+      .status-glyph {
+        color: var(--foreground);
+      }
+
+      &:hover {
+        background: var(--accent);
+      }
+    }
+
+    .detail-document
+      :is(.detail-connected > .ticket-files, .ticket-files, .activity) {
+      margin-block-start: 32px;
+    }
+
+    :is(.ticket-files, .activity) > [data-slot="section-header"] {
+      gap: 8px;
+      margin-block-end: 8px;
+    }
+
+    .ticket-files-list .ticket-files-list-row {
+      min-height: 44px;
+      margin-block: -2px;
+      gap: 10px;
+    }
+
+    .ticket-files-list .ticket-files-list-row .ticket-files-list-name {
+      font-weight: 500;
+    }
+
+    .detail-document .ticket-context-add .ui-button svg {
+      width: 13px;
+      height: 13px;
+    }
+
+    .ticket-tab-linked > span {
+      font-size: var(--text-ui);
+      line-height: var(--text-ui-line);
+    }
+
+    .detail-document .activity > .ui-timeline {
+      gap: 24px;
+    }
+
+    .activity .activity-note {
+      margin-block-start: 0;
+    }
+  }
+}
