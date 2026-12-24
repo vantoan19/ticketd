@@ -628,6 +628,7 @@ export function Projects({
                   >
                     <m.li
                       className="project-row"
+                      data-project={item.id}
                       hidden={Boolean(item.archived) !== archived}
                       data-open={isOpen || undefined}
                       onFocusCapture={(event) => {
