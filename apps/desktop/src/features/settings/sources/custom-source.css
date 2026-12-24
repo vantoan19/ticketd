@@ -35,3 +35,18 @@
 .settings-list-row:has(.custom-source-add) .custom-source-chevron {
   color: var(--muted-foreground);
 }
+/* Nothing connected yet, inside the Connections list. */
+.settings-list > .ui-empty {
+  padding: 24px 16px;
+}
+.settings-list > .ui-empty > .ui-icon-tile {
+  width: 28px;
+  height: 28px;
+  color: var(--icon-foreground);
+}
+.settings-list > .ui-empty > .ui-empty-title {
+  margin-top: 8px;
+}
+.settings-list > .ui-empty > .ui-empty-actions {
+  margin-top: 12px;
+}

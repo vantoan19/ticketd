@@ -27,6 +27,7 @@ import {
   LoaderCircle,
   Pencil,
   X,
+  Paperclip,
 } from "@/features/chats/icons";
 import { Presence } from "@/components/ui/motion";
 import { Rise, Space } from "@/features/chats/arrivals";
@@ -37,6 +38,7 @@ import { QueuedRows } from "@/features/chats/chat-menus";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Time } from "@/components/ui/time";
 import { Disclosure } from "@/components/ui/disclosure";
+import { Tooltip } from "@/components/ui/tooltip";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -674,6 +676,9 @@ function QueueCard({
     // On success the card leaves the queue; on failure it stays.
     onSendNow().catch(() => setSending(false));
   };
+  const fileNames = (queued.attachments ?? [])
+    .map((file) => file.name)
+    .join(", ");
   return (
     // Its own space closes with its fade, so the cards below glide up.
     <Space as="li" className="chat-queue-card">
@@ -702,12 +707,7 @@ function QueueCard({
         >
           <span className="chat-queue-main">
             <span id={textId} className="chat-queue-text">
-              {[
-                queued.text,
-                ...(queued.attachments?.map((file) => file.name) ?? []),
-              ]
-                .filter(Boolean)
-                .join(" · ")}
+              {queued.text || fileNames}
             </span>
             {queued.editing && <span className="chat-queue-note">Editing</span>}
             {!queued.editing && queued.refused_steer && (
@@ -716,6 +716,20 @@ function QueueCard({
               </span>
             )}
           </span>
+          {Boolean(queued.attachments?.length) && (
+            <Tooltip content={fileNames}>
+              <span className="chat-queue-files">
+                <Paperclip size={14} aria-hidden />
+                <span aria-hidden>{queued.attachments?.length}</span>
+                <span className="sr-only">
+                  {queued.attachments?.length === 1
+                    ? "1 file"
+                    : `${queued.attachments?.length} files`}
+                  : {fileNames}
+                </span>
+              </span>
+            </Tooltip>
+          )}
           {sending ? (
             <span className="chat-queue-sending">Sending…</span>
           ) : (
