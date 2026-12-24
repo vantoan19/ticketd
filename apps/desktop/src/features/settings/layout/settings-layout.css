@@ -313,6 +313,40 @@
   }
 }
 @container cfg-column (width < 600px) {
+  /* A step's action drops under its text. */
+  .settings-page
+    [data-slot="steps"][data-variant="settings"]
+    [data-slot="step"] {
+    align-items: start;
+  }
+  .settings-page
+    [data-slot="steps"][data-variant="settings"]
+    [data-slot="step"]
+    :is(button, [data-slot="step-actions"]) {
+    grid-area: 3 / 1;
+    justify-self: start;
+    flex-wrap: wrap;
+    max-width: 100%;
+    height: auto;
+    margin-top: 8px;
+    padding-block: 4px;
+    white-space: normal;
+  }
+  .settings-page
+    [data-slot="steps"][data-variant="settings"]
+    [data-slot="step"]
+    :is([data-slot="step-actions"], [data-slot="step-extra"])
+    button {
+    margin-top: 0;
+  }
+  .settings-page
+    [data-slot="steps"][data-variant="settings"]
+    [data-slot="step"]
+    > span:last-child
+    > span:first-child
+    > button[data-variant="ghost"] {
+    margin-inline-start: -12px;
+  }
   .settings-page .settings-page-header {
     gap: 12px;
   }
