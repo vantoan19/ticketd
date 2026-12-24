@@ -446,7 +446,7 @@ function UserMessage({
   useLayoutEffect(() => {
     const box = text.current;
     if (!box || more) return;
-    const measure = () => setLong(renderedLines(box) > 3);
+    const measure = () => setLong(renderedLines(box) > 8);
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);

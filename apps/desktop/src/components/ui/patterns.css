@@ -430,6 +430,7 @@
 }
 .ui-return-crumb-origin {
   max-width: 18ch;
+  color: var(--muted-foreground);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

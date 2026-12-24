@@ -127,3 +127,9 @@
 .plan-header .ui-pane-header-title > .ui-count {
   margin-left: 2px;
 }
+.plan-header .ui-pane-header-icon {
+  color: var(--muted-foreground);
+}
+.plan-header .ui-pane-header-actions .ui-button[aria-expanded="true"] {
+  color: var(--foreground);
+}

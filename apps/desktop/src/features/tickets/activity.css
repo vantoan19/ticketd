@@ -182,20 +182,31 @@
 }
 
 .activity-reply-sheet {
-  gap: 0;
+  gap: 8px;
 }
 .activity-reply-sheet [data-slot="textarea"] {
-  min-height: 64px;
-  padding: 10px 12px;
+  min-height: 80px;
+  padding: 8px 12px;
 }
 .activity-reply-tray {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
-  padding: 8px 12px;
 }
-
+/* Post update sits after Cancel, where the eye ends. */
+.activity-reply-tray .ui-button {
+  gap: 8px;
+  padding-inline: 8px;
+}
+.activity-reply-tray .ui-button[type="submit"] {
+  order: 1;
+}
+.activity-reply-tray .ui-button kbd {
+  font-family: inherit;
+  font-weight: 500;
+}
 .activity-note {
   margin: 0;
 }
@@ -519,4 +530,34 @@
   .activity-details-strip > .ui-button {
     min-height: 44px;
   }
+}
+.activity .ui-timeline[data-variant="spine"] .ui-comment-row {
+  gap: 8px;
+  padding-block-end: 8px;
+}
+.activity .ui-timeline[data-variant="spine"] .ui-spine-row {
+  gap: 8px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.activity .ui-timeline[data-variant="spine"] .ui-spine-row-body {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.activity .ui-timeline[data-variant="spine"] .ui-event-row-time {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.activity .ui-timeline .latest-update-pointer :is(span, strong) {
+  font-weight: 400;
+}
+.activity .ui-timeline .latest-update-pointer strong {
+  color: var(--foreground);
+}
+.activity .ui-timeline[data-variant="spine"] .ui-spine-node svg {
+  width: 12px;
+  height: 12px;
+}
+.activity .ui-timeline[data-variant="spine"] .ui-event-group-toggle {
+  gap: 8px;
 }

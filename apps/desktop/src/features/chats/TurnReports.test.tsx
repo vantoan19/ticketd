@@ -451,7 +451,7 @@ test("Find in Chat locates and highlights turn failure StopMarker text (T-UB710)
   expect(stopLine?.hasAttribute("data-chat-active-match")).toBe(true);
 });
 
-test("user bubbles render inline code, file:line chips, and external Show more past 3 lines", async () => {
+test("user bubbles render inline code, file:line chips, and external Show more past 8 lines", async () => {
   const watchers = new Map<Element, ResizeObserverCallback>();
   const origObserver = window.ResizeObserver;
   window.ResizeObserver = class {
@@ -494,18 +494,18 @@ test("user bubbles render inline code, file:line chips, and external Show more p
     clampBox.style.lineHeight = "24px";
     Object.defineProperty(clampBox, "clientHeight", {
       configurable: true,
-      value: 72,
+      value: 192,
     });
     Object.defineProperty(clampBox, "scrollHeight", {
       configurable: true,
-      value: 72,
+      value: 192,
     });
     act(() => watchers.get(clampBox)?.([], {} as unknown as ResizeObserver));
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
 
     Object.defineProperty(clampBox, "scrollHeight", {
       configurable: true,
-      value: 96,
+      value: 216,
     });
     act(() => watchers.get(clampBox)?.([], {} as unknown as ResizeObserver));
     const more = screen.getByRole("button", { name: "Show more" });

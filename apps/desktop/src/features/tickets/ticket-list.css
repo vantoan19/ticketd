@@ -508,14 +508,12 @@
   padding: 8px 8px 0;
 }
 
-/* Keep the narrow split-pane List header at one 48px row aligned with an
-   adjacent Ticket header; place Availability shortcuts in a slim strip below
-   its hairline. Stacked narrow workspaces keep the wrapped responsive header
-   so active filter chips sit directly under the header line, and Windows
-   narrow caption headers keep their wrapped layout from styles.css. */
+/* Below 640px the List header is one 48px row aligned with an adjacent Ticket
+   header, with the Availability shortcuts and Unlocks in a slim strip below its
+   hairline, in narrow windows too. */
 .ticket-workspace
   .ticket-list:where([data-width~="max-640"])
-  > .ui-pane-header-responsive:not([data-window-caption]):has(
+  > .ui-pane-header-responsive:has(
     > .ui-pane-header-action-row > .ticket-availability
   ) {
   position: relative;
@@ -527,7 +525,7 @@
 }
 .ticket-workspace
   .ticket-list:where([data-width~="max-640"])
-  > .ui-pane-header-responsive:not([data-window-caption]):has(
+  > .ui-pane-header-responsive:has(
     > .ui-pane-header-action-row > .ticket-availability
   )
   > .ui-pane-header-action-row {
@@ -535,7 +533,7 @@
 }
 .ticket-workspace
   .ticket-list:where([data-width~="max-640"])
-  > .ui-pane-header-responsive:not([data-window-caption]):has(
+  > .ui-pane-header-responsive:has(
     > .ui-pane-header-action-row > .ticket-availability
   )
   > .ui-pane-header-action-row
@@ -546,7 +544,7 @@
 }
 .ticket-workspace
   .ticket-list:where([data-width~="max-640"])
-  > .ui-pane-header-responsive:not([data-window-caption]):has(
+  > .ui-pane-header-responsive:has(
     > .ui-pane-header-action-row > .ticket-availability
   )
   > .ui-pane-header-action-row
@@ -560,7 +558,7 @@
 }
 .ticket-workspace
   .ticket-list:where([data-width~="max-640"])
-  > .ui-pane-header-responsive:not([data-window-caption]):has(
+  > .ui-pane-header-responsive:has(
     > .ui-pane-header-action-row > .ticket-availability
   )
   [data-unlocks] {
