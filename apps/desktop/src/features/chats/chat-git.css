@@ -115,15 +115,15 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 8px 12px;
+  gap: 4px 8px;
+  padding: 8px 8px 8px 16px;
   flex-wrap: wrap;
 }
 
 .git-commit-card-lead {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
   max-width: 100%;
 }
@@ -133,12 +133,11 @@
 }
 
 .git-sha-pill {
-  padding: 1px 6px;
+  padding: 2px 8px;
   flex-shrink: 0;
 }
 
-.git-commit-branch,
-.git-commit-checkout {
+.git-commit-branch {
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -157,28 +156,28 @@
 .git-commit-card-body {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   padding: 12px 16px;
 }
 
 .git-commit-card-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px 12px;
   flex-wrap: wrap;
 }
 
 .git-commit-meta {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
 .git-commit-check {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -186,7 +185,7 @@
 .git-commit-card-actions {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   flex-wrap: wrap;
   justify-content: flex-end;
   min-width: 0;
@@ -195,14 +194,14 @@
 
 @media (pointer: fine) {
   .git-commit-card-actions > [data-slot="button"] {
-    height: 24px;
+    height: 28px;
     padding-inline: 8px;
-    gap: 4px;
+    gap: 8px;
   }
 
   .git-commit-card-actions > [data-slot="button"] > svg {
-    width: 12px;
-    height: 12px;
+    width: 14px;
+    height: 14px;
   }
 }
 

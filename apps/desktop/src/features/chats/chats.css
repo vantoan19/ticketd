@@ -528,6 +528,10 @@
   height: 0;
   visibility: hidden;
 }
+.chat-jump [data-slot="button"] {
+  gap: 8px;
+  padding-inline: 12px;
+}
 @media (pointer: coarse) {
   .chat-jump[data-shown] {
     height: 52px;
@@ -871,6 +875,7 @@
   width: 100%;
   margin-left: 0;
   padding: 8px 12px;
+  min-height: 40px;
 }
 .chat-files-summary .chat-chevron {
   margin: 0 0 0 auto;
@@ -2480,7 +2485,7 @@ button.web-source-pill {
 .chat-pop-meter {
   position: relative;
   height: 4px;
-  margin: 6px 0;
+  margin: 4px 0 6px;
 }
 .chat-pop-meter-fill {
   position: absolute;
@@ -2501,6 +2506,7 @@ button.web-source-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  margin-block-start: 4px;
 }
 .chat-pop [data-details] {
   align-self: flex-start;
@@ -3967,6 +3973,11 @@ button.web-source-pill {
   padding: 0;
   list-style: none;
 }
+.chat-pop-linked-list > .rail-row-more {
+  height: 30px;
+  padding: 0 24px;
+  text-align: start;
+}
 .chat-pop-linked-list .chat-chip {
   display: flex;
   max-width: none;
@@ -4037,4 +4048,48 @@ button.web-source-pill {
     overflow: hidden;
     clip-path: inset(50%);
   }
+}
+
+/* Find in Chat: a 49px row, the glass inside the recessed field. */
+.chat-find {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  height: 49px;
+  padding: 8px 12px 8px 16px;
+  border-bottom: 1px solid var(--hairline);
+}
+.chat-find-icon {
+  position: absolute;
+  left: 24px;
+  display: inline-flex;
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+.chat-find > input {
+  height: 32px;
+  padding: 0 8px 0 32px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: none;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chat-find > input::-webkit-search-cancel-button {
+  display: none;
+}
+.chat-find-count {
+  min-width: 54px;
+  margin-inline: 4px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.chat-find > button {
+  color: var(--icon-foreground);
 }
