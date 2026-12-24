@@ -837,3 +837,10 @@
 .ticket-scroll .ui-empty-actions kbd {
   font-family: inherit;
 }
+
+/* The hairline sits inside the 48px, so the header's controls stay on whole
+   pixels. */
+.ticket-list > .ui-pane-header {
+  border-bottom: 0;
+  box-shadow: inset 0 -1px 0 var(--header-boundary);
+}

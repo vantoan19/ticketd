@@ -196,6 +196,3 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.inbox-skeleton-row {
-  border-block-end: 1px solid var(--hairline);
-}
