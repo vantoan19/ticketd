@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { TicketPicker } from "@/features/tickets/TicketPicker";
+import "./plan-pickers.css";
 import { client, type Ticket } from "@/lib/api/client";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { type Plan } from "@/lib/api/plans";
@@ -139,25 +140,27 @@ export function AddTicketsDialog({
         void add();
       }}
     >
-      <TicketPicker
-        label="Tickets to add"
-        query={query}
-        onQueryChange={setQuery}
-        accept={(ticket) => ticket.plan_id !== plan.id && !ticket.trashed}
-        selected={picked.map((ticket) => ticket.reference)}
-        caption={(ticket) => {
-          if (!ticket.plan_id) return;
-          const from = plans.find((item) => item.id === ticket.plan_id)?.name;
-          return from ? `In ${from}` : "In another Plan";
-        }}
-        onPick={(ticket) =>
-          setPicked((current) =>
-            current.some((item) => item.reference === ticket.reference)
-              ? current.filter((item) => item.reference !== ticket.reference)
-              : [...current, ticket],
-          )
-        }
-      />
+      <div className="plan-add-tickets">
+        <TicketPicker
+          label="Tickets to add"
+          query={query}
+          onQueryChange={setQuery}
+          accept={(ticket) => ticket.plan_id !== plan.id && !ticket.trashed}
+          selected={picked.map((ticket) => ticket.reference)}
+          caption={(ticket) => {
+            if (!ticket.plan_id) return;
+            const from = plans.find((item) => item.id === ticket.plan_id)?.name;
+            return from ? `In ${from}` : "In another Plan";
+          }}
+          onPick={(ticket) =>
+            setPicked((current) =>
+              current.some((item) => item.reference === ticket.reference)
+                ? current.filter((item) => item.reference !== ticket.reference)
+                : [...current, ticket],
+            )
+          }
+        />
+      </div>
     </DialogShell>
   );
 }

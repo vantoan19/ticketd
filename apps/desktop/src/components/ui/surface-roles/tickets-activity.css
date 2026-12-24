@@ -224,7 +224,7 @@
   border-radius: var(--radius);
   background: var(--recessed);
   box-shadow: 0 0 0 3px var(--surface);
-  color: var(--secondary-foreground);
+  color: var(--icon-foreground);
 }
 .ui-timeline[data-variant="spine"] .ui-spine-node,
 .ui-timeline[data-variant="spine"] .ui-event-group-toggle .ui-event-row-badge,
@@ -234,7 +234,7 @@
   box-shadow:
     0 0 0 1px var(--border),
     0 0 0 3px var(--surface);
-  color: var(--secondary-foreground);
+  color: var(--icon-foreground);
 }
 .ui-timeline[data-variant="spine"] .ui-event-group-details {
   border-inline-start: 1px solid var(--spine);

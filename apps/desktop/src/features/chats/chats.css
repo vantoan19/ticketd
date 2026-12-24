@@ -1882,10 +1882,6 @@ button.web-source-pill {
   z-index: auto;
 }
 .chat-tray .chat-menu {
-  bottom: calc(100% + 8px);
-  left: 0;
-  width: min(420px, 100%);
-  max-height: min(240px, 34vh);
   overflow-y: auto;
   z-index: 35;
 }

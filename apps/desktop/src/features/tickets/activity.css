@@ -6,13 +6,18 @@
   gap: 12px;
   margin-top: 48px;
 }
-.detail-document > .activity {
+.detail-document > .activity,
+.detail-document > .ticket-peek-activity .activity {
   gap: 0;
 }
 .activity > .ui-timeline[data-variant="spine"] {
   margin-block-start: 6px;
 }
-.detail-document > .activity > .ui-timeline[data-variant="spine"] {
+.detail-document > .activity > .ui-timeline[data-variant="spine"],
+.detail-document
+  > .ticket-peek-activity
+  .activity
+  > .ui-timeline[data-variant="spine"] {
   gap: 24px;
   margin-block-start: 24px;
 }
