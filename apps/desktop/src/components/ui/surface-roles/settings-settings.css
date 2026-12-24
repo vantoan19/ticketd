@@ -293,3 +293,36 @@ body:has(.workspace.settings-open) {
   outline: 2px solid var(--ring);
   outline-offset: 1px;
 }
+/* A state written beside a row's name carries the name's weight. */
+.settings-page .settings-list-row-title > span [data-slot="status-label"] {
+  font-weight: 500;
+}
+/* A conflict under a row is a line of text, not a filled block. */
+.settings-page .quick-capture-row-alert > .ui-notice {
+  padding: 0;
+  background: none;
+}
+/* The one-time code to type on GitHub, set apart from the sentence. */
+.github-device-code {
+  --code-radius: 4px;
+  display: inline-block;
+  margin: 0 2px;
+  padding: 1px 6px;
+  border-radius: var(--code-radius);
+  background: var(--recessed);
+  color: var(--foreground);
+  line-height: 20px;
+}
+.settings-page [data-slot="field-label"] {
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+}
+.settings-page [data-slot="field-description"] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.settings-page .github-login-form [data-slot="input"] {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
