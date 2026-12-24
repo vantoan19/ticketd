@@ -210,6 +210,10 @@ img.file-card-still[data-paper] {
   vertical-align: -2px;
   color: var(--muted-foreground);
 }
+.attachment-link-glyph svg {
+  width: 14px;
+  height: 14px;
+}
 
 /* The 12px between blocks also holds above and below a run of cards. The cards'
    own margin (above) is a row gap that must stay, and it zeroes the block gap

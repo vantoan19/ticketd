@@ -1,5 +1,5 @@
 import { useRef, type ComponentProps } from "react";
-import { Download } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import type { MarkdownExportSource } from "@/lib/api/portable-export";
@@ -30,7 +30,7 @@ export function ExportMarkdownButton({
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => void run()}
         >
-          <Download aria-hidden="true" />
+          <DesktopIcon name="Download" />
         </IconButton>
       ) : (
         <Button
@@ -43,7 +43,7 @@ export function ExportMarkdownButton({
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => void run()}
         >
-          <Download aria-hidden="true" />
+          <DesktopIcon name="Download" />
           {busy ? "Exporting…" : label}
         </Button>
       )}

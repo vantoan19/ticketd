@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import { AlertTriangle, Check, ExternalLink } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -52,7 +52,7 @@ export function ExportResult({
     >
       {result.status === "partial" && (
         <p role="status" className="portable-export-warning">
-          <AlertTriangle size={16} aria-hidden="true" />
+          <DesktopIcon name="TriangleAlert" size={16} />
           Some file bytes were omitted. Review the manifest before sharing.
         </p>
       )}
@@ -101,11 +101,11 @@ export function ExportResult({
         {result.attachments.map((file) => (
           <li key={file.uri}>
             {file.omission ? (
-              <AlertTriangle size={16} aria-hidden="true" />
+              <DesktopIcon name="TriangleAlert" size={16} />
             ) : file.path ? (
-              <Check size={16} aria-hidden="true" />
+              <DesktopIcon name="Check" size={16} />
             ) : (
-              <ExternalLink size={16} aria-hidden="true" />
+              <DesktopIcon name="ExternalLink" size={16} />
             )}
             <div>
               <strong>{file.display_name}</strong>

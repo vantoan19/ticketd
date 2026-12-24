@@ -287,23 +287,37 @@
   align-items: center;
   gap: 4px;
   height: 48px;
-  padding: 0 8px 0 12px;
+  padding: 0 12px;
+}
+.document-bar .ui-button {
+  height: 28px;
+  min-height: 28px;
+  gap: 8px;
+  padding: 0 8px;
+}
+.document-bar .ui-button:is([data-size^="icon"], [aria-pressed]) {
+  width: 28px;
+}
+.document-bar kbd {
+  height: 18px;
+  min-width: 18px;
+  font-family: inherit;
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+.document-bar .ui-button svg {
+  stroke-width: var(--icon-stroke);
 }
 .document-crumb-title {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The crumbs sit 6px apart (icon, Plan, "/", title) and the Plan's icon on the bar's 12px inset:
-   the Plan button keeps its padding for the hover fill and gives it back in negative margins. */
 .document-bar .document-plan-crumb {
-  margin-inline: -12px -10px;
+  margin-inline: -4px 0;
 }
 .document-bar .document-show-list ~ .document-plan-crumb {
-  margin-left: -12px;
-}
-.document-bar .document-plan-crumb .ui-button {
-  gap: 6px;
+  margin-left: 0;
 }
 /* When the bar runs out of room the Plan's name shortens first, to a floor that keeps its icon and
    a few letters, then the title (the Plan's shrink factor is far larger). The "/" never shrinks, so
@@ -323,12 +337,12 @@
 }
 .document-crumb-sep {
   flex: none;
-  margin-right: 2px;
+  margin-right: 4px;
 }
 /* The "Documents" crumb gives its padding back like the Plan crumb: its arrow sits on the bar's
    12px inset and the "/" is 6px away. */
 .document-bar .document-return {
-  margin-inline: -12px -10px;
+  margin-inline: -4px 0;
 }
 .document-bar .document-return[data-preferred] {
   flex: 0 1000 auto;
@@ -347,7 +361,7 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
   margin-left: auto;
 }
 .document-main {
@@ -355,21 +369,24 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 20px;
+  gap: 8px;
   min-height: 0;
   min-width: 0;
+  overflow-x: hidden;
   overflow-y: auto;
-  padding: 44px 40px 96px;
+  scroll-padding-top: 32px;
 }
-/* 36px above the title, as on the boards (the gutters and bottom are set above and below). */
+.documents-page .document-workspace {
+  --reading-column: 768px;
+}
 .documents-page .document-workspace > .document-main {
-  padding-top: 36px;
+  padding: 64px 32px 112px;
 }
 /* The column is the reading width, centred; the gutters stay 40px (24px and
    16px in narrow panes, where the column is the pane). */
 .document-workspace
   > .document-main
-  > :not(.document-body, .floating-edit-position, .document-rail-track) {
+  > :not(.document-body, .floating-edit-position) {
   width: 100%;
   max-width: var(--reading-column);
   margin-inline: auto;
@@ -379,7 +396,7 @@
   overflow-wrap: anywhere;
 }
 .document-title [data-slot="input"] {
-  height: 40px;
+  height: 36px;
   padding: 0;
   margin: 0;
 }
@@ -392,7 +409,7 @@
 .document-title [data-slot="textarea"] {
   grid-area: 1 / 1;
   width: 100%;
-  min-height: 40px;
+  min-height: 36px;
   margin: 0;
   padding: 0;
   font: inherit;
@@ -419,8 +436,9 @@
   flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 18.62px;
-  margin: -10px 0 0;
+  gap: 4px 18.62px;
+  min-height: 24px;
+  margin: 0;
   min-width: 0;
 }
 /* Meta line to body without a summary: 28px, as with one the summary's own margin makes 32. */
@@ -444,15 +462,16 @@
   grid-area: 1 / 1;
 }
 
+/* Meta to body without a summary: the summary's own 4px and 24px otherwise. */
 .document-meta + .document-body {
-  margin-top: 8px;
+  margin-top: 16px;
 }
 /* The author's one-line summary, under the meta line: read as text, edited in place. */
 .document-summary {
-  margin: 0 0 12px;
+  margin: 4px 0 24px;
   color: var(--muted-foreground);
-  font-size: var(--text-reading-subsection);
-  line-height: 27px;
+  font-size: var(--text-doc);
+  line-height: var(--text-doc-line);
   overflow-wrap: anywhere;
 }
 /* The edit field wraps and grows to show the whole summary: a copy of the text (data-value) sits
@@ -466,7 +485,7 @@
 .document-summary [data-slot="textarea"] {
   grid-area: 1 / 1;
   width: calc(100% + 16px);
-  min-height: 27px;
+  min-height: var(--text-doc-line);
   margin-inline: -8px;
   padding: 0 8px;
   font-size: inherit;
@@ -523,7 +542,8 @@
   line-height: inherit;
 }
 .document-meta .ui-reference {
-  font-size: 12px;
+  font-variant-numeric: normal;
+  font-size: inherit;
   line-height: inherit;
 }
 .document-meta .document-status {
@@ -536,12 +556,29 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
 }
 .document-meta .document-tags {
   /* The list stays accessible while its pills wrap alongside the edit action. */
   display: contents;
+}
+.document-meta .document-tags .ui-badge.ui-badge-ticket-tag {
+  border-radius: var(--radius-segment);
+  height: 22px;
+  gap: 2px;
+  padding: 0 4px 0 8px;
+}
+.document-meta .document-tags [data-variant="ticket-tag"] button {
+  width: 18px;
+  height: 18px;
+}
+.document-meta .document-tag-controls > button {
+  height: 24px;
+  gap: 8px;
+  padding-inline: 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .document-meta .document-tags li {
   display: inline-flex;
@@ -572,7 +609,12 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-top: 28px;
+  margin-top: 48px;
+  padding-top: 24px;
+  border-top: 1px solid var(--hairline);
+}
+.document-end:empty {
+  display: none;
 }
 .document-end section > h2 {
   margin: 0 0 8px;
@@ -649,6 +691,106 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+.knowledge-document-details {
+  position: absolute;
+  z-index: 2;
+  top: 48px;
+  right: 0;
+  bottom: 0;
+  width: 300px;
+  padding: 12px 8px 24px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
+  box-shadow: inset 1px 0 0 var(--border);
+}
+.documents-page .document-workspace > .document-main[data-details] {
+  margin-inline-end: 300px;
+}
+.knowledge-document-details-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  padding-left: 8px;
+}
+.knowledge-document-details-header h2 {
+  margin: 0;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+}
+:is(.knowledge-document-details, [aria-label="Details"]) .document-details {
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 1px 8px;
+  align-items: start;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+:is(.knowledge-document-details, [aria-label="Details"])
+  .document-details
+  :is(dt, dd) {
+  min-height: 30px;
+  margin: 0;
+  padding: 5px 0 5px 8px;
+  overflow-wrap: anywhere;
+}
+:is(.knowledge-document-details, [aria-label="Details"]) .document-details dd {
+  padding-left: 0;
+}
+:is(.knowledge-document-details, [aria-label="Details"])
+  .document-details
+  .knowledge-detail-tickets {
+  grid-column: 1 / -1;
+  padding: 0;
+}
+:is(.knowledge-document-details, [aria-label="Details"])
+  .document-details
+  dt.knowledge-detail-tickets {
+  margin-top: 8px;
+  padding: 16px 8px 4px;
+  border-top: 1px solid var(--hairline);
+  color: var(--foreground);
+  font-weight: 500;
+}
+:is(.knowledge-document-details, [aria-label="Details"])
+  dd.knowledge-detail-tickets
+  button {
+  display: block;
+  width: 100%;
+  height: auto;
+  padding: 5px 8px;
+  border-radius: var(--radius);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-align: left;
+  text-decoration: none;
+  white-space: normal;
+}
+:is(.knowledge-document-details, [aria-label="Details"])
+  dd.knowledge-detail-tickets
+  button:hover {
+  background: var(--recessed);
+  text-decoration: none;
+}
+.document-workspace
+  .document-body
+  .rich-document
+  :is(.slate-ul, .slate-taskList):has([type="checkbox"]) {
+  padding-left: 0;
+}
+.ui-popover[aria-label="Details"] {
+  width: min(calc(100vw - 24px), 300px);
+  padding: 8px;
+}
+.document-workspace:has(> .document-outline, > .document-rail)
+  > .document-main {
+  padding-bottom: max(112px, calc(100vh - 336px));
+}
+.document-meta .document-tags [data-variant="ticket-tag"] {
+  color: var(--icon-foreground);
+}
 .document-panel-form {
   display: flex;
   flex-direction: column;
@@ -723,11 +865,22 @@
    ignores `stable` when nothing scrolls.) A pane under 480px has no room for the ticks: it keeps the
    chevron's 32px. */
 .document-main {
-  overflow-y: scroll;
-  padding-inline: calc(72px + var(--scrollbar-size)) 72px;
+  scrollbar-width: thin;
 }
-:where([data-width~="max-479"]) .document-main {
-  padding-inline: calc(32px + var(--scrollbar-size)) 32px;
+.document-workspace:has(> .document-outline) > .document-main {
+  padding-right: 52px;
+}
+:where([data-width~="max-509"])
+  .documents-page
+  .document-workspace
+  > .document-main {
+  padding: 32px 24px 112px;
+}
+:where([data-width~="max-509"])
+  .documents-page
+  .document-workspace:has(> .document-outline)
+  > .document-main {
+  padding-inline: 28px 48px;
 }
 :where([data-width~="max-479"]) .document-actions {
   gap: 2px;
@@ -769,6 +922,44 @@
   display: none;
 }
 
+.document-workspace .floating-edit-bar {
+  height: auto;
+  min-height: 38px;
+  gap: 8px;
+  padding: 4px;
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-menu);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.document-workspace .floating-edit-position .ui-button {
+  height: 28px;
+  min-height: 28px;
+  gap: 8px;
+  box-shadow: none;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.document-workspace .floating-edit-position .ui-button[data-size^="icon"] {
+  width: 28px;
+  padding: 0;
+}
+.document-workspace .floating-edit-tools {
+  padding: 0 8px;
+  border-color: var(--border);
+}
+.document-workspace .floating-edit-status {
+  width: auto;
+  min-width: 72px;
+  padding: 0 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.document-workspace .floating-edit-bar kbd {
+  font-family: inherit;
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
 /* The outline beside the list (DESIGN.md section 8): ticks at the reader's
    right edge that open a popover over the text. Both overlay the pane, so
    neither moves the column nor anything under it. */
@@ -918,8 +1109,8 @@
 }
 .markdown-document .fold {
   position: absolute;
-  top: calc((var(--text-reading-section-line) - 20px) / 2);
-  left: -28px;
+  top: 2px;
+  left: -24px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -931,9 +1122,6 @@
   background: none;
   color: var(--muted-foreground);
   opacity: 0;
-}
-.markdown-document h3 .fold {
-  top: calc((var(--text-reading-subsection-line) - 20px) / 2);
 }
 .markdown-document .fold svg {
   width: 14px;
@@ -1042,106 +1230,69 @@
 .document-bar[data-expanded] .document-return:not([data-preferred]) {
   display: none;
 }
+.document-actions:has([aria-keyshortcuts="E"]:disabled)
+  [aria-keyshortcuts="E"] {
+  display: none;
+}
 .document-position {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+  margin-right: 8px;
 }
 /* A fixed width, so the buttons never move between Documents (8 of 50, 12 of 120). */
 .document-position-text {
   min-width: 8ch;
-  padding-right: 4px;
+  padding-right: 8px;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: 16px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
   text-align: end;
   white-space: nowrap;
 }
-/* The rail hangs from a zero-height track that sticks to the top of the reader, and the block of
-   column, 64px gap and 200px rail is centred in the reader, as on boards C-wide and R2. Everything
-   is measured in the reader's content box, which has gutters of 32px (left) and 24px (right) and
-   never more than the reader's own width: nothing sticks out, so the reader never scrolls
-   sideways. A pane under 880px has no rail (below). */
+/* The rail is the pane's own side panel, beside the Document that scrolls. The column is
+   centred in what is left of it. */
 .context-view-wrapper:not([data-width~="max-879"]) .document-main[data-rail] {
-  --rail-gap: 48px;
-  --rail-width: 240px;
-  --rail-column: min(
-    var(--reading-column),
-    calc(100% - var(--rail-gap) - var(--rail-width))
-  );
-  --rail-offset: max(
-    0px,
-    calc(
-      (100% - var(--rail-column) - var(--rail-gap) - var(--rail-width)) / 2 -
-        4px
-    )
-  );
-  padding-inline: calc(32px + var(--scrollbar-size)) 24px;
+  --rail-width: 300px;
 }
-/* The column sits left of centre by the rail's room: the parts of the reader that are the column
-   take its width and offset. */
 .context-view-wrapper:not([data-width~="max-879"])
+  .documents-page
   .document-workspace
-  > .document-main[data-rail]
-  > :not(.document-body, .floating-edit-position, .document-rail-track) {
-  max-width: var(--rail-column);
-  margin-inline: var(--rail-offset) auto;
-}
-/* The body runs from the gutter to the column's right edge: the text keeps the column (flush with
-   that edge), and a wide table keeps the reader's width but stops short of the rail, growing to
-   the left instead; one as wide as the column lines up with the text. */
-.context-view-wrapper:not([data-width~="max-879"])
-  .document-main[data-rail]
-  > .document-body {
-  margin-right: calc(100% - var(--rail-offset) - var(--rail-column));
+  > .document-main[data-rail] {
+  padding-right: calc(32px + var(--rail-width));
+  scrollbar-width: none;
 }
 .context-view-wrapper:not([data-width~="max-879"])
-  .document-workspace
-  .document-main[data-rail]
-  .document-body
-  :is(
-    .markdown-document > :not(.markdown-table-scroll),
-    .markdown-table-scroll,
-    .markdown-editor
-  ) {
-  margin-inline: auto 0;
-}
-.document-rail-track {
-  /* The scroller's padding (36px) insets the sticky edge: -16px makes the track stick 20px below
-     the bar and the rail's own 8px offset puts the rail 28px below it, as on board R2 (and at 100px
-     at rest, as on board C-wide). The offset sits on the rail because engines differ on whether
-     a sticky box's margin counts. */
-  position: sticky;
-  top: -16px;
-  z-index: 1;
-  flex: none;
-  width: var(--rail-column);
-  height: 0;
-  /* The flex gap would otherwise leave 20px above the title. */
-  margin: 0 0 -20px var(--rail-offset);
+  .document-main[data-rail]::-webkit-scrollbar {
+  display: none;
 }
 .document-rail {
   position: absolute;
-  top: 8px;
-  left: calc(100% + var(--rail-gap));
+  z-index: 1;
+  top: 48px;
+  right: 0;
+  bottom: 0;
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  width: var(--rail-width);
-  padding-inline-start: 20px;
-  border-inline-start: 1px solid var(--header-boundary);
-  /* The rail stays inside the window: only the outline list scrolls (below), so Linked stays
-     in view under it. */
-  max-height: calc(100vh - 140px);
-  font-size: var(--text-preview);
-  line-height: var(--text-preview-line);
+  gap: 16px;
+  width: 300px;
+  padding: 12px 8px 24px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
+  box-shadow: inset 1px 0 0 var(--border);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.document-workspace:has(> [role="search"]) > .document-rail {
+  top: 97px;
 }
 .document-rail > nav {
   display: flex;
   flex: 0 1 auto;
   flex-direction: column;
-  min-height: 0;
+  min-height: 104px;
 }
 .document-rail-head {
   display: flex;
@@ -1150,35 +1301,43 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 10px;
+  min-height: 28px;
+  margin-bottom: 4px;
+  padding-left: 8px;
 }
 .document-rail-title {
   margin: 0;
   color: var(--foreground);
-  font-size: var(--text-caption);
+  font-size: var(--text-ui);
   font-weight: 500;
-  line-height: 16px;
+  line-height: var(--text-ui-line);
 }
 .document-rail-actions {
   display: flex;
   gap: 2px;
 }
 .document-rail-actions .ui-button {
-  height: 20px;
-  padding: 0 4px;
-  border-radius: var(--radius-segment);
-  font-size: var(--text-caption);
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.document-rail-actions .ui-button:is(:hover, :focus-visible) {
+  background: var(--recessed);
+  color: var(--foreground);
 }
 .document-rail-outline {
   display: flex;
   flex: 0 1 auto;
   flex-direction: column;
   min-height: 0;
-  margin: 0;
-  padding: 0;
+  margin: 0 0 0 8px;
+  padding: 0 0 0 8px;
   overflow-y: auto;
   list-style: none;
-  box-shadow: inset 1px 0 0 var(--group-hairline);
+  box-shadow: inset 1px 0 0 var(--border);
 }
 /* A list that scrolls on its own (the rail's, the popover's) shows no scrollbar: its items keep
    their width, and a soft fade at the edge with more to scroll to says so. */
@@ -1208,33 +1367,45 @@
 .document-rail-outline li {
   margin: 0;
 }
+.document-rail-outline li + li {
+  margin-top: 1px;
+}
 .document-rail-outline a {
+  position: relative;
   display: flex;
   align-items: baseline;
   gap: 8px;
-  padding: 5px 10px 5px 12px;
-  border-radius: 0 var(--radius) var(--radius) 0;
+  min-height: 30px;
+  padding: 5px 8px;
+  border-radius: var(--radius);
   color: var(--muted-foreground);
   text-decoration: none;
+  overflow-wrap: anywhere;
 }
 .document-rail-outline a[data-level="subsection"] {
   padding-left: 24px;
 }
-.document-rail-outline a:hover,
-.document-rail-outline a[data-section-current] {
+.document-rail-outline a[data-part] {
   color: var(--foreground);
 }
-.document-rail-outline a[data-current] {
-  background: var(--well);
+.document-rail-outline li + li:has(> a[data-part]) {
+  margin-top: 12px;
+}
+.document-rail-outline a:is(:hover, [data-current]) {
+  background: var(--recessed);
   color: var(--foreground);
-  font-weight: 500;
-  box-shadow: inset 2px 0 0 var(--foreground);
+}
+.document-rail-outline a[data-current]::before {
+  content: "";
+  position: absolute;
+  inset: 5px auto 5px -8px;
+  width: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--icon-foreground);
 }
 .document-rail-outline a:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
-  /* Rounded like the other rings (a current link's marker keeps its straight edge at rest). */
-  border-radius: var(--radius);
 }
 .document-meta time:focus-visible {
   border-radius: var(--radius);
@@ -1252,49 +1423,69 @@
   width: 14px;
   height: 14px;
 }
+/* The outline keeps at least half of the rail, however many records are linked. */
 .document-rail-linked {
   flex: none;
-  padding-top: 20px;
-  border-top: 1px solid var(--group-hairline);
+  max-height: 50%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
 }
 .document-rail-linked h2 {
-  margin: 0 0 8px;
+  margin: 0 8px 4px;
   color: var(--foreground);
-  font-size: var(--text-caption);
+  font-size: var(--text-ui);
   font-weight: 500;
-  line-height: 16px;
+  line-height: var(--text-ui-line);
 }
 .document-rail-linked .document-linked-items {
   padding: 0;
   margin: 0;
   list-style: none;
 }
-/* Linked is a plain list of 13/18 labels that wrap whole, as on board C-wide. */
 .document-rail-linked li > button {
   display: flex;
   align-items: flex-start;
+  justify-content: flex-start;
   gap: 8px;
+  width: 100%;
   height: auto;
-  min-height: 24px;
-  margin-left: -8px;
-  padding: 2px 8px;
-  font-size: var(--text-preview);
-  line-height: var(--text-preview-line);
+  min-height: 30px;
+  margin: 0 0 1px;
+  padding: 5px 8px;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   text-align: start;
   white-space: normal;
 }
-.document-rail-linked li > button svg {
+.document-rail .document-rail-linked li > button svg {
   flex: none;
   width: 14px;
   height: 14px;
-  margin-top: 2px;
+  margin-top: 3px;
+  color: var(--icon-foreground);
+}
+.document-rail .document-linked-more button {
+  width: max-content;
+  max-width: 100%;
+  height: 30px;
+  margin: 0;
+  padding: 0 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--text-ui-line);
 }
 .document-rail-linked .connected-label {
   min-width: 0;
-  line-height: var(--text-preview-line);
+  line-height: var(--text-ui-line);
   overflow-wrap: anywhere;
 }
-.document-rail-linked .document-linked-role {
+.document-rail-linked :is(.document-linked-role, .ui-reference) {
+  color: var(--muted-foreground);
   font-size: inherit;
   line-height: inherit;
 }
@@ -1319,7 +1510,7 @@
 :where([data-width~="max-879"]) .document-expand,
 :where([data-width~="max-879"]) .document-show-list,
 :where([data-width~="max-879"]) .document-position,
-:where([data-width~="max-879"]) .document-rail-track {
+:where([data-width~="max-879"]) .document-rail {
   display: none;
 }
 :where([data-width~="max-879"])
@@ -1414,4 +1605,28 @@
   > .markdown-editor
   .cm-activeLineGutter {
   background: var(--recessed);
+}
+
+.ui-popover:has([aria-label="Insert block"]) {
+  padding: 8px;
+}
+.ui-popover:has([aria-label="Insert block"]) > .editor-caption {
+  height: 28px;
+  padding: 6px 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+[aria-label="Insert block"] .slash-option {
+  height: 28px;
+  min-height: 28px;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: calc(var(--radius) - 1px);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+[aria-label="Insert block"] .slash-option .editor-caption {
+  color: var(--muted-foreground);
+  font: inherit;
 }

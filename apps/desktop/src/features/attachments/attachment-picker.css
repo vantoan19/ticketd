@@ -104,6 +104,9 @@
   margin-top: 2px;
   color: var(--muted-foreground);
 }
+.attachment-upload-glyph svg {
+  display: block;
+}
 .attachment-upload-text {
   display: flex;
   flex-direction: column;

@@ -81,7 +81,7 @@ test("a link alone on its line becomes a card; one in a sentence stays a link wi
   const link = screen.getByRole("button", { name: "e2e report" });
   expect(link.closest("p")?.hasAttribute("data-cards")).toBe(false);
   await vi.waitFor(() =>
-    expect(link.querySelector("svg.attachment-link-glyph")).toBeTruthy(),
+    expect(link.querySelector(".attachment-link-glyph svg")).toBeTruthy(),
   );
 });
 

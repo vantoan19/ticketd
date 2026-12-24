@@ -13,7 +13,7 @@ import {
   type RefObject,
 } from "react";
 import { Button } from "@/components/ui/button";
-import { Check, Columns2, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { open } from "@tauri-apps/plugin-dialog";
 import { StatusLineRegion } from "@/components/ui/status-line";
@@ -373,7 +373,7 @@ function CompareRevisions({
             size="icon-compact"
             onClick={() => setZoom(stepZoom(scale, -1))}
           >
-            <ZoomOut aria-hidden="true" />
+            <DesktopIcon name="ZoomOut" />
           </IconButton>
           <span className="view-bar-value">{Math.round(scale * 100)}%</span>
           <IconButton
@@ -381,7 +381,7 @@ function CompareRevisions({
             size="icon-compact"
             onClick={() => setZoom(stepZoom(scale, 1))}
           >
-            <ZoomIn aria-hidden="true" />
+            <DesktopIcon name="ZoomIn" />
           </IconButton>
           <Button
             variant="ghost"
@@ -624,7 +624,7 @@ export function AttachmentPreview({
       disabled={!canCompare}
       onClick={() => setCompare(!comparing)}
     >
-      <Columns2 aria-hidden="true" data-icon="inline-start" /> Compare
+      <DesktopIcon name="Columns2" data-icon="inline-start" /> Compare
     </Button>
   );
   function chooseRevision(revision: AttachmentRevision) {
@@ -1111,7 +1111,7 @@ export function AttachmentPreview({
                 menuItems={
                   historical && !shownPreview.missing ? (
                     <DropdownMenuItem onSelect={backToCurrent}>
-                      <RotateCcw aria-hidden="true" />
+                      <DesktopIcon name="RotateCcw" />
                       Back to current
                     </DropdownMenuItem>
                   ) : fromOpeningReference && !historical ? (
@@ -1179,7 +1179,7 @@ export function AttachmentPreview({
                         fileId: file.id,
                         outcome: {
                           message: `Merged 1 file into ${destination.display_name}`,
-                          icon: <Check />,
+                          icon: <DesktopIcon name="Check" />,
                           undo: async () => {
                             await attachments.undoMerge(merge);
                             refreshCurrent(file.id);
@@ -1610,7 +1610,7 @@ export function AttachmentPreviewPane({
             refresh();
             statusLine.show({
               message: `Merged 1 file into ${destination.display_name}`,
-              icon: <Check />,
+              icon: <DesktopIcon name="Check" />,
               undo: async () => {
                 await attachments.undoMerge(merge);
                 refresh();

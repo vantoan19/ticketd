@@ -8,16 +8,6 @@ import {
   useState,
 } from "react";
 import type { PlaceStore } from "@/app/navigation";
-import {
-  Archive,
-  CloudDownload,
-  File,
-  Paperclip,
-  Plus,
-  RotateCcw,
-  Trash2,
-  Unlink,
-} from "lucide-react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenuItem,
@@ -833,13 +823,13 @@ function Library({
       <>
         {canDownload && (
           <DropdownMenuItem onSelect={() => download(file)}>
-            <CloudDownload aria-hidden="true" />
+            <DesktopIcon name="CloudDownload" />
             Download
           </DropdownMenuItem>
         )}
         {canRestore && (
           <DropdownMenuItem onSelect={() => restore(file)}>
-            <RotateCcw aria-hidden="true" />
+            <DesktopIcon name="RotateCcw" />
             Restore
           </DropdownMenuItem>
         )}
@@ -851,7 +841,7 @@ function Library({
                 variant="destructive"
                 onSelect={() => setRemoving(file)}
               >
-                <Unlink aria-hidden="true" />
+                <DesktopIcon name="Unlink" />
                 Remove from ticketd…
               </DropdownMenuItem>
             )}
@@ -860,7 +850,7 @@ function Library({
                 variant="destructive"
                 onSelect={() => setPurging(file)}
               >
-                <Trash2 aria-hidden="true" />
+                <DesktopIcon name="Trash2" />
                 {file.purge_state === "pending"
                   ? "Finish deleting…"
                   : "Delete permanently…"}
@@ -930,7 +920,11 @@ function Library({
               onChange={chooseTagFilter}
               fileTypes={{
                 options: Object.entries(FILE_TYPE_LABELS).map(
-                  ([value, label]) => ({ value, label, icon: <File /> }),
+                  ([value, label]) => ({
+                    value,
+                    label,
+                    icon: <DesktopIcon name="File" />,
+                  }),
                 ),
                 selected: fileType,
                 onSelect: (value) => {
@@ -992,7 +986,7 @@ function Library({
               aria-keyshortcuts={ariaKeyShortcuts("attachments-add")}
               onClick={() => setPicker(true)}
             >
-              <Plus aria-hidden="true" />
+              <DesktopIcon name="Plus" />
             </IconButton>
           )}
         </>
@@ -1058,7 +1052,7 @@ function Library({
   };
   const empty = (
     <EmptyState
-      icon={<Paperclip />}
+      icon={<DesktopIcon name="Paperclip" />}
       title={emptyCopy("attachments").title}
       description={emptyCopy("attachments").sentence}
     />
@@ -1066,7 +1060,7 @@ function Library({
   const quarantineCopy = emptyCopy("attachments-quarantine");
   const emptyQuarantine = (
     <EmptyState
-      icon={<Archive />}
+      icon={<DesktopIcon name="Archive" />}
       title={quarantineCopy.title}
       description={quarantineCopy.sentence}
     />

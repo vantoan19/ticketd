@@ -16,14 +16,8 @@ import {
   type Ref,
   type RefObject,
 } from "react";
-import {
-  ChevronDown,
-  ChevronUp,
-  Info,
-  Search,
-  WrapText,
-  X,
-} from "lucide-react";
+import { WrapText } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
@@ -590,7 +584,7 @@ function TextLines({
               : undefined
           }
         >
-          <Info aria-hidden="true" />
+          <DesktopIcon name="Info" />
           {note}
         </p>
       )}
@@ -689,7 +683,7 @@ function ViewBarFind({
         {finding ? (
           <>
             <span className="view-bar-search">
-              <Search aria-hidden="true" />
+              <DesktopIcon name="Search" />
               <Input
                 ref={inputRef}
                 variant="inline"
@@ -724,17 +718,17 @@ function ViewBarFind({
               disabled={count === 0}
               onClick={() => onStep(-1)}
             >
-              <ChevronUp aria-hidden="true" />
+              <DesktopIcon name="ChevronUp" />
             </IconButton>
             <IconButton
               label="Next match"
               disabled={count === 0}
               onClick={() => onStep(1)}
             >
-              <ChevronDown aria-hidden="true" />
+              <DesktopIcon name="ChevronDown" />
             </IconButton>
             <IconButton label="Close find" onClick={onClose}>
-              <X aria-hidden="true" />
+              <DesktopIcon name="X" />
             </IconButton>
           </>
         ) : (
@@ -744,7 +738,7 @@ function ViewBarFind({
             aria-keyshortcuts="Meta+F /"
             onClick={onOpen}
           >
-            <Search aria-hidden="true" />
+            <DesktopIcon name="Search" />
             Find
           </Button>
         )}

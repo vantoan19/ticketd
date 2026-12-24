@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { GitMerge } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { RadioGroup } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
@@ -122,7 +122,7 @@ export function MergeAttachmentDialog({
       title="Merge into another file"
       description={`${source.display_name} becomes an older version of the file you pick. Links to it keep working.`}
       primaryLabel="Merge"
-      primaryIcon={<GitMerge />}
+      primaryIcon={<DesktopIcon name="GitMerge" />}
       submitShortcut
       blockedReason={busy ? "Merging…" : selected ? null : "Choose a file."}
       initialFocus={search}
