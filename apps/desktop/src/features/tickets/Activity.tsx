@@ -65,7 +65,7 @@ import {
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { useCopyText } from "@/components/ui/use-copy-text";
-import { Bot, ChevronDown, MessageSquare } from "lucide-react";
+import { Bot, MessageSquare } from "lucide-react";
 import { m } from "motion/react";
 import { Presence } from "@/components/ui/motion";
 import { exitTransition } from "@/lib/motion-tokens";
@@ -1086,11 +1086,9 @@ function RecoveredActivity({
           {earlierOpen ? "Hide" : "Show"}{" "}
           {plural(earlierCount, "earlier update")}
         </span>
-        <ChevronDown
-          aria-hidden="true"
-          className="ui-spine-chevron"
-          data-open={earlierOpen || undefined}
-        />
+        <span className="ui-spine-chevron" data-open={earlierOpen || undefined}>
+          <DesktopIcon name="ChevronDown" size={14} />
+        </span>
       </button>
     </SpineRow>
   );
@@ -1347,7 +1345,16 @@ function RecoveredActivity({
                     name={author ?? ""}
                     decorative
                   />
-                ) : undefined
+                ) : (
+                  <DesktopIcon
+                    name={
+                      author && item.note.origin?.actor !== "Person"
+                        ? "Bot"
+                        : "MessageSquare"
+                    }
+                    size={14}
+                  />
+                )
               }
               label={
                 author
