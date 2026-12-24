@@ -166,3 +166,18 @@
   background: transparent;
   box-shadow: none;
 }
+.ui-dialog[data-surface="create"]
+  .dialog-shell-footer
+  .ui-button-outline:hover {
+  background: var(--hover);
+}
+.create-description :is(.slate-editor, textarea):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 4px;
+}
+.create-description :is(.slate-editor, textarea):focus-visible {
+  border-radius: var(--radius-segment);
+}
+.ui-dialog[data-surface="create"] .editor-controls .ui-button {
+  color: var(--icon-foreground);
+}

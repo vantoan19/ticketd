@@ -97,3 +97,17 @@
   font-size: var(--text-reading);
   line-height: var(--text-reading-line);
 }
+/* On a selected row a tag keeps a fill that reads over the row's. */
+:is(:root[data-theme="dark"], [data-theme-preview="dark"])
+  .ticket-rows
+  li:has(.ticket-select input:checked)
+  .ui-badge-ticket-tag.ui-badge:not(
+    [data-tag-look="outline"],
+    [data-tag-look="tint"],
+    [data-tag-look="solid"]
+  ) {
+  background: var(--card);
+}
+.ticket-rows[data-loading] > li::after {
+  background: var(--hairline);
+}
