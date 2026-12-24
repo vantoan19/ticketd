@@ -1,5 +1,5 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { FolderOpen, Globe, Plus, Terminal } from "lucide-react";
 import { useRef } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -84,7 +84,7 @@ export function TabsPlusMenu({
             aria-label="New tab"
             disabled={disabled}
           >
-            <Plus aria-hidden="true" />
+            <DesktopIcon name="Plus" size="inherit" />
           </Button>
         </DropdownMenuTrigger>
       </Tooltip>
@@ -104,14 +104,14 @@ export function TabsPlusMenu({
             onNewTerminal();
           }}
         >
-          <Terminal aria-hidden="true" />
+          <DesktopIcon name="Terminal" size="inherit" />
           <span>Terminal</span>
           <DropdownMenuShortcut>
             {shortcutLabel("tabs-new-terminal")}
           </DropdownMenuShortcut>
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={handleChooseFolder}>
-          <FolderOpen aria-hidden="true" />
+          <DesktopIcon name="FolderOpen" size="inherit" />
           <span>Terminal in…</span>
         </DropdownMenuItem>
         {showBrowser && onNewBrowser && (
@@ -121,7 +121,7 @@ export function TabsPlusMenu({
               onNewBrowser();
             }}
           >
-            <Globe aria-hidden="true" />
+            <DesktopIcon name="Globe" size="inherit" />
             <span>Browser</span>
           </DropdownMenuItem>
         )}
