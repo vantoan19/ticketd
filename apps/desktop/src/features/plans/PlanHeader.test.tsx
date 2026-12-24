@@ -102,7 +102,7 @@ test("condenses Plan view switch to a dropdown on narrow headers while keeping t
   act(() => {
     for (const callback of callbacks) {
       callback(
-        [{ contentRect: { width: 640 } } as ResizeObserverEntry],
+        [{ contentRect: { width: 900 } } as ResizeObserverEntry],
         {} as ResizeObserver,
       );
     }
