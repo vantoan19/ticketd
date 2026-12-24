@@ -103,7 +103,7 @@ export function TicketBlockersPopover({
         align="start"
         aria-label="Blockers"
         variant="form-footer"
-        className="ticket-blockers-popover"
+        data-blockers=""
         onKeyDown={(event) => {
           if (!readOnly) addBlockerKey(event, addBlocker);
         }}
