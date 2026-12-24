@@ -1494,3 +1494,8 @@
     padding-top: 8px;
   }
 }
+
+/* While a name is edited, its field runs close up to the actions. */
+.attachment-preview > .ui-pane-header:has(.attachment-rename) {
+  gap: 4px;
+}
