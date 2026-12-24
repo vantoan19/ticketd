@@ -773,9 +773,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.flow-card[data-unset] .flow-card-title {
-  color: var(--muted-foreground);
-}
 .flow-card-status {
   display: flex;
   align-items: center;
@@ -1462,7 +1459,7 @@
   justify-self: end;
 }
 [data-management-pane] .flow-condition {
-  grid-template-columns: 76px minmax(0, 1fr) auto;
+  grid-template-columns: 76px minmax(0, 1fr) 24px;
 }
 [data-management-pane] .flow-condition-value {
   flex-direction: column;
@@ -1477,9 +1474,10 @@
   align-items: start;
 }
 [data-management-pane] .flow-condition > strong {
+  padding-top: 7px;
   color: var(--muted-foreground);
   font-weight: 400;
-  line-height: 32px;
+  line-height: var(--text-ui-line);
 }
 
 /* A schedule's time sits beside its name, and the week takes one row under it. */
@@ -1501,7 +1499,6 @@
 
 /* A step without its agent asks for one in the colour of what needs you. */
 [data-management-pane] .flow-panel-section .ui-button[data-unset],
-[data-management-pane] .flow-panel-section .ui-button[data-unset] svg,
 [data-management-pane] .detail-header .auto-left {
   color: var(--icon-caution);
 }
@@ -1529,4 +1526,95 @@
   line-height: var(--text-reading-line);
   font-weight: 500;
   color: var(--foreground);
+}
+
+/* The panel's controls are 28px, its pick buttons and fields 32px. */
+[data-management-pane] .flow-panel-head button {
+  width: 28px;
+  height: 28px;
+  color: var(--icon-foreground);
+}
+[data-management-pane]
+  .flow-panel-section
+  .ui-button:not([data-size="compact"]) {
+  height: 28px;
+}
+[data-management-pane] .flow-panel-section .ui-button:has(.flow-pick-text) {
+  height: 32px;
+}
+[data-management-pane] .flow-panel-section button:has(.flow-pick-text) svg {
+  width: 14px;
+  height: 14px;
+  color: var(--icon-foreground);
+}
+[data-management-pane] .flow-panel-section .flow-condition [data-size^="icon"] {
+  width: 28px;
+  min-width: 28px;
+  height: 32px;
+  /* The design lets the remove button reach 4px into the panel's side. */
+  margin-inline-end: -4px;
+  padding: 0;
+}
+[data-management-pane] .flow-card .flow-card-menu .ui-button {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  color: var(--icon-foreground);
+}
+[data-management-pane] .flow-card-title .ui-badge {
+  font-weight: 400;
+}
+[data-management-pane] .flow-panel-section > label {
+  line-height: var(--text-ui-line);
+}
+[data-management-pane] .flow-panel-section [data-slot="segmented-control"] {
+  width: 100%;
+  grid-auto-columns: 1fr;
+}
+[data-management-pane]
+  .flow-panel-section
+  [data-slot="segmented-control"]
+  [aria-checked="false"] {
+  color: var(--muted-foreground);
+}
+[data-management-pane] .flow-panel-section .flow-days .ui-button {
+  font-weight: 400;
+}
+
+/* The recovery switch is the header's small switch. */
+[data-management-pane] .auto-recovery [data-slot="switch"] {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+}
+[data-management-pane] .auto-recovery [data-slot="switch-track"] {
+  width: 30px;
+  height: 18px;
+  padding: 2px;
+  background: var(--well);
+  box-shadow: 0 0 0 1px var(--input);
+}
+[data-management-pane] .auto-recovery [data-slot="switch-thumb"] {
+  width: 14px;
+  height: 14px;
+  translate: none;
+  box-shadow: none;
+}
+[data-management-pane]
+  .auto-recovery
+  [data-state="checked"]
+  [data-slot="switch-track"] {
+  background: var(--primary);
+  box-shadow: none;
+}
+[data-management-pane]
+  .auto-recovery
+  [data-state="checked"]
+  [data-slot="switch-thumb"] {
+  background: var(--primary-foreground);
+  translate: 12px;
+}
+/* Stacked in a column, a choice keeps its own height. */
+[data-management-pane] .flow-condition-value > * {
+  flex: none;
 }
