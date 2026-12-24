@@ -2686,6 +2686,9 @@ button.web-source-pill {
   overflow: hidden;
 }
 /* Remove shows on hover or focus, over the chip's end. */
+.chat-new .chat-chip > button:first-child {
+  gap: 8px;
+}
 .chat-chip > button[data-chat-link-remove] {
   position: absolute;
   top: 0;
@@ -4838,6 +4841,19 @@ button.web-source-pill {
 .chat-guide-note {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+.chat-guide-note .project-icon {
+  border-radius: calc(var(--radius-segment) - 1px);
+}
+.chat-guide-popover .ui-popover-footer {
+  gap: 8px;
+  padding: 8px;
+}
+.chat-guide-popover .ui-popover-footer .ui-button:not([data-variant="default"]) {
+  padding-inline: 8px;
+}
+.chat-guide-popover .ui-popover-footer .ui-button-primary {
+  padding-inline: 12px;
 }
 .detail-actions > [data-subagent-level] {
   gap: 4px;

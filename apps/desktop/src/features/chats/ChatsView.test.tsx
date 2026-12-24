@@ -7824,7 +7824,7 @@ test("New Chat resolves the first-message guide again as Project links change", 
   );
   const popover = await screen.findByRole("dialog", { name: "Workflow guide" });
   expect(
-    within(popover).getByText("Set for Storefront (from linked Project)"),
+    within(popover).getByText("Storefront · Matched by linked Project"),
   ).toBeTruthy();
   expect(
     within(popover).queryByRole("button", { name: "Open guide" }),
