@@ -1923,15 +1923,18 @@ button.chat-steps:hover .chat-step-command {
 .chat-crumb-path > [data-slot="return-crumb"],
 .chat-crumb-path > [data-slot="return-crumb"] > [data-slot="button"] {
   color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 400;
 }
 .chat-crumb-separator,
 .chat-crumb-path > [data-slot="return-crumb"] > span:last-child {
   color: var(--disabled-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chat-crumb-path > [data-slot="return-crumb"] > [data-slot="button"] > svg {
+  color: var(--foreground);
 }
 
 .chat-crumb-path > [data-slot="return-crumb"] > [data-slot="button"]:hover {

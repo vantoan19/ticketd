@@ -1,5 +1,6 @@
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
+  useContext,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -40,7 +41,11 @@ import {
 } from "@/features/chats/diff-review-drafts";
 import { draftOf } from "@/features/chats/drafts";
 import { DocumentTabStage } from "@/features/tabs/DocumentTabStage";
-import { TicketTabIcon } from "@/features/tabs/MainObjectTabsPanel";
+import {
+  TicketListName,
+  TicketTabIcon,
+} from "@/features/tabs/MainObjectTabsPanel";
+import { ReadsContext } from "@/lib/workspace-reads/reads-context";
 import { TabsPanel, type TabsPanelItem } from "@/features/tabs/TabsPanel";
 import { RecordTabStage } from "@/features/tabs/RecordTabStage";
 import { isEditablePanelTarget } from "@/features/tabs/tab-targets";
@@ -242,6 +247,7 @@ export function ChatTabsPanel({
     return map;
   }, [chat.links]);
   const { tabItem } = runtime;
+  const hasReads = useContext(ReadsContext) !== null;
   const items = useMemo<TabsPanelItem[]>(() => {
     const list: TabsPanelItem[] = tabState.open.map((tab) => {
       const special = tabItem(tab);
@@ -262,6 +268,11 @@ export function ChatTabsPanel({
         title: tab.title,
         preview: tab.preview,
         icon: tabIcon(tab, ticketStatusByRef),
+        ...(tab.kind === "record" &&
+          tab.recordKind === "ticket" &&
+          hasReads && {
+            listName: <TicketListName reference={tab.reference ?? tab.id} />,
+          }),
         ...(diskPath && {
           tooltip: diskPath,
           extraContextMenu: () => (
@@ -287,6 +298,7 @@ export function ChatTabsPanel({
   }, [
     tabState.open,
     tabItem,
+    hasReads,
     besideReference,
     ticketStatusByRef,
     chat.folder.path,
