@@ -885,6 +885,14 @@
 .chat-ai [data-chat-file-opener] .file-card-open {
   padding: 0;
 }
+.chat-ai [data-chat-file-opener] .file-card:has(button:hover) {
+  box-shadow: 0 0 0 1px var(--control-boundary);
+}
+/* The card clips its own buttons' rings, so it wears the ring itself. */
+.chat-ai [data-chat-file-opener] .file-card:has(button:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
 .chat-ai [data-chat-file-opener] .file-card-band {
   flex-direction: row;
   align-items: center;
@@ -2686,6 +2694,9 @@ button.web-source-pill {
   overflow: hidden;
 }
 /* Remove shows on hover or focus, over the chip's end. */
+.chat-new .chat-chip > button:first-child {
+  gap: 8px;
+}
 .chat-chip > button[data-chat-link-remove] {
   position: absolute;
   top: 0;
@@ -4021,12 +4032,14 @@ button.web-source-pill {
 
 [data-chat-rail] .rail-list,
 [data-chat-rail] .rail-sublist {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
   margin: 0;
   padding: 0;
   list-style: none;
+}
+[data-chat-rail] .rail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 
 [data-chat-rail] .rail-list[hidden] {
@@ -4838,6 +4851,23 @@ button.web-source-pill {
 .chat-guide-note {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+.chat-guide-note .project-icon {
+  border-radius: calc(var(--radius-segment) - 1px);
+}
+[data-slot="popover-content"][aria-label="Workflow guide"] .ui-popover-footer {
+  gap: 8px;
+  padding: 8px;
+}
+[data-slot="popover-content"][aria-label="Workflow guide"]
+  .ui-popover-footer
+  .ui-button:not([data-variant="default"]) {
+  padding-inline: 8px;
+}
+[data-slot="popover-content"][aria-label="Workflow guide"]
+  .ui-popover-footer
+  .ui-button-primary {
+  padding-inline: 12px;
 }
 .detail-actions > [data-subagent-level] {
   gap: 4px;

@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { WrapText } from "lucide-react";
-import { Check, Copy, PanelTopOpen } from "@/features/chats/icons";
+import { Check, Copy, PanelTopOpen, WrapText } from "@/features/chats/icons";
 import { Button } from "@/components/ui/button";
 import type { ChatOutput } from "./chat-file-tabs";
 import { IconButton } from "@/components/ui/icon-button";

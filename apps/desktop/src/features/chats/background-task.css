@@ -96,6 +96,11 @@
 .task-log-actions {
   margin-inline-end: -8px;
 }
+.task-log-title-row > button,
+.task-log-actions > button {
+  gap: 8px;
+  padding-inline: 8px;
+}
 .task-log-meta {
   display: flex;
   flex-wrap: wrap;

@@ -150,7 +150,7 @@ test("a changed file displays an in-app unified diff with external open secondar
     },
     { fileDiff, openFile },
   );
-  expect(await screen.findByText("11 unchanged lines")).toBeTruthy();
+  expect(await screen.findByText("@@ -12,1 +12,1 @@")).toBeTruthy();
   const diff = screen.getByRole("region", {
     name: "Unified diff for src/app.ts",
   });
@@ -252,7 +252,7 @@ test("marks and scrolls to target diff line across hunks and re-scrolls on repea
     </ChatClientContext>,
   );
 
-  await screen.findByText("9 unchanged lines");
+  await screen.findByText("@@ -10,3 +10,3 @@");
   const diff = screen.getByRole("region", {
     name: "Unified diff for src/app.ts",
   });
@@ -343,7 +343,7 @@ test("falls back to oldLine when targetLine only exists on a removed line", asyn
     </ChatClientContext>,
   );
 
-  await screen.findByText("4 unchanged lines");
+  await screen.findByText("@@ -5,2 +5,1 @@");
   const target = document.querySelector<HTMLElement>("[data-target-line]");
   expect(target?.dataset.kind).toBe("remove");
   expect(target?.dataset.line).toBe("6");
