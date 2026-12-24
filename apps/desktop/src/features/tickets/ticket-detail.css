@@ -118,6 +118,20 @@
   > .detail-document:not(.grid) {
   padding: 24px 24px 80px;
 }
+/* The narrowest page packs its property chips and keeps the title's room. */
+.ticket-detail[data-width~="max-519"] .detail-document .ticket-context-line {
+  --context-gap: 4px;
+}
+.ticket-detail[data-width~="max-519"] .detail-document .editor-title textarea {
+  min-height: 32px;
+}
+.ticket-detail[data-width~="max-519"]
+  .detail-document
+  .ticket-context-line
+  .ui-badge-ticket-tag.ui-badge[data-tag-size="property"] {
+  padding-inline: 8px;
+  gap: 4px;
+}
 .ticket-detail[data-width~="max-519"]
   .detail-scroll
   > .detail-content

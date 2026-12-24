@@ -170,7 +170,7 @@ function GuidePopover({
                 {guide?.title ?? "No workflow guide"}
               </span>
             </div>
-            <p className="chat-guide-note mt-1 flex items-center gap-1 text-muted-foreground">
+            <p className="chat-guide-note mt-2 flex items-center gap-2 text-muted-foreground">
               {projectId && projectName && (
                 <ProjectIcon
                   project={{ id: projectId, title: projectName }}
@@ -179,19 +179,19 @@ function GuidePopover({
               )}
               <span className="wrap-anywhere">
                 {override
-                  ? `Set for ${projectName}${matchedBy ? ` (from ${matchedBy})` : ""}`
+                  ? `${projectName}${matchedBy ? ` · Matched by ${matchedBy}` : ""}`
                   : project
                     ? `Workspace default · inherited by ${project.name}`
                     : "Workspace default"}
               </span>
             </p>
-            <small className="chat-guide-note mt-1 block text-muted-foreground">
+            <small className="chat-guide-note mt-2 block text-muted-foreground">
               {override
                 ? [
                     defaultTitle &&
-                      `Overrides Workspace default (“${defaultTitle}”).`,
+                      `Replaces the workspace guide “${defaultTitle}”.`,
                     guide
-                      ? "Sent with your first message and stays fixed for this Chat."
+                      ? "This guide stays fixed from your first message."
                       : "No workflow guide will be sent with your first message.",
                   ]
                     .filter(Boolean)

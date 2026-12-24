@@ -48,6 +48,14 @@
   min-width: var(--header-control-height);
   min-height: var(--header-control-height);
 }
+/* A phone-width header gives the position arrows less room. */
+:where(.ticket-detail[data-width~="max-480"])
+  .detail-header.ui-pane-header
+  .list-position
+  > .ui-button[data-size] {
+  width: 24px;
+  min-width: 24px;
+}
 /* Space between the action groups; the design draws no rule there. */
 .ticket-header-divider {
   width: 1px;
@@ -148,6 +156,28 @@
   gap: 8px;
   padding-inline: 12px;
   box-shadow: none;
+}
+/* A narrow peek keeps Open ticket as its icon; the name stays for readers. */
+:where(.ticket-detail[data-width~="max-480"])
+  .detail-actions.detail-actions:has([data-open-ticket]) {
+  gap: 2px;
+  margin-inline-start: 0;
+}
+:where(.ticket-detail[data-width~="max-480"])
+  .detail-actions
+  [data-open-ticket][data-open-ticket] {
+  width: 30px;
+  gap: 0;
+  padding: 0;
+  background: transparent;
+  font-size: 0;
+}
+:where(.ticket-detail[data-width~="max-480"])
+  .detail-actions
+  [data-open-ticket]
+  svg {
+  width: 16px;
+  height: 16px;
 }
 
 /* The open ticket menu says so itself; its button takes no fill. */

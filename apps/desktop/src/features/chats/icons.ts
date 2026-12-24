@@ -91,6 +91,7 @@ export const Trash2 = desktopGlyph("Trash2");
 export const Unlink = desktopGlyph("Unlink");
 export const Unplug = desktopGlyph("Unplug");
 export const UserRound = desktopGlyph("UserRound");
+export const WrapText = desktopGlyph("TextWrap");
 export const Workflow = desktopGlyph("Workflow");
 export const Wrench = desktopGlyph("Wrench");
 export const X = desktopGlyph("X");
