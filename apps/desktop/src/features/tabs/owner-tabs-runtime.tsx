@@ -1,4 +1,4 @@
-import { Globe, LoaderCircle } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   useCallback,
   useEffect,
@@ -479,13 +479,13 @@ export function useOwnerTabsRuntime({
         return {
           ...(browserAsks[tab.key] && { mark: "asks" as const }),
           icon: browserLoading[tab.key] ? (
-            <LoaderCircle
-              size={15}
-              className="animate-spin"
-              aria-hidden="true"
-            />
+            <span className="contents">
+              <span className="inline-flex animate-spin">
+                <DesktopIcon name="LoaderCircle" size={15} />
+              </span>
+            </span>
           ) : (
-            <Globe size={15} aria-hidden="true" />
+            <DesktopIcon name="Globe" size={15} />
           ),
           ...(tooltip && { tooltip, tooltipAlways: true }),
         };

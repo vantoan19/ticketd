@@ -360,3 +360,36 @@
   padding: 12px;
   border-radius: var(--radius-card);
 }
+
+@media (max-width: 680px) {
+  .sync-compare {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .sync-compare-field {
+    padding-top: 8px;
+  }
+  .sync-compare-choices > [data-slot="choice-tiles"] {
+    gap: 8px;
+  }
+  .sync-compare [data-slot="choice-tile"] {
+    padding: 8px;
+  }
+}
+/* A long text starts beside its radio and runs under it. */
+@media (max-width: 520px) {
+  .sync-compare [data-slot="choice-tile"]:has(.sync-body) > span:first-child {
+    position: relative;
+    display: block;
+  }
+  .sync-compare
+    [data-slot="choice-tile"]:has(.sync-body)
+    [data-slot="choice-tile-radio"] {
+    position: absolute;
+    inset: 0 auto auto 0;
+    display: inline-block;
+  }
+  .sync-compare .sync-body {
+    text-indent: 20px;
+  }
+}

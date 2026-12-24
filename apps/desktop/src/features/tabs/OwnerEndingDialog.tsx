@@ -1,5 +1,5 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import type { ReactNode, RefObject } from "react";
-import { Archive, Trash2 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import type { MainObjectOwner } from "@/lib/api/bindings/MainObjectOwner";
@@ -60,7 +60,13 @@ export function OwnerEndingDialog({
       title={ownerEndingDialogTitle(owner, action)}
       {...(subtitle && { description: subtitle })}
       primaryLabel={ownerEndingPrimaryLabel(owner, action)}
-      primaryIcon={action === "trash" ? <Trash2 /> : <Archive />}
+      primaryIcon={
+        action === "trash" ? (
+          <DesktopIcon name="Trash2" size="inherit" />
+        ) : (
+          <DesktopIcon name="Archive" size="inherit" />
+        )
+      }
       primaryVariant="destructive"
       cancelLabel="Cancel"
       initialFocus="cancel"

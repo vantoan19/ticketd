@@ -4711,3 +4711,12 @@ button.web-source-pill {
     padding-block: 6px 10px;
   }
 }
+.chat-pop-title.chat-guide-title {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  font-weight: 500;
+}
+.chat-guide-note {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}

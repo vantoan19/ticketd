@@ -180,3 +180,27 @@
 .ui-dialog:has(.agent-skill-folder) .dialog-shell-footer {
   background: var(--popover);
 }
+
+@media (max-width: 680px) {
+  .ui-dialog:has(.sync-summary, .sync-pending, .sync-compare) {
+    top: 12px;
+    width: calc(100vw - 24px);
+    max-height: calc(100dvh - 24px);
+  }
+}
+@media (max-width: 520px) {
+  .ui-dialog:has(.sync-summary, .sync-pending, .sync-compare)
+    .dialog-shell-note:not(:empty) {
+    flex: 1 1 100%;
+  }
+  .ui-dialog:has(.sync-summary, .sync-pending, .sync-compare)
+    .dialog-shell-form
+    .dialog-shell-footer {
+    gap: 8px;
+    padding: 12px 16px;
+  }
+  .ui-dialog:has(.sync-summary) .dialog-shell-form .sync-summary {
+    grid-template-columns: minmax(0, 90px) minmax(0, 1fr);
+    gap: 8px 12px;
+  }
+}
