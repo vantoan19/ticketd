@@ -447,6 +447,9 @@
   align-items: center;
   margin: 12px 0 16px;
 }
+.plan-workspace .record-tab-ticket-body .ticket-context-line {
+  margin-block-end: 18px;
+}
 .record-tab-ticket-body
   .ticket-context-line
   :is(.ticket-tags-row, .ticket-context-property) {

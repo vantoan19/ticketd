@@ -74,6 +74,7 @@
 }
 :where([data-width~="max-860"])
   .plan-header
+  .ui-pane-header-actions
   :is([role="radio"], .ui-button-outline) {
   padding-inline: 8px;
 }
