@@ -466,17 +466,18 @@ it("notices saved changes beneath a focused draft and offers reload", async () =
   expect(screen.getByText(/Saved content changed/)).toBeTruthy();
   const writes = vi.mocked(documents.save).mock.calls.length;
   fireEvent.click(screen.getByRole("button", { name: "Compare and resolve" }));
-  const comparison = screen.getByRole("dialog", {
-    name: "Compare Document edits",
+  await act(async () => {
+    await import("./CompareDialog");
   });
-  expect(
-    within(comparison).getByRole("region", { name: "Saved content" })
-      .textContent,
-  ).toContain("Changed externally");
-  expect(
-    within(comparison).getByRole("region", { name: "Your draft" }).textContent,
-  ).toContain("Local draft");
-  fireEvent.click(within(comparison).getByRole("button", { name: "Cancel" }));
+  const comparison = screen.getByRole("dialog", { name: COMPARE });
+  const passage = within(comparison).getByRole("region", {
+    name: "Opening text",
+  });
+  expect(passage.textContent).toContain("Changed externally");
+  expect(passage.textContent).toContain("Local draft");
+  fireEvent.click(
+    within(comparison).getByRole("button", { name: "Keep editing" }),
+  );
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(editor).toHaveProperty("value", "Local draft");
   expect(documents.save).toHaveBeenCalledTimes(writes);
@@ -486,9 +487,17 @@ it("notices saved changes beneath a focused draft and offers reload", async () =
   expect(editor).toHaveProperty("value", "Local draft");
 });
 
-function saveConflictingDraft() {
+const COMPARE = "Compare your draft with the saved Document";
+async function openCompare() {
   fireEvent.click(screen.getByRole("button", { name: "Compare and resolve" }));
-  fireEvent.click(screen.getByRole("button", { name: "Save my draft" }));
+  await act(async () => {
+    await import("./CompareDialog");
+  });
+  return screen.getByRole("dialog", { name: COMPARE });
+}
+async function saveConflictingDraft() {
+  const comparison = await openCompare();
+  fireEvent.click(within(comparison).getByRole("button", { name: "Save" }));
 }
 it("preserves an unrelated saved title when saving over a conflicting body", async () => {
   vi.useFakeTimers();
@@ -520,7 +529,7 @@ it("preserves an unrelated saved title when saving over a conflicting body", asy
   await act(async () => {
     await vi.advanceTimersByTimeAsync(2000);
   });
-  saveConflictingDraft();
+  await saveConflictingDraft();
   await act(async () => {});
   expect(vi.mocked(documents.save).mock.calls[1]?.slice(1, 4)).toEqual([
     "External title",
@@ -887,30 +896,20 @@ it("requires a fresh comparison after a new body conflict and preserves saved ti
     target: { value: "Local draft" },
   });
   await tick(2000);
-  fireEvent.click(screen.getByRole("button", { name: "Compare and resolve" }));
-  const comparison = screen.getByRole("dialog", {
-    name: "Compare Document edits",
-  });
-  expect(within(comparison).getByText("First saved body")).toBeTruthy();
+  const comparison = await openCompare();
+  expect(comparison.textContent).toContain("First saved body");
   await tick(2000);
-  expect(
-    screen.queryByRole("dialog", { name: "Compare Document edits" }),
-  ).toBeNull();
+  expect(screen.queryByRole("dialog", { name: COMPARE })).toBeNull();
   expect(documents.save).toHaveBeenCalledTimes(1);
   expect(screen.getByLabelText("Your thought")).toHaveProperty(
     "value",
     "Local draft",
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "Compare and resolve" }));
-  const revised = screen.getByRole("dialog", {
-    name: "Compare Document edits",
-  });
-  expect(within(revised).getByText("Second saved body")).toBeTruthy();
+  const revised = await openCompare();
+  expect(revised.textContent).toContain("Second saved body");
   await tick(2000);
-  fireEvent.click(
-    within(revised).getByRole("button", { name: "Save my draft" }),
-  );
+  fireEvent.click(within(revised).getByRole("button", { name: "Save" }));
   await act(async () => {});
   expect(vi.mocked(documents.save).mock.calls[1]?.slice(1, 4)).toEqual([
     "External 3",
@@ -1277,7 +1276,7 @@ it("sends the loaded revision and keeps the draft when the save is stale", async
     "Typed",
   );
   vi.mocked(documents.save).mockResolvedValue({ ...stored, body: "Typed" });
-  saveConflictingDraft();
+  await saveConflictingDraft();
   await tick(0);
   expect(vi.mocked(documents.save).mock.calls[1]?.[4]).toBe("later");
 });
@@ -1291,22 +1290,23 @@ it("asks again when the saved version changes before an overwrite succeeds", asy
   const input = screen.getByLabelText("Your thought");
   fireEvent.change(input, { target: { value: "Local edits" } });
   await tick(400);
-  fireEvent.click(screen.getByRole("button", { name: "Compare and resolve" }));
-  expect(screen.getByText("First competing version")).toBeTruthy();
+  expect((await openCompare()).textContent).toContain(
+    "First competing version",
+  );
 
   vi.mocked(documents.show).mockResolvedValue({
     ...stored,
     body: "Newer competing version",
     updated_at: "second",
   });
-  fireEvent.click(screen.getByRole("button", { name: "Save my draft" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await tick(0);
   expect(documents.save).toHaveBeenCalledTimes(2);
   expect(vi.mocked(documents.save).mock.calls[1]?.[4]).toBe("first");
   expect(input).toHaveProperty("value", "Local edits");
-  fireEvent.click(screen.getByRole("button", { name: "Compare and resolve" }));
-  expect(screen.getByText("Newer competing version")).toBeTruthy();
-  expect(screen.queryByText("First competing version")).toBeNull();
+  const again = await openCompare();
+  expect(again.textContent).toContain("Newer competing version");
+  expect(again.textContent).not.toContain("First competing version");
   await tick(400);
   expect(documents.save).toHaveBeenCalledTimes(2);
 });
@@ -1414,9 +1414,7 @@ it("says nothing is saved and explains a blocked Back to work while the conflict
     target: { value: "Typed" },
   });
   await tick(2400);
-  expect(screen.getByRole("status").textContent).toContain(
-    "Not saved — changed elsewhere",
-  );
+  expect(screen.getByRole("status").textContent).toContain("Unsaved draft");
   fireEvent.click(screen.getByRole("button", { name: "Back to work" }));
   expect(close).not.toHaveBeenCalled();
   const notice = screen
@@ -1719,7 +1717,7 @@ it("shows the usual notice when the summary was changed elsewhere, and keeps the
   expect(screen.getByText(/Saved content changed/)).toBeTruthy();
   expect(summaryField().value).toBe("Mine");
   vi.mocked(documents.save).mockResolvedValue({ ...stored, summary: "Mine" });
-  saveConflictingDraft();
+  await saveConflictingDraft();
   await tick(0);
   const retry = vi.mocked(documents.save).mock.calls[1];
   expect(retry?.[4]).toBe("later");
