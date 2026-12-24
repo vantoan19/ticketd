@@ -1769,6 +1769,29 @@
   background: var(--recessed);
 }
 
+/* Editing in place marks the text with one line at its left edge, not a ring around it. */
+.document-workspace
+  .document-main
+  .document-body
+  .markdown-editor[data-chrome="floating"]:has(.rich-document:focus-visible) {
+  position: relative;
+  outline: none;
+}
+.document-workspace
+  .document-main
+  .document-body
+  .markdown-editor[data-chrome="floating"]:has(
+    .rich-document:focus-visible
+  )::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 -12px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--ring);
+  pointer-events: none;
+}
+
 .ui-popover:has([aria-label="Insert block"]) {
   padding: 8px;
 }
@@ -1979,6 +2002,9 @@
 }
 [data-slot="popover-content"]:has(.editor-bubble) {
   padding: 5px;
+}
+[data-slot="popover-content"]:has(.editor-bubble[data-document-selection]) {
+  padding: 4px;
 }
 [data-slot="popover-content"] .editor-bubble button {
   width: 28px;
