@@ -1,26 +1,24 @@
 /* A background task's Log & Details tab and its Step badge (T-UB609 revision 2). */
 
 /* ---------- Originating Step badge --------------------------------------- */
+/* A step that started a background task ends in plain words, like any other
+   step: "· Completed · 1m 6s". */
 .task-badge {
   display: inline-flex;
   flex: none;
   align-items: center;
   gap: 4px;
-  height: 20px;
-  padding: 0 4px 0 8px;
-  border-radius: var(--radius-pill);
-  background: var(--recessed);
+  border-radius: var(--radius-segment);
   color: var(--muted-foreground);
-  /* The recessed fill matches dark surfaces; the edge keeps it visible, as the
-     secondary button does. */
-  box-shadow: var(--shadow-border-base);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.task-badge::before {
+  content: "·";
+}
 .task-badge:hover {
-  background: var(--accent);
   color: var(--foreground);
 }
 .task-badge:focus-visible {
@@ -30,14 +28,9 @@
 .task-badge-sep {
   color: var(--faint);
 }
-.task-badge-state {
-  color: var(--foreground);
-}
 .task-badge-state[data-outcome] {
+  color: var(--foreground);
   font-weight: 500;
-}
-.task-badge-clock {
-  font-family: var(--font-mono);
 }
 .task-badge-chevron {
   color: var(--muted-foreground);

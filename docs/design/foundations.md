@@ -7,7 +7,7 @@ Canonical hex, pixel, shadow, and spring definitions live in [`apps/desktop/src/
 - **Flat documents:** Do not wrap individual properties, empty states, or relationship sections in cards. Reserve elevated cards for decision cards, management summaries, Board cards, and floating overlays. Separate document sections with space and headings, never horizontal rules.
 - **Quiet chrome:** Ticket status group headers are quiet 36px rows without bands or rules. Code blocks and recessed notices use `--recessed`. Docked panels share the workspace canvas.
 - **Approved deviations from the Vercel reference:**
-  - Sidebar navigation rows use 32px height (`--sidebar-row-height`) and 14px/20px Geist (`400` inactive, `500` active) with calm secondary-tinted ink. Sidebar section labels (`Projects`, `Plans`, `Context`, and Settings groups) use medium 12px secondary text (`--muted-foreground`) in both themes with generous spacing above each group. Counts and search hints use secondary text.
+  - The sidebar is 260px wide. Its rows are 30px high with a 1px gap, in 14px/20px Geist ink at weight 400, current or not. Group labels (`Projects`, `Plans`, `Context`) are 14px/20px secondary text. Counts are 13px/18px secondary text, search hints 12px, and icons use `--icon-foreground`.
   - Single-status views (e.g. `Ready` or a single-status filter) omit status group headers and render a one-line caption under the pane title.
   - Tag pills carry a shadow-boundary ring (`--shadow-border-base`) so they remain distinct in dark mode; links use `--link-foreground`.
   - Selected option tiles use a 2px edge rather than a fill change.
@@ -60,7 +60,7 @@ Canonical hex, pixel, shadow, and spring definitions live in [`apps/desktop/src/
 ## Tag appearance, groups, and icons
 
 - **Shared vocabulary and looks:** Every tag starts `Neutral` and may choose `Red`, `Orange`, `Yellow`, `Green`, `Teal`, or `Purple` (≥ 4.5:1 text, ≥ 3:1 meaningful outlines in both themes) plus an optional one-line description. Each tag group (and `Other tags`) picks one look: `Dot`, `Outline`, `Tint` (default for new groups), or `Solid` (`Other tags` defaults to `Dot`).
-- **Pill geometry:** 20px high (`2px 7px` padding) on list rows and board cards; 22px high (`3px 8px`) in ticket properties; 16px caption with 4px marker gap and `+N` focusable overflow popover listing hidden tags in group → colored → neutral vocabulary order.
+- **Pill geometry:** 20px high (`2px 8px` padding) on list rows and board cards; 22px high (`3px 8px`) in ticket properties; 16px caption with 4px marker gap and `+N` focusable overflow popover listing hidden tags in group → colored → neutral vocabulary order.
 - **Icon-only compact surfaces:** Tags with a built-in glyph (96 glyphs across 8 headings in a 320px keyboard-navigable icon picker) or uploaded static thumbnail render icon-only (`16px` beside list titles, `14px` on board cards and two-line navigators, `24px` hit target) with accessible name `"{Group}: {name}"` and hover/focus tooltip. Pickers, ticket property bars, Settings, filters, and conflict reviews always pair the icon with its text name. When the first group uses icons, reserve an aligned 24px slot between list reference and title.
 - **Conflict review on scope/move:** Creating a group, moving a tag into a group, or expanding a group's collection scope previews overlapping assignments (including Trash and quarantine), requires an explicit per-item resolution before enabling Apply, refreshes if assignments changed during review, and offers Undo in the status line.
 

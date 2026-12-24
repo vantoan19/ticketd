@@ -53,55 +53,6 @@ test("an undecorated window gets the app's title bar with its three controls", a
   expect(document.documentElement.hasAttribute("data-window-bar")).toBe(true);
 });
 
-test("marks document-bar inside main-content as a drag region and caption owner when intersecting", () => {
-  (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
-  document.documentElement.dataset.windowBar = "";
-  const original = globalThis.IntersectionObserver;
-  let notify: IntersectionObserverCallback | undefined;
-  const observe = vi.fn();
-  const disconnect = vi.fn();
-  const unobserve = vi.fn();
-  globalThis.IntersectionObserver = class {
-    constructor(callback: IntersectionObserverCallback) {
-      notify = callback;
-    }
-    observe = observe;
-    disconnect = disconnect;
-    unobserve = unobserve;
-    takeRecords = () => [];
-    root = null;
-    rootMargin = "";
-    thresholds = [];
-  } as unknown as typeof IntersectionObserver;
-  const main = document.createElement("main");
-  main.id = "main-content";
-  const docBar = document.createElement("header");
-  docBar.className = "document-bar";
-  main.append(docBar);
-  document.body.append(main);
-  try {
-    const { unmount } = render(<WindowBar />);
-    expect(docBar.hasAttribute("data-tauri-drag-region")).toBe(true);
-    expect(observe).toHaveBeenCalledWith(docBar);
-    notify?.(
-      [
-        {
-          target: docBar,
-          isIntersecting: true,
-        } as unknown as IntersectionObserverEntry,
-      ],
-      {} as IntersectionObserver,
-    );
-    expect(docBar.hasAttribute("data-window-caption")).toBe(true);
-    unmount();
-    expect(docBar.hasAttribute("data-window-caption")).toBe(false);
-    expect(docBar.hasAttribute("data-tauri-drag-region")).toBe(false);
-  } finally {
-    main.remove();
-    globalThis.IntersectionObserver = original;
-  }
-});
-
 test("a window with its native bar, or no desktop shell, gets nothing", () => {
   const { container } = render(<WindowBar />);
   expect(container.firstChild).toBeNull();

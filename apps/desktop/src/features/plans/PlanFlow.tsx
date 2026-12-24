@@ -973,7 +973,7 @@ export function PlanFlow({
           <Button
             variant="default"
             size="compact"
-            data-open
+            data-open-ticket
             onClick={() => {
               selectCard(current.reference);
               onOpen(current.reference, { title: current.title });
