@@ -3027,9 +3027,8 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 /* The icon stays where it is; the label, already faded, is clipped by the row. */
 .sidebar[data-collapsed] .sidebar-nav button {
   position: relative;
-  justify-content: center;
   gap: 0;
-  padding: 0;
+  padding: 0 7px;
 }
 .sidebar[data-collapsed] .sidebar-group {
   padding-top: 8px;
@@ -3967,7 +3966,13 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 @media (max-width: 767px) {
   [data-mobile="true"].sidebar {
     width: min(280px, calc(100vw - 32px));
-    padding: 0 12px 12px;
+    padding: 0 12px;
+  }
+  /* The last action's icon lines up with the counts above it. */
+  [data-mobile="true"].sidebar
+    .sidebar-footer-actions
+    > [data-sync-status-trigger] {
+    left: calc(100% - var(--header-control-height) - 2px);
   }
   .ticket-personal-actions {
     margin-left: auto;
