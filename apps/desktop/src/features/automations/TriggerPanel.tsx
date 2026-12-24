@@ -194,19 +194,15 @@ function ScheduleFields({
         </div>
       ) : (
         <div className="flow-panel-section">
-          <label htmlFor={id}>At</label>
-          <div className="flow-inline">
-            <Input
-              id={id}
-              type="time"
-              aria-label="Time"
-              value={schedule.time}
-              onChange={(event) =>
-                onChange({ ...schedule, time: event.target.value })
-              }
-            />
-            <span>on</span>
-          </div>
+          <label htmlFor={id}>Time</label>
+          <Input
+            id={id}
+            type="time"
+            value={schedule.time}
+            onChange={(event) =>
+              onChange({ ...schedule, time: event.target.value })
+            }
+          />
           <div className="flow-days" role="group" aria-label="Days">
             {WEEKDAYS.map((day) => {
               const chosen = schedule.weekdays.includes(day);
@@ -229,7 +225,7 @@ function ScheduleFields({
                     })
                   }
                 >
-                  {dayName(day).charAt(0)}
+                  {dayName(day).slice(0, 2)}
                 </Button>
               );
             })}

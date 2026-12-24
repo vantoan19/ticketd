@@ -51,7 +51,7 @@ function SelectTrigger({
     <SelectPrimitive.Trigger
       data-slot="select-trigger"
       data-size={size}
-      data-variant={variant}
+      data-variant={variant === "default" ? undefined : variant}
       data-readonly={readOnly || undefined}
       onKeyDown={(event) => {
         onKeyDown?.(event);
