@@ -178,6 +178,7 @@ export function ProjectFormDialog({
 
   return (
     <DialogShell
+      size="sm"
       open={open}
       onOpenChange={onOpenChange}
       {...(onExitComplete && { onExitComplete })}
@@ -226,7 +227,7 @@ export function ProjectFormDialog({
       }
       onSubmit={() => void save()}
     >
-      <FieldGroup>
+      <FieldGroup data-project-form="">
         {!project && (
           <FolderPicker
             label="Repository folder"

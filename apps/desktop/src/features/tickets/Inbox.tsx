@@ -167,7 +167,7 @@ function SnoozeButton({
         aria-keyshortcuts={ariaKeyShortcuts("inbox-remind")}
         {...props}
       >
-        <Clock aria-hidden="true" />
+        <DesktopIcon name="Clock" size={14} />
         {label}
         <ButtonKeyHint>{shortcutLabel("inbox-remind")}</ButtonKeyHint>
       </Button>

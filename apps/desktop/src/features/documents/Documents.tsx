@@ -751,16 +751,12 @@ export function Documents({
   /** Everything the arrow keys visit, in order: Documents, and the headers that fold them. */
   const rovingItems: string[] = [];
   const currentRows = groups.flatMap((group) =>
-    groupedByTag
-      ? group.documents
-      : groupOpen(group.key)
-        ? firstRows(group.key, group.documents)
-        : [],
+    groupedByTag || groupOpen(group.key) ? group.documents : [],
   );
   const scopeRows = showTrash
     ? trash
     : searching
-      ? [...firstRows("titles", titleHits), ...bodyHits]
+      ? [...titleHits, ...bodyHits]
       : view === "current"
         ? [...groupPins, ...currentRows, ...finished.rows, ...unlinked.rows]
         : [...groupPins, ...unpinned(sorted ? all : recent)];
@@ -775,10 +771,7 @@ export function Documents({
     : null;
   const tagRows = tagSections?.groups.flatMap(({ key, items }) =>
     groupOpen(key)
-      ? firstRows(key, items).map((doc) => ({
-          doc,
-          id: tagOccurrence(key, doc.id),
-        }))
+      ? items.map((doc) => ({ doc, id: tagOccurrence(key, doc.id) }))
       : [],
   );
   const visibleRows = tagRows?.map(({ doc }) => doc) ?? scopeRows;
@@ -806,7 +799,19 @@ export function Documents({
       rovingItems.push("group:unlinked");
       rovingItems.push(...unlinked.rows.map((doc) => doc.id));
     }
-  } else rovingItems.push(...visibleRows.map((doc) => doc.id));
+  } else {
+    // The arrow keys skip the title matches that are still folded away.
+    const folded = new Set(
+      searching && !showTrash
+        ? titleHits
+            .slice(firstRows("titles", titleHits).length)
+            .map((d) => d.id)
+        : [],
+    );
+    rovingItems.push(
+      ...visibleRows.filter((doc) => !folded.has(doc.id)).map((doc) => doc.id),
+    );
+  }
   const roving = useGroupedListFocus(
     navigator,
     rovingItems,
