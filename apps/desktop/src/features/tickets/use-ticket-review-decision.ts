@@ -47,13 +47,6 @@ export function orderPrerequisiteBlockers(
   ];
 }
 
-/** Move to Done uses paper when prerequisite blockers remain open. */
-export function reviewDoneButtonVariant(
-  openBlockerCount: number,
-): "paper" | "default" {
-  return openBlockerCount > 0 ? "paper" : "default";
-}
-
 export function openBlockersLabel(openBlockerCount: number): string {
   return `${plural(openBlockerCount, "blocker")} still open`;
 }

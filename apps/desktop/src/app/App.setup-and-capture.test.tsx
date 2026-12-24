@@ -1970,7 +1970,9 @@ test("Workspace graph filters count matching records while retaining structural 
   expect(within(graph).getByText("2 tickets, 0 Documents")).toBeTruthy();
   await user.keyboard("{Escape}");
   await user.click(within(graph).getByRole("radio", { name: "List" }));
-  expect(within(graph).getByText(/Showing 2 of 2 items/)).toBeTruthy();
+  // A graph shown whole is counted once, by the header.
+  expect(within(graph).getByText("2 items · 1 connection")).toBeTruthy();
+  expect(within(graph).queryByText(/Showing 2 of 2 items/)).toBeNull();
   expect(
     graph.querySelectorAll(".cgraph-scroll .cgraph-rows > li"),
   ).toHaveLength(2);
@@ -1981,7 +1983,6 @@ test("Workspace graph filters count matching records while retaining structural 
   await vi.waitFor(() =>
     expect(within(graph).getByText("1 item · 0 connections")).toBeTruthy(),
   );
-  expect(within(graph).getByText(/Showing 1 of 1 item/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Search"), { target: { value: "" } });
   for (const [before, next] of [
     ["Tickets", "Documents"],
@@ -1995,7 +1996,6 @@ test("Workspace graph filters count matching records while retaining structural 
     await vi.waitFor(() =>
       expect(within(graph).getByText("1 item · 0 connections")).toBeTruthy(),
     );
-    expect(within(graph).getByText(/Showing 1 of 1 item/)).toBeTruthy();
     expect(
       graph.querySelectorAll(".cgraph-scroll .cgraph-rows > li"),
     ).toHaveLength(1);

@@ -570,7 +570,7 @@ test("Undo of Inbox completion is guarded by the returned completion revision", 
   );
 });
 
-test("T-UB731: In review entry uses paper for Move to Done while blockers remain and promotes once resolved", async () => {
+test("T-UB731: In review entry keeps Move to Done as the main button while blockers remain", async () => {
   const signal = fakeChangeSignal();
   const openTicket = vi.fn();
   const blockedTicket = ticket(false, {
@@ -640,7 +640,7 @@ test("T-UB731: In review entry uses paper for Move to Done while blockers remain
   );
 
   const done = await screen.findByRole("button", { name: "Move to Done" });
-  expect(done.getAttribute("data-variant")).toBe("paper");
+  expect(done.getAttribute("data-variant")).toBe("default");
   expect((done as HTMLButtonElement).disabled).toBe(false);
 
   const blockerBtn = screen.getByRole("button", {

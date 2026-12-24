@@ -138,7 +138,6 @@ export function WorktreeOptions({
   const branchFrom = useRef<HTMLButtonElement>(null);
   const returning = useRef(false);
   const base = refLabel(options.base_ref);
-  const baseName = base.slice(base.lastIndexOf("/") + 1);
 
   function showOptions() {
     returning.current = true;
@@ -164,13 +163,12 @@ export function WorktreeOptions({
             type="button"
             variant="ghost"
             size="compact"
-            className="max-w-40 min-w-0 shrink"
-            aria-label={`Worktree options: From ${baseName}`}
-            aria-description={baseName === base ? undefined : base}
+            className="max-w-66 min-w-0 shrink"
+            aria-label={`Worktree options: From ${base}`}
             disabled={disabled}
           >
             <GitBranch aria-hidden />
-            <span className="truncate">From {baseName}</span>
+            <span className="truncate">From {base}</span>
             <ChevronDown aria-hidden />
           </Button>
         </PopoverTrigger>

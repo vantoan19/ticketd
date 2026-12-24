@@ -347,7 +347,7 @@ test("the split moment: a Workspace in Drive is joined by default even when Star
   });
   expect(separate.getAttribute("aria-checked")).toBe("false");
   expect(separate.textContent).toContain(
-    "Your Drive then holds two Workspaces, and they can't be merged later.",
+    "The Workspaces in your Drive stay separate. You can’t merge them later.",
   );
   expect(screen.getByText("Your Drive already has a Workspace")).toBeTruthy();
   expect(
@@ -384,12 +384,10 @@ test("a download that replaces the Workspace asks once and reports any replaceme
   const dialog = await screen.findByRole("dialog", {
     name: "Replace this Workspace?",
   });
-  expect(dialog.textContent).toContain(
-    "Downloads “ticketd” from you@example.com’s Google Drive.",
-  );
+  expect(dialog.textContent).toContain("Downloads “ticketd” from Drive.");
   const [consequence] = within(dialog).getAllByRole("note");
   expect(consequence?.textContent).toContain(
-    "This replaces everything in this Workspace on this computer",
+    "This replaces everything in the local Workspace",
   );
   expect(dialog.textContent).toContain("A safety backup is saved first.");
   expect(dialog.textContent).toContain(
