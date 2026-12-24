@@ -236,3 +236,21 @@
   .plan-overview-column {
   gap: 32px;
 }
+.plan-overview-switch-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 4px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.main-object-workspace:has(> .main-details-column:not([hidden]))
+  .plan-overview-switch-progress {
+  display: none;
+}
+:where([data-width~="max-430"]) .plan-overview-switch-progress svg {
+  display: none;
+}

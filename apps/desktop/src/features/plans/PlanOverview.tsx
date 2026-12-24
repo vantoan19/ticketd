@@ -22,6 +22,7 @@ import { plansClient, type Plan } from "@/lib/api/plans";
 import { matchesShortcut } from "@/lib/shortcuts";
 import { useWaitingDelay } from "@/lib/waiting";
 import { useVisible } from "@/lib/workspace-reads";
+import { PlanRing } from "./PlanProgress";
 import { PlanOverviewWrapUp } from "./PlanOverviewWrapUp";
 import { PlanTicketsRail } from "./PlanTicketsRail";
 import type { ReportPlanActivity } from "./plan-last-look";
@@ -166,6 +167,13 @@ export function PlanOverview({
           },
         ]}
       />
+      {/* A full page without Details still says how far the Plan is. */}
+      {!narrow && view && totalCount > 0 && (
+        <span className="plan-overview-switch-progress">
+          <PlanRing name={current.name} counts={view.counts} decorative />
+          {doneCount} of {totalCount} done
+        </span>
+      )}
       {narrow && view ? (
         <span className="plan-overview-switch-summary">
           {doneCount} of {totalCount} done

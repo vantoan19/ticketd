@@ -186,6 +186,9 @@
   padding: 8px 12px;
   border-radius: var(--radius);
   background: var(--recessed);
-  font-size: var(--text-preview);
-  line-height: var(--text-preview-line);
+  font-size: var(--text-code);
+  line-height: var(--text-code-line);
+}
+.ticket-decision-card .ticket-report-meta [data-complete] > svg {
+  color: var(--icon-positive);
 }

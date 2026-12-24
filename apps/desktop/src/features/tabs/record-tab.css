@@ -90,7 +90,7 @@
 .record-tab-plan-body .plan-overview-title {
   font-size: var(--text-ticket-title-compact);
   line-height: var(--text-ticket-title-compact-line);
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: var(--text-ticket-title-tracking);
 }
 

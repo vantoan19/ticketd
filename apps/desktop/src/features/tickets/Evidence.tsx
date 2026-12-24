@@ -572,6 +572,11 @@ export function Evidence({
           />
           {items.length > 0 && (
             <>
+              {ordinaryTotal > 1 && (
+                <div className="evidence-tray-subheading" aria-hidden="true">
+                  Verifications &amp; Git artifacts ({ordinaryTotal})
+                </div>
+              )}
               {/* WebKit can drop list semantics when the CSS hides the markers. */}
               <ol
                 id={artifactsId}

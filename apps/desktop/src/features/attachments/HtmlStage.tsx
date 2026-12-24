@@ -804,7 +804,7 @@ function HtmlReport({
           <div className="m-auto flex w-full max-w-md min-w-0 flex-col gap-4 rounded-(--radius-panel) bg-(--surface) p-4 sm:p-6">
             <h3
               id={externalLinkTitle}
-              className="text-(length:--text-title) leading-(--text-title-line) font-semibold"
+              className="text-(length:--text-title) leading-(--text-title-line) font-medium"
             >
               Open external link?
             </h3>

@@ -4,4 +4,12 @@
  * Why the last sync run could not use the storage. Local work is kept in
  * every one of them.
  */
-export type SyncRecovery = "folder_missing" | "authorization_expired" | "storage_full" | "offline" | "rate_limited" | "service_changed" | "cli_unavailable" | "error";
+export type SyncRecovery =
+  | "folder_missing"
+  | "authorization_expired"
+  | "storage_full"
+  | "offline"
+  | "rate_limited"
+  | "service_changed"
+  | "cli_unavailable"
+  | "error";

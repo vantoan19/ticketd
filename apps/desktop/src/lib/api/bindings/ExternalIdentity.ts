@@ -4,4 +4,4 @@
  * An issue's immutable record key on its provider. It must be stable across
  * every account and site. Never match issues by display text.
  */
-export type ExternalIdentity = { provider: string, id: string, };
+export type ExternalIdentity = { provider: string; id: string };

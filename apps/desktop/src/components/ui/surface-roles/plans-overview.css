@@ -43,7 +43,7 @@
 .plan-overview-progress-count {
   font-size: var(--text-reading-heading);
   line-height: var(--text-doc-line);
-  font-weight: 600;
+  font-weight: 500;
 }
 .plan-overview-strip-track {
   border-radius: var(--radius-segment);

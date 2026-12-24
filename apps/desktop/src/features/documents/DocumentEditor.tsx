@@ -9,6 +9,8 @@ import {
   useMemo,
   useRef,
   useState,
+  lazy,
+  Suspense,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -40,7 +42,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Field, FieldLabel, FieldTitle } from "@/components/ui/field";
+import { Field, FieldLabel } from "@/components/ui/field";
 import { Badge } from "@/components/ui/badge";
 import { Reference } from "@/components/ui/reference";
 import { Input } from "@/components/ui/input";
@@ -111,6 +113,9 @@ import "./documents.css";
  * card variant. Save state stays in the header, context in the footer, and a
  * failed save keeps the same editor and recovery decisions in place.
  */
+// Its Markdown reader is the editor's, loaded only when two versions are compared.
+const CompareDialog = lazy(() => import("./CompareDialog"));
+
 function DocumentSurface({
   capture,
   compact = false,
@@ -538,6 +543,10 @@ function RecoveredDocumentEditor({
     recovered?.external ?? null,
   );
   const [compareEdits, setCompareEdits] = useState(false);
+  // What the Document said when the edit began, to tell who changed which passage.
+  const [compareBase, setCompareBase] = useState<Snapshot | null>(
+    recovered?.external ? (recovered.saved ?? null) : null,
+  );
   const compareTrigger = useRef<HTMLButtonElement>(null);
   // The draft "Reload saved content" threw away, offered back for a few seconds.
   const [discarded, setDiscarded] = useState<Snapshot | null>(
@@ -655,6 +664,7 @@ function RecoveredDocumentEditor({
         setSummary(snapshot.draft.summary);
         setSuggestion(snapshot.draft.suggestion);
         setExternal(snapshot.external);
+        setCompareBase(snapshot.external ? snapshot.saved : null);
         setDiscarded(snapshot.discarded);
         setStatus("Draft restored");
       })
@@ -997,7 +1007,8 @@ function RecoveredDocumentEditor({
       externalRef.current = next;
       externalRevision.current = document.updated_at;
       setExternal(next);
-      setStatus("Not saved — changed elsewhere");
+      setCompareBase(saved.current);
+      setStatus("Unsaved draft");
       return false;
     }
     // Nothing unsaved is at risk: refresh silently, keeping any unrelated dirty field.
@@ -1779,10 +1790,7 @@ function RecoveredDocumentEditor({
         <Alert ref={noticeRef} tabIndex={-1} tone="attention">
           <AlertDescription>
             Saved content changed while you were editing. Your draft is still
-            here.{" "}
-            {modalCapture
-              ? "Reload saved content or save your draft."
-              : "Reload saved content or compare both versions before saving your draft."}
+            here, and nothing is saved until you choose.
             {blockedLeaving && " Resolve the conflict before leaving."}
           </AlertDescription>
           <AlertActions
@@ -1967,7 +1975,7 @@ function RecoveredDocumentEditor({
       className="document-reader-status"
       data-tone="attention"
     >
-      Not saved — changed elsewhere
+      Unsaved draft
     </span>
   ) : failed ? (
     <span
@@ -2063,61 +2071,23 @@ function RecoveredDocumentEditor({
         )
       }
     >
-      {external && compareEdits && (
-        <DialogShell
-          open
-          onOpenChange={setCompareEdits}
-          title="Compare Document edits"
-          description="Saving your draft replaces the conflicting saved content. Cancel returns to editing."
-          size="lg"
-          primaryLabel="Save my draft"
-          initialFocus="cancel"
-          blockedReason={null}
-          onSubmit={saveOverExternal}
-          returnFocus={compareTrigger}
-        >
-          <div className="grid gap-4 sm:grid-cols-2">
-            {[
-              { name: "Saved content", value: external },
-              { name: "Your draft", value: { title, summary, body } },
-            ].map(({ name, value }) => (
-              <section
-                key={name}
-                aria-label={name}
-                className="grid min-w-0 content-start gap-3"
-              >
-                <h3 className="font-medium">{name}</h3>
-                {title !== external.title && (
-                  <Field>
-                    <FieldTitle>Title</FieldTitle>
-                    <span className="wrap-anywhere">
-                      {value.title || "Empty"}
-                    </span>
-                  </Field>
-                )}
-                {summary !== external.summary && (
-                  <Field>
-                    <FieldTitle>Summary</FieldTitle>
-                    <span className="wrap-anywhere">
-                      {value.summary || "Empty"}
-                    </span>
-                  </Field>
-                )}
-                <Field>
-                  <FieldTitle>Markdown</FieldTitle>
-                  <pre
-                    role="region"
-                    aria-label={`${name} Markdown`}
-                    tabIndex={0}
-                    className="q-scroll max-h-60 overflow-auto whitespace-pre-wrap wrap-anywhere font-mono"
-                  >
-                    {value.body || "Empty"}
-                  </pre>
-                </Field>
-              </section>
-            ))}
-          </div>
-        </DialogShell>
+      {external && compareBase && compareEdits && (
+        <Suspense>
+          <CompareDialog
+            base={compareBase}
+            draft={{ title, summary, body }}
+            saved={external}
+            returnFocus={compareTrigger}
+            onClose={() => setCompareEdits(false)}
+            onSave={(merged) => {
+              draft.current = { ...draft.current, ...merged };
+              setTitle(merged.title);
+              setSummary(merged.summary);
+              setBody(merged.body);
+              saveOverExternal();
+            }}
+          />
+        </Suspense>
       )}
       {reader && compact && (
         <header
