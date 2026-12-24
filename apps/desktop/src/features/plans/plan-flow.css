@@ -254,8 +254,18 @@
 .plan-map-card[aria-pressed="true"] .plan-map-meta > span:first-child {
   color: var(--foreground);
 }
-.plan-map .plan-map-meta .ticket-agent-signal {
-  gap: 4px;
+.plan-map .plan-map-meta .ticket-agent-signal-label {
+  color: var(--map-icon);
+}
+.plan-map
+  .plan-map-meta
+  .ticket-agent-signal[data-waiting]
+  .ticket-agent-signal-label {
+  color: var(--plan-alert);
+}
+.plan-map .plan-map-meta .ticket-agent-signal .chat-spin {
+  width: 12px;
+  height: 12px;
 }
 .plan-map-lines {
   position: absolute;
@@ -332,9 +342,8 @@
   font-style: normal;
 }
 .plan-map-list {
-  width: min(388px, calc(100vw - 24px));
-  padding: 8px;
-  border-radius: var(--radius-panel);
+  width: min(380px, calc(100vw - 32px));
+  padding: 4px;
 }
 .plan-map-list-title {
   margin: 0;

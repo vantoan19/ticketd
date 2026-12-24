@@ -94,8 +94,9 @@ export function buildFlowMap(
     from.down.push(to);
   }
   const newestFirst = (left: FlowItem, right: FlowItem) =>
-    right.reference.localeCompare(left.reference, undefined, { numeric: true });
+    right.reference.localeCompare(left.reference);
   const roots: FlowItem[] = [];
+  // Cards beside one parent keep the order of their columns.
   for (const item of items) {
     // Beside the blocker one column back when there is one, so the line is short.
     const parent =
@@ -104,7 +105,6 @@ export function buildFlowMap(
     if (parent) parent.children.push(item);
     else roots.push(item);
   }
-  for (const item of items) item.children.sort(newestFirst);
   roots.sort(
     (left, right) =>
       Number(!left.down.length) - Number(!right.down.length) ||

@@ -1,7 +1,9 @@
 import {
   memo,
+  type ComponentProps,
   useCallback,
   useContext,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -24,6 +26,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tooltip } from "@/components/ui/tooltip";
 import { WaitingGate } from "@/components/ui/waiting";
 import {
   liveTicketAgents,
@@ -43,7 +46,7 @@ import { describeFailure } from "@/lib/api/describe-failure";
 import type { PlanFlowSnapshot } from "@/lib/api/plans";
 import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { graphMarkdownLink } from "@/lib/record-link";
-import { matchesShortcut } from "@/lib/shortcuts";
+import { matchesShortcut, shortcutLabel } from "@/lib/shortcuts";
 import { useWaitingDelay } from "@/lib/waiting";
 import { skip, useRead } from "@/lib/workspace-reads";
 import {
@@ -117,6 +120,27 @@ function GroupMark({ group, status }: { group: string; status: string }) {
   );
 }
 
+/**
+ * A card with its right-click menu. It takes the ref and handlers its Tooltip
+ * hands it and passes them on, so both share one button.
+ */
+function FlowButton({
+  menu,
+  label,
+  ...props
+}: ComponentProps<"button"> & { label: string; menu: () => ReactNode }) {
+  return (
+    <ContextMenuTarget
+      label={label}
+      ring="card"
+      selected={props["aria-pressed"] === true}
+      menu={menu}
+    >
+      <button {...props} />
+    </ContextMenuTarget>
+  );
+}
+
 // Only the cards whose own state changes rerender while selection moves.
 const FlowCard = memo(function FlowCard({
   item,
@@ -146,38 +170,41 @@ const FlowCard = memo(function FlowCard({
 }) {
   const { reference, title, status, group } = item;
   const why = flowWhy(item);
+  const nameId = useId();
   const setCard = useCallback(
     (node: HTMLButtonElement | null) => registerCard(reference, node),
     [reference, registerCard],
   );
   const open = (options?: RecordClickOptions) => {
     selectCard(reference);
-    onOpen(reference, options);
+    if (options) onOpen(reference, options);
+    else onOpen(reference);
   };
   return (
-    <ContextMenuTarget
-      label={`${reference} actions`}
-      ring="card"
-      selected={selected}
-      menu={() => (
-        <GraphNodeMenuRows
-          open={{ key: "↵", onSelect: () => open() }}
-          reference={reference}
-          markdownLink={graphMarkdownLink("ticket", reference, reference)}
-        />
-      )}
+    <Tooltip
+      content={`${title} · ${why}`}
+      shortcut={shortcutLabel("flow-open")}
+      deferKeyboardFocus
     >
-      <button
+      <FlowButton
+        label={`${reference} actions`}
+        menu={() => (
+          <GraphNodeMenuRows
+            open={{ key: "↵", onSelect: () => open() }}
+            reference={reference}
+            markdownLink={graphMarkdownLink("ticket", reference, reference)}
+          />
+        )}
         type="button"
         className="plan-map-card"
         ref={setCard}
         style={{ top }}
         data-step={reference}
         data-adjacent={adjacent || undefined}
+        aria-labelledby={`${nameId}-reference ${nameId}-title`}
         aria-description={`${why}. Enter to open.`}
         aria-pressed={selected}
         aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Home End / Enter"
-        title={`${title} · ${why}`}
         tabIndex={tabStop ? 0 : -1}
         onClick={(event: MouseEvent) => {
           selectCard(reference);
@@ -188,7 +215,7 @@ const FlowCard = memo(function FlowCard({
         onKeyDown={(event) => onKeyDown(event, reference)}
       >
         <span className="plan-map-meta">
-          <span>{reference}</span>
+          <span id={`${nameId}-reference`}>{reference}</span>
           <span data-group={group}>
             <GroupMark group={group} status={status} />
             {agents.length ? (
@@ -201,7 +228,7 @@ const FlowCard = memo(function FlowCard({
             )}
           </span>
         </span>
-        <strong>{title}</strong>
+        <strong id={`${nameId}-title`}>{title}</strong>
         <span className="plan-map-why">
           {item.waitsOn.length ? (
             <DesktopIcon name="CornerDownRight" size={14} />
@@ -210,8 +237,8 @@ const FlowCard = memo(function FlowCard({
           ) : null}
           {why}
         </span>
-      </button>
-    </ContextMenuTarget>
+      </FlowButton>
+    </Tooltip>
   );
 });
 
@@ -252,15 +279,12 @@ function FlowLinks({
       <>
         <span>{word}</span>
         {links.map((link) => (
-          <button
-            type="button"
-            key={link.reference}
-            title={link.title}
-            onClick={() => onGo(link)}
-          >
-            {link.reference}
-            {link.outside && <i>outside Plan</i>}
-          </button>
+          <Tooltip key={link.reference} content={link.title}>
+            <button type="button" onClick={() => onGo(link)}>
+              {link.reference}
+              {link.outside && <i>outside Plan</i>}
+            </button>
+          </Tooltip>
         ))}
       </>
     );
@@ -271,34 +295,30 @@ function FlowLinks({
         <PopoverTrigger asChild>
           <button type="button">{`${links.length} tickets`}</button>
         </PopoverTrigger>
-        <PopoverContent
-          variant="list"
-          side="top"
-          align="start"
-          className="plan-map-list"
-        >
-          <p className="plan-map-list-title">
-            {reference} {word === "Needs" ? "waits for" : "unlocks"}
-          </p>
-          <div>
-            {links.map((link) => (
-              <button
-                type="button"
-                key={link.reference}
-                data-jump={link.reference}
-                title={link.title}
-                onKeyDown={moveInList}
-                onClick={() => {
-                  setOpen(false);
-                  onGo(link);
-                }}
-              >
-                <GroupMark group={link.group} status={link.status} />
-                <small>{link.reference}</small>
-                <span>{link.title}</span>
-                {link.outside && <i>outside Plan</i>}
-              </button>
-            ))}
+        <PopoverContent variant="list" side="top" align="start">
+          <div className="plan-map-list">
+            <p className="plan-map-list-title">
+              {reference} {word === "Needs" ? "waits for" : "unlocks"}
+            </p>
+            <div>
+              {links.map((link) => (
+                <button
+                  type="button"
+                  key={link.reference}
+                  data-jump={link.reference}
+                  onKeyDown={moveInList}
+                  onClick={() => {
+                    setOpen(false);
+                    onGo(link);
+                  }}
+                >
+                  <GroupMark group={link.group} status={link.status} />
+                  <small>{link.reference}</small>
+                  <span>{link.title}</span>
+                  {link.outside && <i>outside Plan</i>}
+                </button>
+              ))}
+            </div>
           </div>
         </PopoverContent>
       </Popover>
@@ -322,8 +342,7 @@ export function PlanFlow({
   openTicket?: string | null;
   /** The Plan's members, for the ids that running agents are listed under. */
   tickets?:
-    | ReadonlyArray<{ id?: string | undefined; reference: string }>
-    | undefined;
+    ReadonlyArray<{ id?: string | undefined; reference: string }> | undefined;
   readPlace?: () => FlowPlace | undefined;
   onPlaceChange?: (place: FlowPlace) => void;
   emptyPlan?: ReactNode;
@@ -334,6 +353,7 @@ export function PlanFlow({
   );
   const [branch, setBranch] = useState(() => readPlace?.()?.branch);
   const [finding, setFinding] = useState(false);
+  const headingId = useId();
   const pendingReveal = useRef<string | null>(null);
   const [seenOpenTicket, setSeenOpenTicket] = useState<string | null>(
     openTicket,
@@ -615,13 +635,12 @@ export function PlanFlow({
       scrollRef.current.scrollLeft = saved.left ?? 0;
     }
   }, [active, snapshot, readPlace]);
-  // With nothing saved, the selected card starts in view, once it has its place.
+  // With no scroll saved, the selected card starts in view, once it has its place.
   useLayoutEffect(() => {
     if (!layout.cards.size || revealed.current) return;
     revealed.current = true;
-    if (selectedRef.current && !scrollRef.current?.scrollTop)
-      reveal(selectedRef.current);
-  }, [layout, reveal]);
+    if (current && !scrollRef.current?.scrollTop) reveal(current.reference);
+  }, [current, layout, reveal]);
   useLayoutEffect(() => {
     const reference = pendingReveal.current;
     if (reference && cards.current.has(reference)) {
@@ -732,7 +751,7 @@ export function PlanFlow({
       )}
       {snapshot && (
         <div className="plan-map-top">
-          <strong title={`${done} done out of ${counted} tickets`}>
+          <strong>
             {done} of {counted} done
           </strong>
           <progress aria-label="Plan completion" value={done} max={counted} />
@@ -787,7 +806,6 @@ export function PlanFlow({
             <PopoverContent
               variant="list"
               align="end"
-              className="plan-map-list"
               aria-label="Find in Flow"
               onCloseAutoFocus={(event) => {
                 // A chosen ticket takes focus itself.
@@ -795,22 +813,24 @@ export function PlanFlow({
                   event.preventDefault();
               }}
             >
-              <ChoiceList
-                label="Find in Flow"
-                searchPlaceholder="Find by ID or title…"
-                groups={map.items.map((item) => ({
-                  value: item.reference,
-                  reference: item.reference,
-                  label: item.title,
-                }))}
-                onSelect={(reference) => {
-                  setFinding(false);
-                  const item = map.byReference.get(reference);
-                  if (branch && item && !ordered.includes(item))
-                    changeBranch(undefined, reference);
-                  else goTo(reference);
-                }}
-              />
+              <div className="plan-map-list plan-map-search">
+                <ChoiceList
+                  label="Find in Flow"
+                  searchPlaceholder="Find by ID or title…"
+                  groups={map.items.map((item) => ({
+                    value: item.reference,
+                    reference: item.reference,
+                    label: item.title,
+                  }))}
+                  onSelect={(reference) => {
+                    setFinding(false);
+                    const item = map.byReference.get(reference);
+                    if (branch && item && !ordered.includes(item))
+                      changeBranch(undefined, reference);
+                    else goTo(reference);
+                  }}
+                />
+              </div>
             </PopoverContent>
           </Popover>
         </div>
@@ -829,10 +849,14 @@ export function PlanFlow({
       >
         <div className="plan-map-grid" ref={gridRef}>
           {flow.columns.map((column, index) => (
-            <div key={names[index]} className="plan-map-well">
+            <section
+              key={names[index]}
+              className="plan-map-well"
+              aria-labelledby={`${headingId}-${index}`}
+            >
               <div className="plan-map-head">
                 <h2>
-                  <strong>{names[index]}</strong>{" "}
+                  <strong id={`${headingId}-${index}`}>{names[index]}</strong>{" "}
                   <small>{snapshot ? column.length : "…"}</small>
                 </h2>
                 <span>{captions[index]}</span>
@@ -866,7 +890,7 @@ export function PlanFlow({
                   <p>No tickets here</p>
                 )}
               </div>
-            </div>
+            </section>
           ))}
           <svg className="plan-map-lines" aria-hidden="true" ref={linesRef}>
             {lines.map((line) => (
@@ -916,26 +940,26 @@ export function PlanFlow({
       </div>
       {current && (
         <footer className="plan-map-foot">
-          <button
-            type="button"
-            title={`Show ${current.reference} in Flow`}
-            aria-label={`Locate ${current.reference}`}
-            onClick={() =>
-              reveal(current.reference, { center: true, focus: true })
-            }
-          >
-            <DesktopIcon name="LocateFixed" />
-            <span>{current.reference}</span>
-            <strong>{current.title}</strong>
-          </button>
+          <Tooltip content={`Show ${current.reference} in Flow`}>
+            <button
+              type="button"
+              aria-label={`Locate ${current.reference}`}
+              onClick={() =>
+                reveal(current.reference, { center: true, focus: true })
+              }
+            >
+              <DesktopIcon name="LocateFixed" />
+              <span>{current.reference}</span>
+              <strong>{current.title}</strong>
+            </button>
+          </Tooltip>
           <div className="plan-map-links" key={current.reference}>
             <FlowLinks
               word="Needs"
               reference={current.reference}
               links={needs}
               onGo={(link) => {
-                if (link.outside)
-                  onOpen(link.reference, { title: link.title });
+                if (link.outside) onOpen(link.reference, { title: link.title });
                 else goTo(link.reference);
               }}
             />
