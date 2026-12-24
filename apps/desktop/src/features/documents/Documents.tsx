@@ -30,7 +30,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { documentRowContext, groupRowContext } from "./row-context";
 import { highlight, matchesTitle } from "./search-match";
 import { Item } from "@/components/ui/item";
-import { formatDateTime, listTime } from "@/lib/format";
+import { formatCount, formatDateTime, listTime } from "@/lib/format";
 import {
   ariaKeyShortcuts,
   matchesShortcut,
@@ -62,6 +62,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { enter } from "@/components/ui/enter";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -105,6 +106,41 @@ export type DocumentCommands = {
 };
 
 const EMPTY_DOCUMENTS: DocumentSummary[] = [];
+/** Gray rows in the real row height, while a list loads. */
+function ListLoading({ label }: { label: string }) {
+  return (
+    <div className="documents-loading" role="status">
+      <span className="sr-only">{label}</span>
+      <div className="documents-loading-row">
+        <Skeleton immediate className="h-3 w-[64%]" />
+        <Skeleton immediate className="h-2.5 w-[38%]" />
+      </div>
+      <div className="documents-loading-row">
+        <Skeleton immediate className="h-3 w-[48%]" />
+        <Skeleton immediate className="h-2.5 w-[46%]" />
+      </div>
+      <div className="documents-loading-row">
+        <Skeleton immediate className="h-3 w-[72%]" />
+        <Skeleton immediate className="h-2.5 w-[30%]" />
+      </div>
+      <div className="documents-loading-row">
+        <Skeleton immediate className="h-3 w-[55%]" />
+        <Skeleton immediate className="h-2.5 w-[38%]" />
+      </div>
+      <div className="documents-loading-row">
+        <Skeleton immediate className="h-3 w-[40%]" />
+        <Skeleton immediate className="h-2.5 w-[46%]" />
+      </div>
+      <div className="documents-loading-row">
+        <Skeleton immediate className="h-3 w-[61%]" />
+        <Skeleton immediate className="h-2.5 w-[30%]" />
+      </div>
+    </div>
+  );
+}
+
+/** How many rows of a group or a result part are drawn before "Show N more". */
+const FIRST_ROWS = 8;
 
 export function Documents({
   capture,
@@ -685,7 +721,6 @@ export function Documents({
   const bodyHits = searching
     ? results.filter((doc) => !matchesTitle(doc.heading, markQuery))
     : [];
-  const ranked = [...titleHits, ...bodyHits];
   // Current work: Plan groups, Open tickets, then Instructions, with the two folds last.
   const groups = (work?.groups ?? []).map(({ plan, documents }) => ({
     key: plan?.id ?? "open-tickets",
@@ -698,6 +733,38 @@ export function Documents({
       label: "Instructions",
       documents: work.instructions,
     });
+  /** Groups and result parts the person has asked to see in full. */
+  const [wholeLists, setWholeLists] = useState<ReadonlySet<string>>(new Set());
+  /** A long list shows its first rows; the open Document is never left out. */
+  const firstRows = (key: string, items: DocumentSummary[]) =>
+    items.length <= FIRST_ROWS + 1 ||
+    wholeLists.has(key) ||
+    items.slice(FIRST_ROWS).some((doc) => doc.id === selected?.id)
+      ? items
+      : items.slice(0, FIRST_ROWS);
+  const showMore = (key: string, items: DocumentSummary[]) => {
+    const hidden = items.length - firstRows(key, items).length;
+    const whole = wholeLists.has(key);
+    if (!hidden && !whole) return null;
+    return (
+      <div className="documents-more">
+        <Button
+          variant="ghost"
+          size="compact"
+          aria-expanded={whole}
+          onClick={() =>
+            setWholeLists((keys) => {
+              const next = new Set(keys);
+              if (!next.delete(key)) next.add(key);
+              return next;
+            })
+          }
+        >
+          {whole ? "Show fewer" : `Show ${formatCount(hidden)} more`}
+        </Button>
+      </div>
+    );
+  };
   const currentCount = groups.reduce(
     (sum, group) => sum + group.documents.length,
     0,
@@ -709,7 +776,7 @@ export function Documents({
   const recentHeading = (items: DocumentSummary[]) =>
     groupPins.length > 0 && (
       <h2 className="documents-group">
-        <DesktopIcon name="Clock" />
+        <DesktopIcon name="Clock" size={14} />
         Recent
         <Count>{unpinned(items).length}</Count>
       </h2>
@@ -717,12 +784,16 @@ export function Documents({
   /** Everything the arrow keys visit, in order: Documents, and the headers that fold them. */
   const rovingItems: string[] = [];
   const currentRows = groups.flatMap((group) =>
-    groupedByTag || groupOpen(group.key) ? group.documents : [],
+    groupedByTag
+      ? group.documents
+      : groupOpen(group.key)
+        ? firstRows(group.key, group.documents)
+        : [],
   );
   const scopeRows = showTrash
     ? trash
     : searching
-      ? ranked
+      ? [...firstRows("titles", titleHits), ...bodyHits]
       : view === "current"
         ? [...groupPins, ...currentRows, ...finished.rows, ...unlinked.rows]
         : [...groupPins, ...unpinned(sorted ? all : recent)];
@@ -737,7 +808,10 @@ export function Documents({
     : null;
   const tagRows = tagSections?.groups.flatMap(({ key, items }) =>
     groupOpen(key)
-      ? items.map((doc) => ({ doc, id: tagOccurrence(key, doc.id) }))
+      ? firstRows(key, items).map((doc) => ({
+          doc,
+          id: tagOccurrence(key, doc.id),
+        }))
       : [],
   );
   const visibleRows = tagRows?.map(({ doc }) => doc) ?? scopeRows;
@@ -745,14 +819,17 @@ export function Documents({
     for (const { key, items } of tagSections.groups) {
       rovingItems.push(`group:${key}`);
       if (groupOpen(key))
-        rovingItems.push(...items.map((doc) => tagOccurrence(key, doc.id)));
+        rovingItems.push(
+          ...firstRows(key, items).map((doc) => tagOccurrence(key, doc.id)),
+        );
     }
   } else if (!showTrash && !searching && view === "current") {
     rovingItems.push(...groupPins.map((doc) => doc.id));
     for (const group of groups) {
       const key = group.key;
       rovingItems.push(`group:${key}`);
-      if (groupOpen(key)) rovingItems.push(...group.documents.map((d) => d.id));
+      if (groupOpen(key))
+        rovingItems.push(...firstRows(key, group.documents).map((d) => d.id));
     }
     if (work && work.finished > 0) {
       rovingItems.push("group:finished");
@@ -1096,7 +1173,7 @@ export function Documents({
                         )
                       }
                     >
-                      <DesktopIcon name="Pin" />
+                      <DesktopIcon name="Pin" size={14} />
                     </IconButton>
                   </span>
                 )}
@@ -1136,7 +1213,11 @@ export function Documents({
     open: boolean,
   ) => (
     <GroupHeader
-      label={<span className="documents-group-name">{label}</span>}
+      label={
+        <Tooltip content={label} overflowOnly>
+          <span className="documents-group-name">{label}</span>
+        </Tooltip>
+      }
       count={count}
       open={open}
       onOpenChange={(next) => setGroupOpen(key, next)}
@@ -1154,7 +1235,11 @@ export function Documents({
         <h2 className="documents-search-heading">
           {label} <Count>{items.length}</Count>
         </h2>
-        {list(items, { mark: markQuery, passages: !titles })}
+        {list(titles ? firstRows("titles", items) : items, {
+          mark: markQuery,
+          passages: !titles,
+        })}
+        {titles && showMore("titles", items)}
       </section>
     );
   const pagedWorkRows = (page: typeof finished, noun: string) => {
@@ -1172,7 +1257,7 @@ export function Documents({
     (groupPins.length > 0 || pinsWait.failure !== null) && (
       <section aria-label="Pinned">
         <h2 className="documents-group">
-          <DesktopIcon name="Pin" />
+          <DesktopIcon name="Pin" size={14} />
           Pinned
           {groupPins.length > 0 && <Count>{groupPins.length}</Count>}
         </h2>
@@ -1215,11 +1300,7 @@ export function Documents({
             )}
             {work === null
               ? workWait.placeholder && (
-                  <EmptyState
-                    size="inline"
-                    role="status"
-                    description="Loading Documents…"
-                  />
+                  <ListLoading label="Loading Documents…" />
                 )
               : workWait.empty && (
                   <EmptyState
@@ -1243,7 +1324,11 @@ export function Documents({
           return (
             <div key={key} className="documents-group-block">
               {groupHeader(key, label, documents.length, open)}
-              {open && list(documents, { grouped: key !== "instructions" })}
+              {open &&
+                list(firstRows(key, documents), {
+                  grouped: key !== "instructions",
+                })}
+              {open && showMore(key, documents)}
             </div>
           );
         })}
@@ -1357,12 +1442,13 @@ export function Documents({
         <div key={key} className="documents-group-block">
           {groupHeader(key, label, items.length, groupOpen(key))}
           {groupOpen(key) &&
-            list(items, {
+            list(firstRows(key, items), {
               sectionKey: key,
               sectionTag: tag,
               mark: markQuery,
               inTrash: showTrash,
             })}
+          {groupOpen(key) && showMore(key, items)}
         </div>
       ))}
       {tagPinsMore && (
@@ -1495,11 +1581,7 @@ export function Documents({
             />
           )}
           {wait.placeholder ? (
-            <EmptyState
-              size="inline"
-              role="status"
-              description="Loading Documents…"
-            />
+            <ListLoading label="Loading Documents…" />
           ) : (
             wait.empty && (
               <EmptyState
@@ -1602,6 +1684,7 @@ export function Documents({
             titleEditor={
               searchOpen ? (
                 <NavigatorSearch
+                  clearIconSize={16}
                   aria-label="Search Documents"
                   placeholder="Search Documents…"
                   value={query}
@@ -1610,7 +1693,27 @@ export function Documents({
                     setQuery(value);
                   }}
                 />
-              ) : undefined
+              ) : showTrash ? undefined : (
+                <>
+                  <h1 className="sr-only">Documents</h1>
+                  <SegmentedControl
+                    aria-label="Documents view"
+                    value={view}
+                    onValueChange={(value) => {
+                      setPreference("documentsView", value);
+                      setRestored(null);
+                    }}
+                    options={[
+                      {
+                        value: "current",
+                        label: "Current work",
+                        ...(work ? { count: currentCount } : {}),
+                      },
+                      { value: "recent", label: "Recent" },
+                    ]}
+                  />
+                </>
+              )
             }
             // While searching, the field takes the whole header (the board's L2).
             actions={
@@ -1650,26 +1753,6 @@ export function Documents({
               </>
             }
           ></PaneHeader>
-          {!showTrash && !searchOpen && (
-            <div className="documents-view-bar">
-              <SegmentedControl
-                aria-label="Documents view"
-                value={view}
-                onValueChange={(value) => {
-                  setPreference("documentsView", value);
-                  setRestored(null);
-                }}
-                options={[
-                  {
-                    value: "current",
-                    label: "Current work",
-                    ...(work ? { count: currentCount } : {}),
-                  },
-                  { value: "recent", label: "Recent" },
-                ]}
-              />
-            </div>
-          )}
         </div>
         {filter && (
           <div
@@ -1726,11 +1809,7 @@ export function Documents({
             ) : (
               (tagSectionList ??
               (activeBrowseWait.placeholder ? (
-                <EmptyState
-                  size="inline"
-                  role="status"
-                  description="Loading Documents…"
-                />
+                <ListLoading label="Loading Documents…" />
               ) : null))
             )
           ) : showTrash ? (
@@ -1750,11 +1829,7 @@ export function Documents({
                     />
                   )}
                   {trashWait.placeholder ? (
-                    <EmptyState
-                      size="inline"
-                      role="status"
-                      description="Loading Trash…"
-                    />
+                    <ListLoading label="Loading Trash…" />
                   ) : (
                     trashWait.empty && (
                       <EmptyState
@@ -2013,6 +2088,23 @@ export function Documents({
             </>
           )}
         </Reader>
+      )}
+      {!selected && !opening && !activeBrowseWait.empty && (
+        <div className="knowledge-document-home">
+          <EmptyState
+            anchor="center"
+            icon={<DesktopIcon name="FileText" size="inherit" />}
+            title="Choose a Document"
+            action={
+              onCapture && (
+                <Button variant="outline" size="compact" onClick={onCapture}>
+                  <DesktopIcon name="Plus" size={14} />
+                  New Document
+                </Button>
+              )
+            }
+          />
+        </div>
       )}
       {capture && (
         <DocumentEditor

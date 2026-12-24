@@ -1,10 +1,10 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useRef, useState } from "react";
 import {
   ArrowLeft,
   ChevronRight,
   File,
   Layers,
-  ListFilter,
   Tag,
   Tags,
   X,
@@ -251,7 +251,7 @@ export function LibraryTagFilterMenu({
           size="icon-compact"
           data-filtered={libraryTagFilterActive(filter) || undefined}
         >
-          <ListFilter />
+          <DesktopIcon name="ListFilter" />
         </IconButton>
       </PopoverTrigger>
       <PopoverContent
@@ -371,7 +371,12 @@ export function LibraryTagFilterChips({
           <FilterChip
             key={group_id}
             dimension={label}
-            value={values.join(" or ")}
+            value={
+              values.length > 3
+                ? `${values[0]}, ${values[1]} or ${values.length - 2} more`
+                : values.join(" or ")
+            }
+            valueTitle={values.length > 3 ? values.join(" or ") : undefined}
             removeLabel={`Remove ${label} filter`}
             onRemove={() =>
               change({

@@ -132,8 +132,12 @@ describe("a message written for people", () => {
   };
 
   it("stays out of the headline unless the caller knows the text is its own", () => {
-    expect(describeFailure(refusal, "read the bucket").sentence).toBe(
+    expect(describeFailure(refusal, "set up the bucket").sentence).toBe(
       "The result couldn't be confirmed. Check the saved state before trying again.",
+    );
+    // A read changes nothing, and says so.
+    expect(describeFailure(refusal, "read the bucket").sentence).toBe(
+      "Nothing was changed. Try again, or open Details to see why.",
     );
   });
 

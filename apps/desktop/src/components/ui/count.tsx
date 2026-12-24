@@ -1,6 +1,7 @@
 import * as React from "react";
 import { cn } from "cn";
 import { CrossfadeText } from "@/components/ui/motion";
+import { formatCount } from "@/lib/format";
 
 /**
  * A count beside the label it counts, in caption-size tabular numbers. A
@@ -15,7 +16,9 @@ function Count({
   return (
     <span data-slot="count" className={cn("ui-count", className)} {...props}>
       {typeof children === "number" || typeof children === "string" ? (
-        <CrossfadeText>{String(children)}</CrossfadeText>
+        <CrossfadeText>
+          {typeof children === "number" ? formatCount(children) : children}
+        </CrossfadeText>
       ) : (
         children
       )}

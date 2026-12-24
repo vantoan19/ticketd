@@ -20,7 +20,7 @@
 }
 .documents-page {
   display: grid;
-  grid-template-columns: 340px minmax(0, 1fr);
+  grid-template-columns: 320px minmax(0, 1fr);
   min-height: 0;
   overflow: hidden;
   padding: 0;
@@ -28,7 +28,7 @@
 .documents-list-view {
   display: flex;
   flex-direction: column;
-  width: 340px;
+  width: 320px;
   min-width: 0;
   min-height: 0;
   /* The view clips; it is not the scroller. The header, filters and notices stay put and only
@@ -45,36 +45,63 @@
   z-index: 2;
   margin: 0;
 }
-/* The switch and the buttons keep the rows' 10px inset; searching, the field takes the header
-   with 8px on both sides (the board's L2). The rows sit left of the scrollbar's track, so the
-   header gives that room up on the right and its buttons stay in line with the rows' counts. */
 .documents-list-head .ui-pane-header:not([data-leading]) {
-  padding-inline: 10px calc(10px + var(--scrollbar-size));
+  gap: 4px;
+  padding-inline: 12px;
 }
-.documents-view-bar {
-  flex: none;
-  padding: 8px calc(10px + var(--scrollbar-size)) 6px 10px;
+.documents-list-head .ui-pane-header:not([data-leading]):has(.ui-search-input) {
+  padding-inline: 8px 18px;
 }
-.documents-view-bar > [data-slot="segmented-control"] {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  width: 100%;
-  height: 30px;
+.documents-list-head .ui-pane-header .ui-pane-header-actions {
+  gap: 0;
 }
-.documents-view-bar [role="radio"] {
-  height: 26px;
+.documents-list-head [data-slot="search-input"] {
+  height: 28px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: none;
 }
-.documents-list-head .ui-pane-header[data-title-editor]:not([data-leading]) {
-  padding-inline: 8px calc(8px + var(--scrollbar-size));
+.documents-list-head [data-slot="search-input"] [data-slot="input"] {
+  height: 28px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
-/* The shell's notice slot keeps 28px for a failure control; searching, while it is empty, the
-   field gets that room too. */
-.documents-list-head
-  .ui-pane-header[data-title-editor]
-  .ui-pane-header-actions:has(> .ui-shell-notice-slot:empty:only-child) {
+.documents-list-head [data-slot="search-input"]:focus-within {
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: 0;
+}
+.documents-list-head [data-slot="search-input"] input:focus-visible {
+  outline: 0;
+  box-shadow: none;
+}
+.documents-list-head [data-slot="search-clear"] {
+  color: var(--muted-foreground);
+}
+.documents-list-head .ui-search-input > [data-slot="search-clear"] {
+  width: 30px;
+}
+.documents-list-head .ui-shell-notice-slot:empty {
   display: none;
 }
-/* 4px above the first group and 16px under the last row, as the board's list. */
+.documents-list-head .ui-pane-header-actions .ui-button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+.documents-list-head [data-slot="segmented-control"] {
+  grid-auto-columns: auto;
+  height: 28px;
+  gap: 2px;
+  padding: 2px;
+}
+.documents-list-head [data-slot="segmented-control"] [role="radio"] {
+  height: 24px;
+  gap: 4px;
+  padding-inline: 8px;
+}
+.documents-list-head [role="radio"][aria-checked="false"] {
+  color: var(--muted-foreground);
+}
 .documents-list-body {
   flex: 1 1 0;
   min-height: 0;
@@ -97,55 +124,145 @@
 .documents-list-view section {
   margin: 0;
 }
+.knowledge-document-home {
+  display: grid;
+  min-width: 0;
+  place-items: center;
+  align-self: stretch;
+  padding: 24px;
+  color: var(--muted-foreground);
+}
+:where([data-width~="max-879"]) .knowledge-document-home {
+  display: none;
+}
+.knowledge-document-home [data-slot="empty-state"] {
+  gap: 8px;
+}
+.knowledge-document-home [data-slot="empty-state"] > * {
+  margin-block: 0;
+}
+.knowledge-document-home [data-slot="icon-tile"] {
+  width: 28px;
+  height: 28px;
+  background: none;
+  box-shadow: none;
+}
+.knowledge-document-home [data-slot="icon-tile"] svg {
+  width: 22px;
+  height: 22px;
+}
+.knowledge-document-home .ui-empty-actions {
+  margin-top: 4px;
+}
+.knowledge-document-home .ui-empty-actions .ui-button {
+  height: 28px;
+  gap: 8px;
+  padding: 0 12px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--input);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+}
 .documents-list-view ul {
   margin: 0;
   padding: 0;
 }
-/* Pinned and Recent head their rows like a group does: 12/16 medium muted, 14px above the
-   name and 6px under it, the count on the right edge. */
-.documents-list-view h2.documents-group {
+/* Group heads are 13/18 muted: Pinned and Recent on one line, the Plan groups with a toggle. */
+.documents-list-view h2.documents-group,
+.documents-list-view h2.documents-search-heading {
   display: flex;
   align-items: center;
   gap: 8px;
+  height: 36px;
   margin: 0;
-  padding: 14px 18px 6px;
+  padding: 12px 16px 4px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
 }
 .documents-group svg {
   flex: none;
   width: 14px;
   height: 14px;
-  margin-left: -4px;
 }
 .documents-group [data-slot="count"] {
   margin-left: auto;
-  font-weight: 400;
 }
-/* A closed group is followed by a tighter header. */
-.documents-group-block:has(> [data-slot="group-header"] [aria-expanded="false"])
-  + .documents-group-block
-  h2[data-slot="group-header"] {
-  padding-top: 6px;
+.documents-list-view .documents-group-block h2[data-slot="group-header"] {
+  position: sticky;
+  z-index: 2;
+  top: -12px;
+  height: auto;
+  min-height: 44px;
+  padding: 16px 8px 0;
+  background: var(--surface);
+  border: 0;
+  box-shadow: none;
+}
+.documents-list-view [data-slot="group-toggle"],
+.documents-list-view .ui-group-toggle {
+  min-height: 28px;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.documents-list-view .ui-group-toggle:hover {
+  background: var(--hover);
+}
+.documents-list-view .ui-group-toggle svg {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+.documents-list-view .ui-group-toggle .ui-group-name {
+  margin: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
 }
 .documents-group-name {
-  /* The name fills the line before it breaks. */
-  text-wrap: wrap;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.documents-list-view .ui-count {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--text-ui-line);
 }
 /* The two folds of old work sit apart, under a hairline. */
 .documents-folds {
-  margin-top: 10px;
+  margin-top: 12px;
 }
-.documents-folds
-  > .documents-group-block:first-child
-  h2[data-slot="group-header"] {
-  padding-top: 12px;
+.documents-folds::before {
+  content: "";
+  display: block;
+  margin: 0 16px 8px;
+  border-top: 1px solid var(--hairline);
+}
+.documents-list-view .documents-folds h2[data-slot="group-header"] {
+  min-height: 30px;
+  padding-block: 1px;
 }
 .documents-list-view .document-list li {
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  min-height: 54px;
+  align-content: center;
+  min-height: 56px;
   margin: 0 8px;
-  padding: 8px 10px;
+  padding: 8px;
+  border-radius: var(--radius);
+}
+.documents-list-view .document-list li::before {
+  content: none;
 }
 .document-list-content {
   min-width: 0;
@@ -161,16 +278,19 @@
 /* A title wraps to two lines before it is cut. */
 .document-list-title {
   display: -webkit-box;
+  padding-right: 24px;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
 .document-list-meta {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
-  height: 16px;
+  height: 18px;
   margin: 2px 0 0;
+  /* Centres the 18px line in 16px, so a two-line row is 56px. */
+  height: 16px;
 }
 .document-list-context {
   display: flex;
@@ -192,6 +312,43 @@
   position: absolute;
   right: 4px;
   bottom: 4px;
+}
+.documents-list-view .document-list li .document-list-pin {
+  top: 6px;
+  right: 3px;
+  bottom: auto;
+  width: 24px;
+  height: 24px;
+}
+.documents-list-view .document-list-pin .ui-button {
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+.documents-list-view .document-list-pin .ui-button:hover {
+  background: var(--recessed);
+  color: var(--foreground);
+}
+.documents-list-view .document-list [data-variant="ticket-tag"] {
+  height: 18px;
+  gap: 4px;
+  padding: 0 4px;
+  border-radius: calc(var(--radius-segment) - 1px);
+}
+.documents-list-view .document-list .ui-badge.ui-badge-ticket-tag {
+  color: var(--icon-foreground);
+}
+.documents-list-view .document-list [data-open] .ui-badge-ticket-tag {
+  background: var(--surface);
+}
+.documents-list-view .document-list mark {
+  border-radius: calc(var(--radius-segment) - 3px);
+  background: color-mix(in srgb, var(--foreground) 8%, transparent);
+  box-shadow: inset 0 -1px var(--muted-foreground);
+  color: var(--foreground);
 }
 .document-list [data-has-tag-preview] .document-list-pin {
   bottom: auto;
@@ -221,8 +378,8 @@
   margin: 2px 0 0;
   overflow: hidden;
   color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-preview-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
@@ -231,7 +388,7 @@
   position: absolute;
   width: 1px;
   height: 1px;
-  margin: -1px;
+  margin: 2px -1px -1px;
   clip-path: inset(50%);
   white-space: nowrap;
 }
@@ -245,21 +402,6 @@
   top: 6px;
   left: 0;
   display: flex;
-}
-/* The two groups of a word search (the board's .lgrp): a 12/16 muted name, 8px, its count. */
-.documents-list-view h2.documents-search-heading {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 0;
-  padding: 14px 18px 6px;
-  color: var(--muted-foreground);
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 16px;
-}
-.documents-search-group + .documents-search-group .documents-search-heading {
-  padding-top: 18px;
 }
 .documents-filters,
 .documents-restored {
@@ -1629,4 +1771,33 @@
 [aria-label="Insert block"] .slash-option .editor-caption {
   color: var(--muted-foreground);
   font: inherit;
+}
+
+/* "Show 35 more" under the first rows of a long group or result part. */
+.documents-more {
+  display: flex;
+  padding: 0 8px;
+}
+.documents-more button.ui-button {
+  height: 30px;
+  padding: 0 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.documents-search-group .documents-more {
+  padding: 0;
+}
+.documents-loading-row {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  height: 56px;
+  padding: 0 16px;
+}
+.documents-list-view .document-list-meta .ticket-more-tags {
+  margin-block: -3px;
 }

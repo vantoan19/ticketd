@@ -158,9 +158,12 @@ function plainCause(
       // An unclassified host message can contain paths, diagnostics or secrets.
       // The write may have committed before its reply failed, so make no
       // claim that nothing changed; the action-specific title names the request.
-      return "The result couldn't be confirmed. Check the saved state before trying again.";
+      return UNCONFIRMED;
   }
 }
+
+const UNCONFIRMED =
+  "The result couldn't be confirmed. Check the saved state before trying again.";
 
 function nextStep(code: ReportedFailureCode): FailureDescription["action"] {
   switch (code) {
@@ -216,13 +219,18 @@ export function describeFailure(
 ): FailureDescription {
   const failure = toFailure(reason);
   const code = failure.kind;
+  const cause = plainCause(code, failure.message, readable);
   return {
     code,
     title:
       code === "installed_workspace_unavailable"
         ? "Couldn't load the replacement Workspace"
         : `Couldn't ${action}`,
-    sentence: plainCause(code, failure.message, readable),
+    // A read changes nothing, so it can say so.
+    sentence:
+      cause === UNCONFIRMED && /^(load|read) /.test(action)
+        ? "Nothing was changed. Try again, or open Details to see why."
+        : cause,
     action: nextStep(code),
     details: failure.message,
     ...(code === "installed_workspace_unavailable" &&

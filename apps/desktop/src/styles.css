@@ -5046,19 +5046,12 @@ kbd,
 
 /* Documents use the shared pane, navigator and reading roles (S13). */
 .documents-list-view {
-  border-inline-end: 1px solid var(--border);
+  box-shadow: inset -1px 0 var(--border);
+  padding-right: 1px;
 }
 :where([data-width~="max-879"]) .documents-list-view {
-  border-inline-end: 0;
-}
-.documents-group {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  font-weight: 500;
-  line-height: var(--text-caption-line);
-}
-.documents-folds {
-  box-shadow: inset 0 1px 0 var(--group-hairline);
+  box-shadow: none;
+  padding-right: 0;
 }
 .documents-page .document-list-open {
   border: 0;
@@ -5066,7 +5059,7 @@ kbd,
   color: var(--foreground);
   font: inherit;
   font-size: var(--text-ui);
-  font-weight: 400;
+  font-weight: 500;
   line-height: var(--text-ui-line);
   cursor: pointer;
 }
@@ -5090,8 +5083,8 @@ kbd,
 }
 .document-list-meta,
 .document-list-date {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 /* [tabindex] outranks the rule that clears a scripted focus ring: the time is reached by key. */
 .document-list time[tabindex]:focus-visible {

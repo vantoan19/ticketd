@@ -13,6 +13,11 @@
  */
 
 /** The noun for a count: "ticket" for 1, "tickets" otherwise. */
+/** A number with its thousands separator: 1,946. */
+export function formatCount(value: number): string {
+  return value.toLocaleString("en-US");
+}
+
 export function noun(count: number, singular: string, pluralForm?: string) {
   return count === 1 ? singular : (pluralForm ?? `${singular}s`);
 }
