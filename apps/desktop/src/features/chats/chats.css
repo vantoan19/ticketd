@@ -4068,9 +4068,7 @@ button.web-source-pill {
   color: var(--muted-foreground);
   pointer-events: none;
 }
-.chat-find .chat-find-input {
-  flex: 1 1 0;
-  min-width: 0;
+.chat-find > input {
   height: 32px;
   padding: 0 8px 0 32px;
   border: 0;
@@ -4080,7 +4078,7 @@ button.web-source-pill {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.chat-find-input::-webkit-search-cancel-button {
+.chat-find > input::-webkit-search-cancel-button {
   display: none;
 }
 .chat-find-count {

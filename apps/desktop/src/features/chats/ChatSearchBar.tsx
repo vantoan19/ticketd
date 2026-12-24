@@ -27,7 +27,7 @@ export function ChatSearchBar({
       </span>
       <Input
         ref={inputRef}
-        className="chat-find-input"
+        className="min-w-0 flex-1"
         type="search"
         aria-label="Find in Chat"
         placeholder="Find in Chat…"
