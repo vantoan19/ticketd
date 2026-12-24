@@ -247,3 +247,105 @@
   flex: none;
   padding: 4px 20px;
 }
+
+/* The list: a Plan heads its rows, and tickets without one follow a rule. */
+.cgraph-scroll .cgraph-rows > li[data-kind="plan"] {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.cgraph-scroll .cgraph-rows > li:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.cgraph-scroll
+  .cgraph-rows
+  > li[data-plan-member]
+  + li:not([data-plan-member], [data-kind="plan"]) {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.cgraph-scroll .ui-graph-row > button {
+  min-height: 36px;
+}
+.cgraph-scroll
+  .cgraph-rows
+  > li[data-kind="plan"]
+  .ui-graph-row
+  .ui-graph-row-title {
+  font-weight: var(--font-weight-medium);
+}
+.cgraph-scroll .ui-graph-row-trailing {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+/* Wide enough, a row is one line: icon, Reference, title, caption. */
+.cgraph-scroll[data-width~="min-530"] .ui-graph-row > button {
+  grid-template-columns: 16px 64px minmax(0, 1fr) minmax(108px, 26%);
+  align-items: center;
+  height: 40px;
+  gap: 8px;
+}
+.cgraph-scroll[data-width~="min-530"]
+  .ui-graph-row
+  > button
+  :is(.ui-reference, .ui-graph-row-caption) {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.cgraph-scroll[data-width~="min-530"]
+  .ui-graph-row
+  > button
+  .ui-graph-row-title {
+  display: block;
+  grid-area: 1 / 3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cgraph-scroll[data-width~="min-530"]
+  .ui-graph-row
+  > button
+  .ui-graph-row-title[data-inline] {
+  grid-area: 1 / 2 / auto / 4;
+}
+.cgraph-scroll[data-width~="min-530"]
+  .ui-graph-row
+  > button
+  .ui-graph-row-caption {
+  display: block;
+  grid-area: 1 / 4;
+  justify-self: end;
+  max-width: 100%;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cgraph-scroll[data-width~="min-530"]
+  .cgraph-rows
+  > li:not([data-kind="plan"]):has(+ li:not([data-kind="plan"])):not(
+    :has(.ui-graph-row:is(:hover, [data-current]))
+  ):not(:has(+ li .ui-graph-row:is(:hover, [data-current]))) {
+  box-shadow: inset 0 -1px var(--hairline);
+}
+.cgraph-scroll[data-width~="max-529"]
+  .ui-graph-row
+  > button:has(.ui-reference) {
+  grid-template-columns: 16px auto 1fr;
+}
+.cgraph-scroll[data-width~="max-529"]
+  .ui-graph-row
+  > button:has(.ui-reference)
+  .ui-graph-row-caption {
+  grid-area: 1 / 3;
+}
+.cgraph-scroll[data-width~="max-529"]
+  .ui-graph-row
+  > button:has(.ui-reference)
+  .ui-graph-row-title {
+  grid-area: 2 / 2 / auto / -1;
+}
