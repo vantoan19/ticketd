@@ -6,7 +6,12 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
-import { ChevronRight, ChevronUp, LoaderCircle, Square } from "lucide-react";
+import {
+  ChevronRight,
+  ChevronUp,
+  LoaderCircle,
+  Square,
+} from "@/features/chats/icons";
 import { CrossfadeText } from "@/components/ui/motion";
 import { IconButton } from "@/components/ui/icon-button";
 import {

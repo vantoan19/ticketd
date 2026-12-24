@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowUp, ChartNoAxesColumn } from "lucide-react";
+import { ArrowUp, ChartNoAxesColumn } from "@/features/chats/icons";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";

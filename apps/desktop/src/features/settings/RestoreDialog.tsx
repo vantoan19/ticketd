@@ -449,9 +449,11 @@ export function RestoreDialog({
       description={
         done
           ? "The workspace now matches the backup."
-          : review
-            ? `With the restore point from ${inSentence(when)}. Changes made since then are replaced.`
-            : `${name}. Nothing changes until you replace the workspace.`
+          : invalid
+            ? "Choose another file or return to restore points."
+            : review
+              ? `With the restore point from ${inSentence(when)}. Changes made since then are replaced.`
+              : `${name}. Nothing changes until you replace the workspace.`
       }
       {...(done
         ? {
@@ -539,7 +541,7 @@ export function RestoreDialog({
           <Alert tone="attention" role="note">
             <AlertTitle>This replaces everything in this workspace</AlertTitle>
             <AlertDescription>
-              Including follows, reminders and inbox state.
+              This includes follows, reminders and Inbox state.
               {valid &&
                 inspection &&
                 ` ${differences(inspection.current, valid.summary)}`}

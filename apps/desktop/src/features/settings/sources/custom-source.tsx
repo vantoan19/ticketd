@@ -82,7 +82,7 @@ export function AddCustomSourceRow({
               Add a custom source
             </button>
           }
-          description="A program built on ticketd’s ticket source contract, by you or someone else."
+          description="Choose a folder containing a ticket source extension."
           trailing={
             <span className="custom-source-chevron" aria-hidden="true">
               <ChevronRight size={16} />

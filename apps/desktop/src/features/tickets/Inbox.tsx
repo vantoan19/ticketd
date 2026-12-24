@@ -3,7 +3,6 @@ import { useSources } from "@/features/settings/sources/use-sources";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { StatusLineContext } from "@/components/ui/use-status-line";
 import { useStickyGroupHeadings } from "@/components/ui/use-sticky-group-headings";
-import { Skeleton } from "@/components/ui/skeleton";
 import { WaitingGate } from "@/components/ui/waiting";
 import { useWaitingDelay } from "@/lib/waiting";
 import { onInboxAction } from "./inbox-commands";
@@ -96,6 +95,7 @@ import {
   type SyncEntry,
 } from "@/features/sync-review/inbox-entries";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
+import { LoadingRows } from "@/components/ui/loading-rows";
 import {
   describeFailure,
   type FailureDescription,
@@ -239,36 +239,6 @@ export function Snooze({
     </DropdownMenu>
   );
 }
-
-/** Neutral placeholders reserve the same group and two-line row geometry. */
-function InboxRowsSkeleton() {
-  return (
-    <div role="status" aria-label="Loading Inbox" className="inbox-loading">
-      <span className="sr-only">Loading Inbox…</span>
-      <ul className="inbox-entries" aria-hidden="true">
-        {skeletonRows.map(([title, summary], row) => (
-          <li key={row} className="inbox-skeleton-row">
-            <Skeleton className="size-5" />
-            <div>
-              <Skeleton className="h-3" style={{ width: title }} />
-              <Skeleton className="h-2.5" style={{ width: summary }} />
-            </div>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-// Title and summary lengths, so the rows read as entries rather than stripes.
-const skeletonRows = [
-  ["34%", "64%"],
-  ["26%", "48%"],
-  ["42%", "72%"],
-  ["34%", "55%"],
-  ["26%", "40%"],
-  ["42%", "61%"],
-] as const;
 
 /** An Inbox row's right-click menu: Open, mark, Snooze (reminders), Copy reference. */
 function InboxRowMenu({
@@ -653,6 +623,11 @@ function InboxContent({
   const error = navigationError ?? attention.error ?? sync.failure;
   const loading = attention.loading;
   const waitingInbox = useWaitingDelay(loading && !entries.length && !error);
+  const retryInbox = () => {
+    setNavigationError(null);
+    reload();
+    sync.reload();
+  };
   const openRun = useContext(RunNavigation);
   const [reviewing, setReviewing] = useState<ConflictSummary | null>(null);
   const [previewFile, setPreviewFile] = useState<string | null>(null);
@@ -1143,20 +1118,24 @@ function InboxContent({
       >
         {loading && !entries.length && !error && (
           <WaitingGate when={waitingInbox}>
-            <InboxRowsSkeleton />
+            <LoadingRows kind="inbox" />
           </WaitingGate>
         )}
-        {error && (
-          <FailureAlert
-            size="compact"
-            failure={error}
-            onRetry={() => {
-              setNavigationError(null);
-              reload();
-              sync.reload();
-            }}
-          />
-        )}
+        {error &&
+          (groups.length ||
+          projection.waitingChats.length ||
+          navigationError ? (
+            <FailureAlert size="compact" failure={error} onRetry={retryInbox} />
+          ) : (
+            <FailureState
+              failure={
+                error === attention.error
+                  ? { ...error, title: "Couldn’t load the Inbox" }
+                  : error
+              }
+              onRetry={retryInbox}
+            />
+          ))}
         {!loading &&
           !sync.loading &&
           !error &&

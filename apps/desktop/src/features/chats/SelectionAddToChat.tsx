@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { MessageSquarePlus, SquarePen } from "lucide-react";
+import { MessageSquarePlus, SquarePen } from "@/features/chats/icons";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import {
   DropdownMenu,

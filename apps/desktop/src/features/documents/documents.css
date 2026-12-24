@@ -1790,14 +1790,6 @@
 .documents-search-group .documents-more {
   padding: 0;
 }
-.documents-loading-row {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 10px;
-  height: 56px;
-  padding: 0 16px;
-}
 .documents-list-view .document-list-meta .ticket-more-tags {
   margin-block: -3px;
 }

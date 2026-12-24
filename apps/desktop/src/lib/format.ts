@@ -4,6 +4,7 @@
  * same thing always reads the same way:
  *
  * - `plural(3, "ticket")` → "3 tickets"; `noun(1, "ticket")` → "ticket".
+ * - `formatCount(12480)` → "12k".
  * - `ofTotal(3, 12)` → "3 of 12", only for filtered-of-total.
  * - `compactAgo` for trailing columns ("4h", "2d", then "Nov 2").
  * - `relativeDateTime` for sentences ("5 h ago", then "Nov 2").
@@ -13,13 +14,18 @@
  */
 
 /** The noun for a count: "ticket" for 1, "tickets" otherwise. */
-/** A number with its thousands separator: 1,946. */
-export function formatCount(value: number): string {
-  return value.toLocaleString("en-US");
-}
-
 export function noun(count: number, singular: string, pluralForm?: string) {
   return count === 1 ? singular : (pluralForm ?? `${singular}s`);
+}
+
+/**
+ * A count on screen: exact with separators up to 9,999 ("1,318"), then whole
+ * thousands ("12k"). Screen readers get the exact number (see `Count`).
+ */
+export function formatCount(count: number): string {
+  return count < 10_000
+    ? count.toLocaleString("en-US")
+    : `${Math.round(count / 1000).toLocaleString("en-US")}k`;
 }
 
 /** A count and its noun: "1 comment", "3 comments", "0 files". */
@@ -33,7 +39,7 @@ export function plural(
 
 /** Filtered of total: "3 of 12". Only where a filter narrows a known total. */
 export function ofTotal(shown: number, total: number): string {
-  return `${shown} of ${total}`;
+  return `${formatCount(shown)} of ${formatCount(total)}`;
 }
 
 /** Locale date and time for a stored timestamp, or the raw value if it is not a date. */

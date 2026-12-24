@@ -709,7 +709,7 @@ test("a failed Chat refresh keeps waiting Chats visible while new reminders arri
   listAttentionChats.mockRejectedValueOnce(new Error("Chat read failed"));
   rerender(view(2, 1, 1));
   expect(screen.queryByRole("button", { name: /^Run checks/ })).toBeNull();
-  expect(await screen.findByText("Couldn't load the Inbox.")).toBeTruthy();
+  expect(await screen.findByText("Couldn’t load the Inbox")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Run checks/ })).toBeNull();
   expect(listChats).not.toHaveBeenCalled();
 });

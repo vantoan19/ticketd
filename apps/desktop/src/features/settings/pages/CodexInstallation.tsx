@@ -195,7 +195,7 @@ export function CodexInstallation({
           className="codex-installation-row"
           leading={
             <SettingsRowTile>
-              {canInstall ? <Download /> : <Monitor />}
+              {canInstall ? <Download size={18} /> : <Monitor size={18} />}
             </SettingsRowTile>
           }
           title={

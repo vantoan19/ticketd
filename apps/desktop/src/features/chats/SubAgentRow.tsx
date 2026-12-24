@@ -1,5 +1,5 @@
 import { Fragment, memo, useContext, useId, useState } from "react";
-import { Bot, ChevronRight, LoaderCircle } from "lucide-react";
+import { Bot, ChevronRight, LoaderCircle } from "@/features/chats/icons";
 import {
   Popover,
   PopoverContent,

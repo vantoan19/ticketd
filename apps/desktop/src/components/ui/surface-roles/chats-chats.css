@@ -14,29 +14,33 @@
   font-weight: 500;
   line-height: var(--text-row-line);
 }
+.chat-list-filters [data-slot="segmented-control"] > [role="radio"],
+.chat-list-filters [data-slot="segmented-control"] .ui-glide {
+  border-radius: var(--radius-segment);
+}
 .chat-list-filters [data-slot="segmented-control"] > [role="radio"] {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
 }
 .chat-list-filters
   [data-slot="segmented-control"]
   > [role="radio"][data-state="checked"] {
   color: var(--foreground);
-  font-weight: 500;
 }
 .chat-list-group:not(:first-child)::before {
   background: var(--group-hairline);
 }
-.chat-list-group-label {
+.chat-list-group {
+  background: var(--surface);
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 500;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .chat-list-group > [data-slot="count"] {
-  color: var(--muted-foreground);
-  font-weight: 400;
+  color: inherit;
+  font: inherit;
 }
 .chat-row-more {
   opacity: 0;
@@ -65,29 +69,17 @@
   outline-offset: -2px;
 }
 .chat-row-mark {
-  color: var(--muted-foreground);
+  color: var(--icon-foreground);
 }
 .chat-row-title {
   color: var(--foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
-  font-weight: 400;
-  white-space: nowrap;
-}
-.chat-row[data-attention] .chat-row-title,
-.chat-row[aria-current="true"] .chat-row-title {
-  font-weight: 500;
-}
-.ticket-list.chat-pane .chat-row[data-slot="item"] {
-  border-radius: var(--radius);
-}
-.ticket-list.chat-pane .chat-row-title {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   font-weight: 500;
+  white-space: nowrap;
 }
-.ticket-list.chat-pane .chat-row[aria-current="true"] .chat-row-title {
-  font-weight: 600;
+.ticket-list.chat-pane .chat-row[data-slot="item"] {
+  border-radius: var(--radius);
 }
 .chat-row-time {
   font-variant-numeric: tabular-nums;
@@ -98,6 +90,13 @@
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
+.chat-row-sub {
+  font-variant-numeric: tabular-nums;
+}
+.ticket-list.chat-pane .chat-row-sub {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
 .chat-row-sub > span:first-child {
   white-space: nowrap;
 }
@@ -105,8 +104,8 @@
   white-space: nowrap;
 }
 .chat-row-context > .ui-reference {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: inherit;
+  line-height: inherit;
 }
 .harness-mark svg {
   fill: currentColor;
@@ -149,13 +148,9 @@
 }
 [data-context-count] {
   color: var(--muted-foreground);
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  font-variant-numeric: tabular-nums;
 }
 [data-context-count][data-full] {
   color: var(--foreground);
-  font-family: inherit;
 }
 /* The button fades itself (Appear); the strip stays until its exit is done. */
 .chat-jump {
@@ -476,10 +471,10 @@ button.chat-steps:hover .chat-step-command {
 .chat-composer {
   border-radius: var(--radius-panel);
   background: var(--surface);
-  box-shadow: var(--shadow-border-base);
+  box-shadow: 0 0 0 1px var(--input);
 }
 .chat-composer:has(textarea:focus) {
-  box-shadow: 0 0 0 1px var(--input-focus);
+  box-shadow: 0 0 0 1px var(--control-boundary);
 }
 .chat-composer[data-bare],
 .chat-composer[data-bare]:has(textarea:focus) {
@@ -503,20 +498,43 @@ button.chat-steps:hover .chat-step-command {
   outline: none;
 }
 .chat-composer textarea::placeholder {
-  color: var(--muted-foreground);
+  color: var(--placeholder);
 }
 .chat-composer :is(textarea, .chat-composer-mirror) {
-  font-size: var(--text-sm);
-  line-height: var(--text-sm--line-height);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.chat-composer-row .ui-button {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+/* A Queue waits quietly beside Stop; only sending is the dark action. */
+.chat-send [data-send-mode]:not([data-send-mode="queue"]) {
+  font-weight: 500;
+}
+.chat-send:has([data-send-mode="queue"]) .ui-button {
+  background: var(--recessed);
+  box-shadow: none;
+  color: var(--foreground);
+  opacity: 1;
+}
+.chat-send:has([data-send-mode="queue"]) .ui-button:disabled {
+  color: var(--muted-foreground);
+}
+.chat-send:has([data-send-mode="queue"]) .ui-button:enabled:hover {
+  background: var(--accent);
+}
+.chat-send > [aria-label="More ways to send"] {
+  border-inline-start: 1px solid var(--input);
 }
 .chat-controls > [data-control] {
   color: var(--muted-foreground);
 }
 .chat-send-tip [data-send-mode]:not([data-send-mode="queue"]):disabled {
-  background: var(--recessed);
-  color: var(--muted-foreground);
+  background: var(--primary);
+  color: var(--primary-foreground);
   box-shadow: none;
-  opacity: 1;
+  opacity: 0.5;
 }
 .chat-control-effort {
   color: var(--muted-foreground);
@@ -1252,6 +1270,29 @@ button.chat-steps:hover .chat-step-command {
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
   color: var(--muted-foreground);
+}
+.chat-tray-whisper:not(.chat-running),
+.chat-tray-whisper:not(.chat-running) .chat-fine,
+.chats-workspace .chat-pane .chat-head-status {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chats-workspace .chat-pane .detail-actions .ui-button,
+.ticket-list.chat-pane .ui-pane-header-actions .ui-button,
+.chats-workspace .rail-details-view .detail-header .ui-button {
+  color: var(--icon-foreground);
+}
+.chats-workspace .chat-pane .detail-actions .ui-button[aria-pressed="true"] {
+  color: var(--foreground);
+}
+.chats-workspace .chat-pane [data-chat-list-scope] svg {
+  color: var(--foreground);
+}
+[data-chat-rail] [data-chat-tree-select="main"] .rail-row-icon > svg {
+  color: var(--muted-foreground);
+}
+.chats-workspace .rail-plan-bar span:nth-child(2) {
+  background: var(--control-boundary);
 }
 .chat-whisper-sep {
   color: var(--disabled-foreground);

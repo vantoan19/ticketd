@@ -62,7 +62,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Skeleton } from "@/components/ui/skeleton";
+import { LoadingRows } from "@/components/ui/loading-rows";
 import { Button } from "@/components/ui/button";
 import { enter } from "@/components/ui/enter";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -106,39 +106,6 @@ export type DocumentCommands = {
 };
 
 const EMPTY_DOCUMENTS: DocumentSummary[] = [];
-/** Gray rows in the real row height, while a list loads. */
-function ListLoading({ label }: { label: string }) {
-  return (
-    <div className="documents-loading" role="status">
-      <span className="sr-only">{label}</span>
-      <div className="documents-loading-row">
-        <Skeleton immediate className="h-3 w-[64%]" />
-        <Skeleton immediate className="h-2.5 w-[38%]" />
-      </div>
-      <div className="documents-loading-row">
-        <Skeleton immediate className="h-3 w-[48%]" />
-        <Skeleton immediate className="h-2.5 w-[46%]" />
-      </div>
-      <div className="documents-loading-row">
-        <Skeleton immediate className="h-3 w-[72%]" />
-        <Skeleton immediate className="h-2.5 w-[30%]" />
-      </div>
-      <div className="documents-loading-row">
-        <Skeleton immediate className="h-3 w-[55%]" />
-        <Skeleton immediate className="h-2.5 w-[38%]" />
-      </div>
-      <div className="documents-loading-row">
-        <Skeleton immediate className="h-3 w-[40%]" />
-        <Skeleton immediate className="h-2.5 w-[46%]" />
-      </div>
-      <div className="documents-loading-row">
-        <Skeleton immediate className="h-3 w-[61%]" />
-        <Skeleton immediate className="h-2.5 w-[30%]" />
-      </div>
-    </div>
-  );
-}
-
 /** How many rows of a group or a result part are drawn before "Show N more". */
 const FIRST_ROWS = 8;
 
@@ -1300,7 +1267,7 @@ export function Documents({
             )}
             {work === null
               ? workWait.placeholder && (
-                  <ListLoading label="Loading Documents…" />
+                  <LoadingRows kind="side" label="Loading Documents…" />
                 )
               : workWait.empty && (
                   <EmptyState
@@ -1581,7 +1548,7 @@ export function Documents({
             />
           )}
           {wait.placeholder ? (
-            <ListLoading label="Loading Documents…" />
+            <LoadingRows kind="side" label="Loading Documents…" />
           ) : (
             wait.empty && (
               <EmptyState
@@ -1809,7 +1776,7 @@ export function Documents({
             ) : (
               (tagSectionList ??
               (activeBrowseWait.placeholder ? (
-                <ListLoading label="Loading Documents…" />
+                <LoadingRows kind="side" label="Loading Documents…" />
               ) : null))
             )
           ) : showTrash ? (
@@ -1829,7 +1796,7 @@ export function Documents({
                     />
                   )}
                   {trashWait.placeholder ? (
-                    <ListLoading label="Loading Trash…" />
+                    <LoadingRows kind="side" label="Loading Trash…" />
                   ) : (
                     trashWait.empty && (
                       <EmptyState

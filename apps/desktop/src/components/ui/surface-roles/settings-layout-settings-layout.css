@@ -58,10 +58,22 @@
 .settings-page-title-line h1:focus {
   outline: none;
 }
+/* About: the pinwheel, then the name with the wordmark's cursor. */
 .settings-page-header[data-wordmark] .settings-page-title-line h1 {
-  font-size: var(--text-section);
-  line-height: 40px;
-  letter-spacing: -1.28px;
+  padding-left: 38px;
+  background: url("/wordmark/pinwheel.svg") left center / contain no-repeat;
+  font-weight: 500;
+  letter-spacing: -0.035em;
+}
+:root[data-theme="dark"]
+  .settings-page-header[data-wordmark]
+  .settings-page-title-line
+  h1 {
+  background-image: url("/wordmark/pinwheel-dark.svg");
+}
+.settings-page-header[data-wordmark] .settings-page-title-line h1::after {
+  content: "_";
+  color: var(--muted-foreground);
 }
 .settings-page-header [data-slot="icon-tile"] {
   border-radius: var(--radius-card);
@@ -206,6 +218,10 @@
   background: var(--hover);
 }
 /* A quiet button under a name starts on the same edge as the name. */
+.settings-page .ui-badge:where(:not(.ui-badge-filled, .settings-page-lede *)) {
+  --badge-radius: 4px;
+  border-radius: var(--badge-radius);
+}
 .settings-page
   :is(.settings-list-row-main, .settings-list-footer-text)
   .ui-button[data-variant="ghost"] {
@@ -267,8 +283,6 @@
 .settings-page .ui-badge:where(:not(.project-instructions-editor *)) {
   display: inline-flex;
   align-items: center;
-  --badge-radius: 4px;
-  border-radius: var(--badge-radius);
   font-size: var(--text-caption);
   font-weight: 400;
   line-height: var(--text-caption-line);

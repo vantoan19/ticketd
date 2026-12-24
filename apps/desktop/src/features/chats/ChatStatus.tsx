@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { LoaderCircle } from "lucide-react";
+import { LoaderCircle } from "@/features/chats/icons";
 import { CrossfadeText } from "@/components/ui/motion";
 import { StatusDot } from "@/components/ui/status-dot";
 import type { Activity, ChatStatus as Status } from "@/features/chats/client";

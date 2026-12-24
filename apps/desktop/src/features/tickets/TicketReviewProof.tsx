@@ -10,30 +10,14 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import {
-  CheckCheck,
-  ChevronDown,
-  ChevronUp,
-  File,
-  FolderGit2,
-  GitBranch,
-  GitCommitHorizontal,
-  GitPullRequest,
-} from "lucide-react";
+import { ChevronDown, ChevronUp, File } from "lucide-react";
 import type { Evidence } from "@/lib/api/client";
 import { plural } from "@/lib/format";
+import { evidenceIcons } from "./evidence-model";
 import { useOpenTicket } from "./open-ticket";
 import { SourceLink } from "./SourceLink";
 
 const openCheckLimit = 2;
-
-const evidenceIcons = {
-  pull_request: GitPullRequest,
-  verification: CheckCheck,
-  commit: GitCommitHorizontal,
-  branch: GitBranch,
-  worktree: FolderGit2,
-};
 
 const previewKinds = ["pull_request", "verification", "commit"] as const;
 
@@ -130,18 +114,13 @@ export function TicketReviewProof({
         const content = (
           <>
             {kind === "verification" ? (
-              <DesktopIcon name="CheckCheck" />
+              <DesktopIcon name="CheckCheck" size={14} />
             ) : (
-              <Icon aria-hidden="true" />
+              <Icon aria-hidden="true" size={14} />
             )}
             <span className="truncate">
               {item.name}
-              {inlineValue && (
-                <span className="font-normal text-muted-foreground">
-                  {" · "}
-                  {inlineValue}
-                </span>
-              )}
+              {inlineValue && ` · ${inlineValue}`}
             </span>
           </>
         );
@@ -152,6 +131,7 @@ export function TicketReviewProof({
             variant="ghost"
             size="compact"
             className="min-w-0 max-w-full"
+            data-proof={kind}
           >
             <SourceLink url={item.value} icon={false}>
               {content}
@@ -166,9 +146,10 @@ export function TicketReviewProof({
                 className="min-w-0 max-w-full"
                 aria-label={inlineValue ? item.name : undefined}
                 aria-description={inlineValue}
+                data-opens=""
+                data-proof={kind}
               >
                 {content}
-                <DesktopIcon name="ChevronRight" size={14} />
               </Button>
             </PopoverTrigger>
             <PopoverContent align="start" aria-label={item.name}>
@@ -230,7 +211,8 @@ function ReviewEvidence({
                   <div className="flex items-start gap-2 py-1">
                     <Icon
                       aria-hidden="true"
-                      className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+                      size={14}
+                      className="mt-0.5 shrink-0 text-muted-foreground"
                     />
                     <div className="min-w-0 grow wrap-anywhere">
                       {url ? (

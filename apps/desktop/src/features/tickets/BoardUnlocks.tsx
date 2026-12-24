@@ -18,7 +18,10 @@ export const BoardUnlocks = memo(function BoardUnlocks({
   columns,
   tickets: ticketsProp,
   onOpen,
+  unknown = false,
 }: {
+  /** The tickets are still loading or could not be read. */
+  unknown?: boolean;
   onOpen: (reference: string) => void;
   columns?: BoardColumn[] | undefined;
   tickets?: BrowseTicket[] | undefined;
@@ -49,7 +52,7 @@ export const BoardUnlocks = memo(function BoardUnlocks({
     group.dependents.push({ ticket, remaining: state.more });
     groups.set(prerequisite.reference, group);
   }
-  if (!groups.size) return null;
+  if (!groups.size && !unknown) return null;
   const openTicket = (reference: string) => {
     setOpen(false);
     // The popover returns focus to its button before the ticket takes it.
@@ -73,7 +76,9 @@ export const BoardUnlocks = memo(function BoardUnlocks({
         <div className="board-unlocks-content q-scroll">
           <PopoverTitle>Unlocks</PopoverTitle>
           <PopoverDescription>
-            Finish the first ticket to unblock the next.
+            {groups.size
+              ? "Finish the first ticket to unblock the next."
+              : "Blocked tickets appear here once they load."}
           </PopoverDescription>
           {[...groups.values()].map(({ prerequisite, dependents }) => (
             <ul key={prerequisite.reference} className="board-unlocks-group">

@@ -4,6 +4,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { type LucideIcon } from "lucide-react";
 import {
   Activity,
   ChevronRight,
@@ -15,8 +16,7 @@ import {
   Square,
   Terminal,
   Workflow,
-  type LucideIcon,
-} from "lucide-react";
+} from "@/features/chats/icons";
 import { CrossfadeText } from "@/components/ui/motion";
 import { IconButton } from "@/components/ui/icon-button";
 import {

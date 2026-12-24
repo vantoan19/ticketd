@@ -10,7 +10,13 @@ import {
   type KeyboardEvent,
   type Ref,
 } from "react";
-import { File, FileText, Folder, FolderKanban, Layers } from "lucide-react";
+import {
+  File,
+  FileText,
+  Folder,
+  FolderKanban,
+  Layers,
+} from "@/features/chats/icons";
 import { Reference } from "@/components/ui/reference";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {

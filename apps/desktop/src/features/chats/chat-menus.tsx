@@ -18,7 +18,7 @@ import {
   Trash2,
   Unlink,
   X,
-} from "lucide-react";
+} from "@/features/chats/icons";
 import { menuGroupSeparators, useMenuParts } from "@/components/ui/menu-parts";
 import type { ChatMenuActions } from "@/features/chats/chat-menu-actions";
 import { fileManagerName } from "@/lib/platform";
