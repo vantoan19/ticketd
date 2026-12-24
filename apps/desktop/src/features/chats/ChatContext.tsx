@@ -786,7 +786,8 @@ export function ChatContext({
 
 /**
  * How full the context window is, as a quiet count before Stop ("144k"); from
- * 80% it says the share with the attention dot. It opens the same popover as
+ * 80% it says the share in darker text, with no amber mark: the agent makes room
+ * by itself. It opens the same popover as
  * the header, at its Context group, and closing it returns to the message box.
  */
 export function ContextCount({
@@ -814,14 +815,7 @@ export function ContextCount({
           // The message box keeps focus while the popover opens.
           onMouseDown={(event) => event.preventDefault()}
         >
-          {words.full ? (
-            <>
-              <StatusDot tone="attention" size={6} />
-              {words.percent}% context
-            </>
-          ) : (
-            tokens(context.used)
-          )}
+          {words.full ? `${words.percent}% context` : tokens(context.used)}
         </Button>
       </PopoverTrigger>
       {/* Said once when the window passes 80%. */}

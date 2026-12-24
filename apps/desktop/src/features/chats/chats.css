@@ -497,7 +497,6 @@
 }
 /* The composer's context count: quiet tokens, words from 80%. */
 [data-context-count] {
-  gap: 8px;
   height: 28px;
   min-height: 28px;
 }
@@ -3432,6 +3431,12 @@ button.web-source-pill {
   margin-left: auto;
   padding-left: 12px;
 }
+/* A background task's time reads as words, not as code. */
+.chat-subagent-item.chat-task-item .chat-subagent-time {
+  font-family: Geist, sans-serif;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
 .chat-subagent-list .chat-subagent-refs {
   margin-left: 0;
 }
@@ -3894,7 +3899,7 @@ button.web-source-pill {
   display: flex;
   flex: none;
   justify-content: center;
-  padding: 8px 16px 12px;
+  padding: 8px 16px 16px;
 }
 
 .floating-composer-pill {
@@ -3903,6 +3908,26 @@ button.web-source-pill {
   gap: 6px;
   width: 100%;
   max-width: 520px;
+}
+
+/* Floating, the pill carries the one edge and shadow; the composer inside is bare. */
+.inspect-floating-dock .floating-composer-pill {
+  padding-bottom: 8px;
+  box-shadow: var(--shadow-menu);
+}
+.inspect-floating-dock .floating-composer-pill .chat-composer {
+  background: transparent;
+  box-shadow: none;
+}
+.inspect-floating-dock .floating-composer-pill:focus-within {
+  outline: 1px solid var(--input);
+}
+.inspect-floating-dock .floating-composer-pill .chat-fine {
+  margin-left: 0;
+  padding-inline: 16px;
+  gap: 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 
 .floating-composer-error {
@@ -4660,8 +4685,15 @@ button.web-source-pill {
 .ui-dialog:has(.chat-dialog-text) .dialog-shell-form > .absolute {
   right: 16px;
 }
-.ticket-list.chat-pane > .ui-pane-header .ui-search-input {
-  margin-inline-start: 8px;
+.ticket-list.chat-pane > .ui-pane-header [data-slot="pane-search"] {
+  padding-inline-start: 8px;
+}
+.ui-notice-description .notice-path .ui-path-text {
+  font-weight: 400;
+}
+/* Only the mark is mono; its count is a number like any other. */
+.chat-row-sub > .chat-row-quiet > span:not(.sr-only) {
+  font-family: Geist, sans-serif;
 }
 .name-mid {
   display: flex;
