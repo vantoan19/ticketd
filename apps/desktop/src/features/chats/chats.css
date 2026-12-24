@@ -4024,12 +4024,14 @@ button.web-source-pill {
 
 [data-chat-rail] .rail-list,
 [data-chat-rail] .rail-sublist {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
   margin: 0;
   padding: 0;
   list-style: none;
+}
+[data-chat-rail] .rail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 
 [data-chat-rail] .rail-list[hidden] {
