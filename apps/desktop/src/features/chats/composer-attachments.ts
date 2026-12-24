@@ -9,7 +9,8 @@ export interface ChatAttachmentInput {
 
 type Capture = (file: File) => Promise<ChatAttachmentInput>;
 export class CaptureError extends Error {}
-type ItemIdentity = { id: number; name: string };
+/** `size` is the picked file's, kept for the line under its name. */
+type ItemIdentity = { id: number; name: string; size?: number };
 type Item = ItemIdentity &
   (
     | { state: "capturing" }
@@ -44,6 +45,7 @@ export class ComposerAttachments {
       item: {
         id: this.nextId++,
         name: file.name || "Screenshot",
+        size: file.size,
         state: "capturing" as const,
       },
     }));
