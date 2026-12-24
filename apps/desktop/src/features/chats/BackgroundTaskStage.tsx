@@ -6,7 +6,6 @@ import {
   useState,
   type UIEvent,
 } from "react";
-import { WrapText } from "lucide-react";
 import {
   ArrowDownToLine,
   Check,
@@ -15,6 +14,7 @@ import {
   LoaderCircle,
   Square,
   Unplug,
+  WrapText,
 } from "@/features/chats/icons";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";

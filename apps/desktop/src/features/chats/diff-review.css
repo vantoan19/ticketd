@@ -331,17 +331,6 @@
   font-size: var(--text-caption);
 }
 
-.chat-file-stage[data-surface] .diff-hunk-header.diff-fold {
-  height: 28px;
-  padding-inline: 16px;
-  background: var(--recessed);
-  color: var(--muted-foreground);
-  font-family: Geist, sans-serif;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-variant-numeric: tabular-nums;
-}
-
 .diff-review-body {
   font-family: Geist, sans-serif;
   font-size: var(--text-body);

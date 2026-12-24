@@ -59,13 +59,6 @@ function lineLocationLabel(line: number, side: DiffReviewSide) {
   return `Line ${line} (${side === "old" ? "removed" : "new"})`;
 }
 
-/** The unchanged lines a file's diff leaves out before one of its hunks. */
-function foldedBefore(hunks: ChatFileDiff["hunks"], index: number) {
-  const previous = hunks[index - 1];
-  const from = previous ? previous.new_start + previous.new_count : 1;
-  return (hunks[index]?.new_start ?? from) - from;
-}
-
 function DiffLineAnnotations({
   chatId,
   path,
@@ -481,19 +474,7 @@ export function InlineDiffView({
       )}
       {diff.hunks.map((hunk, index) => (
         <Fragment key={index}>
-          {/* A file's own tab counts what it leaves out; a patch in the
-              conversation shows its hunk headers as they are. */}
-          {showFileHeaders ? (
-            <div className="diff-hunk-header block bg-accent text-foreground">{`@@ -${hunk.old_start},${hunk.old_count} +${hunk.new_start},${hunk.new_count} @@`}</div>
-          ) : (
-            foldedBefore(diff.hunks, index) > 0 && (
-              <div className="diff-hunk-header diff-fold">
-                {foldedBefore(diff.hunks, index) === 1
-                  ? "1 unchanged line"
-                  : `${foldedBefore(diff.hunks, index).toLocaleString("en-US")} unchanged lines`}
-              </div>
-            )
-          )}
+          <div className="diff-hunk-header block bg-accent text-foreground">{`@@ -${hunk.old_start},${hunk.old_count} +${hunk.new_start},${hunk.new_count} @@`}</div>
           {hunk.lines.map((line, lineIndex) => {
             const info = numberedHunks.mapped[index]?.[lineIndex];
             const isTarget =
