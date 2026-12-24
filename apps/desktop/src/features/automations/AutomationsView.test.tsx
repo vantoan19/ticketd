@@ -714,6 +714,20 @@ test("the Runs view lists every run under Now, Needs you and Earlier, naming its
   expect(heading.textContent).toContain("Triage new tickets");
 });
 
+test("the Runs view shows loading rows until the runs have been read", async () => {
+  automations = [TRIAGE];
+  const answer = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args) =>
+    command === "automation_run_list_all"
+      ? new Promise(() => {})
+      : answer(command, args),
+  );
+  show();
+  await selectAutomationView("Runs");
+
+  expect(screen.getByRole("status", { name: "Loading runs" })).toBeTruthy();
+});
+
 test("a run the person dismissed is listed under Earlier and leaves the Runs tab unmarked", async () => {
   runs = [
     {
