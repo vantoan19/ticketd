@@ -2158,3 +2158,11 @@ button.chat-steps:hover .chat-step-command {
 .ticket-list.chat-pane .ui-pane-header .ui-search-input .ui-input {
   font-size: var(--text-row);
 }
+
+[data-chat-rail] .rail-row:not([data-static]):hover {
+  background: var(--hover);
+  box-shadow: none;
+}
+[data-chat-rail] .rail-row[aria-current="true"]:hover {
+  background: var(--accent);
+}

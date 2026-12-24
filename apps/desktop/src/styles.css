@@ -856,7 +856,8 @@
     ),
   :is([aria-labelledby="plan-index-heading"], .plan-header, .plan-overview)
     :is(button, [tabindex], input),
-  .settings-page :is(.ui-input, .ui-button, [role="switch"], [role="radio"])
+  .settings-page :is(.ui-input, .ui-button, [role="switch"], [role="radio"]),
+  .ui-dialog:not([data-file-dialog]) :is(.ui-button, [role="switch"])
 ):focus-visible {
   outline-offset: 1px;
 }
