@@ -33,7 +33,7 @@ export function DisplayMenu({
           <PaneHeaderButton icon={<SlidersHorizontal />} label="Display" />
         ) : (
           <PaneHeaderButton
-            className="view-picker"
+            data-view-picker=""
             icon={
               <DesktopIcon
                 name={ticketLayout === "board" ? "Columns3" : "List"}

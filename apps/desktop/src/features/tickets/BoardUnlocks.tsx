@@ -65,14 +65,10 @@ export const BoardUnlocks = memo(function BoardUnlocks({
           label="Unlocks"
         />
       </PopoverTrigger>
-      <PopoverContent
-        align="end"
-        aria-label="What this work unlocks"
-        className="board-unlocks"
-      >
+      <PopoverContent align="end" aria-label="What this work unlocks">
         <div className="board-unlocks-content q-scroll">
           <PopoverTitle>Unlocks</PopoverTitle>
-          <PopoverDescription className="board-unlocks-note">
+          <PopoverDescription>
             Finish the first ticket to unblock the next.
           </PopoverDescription>
           {[...groups.values()].map(({ prerequisite, dependents }) => (

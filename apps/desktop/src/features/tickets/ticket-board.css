@@ -382,7 +382,7 @@
   max-height: calc(var(--radix-popover-content-available-height) - 32px);
   overflow: auto;
 }
-.board-unlocks-note {
+.board-unlocks-content > p {
   margin: -6px 0 0;
   padding-inline: 8px;
 }

@@ -1552,19 +1552,20 @@ const BoardCard = memo(function BoardCard({
           </span>
         )}
         {cover && !copy && (
-          <button
-            type="button"
-            className="board-card-look"
-            aria-label={`Quick Look for ${ticket.reference}, ${cover.image_count} ${cover.image_count === 1 ? "file" : "files"}`}
-            aria-haspopup="dialog"
-            title="Quick Look (Space)"
-            onClick={() => setLooking(true)}
-          >
-            <BoardCardCaption image={cover} />
-            <span className="board-card-expand" aria-hidden="true">
-              <DesktopIcon name="ArrowUpRight" size={16} />
-            </span>
-          </button>
+          <Tooltip content="Quick Look (Space)">
+            <button
+              type="button"
+              className="board-card-look"
+              aria-label={`Quick Look for ${ticket.reference}, ${cover.image_count} ${cover.image_count === 1 ? "file" : "files"}`}
+              aria-haspopup="dialog"
+              onClick={() => setLooking(true)}
+            >
+              <BoardCardCaption image={cover} />
+              <span className="board-card-expand" aria-hidden="true">
+                <DesktopIcon name="ArrowUpRight" size={16} />
+              </span>
+            </button>
+          </Tooltip>
         )}
         {cover && looking && (
           <BoardQuickLook

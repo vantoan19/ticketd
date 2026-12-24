@@ -467,14 +467,14 @@
   color: var(--foreground);
 }
 /* The layout in use reads as a picker. */
-.ticket-list .ui-pane-header-actions .view-picker {
+.ticket-list .ui-pane-header-actions [data-view-picker] {
   min-width: 88px;
   margin-inline-start: 8px;
   border: 1px solid var(--hairline);
   background: var(--recessed);
   color: var(--foreground);
 }
-.view-picker > svg:last-child {
+[data-view-picker] > svg:last-child {
   margin-inline-start: auto;
   color: var(--muted-foreground);
 }

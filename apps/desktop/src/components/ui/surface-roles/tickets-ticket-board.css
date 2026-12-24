@@ -64,7 +64,7 @@
 .board-column-header > .status-glyph[data-status="Done"] {
   color: var(--icon-positive);
 }
-.board-unlocks-note {
+.board-unlocks-content > p {
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
@@ -143,8 +143,8 @@
   color: var(--foreground);
 }
 .board-card-state:has(
-    > [data-slot="status-dot"]:is([data-tone="blocked"], [data-tone="unread"])
-  ) {
+  > [data-slot="status-dot"]:is([data-tone="blocked"], [data-tone="unread"])
+) {
   color: var(--muted-foreground);
 }
 .board-column-refused {
