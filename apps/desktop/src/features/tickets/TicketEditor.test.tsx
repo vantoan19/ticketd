@@ -424,7 +424,7 @@ test("the visible description edit action restores focus after editing", async (
   });
   expect(document.activeElement).toBe(edit());
   expect(screen.getByRole("heading", { name: "Overview" })).toBeTruthy();
-  expect(screen.queryByRole("heading", { name: "Description" })).toBeNull();
+  expect(screen.getByRole("heading", { name: "Description" })).toBeTruthy();
 
   fireEvent.click(edit());
   act(() => revealTicketDescription(initial.id, { headingOffset: 0 }));

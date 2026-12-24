@@ -186,7 +186,6 @@ export function TicketDecisionCard({
     isSolelyInspectingChat(rawAgentState, inspectingChatId)
       ? null
       : rawAgentState;
-  const alongsideReview = review && agentState?.kind !== "request";
   const decided =
     !ticket.trashed &&
     ((ticket.status === "Done" && decision?.kind === "done") ||
@@ -289,6 +288,11 @@ export function TicketDecisionCard({
     (!peeking || ticket.status === "In progress" || agent?.dismissedWork) &&
     (agent?.reference !== reference || agent.ready) &&
     hasLatestContent;
+  // Who is at work sits above the newest update, not in its place.
+  const alongside =
+    agentState !== null &&
+    agentState.kind !== "request" &&
+    (Boolean(review) || (agentState.kind === "working" && Boolean(latest)));
   useLayoutEffect(() => {
     if (!restoreWorkFocus.current || !active) return;
     restoreWorkFocus.current = false;
@@ -298,7 +302,12 @@ export function TicketDecisionCard({
   }, [active, agentState, latest]);
   let panel: ReactNode = null;
   const representedUpdate =
-    !decided && (alongsideReview || (latest && !agentState)) ? update : null;
+    !decided &&
+    (review
+      ? agentState?.kind !== "request"
+      : alongside || (latest && !agentState))
+      ? update
+      : null;
   useLayoutEffect(() => {
     onRepresentedUpdate(representedUpdate);
   }, [onRepresentedUpdate, representedUpdate]);
@@ -307,9 +316,9 @@ export function TicketDecisionCard({
       state={agentState}
       reference={reference}
       active={active}
-      compact={alongsideReview}
+      compact={alongside}
       report={
-        (!alongsideReview && review) || agentState.kind === "interrupted"
+        (!alongside && review) || agentState.kind === "interrupted"
           ? update
           : null
       }
@@ -355,7 +364,7 @@ export function TicketDecisionCard({
         </div>
       </DecisionPanel>
     );
-  } else if (agentState && !alongsideReview) {
+  } else if (agentState && !alongside) {
     panel = (
       <DecisionPanel
         state={agentCardName(agentState)}
@@ -372,10 +381,11 @@ export function TicketDecisionCard({
         state={review ? "Ready for review" : "Latest update"}
         variant={review ? "summary" : "well"}
         latest={!review}
+        working={alongside && agentState?.kind === "working"}
         cardRef={card}
       >
         <div className="ticket-decision-sheet">
-          {alongsideReview && agentState && (
+          {alongside && (
             <div
               className="ticket-review-ribbon"
               role="region"
