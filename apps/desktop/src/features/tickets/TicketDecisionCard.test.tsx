@@ -976,7 +976,7 @@ function evidenceRecord(
   };
 }
 
-test("update proof leads with the pull request, then verification, then more evidence", async () => {
+test("update proof is one line, a check before a pull request", async () => {
   ticket = { ...review, status: "In progress" };
   const pr = evidenceRecord(
     "pull_request",
@@ -1003,13 +1003,7 @@ test("update proof leads with the pull request, then verification, then more evi
   const group = within(
     await screen.findByRole("group", { name: "Update evidence" }),
   );
-  expect(
-    group
-      .getByRole("link", { name: "PR #23" })
-      .compareDocumentPosition(
-        group.getByRole("button", { name: "Regression suite" }),
-      ) & Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
+  expect(group.queryByRole("link", { name: "PR #23" })).toBeNull();
   const verification = group.getByRole("button", { name: "Regression suite" });
   expect(
     within(verification).getByText("Regression suite · 23 tests passed."),
@@ -1023,15 +1017,18 @@ test("update proof leads with the pull request, then verification, then more evi
   fireEvent.keyDown(document.activeElement ?? document.body, {
     key: "Escape",
   });
-  fireEvent.click(group.getByRole("button", { name: "+2 evidence" }));
+  expect(group.queryByRole("button", { name: /evidence$/ })).toBeNull();
+});
+
+test("an update without its own proof opens the evidence list", async () => {
+  ticket = { ...review, status: "In progress" };
+  const commit = evidenceRecord("commit", "Merge commit", "c0ffee");
+  evidence = { items: [commit], total: 1, proof: [] };
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "+1 evidence" }));
   expect(document.activeElement).toBe(
-    screen.getByRole("heading", { name: "Evidence 4" }),
+    screen.getByRole("heading", { name: "Evidence 1" }),
   );
-  const evidenceSection = within(
-    screen.getByRole("region", { name: "Evidence" }),
-  );
-  expect(evidenceSection.getByText("Implementation branch")).toBeTruthy();
-  expect(evidenceSection.getByText("Merge commit")).toBeTruthy();
 });
 
 test("a successful decision suggests the next In review ticket, wrapping at the end", async () => {

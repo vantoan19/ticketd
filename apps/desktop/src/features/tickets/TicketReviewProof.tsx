@@ -10,7 +10,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { ChevronDown, ChevronUp, File } from "lucide-react";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import type { Evidence } from "@/lib/api/client";
 import { plural } from "@/lib/format";
 import { evidenceIcons } from "./evidence-model";
@@ -19,7 +19,7 @@ import { SourceLink } from "./SourceLink";
 
 const openCheckLimit = 2;
 
-const previewKinds = ["pull_request", "verification", "commit"] as const;
+const previewKinds: Evidence["kind"][] = ["verification", "pull_request"];
 
 export function TicketReviewProof({
   onEvidence,
@@ -98,72 +98,77 @@ export function TicketReviewProof({
     );
   }
   if (!value?.total) return null;
-  const hidden = value.total - value.proof.length;
+  // One line of proof: a check before a pull request before a branch.
+  const item = previewKinds
+    .concat("branch")
+    .map((kind) => value.proof.find((proof) => proof.kind === kind))
+    .find((proof) => proof !== undefined);
   return (
     <div
       className="ticket-decision-row ticket-report-proof"
       role="group"
       aria-label="Update evidence"
     >
-      {value.proof.map((item) => {
-        const kind = item.kind;
-        if (kind === "commit" || kind === "worktree") return null;
-        const Icon = evidenceIcons[kind];
-        const inlineValue = shortValue(item);
-        const content = (
-          <>
-            {kind === "verification" ? (
-              <DesktopIcon name="CheckCheck" size={14} />
-            ) : (
-              <Icon aria-hidden="true" size={14} />
-            )}
-            <span className="truncate">
-              {item.name}
-              {inlineValue && ` · ${inlineValue}`}
-            </span>
-          </>
-        );
-        return /^https:\/\/\S+$/.test(item.value) ? (
-          <Button
-            key={item.id}
-            asChild
-            variant="ghost"
-            size="compact"
-            className="min-w-0 max-w-full"
-            data-proof={kind}
-          >
-            <SourceLink url={item.value} icon={false}>
-              {content}
-            </SourceLink>
-          </Button>
-        ) : (
-          <Popover key={item.id}>
-            <PopoverTrigger asChild>
-              <Button
-                variant="ghost"
-                size="compact"
-                className="min-w-0 max-w-full"
-                aria-label={inlineValue ? item.name : undefined}
-                aria-description={inlineValue}
-                data-opens=""
-                data-proof={kind}
-              >
-                {content}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="start" aria-label={item.name}>
-              <PopoverTitle>{item.name}</PopoverTitle>
-              <p className="whitespace-pre-wrap break-words">{item.value}</p>
-            </PopoverContent>
-          </Popover>
-        );
-      })}
-      {hidden > 0 && (
+      {item ? (
+        <ProofLine item={item} />
+      ) : (
         <Button variant="ghost" size="compact" onClick={onEvidence}>
-          +{hidden} evidence
+          +{value.total} evidence
         </Button>
       )}
     </div>
+  );
+}
+
+function ProofLine({ item }: { item: Evidence }) {
+  const kind = item.kind;
+  const Icon = evidenceIcons[kind];
+  const inlineValue = shortValue(item);
+  const content = (
+    <>
+      {kind === "verification" ? (
+        <DesktopIcon name="CheckCheck" size={14} />
+      ) : (
+        <Icon aria-hidden="true" size={14} />
+      )}
+      <span className="truncate">
+        {item.name}
+        {inlineValue && ` · ${inlineValue}`}
+      </span>
+    </>
+  );
+  return /^https:\/\/\S+$/.test(item.value) ? (
+    <Button
+      asChild
+      variant="ghost"
+      size="compact"
+      className="min-w-0 max-w-full"
+      data-proof={kind}
+    >
+      <SourceLink url={item.value} icon={false}>
+        {content}
+      </SourceLink>
+    </Button>
+  ) : (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          size="compact"
+          className="min-w-0 max-w-full"
+          aria-label={inlineValue ? item.name : undefined}
+          aria-description={inlineValue}
+          data-opens=""
+          data-proof={kind}
+        >
+          {content}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" aria-label={item.name}>
+        <PopoverTitle>{item.name}</PopoverTitle>
+        <p className="whitespace-pre-wrap break-words">{item.value}</p>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -194,7 +199,7 @@ function ReviewEvidence({
       (proof) => !evidence.items.some((item) => item.id === proof.id),
     ),
   ];
-  const preferred = previewKinds
+  const preferred = (["pull_request", "verification", "commit"] as const)
     .map((kind) => available.find((item) => item.kind === kind))
     .filter((item) => item !== undefined);
   const items = [...new Set([...preferred, ...available])].slice(0, 3);
@@ -203,9 +208,9 @@ function ReviewEvidence({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="ghost" size="compact">
-          <File aria-hidden="true" data-icon="inline-start" />
+          <DesktopIcon name="File" size={14} />
           Evidence {evidence.total}
-          <ChevronDown aria-hidden="true" data-icon="inline-end" />
+          <DesktopIcon name="ChevronDown" size={14} />
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" aria-labelledby={title}>
