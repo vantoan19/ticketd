@@ -65,6 +65,46 @@
   top: 14px;
 }
 
+/* A narrow or short window: a review fills it from the top with tighter rows. */
+@media (max-width: 560px), (max-height: 600px) {
+  .ui-dialog:has([data-file-dialog="export"], [data-file-dialog="remote"]) {
+    top: 12px;
+    width: min(640px, calc(100vw - 20px));
+    max-height: calc(100dvh - 24px);
+  }
+  .ui-dialog:has([data-file-dialog="export"], [data-file-dialog="remote"])
+    :is(.dialog-shell-header, .dialog-shell-body) {
+    padding-block: 12px;
+  }
+  .ui-dialog:has([data-file-dialog="export"], [data-file-dialog="remote"])
+    .dialog-shell-form
+    > .absolute {
+    top: 10px;
+  }
+  .ui-dialog:has([data-file-dialog="export"], [data-file-dialog="remote"])
+    .dialog-shell-footer
+    .ui-button {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 680px) {
+  .ui-dialog.ui-dialog:has(
+      [data-file-dialog="delete"],
+      [data-file-dialog="retained"]
+    ) {
+    top: 12px;
+    width: min(480px, calc(100vw - 24px));
+  }
+}
+.ui-dialog:has([data-file-dialog]) .dialog-shell-note:empty {
+  display: none;
+}
+@media (max-width: 480px) {
+  .ui-dialog:has([data-file-dialog="export"]) .portable-export-summary {
+    column-gap: 12px;
+  }
+}
+
 /* What an export wrote: every result in the same lane as its file name. */
 .portable-export-files {
   display: grid;
