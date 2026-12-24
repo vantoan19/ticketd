@@ -769,7 +769,7 @@
   margin: 8px 0 0;
 }
 
-.source-link:where(:not([data-slot="button"])) .source-link-icon {
+.source-link:where(:not([data-slot="button"])) > [data-glyph="ExternalLink"] {
   width: 12px;
   height: 12px;
   flex: none;
@@ -1180,4 +1180,36 @@
 }
 .take-ownership-effects + .source-caption .source-number {
   color: var(--foreground);
+}
+
+.ticket-source-state [data-slot="status-dot"],
+.ui-dialog:has(.take-ownership-effects) [data-slot="status-dot"] {
+  --status-dot-size: 8px;
+}
+.ui-dialog:has(.take-ownership-effects) {
+  top: min(12vh, 104px);
+}
+.ui-dialog:has(.take-ownership-effects)
+  .dialog-shell-form
+  > div:has(> [aria-label="Close"]) {
+  top: 14px;
+}
+.ui-dialog:has(.take-ownership-effects) .dialog-shell-footer {
+  border-block-start-color: var(--border);
+  background: var(--popover);
+}
+.ticket-detail .ticket-notices .ui-notice,
+.ticket-detail .ticket-notices .ui-notice.ui-notice-card {
+  border-radius: calc(var(--radius) + 3px);
+  box-shadow: var(--shadow-tray);
+}
+.ticket-detail .ticket-notices .ui-notice-description code {
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+.ui-dialog:has(.take-ownership-effects) .source-number {
+  font-variant-numeric: tabular-nums;
+}
+.take-ownership-effects dd {
+  text-wrap: pretty;
 }

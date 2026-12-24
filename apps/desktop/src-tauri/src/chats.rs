@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ticketd_chat_host::{
     Activity, ChatHost, ChatLive, ChatProblem, ChatUpdate, ContextSource, Harness, HarnessAdapter,
-    HostError, Inspection, InteractionAnswer, InteractionKind, LoginState, ProblemKind,
+    HostError, Inspection, InteractionAnswer, InteractionKind, LoginState, ProblemKind, Question,
     QuestionAnswer, REGISTRATIONS, ResumeMode, SendMode, SettingKey, StartSettings, StopReason,
     Subscription, TurnEnding, UnconfirmedCleanup, WorkspaceOpener,
 };
@@ -337,6 +337,15 @@ pub struct NewChatInput {
 pub enum Answer {
     Choice { option_id: String },
     Text { text: String },
+    Parts { answers: Vec<PartAnswer> },
+}
+
+/// One part of a question in several parts: the choices taken and any written answer.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PartAnswer {
+    pub question_id: String,
+    pub values: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -588,6 +597,38 @@ pub struct Opened {
 
 /// Takes one change for the view; false once the view is gone.
 pub type Sink = Arc<dyn Fn(Value) -> bool + Send + Sync>;
+
+/// The answers in the order the parts were asked: every part once, with one value where
+/// the part allows one.
+fn part_answers(questions: &[Question], answers: Vec<PartAnswer>) -> Outcome<Vec<QuestionAnswer>> {
+    if answers.len() != questions.len() {
+        return Err(failed("answer every part of this question"));
+    }
+    questions
+        .iter()
+        .map(|question| {
+            // With as many answers as parts, finding every part rules out unknown and
+            // repeated ones.
+            let answer = answers
+                .iter()
+                .find(|answer| answer.question_id == question.id)
+                .ok_or_else(|| failed("answer every part of this question"))?;
+            if answer.values.is_empty() {
+                return Err(failed("answer every part of this question"));
+            }
+            if !question.multi_select && answer.values.len() > 1 {
+                return Err(failed("this part takes one answer"));
+            }
+            for value in &answer.values {
+                text_argument(value, "The answer")?;
+            }
+            Ok(QuestionAnswer {
+                question_id: question.id.clone(),
+                values: answer.values.clone(),
+            })
+        })
+        .collect()
+}
 
 fn text_argument(text: &str, what: &str) -> Outcome<()> {
     if text.trim().is_empty() {
@@ -3905,7 +3946,7 @@ impl Chats {
             }
             (
                 InteractionKind::Approval { .. } | InteractionKind::NativeApproval { .. },
-                Answer::Text { .. },
+                Answer::Text { .. } | Answer::Parts { .. },
             ) => {
                 return Err(failed("an approval request takes one of its choices"));
             }
@@ -3922,16 +3963,17 @@ impl Chats {
                 }])
             }
             (InteractionKind::Question { questions }, Answer::Text { text }) => {
+                let [question] = questions.as_slice() else {
+                    return Err(failed("answer each part of this question"));
+                };
                 text_argument(&text, "The answer")?;
-                InteractionAnswer::Answers(
-                    questions
-                        .iter()
-                        .map(|question| QuestionAnswer {
-                            question_id: question.id.clone(),
-                            values: vec![text.clone()],
-                        })
-                        .collect(),
-                )
+                InteractionAnswer::Answers(vec![QuestionAnswer {
+                    question_id: question.id.clone(),
+                    values: vec![text],
+                }])
+            }
+            (InteractionKind::Question { questions }, Answer::Parts { answers }) => {
+                InteractionAnswer::Answers(part_answers(questions, answers)?)
             }
         };
         Ok(host.respond(chat_id, request_id, answer).await?)

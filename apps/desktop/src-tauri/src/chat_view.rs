@@ -265,6 +265,17 @@ pub struct RequestOption {
     pub warning: Option<String>,
 }
 
+/// One part of a question that has several, or that allows several answers.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RequestPart {
+    pub id: String,
+    pub prompt: String,
+    /// Empty when the answer is written.
+    pub options: Vec<RequestOption>,
+    pub multi_select: bool,
+}
+
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -370,6 +381,10 @@ pub enum Item {
         reason: Option<String>,
         options: Vec<RequestOption>,
         free_text: bool,
+        #[cfg_attr(test, ts(optional))]
+        /// A pending question's parts, when one choice or one text cannot answer it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        parts: Option<Vec<RequestPart>>,
         state: &'static str,
         outcome: Option<String>,
         /// For an answered question, the answer as given.
@@ -1741,6 +1756,15 @@ fn approval_option(decision: ApprovalDecision) -> RequestOption {
     }
 }
 
+/// A question's choice: its words are its id.
+fn written_option(option: &String) -> RequestOption {
+    RequestOption {
+        id: option.clone(),
+        label: option.clone(),
+        warning: None,
+    }
+}
+
 /// The decision an approval option id stands for.
 pub fn approval_decision(option_id: &str) -> Option<ApprovalDecision> {
     [
@@ -1927,24 +1951,31 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
             false,
         ),
         Some(InteractionKind::Question { questions }) => match questions.as_slice() {
-            [question] if !question.options.is_empty() => (
-                question
-                    .options
-                    .iter()
-                    .map(|option| RequestOption {
-                        id: option.clone(),
-                        label: option.clone(),
-                        warning: None,
-                    })
-                    .collect(),
-                false,
-            ),
-            // ponytail: several questions in one request are answered with one text,
-            // given as the answer to each. Give each question its own answer when the
-            // Chat screens can show more than one.
-            _ => (Vec::new(), true),
+            [question] if question.options.is_empty() => (Vec::new(), true),
+            [question] if !question.multi_select => {
+                (question.options.iter().map(written_option).collect(), false)
+            }
+            _ => (Vec::new(), false),
         },
         None => (Vec::new(), false),
+    };
+    let parts = match asked.map(|request| &request.kind) {
+        Some(InteractionKind::Question { questions }) => match questions.as_slice() {
+            [] => None,
+            [question] if question.options.is_empty() || !question.multi_select => None,
+            _ => Some(
+                questions
+                    .iter()
+                    .map(|question| RequestPart {
+                        id: question.id.clone(),
+                        prompt: question.prompt.clone(),
+                        options: question.options.iter().map(written_option).collect(),
+                        multi_select: question.multi_select,
+                    })
+                    .collect(),
+            ),
+        },
+        _ => None,
     };
     let response = interaction
         .response
@@ -1967,6 +1998,7 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
             .filter(|reason| !reason.is_empty()),
         options,
         free_text,
+        parts,
         state,
         outcome,
         answer: response.filter(|_| !approval).map(str::to_owned),
