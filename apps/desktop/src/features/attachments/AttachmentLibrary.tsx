@@ -128,6 +128,9 @@ type Selection = {
   | { kind: "sheet"; source: AttachmentStack["source"] }
 );
 
+/** From here on, Current work is too long for names over two lines. */
+const CROWDED_FILES = 100;
+
 export function AttachmentLibrary({
   onCommandsChange,
   onOpenPlan,
@@ -993,6 +996,8 @@ function Library({
       }
     />
   );
+  // A library this full reads as a list: names give way rather than rows growing.
+  const crowded = (current.work?.current ?? 0) >= CROWDED_FILES;
   const viewTabs = !searching && !quarantined && (
     <div className="attachment-view-bar">
       <SegmentedControl
@@ -1037,6 +1042,7 @@ function Library({
         }
         thumbnailStorage={thumbnailStorage(file.id)}
         open={selected?.id === file.id}
+        crowded={crowded}
         roving={roving.item(occurrenceId ?? file.id)}
         onOpen={() => selectFile(file, false, from)}
         onRename={() => selectFile(file, true, from)}
@@ -1440,6 +1446,7 @@ function Library({
       <section
         ref={listPane}
         className="attachment-list-pane"
+        data-crowded={crowded || undefined}
         aria-label="Files"
         tabIndex={-1}
         hidden={!listShown}
