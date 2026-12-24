@@ -1,3 +1,4 @@
+import { Count } from "@/components/ui/count";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -267,6 +268,8 @@ export function WorktreeStorage() {
   return (
     <SettingsSection
       title="Worktrees"
+      className="worktree-section"
+      headingDetails={readings.length > 0 && <Count>{readings.length}</Count>}
       caption="Created by ticketd on this computer."
       actions={
         <IconButton
@@ -346,7 +349,11 @@ export function WorktreeStorage() {
                   .filter(Boolean)
                   .join(" · ");
                 return (
-                  <tr key={worktree.id} role="row">
+                  <tr
+                    key={worktree.id}
+                    role="row"
+                    data-worktree={worktree.branch}
+                  >
                     <th role="rowheader" scope="row">
                       <Tooltip
                         content={
@@ -356,8 +363,9 @@ export function WorktreeStorage() {
                           </>
                         }
                       >
-                        <div className="worktree-storage-label" tabIndex={0}>
-                          {worktreeName(worktree.branch)}
+                        <div className="worktree-storage-branch" tabIndex={0}>
+                          <DesktopIcon name="GitBranch" size={14} />
+                          <span>{worktreeName(worktree.branch)}</span>
                         </div>
                       </Tooltip>
                       {status && (

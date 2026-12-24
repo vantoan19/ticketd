@@ -1,3 +1,4 @@
+import { tailLength } from "@/features/chats/files";
 import { failureText } from "@/lib/api/describe-failure";
 import { useWaitingDelay } from "@/lib/waiting";
 import {
@@ -157,18 +158,23 @@ function OptionLabel({ option }: { option: Option }) {
   if (pick.kind === "path") {
     const parts = pick.text.split("/");
     const name = parts.pop() ?? pick.text;
-    // LIVE-20: a nested file sits under its folder, one step in per level.
-    const nested = { marginLeft: Math.min(parts.length, 4) * 12 };
+    // A long name is cut in its middle, so its end stays in view.
+    const cut = name.length - tailLength(name);
     return (
       <>
         {option.group === "folder" ? (
-          <Folder size={14} aria-hidden style={nested} />
+          <Folder size={14} aria-hidden />
         ) : (
-          <File size={14} aria-hidden style={nested} />
+          <File size={14} aria-hidden />
         )}
-        <span className="chat-menu-title">{name}</span>
+        <span className="chat-menu-title" data-mid="">
+          <span>{name.slice(0, cut)}</span>
+          <span>{name.slice(cut)}</span>
+        </span>
         {parts.length > 0 && (
-          <span className="chat-menu-detail">{parts.join("/")}</span>
+          <span className="chat-menu-detail">
+            <bdi>{parts.join("/")}</bdi>
+          </span>
         )}
       </>
     );
@@ -622,6 +628,7 @@ export function ComposerField({
               <li key={group.name} role="presentation">
                 <div className="chat-menu-group" aria-hidden="true">
                   {group.name}
+                  <span className="chat-menu-count">{group.items.length}</span>
                 </div>
                 <ul role="group" aria-label={group.name}>
                   {group.items.map(({ option, index }) => (
