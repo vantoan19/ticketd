@@ -3323,7 +3323,9 @@ test("archive keeps the work running; trash stops it and restore re-runs nothing
   }
   expect(trashItem.getAttribute("data-variant")).toBe("destructive");
   fireEvent.click(trashItem);
-  expect(await screen.findByText(/^In Trash\. History, queued messages/)).toBeTruthy();
+  expect(
+    await screen.findByText(/^In Trash\. History, queued messages/),
+  ).toBeTruthy();
   expect(screen.queryByLabelText("Message Codex")).toBeNull();
   expect(screen.queryByRole("group", { name: "Linked records" })).toBeNull();
   fireEvent.click(button("Restore"));
