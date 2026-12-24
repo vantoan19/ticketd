@@ -38,3 +38,11 @@
   white-space: normal;
   text-align: left;
 }
+
+.document-workspace
+  .document-main
+  .document-meta
+  .ui-button:not(:disabled):hover {
+  background: var(--hover);
+  color: var(--foreground);
+}

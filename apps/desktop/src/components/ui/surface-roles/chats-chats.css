@@ -57,8 +57,7 @@
 .chat-row:hover {
   background: var(--hover);
 }
-:where([data-theme="dark"])
-  .chat-row:not([aria-current="true"]):is(:hover, :focus-within) {
+:where([data-theme="dark"]) .chat-row:not([aria-current="true"]):hover {
   background: var(--recessed);
 }
 .chat-row[aria-current="true"] {
@@ -294,7 +293,7 @@
   font-variant-numeric: tabular-nums;
 }
 button.chat-steps:hover {
-  background: var(--hover);
+  background: var(--ghost-hover);
   color: var(--foreground);
 }
 .chat-steps:focus-visible,
@@ -2139,4 +2138,12 @@ button.chat-steps:hover .chat-step-command {
 }
 .ui-dialog:has(.chat-dialog-text) .dialog-shell-footer {
   border-color: var(--input);
+}
+
+[data-chat-rail] .rail-row:not([data-static]):hover {
+  background: var(--hover);
+  box-shadow: none;
+}
+[data-chat-rail] .rail-row[aria-current="true"]:hover {
+  background: var(--accent);
 }
