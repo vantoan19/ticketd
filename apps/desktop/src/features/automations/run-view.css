@@ -277,24 +277,34 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+/* A run's labels grow against their cards as the canvas is zoomed out. */
+.run-view .react-flow {
+  --text-flow-caption: calc(var(--text-caption) * var(--flow-label-scale, 1));
+  --text-flow-caption-line: calc(
+    var(--text-caption-line) * var(--flow-label-scale, 1)
+  );
+  --text-flow-ui: calc(var(--text-ui) * var(--flow-label-scale, 1));
+  --text-flow-ui-line: calc(var(--text-ui-line) * var(--flow-label-scale, 1));
+}
+
 /* A step's time sits at the card's end, and wraps out of sight when it does
    not fit beside the state: the timeline has it in full. */
 .run-view .flow-card-status {
   flex-wrap: wrap;
   gap: 4px;
-  height: calc(var(--text-caption-line) * var(--flow-label-scale, 1));
+  height: var(--text-flow-caption-line);
 }
 
 .run-view
   .flow-card
   :is(.flow-card-kind, .flow-card-detail, .flow-card-status) {
-  font-size: calc(var(--text-caption) * var(--flow-label-scale, 1));
-  line-height: calc(var(--text-caption-line) * var(--flow-label-scale, 1));
+  font-size: var(--text-flow-caption);
+  line-height: var(--text-flow-caption-line);
 }
 
 .run-view .flow-card .flow-card-title {
-  font-size: calc(var(--text-ui) * var(--flow-label-scale, 1));
-  line-height: calc(var(--text-ui-line) * var(--flow-label-scale, 1));
+  font-size: var(--text-flow-ui);
+  line-height: var(--text-flow-ui-line);
 }
 
 /* Past 1.2 there is no room for the detail line, so it steps aside. */
@@ -360,7 +370,7 @@
 }
 
 .run-view .flow-canvas .react-flow__edge-text {
-  font-size: calc(var(--text-caption) * var(--flow-label-scale, 1));
+  font-size: var(--text-flow-caption);
 }
 
 .run-view .flow-card[data-selected] .flow-card-title {
