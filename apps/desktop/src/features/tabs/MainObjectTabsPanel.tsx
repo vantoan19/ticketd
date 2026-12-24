@@ -80,6 +80,17 @@ export function TicketTabIcon({
   return <DesktopIcon name="Ticket" />;
 }
 
+/** A ticket's reference and its live title, for the All tabs list. */
+export function TicketListName({ reference }: { reference: string }) {
+  const title = useTicket(reference).value?.title;
+  return (
+    <>
+      <span className="tabs-list-ref">{reference}</span>
+      {title}
+    </>
+  );
+}
+
 function defaultTabIcon(tab: OwnerTab): ReactNode {
   switch (tab.kind) {
     case "attachment":
@@ -341,6 +352,7 @@ export function MainObjectTabsPanel({
   });
 
   const { tabItem } = runtime;
+  const hasReads = useContext(ReadsContext) !== null;
   const items = useMemo<TabsPanelItem[]>(
     () =>
       tabState.open.map((tab) => {
@@ -350,6 +362,11 @@ export function MainObjectTabsPanel({
           title: tab.title,
           preview: tab.preview,
           icon: defaultTabIcon(tab),
+          ...(tab.kind === "record" &&
+            tab.recordKind === "ticket" &&
+            hasReads && {
+              listName: <TicketListName reference={tab.reference ?? tab.id} />,
+            }),
           ...(tooltip && {
             tooltip: tooltip.content,
             ...(tooltip.always && { tooltipAlways: true }),
@@ -357,7 +374,7 @@ export function MainObjectTabsPanel({
           ...tabItem(tab),
         };
       }),
-    [tabState.open, tabItem],
+    [tabState.open, tabItem, hasReads],
   );
 
   const activeKey = tabState.active ?? items[0]?.key ?? null;

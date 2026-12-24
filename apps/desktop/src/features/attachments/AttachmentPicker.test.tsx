@@ -734,7 +734,7 @@ test("existing files search keeps related usage distinct and inserts selected id
   });
   expect(
     within(group).getByText(
-      /In a Document · in Trash; In an unsaved draft; Kept for Undo/,
+      /In a Document in Trash; In an unsaved draft; Kept for Undo/,
     ),
   ).toBeTruthy();
   const elsewhere = screen.getByRole("region", {

@@ -60,7 +60,9 @@ function serve(text = LOG, firstLine = 1) {
 function Stage({
   scope = WHOLE,
   onRetry = () => {},
+  name = file.display_name,
 }: {
+  name?: string;
   scope?: typeof WHOLE;
   onRetry?: () => void;
 }) {
@@ -75,7 +77,7 @@ function Stage({
     >
       <TextStage
         workspace="workspace"
-        file={file}
+        file={{ ...file, display_name: name }}
         scope={scope}
         attempt={0}
         onRetry={onRetry}
@@ -503,4 +505,21 @@ test("a copy still starts where the drag began after that line scrolls out of th
   expect(copied.get("text/plain")).toBe(
     `${lines[3]!.slice(9)}\n${lines[4]}\n${lines[5]!.slice(0, 8)}`,
   );
+});
+
+test("a CSV file opens as a table, and its text is one click or Find away", async () => {
+  serve('Paper,Price\n"Rag, cotton",38.00\nMatte,49.00\n');
+  render(<Stage name="prices.csv" />);
+  await screen.findByRole("region", {
+    name: "Table of prices.csv, 2 rows and 2 columns",
+  });
+  expect(screen.getByRole("cell", { name: "Rag, cotton" })).toBeTruthy();
+  expect(screen.getByRole("rowheader", { name: "3" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Text" }));
+  expect(
+    screen.getByRole("document", { name: "Text of prices.csv" }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Table" }));
+  fireEvent.keyDown(screen.getByTestId("stage"), { key: "/" });
+  expect(await screen.findByLabelText("Find in the text")).toBeTruthy();
 });

@@ -88,18 +88,6 @@
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
-.attachment-state-tile {
-  border-radius: var(--radius-card);
-  background: var(--surface);
-  box-shadow: var(--shadow-border-base);
-  color: var(--muted-foreground);
-}
-.attachment-state-title {
-  color: var(--foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  font-weight: 500;
-}
 .attachment-state-sentence,
 .attachment-state-progress {
   color: var(--muted-foreground);
@@ -119,21 +107,9 @@
 .attachment-set-file [data-slot="button"]:focus-visible {
   outline-offset: 4px;
 }
-.attachment-unsupported-card .attachment-state-tile {
-  box-shadow: var(--shadow-small);
-}
 .attachment-unsupported-card .attachment-state-label {
   color: var(--muted-foreground);
   font-weight: 400;
-}
-.attachment-unsupported-card .attachment-state-title {
-  font-size: var(--text-reading);
-  line-height: var(--text-doc-line);
-}
-.attachment-unsupported-card .attachment-preview-facts {
-  border-radius: var(--radius-panel);
-  background: var(--surface);
-  box-shadow: var(--shadow-small);
 }
 .attachment-preview-details {
   background: var(--surface);

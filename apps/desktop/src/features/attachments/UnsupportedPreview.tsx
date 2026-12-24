@@ -60,7 +60,11 @@ export function UnsupportedPreview({
                 busy={preview.busy}
                 onClick={() => exportFile(preview, file)}
               >
-                <DesktopIcon name="Download" data-icon="inline-start" />
+                <DesktopIcon
+                  name="Download"
+                  size={14}
+                  data-icon="inline-start"
+                />
                 Export…
               </Button>
             )}
@@ -71,9 +75,13 @@ export function UnsupportedPreview({
                 onClick={() => void copy("link", link)}
               >
                 {copied ? (
-                  <DesktopIcon name="Check" data-icon="inline-start" />
+                  <DesktopIcon
+                    name="Check"
+                    size={14}
+                    data-icon="inline-start"
+                  />
                 ) : (
-                  <DesktopIcon name="Link" data-icon="inline-start" />
+                  <DesktopIcon name="Link" size={14} data-icon="inline-start" />
                 )}
                 {copied ? "Copied" : error ? "Copy unavailable" : "Copy link"}
               </Button>
