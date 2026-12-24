@@ -42,6 +42,7 @@ import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Card } from "@/components/ui/card";
 import { Kbd } from "@/components/ui/kbd";
+import { Count } from "@/components/ui/count";
 import { Clamp } from "@/components/ui/disclosure";
 import { Time } from "@/components/ui/time";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -100,6 +101,7 @@ import { useWorkspaceChange } from "@/lib/workspace-change";
 import { editedUpdateFills, useOpenTicket } from "./open-ticket";
 import { UpdatePictures } from "./UpdatePictures";
 import { lonePictureCount, updateClampLines } from "./update-clamp";
+import { dayHeadings } from "./update-days";
 import { NewUpdateDot } from "./NewUpdateDot";
 import { LatestUpdateSpineNode } from "./LatestUpdate";
 import { isNewUpdate } from "./ticket-seen-time";
@@ -1292,6 +1294,14 @@ function RecoveredActivity({
       )}
     </Fragment>
   );
+  const days =
+    view === "updates" && earlierOpen
+      ? dayHeadings(
+          entries.flatMap((entry) =>
+            entry.type === "note" ? [entry.note] : [],
+          ),
+        )
+      : undefined;
   const rows = entries.map((item, index) => {
     if (item.type === "report") return stubNode;
     if (item.type === "note") {
@@ -1308,8 +1318,16 @@ function RecoveredActivity({
           ? `edited by ${item.note.editing_agent}`
           : "edited"
         : null;
+      const day = days?.get(item.note.id);
       return (
         <Fragment key={`note-${item.note.id}`}>
+          {day && (
+            <li className="activity-day">
+              <h3>
+                {day.label} <Count>{day.count}</Count>
+              </h3>
+            </li>
+          )}
           {index === firstNewIndex && (
             <li className="activity-new-divider">
               <span>New since you last looked</span>

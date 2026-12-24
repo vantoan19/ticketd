@@ -26,8 +26,7 @@ export function updateClampLines(brief: string, textLines = 4): number {
 const LONE_PICTURE =
   /^[ \t]*!\[[^\]]*\]\(ticketd:\/\/attachment\/[^)\s]+\)[ \t]*$/gm;
 
-/** Two rows of four stay open; the rest wait behind one row. */
-const OPEN_PICTURES = 8;
+
 
 export function lonePictureCount(brief: string): number {
   return brief.match(LONE_PICTURE)?.length ?? 0;
