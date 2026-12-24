@@ -27,9 +27,12 @@ import "./ticket-agent-signal.css";
 export function TicketAgentSignal({
   agents,
   requests,
+  working = "Working",
 }: {
   agents: readonly TicketAgent[];
   requests: readonly TicketAgentRequest[];
+  /** What the label says while nothing waits, such as a Plan's "7 working". */
+  working?: string;
 }) {
   const first = requests[0];
   return (
@@ -54,7 +57,7 @@ export function TicketAgentSignal({
           ? `${requests.length} requests`
           : first
             ? requestLabel(first.kind)
-            : "Working"}
+            : working}
       </span>
     </span>
   );

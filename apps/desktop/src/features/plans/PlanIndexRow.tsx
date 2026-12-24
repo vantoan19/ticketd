@@ -113,7 +113,13 @@ export function PlanIndexRow({
             {agents?.length ? (
               <>
                 <TicketAgentSignal
-                  agents={agents}
+                  // One mark for each harness; the number counts the agents.
+                  agents={[
+                    ...new Map(
+                      agents.map((agent) => [agent.harness_id, agent]),
+                    ).values(),
+                  ]}
+                  working={`${agents.length} working`}
                   requests={ticketAgentRequests(agents)}
                 />{" "}
                 · {state}
