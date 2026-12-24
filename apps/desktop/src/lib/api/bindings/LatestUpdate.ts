@@ -5,12 +5,4 @@ import type { UpdateBrief } from "./UpdateBrief";
 /**
  * Bounded latest authored progress. Fetch the Activity by ID for the full brief.
  */
-export type LatestUpdate = {
-  activity_id: string;
-  supporting_document_id: string | null;
-  brief: UpdateBrief;
-  reported_at: string;
-  updated_at: string;
-  editing_agent: string | null;
-  origin?: RecordOrigin;
-};
+export type LatestUpdate = { activity_id: string, supporting_document_id: string | null, brief: UpdateBrief, reported_at: string, updated_at: string, editing_agent: string | null, origin?: RecordOrigin, };

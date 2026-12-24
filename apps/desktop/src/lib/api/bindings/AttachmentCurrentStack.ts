@@ -2,9 +2,4 @@
 import type { AttachmentHome } from "./AttachmentHome";
 import type { AttachmentStackMember } from "./AttachmentStackMember";
 
-export type AttachmentCurrentStack = {
-  source: AttachmentHome;
-  members: Array<AttachmentStackMember>;
-  newest: string | null;
-  has_tags: boolean;
-};
+export type AttachmentCurrentStack = { source: AttachmentHome, members: Array<AttachmentStackMember>, newest: string | null, has_tags: boolean, };

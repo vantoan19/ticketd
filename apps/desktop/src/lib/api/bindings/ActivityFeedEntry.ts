@@ -5,6 +5,4 @@ import type { HistoryEntry } from "./HistoryEntry";
 /**
  * One item in a ticket's chronological activity feed.
  */
-export type ActivityFeedEntry =
-  | { type: "authored"; activity: Activity }
-  | { type: "automatic"; id: number; event: HistoryEntry };
+export type ActivityFeedEntry = { "type": "authored", activity: Activity, } | { "type": "automatic", id: number, event: HistoryEntry, };

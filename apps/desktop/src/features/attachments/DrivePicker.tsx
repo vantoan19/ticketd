@@ -8,6 +8,20 @@ import {
 import { DriveSetupNotice } from "./DriveSetupNotice";
 import { AttachmentThumbnail } from "./AttachmentThumbnail";
 import type { DriveChoice } from "./drive-choices";
+import { useDriveType } from "./drive-type";
+
+const GOOGLE: Record<string, string> = {
+  Doc: "Google Docs",
+  Sheet: "Google Sheets",
+  Slides: "Google Slides",
+};
+
+/** What the chosen file is, once Drive's details of it answer. */
+function DriveChoiceKind({ file }: { file: DriveChoice["file"] }) {
+  const type = useDriveType(file, true);
+  const word = type ? (GOOGLE[type.word] ?? type.word) : "Google Drive";
+  return <small>{word} · Links to the current file</small>;
+}
 
 /**
  * The Google Drive tab: choose files in the browser picker, then keep or drop
@@ -122,8 +136,8 @@ export function DrivePicker({
     <div className="attachment-existing">
       <div className="attachment-drive-choose">
         <p>
-          Link files from your Google Drive. They stay in Drive with their
-          sharing unchanged; only the files you choose are shared with ticketd.
+          Link only the files you choose. They stay in Google Drive with their
+          sharing unchanged.
         </p>
         {selecting ? (
           <>
@@ -156,7 +170,7 @@ export function DrivePicker({
           {files.map((choice) => (
             <li key={choice.file.id}>
               <label
-                className="attachment-choice"
+                className="attachment-choice attachment-drive-choice"
                 data-checked={choice.selected || undefined}
               >
                 <input
@@ -179,7 +193,7 @@ export function DrivePicker({
                   <span className="attachment-choice-name">
                     {choice.file.display_name}
                   </span>
-                  <small>Google Drive · Linked to the current file</small>
+                  <DriveChoiceKind file={choice.file} />
                 </span>
               </label>
             </li>

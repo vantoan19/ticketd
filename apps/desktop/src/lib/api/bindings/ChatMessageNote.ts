@@ -4,19 +4,17 @@ import type { ChatMessageNoteKind } from "./ChatMessageNoteKind";
 /**
  * What ticketd told the harness along with a message, kept as it was said.
  */
-export type ChatMessageNote = {
-  kind: ChatMessageNoteKind;
-  /**
-   * The native IDs of the sub-agents it is about.
-   */
-  sub_agents: Array<string>;
-  /**
-   * The native IDs of the background tasks it is about. A note that tells both says
-   * `LostSubAgents` and names both lists.
-   */
-  background_tasks?: Array<string>;
-  /**
-   * Exactly the text that was added.
-   */
-  text: string;
-};
+export type ChatMessageNote = { kind: ChatMessageNoteKind,
+/**
+ * The native IDs of the sub-agents it is about.
+ */
+sub_agents: Array<string>,
+/**
+ * The native IDs of the background tasks it is about. A note that tells both says
+ * `LostSubAgents` and names both lists.
+ */
+background_tasks?: Array<string>,
+/**
+ * Exactly the text that was added.
+ */
+text: string, };

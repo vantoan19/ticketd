@@ -3,11 +3,4 @@
 /**
  * The recorded guide's identity and its state now, safe for Chat views.
  */
-export type ChatWorkflowGuideStatus = {
-  document_id: string;
-  title: string;
-  changed: boolean;
-  available: boolean;
-  project_id?: string;
-  project_name?: string;
-};
+export type ChatWorkflowGuideStatus = { document_id: string, title: string, changed: boolean, available: boolean, project_id?: string, project_name?: string, };

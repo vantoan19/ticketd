@@ -4,8 +4,4 @@
  * The first update an agent wrote, for Set up ticketd's "An agent has picked
  * up a ticket" step.
  */
-export type AgentUpdate = {
-  reference: string;
-  editing_agent: string;
-  reported_at: string;
-};
+export type AgentUpdate = { reference: string, editing_agent: string, reported_at: string, };

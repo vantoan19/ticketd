@@ -1256,6 +1256,18 @@ it("refreshes silently when an outside change arrives and nothing is unsaved", a
   expect(screen.queryByText(/Saved content changed/)).toBeNull();
   expect(editor).toHaveProperty("value", "Outside");
 });
+it("marks what someone else saved while the Document was being read", async () => {
+  vi.useFakeTimers();
+  outside({ ...stored, body: `${stored.body}\n\nOutside` });
+  renderEditor(<DocumentEditor initial={stored} onClose={vi.fn()} />);
+  await tick(2000);
+  expect(
+    screen.getByText("Outside").closest("p")?.hasAttribute("data-changed"),
+  ).toBe(true);
+  expect(screen.getByRole("button", { name: "Next change" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(screen.queryByRole("button", { name: "Next change" })).toBeNull();
+});
 it("sends the loaded revision and keeps the draft when the save is stale", async () => {
   vi.useFakeTimers();
   vi.mocked(documents.save).mockRejectedValueOnce({
