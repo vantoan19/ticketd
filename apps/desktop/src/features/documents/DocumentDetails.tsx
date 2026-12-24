@@ -1,3 +1,4 @@
+import { FirstFew } from "./DocumentLinked";
 import { Button } from "@/components/ui/button";
 import { formatDateTime } from "@/lib/format";
 import type { Document, DocumentSummary } from "./api";
@@ -56,16 +57,20 @@ export function DocumentDetails({
         <>
           <dt className="knowledge-detail-tickets">Linked tickets</dt>
           <dd className="knowledge-detail-tickets">
-            {tickets.map((ticket) => (
-              <Button
-                key={ticket.reference}
-                variant="link"
-                size="inline"
-                onClick={() => onOpenTicket?.(ticket.reference)}
-              >
-                {ticket.reference} {ticket.title}
-              </Button>
-            ))}
+            <FirstFew items={tickets}>
+              {(shown) =>
+                shown.map((ticket) => (
+                  <Button
+                    key={ticket.reference}
+                    variant="link"
+                    size="inline"
+                    onClick={() => onOpenTicket?.(ticket.reference)}
+                  >
+                    {ticket.reference} {ticket.title}
+                  </Button>
+                ))
+              }
+            </FirstFew>
           </dd>
         </>
       )}

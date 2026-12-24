@@ -1,12 +1,13 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { Reference } from "@/components/ui/reference";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import type { DocumentSummary } from "./api";
+import { formatCount } from "@/lib/format";
 
-/** How many records the side rail lists before "Show n more". */
-const RAIL_LIMIT = 6;
+/** How many records a list shows before "Show n more". */
+const FIRST_FEW = 6;
 const finished = ["Done", "Canceled", "Duplicate"];
 
 /**
@@ -37,10 +38,11 @@ export function LinkedItems({
           Number(finished.includes(b.status)),
       )
     : tickets;
-  const cut = limited && !all;
-  const listedPlans = cut ? plans.slice(0, RAIL_LIMIT) : plans;
+  // One left over is shown: "Show 1 more" would take the same room.
+  const cut = limited && !all && plans.length + tickets.length > FIRST_FEW + 1;
+  const listedPlans = cut ? plans.slice(0, FIRST_FEW) : plans;
   const listed = cut
-    ? ordered.slice(0, RAIL_LIMIT - listedPlans.length)
+    ? ordered.slice(0, FIRST_FEW - listedPlans.length)
     : ordered;
   const hidden =
     plans.length + ordered.length - listedPlans.length - listed.length;
@@ -79,7 +81,37 @@ export function LinkedItems({
       {hidden > 0 && (
         <div className="document-linked-more">
           <Button variant="ghost" onClick={() => setAll(true)}>
-            Show {hidden} more
+            Show {formatCount(hidden)} more
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** The first six of a long list, then "Show n more". */
+export function FirstFew<T>({
+  items,
+  children,
+}: {
+  items: readonly T[];
+  children: (shown: readonly T[]) => ReactNode;
+}) {
+  const [all, setAll] = useState(false);
+  const long = items.length > FIRST_FEW + 1;
+  return (
+    <>
+      {children(long && !all ? items.slice(0, FIRST_FEW) : items)}
+      {long && (
+        <div className="document-linked-more">
+          <Button
+            variant="ghost"
+            aria-expanded={all}
+            onClick={() => setAll(!all)}
+          >
+            {all
+              ? "Show fewer"
+              : `Show ${formatCount(items.length - FIRST_FEW)} more`}
           </Button>
         </div>
       )}

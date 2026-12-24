@@ -510,7 +510,15 @@ function InboxTriage({
     (!isReview || activeReview) &&
     evidenceState?.reference === reference &&
     (evidenceState.error !== null || evidenceState.items.length > 0);
-  const proofInHeader = isReview && hasEvidence && !evidenceState.error;
+  // Records with no pull request to open read as one line that leads to them.
+  const proof =
+    hasEvidence &&
+    !evidenceState.error &&
+    !evidenceState.items.some((item) => item.kind === "pull_request")
+      ? evidenceState.items[0]
+      : undefined;
+  const proofInHeader =
+    isReview && hasEvidence && !proof && !evidenceState.error;
   const reviewPrLabel = evidenceState?.reviewPrNumber
     ? `#${evidenceState.reviewPrNumber}`
     : "PR";
@@ -522,7 +530,7 @@ function InboxTriage({
         .filter((item) => item.kind === "pull_request")
         .slice(0, 1)
     : (evidenceState?.items.slice(0, 2) ?? []);
-  const evidencePreview = hasEvidence && (
+  const evidencePreview = hasEvidence && !proof && (
     <div
       className="inbox-triage-evidence"
       data-slot="triage-evidence"
@@ -624,15 +632,17 @@ function InboxTriage({
               {agent ?? (isReminder ? "Your reminder" : "Ticket update")}
             </span>
             {activeReview && <span aria-hidden="true">·</span>}
-            <span>
-              {activeReview
-                ? "In review"
-                : isReview
-                  ? "moved this to In review"
-                  : entry?.kind === "activity"
-                    ? "posted an update"
-                    : "brought this Ticket to your attention"}
-            </span>
+            {!isReminder && (
+              <span>
+                {activeReview
+                  ? "In review"
+                  : isReview
+                    ? (ticket?.status ?? "")
+                    : entry?.kind === "activity"
+                      ? "posted an update"
+                      : "changed the status"}
+              </span>
+            )}
             <span>·</span>
             <Time value={report?.reported_at ?? entry?.timestamp ?? ""} />
           </div>
@@ -668,6 +678,19 @@ function InboxTriage({
           <Skeleton className="mt-2 h-12 w-full" />
         )}
         {!proofInHeader && evidencePreview}
+        {proof && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            data-triage-proof=""
+            onClick={(event) => showEvidence(event.currentTarget)}
+          >
+            <DesktopIcon name="ListChecks" />
+            <span className="truncate">{`${proof.name} · ${proof.value}`}</span>
+            <DesktopIcon name="ChevronRight" size={12} />
+          </Button>
+        )}
         {activeReview && reviewReport.failure && (
           <div className="inbox-triage-evidence">
             <span>{reviewReport.failure.title}</span>
@@ -719,7 +742,7 @@ function InboxTriage({
               </div>
             )}
             <CardFooter
-              size={isReview ? "tray" : "wide"}
+              size="wide"
               leading={
                 isReview || isReminder || read ? (
                   <Tooltip
@@ -735,9 +758,9 @@ function InboxTriage({
                         onClick={() => mark(!read)}
                       >
                         {read ? (
-                          <DesktopIcon name="Circle" />
+                          <DesktopIcon name="Circle" size={14} />
                         ) : (
-                          <DesktopIcon name="Check" />
+                          <DesktopIcon name="Check" size={14} />
                         )}
                         {read ? "Mark unread" : "Mark read"}
                         <ButtonKeyHint>
@@ -770,7 +793,7 @@ function InboxTriage({
                         aria-keyshortcuts={ariaKeyShortcuts("inbox-reply")}
                         onClick={reply}
                       >
-                        <DesktopIcon name="MessageSquare" />
+                        <DesktopIcon name="MessageSquare" size={14} />
                         Reply
                         <ButtonKeyHint>
                           {shortcutLabel("inbox-reply")}
@@ -782,7 +805,7 @@ function InboxTriage({
                     <Button
                       ref={sendButton}
                       type="button"
-                      variant="ghost"
+                      variant="outline"
                       size="compact"
                       disabled={!reviewDecision.canSend || pending}
                       aria-keyshortcuts={ariaKeyShortcuts(
@@ -790,11 +813,7 @@ function InboxTriage({
                       )}
                       onClick={reviewDecision.openSendBack}
                     >
-                      <DesktopIcon name="Undo2" data-icon="inline-start" />
                       Send back
-                      <ButtonKeyHint>
-                        {shortcutLabel("ticket-review-send-back")}
-                      </ButtonKeyHint>
                     </Button>
                   )}
                   {!showResult && (isReview || isReminder || !read) && (
@@ -819,7 +838,7 @@ function InboxTriage({
                           disabled={pending || !!primaryReason}
                           onClick={primary}
                         >
-                          <DesktopIcon name="Check" />
+                          <DesktopIcon name="Check" size={14} />
                           {pending ? "Saving…" : primaryLabel}
                           <ButtonKeyHint>
                             {shortcutLabel(primaryShortcut)}
@@ -836,6 +855,19 @@ function InboxTriage({
       </div>
     </>
   );
+}
+
+/** Brings the Ticket's Evidence, below the card, into view and focus. */
+function showEvidence(from: HTMLElement) {
+  const list = from
+    .closest(".detail-scroll")
+    ?.querySelector<HTMLElement>(
+      ".detail-content:not([hidden]) .evidence-section",
+    );
+  if (!list) return;
+  list.tabIndex = -1;
+  list.scrollIntoView({ block: "center" });
+  list.focus({ preventScroll: true });
 }
 
 function InboxBlockersPopover({

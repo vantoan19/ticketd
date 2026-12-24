@@ -167,7 +167,7 @@ function SnoozeButton({
         aria-keyshortcuts={ariaKeyShortcuts("inbox-remind")}
         {...props}
       >
-        <Clock aria-hidden="true" />
+        <DesktopIcon name="Clock" size={14} />
         {label}
         <ButtonKeyHint>{shortcutLabel("inbox-remind")}</ButtonKeyHint>
       </Button>
@@ -1148,7 +1148,7 @@ function InboxContent({
               description={emptyCopy("inbox-caught-up").sentence}
               action={
                 <Button
-                  variant="outline"
+                  variant="secondary"
                   size="sm"
                   onClick={() => {
                     const allPages = Math.max(
@@ -1174,10 +1174,10 @@ function InboxContent({
           ) : (
             <EmptyState
               icon={<CheckCheck />}
-              title="Your Inbox is empty"
+              title={emptyCopy("inbox-caught-up").title}
               description={emptyCopy("inbox-caught-up").sentence}
               action={
-                <Button variant="outline" size="sm" onClick={onBrowse}>
+                <Button variant="secondary" size="sm" onClick={onBrowse}>
                   Browse all tickets
                 </Button>
               }
@@ -1189,7 +1189,11 @@ function InboxContent({
               {group === "Needs you" && <StatusDot tone="attention" size={6} />}
               {group}
               <Count>
-                {items.length +
+                {items.reduce(
+                  (total, item) =>
+                    total + ("summary" in item ? 1 : rowEntries(item).length),
+                  0,
+                ) +
                   (hiddenCounts.get(group) ?? 0) +
                   (group === "Needs you" ? projection.waitingChats.length : 0)}
               </Count>

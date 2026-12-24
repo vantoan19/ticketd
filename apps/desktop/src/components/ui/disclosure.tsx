@@ -43,7 +43,7 @@ export function Disclosure({
   "aria-label"?: string;
   count?: number | string;
   /** 12 in a dense inspector. */
-  iconSize?: 12;
+  iconSize?: 12 | 14;
   variant?: "gutter" | "caption";
   defaultOpen?: boolean;
   closeOnEscape?: boolean;
