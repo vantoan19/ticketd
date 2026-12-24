@@ -27,6 +27,7 @@ import {
   LoaderCircle,
   Pencil,
   X,
+  Paperclip,
 } from "@/features/chats/icons";
 import { Presence } from "@/components/ui/motion";
 import { Rise, Space } from "@/features/chats/arrivals";
@@ -674,6 +675,9 @@ function QueueCard({
     // On success the card leaves the queue; on failure it stays.
     onSendNow().catch(() => setSending(false));
   };
+  const fileNames = (queued.attachments ?? [])
+    .map((file) => file.name)
+    .join(", ");
   return (
     // Its own space closes with its fade, so the cards below glide up.
     <Space as="li" className="chat-queue-card">
@@ -702,12 +706,7 @@ function QueueCard({
         >
           <span className="chat-queue-main">
             <span id={textId} className="chat-queue-text">
-              {[
-                queued.text,
-                ...(queued.attachments?.map((file) => file.name) ?? []),
-              ]
-                .filter(Boolean)
-                .join(" · ")}
+              {queued.text || fileNames}
             </span>
             {queued.editing && <span className="chat-queue-note">Editing</span>}
             {!queued.editing && queued.refused_steer && (
@@ -716,6 +715,17 @@ function QueueCard({
               </span>
             )}
           </span>
+          {Boolean(queued.attachments?.length) && (
+            <span className="chat-queue-files" title={fileNames}>
+              <Paperclip size={14} aria-hidden />
+              <span aria-hidden>{queued.attachments?.length}</span>
+              <span className="sr-only">
+                {queued.attachments?.length === 1
+                  ? "1 file"
+                  : `${queued.attachments?.length} files`}
+              </span>
+            </span>
+          )}
           {sending ? (
             <span className="chat-queue-sending">Sending…</span>
           ) : (
