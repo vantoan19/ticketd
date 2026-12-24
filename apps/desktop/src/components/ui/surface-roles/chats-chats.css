@@ -926,23 +926,26 @@ button.chat-steps:hover .chat-step-command {
   line-height: var(--text-caption-line);
 }
 .chat-pop {
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
 }
 .chat-pop > * + * {
   box-shadow: inset 0 1px 0 var(--group-hairline);
 }
 .chat-pop-title {
   color: var(--foreground);
-  font-weight: 500;
+  font-weight: 400;
 }
 .chat-pop-branch {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .chat-pop-branch-name {
   font-family: var(--font-mono);
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
   white-space: nowrap;
 }
 .chat-pop-line {
@@ -957,28 +960,29 @@ button.chat-steps:hover .chat-step-command {
 }
 .chat-pop-status {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
+  font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
 .chat-pop small,
 .chat-pop-reveal-failure {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .chat-pop small.chat-pop-guide-note {
   color: var(--foreground);
 }
 .chat-pop [data-recheck] {
-  font-size: var(--text-caption);
+  font-size: var(--text-ui);
 }
 .chat-pop-context-head {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
+  font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
 .chat-pop-context-head > .chat-mono {
   color: var(--foreground);
+  font-family: inherit;
 }
 .chat-pop-context:focus-visible {
   outline: none;
@@ -1002,20 +1006,21 @@ button.chat-steps:hover .chat-step-command {
 }
 .chat-pop [data-details] {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
+  font-size: var(--text-ui);
 }
 .chat-pop-categories {
   list-style: none;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .chat-pop-categories .chat-mono {
-  color: var(--foreground);
+  color: var(--muted-foreground);
+  font-family: inherit;
 }
 .chat-pop-aside {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
+  font-size: var(--text-ui);
 }
 .chat-pick-results {
   list-style: none;
@@ -1286,9 +1291,15 @@ button.chat-steps:hover .chat-step-command {
 .chat-tray-whisper.chat-running .chat-plan-pill[aria-expanded="true"] {
   background: var(--accent);
 }
-.chat-tray-whisper.chat-running .chat-plan-pill .chat-plan-pill-now,
-.chat-tray-whisper.chat-running .chat-plan-pill .chat-plan-pill-separator {
+.chat-tray-whisper.chat-running .chat-plan-pill .chat-plan-pill-now {
   color: var(--muted-foreground);
+}
+.chat-tray-whisper.chat-running .chat-plan-pill .chat-plan-pill-separator {
+  color: var(--disabled-foreground);
+}
+.chat-tray-whisper.chat-running .chat-task-clock[data-clock] {
+  font-family: inherit;
+  font-size: inherit;
 }
 .chat-subagent-pill-ref {
   color: var(--muted-foreground);
@@ -1812,15 +1823,15 @@ button.chat-steps:hover .chat-step-command {
 /* S2 (T-UB716): Header LinkedRecords popover roles. */
 .chat-pop-section-title {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 500;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
 }
 .chat-pop-linked-list .chat-chip {
   background: transparent;
   box-shadow: none;
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .chat-pop-linked-list .chat-chip:hover,
 .chat-pop-linked-list .chat-chip:focus-within {
@@ -1857,4 +1868,34 @@ button.chat-steps:hover .chat-step-command {
 
 .chat-pane .markdown-document .md-callout[data-callout="note"] {
   background: color-mix(in srgb, var(--foreground) 3%, transparent);
+}
+
+/* A ticket's row in Details: its ID, then its title. */
+[data-chat-rail] .rail-row-label:has(> .rail-row-name) {
+  color: var(--muted-foreground);
+}
+[data-chat-rail] .rail-row-label > .rail-row-name {
+  margin-inline-start: 8px;
+  color: var(--foreground);
+}
+
+.chat-pop-linked-list > .rail-row-more {
+  border-radius: calc(var(--radius) - 1px);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chat-pop-linked-list > .rail-row-more:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.chat-pop .ui-path-tail,
+.chat-pop .ui-path-text {
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
+}
+.chat-pop .chat-git-dirty {
+  font-family: inherit;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }

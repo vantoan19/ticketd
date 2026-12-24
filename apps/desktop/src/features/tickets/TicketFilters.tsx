@@ -10,11 +10,11 @@ import {
   CircleDashed,
   CornerDownRight,
   Layers,
-  ListFilter,
   Shapes,
   Tag,
   X,
 } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
 import { FilterChip } from "@/components/ui/badge";
@@ -89,8 +89,6 @@ type Props = {
   };
   /** Clears the filter dimensions only; the search and source tabs stay. */
   clearFilters: () => void;
-  /** The empty result can carry the clear action instead of the chip row. */
-  clearInEmptyState?: boolean;
   /** Name of the scope the list shows, for the search placeholder. */
   scopeName: string;
   /** Tickets matching now, and what the scope holds before narrowing. */
@@ -334,7 +332,7 @@ function FiltersMenu(
     <DropdownMenu open={menu.open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         <PaneHeaderButton
-          icon={<ListFilter />}
+          icon={<DesktopIcon name="ListFilter" />}
           label="Filters"
           data-ticket-filters-trigger=""
           aria-label={
@@ -743,7 +741,7 @@ function FilterChips(p: Props & { menu: FiltersMenuState }) {
       cancelAnimationFrame(frame);
       observer?.disconnect();
     };
-  }, [key, all.length, p.clearInEmptyState]);
+  }, [key, all.length]);
   const hidden = all.length - fits;
   function returnToFilters() {
     row.current
@@ -795,21 +793,20 @@ function FilterChips(p: Props & { menu: FiltersMenuState }) {
               +{hidden} more
             </Button>
           )}
-          {!p.clearInEmptyState &&
-            all.some((chip) => chip.dimension !== "Search") && (
-              <span data-filter-tail="" className="filter-chips-tail">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    returnToFilters();
-                    p.clearFilters();
-                  }}
-                >
-                  Clear filters
-                </Button>
-              </span>
-            )}
+          {all.some((chip) => chip.dimension !== "Search") && (
+            <span data-filter-tail="" className="filter-chips-tail">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  returnToFilters();
+                  p.clearFilters();
+                }}
+              >
+                Clear filters
+              </Button>
+            </span>
+          )}
         </div>
       )}
     </Expand>

@@ -2,8 +2,8 @@
 
 .chat-git-ahead {
   font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   color: var(--icon-positive);
@@ -89,8 +89,8 @@
 
 .git-commit-card {
   background: var(--surface);
+  border: 1px solid var(--input);
   border-radius: var(--radius-card);
-  box-shadow: var(--shadow-border-base);
 }
 
 .git-commit-card-head {
@@ -103,49 +103,48 @@
 
 .git-sha-pill {
   font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 500;
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
   font-variant-numeric: tabular-nums;
   color: var(--foreground);
   background: var(--recessed);
   border: 1px solid var(--group-hairline);
-  border-radius: var(--radius-segment);
+  border-radius: calc(var(--radius) - 3px);
   white-space: nowrap;
 }
 
 .git-commit-branch {
   font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
   font-weight: 400;
   color: var(--muted-foreground);
 }
 
 .git-commit-title {
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   font-weight: 500;
   color: var(--foreground);
 }
 
 .git-commit-body {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 400;
   color: var(--muted-foreground);
 }
 
 .git-commit-card-meta {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
 }
 
-.git-commit-check {
-  color: var(--foreground);
+.git-commit-card-actions > [data-slot="button"] {
+  color: var(--icon-foreground);
 }
 
 .git-diff-add {
@@ -154,4 +153,8 @@
 
 .git-diff-del {
   color: var(--destructive);
+}
+
+.git-commit-card .git-diff-del {
+  color: var(--error-foreground);
 }

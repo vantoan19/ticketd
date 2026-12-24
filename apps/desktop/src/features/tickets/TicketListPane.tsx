@@ -469,14 +469,9 @@ function TicketListBody({
     !trash &&
     viewMatches &&
     (bulk.selection.length > 0 || bulk.failure || bulk.notice || bulk.pending);
-  const clearInEmptyState =
-    workspace.layout === "board"
-      ? boardEmpty
-      : listReadyForEmpty && visibleTickets.length === 0;
   const filterProps = {
     ...filterPropsOf(workspace),
     menu: filtersMenu,
-    clearInEmptyState,
   };
   const anchorReference = selected ?? selectedOverride;
   const availabilityShortcuts = !trash &&
