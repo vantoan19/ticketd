@@ -344,6 +344,27 @@
   width: min(380px, calc(100vw - 32px));
   padding: 4px;
 }
+.plan-map-search [data-slot="command-input-wrapper"] {
+  height: 32px;
+}
+.plan-map-search [data-slot="command-input-wrapper"]:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.plan-map-search [data-slot="command-list"] {
+  max-height: min(340px, 43vh);
+  padding-top: 4px;
+}
+.plan-map-search [data-slot="command-group"] {
+  padding: 0;
+}
+.plan-map-search [data-slot="reference"] {
+  min-width: 60px;
+  color: var(--muted-foreground);
+  font-family: inherit;
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+}
 .plan-map-list-title {
   margin: 0;
   padding: 4px 8px 0;

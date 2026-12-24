@@ -8,15 +8,68 @@
 }
 .plan-start-chat {
   display: flex;
-  inline-size: 112px;
-  margin-inline-end: 8px;
 }
-:where([data-width~="max-799"]) .plan-start-chat {
-  inline-size: 30px;
-  margin-inline-end: 4px;
+/* Desktop 73: the header's actions sit 4px apart, and the view switch sizes
+   each choice to its own word. */
+.plan-header .ui-pane-header-actions {
+  flex: none;
+  gap: 4px;
 }
-:where([data-width~="max-799"]) .plan-start-chat button > span {
-  display: none;
+.plan-header .ui-pane-header-actions > [data-slot="segmented-control"] {
+  display: inline-flex;
+  justify-content: space-between;
+  width: auto;
+  margin-inline: 4px;
+  background: var(--recessed);
+}
+.plan-header [data-slot="segmented-control"] > [role="radio"] {
+  min-width: max-content;
+  padding: 0 12px;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+}
+.plan-header
+  [data-slot="segmented-control"]
+  > [role="radio"]:is([aria-checked="true"], :hover) {
+  color: var(--foreground);
+}
+.plan-header [data-slot="segmented-control"] [data-slot="glide"] {
+  border-radius: 6px;
+}
+.plan-header .ui-pane-header-actions .ui-button {
+  min-width: 28px;
+  height: 28px;
+  gap: 8px;
+  color: var(--icon-foreground);
+  font-weight: 400;
+}
+.plan-header .ui-pane-header-actions .ui-button[data-size^="icon"] {
+  width: 30px;
+}
+.plan-header .ui-pane-header-actions .ui-button-outline {
+  padding: 0 12px;
+  border: 1px solid var(--input);
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: none;
+}
+.plan-header .ui-pane-header-actions .ui-button:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+:where([data-width~="max-860"]) .plan-header .ui-pane-header-actions {
+  gap: 2px;
+}
+:where([data-width~="max-860"])
+  .plan-header
+  :is([role="radio"], .ui-button-outline) {
+  padding-inline: 8px;
+}
+:where([data-width~="max-860"])
+  .plan-header
+  .ui-pane-header-actions
+  > [data-slot="segmented-control"] {
+  margin-inline: 2px;
 }
 .plan-workspace {
   /* Measured by lib/width-queries (data-width), not a query container: WebKit
@@ -69,4 +122,7 @@
 .plan-header[data-main-object] .ui-pane-header-title > [data-slot="count"] {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+.plan-header .ui-pane-header-title > .ui-count {
+  margin-left: 2px;
 }
