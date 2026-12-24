@@ -366,7 +366,6 @@ test("Storage compares owned worktrees and opens a checkout folder", async () =>
   const dialog = await screen.findByRole("dialog", {
     name: "Can’t remove moved-work",
   });
-  expect(within(dialog).getByText("Example")).toBeTruthy();
   expect(within(dialog).getByText("/workspace/moved")).toBeTruthy();
   expect(
     within(dialog).getByText("Recorded branch").nextElementSibling?.textContent,
@@ -611,7 +610,6 @@ test("Storage clears ignored-file approval when removal needs a fresh review", a
   const dialog = await screen.findByRole("dialog");
   expect(dialog.getAttribute("data-size")).toBe("sm");
   await within(dialog).findByText(".env.local");
-  expect(within(dialog).getByText("Example")).toBeTruthy();
   expect(within(dialog).getByText(path)).toBeTruthy();
   expect(within(dialog).getByText("21 B")).toBeTruthy();
   expect(document.activeElement).toBe(

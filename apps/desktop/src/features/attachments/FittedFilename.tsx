@@ -4,15 +4,53 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { breakable, fitName } from "./file-name";
 import { useFilenameMeasure } from "./use-filename-measure";
 
+/**
+ * The parts of a one-line name: `cut` parts give way with an ellipsis, `keep` parts
+ * never do. While searching, the name is cut around the match, so it stays in view.
+ */
+function oneLine(name: string, query: string) {
+  const at = query ? name.toLowerCase().indexOf(query.toLowerCase()) : -1;
+  const dot = name.lastIndexOf(".");
+  const part = (text: string, cut: boolean) =>
+    text && (
+      <span data-part={cut && text.length > 4 ? "cut" : "keep"}>{text}</span>
+    );
+  if (at < 0) {
+    if (name.length < 16) return part(name, true);
+    const end =
+      dot > 0 && name.length - dot < 7 ? Math.max(6, dot - 5) : name.length - 7;
+    return (
+      <>
+        {part(name.slice(0, end), true)}
+        {part(name.slice(end), false)}
+      </>
+    );
+  }
+  const tail = Math.max(at + query.length, dot - (at > 0 && at < 10 ? 2 : 4));
+  return (
+    <>
+      {part(name.slice(0, at), at > 9)}
+      <mark className="ui-search-match">
+        {name.slice(at, at + query.length)}
+      </mark>
+      {part(name.slice(at + query.length, tail), true)}
+      {part(name.slice(tail), false)}
+    </>
+  );
+}
+
 /** A Files row or contact sheet tile can show a longer ending than a Ticket file card. */
 export function FittedFilename({
   name,
   className,
   query = "",
+  single = false,
 }: {
   name: string;
   className: string;
   query?: string;
+  /** One line, cut in the middle so the ending stays. */
+  single?: boolean;
 }) {
   const element = useRef<HTMLSpanElement>(null);
   const { width, measure } = useFilenameMeasure(element, false);
@@ -25,6 +63,14 @@ export function FittedFilename({
   );
   const highlight = (text: string) =>
     query ? <SearchHighlight text={text} terms={[query]} /> : breakable(text);
+  if (single)
+    return (
+      <Tooltip content={name}>
+        <span className={`${className} attachment-name-line`}>
+          {oneLine(name, query)}
+        </span>
+      </Tooltip>
+    );
   return (
     <Tooltip content={name} disabled={!lines}>
       <span ref={element} className={className}>

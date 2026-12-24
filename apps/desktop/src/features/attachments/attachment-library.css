@@ -43,7 +43,7 @@
   overflow-y: auto;
   padding-block: 8px 16px;
 }
-.attachment-list-pane > [data-slot="pane-header"] {
+.attachment-workspace .attachment-list-pane > [data-slot="pane-header"] {
   gap: 8px;
   padding-inline: 16px 12px;
 }
@@ -71,9 +71,6 @@
   .ui-shell-notice-slot:empty {
   display: none;
 }
-.attachment-list-pane > [data-slot="pane-header"][data-title-editor] {
-  padding-inline: 8px;
-}
 /* Search takes the space used by the notice and its gap while the slot is empty. */
 .attachment-list-pane
   > [data-slot="pane-header"][data-title-editor]
@@ -96,15 +93,42 @@
 .attachment-list-pane > [data-slot="pane-header"] [data-slot="search-input"] {
   width: 100%;
   min-width: 0;
+  height: 28px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: none;
+}
+.attachment-list-pane
+  > [data-slot="pane-header"]
+  [data-slot="search-input"]
+  [data-slot="input"] {
+  height: 28px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.attachment-list-pane
+  > [data-slot="pane-header"]
+  [data-slot="search-input"]:focus-within {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+.attachment-list-pane > [data-slot="pane-header"] input:focus-visible {
+  outline: 0;
+  box-shadow: none;
 }
 .attachment-view-bar {
   flex: none;
   padding: 10px 8px;
-  border-bottom: 1px solid var(--hairline);
+}
+.attachment-view-bar + .attachment-list-scroll {
+  border-top: 1px solid var(--hairline);
 }
 .attachment-view-bar > [data-slot="segmented-control"] {
   width: 100%;
   height: 28px;
+}
+.attachment-view-bar .ui-glide {
+  border-radius: var(--radius-segment);
 }
 .attachment-view-bar [role="radio"] {
   height: 24px;
@@ -122,15 +146,23 @@
 }
 .attachment-list-heading {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
+  min-height: 30px;
   margin: 0;
-  padding: 14px 18px 6px;
+  padding: 0 16px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.attachment-list-heading .ui-count {
+  font: inherit;
 }
 .attachment-search-section
   + .attachment-search-section
   .attachment-list-heading {
-  padding-top: 18px;
+  margin-top: 16px;
 }
 .attachment-work-group[data-open] + .attachment-work-group,
 .attachment-work-group.attachment-finished-group {
@@ -146,7 +178,9 @@
   border-radius: var(--radius);
   color: var(--muted-foreground);
 }
-.attachment-list-scroll .ui-group-toggle svg {
+.attachment-workspace .attachment-list-scroll .ui-group-toggle svg {
+  width: 12px;
+  height: 12px;
   margin: 0;
 }
 .attachment-list-scroll .ui-group-name {
@@ -302,6 +336,7 @@
 }
 .attachment-stack-header:not([data-expanded]) .attachment-mrow-main {
   grid-template-columns: 48px minmax(0, 1fr) 16px;
+  padding-inline: 8px;
 }
 .attachment-stack-toggle {
   position: absolute;
@@ -348,6 +383,7 @@
 }
 .attachment-stack-stills .file-thumb {
   position: absolute;
+  border-radius: var(--tag-radius);
 }
 .attachment-stack-stills .file-thumb:nth-child(1) {
   top: 0;
@@ -450,4 +486,70 @@
 }
 .attachment-list-pane > [data-slot="pane-header"] button {
   color: var(--muted-foreground);
+}
+
+/* A name is one line, cut in the middle: the first part gives way and the ending stays. */
+.attachment-mrow .attachment-name-line {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+  white-space: pre;
+}
+.attachment-name-line > [data-part="keep"],
+.attachment-name-line > mark {
+  flex: none;
+}
+.attachment-name-line > [data-part="cut"] {
+  flex: 0 1 auto;
+  min-width: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.attachment-workspace
+  .attachment-stack-header:not([data-expanded])
+  .attachment-mrow-name {
+  overflow: hidden;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachment-mrow .attachment-mrow-copy {
+  color: var(--foreground);
+}
+.attachment-mrow .attachment-mrow-copy[data-tone="bad"] {
+  color: var(--error-foreground);
+}
+.attachment-mrow .attachment-mrow-retry {
+  position: absolute;
+  right: 4px;
+  bottom: 8px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.attachment-mrow .attachment-mrow-retry:hover {
+  background: var(--accent);
+}
+.attachment-mrow:has(.attachment-mrow-retry) .attachment-mrow-caption {
+  padding-right: 56px;
+}
+.attachment-work-group > .attachment-more > .ui-button {
+  justify-content: flex-start;
+  width: calc(100% - 16px);
+  height: 30px;
+  margin: 0 8px;
+  padding: 0 8px 0 68px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.attachment-list-scroll .ui-search-match {
+  border-radius: var(--tag-radius);
 }

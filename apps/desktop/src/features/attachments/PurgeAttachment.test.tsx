@@ -245,17 +245,19 @@ test("a failed protection check requires a successful review before deleting", a
   expect(deletions).toBe(0);
 
   fireEvent.click(within(dialog).getByRole("button", { name: "Retry" }));
-  await within(dialog).findByText("Still used: In a Document · in Trash.");
+  await within(dialog).findByText("In a Document · in Trash");
   expect(
     within(dialog).getByRole("heading", {
-      name: "Can't delete High tide crop.jpg",
+      name: "High tide crop.jpg is still in use",
     }),
   ).toBeTruthy();
   expect(
     within(dialog).queryByRole("button", { name: "Delete permanently" }),
   ).toBeNull();
-  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  fireEvent.click(within(dialog).getAllByRole("button", { name: "Close" })[0]!);
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(await screen.findByText("High tide crop.jpg")).toBeTruthy();
+  expect(
+    await screen.findByRole("button", { name: "High tide crop.jpg" }),
+  ).toBeTruthy();
   expect(deletions).toBe(0);
 });

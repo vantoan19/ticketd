@@ -1233,6 +1233,7 @@ export function AttachmentPreview({
                       <PreviewDetails
                         preview={preview}
                         onNavigate={close}
+                        onClose={toggleDetails}
                         heading={
                           managed ? (
                             <HistoryTabs
@@ -1582,7 +1583,11 @@ export function AttachmentPreviewPane({
       </div>
       <PreviewBody
         preview={preview}
-        sidePanel={details.shown ? <PreviewDetails preview={preview} /> : null}
+        sidePanel={
+          details.shown ? (
+            <PreviewDetails preview={preview} onClose={details.toggle} />
+          ) : null
+        }
         renaming={renaming}
         stageRef={stage}
         notice={notice}

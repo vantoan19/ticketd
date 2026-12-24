@@ -276,6 +276,7 @@ export function AgentUsageSummary({
   }
   if (meter) {
     const compact = meter === "trigger" || meter === "inline";
+    const overview = meter === "settings" || meter === "inline";
     const exception = [
       stale && "Stale",
       !online ? "Offline" : failure && "Refresh failed",
@@ -295,11 +296,12 @@ export function AgentUsageSummary({
           <Progress
             aria-label="Remaining"
             variant="rounded"
-            tone={low ? "attention" : "default"}
+            // A limit ends by itself, so Settings asks for nothing.
+            tone={low && !overview ? "attention" : "default"}
             value={100 - selected.used_percent}
           />
         )}
-        {low && (reached || scope !== "account" || exception) ? (
+        {low && !overview && (reached || scope !== "account" || exception) ? (
           <StatusLabel size="caption" tone="attention">
             {label}
           </StatusLabel>

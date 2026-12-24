@@ -1,4 +1,10 @@
-import { useId, useMemo, useState, type CSSProperties } from "react";
+import {
+  useCallback,
+  useId,
+  useMemo,
+  useState,
+  type CSSProperties,
+} from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
@@ -26,6 +32,8 @@ import "./ticket-files.css";
 
 const cardWidth = 184;
 const listPreviewLimit = 5;
+/** Below this column width a third card is too narrow to read. */
+const threeCardWidth = 560;
 
 export type FilesView = "grid" | "list";
 export type FileAddRequest = { kind: "file" | "document"; key: number };
@@ -34,7 +42,7 @@ export type FileAddRequest = { kind: "file" | "document"; key: number };
 export function TicketFiles({
   onOpenUpdate,
   canEditDescription = true,
-  wide = false,
+  wide: railed = false,
   hideEmpty = false,
   addRequest,
   addTrigger,
@@ -84,6 +92,19 @@ export function TicketFiles({
     !docs.error &&
     !files.error &&
     (readOnly || hideEmpty);
+  // A column with room for three cards shows three, with or without the rail.
+  const [roomy, setRoomy] = useState(false);
+  const measure = useCallback((node: HTMLElement | null) => {
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      // A hidden page reports no width; keep the last real one.
+      const width = entry?.contentRect.width;
+      if (width) setRoomy(width >= threeCardWidth);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  const wide = railed || roomy;
   const limit = view === "list" ? listPreviewLimit : wide ? 3 : 2;
   const [start, setStart] = useState<"rename" | "replace" | undefined>();
   const openAttachmentInTabs = useMainObjectAttachmentOpener();
@@ -153,7 +174,7 @@ export function TicketFiles({
   return (
     <>
       {!hidden && (
-        <section className="ticket-files" aria-labelledby={id}>
+        <section ref={measure} className="ticket-files" aria-labelledby={id}>
           <SectionHeader
             title="Files"
             titleId={id}
