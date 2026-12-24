@@ -69,7 +69,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("condenses Plan view switch to a dropdown on narrow headers while keeping the responsive two-row header", () => {
+test("condenses Plan view switch to a dropdown on a narrow main-object header, keeping one row", () => {
   const callbacks: ResizeObserverCallback[] = [];
   vi.stubGlobal(
     "ResizeObserver",
@@ -97,7 +97,7 @@ test("condenses Plan view switch to a dropdown on narrow headers while keeping t
   });
   expect(screen.queryByRole("radiogroup", { name: "Plan view" })).toBeNull();
   expect(screen.getByRole("button", { name: "Board" })).toBeTruthy();
-  expect(header?.classList.contains("ui-pane-header-responsive")).toBe(true);
+  expect(header?.classList.contains("ui-pane-header-responsive")).toBe(false);
 
   act(() => {
     for (const callback of callbacks) {
