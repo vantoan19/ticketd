@@ -361,6 +361,11 @@
   gap: 8px;
 }
 
+.ticket-review-form textarea {
+  min-height: 80px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
 .ticket-review-form-actions {
   justify-content: space-between;
   align-items: center;

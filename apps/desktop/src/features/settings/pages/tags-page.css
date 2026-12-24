@@ -142,3 +142,15 @@
 .settings-section [role="group"][aria-label^="Applies to"] .ui-badge {
   border-radius: var(--radius-pill);
 }
+
+/* The tag's picture row keeps its picker at the end of the line. */
+@container cfg-column (312px <= width < 485px) {
+  .settings-page
+    .settings-page-column
+    .settings-list-row:has(
+      .settings-list-row-trailing input[aria-label="Choose a tag image"]
+    ) {
+    flex-wrap: nowrap;
+    align-items: center;
+  }
+}

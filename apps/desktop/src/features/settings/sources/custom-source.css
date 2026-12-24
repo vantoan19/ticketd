@@ -68,3 +68,9 @@
     width: 18px;
   }
 }
+
+@media (max-width: 492px) {
+  :is(.ui-dialog, .settings-page) .cli-details.program-facts {
+    grid-template-columns: 104px minmax(0, 1fr);
+  }
+}

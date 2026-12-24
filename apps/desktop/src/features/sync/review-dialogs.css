@@ -204,3 +204,16 @@
     gap: 8px 12px;
   }
 }
+
+@media (max-width: 680px) {
+  .ui-dialog:has(
+    .sync-summary,
+    .sync-pending,
+    .sync-compare,
+    .sync-compare-wait
+  ) {
+    top: 12px;
+    width: calc(100vw - 24px);
+    max-height: calc(100dvh - 28px);
+  }
+}
