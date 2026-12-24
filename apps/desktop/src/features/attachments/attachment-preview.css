@@ -126,15 +126,6 @@
     display: none;
   }
 }
-@container attachment-preview (width < 760px) {
-  [data-window-caption] [data-open-viewer] {
-    width: var(--header-control-height);
-    padding-inline: 0;
-  }
-  [data-window-caption] [data-open-viewer] > span {
-    display: none;
-  }
-}
 /* Keep the file name and home above the full toolbar on narrow previews. */
 .attachment-preview:not([data-narrow-toolbar])
   > .ui-pane-header[data-collapsed]:has(.attachment-preview-actions) {
