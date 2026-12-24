@@ -418,14 +418,31 @@
 /* The zoom control, over the canvas at its lower left. */
 .flow-zoom {
   position: absolute;
-  left: 16px;
+  left: 50%;
   bottom: 16px;
   z-index: 5;
+  transform: translateX(-50%);
 }
-.auto-editor .flow-zoom {
-  position: static;
-  align-self: center;
-  margin: 0 auto 16px;
+.flow-zoom .ui-graph-zoom {
+  height: 36px;
+  gap: 2px;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--radius-panel);
+  background: var(--popover);
+  box-shadow: var(--shadow-menu);
+}
+.flow-zoom .ui-graph-zoom button {
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius);
+  color: var(--icon-foreground);
+}
+.flow-zoom .ui-graph-zoom .ui-graph-zoom-percent {
+  width: 44px;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 /* The bar across the top of the canvas: switched off, not saved, changed
    elsewhere. Narrow, its buttons go under the sentence instead of squeezing it;
@@ -446,8 +463,9 @@
   background: var(--background);
 }
 .flow-canvas .react-flow__edge-path {
-  stroke: var(--muted-foreground);
+  stroke: var(--control-boundary);
   stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
 }
 .flow-canvas .react-flow__handle {
   opacity: 0;
@@ -468,82 +486,72 @@
   box-sizing: border-box;
   width: 100%;
   height: 100%;
-  border-radius: var(--radius-panel);
+  border-radius: var(--radius-card);
   background: var(--surface);
   color: var(--foreground);
-  box-shadow: var(--shadow-border-base);
+  box-shadow: 0 0 0 1px var(--input);
+}
+.flow-card:hover {
+  box-shadow: 0 0 0 1px var(--control-boundary);
 }
 /* A step added to an open flow: the card fades up, then its line draws. */
 .flow-canvas .react-flow__edge-path.ui-drawn {
   animation-delay: var(--dur-enter);
 }
 .flow-card[data-selected] {
-  background: var(--recessed);
-  box-shadow: 0 0 0 1.5px var(--foreground);
+  box-shadow: 0 0 0 1.6px var(--foreground);
 }
 /* Nothing chosen yet: a dashed edge, like the graph's out-of-scope cards. */
 .flow-card[data-unset] {
   background: var(--background);
   box-shadow: none;
-  outline: 1.5px dashed var(--control-boundary);
-  outline-offset: -1.5px;
+  outline: 1px dashed var(--control-boundary);
 }
 .flow-card[data-unset][data-selected] {
-  background: var(--recessed);
-  outline-color: var(--foreground);
+  outline: 0;
+  box-shadow: 0 0 0 1.6px var(--foreground);
 }
 .flow-card-main {
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr);
-  column-gap: 10px;
-  align-items: start;
+  gap: 12px;
+  align-items: center;
   box-sizing: border-box;
   width: 100%;
   height: 100%;
-  padding: 10px 40px 10px 12px;
+  padding: 8px 32px 8px 12px;
   border-radius: inherit;
   text-align: left;
   cursor: pointer;
+}
+[data-management-pane="run"] .flow-card-main {
+  padding-right: 12px;
 }
 .flow-card-main:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
-/* The icon tile says what kind of step it is: the trigger blue, Run agent
-   solid, If violet, Change ticket teal, Notify me pink. */
+/* A quiet icon tile; If is violet, Change ticket teal. */
 .flow-card-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 28px;
   height: 28px;
-  margin-top: 2px;
   border-radius: var(--radius);
-  background: color-mix(in srgb, var(--tile, transparent) 14%, transparent);
-  color: var(--tile, var(--muted-foreground));
+  background: var(--well);
+  color: var(--icon-foreground);
 }
-.flow-card[data-kind="trigger"] {
-  --tile: var(--interactive);
+.flow-card-icon svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: var(--icon-stroke);
 }
-.flow-card[data-kind="if"] {
-  --tile: var(--violet);
+.flow-card[data-kind="if"] .flow-card-icon {
+  color: var(--violet);
 }
-.flow-card[data-kind="change"] {
-  --tile: var(--teal);
-}
-.flow-card[data-kind="notify"] {
-  --tile: var(--pink);
-}
-.flow-card[data-kind="agent"]:not([data-run]) .flow-card-icon {
-  background: var(--foreground);
-  color: var(--surface);
-}
-/* A step a run did not reach has no color. An unfinished card keeps its kind's
-   color: its dashed edge already says it is unfinished. */
-.flow-card[data-run="waiting"] .flow-card-icon,
-.flow-card[data-run="not_run"] .flow-card-icon {
-  background: var(--recessed);
-  color: var(--muted-foreground);
+.flow-card[data-kind="change"] .flow-card-icon {
+  color: var(--teal);
 }
 .flow-card-text {
   display: flex;
@@ -564,6 +572,7 @@
   overflow: hidden;
   color: var(--foreground);
   font-size: var(--text-ui);
+  font-weight: 500;
   line-height: var(--text-ui-line);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -614,12 +623,12 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--radius-pill);
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: var(--shadow-border-base);
-  color: var(--muted-foreground);
+  box-shadow: 0 0 0 1px var(--input);
+  color: var(--icon-foreground);
   cursor: pointer;
   opacity: 0;
 }
@@ -641,8 +650,6 @@
   box-shadow: 0 0 0 1.5px var(--foreground);
 }
 .flow-gap[data-end] .flow-add {
-  width: 32px;
-  height: 32px;
   opacity: 1;
 }
 
@@ -792,19 +799,12 @@
 /* In a run, a step's tile takes the color of where it stands instead. The icon
    itself is drawn in the text color: a status color on its own tint is too faint
    to read (under 3:1 for Failed and Completed in light, Running in dark). */
-.flow-card[data-run="running"] .flow-card-icon,
-.flow-card[data-run="completed"] .flow-card-icon,
+.flow-card[data-run="running"] .flow-card-icon {
+  color: var(--ring);
+}
 .flow-card[data-run="failed"] .flow-card-icon {
-  color: var(--foreground);
-}
-.flow-card[data-run="running"] {
-  --tile: var(--status-unread);
-}
-.flow-card[data-run="completed"] {
-  --tile: var(--status-ready);
-}
-.flow-card[data-run="failed"] {
-  --tile: var(--status-blocked);
+  background: var(--caution-surface);
+  color: var(--icon-caution);
 }
 .flow-card-status strong {
   color: var(--foreground);
@@ -815,58 +815,47 @@
 .flow-card[data-run="not_run"] {
   background: var(--background);
   box-shadow: none;
-  outline: 1.5px dashed var(--control-boundary);
-  outline-offset: -1.5px;
+  outline: 1px dashed var(--control-boundary);
+}
+.flow-card:is([data-run="waiting"], [data-run="not_run"]) .flow-card-icon {
+  background: none;
+  color: var(--muted-foreground);
 }
 .flow-card[data-run="waiting"] .flow-card-title,
 .flow-card[data-run="not_run"] .flow-card-title {
   color: var(--muted-foreground);
 }
 .flow-card[data-run][data-selected] {
-  background: var(--recessed);
-  outline-color: var(--foreground);
+  outline: 0;
+  box-shadow: 0 0 0 1.6px var(--foreground);
 }
 /* The lines the run followed stand out from the ones it did not; a failure
    path leaves its step dashed. */
 .flow-canvas .flow-edge-idle .react-flow__edge-path {
-  stroke: var(--control-boundary);
-}
-.flow-canvas .flow-edge-failure .react-flow__edge-path {
-  stroke-dasharray: 6 4;
+  opacity: 0.65;
+  stroke-dasharray: 3 4;
+  stroke-width: 1;
 }
 .flow-canvas .flow-edge-taken .react-flow__edge-path {
-  stroke: var(--status-ready);
-  stroke-width: 2;
+  stroke: var(--foreground);
+  stroke-width: 1.8;
 }
-.flow-canvas .flow-edge-failure.flow-edge-taken .react-flow__edge-path {
-  stroke: var(--status-blocked);
+.flow-canvas .flow-edge-failure .react-flow__edge-path {
+  stroke: var(--icon-caution);
+  stroke-dasharray: 5 4;
 }
 .flow-canvas .react-flow__edge-textbg {
-  fill: var(--recessed);
-  stroke: var(--border);
+  fill: var(--background);
+  stroke: var(--input);
   stroke-width: 1;
 }
 .flow-canvas .react-flow__edge-text {
   fill: var(--foreground);
   font-size: var(--text-caption);
-  font-weight: 500;
-}
-/* Yes and "If it fails" carry a color as well as their words. */
-.flow-canvas .flow-edge-yes .react-flow__edge-textbg {
-  fill: color-mix(in srgb, var(--status-ready) 14%, var(--surface));
-  stroke: color-mix(in srgb, var(--status-ready) 30%, var(--border));
-}
-/* Mixed far enough toward the text color to pass 4.5:1 on its tint in both
-   themes: 5.4:1 and 5.3:1 in light, over 7:1 in dark. */
-.flow-canvas .flow-edge-yes .react-flow__edge-text {
-  fill: color-mix(in srgb, var(--status-ready) 60%, var(--foreground));
-}
-.flow-canvas .flow-edge-failure .react-flow__edge-textbg {
-  fill: color-mix(in srgb, var(--status-blocked) 16%, var(--surface));
-  stroke: color-mix(in srgb, var(--status-blocked) 32%, var(--border));
+  font-weight: 400;
 }
 .flow-canvas .flow-edge-failure .react-flow__edge-text {
-  fill: color-mix(in srgb, var(--status-blocked) 50%, var(--foreground));
+  fill: var(--icon-caution);
 }
 /* A failed Stop or Run again, under the run's header. */
 .run-failure,
@@ -1010,4 +999,101 @@
 }
 .ticket-list.auto-list-pane.chat-pane .ui-pane-header-title {
   gap: 8px;
+}
+
+/* --- An Automation or a run beside the list (Desktop 73). --- */
+[data-management-pane] > .detail-header {
+  box-sizing: border-box;
+  height: 48px;
+  min-height: 48px;
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--border);
+  box-shadow: none;
+}
+[data-management-pane] > .detail-header .detail-actions {
+  gap: 2px;
+}
+[data-management-pane] > .detail-header [data-slot="segmented-control"] {
+  height: 28px;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius);
+  background: var(--well);
+}
+[data-management-pane] > .detail-header [role="radio"] {
+  height: 24px;
+  min-width: 52px;
+  padding: 0 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+[data-management-pane] > .detail-header [role="radio"][aria-checked="true"] {
+  color: var(--foreground);
+}
+[data-management-pane] > .detail-header .ui-glide {
+  border-radius: var(--radius-segment);
+}
+[data-management-pane] .flow-canvas {
+  padding-bottom: 56px;
+}
+[data-management-pane] :is(.flow-panel, .mgmt-timeline) {
+  background: var(--background);
+}
+[data-management-pane] .flow-panel {
+  gap: 0;
+  padding: 0 16px 16px;
+  scroll-padding: 56px 0 16px;
+  scrollbar-width: thin;
+}
+[data-management-pane] .flow-panel-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex: none;
+  height: 48px;
+  margin: 0 -16px;
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--background);
+}
+[data-management-pane] .flow-panel-head h3 {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+[data-management-pane] .flow-panel-section {
+  gap: 8px;
+  padding: 16px 0;
+}
+[data-management-pane] .flow-panel-section + .flow-panel-section {
+  border-top: 1px solid var(--hairline);
+}
+[data-management-pane] .flow-panel-section > :is(label, span):first-child {
+  color: var(--muted-foreground);
+}
+[data-management-pane]
+  .flow-panel-section
+  :is(.ui-button, [role="combobox"], input, textarea) {
+  min-height: 28px;
+  padding: 0 8px;
+  gap: 8px;
+  border-radius: var(--radius);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+[data-management-pane]
+  .flow-panel-section
+  :is(.ui-button:has(.flow-pick-text), [role="combobox"], input) {
+  height: 32px;
+}
+[data-management-pane]
+  .flow-panel-section
+  :is(input, textarea, [role="combobox"], [data-variant="outline"]) {
+  border: 0;
+  background: var(--well);
+  box-shadow: none;
+}
+[data-management-pane] .flow-panel-section textarea {
+  padding: 8px;
+  line-height: var(--text-row-line);
 }
