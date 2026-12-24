@@ -20,7 +20,7 @@ import {
   BellOff,
   MessagesSquare,
   Trash2,
-} from "lucide-react";
+} from "@/features/chats/icons";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Reference } from "@/components/ui/reference";

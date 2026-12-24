@@ -15,7 +15,7 @@ import {
   Search,
   Trash2,
   X,
-} from "lucide-react";
+} from "@/features/chats/icons";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,

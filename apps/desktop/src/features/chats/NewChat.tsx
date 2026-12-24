@@ -33,7 +33,7 @@ import {
   LoaderCircle,
   UserRound,
   RefreshCw,
-} from "lucide-react";
+} from "@/features/chats/icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";

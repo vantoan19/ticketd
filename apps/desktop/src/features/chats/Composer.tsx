@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { File, Paperclip, RotateCcw, Square, X } from "lucide-react";
+import { File, Paperclip, RotateCcw, Square, X } from "@/features/chats/icons";
 import { IconButton } from "@/components/ui/icon-button";
 import type { LinkRef } from "@/features/chats/client";
 import { linksOf, type Token } from "@/features/chats/composer-mentions";

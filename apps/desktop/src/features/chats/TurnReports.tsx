@@ -13,7 +13,7 @@ import {
   FilePlus2,
   ListTodo,
   LoaderCircle,
-} from "lucide-react";
+} from "@/features/chats/icons";
 import "@/features/chats/turn-reports.css";
 import { Button } from "@/components/ui/button";
 import { Card, CardFooter } from "@/components/ui/card";

@@ -46,14 +46,17 @@
 .chat-pane > .detail-header {
   flex: none;
 }
-.ticket-list.chat-pane > .ui-pane-header:not([data-leading]) {
-  padding-inline: 12px;
+/* One header line per pane: the text starts where the rows' text does. */
+.chats-workspace .chat-pane > .ui-pane-header,
+.chats-workspace .chat-pane > .detail-header {
+  gap: 8px;
 }
-.ticket-list.chat-pane
-  > .ui-pane-header:not([data-leading])
-  > .ui-pane-header-title
-  > [data-control] {
-  margin-inline-start: 0;
+.chats-workspace .chat-pane > .ui-pane-header:not([data-leading]),
+.chats-workspace .chat-pane > .detail-header {
+  padding-inline: 16px 12px;
+}
+.ticket-list.chat-pane > .ui-pane-header > .ui-pane-header-title {
+  gap: 8px;
 }
 .ticket-list.chat-pane
   > .ui-pane-header:not([data-leading])
@@ -62,22 +65,24 @@
   margin-inline-start: 0;
 }
 .ticket-list.chat-pane [data-chat-list-scope] {
-  gap: 4px;
-  padding-inline: 6px 4px;
+  gap: 8px;
+  margin-inline-start: -8px;
+  padding-inline: 8px;
 }
 .chat-pane > .ui-pane-header[data-title-editor]:has([data-slot="pane-search"]) {
   padding-inline-start: 8px;
 }
 .chat-list-filters {
   flex: none;
-  padding: 12px 10px 8px;
+  padding: 12px 8px 8px;
 }
 .chat-list-filters [data-slot="segmented-control"] {
   display: flex;
 }
 .chat-list-filters [data-slot="segmented-control"] > [role="radio"] {
-  flex: 1 0 auto;
-  padding-inline: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-inline: 8px;
 }
 @media (max-width: 280px) and (pointer: coarse) {
   .ticket-list.chat-pane > .ui-pane-header {
@@ -117,8 +122,12 @@
   width: 8px;
 }
 .ticket-list.chat-pane .chat-rows {
-  padding-block-start: 0;
+  padding-block: 0 12px;
   overflow-y: auto;
+  scroll-padding-block: 34px 8px;
+}
+.ticket-list.chat-pane > .ui-pane-header + .chat-rows {
+  padding-block-start: 8px;
 }
 /* The row's ⋯ sits over the time on line 1 and shows on hover or focus. */
 .chat-row-item {
@@ -157,17 +166,18 @@
   overflow: clip;
 }
 .ticket-list.chat-pane .chat-row-item {
-  padding: 1px 10px;
+  padding: 0 8px 1px;
 }
 .ticket-list.chat-pane .chat-row[data-slot="item"] {
-  grid-template-rows: 18px 16px;
+  grid-template-rows: 18px 18px;
+  align-content: center;
   row-gap: 2px;
   width: 100%;
-  height: 52px;
   margin-inline-start: 0;
 }
 .ticket-list.chat-pane .chat-row-more {
-  right: 14px;
+  top: 4px;
+  right: 12px;
 }
 .chat-row-mark {
   display: inline-flex;
@@ -192,7 +202,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  height: 16px;
+  height: 18px;
 }
 .chat-row-sub > span:first-child {
   flex: 1;
@@ -213,7 +223,7 @@
 .chat-row-sub > .chat-row-context {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   max-width: 48%;
   margin-left: auto;
 }
@@ -420,9 +430,11 @@
   .chat-context-name {
   display: none;
 }
-/* The composer's context count: quiet mono tokens, words from 80%. */
+/* The composer's context count: quiet tokens, words from 80%. */
 [data-context-count] {
   gap: 6px;
+  height: 28px;
+  min-height: 28px;
 }
 .chat-body {
   flex: 1;
@@ -1310,12 +1322,12 @@ button.web-source-pill {
 }
 /* The mirror places record link underlines at the textarea's text positions. */
 .chat-composer :is(textarea, .chat-composer-mirror) {
-  padding: 12px 14px 4px;
+  padding: 12px 16px 4px;
 }
 .chat-composer textarea {
   min-width: 0;
   min-height: 56px;
-  max-height: 200px;
+  max-height: min(168px, 24vh);
   resize: none;
   field-sizing: content;
 }
@@ -1323,7 +1335,7 @@ button.web-source-pill {
    end. At the smallest sizes the leading controls can use their own line. */
 .chat-composer-row {
   min-height: 44px;
-  padding: 0 8px 0 6px;
+  padding: 8px;
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
@@ -1348,14 +1360,23 @@ button.web-source-pill {
 }
 .chat-controls > [data-control="model"] {
   flex: 0 1 auto;
-  gap: 5px;
+  gap: 8px;
   min-width: 0;
-  padding-inline: 7px;
+  padding-inline: 8px;
 }
 .chat-controls > [data-control="permission"] {
   flex: none;
-  gap: 5px;
-  padding-inline: 7px;
+  gap: 8px;
+  padding-inline: 8px;
+}
+.chat-controls > [data-control] > .lucide-chevron-down {
+  width: 12px;
+  height: 12px;
+}
+/* The harness's name, where no model is named. */
+.chat-control-label[data-harness-name] {
+  max-width: 110px;
+  white-space: nowrap;
 }
 .chat-control-label {
   min-width: 0;
@@ -1398,6 +1419,10 @@ button.web-source-pill {
   height: 14px;
 }
 /* Beats the icon button's 16px svg rule by specificity, not !important. */
+.chat-stop-mark rect {
+  fill: currentColor;
+  fill-opacity: 1;
+}
 .chat-composer-end .chat-stop-mark.chat-stop-mark {
   width: 10px;
   height: 10px;
@@ -1696,13 +1721,50 @@ button.web-source-pill {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 2px;
 }
 .chat-send-tip {
   display: inline-flex;
 }
-.chat-send-tip [data-send-mode]:not([data-send-mode="queue"]) > svg {
+.chat-send-tip [data-send-mode] {
+  padding-inline: 12px;
+}
+.chat-send-tip [data-send-mode] > svg {
   order: 1;
+}
+/* Send and its caret are one split control. */
+.chat-send:has([aria-label="More ways to send"]) [type="submit"] {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.chat-send > [aria-label="More ways to send"] {
+  width: 28px;
+  margin-inline-start: -1px;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+/* A narrowing composer folds its words before its controls. */
+@container (max-width: 510px) {
+  .chat-composer .chat-permission-label {
+    display: none;
+  }
+}
+@container (max-width: 380px) {
+  .chat-composer .chat-composer-row,
+  .chat-composer :is(.chat-controls, .chat-composer-end) {
+    gap: 2px;
+  }
+  .chat-composer .chat-composer-row {
+    padding-inline: 6px;
+  }
+  .chat-composer .chat-controls > [data-control] {
+    gap: 4px;
+    padding-inline: 5px;
+  }
+}
+@container (max-width: 328px) {
+  .chat-composer .chat-controls > [data-control="model"] .chat-control-label {
+    display: none;
+  }
 }
 .chat-send-item {
   display: flex;
@@ -2676,24 +2738,27 @@ button.web-source-pill {
   gap: 4px;
 }
 
-/* Group labels stay inside the one keyboard-navigable Chat list. */
+/* Group labels stay inside the one keyboard-navigable Chat list. A heading
+   stays in view while its rows scroll; its rule scrolls away, so a stuck
+   heading is one 34px line. */
 .chat-list-group {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0 6px;
-  /* 16px inset matches row icons and 16px-inset group dividers. */
-  margin: 0 18px;
-  padding: 10px 0 6px;
+  gap: 0 8px;
+  padding: 8px 16px;
 }
 .chat-list-group:not(:first-child) {
-  padding-top: 18px;
+  top: -13px;
 }
 .chat-list-group:not(:first-child)::before {
   content: "";
   flex: 0 0 100%;
   height: 1px;
-  margin-bottom: 16px;
+  margin-bottom: 12px;
 }
 
 /* Touch has a permanent trailing lane, so More never covers the time or subline. */

@@ -8556,7 +8556,7 @@ test("T-UB709: groups Pinned, Needs you & Active (including Monitoring), and Set
   ]);
 });
 
-test("calm row weight discipline: selected, attention, and unread rows carry 500 weight while calm Working, Monitoring, and Settled stay 400", async () => {
+test("row titles keep one weight; only rows that need the reader are marked for attention", async () => {
   const client = createMockChatClient({
     chats: [
       {
@@ -8651,10 +8651,7 @@ test("calm row weight discipline: selected, attention, and unread rows carry 500
     "utf8",
   ).replace(/\/\*[\s\S]*?\*\//g, "");
   expect(chatsRolesCss).toMatch(
-    /\.chat-row-title\s*\{[^}]*font-weight:\s*400;/,
-  );
-  expect(chatsRolesCss).toMatch(
-    /\.chat-row\[data-attention\]\s+\.chat-row-title,\s*\.chat-row\[aria-current="true"\]\s+\.chat-row-title\s*\{[^}]*font-weight:\s*500;/,
+    /\.chat-row-title\s*\{[^}]*font-weight:\s*500;/,
   );
 });
 
@@ -8687,7 +8684,7 @@ test("272px Chats list, 48px collapsed rail, and < 780px single-pane stack with 
     /\.chat-list-group:not\(:first-child\)::before\s*\{[^}]*background:\s*var\(--group-hairline\);/,
   );
   expect(chatsLayoutCss).toMatch(
-    /\.chat-list-group\s*\{[^}]*margin:\s*0 18px;/,
+    /\.chat-list-group\s*\{[^}]*padding:\s*8px 16px;/,
   );
 
   // Narrow (< 780px) stacks to single pane with ReturnCrumb.
