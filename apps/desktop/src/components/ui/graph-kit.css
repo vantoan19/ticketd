@@ -559,13 +559,13 @@
   gap: 8px;
   padding: 6px 6px 10px;
   border-radius: var(--radius-panel);
-  background: var(--well);
+  background: var(--column);
 }
 .ui-graph-flow-lane > [data-slot="appear"]:first-child {
   position: sticky;
   top: 0;
   z-index: 3;
-  background: var(--well);
+  background: var(--column);
 }
 .ui-graph-flow-lane header {
   display: flex;
@@ -649,7 +649,7 @@
   width: 100%;
   height: 100%;
   border-radius: var(--radius-panel);
-  background: var(--well);
+  background: var(--column);
 }
 .ui-graph-island > button,
 .ui-graph-island-label {

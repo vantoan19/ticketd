@@ -379,7 +379,7 @@ export function PublishDialog({
       }}
       {...(onExitComplete && { onExitComplete })}
       {...(returnFocus && { returnFocus })}
-      size="lg"
+      size="md"
       busy={publishing}
       title={
         blocked

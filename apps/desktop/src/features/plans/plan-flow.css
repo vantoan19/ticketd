@@ -147,7 +147,7 @@
   min-width: 0;
   padding: 0 8px 8px;
   border-radius: var(--radius-panel);
-  background: var(--recessed);
+  background: var(--column);
 }
 .plan-map-head {
   position: sticky;
@@ -160,7 +160,7 @@
   height: 58px;
   padding: 0 13px;
   border-radius: var(--radius-panel) var(--radius-panel) 0 0;
-  background: var(--recessed);
+  background: var(--column);
 }
 .plan-map-scroll[data-scrolled] .plan-map-head {
   border-radius: 0;

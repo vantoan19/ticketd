@@ -5,7 +5,11 @@
   background: var(--popover);
 }
 /* Removing and deleting a file sit a little lower than a review. */
-.ui-dialog:has([data-file-dialog="remote"], [data-file-dialog="delete"]) {
+.ui-dialog:has(
+  [data-file-dialog="remote"],
+  [data-file-dialog="delete"],
+  [data-file-dialog="retained"]
+) {
   top: clamp(16px, 10dvh, 104px);
 }
 .ui-dialog:has([data-file-dialog="delete"])
@@ -22,6 +26,11 @@
   margin: 0;
   padding: 16px;
   box-shadow: inset 0 1px var(--header-boundary);
+}
+/* Only the reason it stays: no second section to divide off. */
+.ui-dialog:has([data-file-dialog="retained"]) .dialog-shell-body {
+  padding-top: 0;
+  box-shadow: none;
 }
 .ui-dialog:has([data-file-dialog]) .dialog-shell-body:empty {
   display: none;
