@@ -295,3 +295,26 @@
 .sync-block .settings-list-row:has(#s3-bucket) .ui-button > svg {
   opacity: 0.5;
 }
+
+/* In a narrow Settings column an S3 field takes its own line. */
+@media (max-width: 640px) {
+  .sync-block .settings-list-row:has([id^="s3-"]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .sync-block :is(#s3-profile, #s3-bucket, #s3-prefix),
+  .sync-block .settings-list-row:has([id^="s3-"]) .settings-list-row-trailing,
+  .sync-block
+    .settings-list-row:has([id^="s3-"])
+    .settings-list-row-trailing
+    > div {
+    width: 100%;
+  }
+}
+@container cfg-column (width < 560px) {
+  .sync-footer .settings-list-footer-actions {
+    justify-content: flex-end;
+    width: 100%;
+  }
+}
