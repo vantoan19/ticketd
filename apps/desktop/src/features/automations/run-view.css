@@ -285,18 +285,6 @@
   height: var(--text-flow-caption-line);
 }
 
-.run-view .flow-canvas[data-slim] .flow-card-main {
-  grid-template-columns: 16px minmax(0, 1fr);
-  gap: 8px;
-  padding: 4px 8px;
-}
-
-.run-view .flow-canvas[data-slim] .flow-card-icon {
-  width: 16px;
-  height: 16px;
-  background: none;
-}
-
 .run-view .flow-canvas[data-short] .flow-card-detail,
 .run-view .flow-canvas[data-short] .flow-card[data-run] .flow-card-kind {
   display: none;
