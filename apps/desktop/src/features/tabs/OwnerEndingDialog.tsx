@@ -11,6 +11,7 @@ import {
   ownerEndingPrimaryLabel,
   type OwnerEndingAction,
 } from "@/features/tabs/owner-ending-copy";
+import "./owner-ending.css";
 
 export type { OwnerEndingAction } from "@/features/tabs/owner-ending-copy";
 
@@ -33,7 +34,7 @@ export type OwnerEndingDialogProps = {
 /**
  * Confirmation dialog shown before archiving a Chat or Plan, or moving a ticket
  * or Chat to Trash, when that main object owns one or more running terminals
- * (Design v4, 480px `DialogShell` + recessed `Alert presentation="callout"`).
+ * (a 480px `DialogShell` with the running work named in a quiet callout).
  */
 export function OwnerEndingDialog({
   open,
@@ -78,7 +79,7 @@ export function OwnerEndingDialog({
       {...(returnFocus && { returnFocus })}
       {...(resolveReturnFocus && { resolveReturnFocus })}
     >
-      <Alert presentation="callout">
+      <Alert presentation="callout" data-tools-ending="">
         <AlertTitle>
           {ownerEndingCalloutTitle(runningTerminals.length)}
         </AlertTitle>
