@@ -87,7 +87,7 @@
   border-left: 2px solid var(--border);
 }
 .source-description > .ui-card-header.source-readonly-bar {
-  border-radius: var(--radius-sheet);
+  border-radius: calc(var(--radius) + 3px);
   background: var(--well-tray);
   box-shadow: var(--shadow-tray);
   font-size: var(--text-ui);
@@ -108,13 +108,13 @@
   line-height: var(--text-caption-line);
 }
 .source-conversation-card {
-  border-radius: var(--radius-sheet);
+  border-radius: calc(var(--radius) + 3px);
   background: var(--well-tray);
   box-shadow: var(--shadow-tray);
 }
 .source-conversation-toggle {
   border: 0;
-  border-radius: var(--radius-sheet);
+  border-radius: calc(var(--radius) + 3px);
   background: transparent;
   color: var(--foreground);
   font-size: var(--text-ui);
@@ -133,6 +133,9 @@
 .source-conversation-toggle:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
+}
+.source-conversation-title > span {
+  font-weight: 400;
 }
 .source-conversation-toggle strong {
   color: var(--foreground);
