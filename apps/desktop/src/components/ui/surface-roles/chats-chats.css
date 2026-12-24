@@ -1222,6 +1222,9 @@ button.chat-steps:hover .chat-step-command {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
+.chat-new .chat-suggestion:focus-visible:not(:hover) {
+  background: transparent;
+}
 .chat-suggestion-words {
   white-space: nowrap;
 }
