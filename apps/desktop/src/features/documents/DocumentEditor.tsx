@@ -362,6 +362,8 @@ type DocumentEditorProps = {
   compact?: boolean | undefined;
   /** Called synchronously on the first user edit so a preview tab can be kept immediately. */
   onDirtyEdit?: (() => void) | undefined;
+  /** Whether the last save failed and the text is still not saved. */
+  onUnsavedChange?: ((unsaved: boolean) => void) | undefined;
   children?: ReactNode | ((state: { trashed: boolean }) => ReactNode);
 };
 
@@ -396,6 +398,7 @@ function RecoveredDocumentEditor({
   preferReturnCrumb = false,
   compact = false,
   onDirtyEdit,
+  onUnsavedChange,
   children,
 }: DocumentEditorProps) {
   const workspaceRef = useRef<HTMLElement>(null);
@@ -519,6 +522,10 @@ function RecoveredDocumentEditor({
     null,
   );
   const [failed, setFailed] = useState(false);
+  const reportUnsaved = useEffectEvent((unsaved: boolean) =>
+    onUnsavedChange?.(unsaved),
+  );
+  useEffect(() => reportUnsaved(failed), [failed]);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [createError, setCreateError] = useState<FailureDescription | null>(
     null,

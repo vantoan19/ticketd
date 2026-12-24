@@ -246,7 +246,7 @@ export function ChatTabsPanel({
     }
     return map;
   }, [chat.links]);
-  const { tabItem } = runtime;
+  const { tabItem, unsaved, setTabUnsaved } = runtime;
   const hasReads = useContext(ReadsContext) !== null;
   const items = useMemo<TabsPanelItem[]>(() => {
     const list: TabsPanelItem[] = tabState.open.map((tab) => {
@@ -268,6 +268,7 @@ export function ChatTabsPanel({
         title: tab.title,
         preview: tab.preview,
         icon: tabIcon(tab, ticketStatusByRef),
+        ...(unsaved[tab.key] && { mark: "unsaved" as const }),
         ...(tab.kind === "record" &&
           tab.recordKind === "ticket" &&
           hasReads && {
@@ -298,6 +299,7 @@ export function ChatTabsPanel({
   }, [
     tabState.open,
     tabItem,
+    unsaved,
     hasReads,
     besideReference,
     ticketStatusByRef,
@@ -578,6 +580,7 @@ export function ChatTabsPanel({
                       active={isTabActive}
                       preview={tab.preview}
                       onKeepPreview={() => store.keep(tab.key)}
+                      onUnsavedChange={(next) => setTabUnsaved(tab.key, next)}
                       onTitleChange={(nextTitle) =>
                         store.update(tab.key, retitled(nextTitle))
                       }
