@@ -745,10 +745,10 @@
 .board-card-container:has(.board-card-tags[data-multi]) > .board-card-look {
   inset-block-end: 64px;
 }
-.ui-menu.board-status-menu {
+.ui-menu[data-board-status-menu] {
   min-width: 184px;
   padding: 4px;
 }
-.ui-menu.board-status-menu [data-slot="dropdown-menu-label"] {
+.ui-menu[data-board-status-menu] [data-slot="dropdown-menu-label"] {
   padding-block: 4px;
 }

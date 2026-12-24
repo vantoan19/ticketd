@@ -1,4 +1,4 @@
-.ui-dialog.board-look {
+.ui-dialog:has(> .board-look-header) {
   width: min(880px, calc(100% - 32px));
   max-width: none;
   border-radius: var(--radius-tray);

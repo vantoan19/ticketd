@@ -8,30 +8,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { IconButton } from "@/components/ui/icon-button";
+import { Tooltip } from "@/components/ui/tooltip";
 import { useStill } from "@/features/attachments/attachment-still";
 import { attachments, type Attachment } from "@/lib/api/attachments";
 import type { BrowseTicket } from "@/lib/api/client";
+import { coverAttachment, type CoverImage } from "./board-cover";
 import "./board-quick-look.css";
-
-export type CoverImage = NonNullable<
-  Extract<BrowseTicket, { cover_image?: unknown }>["cover_image"]
->;
-
-/** The card's cover as the attachment record its still is read from. */
-export function coverAttachment(image: CoverImage): Attachment {
-  return {
-    id: image.id,
-    display_name: image.display_name,
-    original_filename: image.original_filename,
-    size_bytes: 1,
-    kind: "local_snapshot",
-    uploaded_copy: false,
-    locator: image.locator,
-    quarantined: false,
-    purge_state: "retained",
-    added_at: null,
-  };
-}
 
 function Picture({ file, alt }: { file: Attachment; alt: string }) {
   const still = useStill(file, true, "picture");
@@ -102,7 +84,6 @@ export function BoardQuickLook({
       <DialogContent
         variant="flush"
         size="lg"
-        className="board-look"
         onKeyDown={(event) => {
           if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
           event.preventDefault();
@@ -117,13 +98,11 @@ export function BoardQuickLook({
           </DialogDescription>
         </header>
         <div className="board-look-image" data-size={actual ? "actual" : "fit"}>
-          <button
-            type="button"
-            title={actual ? "Fit image" : "Enlarge image"}
-            onClick={() => setActual(!actual)}
-          >
-            <Picture key={file.id} file={file} alt={file.display_name} />
-          </button>
+          <Tooltip content={actual ? "Fit image" : "Enlarge image"}>
+            <button type="button" onClick={() => setActual(!actual)}>
+              <Picture key={file.id} file={file} alt={file.display_name} />
+            </button>
+          </Tooltip>
         </div>
         <footer className="board-look-footer">
           <div className="board-look-pager">
@@ -147,16 +126,16 @@ export function BoardQuickLook({
           </div>
           <div className="board-look-film">
             {files.map((item, position) => (
-              <button
-                key={item.id}
-                type="button"
-                title={item.display_name}
-                aria-label={item.display_name}
-                aria-pressed={position === index}
-                onClick={() => show(position)}
-              >
-                <Picture file={item} alt="" />
-              </button>
+              <Tooltip key={item.id} content={item.display_name}>
+                <button
+                  type="button"
+                  aria-label={item.display_name}
+                  aria-pressed={position === index}
+                  onClick={() => show(position)}
+                >
+                  <Picture file={item} alt="" />
+                </button>
+              </Tooltip>
             ))}
           </div>
           <Button

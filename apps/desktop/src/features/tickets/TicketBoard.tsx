@@ -56,11 +56,8 @@ import {
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { useNow } from "@/lib/use-now";
 import { BoardColumnSkeleton } from "./BoardColumnSkeleton";
-import {
-  BoardQuickLook,
-  coverAttachment,
-  type CoverImage,
-} from "./BoardQuickLook";
+import { BoardQuickLook } from "./BoardQuickLook";
+import { coverAttachment, type CoverImage } from "./board-cover";
 import { useWaitingDelay } from "@/lib/waiting";
 import { emptyCopy } from "@/lib/empty-copy";
 import { ticketStatuses } from "@/lib/statuses";
@@ -1628,7 +1625,7 @@ const BoardCard = memo(function BoardCard({
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"
-              className="board-status-menu"
+              data-board-status-menu=""
               aria-label={`Change status of ${ticket.reference}`}
             >
               <DropdownMenuLabel>Status</DropdownMenuLabel>
