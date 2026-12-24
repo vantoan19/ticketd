@@ -522,13 +522,13 @@
 }
 /* The Board ends where the peek begins. The title keeps Filters and the view on
    its line; Ready, Blocked and Unlocks take the second. */
-.ticket-workspace[data-peek] :is(#list, [data-view-id="list"]) {
-  /* The panel library sets max-width inline. */
-  max-width: calc(100% - var(--ticket-peek-width)) !important;
+.ticket-workspace[data-peek] {
+  /* The peek lies over this room, so the Board ends where it begins. */
+  padding-inline-end: var(--ticket-peek-width);
 }
 @media (width < 836px) {
-  .ticket-workspace[data-peek] :is(#list, [data-view-id="list"]) {
-    max-width: none !important;
+  .ticket-workspace[data-peek] {
+    padding-inline-end: 0;
   }
 }
 .ticket-workspace[data-peek] header:has(#tickets-heading) {
@@ -560,9 +560,7 @@
   .ticket-availability::before {
   display: none;
 }
-.ticket-workspace[data-peek]
-  header:has(#tickets-heading)
-  [data-unlocks] {
+.ticket-workspace[data-peek] header:has(#tickets-heading) [data-unlocks] {
   grid-area: 2 / 2 / 3 / -1;
   justify-self: end;
 }
