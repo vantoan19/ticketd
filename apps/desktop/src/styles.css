@@ -1994,22 +1994,41 @@ body:has([data-slot="dialog-overlay"])
 .workspace-band {
   display: flex;
   flex: none;
+  height: 40px;
   align-items: center;
   gap: 4px 8px;
-  min-height: 44px;
-  padding: 8px 12px 8px 16px;
-  background: var(--caution-surface);
+  min-height: 40px;
+  padding: 4px 8px 4px 16px;
+  background: var(--workspace-band);
   box-shadow: inset 0 -1px 0 var(--border);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.workspace-band .ui-button {
+/* A workspace that cannot save: taller, on the caution surface, Retry first. */
+.workspace-band[data-notice="failure"] {
+  height: auto;
+  min-height: 44px;
+  gap: 8px;
+  padding: 8px 12px 8px 16px;
+  background: var(--caution-surface);
+}
+.workspace-band[data-notice="failure"]
+  .workspace-band-message
+  > span:last-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.workspace-band[data-notice="failure"] .ui-button {
   height: 28px;
   min-height: 28px;
   padding-inline: 12px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .workspace-band-message > span:last-child {
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .workspace-band-message {
   display: flex;
@@ -6035,6 +6054,9 @@ kbd,
   flex: none;
 }
 .workspace-band-reserve {
+  min-height: 40px;
+}
+.workspace-band-reserve:has([data-notice="failure"]) {
   min-height: 44px;
 }
 .workspace-band-slot .workspace-band {
@@ -6055,7 +6077,6 @@ kbd,
   align-items: stretch;
   gap: 0;
   height: auto;
-  min-height: 0;
   padding: 0;
   background: transparent;
   box-shadow: none;
