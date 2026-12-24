@@ -4487,3 +4487,89 @@ button.web-source-pill {
 .ticket-list.chat-pane > .ui-pane-header .ui-search-input {
   margin-inline-start: 8px;
 }
+.name-mid {
+  display: flex;
+  overflow: hidden;
+  min-width: 0;
+}
+.name-mid > span {
+  flex: none;
+  white-space: pre;
+}
+.name-mid > span:first-child {
+  flex: 0 1 auto;
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+/* The folder menu is wide enough for a branch and its folder. */
+.ui-menu:has(.chat-folder-option [data-slot="path-text"]) {
+  width: min(408px, calc(100vw - 32px));
+  max-height: min(424px, var(--radix-dropdown-menu-content-available-height));
+  overflow-y: scroll;
+  scrollbar-gutter: stable;
+}
+@media (max-height: 805px) {
+  .ui-menu:has(.chat-folder-option):has(
+      [role="group"][aria-label="Worktrees"]
+    ) {
+    max-height: min(260px, var(--radix-dropdown-menu-content-available-height));
+  }
+}
+.ui-menu:has(.chat-folder-option) [data-slot="dropdown-menu-label"] {
+  padding: 4px 8px;
+}
+.ui-menu:has(.chat-folder-option)
+  [data-slot="dropdown-menu-label"]
+  > .chat-menu-count {
+  margin-inline-start: 8px;
+}
+.ui-menu:has(.chat-folder-option)
+  [role="group"]
+  > [data-slot="dropdown-menu-label"]:has(.chat-menu-count) {
+  position: sticky;
+  top: -8px;
+  z-index: 1;
+  margin: 0 -8px;
+  padding: 8px 16px 4px;
+}
+.ui-menu:has(.chat-folder-option) [role="menuitem"] {
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 8px;
+}
+.ui-menu:has(.chat-folder-option [data-slot="path-text"]) {
+  padding: 8px;
+}
+.chat-new .chat-composer .worktree-chip {
+  padding-inline: 8px;
+}
+.chat-new .chat-composer .worktree-chip[data-active] {
+  max-width: 158px;
+}
+@media (max-width: 640px) {
+  .chat-new .chat-composer .worktree-chip[data-active] {
+    max-width: 128px;
+  }
+}
+.chat-new .chat-composer .worktree-chip[data-active] .worktree-chip-prefix {
+  display: none;
+}
+/* The problems that stop a turn are cards over the message box. */
+.chats-workspace .chat-dock > .ui-notice:not(.ui-notice-flat) {
+  gap: 8px;
+  padding: 12px 16px 0;
+}
+.chats-workspace
+  .chat-dock
+  > .ui-notice:not(.ui-notice-flat)
+  .ui-notice-description {
+  max-width: none;
+}
+.chats-workspace
+  .chat-dock
+  > .ui-notice:not(.ui-notice-flat)
+  .ui-notice-actions {
+  margin: 4px -16px 0;
+  padding: 10px 16px;
+}

@@ -1,4 +1,4 @@
-import { tailLength } from "@/features/chats/files";
+import { MidName } from "@/features/chats/MidName";
 import { failureText } from "@/lib/api/describe-failure";
 import { useWaitingDelay } from "@/lib/waiting";
 import {
@@ -158,8 +158,6 @@ function OptionLabel({ option }: { option: Option }) {
   if (pick.kind === "path") {
     const parts = pick.text.split("/");
     const name = parts.pop() ?? pick.text;
-    // A long name is cut in its middle, so its end stays in view.
-    const cut = name.length - tailLength(name);
     return (
       <>
         {option.group === "folder" ? (
@@ -167,13 +165,10 @@ function OptionLabel({ option }: { option: Option }) {
         ) : (
           <File size={14} aria-hidden />
         )}
-        <span className="chat-menu-title" data-mid="">
-          <span>{name.slice(0, cut)}</span>
-          <span>{name.slice(cut)}</span>
-        </span>
+        <MidName name={name} className="chat-menu-title" />
         {parts.length > 0 && (
           <span className="chat-menu-detail">
-            <bdi>{parts.join("/")}</bdi>
+            <bdo dir="ltr">{parts.join("/")}</bdo>
           </span>
         )}
       </>

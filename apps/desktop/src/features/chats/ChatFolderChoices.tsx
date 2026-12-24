@@ -12,6 +12,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
+import { MidName } from "@/features/chats/MidName";
 import { PathText } from "@/components/ui/path-text";
 import {
   useChatClient,
@@ -36,7 +37,7 @@ function FolderOption({
   return (
     <span className="chat-folder-option">
       <span className="chat-folder-option-line">
-        <span className="truncate">{name}</span>
+        <MidName name={name} className="truncate" />
         {current && (
           <Check className="size-3.5 text-foreground" aria-hidden="true" />
         )}
@@ -44,6 +45,28 @@ function FolderOption({
       {detail}
     </span>
   );
+}
+
+/** A group with more than three rows shows its total. */
+function GroupLabel({
+  count,
+  children,
+}: {
+  count: number;
+  children: ReactNode;
+}) {
+  return (
+    <DropdownMenuLabel>
+      {children}
+      {count > 3 && <span className="chat-menu-count">{count}</span>}
+    </DropdownMenuLabel>
+  );
+}
+
+/** Line two names where a branch's folder lives, without saying the branch again. */
+function ownerFolder(path: string, branch: string) {
+  const last = branch.split("/").at(-1) ?? branch;
+  return path.endsWith(`/${last}`) ? path.slice(0, -last.length - 1) : path;
 }
 
 function WorktreeChoices({
@@ -60,7 +83,7 @@ function WorktreeChoices({
   if (!worktrees.length) return null;
   return (
     <DropdownMenuGroup aria-label={label}>
-      <DropdownMenuLabel>{label}</DropdownMenuLabel>
+      <GroupLabel count={worktrees.length}>{label}</GroupLabel>
       {worktrees.map((worktree) => {
         const shown = withoutVerbatim(worktree.path);
         return (
@@ -75,7 +98,12 @@ function WorktreeChoices({
             <GitBranch aria-hidden="true" className="mt-0.5" />
             <FolderOption
               name={worktreeName(worktree.branch)}
-              detail={<PathText path={worktree.path} layout="folder" />}
+              detail={
+                <PathText
+                  path={ownerFolder(worktree.path, worktree.branch)}
+                  layout="folder"
+                />
+              }
               current={shown === selected}
             />
           </DropdownMenuItem>
@@ -206,7 +234,9 @@ export function ChatFolderChoices({
         <>
           <DropdownMenuSeparator />
           <DropdownMenuGroup aria-label="Project folders">
-            <DropdownMenuLabel>Project folders</DropdownMenuLabel>
+            <GroupLabel count={projectFolders.length}>
+              Project folders
+            </GroupLabel>
             {projectFolders.map(({ project, path }) => {
               const shown = withoutVerbatim(path);
               return (

@@ -1687,7 +1687,7 @@ body:has([data-slot="dialog-overlay"])
   box-shadow: none;
 }
 .ui-notice-callout .ui-notice-title {
-  font-weight: 600;
+  font-weight: 500;
 }
 .ui-notice-callout .ui-notice-description {
   font-size: var(--text-meta);
@@ -1827,10 +1827,10 @@ body:has([data-slot="dialog-overlay"])
   text-wrap: pretty;
 }
 .recovery-wordmark {
-  font-size: var(--text-wordmark);
-  font-weight: 600;
-  line-height: var(--text-wordmark-line);
-  letter-spacing: var(--text-wordmark-tracking);
+  font-size: var(--text-reading);
+  font-weight: 500;
+  line-height: var(--text-reading-line);
+  letter-spacing: -0.03em;
 }
 .recovery-screen-body > [data-slot="icon-tile"] {
   margin-top: 24px;
@@ -1838,12 +1838,17 @@ body:has([data-slot="dialog-overlay"])
 .recovery-title {
   margin-top: 16px;
 }
-.recovery-title,
 .ui-input[data-variant="document-title"] {
   font-size: var(--text-title);
-  font-weight: 600;
+  font-weight: 500;
   line-height: var(--text-title-line);
   letter-spacing: -0.6px;
+}
+.recovery-title {
+  font-size: var(--text-hero);
+  font-weight: 400;
+  line-height: var(--text-hero-line);
+  letter-spacing: var(--text-hero-tracking);
 }
 .recovery-sentence {
   margin-top: 8px;
@@ -2337,7 +2342,7 @@ body:has([data-slot="dialog-overlay"])
 }
 .ui-section-header > h1 {
   font-size: var(--text-doc-title);
-  font-weight: 600;
+  font-weight: 500;
   line-height: var(--text-doc-title-line);
   letter-spacing: var(--text-doc-title-tracking);
   text-wrap: balance;
@@ -2351,7 +2356,7 @@ body:has([data-slot="dialog-overlay"])
   align-items: center;
   gap: 7px;
   font-size: var(--text-ui);
-  font-weight: 600;
+  font-weight: 500;
   line-height: var(--text-ui-line);
   letter-spacing: -0.015em;
 }
@@ -4448,8 +4453,8 @@ html[data-input="pointer"] .sidebar-nav button:focus-visible {
   color: var(--muted-foreground);
 }
 .portable-export-summary dd {
-  font-size: var(--text-title);
-  font-weight: 600;
+  font-size: var(--text-ui);
+  font-weight: 400;
 }
 .portable-export-files p {
   color: var(--muted-foreground);
@@ -5742,7 +5747,7 @@ kbd,
   padding: 0 8px;
   background: transparent;
   box-shadow: none;
-  font-weight: 600;
+  font-weight: 500;
 }
 .ui-input[data-variant="document-title"] {
   height: 32px;
@@ -5751,7 +5756,7 @@ kbd,
 }
 .ui-input[data-variant="capture-title"],
 .capture-fixed-title {
-  font-weight: 600;
+  font-weight: 500;
   font-size: var(--text-reading);
   line-height: var(--text-reading-line);
 }

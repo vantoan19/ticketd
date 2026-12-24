@@ -44,6 +44,9 @@ export function TicketReviewProof({
       : uniqueOpenChecks.slice(0, openCheckLimit);
     const evidence = value?.total ? value : null;
     if (!evidence && !uniqueOpenChecks.length) return null;
+    const summary = evidence?.proof.find(
+      (item) => item.kind === "verification",
+    );
     return (
       <div className="ticket-decision-row ticket-report-proof" data-review="">
         {uniqueOpenChecks.length > 0 && (
@@ -86,6 +89,11 @@ export function TicketReviewProof({
         {evidence && (
           <ReviewEvidence evidence={evidence} onEvidence={onEvidence} />
         )}
+        {summary && (
+          <span className="ticket-evidence-summary">
+            {[summary.name, shortValue(summary)].filter(Boolean).join(" · ")}
+          </span>
+        )}
       </div>
     );
   }
@@ -101,16 +109,7 @@ export function TicketReviewProof({
         const kind = item.kind;
         if (kind === "commit" || kind === "worktree") return null;
         const Icon = evidenceIcons[kind];
-        const value = item.value.trim();
-        const inlineValue =
-          kind === "verification" &&
-          value.length > 0 &&
-          value.length <= 40 &&
-          !/[\r\n\u2028\u2029]|\b(?:[a-z][\w+.-]*:\/\/|mailto:|www\.)/i.test(
-            value,
-          )
-            ? value
-            : undefined;
+        const inlineValue = shortValue(item);
         const content = (
           <>
             {kind === "verification" ? (
@@ -168,6 +167,17 @@ export function TicketReviewProof({
   );
 }
 
+/** A check's result, when it is short enough to sit beside its name. */
+function shortValue(item: Evidence): string | undefined {
+  const value = item.value.trim();
+  return item.kind === "verification" &&
+    value.length > 0 &&
+    value.length <= 40 &&
+    !/[\r\n\u2028\u2029]|\b(?:[a-z][\w+.-]*:\/\/|mailto:|www\.)/i.test(value)
+    ? value
+    : undefined;
+}
+
 function ReviewEvidence({
   evidence,
   onEvidence,
@@ -192,7 +202,7 @@ function ReviewEvidence({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="compact" className="ms-auto">
+        <Button variant="ghost" size="compact">
           <File aria-hidden="true" data-icon="inline-start" />
           Evidence {evidence.total}
           <ChevronDown aria-hidden="true" data-icon="inline-end" />
