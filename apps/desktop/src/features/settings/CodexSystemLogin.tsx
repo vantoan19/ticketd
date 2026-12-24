@@ -6,7 +6,14 @@ import {
   useState,
   type Ref,
 } from "react";
-import { Ellipsis, LogIn, Plus, Star, Trash2, UserRound } from "lucide-react";
+import {
+  Ellipsis,
+  LogIn,
+  Plus,
+  Star,
+  Trash2,
+  UserRound,
+} from "@/features/settings/icons";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -316,7 +323,7 @@ export function CodexSystemLogin({
           className="codex-account-row"
           leading={
             <SettingsRowTile>
-              <UserRound />
+              <UserRound size={18} />
             </SettingsRowTile>
           }
           title={
@@ -551,7 +558,7 @@ function NamedCodexAccount({
       className="codex-account-row"
       leading={
         <SettingsRowTile>
-          <UserRound aria-hidden />
+          <UserRound size={18} aria-hidden />
         </SettingsRowTile>
       }
       title={<AccountTitle name={account.name} isDefault={isDefault} />}

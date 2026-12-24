@@ -58,6 +58,7 @@ import {
   renderBulk,
   setupAppTestLifecycle,
 } from "./app-test-harness";
+import { watchPlanHeaderWidth } from "@/test/narrow-plan-header";
 
 setupAppTestLifecycle();
 
@@ -2211,7 +2212,9 @@ test("Plan Add tickets returns focus to its opener after keyboard dismissal", as
   await vi.waitFor(() => expect(document.activeElement).toBe(add));
 });
 
-test("a Plan's header sits over its list pane, folded, while a ticket is open beside it", async () => {
+test("a Plan's header sits over its list pane, folded, while a ticket is open beside it", async ({
+  onTestFinished,
+}) => {
   const user = userEvent.setup();
   const plan = { id: "P-beside", name: "Beside Plan", archived: false };
   const tickets = [1, 2].map((index) =>
@@ -2230,6 +2233,8 @@ test("a Plan's header sits over its list pane, folded, while a ticket is open be
       };
     return bridgeDefault(command, args as undefined);
   });
+  const planHeader = watchPlanHeaderWidth();
+  onTestFinished(planHeader.restore);
   render(<App />);
   await user.click(await screen.findByRole("button", { name: /^Beside Plan/ }));
   await user.click(await screen.findByRole("radio", { name: "List" }));
@@ -2245,7 +2250,8 @@ test("a Plan's header sits over its list pane, folded, while a ticket is open be
   expect(
     await screen.findByRole("button", { name: "Open T-KQ1 as main view" }),
   ).toBeTruthy();
-  // With Tabs open the Plan's view switch folds into a menu in the same row.
+  // Beside the Tabs panel the Plan's view switch folds into a menu in the same row.
+  act(() => planHeader.narrow());
   const header = screen
     .getByRole("button", { name: "Plan actions" })
     .closest("header") as HTMLElement;

@@ -1,5 +1,5 @@
 import { useId, type ComponentProps } from "react";
-import { ChevronRight, CircleDot, UserRound } from "lucide-react";
+import { ChevronRight, CircleDot, UserRound } from "@/features/settings/icons";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import type { FailureDescription } from "@/lib/api/describe-failure";
 import { Button } from "@/components/ui/button";

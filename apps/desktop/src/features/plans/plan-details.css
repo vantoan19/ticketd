@@ -43,6 +43,10 @@
   width: 12px;
   height: 12px;
 }
+[data-plan-details-body] .main-details-empty {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
 .plan-details-meta {
   color: var(--muted-foreground);
   font-size: var(--text-ui);
@@ -102,15 +106,15 @@ p.plan-details-note {
 }
 .plan-details-bar > [data-tone="review"],
 .plan-details-dot[data-tone="review"] {
-  background: var(--plan-review);
+  background: var(--icon-review);
 }
 .plan-details-bar > [data-tone="progress"],
 .plan-details-dot[data-tone="progress"] {
-  background: var(--plan-progress);
+  background: var(--icon-progress);
 }
 .plan-details-bar > [data-tone="ready"],
 .plan-details-dot[data-tone="ready"] {
-  background: var(--plan-ready);
+  background: var(--icon-positive);
 }
 .plan-details-bar > [data-tone="blocked"],
 .plan-details-dot[data-tone="blocked"] {
@@ -185,11 +189,11 @@ p.plan-details-note {
   color: var(--muted-foreground);
 }
 [data-plan-details-body] .main-details-row-icon [data-status="In progress"] {
-  color: var(--plan-progress);
+  color: var(--icon-progress);
 }
 [data-plan-details-body] .main-details-row-icon [data-status="In review"] {
-  color: var(--plan-review);
+  color: var(--icon-review);
 }
 [data-plan-details-body] .main-details-row-icon [data-status="Done"] {
-  color: var(--plan-ready);
+  color: var(--icon-positive);
 }

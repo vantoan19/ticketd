@@ -55,6 +55,7 @@
   min-width: 0;
   max-width: 140px;
   margin-left: auto;
+  padding-left: 14px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -75,4 +76,9 @@
 .filters-menu-caption {
   max-width: 240px;
   padding: 4px 8px 6px;
+}
+
+/* At least 184px; it grows for a long chosen value. */
+.ui-menu[data-filters-menu] {
+  min-width: 184px;
 }

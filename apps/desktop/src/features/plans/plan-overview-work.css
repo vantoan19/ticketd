@@ -362,13 +362,13 @@
   color: var(--muted-foreground);
 }
 .status-glyph.plan-overview-row-status[data-status="In progress"] {
-  color: var(--plan-progress);
+  color: var(--icon-progress);
 }
 .status-glyph.plan-overview-row-status[data-status="In review"] {
-  color: var(--plan-review);
+  color: var(--icon-review);
 }
 .status-glyph.plan-overview-row-status[data-status="Done"] {
-  color: var(--plan-ready);
+  color: var(--icon-positive);
 }
 .plan-overview[data-layout="single"][data-width~="max-640"]
   .plan-overview-row-title {
@@ -388,4 +388,8 @@
 .plan-overview[data-layout="single"][data-width~="max-430"]
   .plan-overview-row-time {
   display: none;
+}
+.plan-overview[data-layout="single"] .plan-overview-fold-note {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
 }

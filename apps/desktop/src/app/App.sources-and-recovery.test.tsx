@@ -869,8 +869,13 @@ test.each(["Plan", "Workspace"])(
           await screen.findByRole("button", { name: /^Revision window/ }),
         );
         fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
-        fireEvent.click(
-          await screen.findByRole("button", { name: "Open the full graph" }),
+        // Flow draws no link of its own: ⇧G on a card opens the Plan's part of
+        // the Workspace graph, as the command palette's row does.
+        fireEvent.keyDown(
+          await screen.findByRole("button", {
+            name: "T-KQ1 Window member 1",
+          }),
+          { key: "G", shiftKey: true },
         );
       } else
         fireEvent.click(
@@ -1629,7 +1634,7 @@ test.each(["unavailable", "mixed", "none"])(
     });
     fireEvent.click(screen.getByRole("button", { name: "Plans" }));
     const cards = await screen.findByRole("list", { name: "Active Plans" });
-    expect(within(cards).getByText(`0 of ${members.length}`)).toBeTruthy();
+    expect(within(cards).getByText(`0 of ${members.length} done`)).toBeTruthy();
     const stateLabel =
       state === "none" ? "1 blocked" : `${members.length} ready`;
     expect(await within(cards).findByText(stateLabel)).toBeTruthy();

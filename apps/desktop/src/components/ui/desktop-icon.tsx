@@ -17,7 +17,7 @@ export function DesktopIcon({
 }: {
   name: DesktopIconName;
   /** "inherit" leaves the size to the surrounding stylesheet. */
-  size?: 12 | 13 | 14 | 16 | 20 | "inherit";
+  size?: 12 | 13 | 14 | 15 | 16 | 18 | 20 | 24 | "inherit";
   label?: string;
   className?: string;
   "data-icon"?: "inline-start" | "inline-end";
