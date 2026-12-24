@@ -223,7 +223,12 @@
 }
 .plan-record-column .ticket-files-grid[data-show-all] .file-card {
   width: 140px;
-  max-width: 100%;
+}
+:where([data-width~="max-480"])
+  .plan-record-column
+  .ticket-files-grid[data-show-all]
+  .file-card {
+  width: 100%;
 }
 .plan-record-column .ticket-files-grid > .plan-record-file-group,
 .plan-record-column .ticket-files-grid > .plan-record-file-more {
