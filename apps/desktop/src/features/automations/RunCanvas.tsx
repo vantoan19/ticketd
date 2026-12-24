@@ -1,5 +1,11 @@
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import {
   Handle,
   Position,
@@ -9,7 +15,7 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
-import { CircleCheck, CircleDashed, LoaderCircle } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import "@xyflow/react/dist/style.css";
 import { StatusDot } from "@/components/ui/status-dot";
 import {
@@ -25,6 +31,7 @@ import {
 import type {
   AutomationAgent,
   AutomationRunDetail,
+  AutomationStep,
 } from "@/features/automations/client";
 import {
   CARD_ICONS,
@@ -46,32 +53,88 @@ import {
   STEP_STATE_LABELS,
   stepPlaces,
   stepStates,
+  took,
+  wasTakenOver,
   type StepState,
 } from "@/features/automations/runs-model";
 
-/** A card in a run also says where the step stands, on a line of its own. */
-const RUN_CARD_HEIGHT = 96;
+/**
+ * How a run's cards are sized for the room. A card in a run also says where the
+ * step stands, on a line of its own. A canvas under 540 high takes lower cards,
+ * and the cards narrow or widen with the canvas.
+ */
+function useRunCards(
+  canvas: RefObject<HTMLDivElement | null>,
+  steps: AutomationStep[],
+) {
+  const [[width, height], setSize] = useState<[number, number]>([0, 0]);
+  useLayoutEffect(() => {
+    const flow = canvas.current?.querySelector(".react-flow");
+    if (!flow) return;
+    const measure = () => {
+      const next: [number, number] = [flow.clientWidth, flow.clientHeight];
+      if (next[0] && next[1])
+        setSize((size) =>
+          size[0] === next[0] && size[1] === next[1] ? size : next,
+        );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(flow);
+    return () => observer.disconnect();
+  }, [canvas]);
+  const short = height > 0 && height < 540;
+  const card = short ? 62 : 96;
+  const gap = short ? 28 : 56;
+  const bottom = short
+    ? layoutFlow(flowSteps(steps), card, gap).items.reduce(
+        (most, item) =>
+          item.kind === "card" ? Math.max(most, item.y + card) : most,
+        0,
+      )
+    : 0;
+  const zoom = bottom ? Math.min(1, Math.max(0.62, (height - 20) / bottom)) : 1;
+  // Two cards side by side take 528.
+  const scale = width
+    ? Math.min(1.15, Math.max(0.75, (width - 32) / (528 * zoom)))
+    : 1;
+  return {
+    card,
+    gap,
+    scale,
+    short,
+    slim: scale * zoom < 0.96,
+    // The layout places cards as wide as CARD_WIDTH, which is a scale of 1.15.
+    across: scale / 1.15,
+  };
+}
 
 /** The mark beside a step's status. The word is always there too. */
-export function StepMark({ state }: { state: StepState }) {
+export function StepMark({
+  state,
+  size = 14,
+}: {
+  state: StepState;
+  size?: 14 | 16;
+}) {
   switch (state) {
     case "running":
       return (
-        <LoaderCircle
-          size={14}
-          className="chat-spin text-status-unread"
-          aria-hidden
-        />
+        <span className="chat-spin inline-flex text-status-unread">
+          <DesktopIcon name="LoaderCircle" size={size} />
+        </span>
       );
     case "completed":
       return (
-        <CircleCheck size={14} className="text-status-ready" aria-hidden />
+        <span className="contents text-status-ready">
+          <DesktopIcon name="CircleCheck" size={size} />
+        </span>
       );
     case "failed":
-      return <StatusDot tone="attention" />;
+      return <StatusDot tone="blocked" />;
     case "waiting":
     case "not_run":
-      return <CircleDashed size={14} aria-hidden />;
+      return <DesktopIcon name="CircleDashed" size={size} />;
   }
 }
 
@@ -96,6 +159,10 @@ type RunCardData = {
   place: string | undefined;
   /** When the step started, while it is running. */
   since: string | undefined;
+  /** How long it took, once it has ended. */
+  took: string | null;
+  /** The person replied in its Chat, which ended the run here. */
+  takenOver: boolean;
   /** null for the trigger, which has no status. */
   state: StepState | null;
   selected: boolean;
@@ -105,9 +172,10 @@ type RunCardData = {
 
 function RunCardNode({ data }: NodeProps<Node<RunCardData>>) {
   const { card, place, state, since, selected, onSelect, keyboard } = data;
+  const { took: time, takenOver } = data;
   const Icon = CARD_ICONS[card.icon];
   const words = cardWords(card);
-  const label = state && STEP_STATE_LABELS[state];
+  const label = takenOver ? "Taken over" : state && STEP_STATE_LABELS[state];
   const name = [cardName(card), place, label].filter(Boolean).join(", ");
   return (
     <>
@@ -116,7 +184,7 @@ function RunCardNode({ data }: NodeProps<Node<RunCardData>>) {
         className="flow-card"
         data-kind={cardColor(card)}
         data-selected={selected || undefined}
-        data-run={state ?? undefined}
+        data-run={(takenOver ? "taken" : state) ?? undefined}
       >
         <button
           type="button"
@@ -138,9 +206,16 @@ function RunCardNode({ data }: NodeProps<Node<RunCardData>>) {
             )}
             {state && (
               <span className="flow-card-status">
-                <StepMark state={state} />
-                {state === "failed" ? <strong>{label}</strong> : label}
+                {takenOver ? (
+                  <span className="contents text-violet">
+                    <DesktopIcon name="UserRound" size={14} />
+                  </span>
+                ) : (
+                  <StepMark state={state} />
+                )}
+                {label === "Failed" ? <strong>{label}</strong> : label}
                 {since && <Elapsed since={since} />}
+                {time && <span className="mgmt-card-duration">{time}</span>}
               </span>
             )}
           </span>
@@ -182,6 +257,7 @@ export function RunCanvas({
 }) {
   const catalog = useHarnessCatalog();
   const canvas = useRef<HTMLDivElement>(null);
+  const size = useRunCards(canvas, run.definition.steps);
   const focus = useGroupedListFocus(
     canvas,
     [TRIGGER_ID, ...everyStep(run.definition.steps).map((step) => step.id)],
@@ -198,24 +274,28 @@ export function RunCanvas({
           [step.id, stepCard(step, agents, undefined, catalog)] as const,
       ),
     ]);
-    const layout = layoutFlow(flowSteps(steps), RUN_CARD_HEIGHT);
+    const layout = layoutFlow(flowSteps(steps), size.card, size.gap);
     const places = stepPlaces(steps);
     const nodes: Node[] = layout.items.flatMap((item) => {
       const card = cards.get(item.id);
       if (item.kind !== "card" || !card) return [];
+      const record = run.steps.find((step) => step.step_id === item.id);
       return {
         id: item.id,
         type: "card",
-        position: { x: item.x, y: item.y },
-        width: CARD_WIDTH,
-        height: RUN_CARD_HEIGHT,
+        position: { x: item.x * size.across, y: item.y },
+        width: CARD_WIDTH * size.across,
+        height: size.card,
         data: {
           card,
           place: places.get(item.id),
           state: states.get(item.id) ?? null,
-          since: run.steps.find(
-            (step) => step.step_id === item.id && step.status === "running",
-          )?.started_at,
+          since:
+            record?.status === "running"
+              ? (record.started_at ?? undefined)
+              : undefined,
+          took: record ? took(record.started_at, record.ended_at) : null,
+          takenOver: !!record && wasTakenOver(run, record),
           selected: item.id === selected,
           keyboard: focus.item(item.id),
           onSelect,
@@ -252,7 +332,12 @@ export function RunCanvas({
     return { nodes, edges, ran };
   })();
   return (
-    <div ref={canvas} className="flow-canvas">
+    <div
+      ref={canvas}
+      className="flow-canvas"
+      data-slim={size.slim || undefined}
+      data-short={size.short || undefined}
+    >
       <ReactFlowProvider>
         <ReactFlow
           aria-label="Steps"
@@ -272,8 +357,13 @@ export function RunCanvas({
           deleteKeyCode={null}
           proOptions={{ hideAttribution: true }}
         />
-        {/* A run's steps never change, so only the canvas's size refits it. */}
-        <FlowView shape="" selected={selected} start={ran} followSelection />
+        {/* A run's steps never change: only the room for it refits it. */}
+        <FlowView
+          shape={`${size.scale}:${size.card}`}
+          selected={selected}
+          start={ran}
+          followSelection
+        />
       </ReactFlowProvider>
     </div>
   );
