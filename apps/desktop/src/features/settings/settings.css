@@ -398,3 +398,8 @@
 .program-facts dt {
   padding-block: 13px 11px;
 }
+
+/* Dark: the setup ring takes the lighter blue that reads on the sidebar. */
+:root[data-theme="dark"] .settings-setup-count .setup-ring circle + circle {
+  stroke: var(--ring);
+}
