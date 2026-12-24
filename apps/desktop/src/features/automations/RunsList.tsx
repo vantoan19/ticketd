@@ -9,7 +9,6 @@ import {
   History,
   LoaderCircle,
   UserRound,
-  Workflow,
 } from "lucide-react";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
@@ -31,6 +30,7 @@ import {
 } from "@/features/automations/client";
 import {
   runsByDay,
+  LONG_LIST,
   runsByNeed,
   runStatusText,
 } from "@/features/automations/runs-model";
@@ -82,6 +82,12 @@ function RunRow({
   onOpen: (runId: string) => void;
 }) {
   const title = run.ticket ? run.ticket.reference : "No ticket";
+  // Among runs of several Automations, one without a ticket goes by its
+  // Automation's name, and the line below says that there is none.
+  const automation =
+    automationName === undefined
+      ? undefined
+      : automationName.trim() || "New Automation";
   return (
     <li>
       <ContextMenuTarget
@@ -107,7 +113,7 @@ function RunRow({
               content={
                 run.ticket
                   ? `${run.ticket.reference} ${run.ticket.title}`
-                  : "No ticket"
+                  : (automation ?? "No ticket")
               }
             >
               <span className="chat-row-title">
@@ -117,7 +123,7 @@ function RunRow({
                     {run.ticket.title}
                   </>
                 ) : (
-                  "No ticket"
+                  (automation ?? "No ticket")
                 )}
               </span>
             </Tooltip>
@@ -132,22 +138,18 @@ function RunRow({
                   runStatusText(run)
                 )}
               </span>
-              {automationName === undefined ? (
+              {automation === undefined ? (
                 run.reason && (
                   <Tooltip overflowOnly content={run.reason}>
                     <span>{run.reason}</span>
                   </Tooltip>
                 )
-              ) : (
-                <Tooltip
-                  overflowOnly
-                  content={automationName.trim() || "New Automation"}
-                >
-                  <span className="auto-row-start">
-                    <Workflow size={12} aria-hidden />
-                    {automationName.trim() || "New Automation"}
-                  </span>
+              ) : run.ticket ? (
+                <Tooltip overflowOnly content={automation}>
+                  <span>{automation}</span>
                 </Tooltip>
+              ) : (
+                <span>No ticket</span>
               )}
             </span>
           </button>
@@ -207,7 +209,12 @@ export function AllRunsList({
       <div ref={list} className="chat-rows" {...enter(1)}>
         {groups.map((group) => (
           <section key={group.label} aria-label={group.label}>
-            <h3 className="auto-group">{group.label}</h3>
+            <h3 className="auto-group">
+              {group.label}
+              {runs.length > LONG_LIST && (
+                <span className="auto-group-count">{group.runs.length}</span>
+              )}
+            </h3>
             <ul className="auto-runs" aria-label={`Runs, ${group.label}`}>
               {group.runs.map((run) => (
                 <RunRow
@@ -287,7 +294,12 @@ export function RunsList({
       <div ref={list} className="chat-rows">
         {runsByDay(runs).map((day) => (
           <section key={day.label} aria-label={day.label}>
-            <h3 className="auto-group">{day.label}</h3>
+            <h3 className="auto-group">
+              {day.label}
+              {runs.length > LONG_LIST && (
+                <span className="auto-group-count">{day.runs.length}</span>
+              )}
+            </h3>
             <ul className="auto-runs" aria-label={`Runs, ${day.label}`}>
               {day.runs.map((run) => (
                 <RunRow

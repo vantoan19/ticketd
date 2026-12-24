@@ -89,26 +89,76 @@
   gap: 6px;
 }
 
-/* --- The Automations list: a row that is off is muted. --- */
-.chat-row[data-off] .chat-row-title,
-.chat-row[data-off] .chat-row-mark {
+/* --- The lists of Automations, agents and runs (Desktop 73). --- */
+.auto-list-pane .chat-rows {
+  padding: 8px 8px 16px;
+}
+.auto-list-pane .chat-rows li {
+  margin: 0;
+  padding: 0;
+}
+.auto-list-pane .chat-rows li + li {
+  margin-top: 1px;
+}
+.auto-list-pane .chat-row[data-slot="item"] {
+  grid-template-rows: 18px 18px;
+  align-content: center;
+  gap: 2px 8px;
+  width: 100%;
+  margin: 0;
+  border-radius: var(--radius);
+}
+.auto-list-pane .chat-row-mark {
+  align-self: start;
+  height: 18px;
+  color: var(--icon-foreground);
+}
+.auto-list-pane .chat-row-title {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.auto-list-pane .chat-row-time {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
+}
+.auto-list-pane .chat-row-sub {
+  grid-column: 2 / -1;
+  justify-content: start;
+  gap: 4px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+}
+.auto-list-pane .chat-row-sub > span:first-child {
+  flex: 0 1 auto;
+}
+.auto-list-pane .chat-row-sub > span + span {
+  max-width: none;
+}
+.auto-list-pane .chat-row-sub > span + span::before {
+  content: "·";
+  padding-right: 4px;
+}
+.auto-list-pane
+  .chat-row[data-off]:not([aria-current="true"])
+  :is(.chat-row-title, .chat-row-mark) {
   color: var(--muted-foreground);
 }
-/* An icon, then text: kept inline rather than a flex row, so the row's ellipsis
-   (chats.css, .chat-row-sub > span) cuts the text and the icon keeps its size. */
-.auto-row-start > svg {
-  display: inline-block;
-  margin-right: 4px;
-  vertical-align: -2px;
+.auto-list-pane .chat-row[data-needs-setup] .mgmt-automation-state,
+.auto-list-pane
+  .auto-runs
+  .chat-row[data-attention]
+  .chat-row-sub
+  > span:first-child {
+  color: var(--icon-caution);
 }
-/* In All runs the status is short and the Automation's name tells rows apart:
-   the status keeps its width and the name takes the rest. */
-.chat-row-sub:has(> .auto-row-start) > span:first-child {
-  flex: none;
-}
-.chat-row-sub > span + span.auto-row-start {
-  flex: 1 1 0;
-  max-width: none;
+.auto-list-pane .chat-row-sub strong {
+  font-weight: 400;
 }
 
 /* --- An Automation's runs: a list under day headings. --- */
@@ -117,12 +167,27 @@
   margin-left: 12px;
 }
 .auto-group {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   margin: 0;
-  padding: 12px 16px 4px;
+  padding: 4px 8px;
+  background: var(--background);
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
+  font-size: var(--text-ui);
   font-weight: 400;
-  line-height: var(--text-caption-line);
+  line-height: var(--text-ui-line);
+}
+.auto-group-count {
+  margin-inline-start: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.chat-rows > section + section::before {
+  content: "";
+  display: block;
+  height: 1px;
+  margin: 12px 8px;
+  background: var(--hairline);
 }
 .auto-runs {
   margin: 0;
@@ -130,14 +195,18 @@
   list-style: none;
 }
 .auto-ref {
+  margin-right: 4px;
   color: var(--muted-foreground);
-  font-family: var(--font-mono);
-  font-weight: 500;
+  font-weight: 400;
 }
 .auto-list-foot {
+  display: flex;
   flex: none;
+  align-items: center;
+  min-height: 48px;
   margin: 0;
-  padding: 12px 16px 16px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
