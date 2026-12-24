@@ -1176,6 +1176,11 @@
   min-width: 100%;
   padding: 0;
 }
+/* Wrapped lines are as wide as the pane, not as their longest line. */
+.attachment-preview-stage[data-text]
+  .attachment-preview-canvas:has(.attachment-text[data-wrap]) {
+  width: auto;
+}
 .attachment-text-scope {
   position: sticky;
   top: 0;
