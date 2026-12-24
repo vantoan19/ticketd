@@ -15,7 +15,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { MessageCircleQuestion } from "lucide-react";
+import { MessageCircleQuestion } from "@/features/chats/icons";
 import {
   ArrowDown,
   ArrowUp,
@@ -718,14 +718,17 @@ function QueueCard({
           </span>
           {Boolean(queued.attachments?.length) && (
             <Tooltip content={fileNames}>
-              <span className="chat-queue-files">
+              <span
+                className="chat-queue-files"
+                role="img"
+                aria-label={
+                  queued.attachments?.length === 1
+                    ? "1 file"
+                    : `${queued.attachments?.length} files`
+                }
+              >
                 <Paperclip size={14} aria-hidden />
                 <span aria-hidden>{queued.attachments?.length}</span>
-                <span className="sr-only">
-                  {queued.attachments?.length === 1
-                    ? "1 file"
-                    : `${queued.attachments?.length} files`}
-                </span>
               </span>
             </Tooltip>
           )}

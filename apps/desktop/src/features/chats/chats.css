@@ -69,8 +69,13 @@
   width: 15px;
   height: 15px;
 }
+/* A Chat list title is long in Archived and Trash: the empty notice slot gives
+   it the room. */
+.ticket-list.chat-pane .ui-shell-notice-slot:empty {
+  display: none;
+}
 .ticket-list.chat-pane .ui-pane-header-title [data-slot="count"] {
-  margin-inline-start: 4px;
+  margin-inline-start: 2px;
 }
 .chats-workspace .chat-pane > .detail-header > .detail-title-group {
   gap: 8px;
@@ -4352,4 +4357,84 @@ button.web-source-pill {
   .chat-col {
     padding-block: 16px 8px;
   }
+}
+/* Saving a reply is one short dialog: a title and where it goes. */
+.ui-dialog:has(.chat-save-hint) {
+  width: min(468px, calc(100vw - 32px));
+}
+.ui-dialog:has(.chat-save-hint) [data-slot="dialog-shell-header"] {
+  padding: 16px 48px 0 16px;
+}
+.ui-dialog:has(.chat-save-hint) .dialog-shell-body {
+  gap: 8px;
+  padding: 16px 16px 24px;
+}
+.ui-dialog:has(.chat-save-hint) .ui-input {
+  height: 32px;
+  padding-inline: 8px;
+}
+.ui-dialog:has(.chat-save-hint) .dialog-shell-footer {
+  gap: 8px;
+  padding: 12px 16px;
+}
+.ui-dialog:has(.chat-save-hint) .dialog-shell-note:empty {
+  display: none;
+}
+.ui-dialog:has(.chat-save-hint) .dialog-shell-footer .ui-button {
+  height: 32px;
+  padding-inline: 12px;
+}
+.ui-dialog:has(.chat-save-hint)
+  .dialog-shell-form
+  > .absolute:has([aria-label="Close"]) {
+  top: 12px;
+  right: 12px;
+}
+.ui-dialog:has(.chat-save-hint)
+  .dialog-shell-form
+  > .absolute
+  [aria-label="Close"] {
+  width: 32px;
+  height: 32px;
+}
+/* Bringing a Chat back carries words in an otherwise icon-only header. */
+.chats-workspace .detail-actions [data-retention-action] {
+  width: auto;
+  margin-inline-end: 4px;
+  padding-inline: 12px;
+  white-space: nowrap;
+}
+.chats-workspace .chat-trash-notice {
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding-block: 12px 0;
+}
+.chats-workspace .chat-trash-notice > svg {
+  flex: none;
+  margin-top: 2px;
+}
+/* Resuming and quitting are short dialogs in the body size. */
+.ui-dialog:has(.chat-dialog-text) .dialog-shell-form > .absolute {
+  top: 20px;
+}
+.ui-dialog:has(.chat-dialog-text) .dialog-shell-footer {
+  padding: 12px 24px;
+}
+.ui-dialog:has(.chat-dialog-text) [data-slot="dialog-shell-header"] {
+  padding: 24px 64px 0 24px;
+}
+.ui-dialog:has(.chat-dialog-text) .dialog-shell-body {
+  padding: 20px 24px 24px;
+}
+.ui-dialog:has(.chat-dialog-text)
+  .dialog-shell-form
+  > .absolute
+  [aria-label="Close"] {
+  width: 32px;
+  height: 32px;
+}
+.ui-dialog:has(.chat-dialog-text) .dialog-shell-form > .absolute {
+  right: 16px;
 }
