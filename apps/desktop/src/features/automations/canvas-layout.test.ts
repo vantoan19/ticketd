@@ -52,15 +52,15 @@ test("an If puts its Yes and No paths side by side below it, and a failure path 
   expect(cards(layout)).toEqual({
     // The flow's own steps stay directly above one another, over the middle
     // of the two paths.
-    trigger: [162, 0],
-    agent: [162, 132],
-    if: [162, 264],
+    trigger: [166, 0],
+    agent: [166, 132],
+    if: [166, 264],
     // Each path is a column of its own, each step directly above the next.
     y1: [0, 416],
     y2: [0, 548],
-    n1: [324, 416],
+    n1: [332, 416],
     // Beside the step that failed, one row down, clear of the paths.
-    "tell-me": [648, 264],
+    "tell-me": [664, 264],
   });
   // The trigger, each step top to bottom, a failure path after its step, Yes
   // before No: the Tab order.
@@ -96,7 +96,7 @@ test("an If puts its Yes and No paths side by side below it, and a failure path 
       index: 1,
       after: "tell-me",
       list: { step: "agent", path: "failure" },
-      x: 770,
+      x: 786,
       y: 396,
     },
     {
@@ -114,7 +114,7 @@ test("an If puts its Yes and No paths side by side below it, and a failure path 
       index: 1,
       after: "n1",
       list: { step: "if", path: "no" },
-      x: 446,
+      x: 454,
       y: 548,
     },
   ]);
@@ -138,7 +138,7 @@ test("a step with a failure path keeps its next step directly below it, and the 
       index: 0,
       after: "a",
       list: { step: "a", path: "failure" },
-      x: 446,
+      x: 454,
       y: 264,
     },
     { kind: "end", id: "add-2", index: 2, after: "b", x: 122, y: 396 },
@@ -163,8 +163,8 @@ test("a step with a failure path keeps its next step directly below it, and the 
   expect(cards(filled)).toEqual({
     trigger: [0, 0],
     a: [0, 132],
-    f1: [324, 264],
-    f2: [648, 396],
+    f1: [332, 264],
+    f2: [664, 396],
     b: [0, 264],
   });
 });
@@ -181,12 +181,12 @@ test("in the editor a nested If gives every path its own +, and nothing is added
   ]);
 
   expect(cards(layout)).toEqual({
-    // Over the middle of the Yes column (axis 138) and the nested If (624).
-    trigger: [243, 0],
-    agent: [243, 132],
-    outer: [243, 264],
+    // Over the middle of the Yes column (axis 138) and the nested If (636).
+    trigger: [249, 0],
+    agent: [249, 132],
+    outer: [249, 264],
     done: [0, 416],
-    inner: [486, 416],
+    inner: [498, 416],
   });
   // Where a step can be added, in Tab order: the list it joins and the place
   // in it. A path that holds an If ends there, so it has no + of its own.
@@ -210,7 +210,7 @@ test("in the editor a nested If gives every path its own +, and nothing is added
   // The two + of the empty If sit side by side, each under its own line.
   expect(
     layout.items.filter((item) => item.kind === "end").map((item) => item.x),
-  ).toEqual([122, 446, 770]);
+  ).toEqual([122, 454, 786]);
   expect(layout.edges.filter((edge) => edge.path)).toEqual([
     { id: "outer>done", source: "outer", target: "done", path: "yes" },
     { id: "outer>inner", source: "outer", target: "inner", path: "no" },
@@ -243,12 +243,12 @@ test("a nested If widens its side, and the If above stays over the middle of its
   );
 
   expect(cards(layout)).toEqual({
-    trigger: [405, 0],
-    outer: [405, 152],
-    inner: [162, 324],
-    c: [648, 324],
+    trigger: [415, 0],
+    outer: [415, 152],
+    inner: [166, 324],
+    c: [664, 324],
     a: [0, 496],
-    b: [324, 496],
+    b: [332, 496],
   });
 });
 
