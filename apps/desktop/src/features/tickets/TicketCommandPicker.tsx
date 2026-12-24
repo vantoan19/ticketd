@@ -379,6 +379,9 @@ export function TicketCommandPicker({
   );
 }
 
+/** How many rows a picker shows before it scrolls. */
+const MENU_ROWS = 11;
+
 /** Shared choice presentation for persisted ticket properties and unpublished drafts. */
 export function TicketPropertyChoices({
   scope,
@@ -403,7 +406,37 @@ export function TicketPropertyChoices({
   onSelect: (value: string) => void;
   onCreate?: (value: string) => void;
 }) {
-  const clear = options.find((option) => option.value === "");
+  // "No project" stays when the search finds no project.
+  const typed = query?.trim() ?? "";
+  const unmatched =
+    scope === "Project" &&
+    typed !== "" &&
+    options.every((option) => option.value === "");
+  const clear =
+    options.find((option) => option.value === "") ??
+    (unmatched ? { value: "", label: "No project" } : undefined);
+  // The tags that are on come first in a long list, so they are not lost in it.
+  // The set is taken once per opening: a toggle never reorders the rows.
+  const [onAtOpen] = useState(
+    () => new Set(typeof selected === "string" ? [] : selected),
+  );
+  const rows = options.filter((option) => option.value !== "");
+  const first =
+    scope === "Tags" && !typed && rows.length > MENU_ROWS
+      ? rows.filter(
+          (option) =>
+            onAtOpen.has(option.value) && !option.value.startsWith("empty:"),
+        )
+      : [];
+  const ordered = [
+    ...first.map((option) => ({
+      ...option,
+      group: "On this ticket",
+      groupId: "on-ticket",
+      groupCount: first.length,
+    })),
+    ...rows.filter((option) => !first.includes(option)),
+  ];
   const fallbackIcon =
     scope === "Project" ? (
       <Folder aria-hidden="true" />
@@ -419,13 +452,14 @@ export function TicketPropertyChoices({
       selected={selected}
       {...(query !== undefined && { query })}
       {...(onQueryChange && { onQueryChange })}
-      groups={options
-        .filter((option) => option.value !== "")
-        .map((option) => ({
-          ...option,
-          ...(!option.icon && fallbackIcon && { icon: fallbackIcon }),
-          disabled: disabled || (option.disabled ?? false),
-        }))}
+      {...(unmatched && {
+        unmatched: empty ?? `No projects match “${typed}”.`,
+      })}
+      groups={ordered.map((option) => ({
+        ...option,
+        ...(!option.icon && fallbackIcon && { icon: fallbackIcon }),
+        disabled: disabled || (option.disabled ?? false),
+      }))}
       {...(clear && {
         clear: {
           ...clear,
