@@ -1193,12 +1193,12 @@ button.chat-steps:hover .chat-step-command {
   line-height: var(--text-caption-line);
 }
 .chat-brief {
-  border-left: 2px solid var(--border);
+  border-left: 2px solid var(--input);
 }
 .chat-brief-source {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: 16px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .chat-brief-text {
   color: var(--foreground);
@@ -1221,17 +1221,16 @@ button.chat-steps:hover .chat-step-command {
   color: var(--muted-foreground);
 }
 .chat-tray > .chat-subagent-foot {
-  border-radius: var(--radius-panel);
+  border-radius: var(--radius-card);
   background: var(--surface);
-  box-shadow: var(--shadow-border-base);
-}
-.chat-subagent-meta {
-  border-bottom: 1px solid var(--group-hairline);
+  box-shadow: 0 0 0 1px var(--input);
 }
 .chat-subagent-telemetry {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
 }
-.chat-subagent-telemetry,
 .chat-subagent-detail,
 .chat-subagent-model {
   color: var(--muted-foreground);

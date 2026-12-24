@@ -101,9 +101,7 @@ export function subAgentView(
     items: own,
     parts,
     brief: {
-      source: [asked, agent.type, agent.model ?? chat.harness.name]
-        .filter(Boolean)
-        .join(" · "),
+      source: asked,
       text:
         text ??
         (reported
