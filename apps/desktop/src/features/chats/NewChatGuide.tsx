@@ -145,7 +145,7 @@ function GuidePopover({
         aria-label="Workflow guide"
         align="start"
         variant="form-footer"
-        className="w-70 max-w-(--radix-popover-content-available-width)"
+        className="w-80 max-w-(--radix-popover-content-available-width)"
         tabIndex={-1}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
@@ -165,12 +165,12 @@ function GuidePopover({
       >
         <PopoverBody>
           <section aria-label="Workflow guide">
-            <div className="chat-pop-title">
+            <div className="chat-pop-title chat-guide-title">
               <span className="wrap-anywhere">
                 {guide?.title ?? "No workflow guide"}
               </span>
             </div>
-            <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+            <p className="chat-guide-note mt-1 flex items-center gap-1 text-muted-foreground">
               {projectId && projectName && (
                 <ProjectIcon
                   project={{ id: projectId, title: projectName }}
@@ -185,7 +185,7 @@ function GuidePopover({
                     : "Workspace default"}
               </span>
             </p>
-            <small className="mt-1 block text-xs text-muted-foreground">
+            <small className="chat-guide-note mt-1 block text-muted-foreground">
               {override
                 ? [
                     defaultTitle &&

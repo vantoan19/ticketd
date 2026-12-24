@@ -46,16 +46,7 @@
   }
 
   .cli-details.codex-installation-path {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .codex-installation-path > dt {
-    padding: 12px 12px 2px;
-  }
-
-  .codex-installation-path > dd {
-    padding: 0 12px 12px;
-    box-shadow: none;
+    grid-template-columns: 80px minmax(0, 1fr);
   }
 }
 
@@ -98,22 +89,49 @@
   .account-limit-reset {
     display: inline;
   }
+  .settings-page .account-limit-reset {
+    font-size: var(--text-ui);
+    line-height: var(--text-ui-line);
+  }
   .account-reset,
   .codex-account-row > [data-slot="icon-tile"] {
     display: none;
   }
-  .codex-account-row {
-    column-gap: 6px;
+  .settings-page .codex-accounts .settings-list-row.codex-account-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    column-gap: 8px;
     padding-inline: 12px;
   }
-  .codex-account-row > .settings-list-row-main {
-    min-width: 5rem;
+  .settings-page
+    .codex-accounts
+    .codex-account-row
+    > :is(
+      .settings-list-row-main,
+      .settings-list-row-detail,
+      .settings-list-row-trailing
+    ) {
+    align-self: center;
+    margin-block: 0;
+    min-width: 0;
+    max-width: none;
+  }
+  .settings-page
+    .codex-accounts
+    .codex-account-row
+    > .settings-list-row-detail {
+    justify-self: end;
+  }
+  .settings-page
+    .codex-accounts
+    .codex-account-row
+    > .settings-list-row-detail
+    .ui-button {
+    padding-inline: 4px;
   }
   .account-columns {
     padding-inline: 12px 72px;
-  }
-  .codex-account-row > .settings-list-row-detail {
-    max-width: 9.5rem;
   }
   .codex-account-row > .settings-list-row-detail [data-slot="progress"] {
     width: 3rem;

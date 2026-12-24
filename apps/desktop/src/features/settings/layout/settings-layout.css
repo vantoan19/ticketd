@@ -302,6 +302,10 @@
     padding: 24px 16px 32px;
   }
   .settings-panel-bar
+    > .ui-button:first-child:not([data-responsive-navigation]) {
+    margin-inline: -8px 0;
+  }
+  .settings-panel-bar
     .ui-button[data-responsive-navigation="settings-navigation"] {
     margin-inline-start: 0;
     padding-inline: 8px;
