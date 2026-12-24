@@ -38,6 +38,7 @@ import { QueuedRows } from "@/features/chats/chat-menus";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Time } from "@/components/ui/time";
 import { Disclosure } from "@/components/ui/disclosure";
+import { Tooltip } from "@/components/ui/tooltip";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -716,15 +717,18 @@ function QueueCard({
             )}
           </span>
           {Boolean(queued.attachments?.length) && (
-            <span className="chat-queue-files" title={fileNames}>
-              <Paperclip size={14} aria-hidden />
-              <span aria-hidden>{queued.attachments?.length}</span>
-              <span className="sr-only">
-                {queued.attachments?.length === 1
-                  ? "1 file"
-                  : `${queued.attachments?.length} files`}
+            <Tooltip content={fileNames}>
+              <span className="chat-queue-files">
+                <Paperclip size={14} aria-hidden />
+                <span aria-hidden>{queued.attachments?.length}</span>
+                <span className="sr-only">
+                  {queued.attachments?.length === 1
+                    ? "1 file"
+                    : `${queued.attachments?.length} files`}
+                  : {fileNames}
+                </span>
               </span>
-            </span>
+            </Tooltip>
           )}
           {sending ? (
             <span className="chat-queue-sending">Sending…</span>
