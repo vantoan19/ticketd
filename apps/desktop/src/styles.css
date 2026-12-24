@@ -3029,31 +3029,33 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 }
 /* A folded group's menu: one line for each name, about 12 rows, and its page
    always in view at the end. */
-.sidebar-group-menu {
+[data-menu="sidebar-group"] {
   width: 280px;
   max-height: min(420px, var(--radix-dropdown-menu-content-available-height));
   padding-bottom: 0;
 }
-.sidebar-group-menu [role="menuitemradio"] {
+[data-menu="sidebar-group"] [role="menuitemradio"] {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sidebar-group-menu [role="menuitemradio"] > :is(svg, span:not(.absolute)) {
+[data-menu="sidebar-group"]
+  [role="menuitemradio"]
+  > :is(svg, span:not(.absolute)) {
   display: inline-block;
   margin-right: 8px;
   vertical-align: -2px;
 }
-.sidebar-group-menu [role="menuitemradio"] > span.absolute {
+[data-menu="sidebar-group"] [role="menuitemradio"] > span.absolute {
   top: 0;
   bottom: 0;
   margin: auto 0;
 }
-.sidebar-group-menu [role="separator"] {
+[data-menu="sidebar-group"] [role="separator"] {
   display: none;
 }
-.sidebar-group-menu [role="menuitem"]:last-child {
+[data-menu="sidebar-group"] [role="menuitem"]:last-child {
   position: sticky;
   bottom: 0;
   margin: 4px -4px 0;

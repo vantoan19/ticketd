@@ -39,5 +39,5 @@ export function useMoreBelow() {
       size?.disconnect();
     };
   }, [body]);
-  return { ref: setBody, more };
+  return { setBody, more };
 }

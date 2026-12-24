@@ -148,12 +148,11 @@ function SidebarCount({ value }: { value: number }) {
   return (
     <>
       {" "}
-      <span
-        className="sidebar-count"
-        title={short === exact ? undefined : exact}
-      >
-        <CrossfadeText>{short}</CrossfadeText>
-      </span>
+      <Tooltip content={exact} disabled={short === exact}>
+        <span className="sidebar-count">
+          <CrossfadeText>{short}</CrossfadeText>
+        </span>
+      </Tooltip>
     </>
   );
 }
@@ -232,7 +231,7 @@ function GroupMenu({
         <DropdownMenuContent
           side="right"
           align="start"
-          className="sidebar-group-menu"
+          data-menu="sidebar-group"
         >
           <DropdownMenuLabel>{label}</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={current?.key ?? ""}>
@@ -273,25 +272,27 @@ function MoreRow({
 }) {
   const label = open ? "Show fewer" : `Show ${hidden} more`;
   return (
-    <SidebarMenuItem className="sidebar-more" data-key={label + waiting}>
+    <li
+      className="sidebar-more group/menu-item relative"
+      data-slot="sidebar-menu-item"
+      data-key={label + waiting}
+    >
       <SidebarMenuButton aria-expanded={open} onClick={onToggle}>
         <DesktopIcon name={open ? "ChevronUp" : "ChevronDown"} />{" "}
         <span className="sidebar-label">{label}</span>
         {!open && waiting > 0 && (
           <>
-            <span
-              className="sidebar-count"
-              title={`${waiting} of these Plans have work to review`}
-              aria-hidden="true"
-            >
-              <StatusDot tone="attention" size={6} />
-              {waiting}
-            </span>
+            <Tooltip content={`${waiting} of these Plans have work to review`}>
+              <span className="sidebar-count" aria-hidden="true">
+                <StatusDot tone="attention" size={6} />
+                {waiting}
+              </span>
+            </Tooltip>
             <span className="sr-only">, {waiting} with work to review</span>
           </>
         )}
       </SidebarMenuButton>
-    </SidebarMenuItem>
+    </li>
   );
 }
 
@@ -502,7 +503,7 @@ export function WorkspaceSidebar({
         onSelect: () => scope("all", "all", plan.id),
       };
     });
-  const below = useMoreBelow();
+  const { setBody, more: moreBelow } = useMoreBelow();
   const projectFold = useFoldedRows();
   const planFold = useFoldedRows();
   // "No project" goes with the hidden rows of a long list.
@@ -532,7 +533,7 @@ export function WorkspaceSidebar({
         className="sidebar"
         data-responsive-navigation="navigation"
         data-collapsed={collapsed || undefined}
-        data-more-below={below.more || undefined}
+        data-more-below={moreBelow || undefined}
         closeOnAction
       >
         <SidebarHeader
@@ -614,7 +615,7 @@ export function WorkspaceSidebar({
           </div>
         </SidebarHeader>
         <SidebarContent
-          ref={below.ref}
+          ref={setBody}
           className="sidebar-body"
           data-responsive-navigation="navigation"
         >
