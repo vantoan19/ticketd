@@ -831,7 +831,7 @@
 .ticket-detail .detail-document .ticket-peek-activity {
   margin-block-start: var(--ticket-section-gap);
 }
-.ticket-peek-activity > .ui-disclosure-trigger {
+.ticket-peek-activity > [data-slot="disclosure"] > .ui-disclosure-trigger {
   display: flex;
   flex-direction: row-reverse;
   gap: 4px;
@@ -844,13 +844,19 @@
   line-height: var(--text-ui-line);
   color: var(--icon-foreground);
 }
-.ticket-peek-activity > .ui-disclosure-trigger > span {
+.ticket-peek-activity
+  > [data-slot="disclosure"]
+  > .ui-disclosure-trigger
+  > span {
   display: flex;
   flex: 1;
   align-items: center;
   justify-content: space-between;
 }
-.ticket-peek-activity > .ui-disclosure-trigger > svg {
+.ticket-peek-activity
+  > [data-slot="disclosure"]
+  > .ui-disclosure-trigger
+  > svg {
   width: 14px;
   height: 14px;
   rotate: 90deg;
@@ -861,7 +867,9 @@
   font-weight: 500;
   color: var(--foreground);
 }
-.ticket-peek-activity > .ui-disclosure-trigger[aria-expanded="true"] {
+.ticket-peek-activity
+  > [data-slot="disclosure"]
+  > .ui-disclosure-trigger[aria-expanded="true"] {
   min-height: 36px;
   height: 36px;
 }

@@ -645,21 +645,22 @@ export function TicketPage({
       />
     ),
     activity: peeking ? (
-      <Disclosure
-        className="ticket-peek-activity"
-        aria-label={activityOpen ? "Hide activity" : "Show activity"}
-        label={
-          <>
-            <span className="ticket-peek-activity-name">Activity</span>
-            <span>{activityOpen ? "Hide activity" : "Show activity"}</span>
-          </>
-        }
-        open={activityOpen}
-        onOpenChange={(open) => setPreviewActivity(open ? "open" : "closed")}
-        closeOnEscape
-      >
-        {activity}
-      </Disclosure>
+      <div className="ticket-peek-activity">
+        <Disclosure
+          aria-label={activityOpen ? "Hide activity" : "Show activity"}
+          label={
+            <>
+              <span className="ticket-peek-activity-name">Activity</span>
+              <span>{activityOpen ? "Hide activity" : "Show activity"}</span>
+            </>
+          }
+          open={activityOpen}
+          onOpenChange={(open) => setPreviewActivity(open ? "open" : "closed")}
+          closeOnEscape
+        >
+          {activity}
+        </Disclosure>
+      </div>
     ) : (
       activity
     ),
