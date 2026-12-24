@@ -1323,7 +1323,7 @@ export function NewChat({
               (Boolean(accountId) ||
                 Boolean(harness && !codex && harness.usable)) && (
                 <div
-                  className="chat-fine chat-new-usage-row flex items-center gap-1 aria-hidden:invisible"
+                  className="chat-fine chat-new-usage-row flex items-center gap-2 aria-hidden:invisible"
                   aria-hidden={accountsOpen}
                 >
                   {accountId && (
