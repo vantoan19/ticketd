@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { LaptopMinimal, UserRoundCheck } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -60,7 +60,7 @@ export function TakeOwnership({
           setOpen(true);
         }}
       >
-        <UserRoundCheck data-icon="inline-start" aria-hidden="true" />
+        <DesktopIcon name="UserRoundCheck" size={14} data-icon="inline-start" />
         Take ownership…
       </Button>
       <DialogShell
@@ -73,7 +73,7 @@ export function TakeOwnership({
         title={`Take ownership of ${ticket.reference}?`}
         description={`This ticket becomes Local. Nothing is deleted or sent to ${name}.`}
         primaryLabel={pending ? "Taking ownership…" : "Take ownership"}
-        primaryIcon={<LaptopMinimal />}
+        primaryIcon={<DesktopIcon name="LaptopMinimal" size="inherit" />}
         initialFocus="cancel"
         blockedReason={pending ? "Taking ownership…" : null}
         busy={pending}

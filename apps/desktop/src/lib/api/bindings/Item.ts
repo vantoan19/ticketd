@@ -7,6 +7,7 @@ import type { ChatStep } from "./ChatStep";
 import type { FileView } from "./FileView";
 import type { PlanStepView } from "./PlanStepView";
 import type { RequestOption } from "./RequestOption";
+import type { RequestPart } from "./RequestPart";
 import type { TurnOriginView } from "./TurnOriginView";
 
 export type Item = { "kind": "user", id: string, at: string, text: string, attachments?: Array<ChatAttachment>, delivery: string,
@@ -80,7 +81,11 @@ owner?: string, request: string, title: string, subject: string | null,
 /**
  * Why the harness asks, apart from what would run.
  */
-reason: string | null, options: Array<RequestOption>, free_text: boolean, state: string, outcome: string | null,
+reason: string | null, options: Array<RequestOption>, free_text: boolean,
+/**
+ * A pending question's parts, when one choice or one text cannot answer it.
+ */
+parts?: Array<RequestPart>, state: string, outcome: string | null,
 /**
  * For an answered question, the answer as given.
  */

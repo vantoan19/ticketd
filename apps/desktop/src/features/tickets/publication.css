@@ -7,7 +7,7 @@
 .publication-preview {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
 }
 .publication-attachment-links {
   margin: 0;
@@ -119,9 +119,9 @@
 .publication-issue-card {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
   padding: 12px;
-  border-radius: var(--radius-card);
+  border-radius: var(--radius);
   background: var(--recessed);
 }
 .publication-issue-card h4 {
@@ -129,13 +129,13 @@
   line-height: var(--text-ui-line);
   font-weight: 500;
 }
-.publication-issue-card .markdown-preview {
+.publication-issue-card :is(.markdown-preview, p) {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
 .publication-local-list {
   display: grid;
-  gap: 6px;
+  gap: 4px;
   list-style: disc;
   margin: 0;
   padding-left: 20px;
@@ -148,6 +148,18 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+.ticket-notices .publication-inline-actions .ui-button {
+  gap: 8px;
+  padding-inline: 8px;
+}
+.ticket-notices
+  .publication-inline-actions
+  > .ui-button[data-variant="ghost"]:first-child {
+  margin-inline-start: -8px;
+}
+.publication-candidate-card .source-number {
+  font-weight: 500;
 }
 .publication-candidate-panel,
 .publication-candidate-card {
@@ -177,7 +189,10 @@
 /* A fixed repository is still essential preview content, so keep it readable. */
 .publication-field [data-publication-destination][data-readonly]:disabled {
   color: var(--foreground);
-  background: var(--surface);
+}
+.publication-field [data-publication-destination] {
+  padding-inline: 8px;
+  background: var(--recessed);
 }
 
 /* The design's publish dialog: 620px, in the middle of the window. */
@@ -186,9 +201,17 @@
   width: min(620px, calc(100vw - 32px));
   translate: -50% -50%;
 }
+.ui-dialog:has(.publication-preview) .dialog-shell-footer {
+  border-block-start-color: var(--border);
+}
 .ui-dialog:has(.publication-preview) .dialog-shell-note {
   text-align: start;
 }
 .ticket-notices .ui-notice-description .source-number {
   color: var(--foreground);
+}
+.ui-dialog:has(.publication-preview)
+  .dialog-shell-form
+  > div:has(> [aria-label="Close"]) {
+  top: 14px;
 }

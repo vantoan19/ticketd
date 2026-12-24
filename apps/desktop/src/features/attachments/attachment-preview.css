@@ -1499,3 +1499,40 @@
 .attachment-preview > .ui-pane-header:has(.attachment-rename) {
   gap: 4px;
 }
+
+/* A narrow window gives the name its own row, the two answers under it. */
+.attachment-preview
+  > .ui-pane-header:has(.attachment-rename)
+  > .ui-pane-header-actions:not(:has(button)) {
+  display: none;
+}
+@media (max-width: 530px) {
+  .attachment-preview > .ui-pane-header:has(.attachment-rename) {
+    align-items: start;
+    gap: 6px;
+    min-height: 88px;
+    padding: 12px;
+  }
+  .attachment-preview > .ui-pane-header:has(.attachment-rename) > .shell-nav {
+    align-self: flex-start;
+  }
+  .attachment-preview .attachment-rename {
+    grid-template-rows: 28px 28px;
+    gap: 8px 4px;
+  }
+  .attachment-rename > .ui-input {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+  .attachment-rename > button[type="submit"] {
+    grid-column: 2;
+  }
+  .attachment-rename > button[type="button"] {
+    grid-column: 3;
+  }
+}
+@media (max-width: 530px) {
+  .attachment-preview > .ui-pane-header > .ui-button-ghost {
+    color: var(--muted-foreground);
+  }
+}

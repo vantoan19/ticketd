@@ -449,6 +449,16 @@ const requestOptionSchema = z.object({
   warning: z.string().nullish(),
 });
 
+/** One part of a question that has several, or that allows several answers. */
+const requestPartSchema = z.object({
+  id: z.string(),
+  prompt: z.string(),
+  /** Empty when the answer is written. */
+  options: z.array(requestOptionSchema),
+  multi_select: z.boolean(),
+});
+export type RequestPart = z.infer<typeof requestPartSchema>;
+
 /**
  * `turn_id`: the turn that owns the item, when one does (a sub-agent's run is a
  * turn of its own, so its items carry the run's id). `owner`: the id of the
@@ -840,6 +850,8 @@ export const transcriptItemSchema = z.discriminatedUnion("kind", [
     reason: z.string().nullish(),
     options: z.array(requestOptionSchema),
     free_text: z.boolean().default(false),
+    /** A pending question's parts, when one choice or one text cannot answer it. */
+    parts: z.array(requestPartSchema).nullish(),
     state: z.enum(["pending", "answered", "expired"]),
     /** For an answered request: "You allowed this once". */
     outcome: z.string().nullish(),
@@ -1351,7 +1363,10 @@ export const suggestionSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type Suggestion = z.infer<typeof suggestionSchema>;
-export type RequestAnswer = { option_id: string } | { text: string };
+export type RequestAnswer =
+  | { option_id: string }
+  | { text: string }
+  | { answers: { question_id: string; values: string[] }[] };
 export type HistorySelection =
   | { kind: "none" }
   | { kind: "last_response" }

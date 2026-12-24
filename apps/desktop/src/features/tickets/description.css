@@ -146,10 +146,10 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px 10px;
-  min-height: 36px;
-  padding: 5px 8px 5px 12px;
-  margin-bottom: 14px;
+  gap: 8px;
+  min-height: 40px;
+  padding: 5px 5px 5px 12px;
+  margin-bottom: 12px;
 }
 .source-description .source-readonly-bar .source-card-summary {
   display: flex;
@@ -165,7 +165,10 @@
 }
 .source-description .source-readonly-bar .source-card-actions .ui-button {
   height: auto;
-  min-height: 24px;
+  min-height: 28px;
+  border: 1px solid var(--input);
+  background: var(--background);
+  box-shadow: none;
   max-width: 100%;
   padding-inline: 8px;
   gap: 4px;

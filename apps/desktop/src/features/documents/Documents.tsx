@@ -1968,7 +1968,7 @@ export function Documents({
                   onDocumentClose?.();
                 }}
               >
-                <DesktopIcon name="ArrowLeft" />
+                <DesktopIcon name="ArrowLeft" size="inherit" />
                 {backLabel.replace(/^Back to /, "")}
               </Button>
             </span>

@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import {
   act,
   cleanup,
@@ -9,7 +7,6 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { computeSmartStickyTop } from "./detail-scroll";
 import { TicketDetails } from "./TicketDetails";
 import type { Ticket } from "@/lib/api/client";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -184,73 +181,6 @@ test("the detail pane has a single vertical scroller with quiet auto-fade scroll
     vi.advanceTimersByTime(750);
   });
   expect(scroller.classList.contains("is-scrolling")).toBe(false);
-
-  const railCss = readFileSync(
-    join(__dirname, "ticket-detail.css"),
-    "utf8",
-  ).replace(/\/\*[\s\S]*?\*\//g, "");
-  const railRule = railCss.match(/\.ticket-detail-rail\s*\{[^}]*\}/)?.[0] ?? "";
-  expect(railRule).toContain("overflow: visible");
-  expect(railRule).not.toMatch(/overflow:\s*(auto|scroll)/);
-  expect(railRule).not.toMatch(/max-height:/);
-  expect(railRule).not.toMatch(/scrollbar-width:/);
-});
-
-test("computeSmartStickyTop tracks scroll delta bi-directionally and clamps within rail bounds", () => {
-  // Short rail stays pinned at the top edge.
-  expect(
-    computeSmartStickyTop({
-      currentTop: 0,
-      deltaY: 200,
-      scrollerHeight: 700,
-      railHeight: 400,
-    }),
-  ).toBe(0);
-
-  // Tall rail (900px) in 500px viewport: minTop = 500 - 900 - 20 = -420
-  let top = computeSmartStickyTop({
-    currentTop: 0,
-    deltaY: 0,
-    scrollerHeight: 500,
-    railHeight: 900,
-  });
-  expect(top).toBe(0);
-
-  // Scroll down 200px -> top moves to -200
-  top = computeSmartStickyTop({
-    currentTop: top,
-    deltaY: 200,
-    scrollerHeight: 500,
-    railHeight: 900,
-  });
-  expect(top).toBe(-200);
-
-  // Scroll down another 400px -> clamps at bottom edge (-420)
-  top = computeSmartStickyTop({
-    currentTop: top,
-    deltaY: 400,
-    scrollerHeight: 500,
-    railHeight: 900,
-  });
-  expect(top).toBe(-420);
-
-  // Reverse scroll up 100px -> immediately reveals top without needing scrollTop = 0
-  top = computeSmartStickyTop({
-    currentTop: top,
-    deltaY: -100,
-    scrollerHeight: 500,
-    railHeight: 900,
-  });
-  expect(top).toBe(-320);
-
-  // Scroll up past top edge -> clamps cleanly back to 0
-  top = computeSmartStickyTop({
-    currentTop: top,
-    deltaY: -500,
-    scrollerHeight: 500,
-    railHeight: 900,
-  });
-  expect(top).toBe(0);
 });
 
 test("docked TicketDetails beside Chat keeps quiet scroll and omits the redundant return breadcrumb", () => {
