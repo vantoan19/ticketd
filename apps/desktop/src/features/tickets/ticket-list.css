@@ -13,7 +13,7 @@
   overflow-anchor: none;
 }
 .ticket-rows {
-  --ticket-row-height: 39px;
+  --ticket-row-height: 44px;
   --ticket-tags-width: 140px;
   --ticket-select-width: 24px;
   --ticket-context-width: 152px;
@@ -29,8 +29,11 @@
   min-width: 0;
   /* Keep the wrapper free to collapse during row-motion departure. */
   min-height: 0;
-  margin: 0 8px;
-  padding: 0 10px 0 4px;
+  margin: 0;
+  padding: 0 16px 0 12px;
+}
+.ticket-rows > li:has(+ .ticket-group-header) {
+  margin-bottom: 32px;
 }
 /* Rows out of view skip layout and paint; the margin keeps focus rings unclipped. */
 .ticket-rows > li:not(.ticket-group-header) {
@@ -41,7 +44,7 @@
 .ticket-list .ticket-row {
   display: grid;
   grid-template-columns:
-    26px minmax(62px, max-content) minmax(0, 1fr)
+    28px minmax(64px, max-content) minmax(0, 1fr)
     var(--ticket-state-width) var(--ticket-tags-width)
     var(--ticket-context-width) 44px;
   align-items: center;
@@ -68,31 +71,20 @@
   gap: 6px;
   min-width: 0;
 }
-[data-primary-artwork] .ui-item-ledger .ticket-title-lane {
-  padding-inline-start: 30px;
-}
-[data-grouped][data-primary-artwork] .ui-item-ledger .ticket-title-lane {
-  padding-inline-start: 0;
-}
+/* The type icon takes the status glyph's lane. */
 .ticket-list-primary-icon {
   position: absolute;
-  inset-block-start: 6px;
-  inset-inline-start: calc(4px + var(--ticket-select-width) + 26px);
+  inset-block-start: 10px;
+  inset-inline-start: calc(12px + var(--ticket-select-width));
   display: flex;
   align-items: center;
   pointer-events: none;
 }
-[data-grouped] .ticket-list-primary-icon {
-  inset-inline-start: calc(4px + var(--ticket-select-width));
-}
-.ui-item-ledger .ticket-list-primary-icon > [data-tag-reference] {
-  min-width: max(62px, calc(var(--reference-chars, 0) * 1ch + 6px));
-}
-[data-grouped]
-  .ui-item-ledger
-  .ticket-list-primary-icon
-  > [data-tag-reference] {
+.ticket-list-primary-icon > [data-tag-reference] {
   display: none;
+}
+.ticket-rows li:has(> .ticket-list-primary-icon) .ticket-row-status {
+  opacity: 0;
 }
 .ticket-title {
   flex: 1;
@@ -114,7 +106,7 @@
 /* The picker is beside the row button in the DOM and in its state lane. */
 .ticket-row-work {
   position: absolute;
-  inset-block-start: 6px;
+  inset-block-start: 10px;
   inset-inline-end: calc(
     54px + var(--ticket-tags-width) + var(--ticket-context-width)
   );
@@ -141,7 +133,7 @@
 .ticket-row-state-content {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 .ticket-row-state-label,
@@ -156,15 +148,15 @@
 .ticket-row-tags-lane {
   position: absolute;
   pointer-events: none;
-  top: 6px;
-  right: calc(54px + var(--ticket-context-width));
+  top: 10px;
+  right: calc(52px + var(--ticket-context-width));
   width: calc(var(--ticket-tags-width) - 12px);
 }
 .ticket-row-context {
   grid-column: 6;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   margin-left: 20px;
 }
 .ticket-row-context svg {
@@ -193,13 +185,16 @@
   height: 12px;
 }
 .ticket-list .ticket-row[data-rows="detailed"] {
-  height: 56px;
-  grid-template-rows: 24px 16px;
-  padding-top: 6px;
-  padding-bottom: 10px;
+  height: 64px;
+  grid-template-rows: 20px 18px;
+  row-gap: 2px;
+  align-content: center;
 }
 .ticket-title-lane > [data-slot="badge"] {
   flex: none;
+}
+.ticket-title-lane > .ui-badge-source {
+  font-family: inherit;
 }
 .ticket-row-unread {
   display: inline-flex;
@@ -240,7 +235,11 @@
   height: 36px;
   /* The 6px above a group is its margin-top, which the header's motion opens and
      closes with its height (row-motion `gap`); the first header has none. */
-  padding: 0 10px 0 12px;
+  padding: 0 10px 0 16px;
+}
+/* The header's height comes from its title, so the motion can still close it. */
+.ticket-group-header h2 {
+  padding-block: 8px;
 }
 .ticket-group-header svg {
   flex: none;
@@ -248,13 +247,17 @@
 .ticket-group-add {
   display: flex;
   margin-left: auto;
-  padding-inline: 2px;
+}
+.ticket-group-add [data-slot="button"],
+.ticket-group-add .ui-button {
+  width: 28px;
+  height: 28px;
 }
 .ticket-row-action {
   display: flex;
   flex: none;
   align-items: center;
-  height: 36px;
+  height: var(--ticket-row-height);
   padding-right: 4px;
 }
 .ticket-skeleton-icon {
@@ -426,7 +429,10 @@
 
 /* Source filter follows the inset canvas composition. */
 .source-filter {
-  padding: 8px 8px 0;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 16px;
 }
 
 .ticket-availability {
@@ -448,11 +454,12 @@
   background: var(--border);
 }
 .ticket-availability .ui-button,
-.ticket-list .ui-pane-header-actions .ui-button {
+.ticket-list .ui-pane-header-actions .ui-button,
+.ticket-list .filter-chips-tail .ui-button {
   height: 28px;
   gap: 8px;
   padding-inline: 8px;
-  color: var(--muted-foreground);
+  color: var(--icon-foreground);
   font-size: var(--text-ui);
   font-weight: 400;
   line-height: var(--text-ui-line);
@@ -466,13 +473,19 @@
 .ticket-list .ui-pane-header-actions .ui-button:hover {
   color: var(--foreground);
 }
+.ticket-list
+  .ui-pane-header-actions
+  .ui-button
+  > svg:not([data-view-picker] > svg:last-child) {
+  width: 16px;
+  height: 16px;
+}
 /* The layout in use reads as a picker. */
 .ticket-list .ui-pane-header-actions [data-view-picker] {
   min-width: 88px;
   margin-inline-start: 8px;
   border: 1px solid var(--hairline);
   background: var(--recessed);
-  color: var(--foreground);
 }
 [data-view-picker] > svg:last-child {
   margin-inline-start: auto;
@@ -735,4 +748,7 @@
   opacity: 0;
   animation: ui-arrival var(--dur-arrival) var(--ease-out)
     var(--spring-travel-t) forwards;
+}
+.ticket-list > .ui-pane-header {
+  padding-inline-end: 16px;
 }

@@ -16,17 +16,8 @@ import {
   type ReactNode,
 } from "react";
 import { m, useIsPresent, type MotionStyle } from "motion/react";
-import {
-  AlarmClock,
-  Bot,
-  ChevronRight,
-  Cloud,
-  CornerDownRight,
-  Folder,
-  Layers,
-  LoaderCircle,
-  Plus,
-} from "lucide-react";
+import { ChevronRight, Cloud, LoaderCircle, Plus } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { Item } from "@/components/ui/item";
 import { IconButton } from "@/components/ui/icon-button";
@@ -69,6 +60,7 @@ import { groupTickets } from "./ticket-groups";
 import {
   progressSummary,
   readiness,
+  blockedLabel,
   readinessLabel,
   readyForReview,
   rowContextItem,
@@ -984,13 +976,18 @@ export function SourcePill({
 }
 
 function ContextIcon({ kind }: { kind: RowContextKind | "unlinked" }) {
-  const props = { "aria-hidden": true } as const;
   // The Duplicate status glyph, never a copy icon (list R-06).
   if (kind === "duplicate")
     return <StatusIcon status="Duplicate" size={12} decorative />;
-  if (kind === "subticket") return <CornerDownRight {...props} />;
-  if (kind === "unlinked") return <Folder {...props} strokeDasharray="2 3" />;
-  return kind === "plan" ? <Layers {...props} /> : <Folder {...props} />;
+  if (kind === "subticket")
+    return <DesktopIcon name="CornerDownRight" size={14} />;
+  if (kind === "plan") return <DesktopIcon name="Layers" size={14} />;
+  return (
+    <DesktopIcon
+      name={kind === "unlinked" ? "FolderDashed" : "Folder"}
+      size={14}
+    />
+  );
 }
 
 type RowFaceProps = {
@@ -1136,7 +1133,7 @@ function RowDetails({
   const due = reminder && Date.parse(reminder) <= now;
   const live = linkedTicketSignal(chat);
   const showState = !hasAgentSignal || needsReview || unavailable;
-  const blocker = state.kind === "blocked" ? readinessLabel(state) : null;
+  const blocker = state.kind === "blocked" ? blockedLabel(state) : null;
   const label =
     prAttention?.label ??
     (needsReview
@@ -1237,9 +1234,11 @@ function RowDetails({
                   labelClassName="ticket-row-state-label"
                 />
               ) : label ? (
-                <Tooltip content={label}>
+                <Tooltip
+                  content={label === blocker ? readinessLabel(state) : label}
+                >
                   <span
-                    className={`ticket-row-state-content ${label === "Working" ? "text-foreground" : label === "Approval needed" || state.kind === "blocked" ? "text-status-blocked" : ""}`}
+                    className={`ticket-row-state-content ${label === "Working" ? "text-foreground" : label === "Approval needed" ? "text-status-blocked" : ""}`}
                   >
                     {label === "Working" && chat ? (
                       <HarnessMark
@@ -1253,17 +1252,20 @@ function RowDetails({
                           name={update?.editing_agent ?? ""}
                         />
                       ) : (
-                        <Bot size={12} aria-hidden="true" />
+                        <DesktopIcon name="Bot" size={12} />
                       )
                     ) : label === "Reminder due" ? (
-                      <AlarmClock size={12} aria-hidden="true" />
+                      <DesktopIcon name="AlarmClock" size={12} />
                     ) : label === duplicate?.label &&
                       duplicate?.kind === "duplicate" &&
                       !needsReview &&
                       !unavailable ? (
                       <StatusIcon status="Duplicate" size={12} decorative />
                     ) : (
-                      <StatusDot tone="attention" size={6} />
+                      <StatusDot
+                        tone={label === blocker ? "blocked" : "attention"}
+                        size={6}
+                      />
                     )}
                     <span className="ticket-row-state-label">{label}</span>
                     {label === "Working" && (
@@ -1302,7 +1304,7 @@ function RowDetails({
                   decorative
                 />
               ) : (
-                <Bot size={12} aria-hidden="true" />
+                <DesktopIcon name="Bot" size={12} />
               )}
               <span>{update.editing_agent}:</span>
               <span className="ticket-row-update-brief">

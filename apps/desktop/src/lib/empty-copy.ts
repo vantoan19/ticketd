@@ -64,7 +64,7 @@ const COPY = {
   },
   "tickets-filters": {
     title: "No tickets match these filters",
-    sentence: "No results in {name} with {filters} applied.",
+    sentence: "Remove a filter above to see more tickets.",
   },
   "tickets-failed": {
     title: "Couldn't load tickets",
