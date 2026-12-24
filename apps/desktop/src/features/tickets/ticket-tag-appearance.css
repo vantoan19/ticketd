@@ -66,12 +66,13 @@ button.ticket-tag-icon-only {
   cursor: pointer;
 }
 button.ticket-tag-icon-only:hover,
+button.ticket-tag-icon-only:focus-visible,
 button.ticket-tag-icon-only[data-state$="open"] {
-  background: var(--accent);
+  background: var(--hover);
 }
 button.ticket-tag-icon-only:focus-visible {
   outline: 2px solid var(--ring);
-  outline-offset: -2px;
+  outline-offset: 1px;
 }
 /* The visible icon is a sibling of the row or card button so it can be
    focused and tapped independently. This reference sizes its overlay. */

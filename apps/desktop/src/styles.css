@@ -837,6 +837,29 @@
   outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: var(--focus-outline-offset);
 }
+.detail-header .ui-button-ghost:hover,
+.tph .ui-button-ghost:hover,
+.reader-bar .ui-button-ghost:hover {
+  color: var(--foreground);
+  background: var(--accent);
+}
+/* Controls inside a page sit close to each other: their ring is one pixel out,
+   not two. */
+:is(
+  .ticket-detail
+    :is(
+      .tk65,
+      .ticket-outline button,
+      .ticket-context-line button,
+      .ticket-rail-properties button,
+      .ticket-decision-card button
+    ),
+  :is([aria-labelledby="plan-index-heading"], .plan-header, .plan-overview)
+    :is(button, [tabindex], input),
+  .settings-page :is(.ui-input, .ui-button, [role="switch"], [role="radio"])
+):focus-visible {
+  outline-offset: 1px;
+}
 .ui-navigation-button:focus-visible {
   /* Navigation rows touch their scroll container's edges and each other.
      Keep focus inside the row so clipping and selected neighbors cannot hide it. */
@@ -2673,10 +2696,11 @@ html[data-window-bar] {
   color: var(--muted-foreground);
 }
 .sidebar .sidebar-jump button:hover {
-  background: var(--accent);
+  background: var(--hover);
 }
-.sidebar-jump button:focus-visible {
-  outline: var(--focus-outline-width) solid var(--ring);
+/* Sidebar controls touch each other and the window edge: the ring is inside. */
+.sidebar button:focus-visible {
+  outline-offset: var(--focus-outline-inset);
 }
 .sidebar-jump .ui-button-key-hint {
   flex: none;

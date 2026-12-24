@@ -252,3 +252,7 @@
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
+
+.ticket-list .ticket-rows > li:focus-within:not(.ticket-group-header) {
+  background: var(--hover);
+}

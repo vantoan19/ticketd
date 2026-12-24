@@ -359,3 +359,7 @@
 .pull-request-check-icon[data-check-group="running"]:not([data-stale]) {
   animation: var(--animate-spin);
 }
+
+.evidence-proof-tray .evidence-item:hover {
+  background: transparent;
+}

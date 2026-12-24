@@ -1121,7 +1121,7 @@ export function Documents({
                 {inTrash ? (
                   <Button
                     variant="outline"
-                    size="sm"
+                    size="compact"
                     data-restore
                     tabIndex={-1}
                     disabled={archivedInstruction}
