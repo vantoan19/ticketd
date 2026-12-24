@@ -206,6 +206,10 @@
   background: var(--hover);
 }
 /* A quiet button under a name starts on the same edge as the name. */
+.settings-page .ui-badge:where(:not(.ui-badge-filled)) {
+  --badge-radius: 4px;
+  border-radius: var(--badge-radius);
+}
 .settings-page
   :is(.settings-list-row-main, .settings-list-footer-text)
   .ui-button[data-variant="ghost"] {
@@ -267,8 +271,6 @@
 .settings-page .ui-badge:where(:not(.project-instructions-editor *)) {
   display: inline-flex;
   align-items: center;
-  --badge-radius: 4px;
-  border-radius: var(--badge-radius);
   font-size: var(--text-caption);
   font-weight: 400;
   line-height: var(--text-caption-line);

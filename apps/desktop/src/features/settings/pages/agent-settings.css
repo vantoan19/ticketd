@@ -21,10 +21,6 @@
   margin-inline-start: auto;
 }
 
-.cli-details.codex-installation-path {
-  grid-template-columns: 98px minmax(0, 1fr);
-}
-
 @media (min-width: 768px) {
   .settings-page-header:has(.codex-chat-start) > [data-slot="icon-tile"] {
     align-self: center;
