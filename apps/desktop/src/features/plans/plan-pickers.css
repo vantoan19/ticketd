@@ -1,0 +1,76 @@
+/* Picking a ticket or a Document for a Plan: a boxed search over short rows. */
+
+.ui-popover.plan-link-document {
+  width: min(360px, calc(100vw - 24px));
+  padding: 8px;
+}
+.ui-dialog:has(.plan-add-tickets) {
+  width: min(560px, calc(100vw - 24px));
+}
+.ui-dialog:has(.plan-add-tickets) .dialog-shell-note {
+  text-align: left;
+}
+.ui-dialog:has(.plan-add-tickets) .dialog-shell-footer {
+  background: var(--card);
+}
+
+:is(.plan-link-document, .plan-add-tickets)
+  [data-slot="command-input-wrapper"] {
+  height: 32px;
+  margin: 0 0 8px;
+  padding: 0 8px;
+  gap: 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--recessed);
+}
+:is(.plan-link-document, .plan-add-tickets)
+  [data-slot="command-input-wrapper"]:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+:is(.plan-link-document, .plan-add-tickets) [data-slot="command-input"] {
+  height: 32px;
+  padding: 0;
+  outline: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+:is(.plan-link-document, .plan-add-tickets) [data-slot="command-list"] {
+  max-height: min(240px, 42vh);
+}
+:is(.plan-link-document, .plan-add-tickets)
+  :is([data-slot="command-empty"], [role="option"]) {
+  min-height: 28px;
+  padding-block: 5px;
+  gap: 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+:is(.plan-link-document, .plan-add-tickets) [data-slot="command-group"] {
+  padding: 0;
+}
+:is(.plan-link-document, .plan-add-tickets) [cmdk-group-heading] {
+  padding: 4px 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 400;
+}
+.plan-link-document [role="option"] .text-xs {
+  font-size: inherit;
+  line-height: inherit;
+}
+:is(.plan-link-document, .plan-add-tickets)
+  [data-slot="command-input-wrapper"]
+  > svg {
+  color: var(--muted-foreground);
+  opacity: 1;
+}
+.ui-dialog:has(.plan-add-tickets)
+  .dialog-shell-footer
+  .ui-button-primary:disabled {
+  border: 1px solid var(--input);
+  background: var(--recessed);
+  box-shadow: none;
+}

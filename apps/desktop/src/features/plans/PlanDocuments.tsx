@@ -38,6 +38,7 @@ import {
 import { RecordLink } from "@/components/ui/record-link";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { DocumentPicker } from "@/features/tickets/DocumentPicker";
+import "./plan-pickers.css";
 import { plansClient, type View } from "@/lib/api/plans";
 import { usePlanAction, type PlanViewState } from "./usePlanView";
 import "./plan-overview-panels.css";
@@ -272,7 +273,7 @@ export function PlanDocumentPicker({
       <PopoverContent
         align="end"
         variant="list"
-        className="w-80 max-w-(--radix-popover-content-available-width)"
+        className="plan-link-document"
         aria-label={`Link a Document to ${planName}`}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
