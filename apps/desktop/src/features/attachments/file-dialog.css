@@ -2,6 +2,7 @@
    body and footer by hairlines. */
 .ui-dialog:has([data-file-dialog]) {
   top: clamp(16px, 10dvh, 104px);
+  background: var(--popover);
 }
 .ui-dialog:has([data-file-dialog]) .dialog-shell-header {
   padding: 16px 44px 16px 16px;

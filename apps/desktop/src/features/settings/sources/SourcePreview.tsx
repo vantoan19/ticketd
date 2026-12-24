@@ -35,7 +35,7 @@ export function SourcePreview({
             )}
             {preview.matched === 0
               ? `Checked as ${preview.account}. No open issues match these rules. You can still save them.`
-              : `Checked as ${preview.account}; nothing has been imported.`}
+              : `Checked as ${preview.account}. Nothing imported yet.`}
             {discoveryNote && ` ${discoveryNote}`}
             {preview.issues.length < preview.matched &&
               ` Showing the first ${preview.issues.length}.`}
