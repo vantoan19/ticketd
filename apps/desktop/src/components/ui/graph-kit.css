@@ -9,9 +9,9 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--surface);
-  --xy-background-color: var(--surface);
-  --xy-background-pattern-color: var(--border);
+  background: var(--background);
+  --xy-background-color: var(--background);
+  --xy-background-pattern-color: transparent;
   --xy-edge-stroke: var(--muted-foreground);
   --xy-edge-stroke-width: 1.5;
 }
@@ -22,6 +22,7 @@
 .ui-graph-canvas .react-flow__edge-path {
   stroke: var(--muted-foreground);
 }
+.ui-graph-canvas .react-flow__background,
 .ui-graph-canvas .react-flow__attribution {
   display: none;
 }
@@ -59,29 +60,31 @@
   z-index: 5;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 4px 12px;
   max-width: calc(100% - 24px);
-  height: 28px;
+  height: auto;
   margin: 0;
-  padding: 0 10px;
-  overflow: hidden;
+  padding: 4px 8px;
   list-style: none;
   border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: var(--shadow-border-base);
+  background: var(--background);
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
   white-space: nowrap;
+  min-height: 28px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 .ui-graph-legend li {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 .ui-graph-legend svg {
   flex: none;
+  color: var(--icon-foreground);
 }
 .ui-graph-legend svg path {
   fill: none;
@@ -109,33 +112,40 @@
 /* Foot: the zoom control bottom-left with an optional caption beside it. */
 .ui-graph-foot {
   position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 12px;
   z-index: 5;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   flex-wrap: wrap;
-  gap: 8px 12px;
+  gap: 8px;
   pointer-events: none;
+  inset: 12px 12px 16px;
+  align-content: flex-end;
+  justify-content: center;
 }
 .ui-graph-foot > * {
   pointer-events: auto;
+}
+/* With no legend in it, the foot is one row along the bottom. */
+.ui-graph-foot:not(:has(> .ui-graph-legend)) {
+  top: auto;
+  align-items: center;
+  justify-content: space-between;
+}
+.ui-graph-foot:not(:has(> .ui-graph-legend)) .ui-graph-footnote {
+  margin-right: 2px;
 }
 .ui-graph-footnote {
   min-width: 0;
   max-width: 100%;
   margin: 0;
-  padding: 4px 10px;
-  overflow: hidden;
+  padding: 4px 8px;
   border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: var(--shadow-border-base);
+  background: var(--background);
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  white-space: normal;
+  align-self: center;
 }
 .ui-graph-zoom {
   display: flex;
@@ -191,29 +201,31 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 2px;
+  gap: 4px;
   width: 224px;
   height: 64px;
-  padding: 8px 10px;
+  padding: 8px 12px;
   border: 0;
-  border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: var(--shadow-border-base);
+  border-radius: var(--radius-card);
+  background: var(--background);
+  box-shadow: inset 0 0 0 1px var(--input);
   color: var(--foreground);
   font: inherit;
   text-align: left;
   cursor: pointer;
   /* React Flow turns pointer events off, inline, on a node wrapper when the
-     graph gives it no node handlers; the card is the control, so it takes the
+     graph gives it no node handlers;
+  the card is the control, so it takes the
      pointer back (as the Automation canvases' cards do). */
   pointer-events: auto;
 }
 .ui-graph-node:hover {
   background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--control-boundary);
 }
 .ui-graph-node[data-selected] {
   background: var(--accent);
-  box-shadow: 0 0 0 1px var(--interactive);
+  box-shadow: inset 0 0 0 1.5px var(--foreground);
 }
 .ui-graph-node[data-outside] {
   box-shadow: none;
@@ -221,7 +233,7 @@
   outline-offset: -1px;
 }
 .ui-graph-node[data-outside][data-selected] {
-  box-shadow: 0 0 0 1px var(--interactive);
+  box-shadow: inset 0 0 0 1.5px var(--foreground);
 }
 .ui-graph-node:focus-visible {
   outline: 2px solid var(--ring);
@@ -230,7 +242,7 @@
 .ui-graph-node-line {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
   color: var(--muted-foreground);
   font-size: var(--text-caption);
@@ -238,10 +250,11 @@
   white-space: nowrap;
 }
 .ui-graph-node-line .ui-reference {
-  color: var(--foreground);
+  color: var(--muted-foreground);
   font-size: var(--text-caption);
-  font-weight: 500;
+  font-weight: 400;
   line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
 }
 .ui-graph-node-icon {
   display: inline-flex;
@@ -250,6 +263,9 @@
 .ui-graph-node-icon svg {
   width: 14px;
   height: 14px;
+}
+.ui-graph-node-line .ui-reference + .ui-graph-node-meta {
+  margin-left: 4px;
 }
 .ui-graph-node-meta {
   min-width: 0;
@@ -266,17 +282,26 @@
   overflow: hidden;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+  font-weight: 500;
+  letter-spacing: 0;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .ui-graph-availability {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
   white-space: nowrap;
+}
+
+.ui-graph-availability [data-slot="status-dot"],
+.ui-graph-legend [data-slot="status-dot"],
+.ui-graph-panel [data-slot="status-dot"] {
+  width: 6px;
+  height: 6px;
 }
 
 /* Selection panel: a fixed 280px column at the canvas's right edge. */
@@ -284,9 +309,9 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  width: 280px;
+  width: 300px;
   min-height: 0;
-  background: var(--surface);
+  background: var(--background);
   box-shadow: inset 1px 0 0 var(--border);
 }
 .ui-graph-panel-body {
@@ -295,26 +320,43 @@
   flex-direction: column;
   gap: 16px;
   min-height: 0;
-  padding: 16px;
-  overflow-y: auto;
+  padding: 16px 8px;
   overflow-wrap: anywhere;
   overscroll-behavior: contain;
+  overflow: hidden auto;
+  scroll-padding-block: 8px;
 }
 .ui-graph-panel-footer {
   display: flex;
   flex: none;
   gap: 8px;
-  padding: 12px 16px 16px;
+  padding: 8px;
+  flex-direction: row-reverse;
+  align-items: center;
+  justify-content: flex-end;
+  border-top: 1px solid var(--border);
+}
+.ui-graph-panel-footer [data-slot="button"] {
+  height: 28px;
+  padding: 0 12px;
+  font-size: var(--text-ui);
+}
+.ui-graph-panel-footer [data-slot="button"]:not(:first-child) {
+  padding-inline: 8px;
+}
+.ui-graph-panel-footer [data-slot="button"]:first-child {
+  margin-left: auto;
 }
 .ui-graph-panel-head {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
+  padding: 0 8px;
 }
 .ui-graph-panel-eyebrow {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
@@ -326,13 +368,16 @@
 .ui-graph-panel-eyebrow .ui-reference {
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
 }
 .ui-graph-panel-head h2 {
-  margin: 2px 0 0;
-  font-size: var(--text-ui);
+  margin: 0;
+  font-size: var(--text-row);
   font-weight: 500;
-  line-height: var(--text-ui-line);
-  letter-spacing: -0.28px;
+  line-height: var(--text-row-line);
+  letter-spacing: 0;
+  text-wrap: pretty;
 }
 .ui-graph-panel-head h2:focus:not(:focus-visible) {
   outline: none;
@@ -346,29 +391,39 @@
 .ui-graph-panel-section {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
 }
 .ui-graph-panel-section > h3 {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 0 0 2px;
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  font-weight: 500;
-  line-height: var(--text-caption-line);
-}
-.ui-graph-panel-section > p {
   margin: 0;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+  min-height: 20px;
+  padding-inline: 8px;
+}
+.ui-graph-panel-section > h3 .ui-count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.ui-graph-panel-section > p,
+.ui-graph-panel-body > p {
+  margin: 0;
+  padding: 0 8px;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 
 /* Row: [icon][Reference][caption] then the title, two lines at most. */
 .ui-graph-row {
   position: relative;
-  margin: 0 -8px;
+  margin: 0;
   border-radius: var(--radius);
 }
 .ui-graph-row:hover {
@@ -379,13 +434,13 @@
 }
 .ui-graph-row > button {
   display: grid;
-  grid-template-columns: 16px auto minmax(0, 1fr);
-  column-gap: 6px;
+  grid-template-columns: 16px minmax(0, 1fr);
+  column-gap: 8px;
   row-gap: 2px;
-  align-items: center;
+  align-items: start;
   width: 100%;
-  min-height: 36px;
-  padding: 6px 8px;
+  min-height: 32px;
+  padding: 8px;
   border: 0;
   border-radius: var(--radius);
   background: none;
@@ -412,25 +467,48 @@
   height: 16px;
 }
 .ui-graph-row-caption {
-  justify-self: start;
+  justify-self: stretch;
   min-width: 0;
   overflow: hidden;
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  grid-column: 2;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  text-wrap: pretty;
 }
 .ui-graph-row-title {
-  grid-column: 2 / 4;
+  grid-column: 2;
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+  grid-row: 2;
 }
 .ui-graph-row-title[data-inline] {
-  grid-column: 2 / 3;
+  grid-column: 2;
   -webkit-line-clamp: 1;
+  grid-row: 1;
+}
+.ui-graph-row > button .ui-reference {
+  grid-column: 2;
+  grid-row: 1;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
+}
+.ui-graph-row > button:has(.ui-reference) .ui-graph-row-caption {
+  grid-row: 3;
+}
+.ui-graph-panel
+  .ui-graph-row
+  > button:not(:has(.ui-reference))
+  .ui-graph-row-icon {
+  margin-top: 2px;
 }
 .ui-graph-row-trailing {
   position: absolute;
@@ -539,23 +617,36 @@
 .ui-graph-island {
   width: 100%;
   height: 100%;
-  border-radius: calc(var(--radius-card) * 2.5);
+  border-radius: var(--radius-panel);
   background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--group-hairline);
 }
 .ui-graph-island > button,
 .ui-graph-island-label {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 12px 16px;
+  gap: 8px;
+  padding: 0 8px;
   border: 0;
   background: none;
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  color: var(--foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   font-weight: 500;
   cursor: pointer;
+  height: 28px;
+  margin: 12px 16px 0;
+  border-radius: var(--radius);
+}
+.ui-graph-island > button > span {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+}
+.ui-graph-island > button:is(:hover, :focus-visible) {
+  background: var(--accent);
+}
+.ui-graph-island {
+  display: flow-root;
 }
 .ui-graph-island > button:focus-visible {
   outline: 2px solid var(--ring);
@@ -568,7 +659,6 @@
   gap: 3px;
   border-radius: var(--radius-card);
   background: var(--card);
-  box-shadow: var(--shadow-card);
 }
 .ui-graph-node[data-variant="chip"] {
   flex-direction: row;
@@ -577,9 +667,9 @@
   width: 216px;
   height: 28px;
   padding: 0 8px;
-  gap: 6px;
+  gap: 8px;
   background: var(--card);
-  box-shadow: var(--shadow-card);
+  border-radius: var(--radius);
 }
 .ui-graph-node[data-variant="chip"] .ui-graph-node-meta,
 .ui-graph-node[data-variant="chip"] .ui-graph-node-trailing {
@@ -591,6 +681,10 @@
 .ui-graph-node[data-variant="chip"] .ui-graph-node-title {
   flex: 1;
 }
+.ui-graph-node[data-variant="workspace"],
+.ui-graph-node[data-variant="chip"] {
+  box-shadow: inset 0 0 0 1px var(--input);
+}
 .ui-graph-node[data-variant="workspace"]:not([data-selected]):hover,
 .ui-graph-node[data-variant="chip"]:not([data-selected]):hover {
   background: var(--hover);
@@ -598,11 +692,12 @@
 .ui-graph-node[data-variant="workspace"][data-selected],
 .ui-graph-node[data-variant="chip"][data-selected] {
   background: var(--accent);
-  box-shadow:
-    0 0 0 1.5px var(--interactive),
-    var(--shadow-card);
+  box-shadow: inset 0 0 0 1.5px var(--foreground);
 }
 /* In the foot row (legendInFoot) the legend is a row item, pushed to the end. */
+.ui-graph-foot:has(> .ui-graph-legend) .ui-graph-footnote {
+  margin-bottom: 4px;
+}
 .ui-graph-foot .ui-graph-legend {
   position: static;
   max-width: 100%;
@@ -616,12 +711,12 @@
 
 .ui-graph-canvas .ui-graph-workspace-edge {
   fill: none;
-  stroke: var(--control-boundary);
+  stroke: color-mix(in srgb, var(--muted-foreground) 64%, var(--background));
   stroke-width: 1.25;
 }
 .ui-graph-canvas .ui-graph-workspace-edge[data-hot] {
   stroke: var(--foreground);
-  stroke-width: 1.5;
+  stroke-width: 1.6;
 }
 .ui-graph-workspace-edge[data-kind="related"] {
   stroke-dasharray: 4 4;
