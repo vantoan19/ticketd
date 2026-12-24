@@ -2077,7 +2077,7 @@ button.chat-steps:hover .chat-step-command {
 }
 .ui-dialog:has(.chat-save-hint, .chat-dialog-text) .dialog-shell-footer {
   border-color: var(--group-hairline);
-  background: var(--popover);
+  background: var(--background);
 }
 .ui-dialog:has(.chat-save-hint, .chat-dialog-text)
   .dialog-shell-footer
@@ -2238,4 +2238,10 @@ button.chat-steps:hover .chat-step-command {
   font-family: var(--font-mono);
   font-size: var(--text-code);
   line-height: var(--text-code-line);
+}
+.ui-dialog:has(.chat-save-hint, .chat-dialog-text) {
+  background: var(--popover);
+}
+.chat-menu-option > :is(.status-icon, .status-glyph) {
+  color: var(--icon-foreground);
 }

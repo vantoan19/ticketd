@@ -4,8 +4,12 @@ import type { Choice } from "./Choice";
 /**
  * One field's decision as the interface sends it.
  */
-export type Resolution = { field: string, choice: Choice, value: string | null,
-/**
- * The `detected_at` of the field as the review showed it.
- */
-detected_at: string, };
+export type Resolution = {
+  field: string;
+  choice: Choice;
+  value: string | null;
+  /**
+   * The `detected_at` of the field as the review showed it.
+   */
+  detected_at: string;
+};

@@ -37,9 +37,12 @@ function sameDraft(left: TicketUpdateDraft | null, right: TicketUpdateDraft) {
 export function TicketReply({
   active,
   disabled,
+  plain = false,
 }: {
   active: boolean;
   disabled: boolean;
+  /** Words only, beside an agent that is still at work. */
+  plain?: boolean;
 }) {
   const { record: ticket, changed } = useOpenTicket();
   const line = useStatusLine();
@@ -175,7 +178,7 @@ export function TicketReply({
           disabled={disabled}
           aria-keyshortcuts={ariaKeyShortcuts("ticket-update")}
         >
-          <DesktopIcon name="Reply" size={14} />
+          {!plain && <DesktopIcon name="Reply" size={14} />}
           Reply
           <ButtonKeyHint>{shortcutLabel("ticket-update")}</ButtonKeyHint>
         </Button>

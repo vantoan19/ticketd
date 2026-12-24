@@ -5,4 +5,7 @@ import type { GithubPullRequest } from "./GithubPullRequest";
 /**
  * All authored records for the same PR, newest first.
  */
-export type LinkedPullRequest = { key: GithubPullRequest, evidence: Array<Evidence>, };
+export type LinkedPullRequest = {
+  key: GithubPullRequest;
+  evidence: Array<Evidence>;
+};

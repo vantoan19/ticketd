@@ -4,4 +4,4 @@ import type { Ticket } from "./Ticket";
 /**
  * Tickets moved and references that could not be restored during Undo.
  */
-export type PlanTicketMove = { tickets: Array<Ticket>, skipped: Array<string>, };
+export type PlanTicketMove = { tickets: Array<Ticket>; skipped: Array<string> };

@@ -3,12 +3,18 @@ import type { BranchView } from "./BranchView";
 import type { ProjectRef } from "./ProjectRef";
 import type { SharedChat } from "./SharedChat";
 
-export type Folder = { path: string, name: string, managed: boolean, missing: boolean, shared_with: Array<SharedChat>,
-/**
- * The git branch checked out in the folder, read now; `None` outside a repository.
- */
-branch: BranchView | null,
-/**
- * The Project whose folder holds the Chat's, else the first linked Project.
- */
-project: ProjectRef | null, };
+export type Folder = {
+  path: string;
+  name: string;
+  managed: boolean;
+  missing: boolean;
+  shared_with: Array<SharedChat>;
+  /**
+   * The git branch checked out in the folder, read now; `None` outside a repository.
+   */
+  branch: BranchView | null;
+  /**
+   * The Project whose folder holds the Chat's, else the first linked Project.
+   */
+  project: ProjectRef | null;
+};

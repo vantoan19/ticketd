@@ -5,51 +5,59 @@
  * process), as the screens read it. Contract: `bg-tasks/contract.md`.
  */
 export type BackgroundTaskView = {
-/**
- * Stable within the Chat; what a Step badge and the log tab name.
- */
-id: string, native_id: string,
-/**
- * `command`, `monitor`, `mcp_task`, `workflow`, `daemon` or `other`.
- */
-kind: string,
-/**
- * `running`, `completed`, `failed`, `stopped` or `lost`.
- */
-state: string,
-/**
- * `SubAgentView::id` of the owning sub-agent; absent for the main agent.
- */
-owner?: string,
-/**
- * The Step that started it (`Item::Step` id), when known.
- */
-tool_id?: string, title: string, command?: string, summary?: string,
-/**
- * `person`, `ticketd`, `main_agent` or `harness`, when `state` is `stopped`.
- */
-stopped_by?: string, stop_reason?: string, started_at: string, ended_at?: string,
-/**
- * Milliseconds the task ran (live: until the view was built).
- */
-elapsed_ms?: number,
-/**
- * One Stop button is offered: running and the harness can stop one task.
- */
-stoppable: boolean,
-/**
- * The log tab has output to show.
- */
-output_available: boolean,
-/**
- * `rpc` (stored by ticketd), `file` (Claude `output_file`, read bounded) or `none`.
- */
-output_source: string,
-/**
- * Claude's recorded log path: shown in the log footer, never read through this field.
- */
-output_file?: string,
-/**
- * The exit code the harness reported, when it did.
- */
-exit_code?: number, };
+  /**
+   * Stable within the Chat; what a Step badge and the log tab name.
+   */
+  id: string;
+  native_id: string;
+  /**
+   * `command`, `monitor`, `mcp_task`, `workflow`, `daemon` or `other`.
+   */
+  kind: string;
+  /**
+   * `running`, `completed`, `failed`, `stopped` or `lost`.
+   */
+  state: string;
+  /**
+   * `SubAgentView::id` of the owning sub-agent; absent for the main agent.
+   */
+  owner?: string;
+  /**
+   * The Step that started it (`Item::Step` id), when known.
+   */
+  tool_id?: string;
+  title: string;
+  command?: string;
+  summary?: string;
+  /**
+   * `person`, `ticketd`, `main_agent` or `harness`, when `state` is `stopped`.
+   */
+  stopped_by?: string;
+  stop_reason?: string;
+  started_at: string;
+  ended_at?: string;
+  /**
+   * Milliseconds the task ran (live: until the view was built).
+   */
+  elapsed_ms?: number;
+  /**
+   * One Stop button is offered: running and the harness can stop one task.
+   */
+  stoppable: boolean;
+  /**
+   * The log tab has output to show.
+   */
+  output_available: boolean;
+  /**
+   * `rpc` (stored by ticketd), `file` (Claude `output_file`, read bounded) or `none`.
+   */
+  output_source: string;
+  /**
+   * Claude's recorded log path: shown in the log footer, never read through this field.
+   */
+  output_file?: string;
+  /**
+   * The exit code the harness reported, when it did.
+   */
+  exit_code?: number;
+};

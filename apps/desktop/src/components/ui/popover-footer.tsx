@@ -106,7 +106,7 @@ export function PopoverFooterRow({
       {!action && (
         <DesktopIcon
           name={external ? "ArrowUpRight" : "ChevronRight"}
-          size={14}
+          size="inherit"
         />
       )}
     </Button>

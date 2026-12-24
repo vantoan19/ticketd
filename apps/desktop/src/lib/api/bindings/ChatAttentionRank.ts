@@ -3,4 +3,11 @@
 /**
  * Highest first: a Chat shows only its top status.
  */
-export type ChatAttentionRank = "approval" | "question" | "working" | "failed" | "monitoring" | "done" | "idle";
+export type ChatAttentionRank =
+  | "approval"
+  | "question"
+  | "working"
+  | "failed"
+  | "monitoring"
+  | "done"
+  | "idle";

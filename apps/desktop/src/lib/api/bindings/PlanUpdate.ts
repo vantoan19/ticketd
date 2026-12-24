@@ -4,4 +4,13 @@ import type { UpdateDetails } from "./UpdateDetails";
 /**
  * A Plan update a person or agent wrote.
  */
-export type PlanUpdate = { id: string, plan_id: string, brief: string, reported_at: string, updated_at: string, editing_agent: string | null, supporting_document_id: string | null, details: UpdateDetails | null, };
+export type PlanUpdate = {
+  id: string;
+  plan_id: string;
+  brief: string;
+  reported_at: string;
+  updated_at: string;
+  editing_agent: string | null;
+  supporting_document_id: string | null;
+  details: UpdateDetails | null;
+};

@@ -621,12 +621,10 @@ function InboxTriage({
   const primaryShortcut = "inbox-primary" as const;
   return (
     <>
-      <div className="inbox-triage-card">
+      <div className="inbox-triage-card" data-mark={agent ? "" : undefined}>
         <div className="inbox-triage-header">
           <div className="inbox-triage-context" data-slot="triage-context">
-            {harness && (
-              <HarnessMark harness={harness} name={agent ?? ""} decorative />
-            )}
+            {agent && <HarnessMark harness={harness} name={agent} decorative />}
             <span className="font-medium">
               {agent ?? (isReminder ? "Your reminder" : "Ticket update")}
             </span>

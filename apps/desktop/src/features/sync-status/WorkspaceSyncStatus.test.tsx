@@ -453,7 +453,7 @@ test("ordinary upload progress stays tied to the current pass as more changes ar
   expect(
     screen.getByRole("button", {
       name: "Google Drive",
-      description: "Uploading 3 of 8",
+      description: "3 of 8",
     }),
   ).toBeTruthy();
   expect(card.getByText("Uploading · saved on this computer")).toBeTruthy();

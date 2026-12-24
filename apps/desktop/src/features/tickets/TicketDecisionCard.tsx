@@ -10,14 +10,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import {
-  ArrowRight,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  ListChecks,
-  Undo2,
-} from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronUp } from "lucide-react";
 import {
   ariaKeyShortcuts,
   matchesShortcut,
@@ -44,6 +37,7 @@ import { SourceLink } from "./SourceLink";
 import { StatusIcon } from "./StatusIcon";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { Card, CardFooter } from "@/components/ui/card";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureState } from "@/components/ui/failure-alert";
 import { Time } from "@/components/ui/time";
 import { StatusDot, type StatusDotTone } from "@/components/ui/status-dot";
@@ -150,8 +144,9 @@ export function TicketDecisionCard({
           size="compact"
           aria-label={`Acceptance ${acceptance.done} of ${acceptance.total}`}
           onClick={() => onAcceptance(acceptance.start)}
+          data-complete={acceptance.done === acceptance.total || undefined}
         >
-          <ListChecks aria-hidden="true" data-icon="inline-start" />
+          <DesktopIcon name="ListChecks" size={14} />
           <span className="ticket-acceptance-long">
             Acceptance {acceptance.done} of {acceptance.total}
           </span>
@@ -406,7 +401,11 @@ export function TicketDecisionCard({
             reply={
               latest && (
                 <DraftRecoveryGate>
-                  <TicketReply active={active} disabled={opening || blocked} />
+                  <TicketReply
+                    active={active}
+                    disabled={opening || blocked}
+                    plain={alongside}
+                  />
                 </DraftRecoveryGate>
               )
             }
@@ -461,7 +460,7 @@ export function TicketDecisionCard({
                       "ticket-review-send-back",
                     )}
                   >
-                    <Undo2 aria-hidden="true" data-icon="inline-start" />
+                    <DesktopIcon name="Undo2" size={14} />
                     Send back
                     <ButtonKeyHint>
                       {shortcutLabel("ticket-review-send-back")}
@@ -476,7 +475,7 @@ export function TicketDecisionCard({
                       onClick={startMove}
                       aria-keyshortcuts={ariaKeyShortcuts("ticket-review-done")}
                     >
-                      <Check aria-hidden="true" data-icon="inline-start" />
+                      <DesktopIcon name="Check" size={14} />
                       Move to Done
                       <ButtonKeyHint>
                         {shortcutLabel("ticket-review-done")}
@@ -906,6 +905,8 @@ function TicketReport({
       ? "Update"
       : "You");
   const state = review ? "Ready for review" : "Latest update";
+  // An update that opens with a question is waiting for you.
+  const asks = !review && /^[^.!?\n]*\?/.test(source ?? "");
   const reviewWithoutReport = review && !update;
   const reportNotice = loading
     ? "Loading update…"
@@ -941,13 +942,17 @@ function TicketReport({
               ? "ticket-report-review-heading"
               : "ticket-report-state ms-auto"
           }
+          data-asks={asks || undefined}
         >
           {reviewWithoutReport ? (
             <StatusDot tone="attention" />
           ) : review ? (
             <StatusIcon status="In review" decorative />
           ) : (
-            update && !failure && <StatusDot tone="positive" size={6} />
+            update &&
+            !failure && (
+              <StatusDot tone={asks ? "attention" : "positive"} size={6} />
+            )
           )}
           {state}
         </h3>
