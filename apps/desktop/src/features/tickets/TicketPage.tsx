@@ -1,5 +1,5 @@
 import { DesktopIcon } from "@/components/ui/desktop-icon";
-import { ChevronDown, ChevronUp, RotateCcw } from "lucide-react";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { Alert, AlertActions, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
@@ -395,6 +395,24 @@ export function TicketPage({
       decisionFocusRef.current = null;
     };
   }, [active, leaving]);
+  // Beside the rail, what the ticket waits for is said above its description.
+  const firstBlocker = orderBlockers(work).find((row) => row.unresolved);
+  const waitStrip = rail && !peeking && !ticket.trashed && firstBlocker && (
+    <TicketBlockersPopover
+      work={work}
+      select={select}
+      trigger={
+        <button type="button" className="ticket-wait">
+          <DesktopIcon name="Hourglass" />
+          <span className="ticket-wait-text">
+            <strong>Blocked by {firstBlocker.reference}</strong>
+            <span>{firstBlocker.title}</span>
+          </span>
+          <DesktopIcon name="ChevronRight" />
+        </button>
+      }
+    />
+  );
   // In a Tab (Design v4) the update reads in Activity; only a ticket waiting
   // for review keeps its card, because the decision lives there.
   const tabQuiet = Boolean(tabPlan) && ticket.status !== "In review";
@@ -409,7 +427,7 @@ export function TicketPage({
         decisionFocusRef={decisionFocusRef}
         blockerCount={blockerCount}
         blockers={
-          blockerCount > 0 ? (
+          blockerCount > 0 && !waitStrip ? (
             <TicketBlockersPopover
               work={work}
               select={select}
@@ -496,7 +514,7 @@ export function TicketPage({
                 disabled={trash.pending}
                 onClick={() => void trash.setTrashed(ticket.reference, false)}
               >
-                <RotateCcw aria-hidden="true" />
+                <DesktopIcon name="RotateCcw" size={14} />
                 Restore
               </Button>
             }
@@ -782,6 +800,7 @@ export function TicketPage({
                 mention={mention}
               >
                 {context}
+                {waitStrip}
               </TicketEditor>
             )}
           </>

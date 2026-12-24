@@ -1,7 +1,7 @@
 /** The id of the trigger's card; the core names trigger problems the same way. */
 export const TRIGGER_ID = "trigger";
 
-export const CARD_WIDTH = 240;
+export const CARD_WIDTH = 276;
 export const CARD_HEIGHT = 76;
 /** The line between two cards, which is also where a step is inserted. */
 export const GAP = 56;

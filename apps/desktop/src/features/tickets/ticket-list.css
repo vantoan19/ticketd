@@ -865,7 +865,8 @@
 .ticket-rows[data-trash] {
   --ticket-row-height: 52px;
 }
-.ticket-rows[data-trash] .ticket-row-tags-lane {
+.ticket-rows[data-trash] .ticket-row-tags-lane,
+.ticket-rows[data-trash] .ticket-list-primary-icon {
   top: 14px;
 }
 /* Phone widths trade the side gutters for the title. */
