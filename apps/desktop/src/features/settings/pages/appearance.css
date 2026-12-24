@@ -141,7 +141,7 @@
 }
 
 @container cfg-column (width < 600px) {
-  .mgmt-theme-tiles.mgmt-theme-tiles {
+  .settings-page .mgmt-theme-tiles > [data-slot="choice-tiles"] {
     gap: 8px;
   }
   .mgmt-theme-tiles [data-slot="choice-tile"] {

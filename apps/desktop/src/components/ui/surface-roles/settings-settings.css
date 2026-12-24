@@ -79,7 +79,7 @@ body:has(.workspace.settings-open) {
   color: var(--icon-foreground);
   stroke-width: var(--icon-stroke);
 }
-.settings-nav-search-key {
+.settings-nav-search-key > kbd {
   font-family: inherit;
   background: none;
   box-shadow: none;

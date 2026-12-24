@@ -17,8 +17,11 @@ type GlyphProps = Pick<
 export type SettingsIcon = ComponentType<GlyphProps>;
 
 function glyph(name: DesktopIconName): SettingsIcon {
-  return function Glyph({ "aria-hidden": _hidden, ...props }) {
-    return <DesktopIcon name={name} {...props} />;
+  return function Glyph(props) {
+    // DesktopIcon hides an unlabelled drawing itself.
+    const rest = { ...props };
+    delete rest["aria-hidden"];
+    return <DesktopIcon name={name} {...rest} />;
   };
 }
 

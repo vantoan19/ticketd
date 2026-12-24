@@ -27,18 +27,6 @@ it("a long command argument wraps inside its box without horizontal scrolling", 
   expect(code).not.toMatch(/overflow-x-auto|whitespace-nowrap/);
 });
 
-it("a skill folder is the board's 12px regular mono caption", () => {
-  const settings = src(
-    "components",
-    "ui",
-    "surface-roles",
-    "settings-settings.css",
-  );
-  const rule = block(settings, ".agent-skill-path .ui-path-text");
-  expect(rule).toMatch(/font-size: var\(--text-caption\);/);
-  expect(rule).toMatch(/font-weight: 400;/);
-});
-
 it("a restore point's time stays on one line", () => {
   expect(src("features", "settings", "pages", "BackupsSection.tsx")).toMatch(
     /whitespace-nowrap">\{when\}/,

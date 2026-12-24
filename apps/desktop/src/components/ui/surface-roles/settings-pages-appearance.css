@@ -88,7 +88,7 @@
   box-shadow: inset 0 0 0 4px var(--primary);
 }
 .settings-page
-  .mgmt-layout-tiles[data-slot="choice-tiles"]
+  .mgmt-layout-tiles
   [data-slot="choice-tile"]
   [data-slot="choice-tile-radio"] {
   margin: 0;
@@ -173,13 +173,9 @@
   border-radius: var(--mini-bar-radius);
   background: var(--disabled-foreground);
 }
-.settings-page
-  .mgmt-layout-tiles[data-variant="rows"]
-  [data-slot="choice-tile"]:first-child {
+.settings-page .mgmt-layout-tiles [data-slot="choice-tile"]:first-child {
   border-radius: var(--radius-panel) var(--radius-panel) 0 0;
 }
-.settings-page
-  .mgmt-layout-tiles[data-variant="rows"]
-  [data-slot="choice-tile"]:last-of-type {
+.settings-page .mgmt-layout-tiles [data-slot="choice-tile"]:last-of-type {
   border-radius: 0 0 var(--radius-panel) var(--radius-panel);
 }

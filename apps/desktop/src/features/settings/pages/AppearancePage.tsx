@@ -130,70 +130,72 @@ export function AppearancePage() {
         title="Theme"
         caption={`System follows your operating system${systemDark === null ? "." : systemDark ? ", and is dark right now." : ", and is light right now."}`}
       >
-        <ChoiceTiles
-          aria-label="Theme"
-          className="mgmt-theme-tiles"
-          variant="preview"
-          columns={3}
-          value={theme}
-          onValueChange={(value) =>
-            report(
-              setPreference("theme", value as "system" | Resolved),
-              "theme",
-              "the theme",
-            )
-          }
-        >
-          <ChoiceTile
-            value="system"
-            title="System"
-            preview={<ThemeMini theme="system" />}
-          />
-          <ChoiceTile
-            value="light"
-            title="Light"
-            preview={<ThemeMini theme="light" />}
-          />
-          <ChoiceTile
-            value="dark"
-            title="Dark"
-            preview={<ThemeMini theme="dark" />}
-          />
-        </ChoiceTiles>
+        <div className="mgmt-theme-tiles">
+          <ChoiceTiles
+            aria-label="Theme"
+            variant="preview"
+            columns={3}
+            value={theme}
+            onValueChange={(value) =>
+              report(
+                setPreference("theme", value as "system" | Resolved),
+                "theme",
+                "the theme",
+              )
+            }
+          >
+            <ChoiceTile
+              value="system"
+              title="System"
+              preview={<ThemeMini theme="system" />}
+            />
+            <ChoiceTile
+              value="light"
+              title="Light"
+              preview={<ThemeMini theme="light" />}
+            />
+            <ChoiceTile
+              value="dark"
+              title="Dark"
+              preview={<ThemeMini theme="dark" />}
+            />
+          </ChoiceTiles>
+        </div>
         {failed("theme")}
       </SettingsSection>
       <SettingsSection
         title="Open tickets"
         caption="Applies the next time you open a ticket from a list."
       >
-        <ChoiceTiles
-          aria-label="Open tickets"
-          className="mgmt-layout-tiles"
-          variant="rows"
-          value={openTickets}
-          onValueChange={(value) =>
-            report(
-              setPreference("openTickets", value as OpenTicketsPreference),
-              "open",
-              "the Open tickets choice",
-            )
-          }
-        >
-          <ChoiceTile
-            value="split"
-            title="Beside the list"
-            description="Move between tickets with J and K while you read."
+        <div className="mgmt-layout-tiles">
+          <ChoiceTiles
+            aria-label="Open tickets"
+            variant="rows"
+            value={openTickets}
+            onValueChange={(value) =>
+              report(
+                setPreference("openTickets", value as OpenTicketsPreference),
+                "open",
+                "the Open tickets choice",
+              )
+            }
           >
-            <LayoutMini layout="split" />
-          </ChoiceTile>
-          <ChoiceTile
-            value="expanded"
-            title="Full width"
-            description="Press Esc to return to the list."
-          >
-            <LayoutMini layout="expanded" />
-          </ChoiceTile>
-        </ChoiceTiles>
+            <ChoiceTile
+              value="split"
+              title="Beside the list"
+              description="Move between tickets with J and K while you read."
+            >
+              <LayoutMini layout="split" />
+            </ChoiceTile>
+            <ChoiceTile
+              value="expanded"
+              title="Full width"
+              description="Press Esc to return to the list."
+            >
+              <LayoutMini layout="expanded" />
+            </ChoiceTile>
+          </ChoiceTiles>
+        </div>
         {failed("open")}
       </SettingsSection>
     </SettingsPage>

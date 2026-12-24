@@ -191,9 +191,9 @@ export function SettingsNav({
           onValueChange={changeQuery}
         />
         {!query && !mobile && (
-          <Kbd aria-hidden="true" className="settings-nav-search-key">
-            {shortcutLabel}
-          </Kbd>
+          <span aria-hidden="true" className="settings-nav-search-key">
+            <Kbd>{shortcutLabel}</Kbd>
+          </span>
         )}
       </div>
       {sheetSearch && <SettingsSearchResults />}

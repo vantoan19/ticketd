@@ -125,7 +125,7 @@
   align-items: center;
   margin-bottom: 12px;
 }
-.settings-section [data-slot="section-header-caption"] {
+.settings-section > [data-slot="section-header"] > small {
   margin: 0;
   padding: 0;
 }
