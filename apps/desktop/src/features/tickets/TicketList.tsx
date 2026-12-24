@@ -1,6 +1,6 @@
 import { GithubMark } from "@/features/settings/sources/GithubMark";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
-import { useNow } from "@/lib/use-now";
+import { useNow, useNowSelector } from "@/lib/use-now";
 import {
   memo,
   useCallback,
@@ -398,6 +398,16 @@ export function TicketList({
   let referenceChars = 0;
   for (const { reference } of sticky.tickets)
     referenceChars = Math.max(referenceChars, reference.length);
+  // And the time column to the longest time: "2h", "25 Nov", "25 thg 11, 2025".
+  const timeChars = useNowSelector((now) => {
+    let longest = 0;
+    for (const ticket of sticky.tickets)
+      longest = Math.max(
+        longest,
+        timeWidth(visibleAge(ticket, now, navigator, trashView)),
+      );
+    return longest;
+  });
   const { conflicts } = useConflicts();
   const needsReview = new Set(
     conflicts.filter((item) => item.kind === "ticket").map((item) => item.id),
@@ -502,7 +512,12 @@ export function TicketList({
         data-empty={entries.length === 0 || undefined}
         data-primary-artwork={primaryHasIcons || undefined}
         data-trash={trashView || undefined}
-        style={{ "--reference-chars": referenceChars } as CSSProperties}
+        style={
+          {
+            "--reference-chars": referenceChars,
+            "--time-chars": timeChars,
+          } as CSSProperties
+        }
       >
         <Presence initial={mounted.cascading.size > 0}>
           {entries.map((entry, position) => {
@@ -1320,6 +1335,11 @@ function RowDetails({
       )}
     </>
   );
+}
+
+/** A time's length in Latin characters; a CJK glyph takes two. */
+function timeWidth(label: string) {
+  return label.length + (label.match(/[\u2e80-\uffff]/g)?.length ?? 0);
 }
 
 function visibleAge(

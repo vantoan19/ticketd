@@ -1008,3 +1008,21 @@ test("the navigator keeps all tag icons in order and discloses tag details on ke
   fireEvent.click(area);
   expect(onOpen).not.toHaveBeenCalled();
 });
+
+test("widens the time column for a date, the same for every row", () => {
+  const list = () => document.querySelector<HTMLElement>(".ticket-rows")!;
+  const view = renderList([ticket({ updated_at: new Date().toISOString() })]);
+  expect(list().style.getPropertyValue("--time-chars")).toBe("3");
+  view.unmount();
+
+  const old = new Date(2001, 10, 25, 12).toISOString();
+  renderList([ticket({ updated_at: old })]);
+  const date = new Date(old).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+  expect(list().style.getPropertyValue("--time-chars")).toBe(
+    String(date.length),
+  );
+});
