@@ -6,10 +6,6 @@ import { expect, it } from "vitest";
 // rail). jsdom has no layout, so each rule is asserted where it is written.
 const src = (...parts: string[]) =>
   readFileSync(join(__dirname, "..", ...parts), "utf8");
-const block = (text: string, selector: string) =>
-  new RegExp(`${selector.replace(/[.[\]()>=]/g, "\\$&")} [{]([^}]*)[}]`).exec(
-    text,
-  )?.[1] ?? "";
 
 it("the Ticket sources table keeps one line per cell and drops the sign-in column when narrow", () => {
   const table = src("features", "settings", "pages", "sources-table.css");
