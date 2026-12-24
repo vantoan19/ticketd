@@ -466,3 +466,53 @@
   line-height: var(--text-ui-line);
   white-space: nowrap;
 }
+
+/* At its narrowest the run's state and answers take a second row under the name,
+   while the timeline and close stay beside it. */
+@container (width <= 510px) {
+  .run-view.chat-pane > .run-header {
+    position: relative;
+    flex-wrap: nowrap;
+    gap: 4px;
+    height: 84px;
+    min-height: 84px;
+    padding: 0 12px 36px;
+  }
+
+  .run-view.chat-pane > .run-header > .detail-title-group {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .run-view.chat-pane > .run-header .detail-actions {
+    flex-wrap: nowrap;
+  }
+
+  .run-view.chat-pane > .run-header .run-status {
+    position: absolute;
+    bottom: 12px;
+    left: 12px;
+    margin: 0;
+  }
+
+  .run-view.chat-pane > .run-header .detail-actions button[data-size="sm"] {
+    position: absolute;
+    right: 12px;
+    bottom: 8px;
+    margin: 0 4px 0 0;
+  }
+
+  .run-view.chat-pane
+    > .run-header
+    .detail-actions
+    button[data-size="sm"]:has(+ button[data-size="sm"]) {
+    right: 124px;
+  }
+
+  .run-view.chat-pane
+    > .run-header
+    .detail-actions
+    button[data-variant="default"] {
+    padding-inline: 8px;
+  }
+}

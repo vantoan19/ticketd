@@ -15,6 +15,11 @@
   margin-inline: auto;
   padding-top: 32px;
 }
+@media (max-width: 485px) {
+  .ui-loading-rows[data-kind="wide"] {
+    width: calc(100% - 32px);
+  }
+}
 .ui-loading-row {
   display: flex;
   flex-direction: column;

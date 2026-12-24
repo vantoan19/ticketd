@@ -388,6 +388,11 @@
   }
 }
 @container project-list (max-width: 465px) {
+  [aria-labelledby="projects-heading"]
+    .project-row-actions
+    .ui-button:not([aria-haspopup]) {
+    padding-inline: 4px;
+  }
   .project-checkouts {
     padding-inline-start: 0;
   }
@@ -645,6 +650,10 @@
   box-shadow: inset 0 0 0 1px var(--destructive);
 }
 @media (max-width: 485px) {
+  [data-slot="dialog-content"]:has([data-project-form]) {
+    width: calc(100vw - 24px);
+  }
+
   [data-slot="dialog-content"]:has([data-project-form]) [data-slot="field"] {
     display: flex;
     flex-direction: column;

@@ -16,8 +16,10 @@
   height: 100%;
 }
 
-.document-reader-bar {
+.document-reader-bar.ui-reader-bar {
   z-index: 2;
+  gap: 8px;
+  padding-inline: 16px 12px;
 }
 
 /* The bar's name and save state read at the working 13/18. */
@@ -71,7 +73,7 @@
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  padding: 24px 28px;
+  padding: 24px;
 }
 
 /* Design v4 `.read.doc-tab`: the 15/24 working size, not the 16/26 reading size. */
@@ -156,15 +158,41 @@
   :is(h1, h2, h3):not([data-folded]) {
   font-size: var(--text-reading-heading);
   line-height: var(--text-reading-heading-line);
-  letter-spacing: var(--text-reading-heading-tracking);
+  letter-spacing: 0;
+}
+
+/* A Document in a tab spaces its blocks 16px apart, and 8px under a heading. */
+.document-workspace[data-compact]
+  .document-body
+  :is(.markdown-document, .rich-document)
+  > *
+  + * {
+  margin-top: 16px;
+}
+.document-workspace[data-compact]
+  .document-body
+  :is(.markdown-document, .rich-document)
+  > :is(h1, h2, h3, h4, h5, h6)
+  + :not([data-folded]) {
+  margin-top: var(--reading-space-after-heading);
 }
 
 .document-workspace[data-compact]
   .document-body
   :is(.markdown-document, .rich-document)
   > *
-  + :is(h1, h2, h3):not([data-after-folded]) {
+  + :is(h1, h2):not([data-after-folded]) {
+  margin-top: 32px;
+}
+.document-workspace[data-compact]
+  .document-body
+  :is(.markdown-document, .rich-document)
+  > *
+  + :is(h3, h4, h5, h6):not([data-after-folded]) {
   margin-top: 24px;
+}
+.document-workspace[data-compact] {
+  --reading-column: 600px;
 }
 
 .document-compact-feedback {

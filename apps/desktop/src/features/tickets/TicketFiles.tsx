@@ -105,7 +105,7 @@ export function TicketFiles({
     return () => observer.disconnect();
   }, []);
   const wide = railed || roomy;
-  const limit = view === "list" ? listPreviewLimit : wide ? 3 : 2;
+  const limit = view === "list" ? listPreviewLimit : 3;
   const [start, setStart] = useState<"rename" | "replace" | undefined>();
   const openAttachmentInTabs = useMainObjectAttachmentOpener();
   const openFile = (file: Attachment, as?: "rename" | "replace") => {

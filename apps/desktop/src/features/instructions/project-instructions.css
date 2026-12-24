@@ -296,3 +296,22 @@
   gap: 16px;
   padding: 10px 16px;
 }
+
+/* The Settings page reflows its own rows when narrow; these keep their grid. */
+.settings-page
+  .project-instructions-editor.project-instructions-editor
+  .settings-list-row:not([data-variant="stacked"]):has(.ui-button) {
+  padding-inline: 16px;
+}
+.settings-page
+  .project-instructions-editor.project-instructions-editor
+  .settings-list-row.project-instructions-topic:has(.ui-button) {
+  align-items: center;
+  gap: 2px 8px;
+}
+.settings-page
+  .settings-page-column
+  .project-instructions-editor.project-instructions-editor
+  > .settings-section.settings-section {
+  margin-block-start: 0;
+}

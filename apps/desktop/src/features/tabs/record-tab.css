@@ -998,6 +998,11 @@
       min-height: 36px;
     }
 
+    .editor-title,
+    .editor-title textarea {
+      letter-spacing: 0;
+    }
+
     .ticket-context-line :is(.ticket-tags-row, .ticket-context-property) {
       min-height: 24px;
     }
