@@ -1047,7 +1047,7 @@ test("New Chat Suggested rows omit relative timestamps and git folders show comp
   expect(button("Worktree options: From main")).toBeTruthy();
 });
 
-test("a message that the pane later narrows to more than four lines offers Show more", async () => {
+test("a message that the pane later narrows to more than eight lines offers Show more", async () => {
   await show([
     {
       chat: chatState({ id: "c1", title: "Limiter" }),
@@ -1064,10 +1064,10 @@ test("a message that the pane later narrows to more than four lines offers Show 
   ]);
   expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   const box = document.querySelector<HTMLElement>(".chat-you > div")!;
-  Object.defineProperty(box, "clientHeight", { configurable: true, value: 80 });
+  Object.defineProperty(box, "clientHeight", { configurable: true, value: 160 });
   Object.defineProperty(box, "scrollHeight", {
     configurable: true,
-    value: 100,
+    value: 240,
   });
   act(() => watching.get(box)?.([], {} as unknown as ResizeObserver));
   expect(screen.getByRole("button", { name: "Show more" })).toBeTruthy();

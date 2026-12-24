@@ -3782,12 +3782,11 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   line-height: var(--text-meta-line);
 }
 .chat-ai .markdown-table-scroll :is(th, td) {
-  padding: 8px 12px;
+  padding: 12px;
   white-space: nowrap;
 }
 .chat-ai .markdown-table-scroll th {
   background: var(--well);
-  line-height: var(--text-meta-line);
 }
 .chat-ai .markdown-table-scroll tbody tr:last-child > td {
   box-shadow: none;
