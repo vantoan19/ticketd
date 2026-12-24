@@ -484,6 +484,13 @@
   width: 16px;
   height: 16px;
 }
+.ticket-list .ui-pane-header-actions [data-display-options] {
+  color: var(--muted-foreground);
+}
+.ticket-list .ui-pane-header-actions [data-display-options] > svg {
+  width: 14px;
+  height: 14px;
+}
 /* The layout in use reads as a picker. */
 .ticket-list .ui-pane-header-actions [data-view-picker] {
   min-width: 88px;
@@ -755,4 +762,12 @@
 }
 .ticket-list > .ui-pane-header {
   padding-inline-end: 16px;
+}
+
+/* Trash rows are one taller line, with room around each restore target. */
+.ticket-rows[data-trash] {
+  --ticket-row-height: 52px;
+}
+.ticket-rows[data-trash] .ticket-row-tags-lane {
+  top: 14px;
 }
