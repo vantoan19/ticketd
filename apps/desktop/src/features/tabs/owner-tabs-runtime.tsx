@@ -445,6 +445,7 @@ export function useOwnerTabsRuntime({
         const hidden = Boolean(tab.hiddenFromAgents);
         return {
           preview: false,
+          listState: failed ? "Failed" : running ? "Running" : undefined,
           icon: (
             <TerminalTabIcon
               running={running}
@@ -478,6 +479,7 @@ export function useOwnerTabsRuntime({
           .join(" · ");
         return {
           ...(browserAsks[tab.key] && { mark: "asks" as const }),
+          ...(browserLoading[tab.key] && { listState: "Loading" }),
           icon: browserLoading[tab.key] ? (
             <span className="contents">
               <span className="inline-flex animate-spin">

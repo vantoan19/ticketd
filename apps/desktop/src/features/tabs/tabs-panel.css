@@ -316,6 +316,40 @@
   white-space: nowrap;
 }
 
+[data-tabs-list] [role="menuitemradio"] {
+  min-height: 32px;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+[data-tabs-list] [role="menuitemradio"][data-state="checked"] {
+  background: var(--recessed);
+  font-weight: 500;
+}
+
+/* The chosen row is filled; the design draws no check beside it. */
+[data-tabs-list] [data-slot="dropdown-menu-check"] {
+  display: none;
+}
+
+.tabs-list-ref {
+  margin-inline-end: 8px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabs-list-state {
+  flex: none;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  font-weight: 400;
+  line-height: var(--text-meta-line);
+  font-variant-numeric: tabular-nums;
+}
+
 .tph-actions
   button:not(:disabled):is(
     :hover,
