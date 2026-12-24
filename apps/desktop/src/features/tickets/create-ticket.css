@@ -2,17 +2,32 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  min-height: 28px;
 }
 .create-properties > * {
   min-width: 0;
   max-width: 100%;
 }
+.create-properties .ui-button {
+  height: 28px;
+  min-height: 28px;
+  gap: 8px;
+  padding-inline: 8px;
+  background: var(--recessed);
+  box-shadow: none;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
+.create-properties .ui-button:is(:hover, [aria-expanded="true"]) {
+  background: var(--accent);
+}
 .create-description {
   position: relative;
   display: flex;
   flex-direction: column;
-  min-height: 112px;
+  min-height: 132px;
   background: transparent;
   box-shadow: none;
 }
@@ -23,9 +38,6 @@
   background: transparent;
   box-shadow: none;
   padding-inline: 0;
-}
-.create-description .markdown-editor .rich-document {
-  padding: 4px 0 0;
 }
 .create-description .markdown-editor:has(.rich-document:focus-visible) {
   outline: none;
@@ -40,11 +52,25 @@
   flex: 1;
   min-height: 0;
 }
+.ui-dialog[data-surface="create"]
+  .dialog-shell-footer
+  .ui-button-primary:disabled {
+  box-shadow: none;
+}
 .create-more {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   margin-right: auto;
+  line-height: var(--text-ui-line);
+}
+.create-more [data-state="unchecked"] [data-slot="switch-track"] {
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.create-more [data-state="unchecked"] [data-slot="switch-thumb"] {
+  background: var(--surface);
+  box-shadow: var(--shadow-segmented-thumb);
 }
 
 .ui-dialog[data-surface="create"] .dialog-shell-note:not(:empty) {
@@ -54,14 +80,43 @@
 }
 
 .create-form {
-  gap: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 .create-form [data-slot="field"] {
+  position: relative;
   gap: 0;
 }
-.create-properties {
-  padding-top: 8px;
+.create-form .ui-input[data-variant="ticket-title"] {
+  height: 32px;
+  padding: 0;
+  font-size: var(--text-ticket-title-compact);
+  line-height: var(--text-ticket-title-compact-line);
+  font-weight: 500;
+  caret-color: var(--ring);
 }
-.create-properties .ui-button {
-  gap: 6px;
+/* The title's focus mark stands in the margin, beside the text. */
+.create-form [data-slot="field"]:has(#create-title:focus-visible)::before {
+  content: "";
+  position: absolute;
+  inset-block: 4px;
+  left: -10px;
+  width: 2px;
+  border-radius: var(--radius-segment);
+  background: var(--ring);
+}
+.create-description .markdown-editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 132px;
+  --text-editor: var(--text-body);
+  --text-editor-line: var(--text-body-line);
+}
+.create-description .markdown-editor .rich-document {
+  flex: 1 0 auto;
+  min-height: 94px;
+  padding: 0;
 }
