@@ -146,7 +146,7 @@
   width: 14px;
   height: 14px;
 }
-.ticket-report-state > [data-slot="status-dot"] {
+.ticket-report-state:not([data-asks]) > [data-slot="status-dot"] {
   background: var(--icon-positive);
 }
 
