@@ -48,6 +48,14 @@
   min-width: var(--header-control-height);
   min-height: var(--header-control-height);
 }
+/* A phone-width header gives the position arrows less room. */
+:where(.ticket-detail[data-width~="max-480"])
+  .detail-header.ui-pane-header
+  .list-position
+  > .ui-button[data-size] {
+  width: 24px;
+  min-width: 24px;
+}
 /* Space between the action groups; the design draws no rule there. */
 .ticket-header-divider {
   width: 1px;
