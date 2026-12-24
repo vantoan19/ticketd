@@ -31,7 +31,8 @@ import { useTicketAgentDigest } from "@/features/chats/use-ticket-agents";
 import { TicketAgentSignal } from "./TicketAgentSignal";
 import { linkedTicketSignal } from "./ticket-agent-state";
 import { useNearStill } from "@/features/attachments/attachment-still";
-import type { Attachment } from "@/lib/api/attachments";
+import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
+import { attachments, type Attachment } from "@/lib/api/attachments";
 import { useInboxAttention } from "./use-inbox-attention";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { Card } from "@/components/ui/card";
@@ -1012,11 +1013,12 @@ export function TicketBoard({
 function ContextIcon({ kind }: { kind: RowContextKind }) {
   if (kind === "duplicate")
     return <StatusIcon status="Duplicate" size={12} decorative />;
-  if (kind === "subticket") return <DesktopIcon name="CornerDownRight" />;
+  if (kind === "subticket")
+    return <DesktopIcon name="CornerDownRight" size={13} />;
   return kind === "plan" ? (
-    <DesktopIcon name="Layers" />
+    <DesktopIcon name="Layers" size={13} />
   ) : (
-    <DesktopIcon name="Folder" />
+    <DesktopIcon name="Folder" size={13} />
   );
 }
 
@@ -1243,6 +1245,19 @@ const BoardCard = memo(function BoardCard({
           ? "Ready for review"
           : "";
   const state = readiness(ticket);
+  // Several blockers read as one count.
+  const blockedLabel =
+    state.kind === "blocked" && state.more > 0
+      ? `Blocked by ${state.more + 1} tickets`
+      : readinessLabel(state);
+  const unread = attention?.entries.some(
+    (entry) =>
+      entry.reference === ticket.reference &&
+      entry.kind === "activity" &&
+      !entry.read,
+  );
+  const cover = "cover_image" in ticket ? ticket.cover_image : null;
+  const [looking, setLooking] = useState(false);
   const { tagsFor, primaryHasIcons } = useContext(BoardTagDisplay);
   const tags = useMemo(() => tagsFor(ticket.tags), [tagsFor, ticket.tags]);
   const primary = tags[0]?.primary ? tags[0] : undefined;
@@ -1274,7 +1289,8 @@ const BoardCard = memo(function BoardCard({
     !copy && context?.kind === "plan" && ticket.plan_id
       ? { kind: "plan" as const, id: ticket.plan_id, name: context.label }
       : null;
-  const hasContext = !!context || !ticket.project_id;
+  // Several tags take a row of their own under the context.
+  const manyTags = footerTags.length > 1;
   const footerContext = useRef<HTMLSpanElement>(null);
   const saving = pending && (
     <span className="board-card-pending" role="status">
@@ -1347,6 +1363,15 @@ const BoardCard = memo(function BoardCard({
             onPointerDown={(event) => actions.pointerDown(event, ticket)}
             onDragStart={(event) => event.preventDefault()}
             aria-keyshortcuts={ariaKeyShortcuts("board-move")}
+            {...(cover &&
+              !copy && {
+                onKeyDown: (event: React.KeyboardEvent) => {
+                  if (event.key !== " " || event.target !== event.currentTarget)
+                    return;
+                  event.preventDefault();
+                  setLooking(true);
+                },
+              })}
             onClick={(event) => actions.click(event, ticket.reference)}
           >
             <Arrival {...arrivedAt(arrival, entrance && entered)} />
@@ -1378,6 +1403,12 @@ const BoardCard = memo(function BoardCard({
               <span className="board-card-title">{ticket.title}</span>
             </Tooltip>{" "}
             <span className="board-card-meta">
+              {unread && (
+                <span className="board-card-state">
+                  <StatusDot tone="unread" size={6} />
+                  New update
+                </span>
+              )}
               {workers.length ? (
                 <TicketAgentSignal agents={workers} requests={requests} />
               ) : (
@@ -1404,12 +1435,12 @@ const BoardCard = memo(function BoardCard({
               )}
               {needsReview ? (
                 <span className="board-card-state">
-                  <StatusDot tone="attention" size={10} />
+                  <StatusDot tone="attention" size={6} />
                   Needs review
                 </span>
               ) : source?.unavailable ? (
                 <span className="board-card-state">
-                  <StatusDot tone="attention" size={10} />
+                  <StatusDot tone="attention" size={6} />
                   Source unavailable
                 </span>
               ) : pullRequestFlag ? (
@@ -1423,8 +1454,8 @@ const BoardCard = memo(function BoardCard({
                 // Ready is the column's norm; only Blocked is news (list R-10).
                 state.kind === "blocked" && (
                   <span className="board-card-state">
-                    <StatusDot tone="blocked" size={10} />
-                    {readinessLabel(state)}
+                    <StatusDot tone="blocked" size={6} />
+                    {blockedLabel}
                   </span>
                 )
               )}
@@ -1435,33 +1466,35 @@ const BoardCard = memo(function BoardCard({
                 </span>
               )}
             </span>
-            {"cover_image" in ticket && ticket.cover_image && (
-              <BoardCardMedia image={ticket.cover_image} />
-            )}
-            {(hasContext || footerTags.length > 0) && (
-              <span
-                className="board-card-footer"
-                data-tags={footerTags.length > 0 || undefined}
-              >
-                {context ? (
-                  <span
-                    className="board-card-context"
-                    data-plan-placeholder={!!plan || undefined}
-                    aria-hidden={!!plan || undefined}
-                    ref={footerContext}
-                  >
-                    <ContextIcon kind={context.kind} />
-                    <span>{context.label}</span>
-                  </span>
-                ) : (
-                  !ticket.project_id && (
-                    <span className="board-card-context" ref={footerContext}>
-                      <DesktopIcon name="Folder" /> <span>No project</span>
-                    </span>
-                  )
-                )}
+            {cover && <BoardCardMedia image={cover} />}
+            {cover && copy && (
+              <span className="board-card-look" aria-hidden="true">
+                <BoardCardCaption image={cover} />
               </span>
             )}
+            <span
+              className="board-card-footer"
+              data-tags={footerTags.length > 0 || undefined}
+            >
+              {context ? (
+                <span
+                  className="board-card-context"
+                  data-plan-placeholder={!!plan || undefined}
+                  aria-hidden={!!plan || undefined}
+                  ref={footerContext}
+                >
+                  <ContextIcon kind={context.kind} />
+                  <span>{context.label}</span>
+                </span>
+              ) : (
+                !ticket.project_id && (
+                  <span className="board-card-context" ref={footerContext}>
+                    <DesktopIcon name="Folder" size={13} />{" "}
+                    <span>No project</span>
+                  </span>
+                )
+              )}
+            </span>
           </CardButton>
         </Tooltip>
         {highlightDescription && (
@@ -1489,11 +1522,11 @@ const BoardCard = memo(function BoardCard({
           </span>
         )}
         {footerTags.length > 0 && (
-          <span className="board-card-tags">
+          <span className="board-card-tags" data-multi={manyTags || undefined}>
             <RowTags
               tags={footerTags}
               interactive={!copy}
-              beside={footerContext}
+              {...(!manyTags && { beside: footerContext })}
               iconSurface="board"
             />
           </span>
@@ -1517,6 +1550,28 @@ const BoardCard = memo(function BoardCard({
               <span>{plan.name}</span>
             </Button>
           </span>
+        )}
+        {cover && !copy && (
+          <button
+            type="button"
+            className="board-card-look"
+            aria-label={`Quick Look for ${ticket.reference}, ${cover.image_count} ${cover.image_count === 1 ? "file" : "files"}`}
+            aria-haspopup="dialog"
+            title="Quick Look (Space)"
+            onClick={() => setLooking(true)}
+          >
+            <BoardCardCaption image={cover} />
+            <span className="board-card-expand" aria-hidden="true">
+              <DesktopIcon name="ArrowUpRight" size={16} />
+            </span>
+          </button>
+        )}
+        {cover && looking && (
+          <BoardQuickLook
+            reference={ticket.reference}
+            cover={cover.id}
+            onClose={() => setLooking(false)}
+          />
         )}
         <span className="board-card-status">
           <DropdownMenu>
@@ -1584,13 +1639,11 @@ const BoardCard = memo(function BoardCard({
   );
 });
 
-function BoardCardMedia({
-  image,
-}: {
-  image: NonNullable<
-    Extract<BrowseTicket, { cover_image?: unknown }>["cover_image"]
-  >;
-}) {
+type CoverImage = NonNullable<
+  Extract<BrowseTicket, { cover_image?: unknown }>["cover_image"]
+>;
+
+function BoardCardMedia({ image }: { image: CoverImage }) {
   const file = useMemo<Attachment>(
     () => ({
       id: image.id,
@@ -1609,35 +1662,85 @@ function BoardCardMedia({
   const { ref, still } = useNearStill(file, "picture");
   const picture = still?.kind === "image" ? still : null;
   return (
-    <span className="board-card-media">
-      <span
-        ref={ref}
-        className="board-card-media-frame"
-        data-loaded={picture?.loaded || undefined}
-        aria-hidden="true"
-      >
-        {!picture?.loaded && <DesktopIcon name="Image" size={16} />}
-        {picture && (
-          <img
-            key={picture.url}
-            src={picture.url}
-            hidden={!picture.loaded}
-            alt=""
-            onLoad={picture.onLoad}
-            onError={picture.onError}
-          />
-        )}
-      </span>
-      <span className="board-card-media-caption">
-        <DesktopIcon name="Image" size={14} />
-        <span className="board-card-media-name">{image.display_name}</span>
-        {image.image_count > 1 && (
-          <span className="board-card-media-count">
-            {image.image_count} images
-          </span>
-        )}
-      </span>
+    <span
+      ref={ref}
+      className="board-card-media"
+      data-loaded={picture?.loaded || undefined}
+      aria-hidden="true"
+    >
+      {!picture?.loaded && <DesktopIcon name="Image" size={16} />}
+      {picture && (
+        <img
+          key={picture.url}
+          src={picture.url}
+          hidden={!picture.loaded}
+          alt=""
+          draggable={false}
+          onLoad={picture.onLoad}
+          onError={picture.onError}
+        />
+      )}
     </span>
+  );
+}
+
+/** The file name, cut in the middle, and how many pictures the ticket has. */
+function BoardCardCaption({ image }: { image: CoverImage }) {
+  const tail =
+    image.display_name.length > 24 ? image.display_name.length - 8 : 0;
+  return (
+    <>
+      <DesktopIcon name="Image" size={14} />
+      <span className="board-card-media-name">
+        {tail > 0 && <span>{image.display_name.slice(0, tail)}</span>}
+        <span>{image.display_name.slice(tail)}</span>
+      </span>
+      <span className="board-card-media-count">
+        {image.image_count}
+        {image.image_count === 1 ? " image" : " images"}
+      </span>
+    </>
+  );
+}
+
+/** The ticket's pictures in the file viewer, opened on the card's cover. */
+function BoardQuickLook({
+  reference,
+  cover,
+  onClose,
+}: {
+  reference: string;
+  cover: string;
+  onClose: () => void;
+}) {
+  const [current, setCurrent] = useState(cover);
+  const [files, setFiles] = useState<Attachment[]>([]);
+  useEffect(() => {
+    let active = true;
+    // Without the list the viewer still shows the cover; only Next is missing.
+    void attachments.forTicket(reference).then(
+      (found) => {
+        if (active)
+          setFiles(
+            found.filter((file) =>
+              /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(file.original_filename),
+            ),
+          );
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [reference]);
+  return (
+    <AttachmentPreview
+      target={{ id: current }}
+      onClose={onClose}
+      {...(files.length > 1 && {
+        browse: { files, onSelect: (file) => setCurrent(file.id) },
+      })}
+    />
   );
 }
 

@@ -1,6 +1,7 @@
 @import "../../components/ui/surface-roles/tickets-ticket-board.css";
 
 .ticket-list:has(.ticket-board) {
+  container: ticketboard / inline-size;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -18,16 +19,20 @@
 }
 /* Columns share the available width. The board scrolls below their minimum. */
 .ticket-board {
+  --board-gutter: 16px;
+  --board-lane-gap: 12px;
   display: flex;
   flex: 1;
-  gap: 12px;
+  gap: var(--board-lane-gap);
   min-height: 0;
-  padding: 12px;
+  padding: var(--board-gutter);
+  scroll-padding-inline: var(--board-gutter);
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
 }
 .board-column {
+  container: boardcolumn / inline-size;
   padding: 4px 8px 8px;
   display: flex;
   flex: 1 1 0;
@@ -48,7 +53,7 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 13px 0 12px;
+  padding: 15px 0 12px;
 }
 .board-column-fold-label {
   writing-mode: vertical-rl;
@@ -57,9 +62,9 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 0 0 4px;
+  gap: 8px;
+  height: 40px;
+  padding-inline: 14px 8px;
 }
 .board-column-header h2 {
   flex: none;
@@ -75,6 +80,14 @@
 .board-column-actions {
   display: flex;
   margin-left: auto;
+}
+.board-column-actions [data-slot="button"] {
+  width: 28px;
+  height: 28px;
+}
+.board-column-actions [data-slot="button"] svg {
+  width: 16px;
+  height: 16px;
 }
 /* While a card is dragged a header holds only its title, count and refusal:
    Add and Fold would crowd them, and nothing is clicked mid-drag. */
@@ -94,12 +107,14 @@
   overscroll-behavior-y: contain;
 }
 .board-column-note {
-  padding: 4px 8px;
+  padding: 8px 14px;
 }
 /* Drag feedback: allowed columns take a hairline, the target the ring; a
    refused column says so in its header. */
 .board-card-container {
-  --board-reference-inset: 20px;
+  --board-reference-inset: 22px;
+  --board-thumb-height: clamp(90px, calc(50cqw - 14px), 170px);
+  container-type: inline-size;
   position: relative;
   /* Cards out of view skip layout and paint; a column holds hundreds. The
      margin keeps the card's focus ring and lift unclipped. */
@@ -109,6 +124,24 @@
   /* An entering card is overflow: hidden, which lets a flex item shrink to 0
      in a column whose cards overflow; its height must open by animation. */
   flex-shrink: 0;
+}
+/* A card with a picture or several tags keeps its real size out of view. */
+.board-card-container:has(.board-card-media, .board-card-tags[data-multi]) {
+  content-visibility: visible;
+}
+/* The card's content action. */
+.ui-button-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  height: auto;
+  padding: 12px 14px 0;
+  white-space: normal;
+  text-align: left;
+  user-select: none;
 }
 .board-card-highlight {
   position: absolute;
@@ -130,8 +163,8 @@
   flex-wrap: wrap;
   gap: 4px 6px;
   min-width: 0;
-  min-height: 18px;
-  padding-inline-start: var(--board-reference-inset);
+  min-height: 16px;
+  padding-inline: var(--board-reference-inset) 24px;
 }
 .board-card-top .ui-badge-source {
   flex: none;
@@ -163,15 +196,11 @@
 .board-card-primary-icon {
   position: absolute;
   inset-block-start: 8px;
-  inset-inline-end: 12px;
+  inset-inline-end: 10px;
   display: flex;
   gap: 6px;
   align-items: center;
   pointer-events: none;
-}
-.board-card-container:has(> .board-card-primary-icon)
-  .board-card-top:not(.board-card-tag-disclosure) {
-  padding-inline-end: 24px;
 }
 .board-card-pending {
   display: inline-flex;
@@ -194,71 +223,106 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px 10px;
+  gap: 4px 8px;
   min-width: 0;
 }
 .board-card-meta:empty {
   display: none;
 }
+/* The first picture; its caption below is a sibling that opens Quick Look. */
 .board-card-media {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  margin-top: 2px;
-}
-.board-card-media-frame {
-  position: relative;
-  display: flex;
+  flex: none;
   align-items: center;
   justify-content: center;
-  width: 100%;
-  aspect-ratio: 16 / 10;
+  height: var(--board-thumb-height);
+  margin-bottom: 24px;
   overflow: hidden;
-  border-radius: var(--radius);
-  background: var(--recessed);
-  box-shadow: inset 0 0 0 1px var(--well-ring);
-  color: var(--muted-foreground);
+  position: relative;
 }
-.board-card-media-frame > img {
+.board-card-media > img {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: top;
 }
-.board-card-media-caption {
+.board-card-look {
+  position: absolute;
+  inset-block-end: 36px;
+  inset-inline: 14px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  justify-content: flex-start;
+  gap: 8px;
+  height: 24px;
+  padding: 0;
+  white-space: nowrap;
 }
-.board-card-media-caption > svg {
+.board-card-look > svg {
   flex: none;
+  width: 14px;
+  height: 14px;
 }
 .board-card-media-name {
+  display: flex;
   min-width: 0;
-  flex: 1 1 auto;
+  overflow: hidden;
+}
+/* A long file name keeps its end, so the extension stays. */
+.board-card-media-name > span {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre;
+}
+.board-card-media-name > span:not(:only-child):last-child {
+  flex: none;
+}
+.board-card-media-name > span:not(:last-child) {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .board-card-media-count {
   flex: none;
+  margin-inline-start: auto;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+}
+.board-card-expand {
+  position: absolute;
+  inset-block-start: calc(4px - var(--board-thumb-height));
+  inset-inline-end: 8px;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  opacity: 0;
+  pointer-events: none;
+}
+.board-card-container:is(:hover, :focus-within) .board-card-expand {
+  opacity: 1;
+  pointer-events: auto;
 }
 .board-card-state,
 .board-card-context {
   display: inline-flex;
   flex: 0 1 auto;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
   min-width: 0;
+}
+.board-card-state {
+  min-height: 16px;
+}
+.board-card-state > svg {
+  flex: none;
+  margin-inline: -1px;
+}
+.board-card-state > [data-slot="status-dot"] {
+  margin-inline: 4px;
 }
 .board-card-context > span,
 .board-card-plan > button > span {
@@ -268,38 +332,41 @@
 }
 .board-card-context svg {
   flex: none;
-  width: 12px;
-  height: 12px;
+  margin-inline: 0.5px;
 }
 /* The leading status glyph is the one 24px status menu target. */
 .board-card-status {
   position: absolute;
-  top: 7px;
-  inset-inline-start: 7px;
+  top: 8px;
+  inset-inline-start: 9px;
   display: flex;
 }
 .board-card-footer {
   display: flex;
   align-items: center;
   min-width: 0;
-  min-height: 28px;
-  margin: 0 -12px -11px;
-  padding: 2px 12px;
+  min-height: 32px;
+  margin: 0 -14px;
+  padding: 0 14px 12px;
+}
+.board-card-container:has(.board-card-tags[data-multi]) .board-card-footer {
+  min-height: 60px;
+  padding-bottom: 40px;
 }
 .board-card-footer[data-tags] > .board-card-context {
-  max-width: 50%;
+  max-width: calc(100% - 62px);
 }
 .board-card-context[data-plan-placeholder] {
   visibility: hidden;
 }
 .board-card-plan {
   position: absolute;
-  inset-block-end: 2px;
-  inset-inline-start: 12px;
-  max-width: calc(100% - 24px);
+  inset-block-end: 10px;
+  inset-inline-start: 14px;
+  max-width: calc(100% - 28px);
 }
 .board-card-plan > button {
-  gap: 4px;
+  gap: 8px;
   height: 24px;
   justify-content: start;
   max-width: 100%;
@@ -307,7 +374,7 @@
   padding: 0;
 }
 .board-card-container:has(.board-card-tags) > .board-card-plan {
-  max-width: calc((100% - 24px) / 2);
+  max-width: calc(100% - 90px);
 }
 .board-unlocks-content {
   display: grid;
@@ -315,18 +382,43 @@
   max-height: calc(var(--radix-popover-content-available-height) - 32px);
   overflow: auto;
 }
-.board-unlocks-dependents {
-  display: grid;
-  gap: 4px;
+.board-unlocks-note {
+  margin: -6px 0 0;
+  padding-inline: 8px;
+}
+.board-unlocks-group {
   margin: 0;
-  padding-inline-start: 16px;
+  padding: 4px 0;
+  list-style: none;
+}
+.board-unlocks-group:last-child {
+  padding-bottom: 0;
+}
+.board-unlocks-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px;
+  text-align: start;
+}
+.board-unlocks-group > li + li > .board-unlocks-row {
+  padding-inline-start: 32px;
+}
+.board-unlocks-row > svg {
+  flex: none;
+}
+.board-unlocks-row > span {
+  display: grid;
+  flex: 1;
+  min-width: 0;
 }
 .board-card-tags {
   position: absolute;
   pointer-events: none;
-  bottom: 2px;
-  right: 12px;
-  left: 12px;
+  bottom: 10px;
+  right: 14px;
+  left: 14px;
 }
 .board-card-tags .ticket-row-tags {
   justify-content: flex-end;
@@ -518,4 +610,57 @@
     left: 52px;
     height: 44px;
   }
+}
+
+/* In a narrow pane keep a complete set of two or three columns in sight. */
+@container ticketboard (width < 1050px) {
+  .ticket-board {
+    --board-lane-gap: 8px;
+  }
+  .board-column:not([data-folded]) {
+    min-width: 208px;
+  }
+}
+@container ticketboard (width < 980px) {
+  .ticket-board {
+    scroll-snap-type: x proximity;
+  }
+  .board-column:not([data-folded]) {
+    min-width: calc(
+      (100cqw - 2 * var(--board-gutter) - 2 * var(--board-lane-gap)) / 3
+    );
+    scroll-snap-align: start;
+  }
+}
+@container ticketboard (width < 706px) {
+  .board-column:not([data-folded]) {
+    min-width: calc(
+      (100cqw - 2 * var(--board-gutter) - var(--board-lane-gap)) / 2
+    );
+  }
+}
+@container ticketboard (width < 680px) {
+  .ticket-board {
+    --board-gutter: 12px;
+  }
+}
+@container ticketboard (width < 450px) {
+  .board-column:not([data-folded]) {
+    min-width: clamp(210px, calc(100cqw - 68px), 326px);
+  }
+}
+@container boardcolumn (width < 210px) {
+  .board-column-actions [data-slot="button"] {
+    width: 24px;
+    height: 24px;
+  }
+}
+
+/* Several tags take their own row; the context moves up above them. */
+.board-card-container:has(.board-card-tags[data-multi]) > .board-card-plan {
+  inset-block-end: 38px;
+  max-width: calc(100% - 28px);
+}
+.board-card-tags[data-multi] .ticket-row-tags {
+  justify-content: flex-start;
 }

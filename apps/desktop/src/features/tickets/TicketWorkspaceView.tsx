@@ -1095,7 +1095,11 @@ export function TicketWorkspaceView({
       compact={besideList}
       narrow={narrow}
       controls={
-        <PlanListControls workspace={workspace} filtersMenu={filtersMenu} />
+        <PlanListControls
+          workspace={workspace}
+          filtersMenu={filtersMenu}
+          onOpen={openTicketFromPlan}
+        />
       }
       {...(planMainObjectActive &&
         wayBack && {

@@ -432,6 +432,51 @@
 .ticket-availability {
   display: flex;
   align-items: center;
+  gap: 2px;
+}
+.ui-pane-header .ticket-availability {
+  position: relative;
+  margin-inline-start: 8px;
+  padding-inline-start: 9px;
+}
+.ui-pane-header .ticket-availability::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+}
+.ticket-availability .ui-button,
+.ticket-list .ui-pane-header-actions .ui-button {
+  height: 28px;
+  gap: 8px;
+  padding-inline: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.ticket-availability .ui-button svg,
+.ticket-list .ui-pane-header-actions .ui-button > svg {
+  flex: none;
+}
+.ticket-availability .ui-button[aria-pressed="true"],
+.ticket-availability .ui-button:hover,
+.ticket-list .ui-pane-header-actions .ui-button:hover {
+  color: var(--foreground);
+}
+/* The layout in use reads as a picker. */
+.ticket-list .ui-pane-header-actions .view-picker {
+  min-width: 88px;
+  margin-inline-start: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--recessed);
+  color: var(--foreground);
+}
+.view-picker > svg:last-child {
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
 }
 
 .ticket-list > .ticket-availability {

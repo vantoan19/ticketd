@@ -4655,30 +4655,6 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   height: 12px;
 }
 
-/* A board's content action uses the shared card surface and elevation. */
-.ui-button-card {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: flex-start;
-  gap: 6px;
-  width: 100%;
-  height: auto;
-  padding: 10px 12px 11px;
-  border-radius: var(--radius-card);
-  background: var(--card);
-  box-shadow: var(--shadow-card);
-  color: var(--foreground);
-  white-space: normal;
-  text-align: left;
-  user-select: none;
-}
-.ui-button-card:hover {
-  background: var(--card-hover);
-}
-.ui-button-card[aria-pressed="true"] {
-  background: var(--accent);
-}
 .ui-button[data-size="icon-card"] {
   width: 24px;
   height: 24px;

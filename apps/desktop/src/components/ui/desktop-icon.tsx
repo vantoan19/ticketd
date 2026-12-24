@@ -16,7 +16,7 @@ export function DesktopIcon({
   "data-icon": dataIcon,
 }: {
   name: DesktopIconName;
-  size?: 14 | 16 | 20;
+  size?: 13 | 14 | 16 | 20;
   label?: string;
   className?: string;
   "data-icon"?: "inline-start" | "inline-end";

@@ -1176,7 +1176,7 @@ test("empty ticket scopes follow one header rule without redundant captions", as
       within(header).queryByRole("button", { name: "Filters" }),
     ).toBeNull();
     expect(
-      within(header).queryByRole("button", { name: "Display" }),
+      within(header).queryByRole("button", { name: /^Display/ }),
     ).toBeNull();
   }
 });

@@ -1,16 +1,13 @@
-import { memo } from "react";
+import { memo, useState } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
-import { Disclosure } from "@/components/ui/disclosure";
 import { PaneHeaderButton } from "@/components/ui/list-header";
 import {
   Popover,
   PopoverContent,
   PopoverDescription,
-  PopoverHeader,
   PopoverTitle,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { Reference } from "@/components/ui/reference";
 import type { BrowseTicket, Ticket } from "@/lib/api/client";
 import { isFullTicket, readiness } from "./ticket-row";
 import type { BoardColumn } from "./useTicketBoard";
@@ -20,10 +17,13 @@ type Prerequisite = Ticket["prerequisites"][number];
 export const BoardUnlocks = memo(function BoardUnlocks({
   columns,
   tickets: ticketsProp,
+  onOpen,
 }: {
+  onOpen: (reference: string) => void;
   columns?: BoardColumn[] | undefined;
   tickets?: BrowseTicket[] | undefined;
 }) {
+  const [open, setOpen] = useState(false);
   const tickets = columns
     ? columns.flatMap((column) => column.tickets)
     : (ticketsProp ?? []);
@@ -50,70 +50,97 @@ export const BoardUnlocks = memo(function BoardUnlocks({
     groups.set(prerequisite.reference, group);
   }
   if (!groups.size) return null;
+  const openTicket = (reference: string) => {
+    setOpen(false);
+    // The popover returns focus to its button before the ticket takes it.
+    requestAnimationFrame(() => onOpen(reference));
+  };
 
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <PaneHeaderButton
-          icon={<DesktopIcon name="LockOpen" />}
+          data-unlocks=""
+          icon={<DesktopIcon name="Waypoints" />}
           label="Unlocks"
         />
       </PopoverTrigger>
-      <PopoverContent align="end" aria-label="Unlocks">
+      <PopoverContent
+        align="end"
+        aria-label="What this work unlocks"
+        className="board-unlocks"
+      >
         <div className="board-unlocks-content q-scroll">
-          <PopoverHeader>
-            <PopoverTitle>Unlocks</PopoverTitle>
-            <PopoverDescription>
-              First unresolved prerequisite for each loaded blocked ticket.
-            </PopoverDescription>
-          </PopoverHeader>
-          {[...groups.values()].map(({ prerequisite, dependents }) => {
-            const column = columns?.find(
-              ({ status }) => status === prerequisite.status,
-            );
-            const loaded = loadedReferences.has(prerequisite.reference);
-            const note = prerequisite.trashed
-              ? "In Trash"
-              : loaded
-                ? null
-                : column?.current && !column.hasNextPage && !column.loading
-                  ? "Outside the current Board results"
-                  : columns
-                    ? "Not among the loaded cards"
-                    : "Not among the loaded tickets";
-            return (
-              <div key={prerequisite.reference}>
-                <Disclosure
-                  variant="caption"
-                  label={
-                    <>
-                      <Reference>{prerequisite.reference}</Reference>{" "}
-                      {prerequisite.title}
-                    </>
-                  }
-                  count={dependents.length}
-                >
-                  <ul className="board-unlocks-dependents">
-                    {dependents.map(({ ticket, remaining }) => (
-                      <li key={ticket.id}>
-                        <Reference>{ticket.reference}</Reference> {ticket.title}
-                        {remaining > 0 && (
-                          <PopoverDescription>
-                            {remaining === 1
-                              ? "1 other prerequisite remains"
-                              : `${remaining} other prerequisites remain`}
-                          </PopoverDescription>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </Disclosure>
-                {note && <PopoverDescription>{note}</PopoverDescription>}
-              </div>
-            );
-          })}
+          <PopoverTitle>Unlocks</PopoverTitle>
+          <PopoverDescription className="board-unlocks-note">
+            Finish the first ticket to unblock the next.
+          </PopoverDescription>
+          {[...groups.values()].map(({ prerequisite, dependents }) => (
+            <ul key={prerequisite.reference} className="board-unlocks-group">
+              <li>
+                <UnlockRow
+                  icon="LockOpen"
+                  reference={prerequisite.reference}
+                  detail={[
+                    prerequisite.status,
+                    prerequisite.trashed
+                      ? "In Trash"
+                      : !loadedReferences.has(prerequisite.reference) &&
+                        "Outside this view",
+                  ]}
+                  title={prerequisite.title}
+                  onOpen={openTicket}
+                />
+              </li>
+              {dependents.map(({ ticket, remaining }) => (
+                <li key={ticket.id}>
+                  <UnlockRow
+                    icon="ArrowRight"
+                    reference={ticket.reference}
+                    detail={[
+                      ticket.status,
+                      remaining === 1 && "1 other prerequisite remains",
+                      remaining > 1 &&
+                        `${remaining} other prerequisites remain`,
+                    ]}
+                    title={ticket.title}
+                    onOpen={openTicket}
+                  />
+                </li>
+              ))}
+            </ul>
+          ))}
         </div>
       </PopoverContent>
     </Popover>
   );
 });
+
+function UnlockRow({
+  icon,
+  reference,
+  detail,
+  title,
+  onOpen,
+}: {
+  icon: "LockOpen" | "ArrowRight";
+  reference: string;
+  detail: (string | false)[];
+  title: string;
+  onOpen: (reference: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="board-unlocks-row"
+      onClick={() => onOpen(reference)}
+    >
+      <DesktopIcon name={icon} />
+      <span>
+        <small>{[reference, ...detail].filter(Boolean).join(" · ")}</small>
+        <strong>{title}</strong>
+      </span>
+      <DesktopIcon name="ArrowUpRight" />
+    </button>
+  );
+}

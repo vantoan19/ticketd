@@ -19,7 +19,7 @@
   animation: skeleton-appear var(--dur-enter) var(--ease-out) both;
 }
 .board-column-fold {
-  border-radius: var(--radius);
+  border-radius: inherit;
   color: var(--muted-foreground);
 }
 .board-column-fold:hover {
@@ -31,19 +31,29 @@
   outline-offset: -2px;
 }
 .board-column-fold-label {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   font-weight: 500;
+}
+.board-column-fold [data-slot="count"] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-card-well.board-column[data-folded] {
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 .board-column-header {
   color: var(--muted-foreground);
 }
 .board-column-header h2 {
   color: var(--foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 600;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 500;
 }
-.board-column-header > span {
-  font-size: var(--text-caption);
+.board-column-header > [data-slot="count"] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .board-column-header > .status-glyph[data-status="In progress"] {
   color: var(--icon-caution);
@@ -54,8 +64,88 @@
 .board-column-header > .status-glyph[data-status="Done"] {
   color: var(--icon-positive);
 }
-.board-card-container > [data-board-reference]:not(:focus-visible) {
-  box-shadow: none;
+.board-unlocks-note {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.board-unlocks-group + .board-unlocks-group {
+  border-top: 1px solid var(--hairline);
+}
+.board-unlocks-row {
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.board-unlocks-row:hover {
+  background: var(--hover);
+}
+.board-unlocks-row small {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.board-unlocks-row strong {
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.ui-button-card {
+  border-radius: var(--radius-card);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.board-card-container:is(:hover, :has(.board-card-look:focus-visible))
+  > [data-board-reference] {
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.board-card-container > [data-board-reference][aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--foreground);
+}
+.board-card-media {
+  border-radius: var(--radius);
+  background: var(--recessed);
+  color: var(--muted-foreground);
+}
+.board-card-look {
+  border-radius: var(--tag-radius);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  font-weight: 400;
+  line-height: var(--text-caption-line);
+  cursor: pointer;
+}
+.board-card-look:is(:hover, :focus-visible) {
+  color: var(--foreground);
+}
+.board-card-look:is(:hover, :focus-visible) .board-card-media-name {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.board-card-look:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.board-card-expand {
+  border-radius: var(--radius-segment);
+  background: var(--popover);
+  color: var(--foreground);
+  box-shadow: var(--shadow-menu);
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.board-card-state:has(> [data-slot="status-dot"]) {
+  color: var(--icon-caution);
+}
+.board-card-status [data-slot="button"] {
+  color: var(--muted-foreground);
+}
+.board-card-status [data-slot="button"]:is(:hover, [data-state="open"]) {
+  color: var(--foreground);
+}
+.board-card-state:has(
+    > [data-slot="status-dot"]:is([data-tone="blocked"], [data-tone="unread"])
+  ) {
+  color: var(--muted-foreground);
 }
 .board-column-refused {
   white-space: nowrap;
@@ -65,8 +155,8 @@
 }
 .board-column-note {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 /* The hairline and the ring fade in and out as the pointer crosses columns. */
 .board-column-body,
@@ -102,9 +192,9 @@
 }
 .board-card-title {
   color: var(--foreground);
-  font-size: var(--text-ui);
+  font-size: var(--text-row);
   font-weight: 500;
-  line-height: var(--text-ui-line);
+  line-height: var(--text-row-line);
   text-wrap: pretty;
 }
 .board-card-footer,
