@@ -58,6 +58,7 @@ export function AttachmentRow({
   availabilityKnown,
   thumbnailStorage,
   open,
+  crowded = false,
   roving,
   onOpen,
   onRename,
@@ -79,6 +80,8 @@ export function AttachmentRow({
   availabilityKnown: boolean;
   thumbnailStorage: ThumbnailAvailability;
   open: boolean;
+  /** Hundreds of files: every row keeps to one line, the open one too. */
+  crowded?: boolean;
   roving: GroupedListItemProps;
   onOpen: () => void;
   onRename: () => void;
@@ -206,7 +209,7 @@ export function AttachmentRow({
             <span className="attachment-mrow-text">
               <FittedFilename
                 single
-                wrap={open}
+                wrap={open && !crowded}
                 className="attachment-mrow-name"
                 name={file.display_name}
                 query={query}

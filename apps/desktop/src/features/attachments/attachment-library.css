@@ -521,7 +521,11 @@
   .attachment-mrow-name,
 .attachment-workspace
   .attachment-stack-header:not([data-expanded])
-  .attachment-mrow-name[data-long] {
+  .attachment-mrow-name[data-long],
+.attachment-workspace
+  [data-crowded]
+  .attachment-stack-header:not([data-expanded])
+  .attachment-mrow-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
