@@ -1,0 +1,19 @@
+/* A Project's login: its one field with the label beside it. */
+.github-login-form {
+  padding: 4px 16px 12px;
+}
+.github-login-form [data-slot="field-group"] {
+  gap: 8px;
+}
+.github-login-form [data-slot="field"] {
+  display: grid;
+  grid-template-columns: 106px minmax(0, 1fr);
+  gap: 4px 8px;
+}
+.github-login-form [data-slot="field"] > [data-slot="field-label"] {
+  align-self: start;
+  padding-top: 7px;
+}
+.github-login-form [data-slot="field"] > :not(label) {
+  grid-column: 2;
+}
