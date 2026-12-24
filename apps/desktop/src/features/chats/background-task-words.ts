@@ -1,4 +1,10 @@
-import { Activity, Plug, Server, Terminal, Workflow } from "@/features/chats/icons";
+import {
+  Activity,
+  Plug,
+  Server,
+  Terminal,
+  Workflow,
+} from "@/features/chats/icons";
 import type { BackgroundTask, BackgroundTaskKind } from "./client";
 
 /** Kinds that stay up until stopped: they read "Monitoring", never "Running". */
