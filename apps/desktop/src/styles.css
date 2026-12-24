@@ -4894,6 +4894,7 @@ kbd,
 }
 [data-variant="palette"] [data-slot="command-input-wrapper"] kbd {
   min-width: 28px;
+  text-transform: capitalize;
 }
 @media (pointer: coarse) {
   [data-variant="palette"] [data-slot="command-item"] {
