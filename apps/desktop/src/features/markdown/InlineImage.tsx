@@ -232,6 +232,7 @@ export function AttachmentImage({
         <button
           type="button"
           className="markdown-image"
+          data-name={alt || undefined}
           aria-label={`Open ${label}`}
           onClick={(event) => {
             if (openInPane) openInPane(uri, label, event.currentTarget);

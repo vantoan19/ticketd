@@ -5,4 +5,4 @@
  * itself (`harness`) or ticketd waking it (`ticketd`), and the sub-agent whose finish it
  * follows when that is known.
  */
-export type TurnOriginView = { by: string; sub_agent?: string };
+export type TurnOriginView = { by: string, sub_agent?: string, };

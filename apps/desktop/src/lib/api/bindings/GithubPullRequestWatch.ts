@@ -3,14 +3,8 @@ import type { GithubPullRequest } from "./GithubPullRequest";
 import type { GithubPullRequestObservation } from "./GithubPullRequestObservation";
 import type { GithubPullRequestProblem } from "./GithubPullRequestProblem";
 
-export type GithubPullRequestWatch = {
-  key: GithubPullRequest;
-  observation: GithubPullRequestObservation | null;
-  fresh_until: string | null;
-  problem: GithubPullRequestProblem | null;
-  login: string | null;
-  /**
-   * The sidecar's attempt order as a decimal string for the desktop bridge.
-   */
-  attempt_order?: string;
-};
+export type GithubPullRequestWatch = { key: GithubPullRequest, observation: GithubPullRequestObservation | null, fresh_until: string | null, problem: GithubPullRequestProblem | null, login: string | null,
+/**
+ * The sidecar's attempt order as a decimal string for the desktop bridge.
+ */
+attempt_order?: string, };

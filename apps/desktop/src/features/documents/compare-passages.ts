@@ -64,6 +64,28 @@ function matches(from: string[], to: string[]): Map<number, number> {
 
 const HEADING = /^(#{2,6}) +(.*)$/;
 
+/** Where `after` says something `before` did not: the offset of every new block,
+ * and how many places they make (blocks next to each other under one heading are one change). */
+export function changedBlocks(
+  before: string,
+  after: string,
+): { offsets: number[]; changes: number } {
+  const now = blocks(after);
+  const kept = new Set(matches(blocks(before), now).values());
+  const offsets: number[] = [];
+  let changes = 0;
+  let from = 0;
+  now.forEach((block, index) => {
+    const at = after.indexOf(block, from);
+    from = at + block.length;
+    if (kept.has(index)) return;
+    offsets.push(at + block.search(/\S/));
+    // A new heading starts a change of its own, even below other new text.
+    if (index === 0 || kept.has(index - 1) || /^#{1,6} /.test(block)) changes++;
+  });
+  return { offsets, changes };
+}
+
 export function compareMarkdown(
   base: string,
   draft: string,

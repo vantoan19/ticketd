@@ -3,5 +3,4 @@
 /**
  * How a source is doing, decided here so clients only choose the wording.
  */
-export type SourceHealth =
-  "waiting" | "synced" | "delayed" | "unavailable" | "partial";
+export type SourceHealth = "waiting" | "synced" | "delayed" | "unavailable" | "partial";

@@ -6,29 +6,25 @@ import type { SyncValue } from "./SyncValue";
  * combine safely.
  */
 export type SyncConflictField = {
-  /**
-   * A header field name or `body`; `<section GUID>:<field>` inside an
-   * Activity or Implementation evidence section.
-   */
-  field: string;
-  base: SyncValue | null;
-  /**
-   * The value this Workspace holds now.
-   */
-  local: SyncValue | null;
-  remote: SyncValue | null;
-  /**
-   * The desktop the remote value came from, when its file names one.
-   */
-  remote_device: string | null;
-  /**
-   * When this device last changed the field. Known for the `title`, `body`,
-   * `status` and `trashed` of a ticket or Document, while version history keeps it.
-   */
-  local_changed_at: string | null;
-  /**
-   * When the storage received the file holding the remote value, if it could say.
-   */
-  remote_changed_at: string | null;
-  detected_at: string;
-};
+/**
+ * A header field name or `body`; `<section GUID>:<field>` inside an
+ * Activity or Implementation evidence section.
+ */
+field: string, base: SyncValue | null,
+/**
+ * The value this Workspace holds now.
+ */
+local: SyncValue | null, remote: SyncValue | null,
+/**
+ * The desktop the remote value came from, when its file names one.
+ */
+remote_device: string | null,
+/**
+ * When this device last changed the field. Known for the `title`, `body`,
+ * `status` and `trashed` of a ticket or Document, while version history keeps it.
+ */
+local_changed_at: string | null,
+/**
+ * When the storage received the file holding the remote value, if it could say.
+ */
+remote_changed_at: string | null, detected_at: string, };

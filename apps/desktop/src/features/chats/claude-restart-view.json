@@ -19,7 +19,10 @@
     "retention": "active",
     "activity": "idle",
     "restart_notice": {
-      "sub_agents": ["task_a", "task_b"],
+      "sub_agents": [
+        "task_a",
+        "task_b"
+      ],
       "resume": true
     },
     "problem": null,

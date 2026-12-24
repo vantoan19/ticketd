@@ -2,11 +2,7 @@
 import type { AttachmentDownload } from "./AttachmentDownload";
 
 export type SyncSettings = {
-  /**
-   * This desktop's name in the device registry; the computer name until set.
-   */
-  desktop_name: string;
-  device_code: string;
-  poll_interval_secs: number;
-  attachment_download: AttachmentDownload;
-};
+/**
+ * This desktop's name in the device registry; the computer name until set.
+ */
+desktop_name: string, device_code: string, poll_interval_secs: number, attachment_download: AttachmentDownload, };

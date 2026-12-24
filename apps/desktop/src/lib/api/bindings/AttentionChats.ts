@@ -4,7 +4,4 @@ import type { Summary } from "./Summary";
 /**
  * Fresh Active and Archived Chat lists from a single workspace pass for Inbox attention.
  */
-export type AttentionChats = {
-  active: Array<Summary>;
-  archived: Array<Summary>;
-};
+export type AttentionChats = { active: Array<Summary>, archived: Array<Summary>, };
