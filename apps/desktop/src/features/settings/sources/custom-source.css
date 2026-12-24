@@ -50,3 +50,7 @@
 .settings-list > .ui-empty > .ui-empty-actions {
   margin-top: 12px;
 }
+.ui-dialog:has(.program-facts) .dialog-shell-form > .absolute {
+  top: 14px;
+  right: 12px;
+}

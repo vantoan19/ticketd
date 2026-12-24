@@ -108,7 +108,7 @@ export function useAddCustomSource({
       description="It runs on this computer as you, with access to your files and the network."
       size="sm"
       primaryLabel={adding ? "Adding…" : "Add source"}
-      primaryIcon={<Plug />}
+      primaryIcon={<Plug size={14} />}
       blockedReason={adding ? "Adding…" : null}
       footerNote="Add only programs you trust."
       busy={adding}

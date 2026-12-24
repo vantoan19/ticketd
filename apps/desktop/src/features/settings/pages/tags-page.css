@@ -97,3 +97,12 @@
   width: 32px;
   height: 32px;
 }
+/* A tag's own page draws its mark at the header tile's size. */
+.settings-page-header .ticket-tag-marker svg {
+  width: 20px;
+  height: 20px;
+}
+.settings-page-header .ticket-tag-marker {
+  width: 20px;
+  height: 20px;
+}
