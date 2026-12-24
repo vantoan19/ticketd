@@ -4724,15 +4724,15 @@ button.web-source-pill {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.detail-actions > .chat-subagent-level {
+.detail-actions > [data-subagent-level] {
   gap: 4px;
   padding-inline: 8px;
 }
-.detail-actions > .chat-subagent-level > svg:first-child {
+.detail-actions > [data-subagent-level] > svg:first-child {
   width: 16px;
   height: 16px;
 }
-.detail-actions > .chat-subagent-level > svg:last-child {
+.detail-actions > [data-subagent-level] > svg:last-child {
   width: 12px;
   height: 12px;
 }

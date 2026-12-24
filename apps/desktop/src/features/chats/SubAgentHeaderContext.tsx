@@ -108,7 +108,7 @@ export function SubAgentHeaderContext({
           variant="ghost"
           size="compact-caption"
           data-header-context=""
-          className="chat-subagent-level"
+          data-subagent-level=""
           aria-label={`Sub-agent details, L${depth}`}
         >
           <GitBranch data-icon="inline-start" aria-hidden />
