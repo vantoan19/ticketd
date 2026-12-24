@@ -534,7 +534,7 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 280px;
+  grid-template-columns: minmax(0, 1fr) 300px;
   grid-template-rows: minmax(0, 1fr);
 }
 .flow-body[data-panel="none"] {
@@ -1284,6 +1284,33 @@
   padding: 8px;
   line-height: var(--text-row-line);
 }
+/* A flow's labels grow against their cards as the canvas is zoomed out. */
+[data-management-pane] .react-flow {
+  --text-flow-caption: calc(var(--text-caption) * var(--flow-label-scale, 1));
+  --text-flow-caption-line: calc(
+    var(--text-caption-line) * var(--flow-label-scale, 1)
+  );
+  --text-flow-ui: calc(var(--text-ui) * var(--flow-label-scale, 1));
+  --text-flow-ui-line: calc(var(--text-ui-line) * var(--flow-label-scale, 1));
+}
+
+[data-management-pane]
+  .flow-card
+  :is(.flow-card-kind, .flow-card-detail, .flow-card-status) {
+  font-size: var(--text-flow-caption);
+  line-height: var(--text-flow-caption-line);
+}
+
+[data-management-pane] .flow-card .flow-card-title {
+  font-size: var(--text-flow-ui);
+  line-height: var(--text-flow-ui-line);
+}
+
+/* Past 1.2 there is no room for the detail line, so it steps aside. */
+[data-management-pane] .flow-card .flow-card-detail {
+  max-height: calc((1.2 - var(--flow-label-scale, 1)) * 999px);
+}
+
 .flow-card-text {
   gap: 2px;
 }
@@ -1353,4 +1380,39 @@
 
 .auto-runs .auto-ref {
   font-variant-numeric: tabular-nums;
+}
+
+/* A choice sits beside its name, and a note runs under both. */
+[data-management-pane] .flow-panel-section:has(> button > .flow-pick-text),
+[data-management-pane] .flow-panel-section.auto-recovery {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+[data-management-pane] .flow-panel-section .flow-panel-note {
+  grid-column: 1 / -1;
+}
+[data-management-pane] .auto-recovery [data-slot="switch"] {
+  justify-self: end;
+}
+[data-management-pane] .flow-condition {
+  grid-template-columns: 76px minmax(0, 1fr) auto;
+}
+[data-management-pane] .flow-condition-value {
+  flex-direction: column;
+}
+/* To and From are one block. */
+[data-management-pane] .flow-panel-section + .flow-panel-next {
+  padding-top: 0;
+  border-top: 0;
+  margin-top: -8px;
+}
+[data-management-pane] .flow-condition {
+  align-items: start;
+}
+[data-management-pane] .flow-condition > strong {
+  color: var(--muted-foreground);
+  font-weight: 400;
+  line-height: 32px;
 }
