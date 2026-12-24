@@ -1,16 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 
-/** A line holding only an attachment picture. */
-const LONE_PICTURE =
-  /^[ \t]*!\[[^\]]*\]\(ticketd:\/\/attachment\/[^)\s]+\)[ \t]*$/gm;
-
 /** Two rows of four stay open; the rest wait behind one row. */
 const OPEN_PICTURES = 8;
-
-export function lonePictureCount(brief: string): number {
-  return brief.match(LONE_PICTURE)?.length ?? 0;
-}
 
 /**
  * Three pictures or more in one update stand in a grid with their names

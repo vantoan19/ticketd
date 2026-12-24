@@ -32,6 +32,7 @@ import {
   useSyncExternalStore,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import { LazyMarkdownEditor } from "@/features/markdown/LazyMarkdownEditor";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
@@ -97,8 +98,8 @@ import { ActivityScrollSection } from "./ActivityScrollSection";
 import { z } from "zod";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { editedUpdateFills, useOpenTicket } from "./open-ticket";
-import { lonePictureCount, UpdatePictures } from "./UpdatePictures";
-import { updateClampLines } from "./update-clamp";
+import { UpdatePictures } from "./UpdatePictures";
+import { lonePictureCount, updateClampLines } from "./update-clamp";
 import { NewUpdateDot } from "./NewUpdateDot";
 import { LatestUpdateSpineNode } from "./LatestUpdate";
 import { isNewUpdate } from "./ticket-seen-time";

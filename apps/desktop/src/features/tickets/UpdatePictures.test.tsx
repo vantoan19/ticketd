@@ -2,7 +2,8 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it } from "vitest";
-import { lonePictureCount, UpdatePictures } from "./UpdatePictures";
+import { lonePictureCount } from "./update-clamp";
+import { UpdatePictures } from "./UpdatePictures";
 
 it("counts pictures that stand on their own line", () => {
   const picture = "![Bag](ticketd://attachment/a)";
@@ -17,9 +18,9 @@ it("opens the pictures past the first two rows on request", async () => {
     </UpdatePictures>,
   );
   const note = container.firstElementChild;
-  expect(note).toHaveAttribute("data-pictures", "first");
+  expect(note?.getAttribute("data-pictures")).toBe("first");
   await userEvent.click(
     screen.getByRole("button", { name: "Show 13 more pictures" }),
   );
-  expect(note).toHaveAttribute("data-pictures", "all");
+  expect(note?.getAttribute("data-pictures")).toBe("all");
 });
