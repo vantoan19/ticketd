@@ -157,7 +157,7 @@
 /* The ticket's label: names that open each agent (DESIGN §7). */
 .ticket-agent-name,
 .ticket-agent-others {
-  font-weight: 600;
+  font-weight: 500;
   color: var(--foreground);
   text-decoration: underline;
   text-underline-offset: 3px;

@@ -316,7 +316,7 @@ button.ticket-more-tags:focus-visible {
   padding: 4px 8px 6px;
   color: var(--disabled-foreground);
   font-size: var(--text-caption);
-  font-weight: 600;
+  font-weight: 500;
   line-height: var(--text-caption-line);
 }
 .ui-popover[data-variant="tag-overflow"][data-tag-columns="2"] ul {

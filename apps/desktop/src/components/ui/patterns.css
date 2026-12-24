@@ -384,7 +384,7 @@
   min-width: 0;
   color: var(--foreground);
   font-size: var(--text-title);
-  font-weight: 600;
+  font-weight: 500;
   line-height: var(--text-title-line);
   letter-spacing: -0.6px;
   overflow-wrap: anywhere;
@@ -859,7 +859,7 @@
   font-size: var(--text-section);
   line-height: var(--text-section-line);
   letter-spacing: var(--text-section-tracking);
-  font-weight: 600;
+  font-weight: 500;
 }
 .ui-guide-lede {
   font-size: var(--text-doc);
