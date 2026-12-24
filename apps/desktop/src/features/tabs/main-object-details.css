@@ -166,8 +166,8 @@
 
 .main-details-section-chevron {
   flex: none;
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
   color: var(--muted-foreground);
   transition: transform var(--dur-lift) var(--ease-out);
 }
