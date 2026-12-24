@@ -487,7 +487,7 @@ test("ActivityDock focusTarget auto-selects and focuses card #2+ when matched", 
   expect(document.activeElement).toBe(heading);
 });
 
-test("approval card command well is single-line and horizontally scrollable with an inset tray and F2 footer", async () => {
+test("approval card command well wraps on a recessed tray and F2 footer", async () => {
   const approvalWithCommand: TranscriptItem = {
     ...approval,
     command: "npm test -- src/features/chats/ComposerCalm.test.tsx --run",
@@ -506,17 +506,15 @@ test("approval card command well is single-line and horizontally scrollable with
   expect(document.querySelector('[data-slot="approval-footer"]')).toBeTruthy();
 
   expect(chatsRoles).toMatch(
-    /\.chat-approval-command\s*\{[^}]*background:\s*var\(--well-tray\);[^}]*box-shadow:\s*var\(--shadow-tray\);/,
+    /\.chat-approval-command\s*\{[^}]*background:\s*var\(--recessed\);/,
   );
   expect(chatsRoles).toMatch(
-    /\.chat-approval-command > \.chat-out\s*\{[^}]*background:\s*transparent;[^}]*box-shadow:\s*none;[^}]*white-space:\s*pre;/,
+    /\.chat-approval-command > \.chat-out\s*\{[^}]*background:\s*transparent;[^}]*box-shadow:\s*none;[^}]*white-space:\s*pre-wrap;/,
   );
   expect(chatsCss).toMatch(
     /\.chat-approval-content\s*\{[^}]*padding:\s*12px 16px;/,
   );
-  expect(chatsCss).toMatch(
-    /\.chat-request-footer\s*\{[^}]*padding:\s*8px 16px;/,
-  );
+  expect(chatsCss).toMatch(/\.chat-request-footer\s*\{[^}]*padding:\s*8px;/);
   expect(chatsCss).toMatch(/\.chat-approval-command\s*\{[^}]*display:\s*flex;/);
   expect(chatsCss).toMatch(/\.chat-approval-copy\s*\{[^}]*position:\s*static;/);
 });

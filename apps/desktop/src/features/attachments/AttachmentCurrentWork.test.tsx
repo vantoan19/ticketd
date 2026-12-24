@@ -481,7 +481,9 @@ test.each([4, 1001])(
     expect(requests.map((ids) => ids.length)).toEqual([3]);
     expect(requests[0]).toEqual(["image-1", "image-2", "image-3"]);
 
-    const group = screen.getByRole("button", { name: `Release ${count}` });
+    const group = screen.getByRole("button", {
+      name: `Release ${count.toLocaleString("en-US")}`,
+    });
     group.focus();
     fireEvent.keyDown(group, { key: "ArrowDown" });
     expect(document.activeElement).toBe(stack);

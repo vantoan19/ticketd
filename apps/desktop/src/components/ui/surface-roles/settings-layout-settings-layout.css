@@ -87,6 +87,8 @@
   color: var(--muted-foreground);
 }
 .ui-section-header[data-variant="settings"] > :is(h2, h3, h4) {
+  display: flex;
+  align-items: center;
   font-size: var(--text-row);
   font-weight: 500;
   line-height: var(--text-row-line);
@@ -218,7 +220,10 @@
   background: var(--hover);
 }
 /* A quiet button under a name starts on the same edge as the name. */
-.settings-page .ui-badge:where(:not(.ui-badge-filled, .settings-page-lede *)) {
+.settings-page
+  .ui-badge:where(
+    :not(.ui-badge-filled, .settings-page-lede *, .settings-page-title-line *)
+  ) {
   --badge-radius: 4px;
   border-radius: var(--badge-radius);
 }
@@ -316,9 +321,7 @@
 .settings-page .settings-list-row > .agent-mark-frameless {
   color: var(--icon-foreground);
 }
-/* Desktop 73 draws an 8px dot beside a word, and keeps a failed one at 6px. */
-.settings-page
-  [data-slot="status-label"]
-  > [data-slot="status-dot"]:not([data-tone="blocked"]) {
+/* Desktop 73 draws an 8px dot beside a word. */
+.settings-page [data-slot="status-label"] > [data-slot="status-dot"] {
   --status-dot-size: 8px;
 }
