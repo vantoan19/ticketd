@@ -73,6 +73,7 @@ import { RecordChipMenu } from "@/components/ui/record-link-menu";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import { CopyButton } from "@/components/ui/copy-button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   ChatSendToChatProvider,
   TranscriptMarkdown,
@@ -658,6 +659,7 @@ function ReplyActions({
         text={item.text}
         label="Copy response"
         caption="Copy"
+        icon={<DesktopIcon name="Copy" size={12} />}
         className={TURN_ACTION}
       />
       {!readOnly && (

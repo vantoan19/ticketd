@@ -755,7 +755,10 @@
 }
 .chat-ai [data-chat-file-opener] .file-card {
   width: 100%;
-  margin-block: 16px 0;
+  margin-block: 16px 4px;
+}
+.chat-ai [data-chat-file-opener] .file-card-band {
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
 }
 /* A file card keeps its own space: the text around it adds none. */
 .chat-ai .markdown-document > [data-cards],
@@ -2780,8 +2783,16 @@ button.web-source-pill {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.chat-subagent .chat-step-words[data-line] > .chat-subagent-model {
-  flex: 0 1 auto;
+/* A sub-agent row reads like a step. The model stays in its own view, and while
+   it runs the mark is the spinner. */
+.chat-subagent-row .chat-subagent-model {
+  display: none;
+}
+.chat-subagent[data-running] > .chat-row-icon:first-child {
+  display: none;
+}
+.chat-subagent[data-running] > .chat-subagent-lines + .chat-row-icon {
+  order: -1;
 }
 .chat-subagent-meta {
   flex: none;
@@ -3127,7 +3138,7 @@ button.web-source-pill {
 [data-chat-sidebar] {
   position: relative;
   display: flex;
-  flex: 0 0 260px;
+  flex: 0 0 var(--record-inspector-width);
   flex-direction: column;
   min-width: 0;
   min-height: 0;
@@ -3152,10 +3163,10 @@ button.web-source-pill {
 .chat-details-popover {
   position: absolute;
   top: 52px;
-  right: 44px;
-  width: 320px;
+  right: min(40px, calc(100% - var(--record-inspector-width) + 8px));
+  width: var(--record-inspector-width);
   max-width: calc(100% - 24px);
-  max-height: calc(100% - 66px);
+  max-height: calc(100% - 68px);
   z-index: 30;
   display: flex;
   flex-direction: column;
@@ -3449,15 +3460,15 @@ button.web-source-pill {
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  /* Design v4 .rail: padding-bottom 8px (shell metrics: tabs/main-object-details.css). */
-  padding: 0 0 8px;
+  padding: 0 0 12px;
 }
 
 .rail-section[data-chat-rail],
 [data-chat-rail] .rail-section {
-  padding: 12px 0 8px;
-  /* The label row and the rows touch (the ticket rail's .rail-section gaps 4px). */
-  gap: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 12px 0;
 }
 
 [data-chat-rail] .rail-section + .rail-section {
@@ -3476,29 +3487,31 @@ button.web-source-pill {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  /* Design v4 .rsh: a 24px label row, rows follow directly. */
-  height: 24px;
-  padding-inline: 16px;
+  height: 30px;
+  margin-inline: 8px;
+  padding-inline: 8px;
 }
 
 [data-chat-rail] .rail-section-toggle {
   display: inline-flex;
+  flex: 1;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
+  height: 30px;
   min-width: 0;
   padding: 0;
 }
 
 [data-chat-rail] .rail-section > .rail-section-toggle {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: 4px;
-  width: 100%;
-  /* Design v4 .rsh: a 24px label row with a 16px inset. */
-  height: 24px;
+  gap: 8px;
+  width: calc(100% - 16px);
+  height: 30px;
   min-width: 0;
-  margin: 0;
-  padding: 0 16px;
+  margin: 0 8px;
+  padding: 0 8px;
   border: 0;
   border-radius: var(--radius);
   text-align: start;
@@ -3507,8 +3520,10 @@ button.web-source-pill {
 
 [data-chat-rail] .rail-section-chevron {
   flex: none;
-  width: 14px;
-  height: 14px;
+  order: -1;
+  width: 12px;
+  height: 12px;
+  margin-inline: 2px;
   color: var(--muted-foreground);
   transition: transform var(--dur-lift) var(--ease-out);
 }
@@ -3543,15 +3558,22 @@ button.web-source-pill {
 
 [data-chat-rail] .rail-list,
 [data-chat-rail] .rail-sublist {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+[data-chat-rail] .rail-list[hidden] {
+  display: none;
+}
+
 [data-chat-rail] .rail-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: calc(100% - 16px);
   height: 30px;
   min-height: 30px;
@@ -3561,20 +3583,13 @@ button.web-source-pill {
   text-align: start;
 }
 
-/* The default view needs no mark: Design v4 draws Main Chat as an ordinary row. */
-[data-chat-rail] .rail-row[data-chat-tree-select="main"][aria-current] {
-  background: transparent;
-}
-
-[data-chat-rail] .rail-row[data-chat-tree-select="main"][aria-current]:hover {
-  background: var(--well);
-}
-
-/* Design v4 .rr.sub: what Main Chat started (its tasks, its sub-agents and
-   theirs) is the same row, padded to 32px. */
-[data-chat-rail] .rail-list[data-live] .rail-row,
+/* Work started by a sub-agent stands one step in from it, at most two steps. */
 [data-chat-rail] .rail-sublist .rail-row {
-  padding-inline-start: 32px;
+  padding-inline-start: 24px;
+}
+
+[data-chat-rail] .rail-sublist .rail-sublist .rail-row {
+  padding-inline-start: 40px;
 }
 
 [data-chat-rail] .rail-row-icon {
@@ -3588,8 +3603,8 @@ button.web-source-pill {
 
 [data-chat-rail] .rail-row-icon > svg {
   display: block;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
 }
 
 [data-chat-rail] .rail-row-label {
@@ -3613,8 +3628,7 @@ button.web-source-pill {
 [data-chat-rail] .rail-plan-bar {
   width: calc(100% - 32px);
   height: 4px;
-  /* Design v4 .rail .rs .pbar: no gaps between segments, a pill track. */
-  margin: 6px 16px 10px;
+  margin: 8px 16px;
   gap: 0;
   border-radius: var(--radius-pill);
 }
@@ -3630,9 +3644,25 @@ button.web-source-pill {
 [data-chat-rail] .rail-row-more {
   display: flex;
   align-items: center;
-  width: 100%;
-  height: 28px;
-  padding-inline: 42px 16px;
+  width: calc(100% - 16px);
+  height: 30px;
+  margin-inline: 8px;
+  padding-inline: 32px 8px;
+}
+
+[data-chat-rail] .rail-row-more > .chat-chevron {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-inline-start: 4px;
+}
+
+[data-chat-rail] .rail-row-more[aria-expanded="true"] > .chat-chevron {
+  transform: rotate(90deg);
+}
+
+[data-chat-rail] .rail-sublist .rail-row-more {
+  padding-inline-start: 48px;
 }
 
 [data-chat-rail] .rail-tree-empty,

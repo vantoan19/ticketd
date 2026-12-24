@@ -564,7 +564,6 @@ export function RightChatSidebar({
     previewFromDrawer.current = drawerHost !== null;
     onPreview(file, opener);
   };
-  const hasActivity = !!(branches.length || chat.background_tasks.length);
   const plan = runningPlan(items);
   const hasPlan = !!plan?.steps.length;
   const currentStep =
@@ -761,15 +760,13 @@ export function RightChatSidebar({
                 Details
               </h2>
             )}
-            {detailsMode !== "column" && (
-              <IconButton
-                size="icon-compact"
-                label="Close Details"
-                onClick={close}
-              >
-                <X aria-hidden="true" />
-              </IconButton>
-            )}
+            <IconButton
+              size="icon-compact"
+              label="Close Details"
+              onClick={close}
+            >
+              <X aria-hidden="true" />
+            </IconButton>
           </div>
         )}
         <div
@@ -783,18 +780,16 @@ export function RightChatSidebar({
             );
           }}
         >
-          {hasActivity && (
-            <SubAgentTree
-              chat={chat}
-              items={items}
-              branches={branches}
-              selected={selected}
-              select={select}
-              openFile={openPreview}
-              state={tree}
-              setState={setTree}
-            />
-          )}
+          <SubAgentTree
+            chat={chat}
+            items={items}
+            branches={branches}
+            selected={selected}
+            select={select}
+            openFile={openPreview}
+            state={tree}
+            setState={setTree}
+          />
           {fileCount > 0 && (
             <section className="rail-section" aria-label="Files">
               <button

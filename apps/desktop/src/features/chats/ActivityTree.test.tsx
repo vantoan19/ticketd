@@ -108,6 +108,7 @@ test("the section header is quiet without count pills, uses borderless radio lin
   expect(
     leaf(/^Long-running Dev server on port 3000, monitoring$/),
   ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /^\d+ finished$/ }));
   expect(leaf(/^Shell Lint the API, failed$/).textContent).toContain("Failed");
   expect(leaf(/^Shell Seed the test database, stopped$/).textContent).toContain(
     "Stopped",
@@ -126,59 +127,41 @@ test("the section header is quiet without count pills, uses borderless radio lin
   ).toBeTruthy();
 });
 
-test("running tasks come first, and an owner's tasks come before its child sub-agents", () => {
+test("running work comes first in the order it started, then finished behind one line", () => {
   show(claudeTasks());
+  expect(
+    screen.queryByRole("button", { name: /^Shell Build the docs/ }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /^\d+ finished$/ }));
   const names = screen
     .getAllByRole("button", {
       name: /^(Shell|Monitor|Long-running|MCP task|Workflow|Background task)|Check|Main Chat/,
     })
     .map((button) => button.getAttribute("aria-label") ?? button.textContent);
   const at = (text: RegExp) => names.findIndex((name) => text.test(name ?? ""));
-  // Running tasks list newest first, like the finished ones; a monitor keeps its place.
-  const startedAgo = (title: string) =>
-    Date.now() -
-    Date.parse(
-      claudeTasks().chat.chat.background_tasks.find(
-        (one) => one.title === title,
-      )!.started_at,
-    );
-  expect(startedAgo("Watch the deploy log")).toBeGreaterThan(
-    startedAgo("Run the API tests"),
-  );
-  expect(at(/Run the API tests/)).toBeLessThan(at(/Watch the deploy log/));
-  expect(at(/Dev server on port 3000/)).toBeLessThan(at(/Build the docs/));
+  expect(at(/Watch the deploy log/)).toBeLessThan(at(/Run the API tests/));
   expect(at(/Run the API tests/)).toBeLessThan(at(/Build the docs/));
-  expect(at(/Watch the deploy log/)).toBeLessThan(at(/Build the docs/));
-  // The sub-agent's own task is listed under it, after the Main Chat's tasks.
-  expect(at(/Index the repository/)).toBeGreaterThan(at(/Build the docs/));
+  expect(at(/Dev server on port 3000/)).toBeLessThan(at(/Build the docs/));
 });
 
-test("an owner lists the latest five finished tasks and folds the rest behind Show N earlier tasks", () => {
+test("the Main Chat lists eight running rows, then offers the rest", () => {
   const base = claudeTasks();
-  const finished: BackgroundTask[] = Array.from({ length: 8 }, (_, index) => ({
-    ...base.chat.chat.background_tasks[1]!,
-    id: `done-${index}`,
-    title: `Finished job ${index + 1}`,
-    ended_at: new Date(1_700_000_000_000 + index * 1000).toISOString(),
+  const running: BackgroundTask[] = Array.from({ length: 11 }, (_, index) => ({
+    ...base.chat.chat.background_tasks[0]!,
+    id: `run-${index}`,
+    title: `Running job ${index + 1}`,
+    state: "running",
+    started_at: new Date(1_700_000_000_000 + index * 1000).toISOString(),
   }));
-  show(base, { tasks: finished });
-  expect(
-    screen.getAllByRole("button", { name: /^Shell Finished job/ }),
-  ).toHaveLength(5);
-  // The latest finish shows; the oldest are held back.
-  expect(screen.queryByRole("button", { name: /Finished job 1,/ })).toBeNull();
-  expect(leaf(/Finished job 8,/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Show 3 earlier tasks" }));
-  expect(
-    screen.getAllByRole("button", { name: /^Shell Finished job/ }),
-  ).toHaveLength(8);
-  fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
-  expect(
-    screen.getAllByRole("button", { name: /^Shell Finished job/ }),
-  ).toHaveLength(5);
+  show(base, { tasks: running, agents: false });
+  const rows = () =>
+    screen.queryAllByRole("button", { name: /^Shell Running job/ });
+  expect(rows()).toHaveLength(8);
+  fireEvent.click(screen.getByRole("button", { name: "Show 3 more running" }));
+  expect(rows()).toHaveLength(11);
 });
 
-test("a finished sub-agent that owns a running task stays out of the earlier fold", () => {
+test("a finished sub-agent that owns a running task stays out of the finished line", () => {
   const base = claudeTasks();
   const first = base.chat.chat.sub_agents[0]!;
   const agents = Array.from({ length: 7 }, (_, index) => ({
@@ -209,8 +192,8 @@ test("a finished sub-agent that owns a running task stays out of the earlier fol
   };
   show(fixture, { tasks: [owned] });
   expect(screen.getByText("Finished agent 0")).toBeTruthy();
-  // The other five oldest-but-one finished agents past the cap are held back.
-  expect(screen.getByRole("button", { name: "Show 1 earlier" })).toBeTruthy();
+  // The finished agents fold into one line.
+  expect(screen.getByRole("button", { name: "6 finished" })).toBeTruthy();
 });
 
 test("Live keeps running work, Tasks lists owners with their tasks", () => {
@@ -220,7 +203,7 @@ test("Live keeps running work, Tasks lists owners with their tasks", () => {
   expect(
     screen.queryByRole("button", { name: /^Shell Build the docs/ }),
   ).toBeNull();
-  expect(screen.queryByRole("button", { name: /Show \d+ earlier/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /\d+ finished/ })).toBeNull();
   fireEvent.click(filter("Tasks"));
   expect(screen.getByText("Main Chat")).toBeTruthy();
   expect(screen.getByText("L1")).toBeTruthy();

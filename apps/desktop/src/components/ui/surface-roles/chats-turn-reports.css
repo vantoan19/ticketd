@@ -15,6 +15,8 @@
   line-height: var(--text-ui-line);
 }
 .chat-plan-title {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   font-weight: 500;
 }
 .chat-plan-note {
@@ -23,6 +25,9 @@
 }
 .chat-plan-steps {
   list-style: none;
+}
+.chat-plan-steps li[data-done] {
+  color: var(--muted-foreground);
 }
 .chat-plan-steps li > svg {
   color: var(--muted-foreground);
@@ -92,6 +97,7 @@ button.chat-file-main:focus-visible {
   color: var(--foreground);
   font-family: var(--font-mono);
   font-size: var(--text-code);
+  line-height: var(--text-code-line);
   font-weight: 400;
   white-space: nowrap;
 }
