@@ -3705,7 +3705,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 }
 :is(.markdown-document, .rich-document) :not(pre) > code {
   background: var(--recessed);
-  border-radius: var(--radius-segment);
+  border-radius: calc(var(--radius-segment) - 1px);
   box-shadow: var(--shadow-tray);
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
@@ -3880,7 +3880,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .rich-document li > input[type="checkbox"] {
   width: 18px;
   height: 18px;
-  border-radius: var(--radius-segment);
+  border-radius: calc(var(--radius-segment) - 1px);
   box-shadow: inset 0 0 0 1.5px var(--control-boundary);
 }
 /* Forced colours drop backgrounds and box shadows, and the tick's mask takes its
@@ -5516,12 +5516,6 @@ kbd,
       no-repeat local,
     linear-gradient(to left, var(--accent), transparent) right / 16px 100%
       no-repeat scroll;
-}
-.document-workspace
-  .document-body
-  :is(.markdown-document, .rich-document)
-  :is(.markdown-check, [type="checkbox"]) {
-  border-radius: calc(var(--radius-segment) - 1px);
 }
 .document-workspace .document-body .md-callout-head,
 .document-workspace .document-body .md-callout-body {

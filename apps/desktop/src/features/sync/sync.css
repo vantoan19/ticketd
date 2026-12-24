@@ -69,17 +69,51 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-@media (max-width: 767px) {
-  .sync-track,
-  .sync-track li {
-    gap: 4px;
-  }
+@container cfg-column (width < 600px) {
   .sync-track li:not(:last-child)::after {
     min-width: 4px;
   }
   .sync-track-label {
-    min-width: min-content;
     white-space: normal;
+  }
+  .settings-page .settings-sync .settings-list-row:has(.sync-field) {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .settings-page
+    .settings-sync
+    .settings-list-row:has(.sync-field)
+    .settings-list-row-main {
+    flex-basis: 100%;
+  }
+  .settings-page .settings-sync .sync-field-control {
+    flex-wrap: wrap;
+  }
+}
+@container cfg-column (width < 485px) {
+  .settings-page .sync-track {
+    display: grid;
+    grid-template-columns: 1fr 1.55fr 1fr 1fr;
+    align-items: start;
+    gap: 8px;
+  }
+  .settings-page .sync-track li {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    overflow-wrap: anywhere;
+  }
+  .settings-page .sync-track li::after {
+    display: none;
+  }
+  .settings-page .sync-track li::before {
+    width: 18px;
+    height: 18px;
+  }
+}
+@media (max-width: 515px) {
+  .settings-page .sync-track {
+    margin-top: 24px;
   }
 }
 .settings-sync
@@ -256,4 +290,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.sync-block #s3-profile > svg,
+.sync-block .settings-list-row:has(#s3-bucket) .ui-button > svg {
+  opacity: 0.5;
 }

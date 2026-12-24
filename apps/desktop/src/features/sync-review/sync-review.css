@@ -41,7 +41,7 @@
   padding: 12px;
   border: 0;
   border-radius: var(--radius-card);
-  background: var(--background);
+  background: var(--popover);
   box-shadow: inset 0 0 0 1px var(--input);
   color: var(--foreground);
   font-size: var(--text-ui);
@@ -67,7 +67,7 @@
 }
 .sync-compare [data-state="checked"] [data-slot="choice-tile-radio"] {
   box-shadow: inset 0 0 0 4px var(--primary);
-  background: var(--background);
+  background: var(--popover);
 }
 /* A value is the tile's title: long text reads at body weight. */
 .sync-value {
@@ -113,6 +113,7 @@
   line-height: var(--text-body-line);
 }
 .sync-compare .sync-body :is(ins, del) {
+  border-radius: var(--radius-xs);
   padding: 0;
   text-underline-offset: 2px;
   text-decoration-thickness: 1px;

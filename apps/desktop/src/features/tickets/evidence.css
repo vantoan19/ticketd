@@ -314,6 +314,18 @@
   .evidence-item-actions {
   grid-column: 3;
 }
+/* The kind stands beside both lines, as tall as the two together. */
+:where(.ticket-detail[data-width~="max-480"])
+  .evidence-proof-tray
+  .evidence-item {
+  row-gap: 0;
+}
+:where(.ticket-detail[data-width~="max-480"])
+  .evidence-proof-tray
+  .evidence-kind-icon {
+  grid-area: 1 / 1 / span 2;
+  align-self: center;
+}
 @media (hover: none) {
   :where(
       .ticket-detail[data-width~="max-480"],

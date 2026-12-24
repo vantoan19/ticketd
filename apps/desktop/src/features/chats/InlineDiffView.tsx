@@ -9,7 +9,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { Plus, X } from "@/features/chats/icons";
+import { Plus, RefreshCw, X } from "@/features/chats/icons";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import {
@@ -59,11 +59,19 @@ function lineLocationLabel(line: number, side: DiffReviewSide) {
   return `Line ${line} (${side === "old" ? "removed" : "new"})`;
 }
 
+/** The unchanged lines a file's diff leaves out before one of its hunks. */
+function foldedBefore(hunks: ChatFileDiff["hunks"], index: number) {
+  const previous = hunks[index - 1];
+  const from = previous ? previous.new_start + previous.new_count : 1;
+  return (hunks[index]?.new_start ?? from) - from;
+}
+
 function DiffLineAnnotations({
   chatId,
   path,
   displayLine,
   lineComments,
+  lineText,
   openDraft,
   draftBody,
   draftInputRef,
@@ -76,6 +84,8 @@ function DiffLineAnnotations({
   path: string;
   displayLine: number | undefined;
   lineComments: readonly DiffReviewComment[] | undefined;
+  /** What the line says now. */
+  lineText: string;
   openDraft: OpenDraft | null;
   draftBody: string;
   draftInputRef: RefObject<HTMLTextAreaElement | null>;
@@ -103,7 +113,8 @@ function DiffLineAnnotations({
             <div key={comment.id} className="diff-review-comment">
               <div className="diff-review-comment-head">
                 <span className="diff-review-meta">
-                  {lineLocationLabel(comment.line, comment.side)}
+                  Line {comment.line}
+                  {comment.side === "old" && " (removed)"}
                 </span>
                 <IconButton
                   type="button"
@@ -119,6 +130,15 @@ function DiffLineAnnotations({
                   <X aria-hidden />
                 </IconButton>
               </div>
+              {comment.lineText !== lineText && (
+                <>
+                  <p className="diff-review-moved">
+                    <RefreshCw size={14} aria-hidden />
+                    This line changed after you wrote this. It was
+                  </p>
+                  <code className="diff-review-was">{comment.lineText}</code>
+                </>
+              )}
               <p className="diff-review-body">{comment.body}</p>
             </div>
           ))}
@@ -461,7 +481,19 @@ export function InlineDiffView({
       )}
       {diff.hunks.map((hunk, index) => (
         <Fragment key={index}>
-          <div className="diff-hunk-header block bg-accent text-foreground">{`@@ -${hunk.old_start},${hunk.old_count} +${hunk.new_start},${hunk.new_count} @@`}</div>
+          {/* A file's own tab counts what it leaves out; a patch in the
+              conversation shows its hunk headers as they are. */}
+          {showFileHeaders ? (
+            <div className="diff-hunk-header block bg-accent text-foreground">{`@@ -${hunk.old_start},${hunk.old_count} +${hunk.new_start},${hunk.new_count} @@`}</div>
+          ) : (
+            foldedBefore(diff.hunks, index) > 0 && (
+              <div className="diff-hunk-header diff-fold">
+                {foldedBefore(diff.hunks, index) === 1
+                  ? "1 unchanged line"
+                  : `${foldedBefore(diff.hunks, index).toLocaleString("en-US")} unchanged lines`}
+              </div>
+            )
+          )}
           {hunk.lines.map((line, lineIndex) => {
             const info = numberedHunks.mapped[index]?.[lineIndex];
             const isTarget =
@@ -545,6 +577,7 @@ export function InlineDiffView({
                     path={diff.path}
                     displayLine={displayLine}
                     lineComments={lineComments}
+                    lineText={line.text}
                     openDraft={isDraftOpen ? draft : null}
                     draftBody={draft?.body ?? ""}
                     draftInputRef={draftInputRef}
