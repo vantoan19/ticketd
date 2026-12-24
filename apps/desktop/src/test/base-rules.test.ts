@@ -198,7 +198,7 @@ it("FloatingPromptCard uses the elevated popover surface tokens", () => {
   );
   expect(card?.body).toContain("background: var(--popover)");
   expect(card?.body).toContain("border-radius: var(--radius-panel)");
-  expect(card?.body).toContain("box-shadow: var(--shadow-modal)");
+  expect(card?.body).toContain("box-shadow: var(--shadow-menu)");
 });
 
 it("DialogShell uses the transparent F2 Edge-to-Edge Hairline footer and 1px compact header hairline", () => {
