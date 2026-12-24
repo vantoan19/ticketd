@@ -1281,6 +1281,11 @@
   border: 0;
   box-shadow: var(--shadow-modal);
 }
+/* A dialog floats one step above the page, like a menu; a sheet and the file
+   viewer stay on the page's own ground. */
+.ui-dialog:not([data-size="viewer"]) {
+  background: var(--popover);
+}
 .ui-sheet[data-side="left"] {
   border-radius: 0 var(--radius-panel) var(--radius-panel) 0;
 }

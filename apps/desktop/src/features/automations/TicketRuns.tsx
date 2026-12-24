@@ -215,20 +215,22 @@ export function TicketRunsSection({ runs }: { runs: TicketRun[] }) {
   const openRun = useContext(RunNavigation);
   if (runs.length === 0) return null;
   return (
-    <RailSection label="Runs">
+    <RailSection label="Runs" count={runs.length}>
       <ul className="ticket-runs">
         {runs.map((run) => (
           <li key={run.id}>
             <button
               type="button"
               className="ticket-run"
+              data-run-state={run.needs_you ? "needs_attention" : run.status}
               onClick={() => openRun?.(run.id)}
             >
-              <span className="ticket-run-name">{nameOf(run)}</span>
-              <span className="ticket-run-state">
+              <span className="ticket-run-mark">
                 <RunMark run={run} />
-                {runStatusText(run)} · {chatTime(run.created_at)}
               </span>
+              <span className="ticket-run-name">{nameOf(run)}</span>
+              <span className="ticket-run-state">{runStatusText(run)}</span>
+              <time dateTime={run.created_at}>{chatTime(run.created_at)}</time>
             </button>
           </li>
         ))}

@@ -2143,7 +2143,12 @@ function StopMarker({
   return (
     <p className="chat-line" data-chat-search={item.id}>
       {/* Filled, the stop sign does not read as an empty checkbox. */}
-      <Square size={12} fill="currentColor" aria-hidden />
+      <Square
+        size={12}
+        fill="currentColor"
+        className="chat-stop-mark"
+        aria-hidden
+      />
       <span>{text}</span>
     </p>
   );

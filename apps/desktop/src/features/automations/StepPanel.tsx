@@ -128,6 +128,7 @@ export function RunAgentFields({
               variant="outline"
               className="w-full justify-start"
               aria-label={agentName ? `Agent: ${agentName}` : "Agent"}
+              data-unset={agentName ? undefined : ""}
             >
               <Bot aria-hidden />
               <span className="flow-pick-text">
