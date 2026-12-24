@@ -1,5 +1,5 @@
 .plan-overview-callout {
-  margin-inline: -8px;
+  margin-inline: 0;
 }
 .plan-overview-callout [data-slot="alert-actions"] > button {
   max-inline-size: 100%;
@@ -8,7 +8,18 @@
   white-space: normal;
 }
 .plan-overview-empty > [data-slot="alert"] {
-  padding: 24px;
+  gap: 8px 16px;
+  padding: 16px;
+  border-radius: var(--radius-card);
+}
+.plan-overview-empty [data-slot="alert-title"] {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 500;
+}
+.plan-overview-empty [data-slot="alert-description"] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .plan-overview-wrap-up > [data-slot="alert"] {
   flex-direction: row;
@@ -75,4 +86,7 @@
     opacity: 0;
     pointer-events: none;
   }
+}
+.plan-overview-rail-column > .plan-overview-callout {
+  margin-top: 32px;
 }

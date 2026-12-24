@@ -268,8 +268,8 @@ export function PlanDetailsSidebar({
         </MainObjectDetailsSection>
       )}
 
-      <MainObjectDetailsSection title="Spec">
-        {spec ? (
+      {spec && (
+        <MainObjectDetailsSection title="Spec">
           <ul className="main-details-list" aria-label="Plan spec">
             <li>
               <button
@@ -286,10 +286,8 @@ export function PlanDetailsSidebar({
               </button>
             </li>
           </ul>
-        ) : (
-          <p className="main-details-empty">No spec linked</p>
-        )}
-      </MainObjectDetailsSection>
+        </MainObjectDetailsSection>
+      )}
 
       {latestHere && latest?.type === "authored" && (
         <MainObjectDetailsSection

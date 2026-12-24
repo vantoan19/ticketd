@@ -9,12 +9,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import {
-  ArchiveRestore,
-  ChevronDown,
-  Network,
-  SlidersHorizontal,
-} from "lucide-react";
+import { ArchiveRestore, ChevronDown } from "lucide-react";
 import { shortcutLabel } from "@/lib/shortcuts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -423,7 +418,7 @@ export function PlanHeader({
                   label="Open graph"
                   onClick={() => openGraph(plan.id)}
                 >
-                  <Network />
+                  <DesktopIcon name="Network" />
                 </IconButton>
               )
             ) : (
@@ -438,6 +433,7 @@ export function PlanHeader({
                   </PopoverAnchor>
                   <DropdownMenuContent
                     align="end"
+                    style={{ minWidth: 208 }}
                     onCloseAutoFocus={(event) => {
                       // The next surface takes focus after the menu releases it.
                       if (!afterMenu.current) return;
@@ -464,7 +460,10 @@ export function PlanHeader({
                                   setOptionsOpen(true);
                                 }}
                               >
-                                <SlidersHorizontal aria-hidden="true" />
+                                <DesktopIcon
+                                  name="SlidersHorizontal"
+                                  size={14}
+                                />
                                 Filter and display…
                               </DropdownMenuItem>
                             )}
