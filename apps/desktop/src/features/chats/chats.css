@@ -4895,7 +4895,6 @@ button.web-source-pill {
   .chats-workspace .chat-pane .detail-title-group > .ui-button {
     height: 30px;
     gap: 8px;
-    border-radius: 6px;
   }
   .chats-workspace .chat-pane .detail-title-group > .ui-button {
     width: 30px;
