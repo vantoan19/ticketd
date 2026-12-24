@@ -316,17 +316,18 @@ export function WorktreeStorage() {
                   scope="col"
                   aria-sort={sort === "last_edit" ? "descending" : undefined}
                 >
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setSort("last_edit")}
-                  >
-                    <DesktopIcon name="ArrowDown" size={14} />
-                    Last file edit
-                  </Button>
+                  <div className="worktree-storage-edit">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setSort("last_edit")}
+                    >
+                      <DesktopIcon name="ArrowDown" size={14} />
+                      Last file edit
+                    </Button>
+                  </div>
                 </th>
-                <th role="columnheader" scope="col" aria-label="Actions" />
               </tr>
             </thead>
             <tbody role="rowgroup">
@@ -395,61 +396,63 @@ export function WorktreeStorage() {
                       )}
                     </td>
                     <td role="cell">
-                      <DateValue edit={edit} />
-                    </td>
-                    <td role="cell">
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <IconButton
-                            ref={(element) => {
-                              if (element)
-                                rowActions.current.set(worktree.id, element);
-                              else rowActions.current.delete(worktree.id);
+                      <div className="worktree-storage-edit">
+                        <DateValue edit={edit} />
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <IconButton
+                              ref={(element) => {
+                                if (element)
+                                  rowActions.current.set(worktree.id, element);
+                                else rowActions.current.delete(worktree.id);
+                              }}
+                              data-focus-target={
+                                removed?.focusId === worktree.id
+                                  ? ""
+                                  : undefined
+                              }
+                              label={`Actions for ${worktree.branch}`}
+                              tooltipLabel="Worktree actions"
+                              tooltipSide="top"
+                            >
+                              <DesktopIcon name="Ellipsis" />
+                            </IconButton>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent
+                            align="end"
+                            onCloseAutoFocus={(event) => {
+                              if (!openingReview.current) return;
+                              event.preventDefault();
+                              openingReview.current = false;
                             }}
-                            data-focus-target={
-                              removed?.focusId === worktree.id ? "" : undefined
-                            }
-                            label={`Actions for ${worktree.branch}`}
-                            tooltipLabel="Worktree actions"
-                            tooltipSide="top"
                           >
-                            <DesktopIcon name="Ellipsis" />
-                          </IconButton>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent
-                          align="end"
-                          onCloseAutoFocus={(event) => {
-                            if (!openingReview.current) return;
-                            event.preventDefault();
-                            openingReview.current = false;
-                          }}
-                        >
-                          <DropdownMenuGroup>
+                            <DropdownMenuGroup>
+                              <DropdownMenuItem
+                                disabled={folderUnavailable !== null}
+                                reason={folderUnavailable}
+                                onSelect={() => void openFolder(worktree.id)}
+                              >
+                                <DesktopIcon name="FolderOpen" />
+                                Open folder
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                onSelect={() => void copyPath(worktree.path)}
+                              >
+                                <DesktopIcon name="Copy" />
+                                Copy path
+                              </DropdownMenuItem>
+                            </DropdownMenuGroup>
+                            <DropdownMenuSeparator />
                             <DropdownMenuItem
-                              disabled={folderUnavailable !== null}
-                              reason={folderUnavailable}
-                              onSelect={() => void openFolder(worktree.id)}
+                              variant="destructive"
+                              onSelect={() => openRemoval(worktree)}
                             >
-                              <DesktopIcon name="FolderOpen" />
-                              Open folder
+                              <DesktopIcon name="Trash2" />
+                              Review removal…
                             </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onSelect={() => void copyPath(worktree.path)}
-                            >
-                              <DesktopIcon name="Copy" />
-                              Copy path
-                            </DropdownMenuItem>
-                          </DropdownMenuGroup>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem
-                            variant="destructive"
-                            onSelect={() => openRemoval(worktree)}
-                          >
-                            <DesktopIcon name="Trash2" />
-                            Review removal…
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
                     </td>
                   </tr>
                 );

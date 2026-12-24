@@ -92,6 +92,9 @@ function useWorkspaceDetails(visible: boolean) {
   return details?.binding === binding ? details : null;
 }
 
+/** How many waiting changes the card names before it counts the rest. */
+const SHOWN_UPLOADS = 3;
+
 /** Workspace settings and the sidebar use the same status and recovery rules. */
 export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
   const { status, openSettings, openReview } = useSyncStatus();
@@ -228,7 +231,7 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
     : offline
       ? "Waiting"
       : progress
-        ? `${actionText} ${progress.done} of ${progress.total}`
+        ? `${progress.done.toLocaleString("en-US")} of ${progress.total.toLocaleString("en-US")}`
         : working && uploading && waiting
           ? `Uploading ${changes(waiting)}…`
           : working && downloading
@@ -353,7 +356,7 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
     : 0;
   const progressCount =
     progress &&
-    `${progress.done} of ${progress.total} ${first ? "files" : "changes"}`;
+    `${progress.done.toLocaleString("en-US")} of ${progress.total.toLocaleString("en-US")} ${first ? "files" : "changes"}`;
   const pending = status.pending_uploads.length > 0;
   const shownFailure = failure ?? (activeUpload ? null : linkFailure);
   const description = canReview
@@ -443,21 +446,29 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
               </p>
               {pending && (
                 <ul>
-                  {status.pending_uploads.map((item) => (
-                    <li key={item.id}>
-                      <span>
-                        {item.reference
-                          ? `${item.reference} ${item.title}`
-                          : item.title}
-                      </span>
-                      <span>
-                        {item.kind === "attachment" &&
-                        item.size_bytes !== undefined
-                          ? formatSize(item.size_bytes)
-                          : KINDS[item.kind]}
-                      </span>
+                  {status.pending_uploads
+                    .slice(0, SHOWN_UPLOADS)
+                    .map((item) => (
+                      <li key={item.id}>
+                        <span>
+                          {item.reference
+                            ? `${item.reference} ${item.title}`
+                            : item.title}
+                        </span>
+                        <span>
+                          {item.kind === "attachment" &&
+                          item.size_bytes !== undefined
+                            ? formatSize(item.size_bytes)
+                            : KINDS[item.kind]}
+                        </span>
+                      </li>
+                    ))}
+                  {waiting > SHOWN_UPLOADS && (
+                    <li className="sync-more">
+                      and {(waiting - SHOWN_UPLOADS).toLocaleString("en-US")}{" "}
+                      more
                     </li>
-                  ))}
+                  )}
                 </ul>
               )}
             </section>

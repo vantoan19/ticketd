@@ -342,7 +342,7 @@
 }
 
 .sync-status-progress .ui-progress-indicator {
-  background: var(--seg-review);
+  background: var(--primary);
 }
 
 .sync-status-percent {
@@ -397,6 +397,10 @@
 .sync-status-card-list p,
 .sync-status-card-list li {
   font-variant-numeric: normal;
+}
+.sync-status-card-list li.sync-more {
+  display: block;
+  color: var(--muted-foreground);
 }
 .sync-status-card-list[hidden] {
   display: none;
