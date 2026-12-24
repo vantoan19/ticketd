@@ -1271,7 +1271,7 @@ test("Board keeps saved column extent and delays scroll restore when a column re
     todoBody.scrollTop = 0;
     failTodoPage2 = true;
     act(() => handle.workspace!.scope("all"));
-    await screen.findByText(/Couldn't load Todo tickets/i);
+    await screen.findByText(/Couldn’t load Todo\./i);
     // Saved limit stays 100 and scroll offset is not prematurely applied to the failed column.
     expect(places.recall("tickets", "all:all:")?.board?.limits).toEqual({
       Todo: 100,

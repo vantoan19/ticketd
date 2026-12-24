@@ -419,10 +419,7 @@
       "steer": false,
       "note": {
         "kind": "lost_sub_agents",
-        "sub_agents": [
-          "task_a",
-          "task_b"
-        ],
+        "sub_agents": ["task_a", "task_b"],
         "text": "From ticketd: these sub-agents were running when ticketd quit and are not running now: Find limiter bypasses, Check limiter test coverage. You can resume them."
       }
     },

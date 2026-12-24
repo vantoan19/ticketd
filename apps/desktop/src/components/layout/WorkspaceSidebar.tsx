@@ -36,6 +36,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { formatCount } from "@/lib/format";
 import { CrossfadeText, Presence } from "@/components/ui/motion";
 import { Tooltip } from "@/components/ui/tooltip";
 import { IconButton } from "@/components/ui/icon-button";
@@ -143,15 +144,23 @@ function SidebarNavRows({
 /** A secondary, trailing count; it is part of the row's name for assistive technology. */
 function SidebarCount({ value }: { value: number }) {
   if (value === 0) return null;
-  // Exact up to 9,999, then thousands.
   const exact = value.toLocaleString("en-US");
-  const short = value < 10000 ? exact : `${Math.floor(value / 1000)}k`;
+  const short = formatCount(value);
   return (
     <>
       {" "}
       <Tooltip content={exact} disabled={short === exact}>
         <span className="sidebar-count">
-          <CrossfadeText>{short}</CrossfadeText>
+          {short === exact ? (
+            <CrossfadeText>{short}</CrossfadeText>
+          ) : (
+            <>
+              <span aria-hidden="true">
+                <CrossfadeText>{short}</CrossfadeText>
+              </span>
+              <span className="sr-only">{exact}</span>
+            </>
+          )}
         </span>
       </Tooltip>
     </>
