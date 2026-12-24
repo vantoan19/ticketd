@@ -2165,3 +2165,77 @@ button.chat-steps:hover .chat-step-command {
 [data-chat-rail] .rail-row[aria-current="true"]:hover {
   background: var(--accent);
 }
+.ui-menu:has(.chat-folder-option)
+  [role="group"]
+  > [data-slot="dropdown-menu-label"]:has(.chat-menu-count) {
+  background: var(--popover);
+  font-variant-numeric: tabular-nums;
+}
+.chat-folder-option-line {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-menu .chat-folder-option [data-slot="path-text"] {
+  color: var(--muted-foreground);
+  font-size: var(--text-code);
+  line-height: var(--text-code-line);
+}
+.chat-new .chat-composer .worktree-chip {
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: none;
+  color: var(--icon-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chat-new .chat-composer .worktree-chip[data-active] {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.chat-new .chat-chips button .chat-chip-title {
+  color: var(--muted-foreground);
+}
+.chat-new .chat-chips .project-icon,
+.chat-new .chat-context-row .project-icon {
+  border-radius: calc(var(--radius-segment) - 1px);
+}
+.chats-workspace .chat-new .ui-notice:not(.ui-notice-flat),
+.chats-workspace .chat-dock > .ui-notice:not(.ui-notice-flat) {
+  border: 0;
+  border-radius: var(--radius-panel);
+  background: var(--background);
+  box-shadow: 0 0 0 1px var(--group-hairline);
+}
+.chats-workspace
+  .chat-dock
+  > .ui-notice:not(.ui-notice-flat)
+  .ui-notice-description {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chats-workspace
+  .chat-dock
+  > .ui-notice:not(.ui-notice-flat)
+  .ui-notice-actions {
+  border: 0;
+  box-shadow: inset 0 1px 0 var(--group-hairline);
+}
+.chats-workspace .chat-dock .ui-notice-title {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+}
+.chats-workspace .chat-new .ui-notice-description > .chat-mono,
+.chats-workspace
+  .chat-dock
+  :is(
+    .chat-request-reason .chat-mono,
+    .ui-notice-description .ui-path-text,
+    .ui-notice-description .ui-path-text *,
+    .harness-cmd-box code
+  ) {
+  font-family: var(--font-mono);
+  font-size: var(--text-code);
+  line-height: var(--text-code-line);
+}

@@ -1,3 +1,4 @@
+import { MidName } from "@/features/chats/MidName";
 import {
   useCallback,
   useImperativeHandle,
@@ -353,7 +354,7 @@ export function Composer({
                 <File aria-hidden />
               )}
               <span className="chat-attached">
-                <span className="truncate">{item.name}</span>
+                <MidName name={item.name} className="chat-attached-name" />
                 <small>
                   {item.state === "capturing" && (
                     <span role="status">
