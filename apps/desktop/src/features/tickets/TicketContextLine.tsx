@@ -103,6 +103,7 @@ export function TicketBlockersPopover({
         align="start"
         aria-label="Blockers"
         variant="form-footer"
+        data-blockers=""
         onKeyDown={(event) => {
           if (!readOnly) addBlockerKey(event, addBlocker);
         }}
@@ -125,11 +126,11 @@ export function TicketBlockersPopover({
                   <span>
                     {row.reference} {row.title}
                   </span>
-                  <span className="text-muted-foreground">
-                    {" "}
-                    · {row.status}
-                    {row.trashed && " · In Trash"}
-                  </span>
+                  {/* The icon shows the status; it is read out in words. */}
+                  <span className="sr-only"> · {row.status}</span>
+                  {row.trashed && (
+                    <span className="text-muted-foreground"> · In Trash</span>
+                  )}
                 </RailRow>
                 {removable && !readOnly && (
                   <IconButton

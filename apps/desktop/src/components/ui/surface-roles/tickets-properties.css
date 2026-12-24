@@ -45,6 +45,11 @@
 .rail-status [data-slot="select-trigger"] svg {
   color: var(--muted-foreground);
 }
+/* The ticket's own status keeps ink, Done included. */
+.ticket-rail-property .rail-row svg.status-glyph,
+.ticket-report-state .status-glyph {
+  color: var(--foreground);
+}
 .rail-row-value {
   white-space: nowrap;
 }

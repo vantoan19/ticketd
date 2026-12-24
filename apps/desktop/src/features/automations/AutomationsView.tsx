@@ -61,6 +61,7 @@ import {
 } from "@/features/automations/client";
 import { scheduleText } from "@/features/automations/automation-text";
 import { AllRunsList } from "@/features/automations/RunsList";
+import { LoadingRows } from "@/components/ui/loading-rows";
 import { RunNavigation } from "@/features/automations/navigation";
 import { RunView } from "@/features/automations/RunView";
 import { runStatusText } from "@/features/automations/runs-model";
@@ -763,9 +764,11 @@ export function AutomationsView({
         ))}
       {tab === "runs" ? (
         !empty &&
-        runs && (
+        (runs ? (
           <AllRunsList runs={runs} openId={listedRun} onOpen={openListedRun} />
-        )
+        ) : (
+          !error && <LoadingRows kind="side" label="Loading runs" />
+        ))
       ) : tab === "automations" ? (
         <>
           <ul

@@ -1427,6 +1427,47 @@
 .attachment-unsupported-card .attachment-preview-facts > section {
   padding: 12px 0 0;
 }
+/* The viewer's bar keeps the dialog's quieter ink and roomier controls. */
+.ui-dialog[data-attachment-viewer] .attachment-preview > .ui-pane-header {
+  --header-control-height: 30px;
+  gap: 4px;
+}
+.ui-dialog[data-attachment-viewer]
+  .attachment-preview
+  > .ui-pane-header
+  :is(.ui-button-ghost:not([aria-pressed="true"]), .ui-pane-header-icon) {
+  color: var(--muted-foreground);
+}
+.ui-dialog[data-attachment-viewer]
+  .attachment-preview-actions
+  .ui-button[aria-label="History"]
+  + .ui-button-outline {
+  margin-inline: 4px;
+}
+.ui-dialog[data-attachment-viewer] .view-bar {
+  gap: 8px;
+  padding-inline: 5px;
+  border-radius: var(--radius-panel);
+}
+.ui-dialog[data-attachment-viewer] .view-bar-group:has(+ button) {
+  position: relative;
+  padding-inline-end: 8px;
+}
+.ui-dialog[data-attachment-viewer] .view-bar-group:has(+ button)::after {
+  content: "";
+  position: absolute;
+  inset: 5px 0 5px auto;
+  width: 1px;
+  background: var(--border);
+}
+.ui-dialog[data-attachment-viewer]
+  .view-bar
+  > .ui-button-ghost:not([data-size^="icon"], [aria-pressed="true"]) {
+  color: var(--muted-foreground);
+}
+.ui-dialog[data-attachment-viewer] .attachment-history {
+  box-shadow: -1px 0 var(--hairline);
+}
 .ui-dialog[data-attachment-viewer] .attachment-preview-title h2 {
   font-weight: 500;
 }
@@ -1452,4 +1493,9 @@
     min-width: 0;
     padding-top: 8px;
   }
+}
+
+/* While a name is edited, its field runs close up to the actions. */
+.attachment-preview > .ui-pane-header:has(.attachment-rename) {
+  gap: 4px;
 }

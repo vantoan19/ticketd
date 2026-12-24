@@ -137,7 +137,7 @@
   min-height: 28px;
   gap: 4px;
   padding-inline: 8px;
-  color: color-mix(in srgb, var(--foreground) 76.3%, var(--surface));
+  color: var(--icon-foreground);
   font-size: var(--text-ui);
   font-weight: 400;
   line-height: var(--text-ui-line);
@@ -515,6 +515,26 @@
 }
 .ticket-blocker-row .rail-row {
   min-width: 0;
+}
+.ui-popover[data-blockers] {
+  width: min(440px, calc(100vw - 24px));
+}
+.ui-popover[data-blockers] .ticket-blocker-row .rail-row {
+  min-height: 30px;
+}
+.ui-popover[data-blockers] p {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+/* A remove cross keeps its place and shows for the row you are on. */
+@media (hover: hover) {
+  .ticket-blocker-row > [data-slot="button"]:not(.rail-row) {
+    opacity: 0;
+  }
+  .ticket-blocker-row:is(:hover, :focus-within)
+    > [data-slot="button"]:not(.rail-row) {
+    opacity: 1;
+  }
 }
 .ticket-follow-slot {
   display: inline-flex;

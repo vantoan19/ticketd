@@ -20,6 +20,13 @@
   z-index: 2;
 }
 
+/* The bar's name and save state read at the working 13/18. */
+.document-reader-bar .document-reader-bar-title,
+.document-reader-bar .document-reader-status {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
 .document-reader-bar-identity {
   display: inline-flex;
   align-items: center;
@@ -129,6 +136,18 @@
   line-height: var(--text-ticket-title-line);
   letter-spacing: var(--text-ticket-title-tracking);
   text-wrap: balance;
+}
+
+/* A Document that fills a tab keeps its page title, as on the Documents page. */
+.document-tab-stage .document-workspace[data-compact] .document-title {
+  font-size: var(--text-doc-title);
+  line-height: var(--text-doc-title-line);
+  letter-spacing: var(--text-doc-title-tracking);
+}
+
+/* The rule under the text stays when nothing follows it. */
+.document-tab-stage .document-workspace[data-compact] .document-end:empty {
+  display: block;
 }
 
 .document-workspace[data-compact]

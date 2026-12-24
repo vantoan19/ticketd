@@ -382,6 +382,7 @@
 }
 .evidence-proof-tray .pull-request-row {
   --pull-request-icon-size: 14px;
+  padding: 12px 0;
 }
 .plan-record-column .pull-request-row {
   padding-inline: 0;
@@ -645,4 +646,22 @@
 }
 .evidence-tray-subheading ~ .evidence-list > li:first-child {
   border-top: 0;
+}
+
+/* Desktop 73: a pull request stands between the tray's lines, without a card. */
+.evidence-proof-tray {
+  gap: 4px;
+}
+.pull-request-identity {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.evidence-proof-tray .pull-request-outcome .ui-disclosure-trigger > svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* The evidence form's footer note starts at the left, as in Desktop 73. */
+.ui-dialog:has(.evidence-fields) .dialog-shell-note {
+  text-align: start;
 }

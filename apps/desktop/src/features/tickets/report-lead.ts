@@ -9,12 +9,13 @@ export function splitReportLead(
       source,
     )?.[0];
   // A split inside bold or code would break the markup on both sides.
-  // Only a short result stands as a lead: one line, said before the detail.
+  // Only a short result stands as a lead: one line, at most 45 characters, with
+  // more detail after it than it says itself.
   if (
     !lead ||
-    lead.replace(/\*\*|`/g, "").length > 60 ||
+    lead.replace(/\*\*|`/g, "").length > 45 ||
     /^\d|:/.test(lead) ||
-    !source.slice(lead.length).trim() ||
+    source.slice(lead.length).trim().length <= lead.length ||
     lead.endsWith("?") ||
     (lead.split("**").length - 1) % 2 ||
     lead.split("`").length % 2 === 0

@@ -311,3 +311,15 @@
     max-height: calc(100dvh - 24px);
   }
 }
+
+@media (max-width: 680px) {
+  .ui-dialog:has(.restore-compare, .restore-file),
+  .ui-dialog:has(.restore-compare, .restore-file):has(.restore-file),
+  .ui-dialog:has(.restore-compare, .restore-file):has(.restore-file):has(
+      .ui-notice-error
+    ) {
+    top: 12px;
+    width: calc(100vw - 24px);
+    max-height: calc(100dvh - 28px);
+  }
+}
