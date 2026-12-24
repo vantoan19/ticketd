@@ -52,7 +52,7 @@ export function TicketTagPill({
       <TagChoiceIcon
         color={tag.color}
         icon={tag.icon}
-        size={iconSurface === "list" ? "ledger" : "small"}
+        size={iconSurface === "navigator" ? "small" : "ledger"}
       />
     );
     if (!named) {

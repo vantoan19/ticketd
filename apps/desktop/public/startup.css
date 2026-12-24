@@ -64,7 +64,7 @@ html[data-theme="dark"] #startup-frame {
   --sf-shadow-border-base: 0 0 0 1px #ffffff24;
 }
 html[data-window-bar] #startup-frame {
-  --sf-window-bar: 48px;
+  --sf-window-bar: 32px;
 }
 
 #startup-frame *,
@@ -83,14 +83,6 @@ html.qc-window #startup-frame {
 .startup-steps,
 .startup-wait-block {
   display: none;
-}
-html[data-window-bar] .startup-pane-header {
-  padding-inline-end: 148px;
-}
-@media (max-width: 640px) {
-  html[data-window-bar] .startup-header-actions {
-    display: none;
-  }
 }
 html[data-startup-frame="launch"] .startup-launch {
   display: flex;
@@ -160,8 +152,10 @@ html[data-startup-frame="waiting"] .startup-wait-block {
 
 /* Normal Launch static shell */
 .startup-launch {
+  box-sizing: border-box;
   width: 100%;
   height: 100dvh;
+  padding-top: var(--sf-window-bar);
   min-height: 0;
   overflow: hidden;
   background: var(--sf-background);

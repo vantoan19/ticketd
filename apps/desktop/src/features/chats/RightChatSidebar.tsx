@@ -202,11 +202,19 @@ function RailRecordRow({
     ) : (
       <FileText size={14} aria-hidden />
     );
-  // Design v4 names a linked record by itself: the ticket by its ID, the rest
-  // by title. Only a Document's source ticket stays as a note.
+  // A ticket is named by its ID and title, the rest by title. Only a
+  // Document's source ticket stays as a note.
   const rightMeta =
     record.kind === "document" ? record.origin_ticket?.trim() : undefined;
-  const rowLabel = record.kind === "ticket" ? record.reference : record.title;
+  const rowLabel =
+    record.kind === "ticket" ? (
+      <>
+        {record.reference}
+        <span className="rail-row-name">{record.title}</span>
+      </>
+    ) : (
+      record.title
+    );
   const name =
     record.kind === "ticket"
       ? `${record.reference} ${record.title}`

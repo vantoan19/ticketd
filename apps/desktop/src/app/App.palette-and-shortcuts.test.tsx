@@ -1626,7 +1626,7 @@ test("ledger uses the existing page update in Detailed and clears checkbox selec
     within(pane).queryByRole("button", { name: "Search tickets" }),
   ).toBeNull();
   expect(within(row).queryByText("Ready")).toBeNull();
-  fireEvent.click(within(pane).getByRole("button", { name: "Display" }));
+  fireEvent.click(within(pane).getByRole("button", { name: /^Display/ }));
   fireEvent.click(await screen.findByRole("radio", { name: "Detailed" }));
   expect(await screen.findByText("Kept the drop slot until save")).toBeTruthy();
   expect(

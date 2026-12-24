@@ -295,7 +295,7 @@ function FlowLinks({
         <PopoverTrigger asChild>
           <button type="button">{`${links.length} tickets`}</button>
         </PopoverTrigger>
-        <PopoverContent variant="list" side="top" align="start">
+        <PopoverContent variant="bar" side="top" align="start">
           <div className="plan-map-list">
             <p className="plan-map-list-title">
               {reference} {word === "Needs" ? "waits for" : "unlocks"}
@@ -804,7 +804,7 @@ export function PlanFlow({
               </IconButton>
             </PopoverTrigger>
             <PopoverContent
-              variant="list"
+              variant="bar"
               align="end"
               aria-label="Find in Flow"
               onCloseAutoFocus={(event) => {
@@ -817,7 +817,7 @@ export function PlanFlow({
                 <ChoiceList
                   label="Find in Flow"
                   searchPlaceholder="Find by ID or title…"
-                  groups={map.items.map((item) => ({
+                  groups={flowColumns(map).ordered.map((item) => ({
                     value: item.reference,
                     reference: item.reference,
                     label: item.title,
@@ -973,7 +973,7 @@ export function PlanFlow({
           <Button
             variant="default"
             size="compact"
-            data-open
+            data-open-ticket
             onClick={() => {
               selectCard(current.reference);
               onOpen(current.reference, { title: current.title });

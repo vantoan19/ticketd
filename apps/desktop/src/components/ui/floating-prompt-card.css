@@ -3,10 +3,10 @@
    never hide or collide with multi-action prompts like app updates. */
 .ui-floating-prompt-slot {
   position: fixed;
-  right: 20px;
-  bottom: 20px;
+  right: 16px;
+  bottom: 16px;
   z-index: 40;
-  width: min(300px, calc(100% - 40px));
+  width: min(316px, calc(100% - 32px));
 }
 
 .ui-floating-prompt-card {
@@ -15,7 +15,7 @@
   border-radius: var(--radius-panel);
   background: var(--popover);
   color: var(--popover-foreground);
-  box-shadow: var(--shadow-modal);
+  box-shadow: var(--shadow-menu);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
@@ -23,8 +23,8 @@
 .ui-floating-prompt-body {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 14px 16px;
+  gap: 8px;
+  padding: 16px 16px 12px;
 }
 
 .ui-floating-prompt-header {
@@ -52,9 +52,8 @@
 
 .ui-floating-prompt-reference {
   color: var(--muted-foreground);
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
 }
 
@@ -67,15 +66,24 @@
 .ui-floating-prompt-description {
   margin: 0;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   text-wrap: pretty;
 }
 
-@media (max-width: 640px) {
-  .ui-floating-prompt-slot {
-    right: 16px;
-    bottom: 16px;
-    width: min(300px, calc(100% - 32px));
-  }
+.ui-floating-prompt-card .ui-card-footer {
+  padding: 12px 16px;
+  background: var(--popover);
+}
+.ui-floating-prompt-card .ui-card-footer .ui-button {
+  height: 28px;
+  min-height: 28px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.ui-floating-prompt-dismiss .ui-button {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
 }

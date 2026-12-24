@@ -12,16 +12,13 @@ import {
 import {
   ArchiveRestore,
   ChevronDown,
-  Layers,
-  MessageCircle,
-  MoreHorizontal,
   Network,
-  Plus,
   SlidersHorizontal,
 } from "lucide-react";
 import { shortcutLabel } from "@/lib/shortcuts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Count } from "@/components/ui/count";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import {
@@ -67,6 +64,8 @@ import "./plan.css";
 export type PlanMode = "overview" | "list" | "board" | "dependencies";
 
 const CONDENSE_VIEW_BELOW = 520;
+/** A main object's header keeps one row with its actions, so it folds earlier. */
+const CONDENSE_MAIN_OBJECT_BELOW = 764;
 
 const PLAN_VIEWS: { value: PlanMode; label: string }[] = [
   { value: "overview", label: "Overview" },
@@ -83,7 +82,6 @@ export function PlanHeader({
   mode,
   onModeChange,
   onShowTicketView,
-  onManageDependencies,
   controls,
   compact = false,
   narrow = false,
@@ -106,7 +104,6 @@ export function PlanHeader({
   mode: PlanMode;
   onModeChange: (mode: PlanMode) => void;
   onShowTicketView: () => void;
-  onManageDependencies?: (opener: HTMLButtonElement) => void;
   /** Filter and Display controls, reached through More. */
   controls?: ReactNode;
   /**
@@ -161,20 +158,22 @@ export function PlanHeader({
   const nameInput = useRef<HTMLInputElement>(null);
   const actionsButton = useRef<HTMLButtonElement>(null);
   const [narrowHeader, setNarrowHeader] = useState(false);
+  const hosting = Boolean(onToggleDetails && onToggleTabs);
   useLayoutEffect(() => {
     const element = header.current;
     if (!element || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => {
       const width = entry?.contentRect.width ?? 0;
-      if (width > 0) setNarrowHeader(width < CONDENSE_VIEW_BELOW);
+      if (width > 0)
+        setNarrowHeader(
+          width < (hosting ? CONDENSE_MAIN_OBJECT_BELOW : CONDENSE_VIEW_BELOW),
+        );
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [hosting]);
   // What a menu item opened, so the menu does not take focus back from it.
-  const afterMenu = useRef<
-    "rename" | "link" | "options" | "dependencies" | null
-  >(null);
+  const afterMenu = useRef<"rename" | "link" | "options" | null>(null);
   function startRename() {
     setName(current.name);
     setNameError("");
@@ -267,12 +266,10 @@ export function PlanHeader({
   const total = view
     ? Object.values(view.counts).reduce((sum, n) => sum + n, 0)
     : null;
-  // A Plan that hosts Details and Tabs keeps one 48px row once they take the
-  // room: the view switch and Start chat fold into a menu and an icon, as they
-  // do beside a list.
-  const hosting = Boolean(onToggleDetails && onToggleTabs);
-  const singleRowCondensed =
-    compact || (hosting && (tabsOpen || (detailsOpen && !detailsDocked)));
+  // A Plan that hosts Details and Tabs keeps one 48px row once it is narrow:
+  // the view switch and Start chat fold into a menu and an icon, as they do
+  // beside a list.
+  const singleRowCondensed = compact || (hosting && narrowHeader);
   const condensed = singleRowCondensed || narrowHeader;
   const viewSwitch = condensed ? (
     // The same trigger as the Chats list's scope menu ("Chats ⌄").
@@ -331,7 +328,7 @@ export function PlanHeader({
         icon={
           hosting ? (
             // Design v4: the Plan's own icon leads a main object's header.
-            <Layers aria-hidden="true" />
+            <DesktopIcon name="Layers" />
           ) : view ? (
             <PlanRing name={current.name} counts={view.counts} decorative />
           ) : (
@@ -378,7 +375,7 @@ export function PlanHeader({
                 label="Start chat with this plan"
                 onClick={startChat}
               >
-                <MessageCircle />
+                <DesktopIcon name="MessageCircle" size={14} />
               </IconButton>
             )}
             {view && !loadError && !current.archived && !condensed && (
@@ -391,7 +388,7 @@ export function PlanHeader({
                     className="w-full"
                     onClick={startChat}
                   >
-                    <MessageCircle aria-hidden="true" />
+                    <DesktopIcon name="MessageCircle" size={14} />
                     <span>Start chat</span>
                   </Button>
                 </Tooltip>
@@ -411,7 +408,7 @@ export function PlanHeader({
               // The Overview has Add tickets beside its Plan | Tickets switch.
               <PaneHeaderButton
                 variant={condensed ? "ghost" : "outline"}
-                icon={<Plus />}
+                icon={<DesktopIcon name="Plus" size={14} />}
                 label="Add tickets"
                 iconOnly={condensed || narrow}
                 disabled={pending}
@@ -435,7 +432,7 @@ export function PlanHeader({
                   <PopoverAnchor asChild>
                     <DropdownMenuTrigger asChild>
                       <IconButton ref={actionsButton} label="Plan actions">
-                        <MoreHorizontal />
+                        <DesktopIcon name="Ellipsis" />
                       </IconButton>
                     </DropdownMenuTrigger>
                   </PopoverAnchor>
@@ -449,12 +446,6 @@ export function PlanHeader({
                         nameInput.current?.focus();
                         nameInput.current?.select();
                       }
-                      if (
-                        afterMenu.current === "dependencies" &&
-                        actionsButton.current
-                      ) {
-                        onManageDependencies?.(actionsButton.current);
-                      }
                       afterMenu.current = null;
                     }}
                   >
@@ -463,18 +454,8 @@ export function PlanHeader({
                         ...(openGraph && {
                           onOpenGraph: () => openGraph(plan.id),
                         }),
-                        extra: (onManageDependencies || controls) && (
+                        extra: controls && (
                           <>
-                            {onManageDependencies && (
-                              <DropdownMenuItem
-                                onSelect={() => {
-                                  afterMenu.current = "dependencies";
-                                }}
-                              >
-                                <Network aria-hidden="true" />
-                                Manage dependencies…
-                              </DropdownMenuItem>
-                            )}
                             {controls && (
                               <DropdownMenuItem
                                 onSelect={() => {

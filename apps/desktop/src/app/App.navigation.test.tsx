@@ -1131,7 +1131,7 @@ test("clears additional filters while preserving the selected Plan", async () =>
   expect(
     screen.getByRole("button", { name: "Remove Status filter" }),
   ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  fireEvent.click(screen.getAllByRole("button", { name: "Clear filters" })[0]!);
   expect(screen.getByRole("heading", { name: "Launch" })).toBeTruthy();
   expect(
     screen.queryByRole("button", { name: "Remove Status filter" }),
@@ -1161,7 +1161,7 @@ test("multiple tag filters count as one active dimension and clear together", as
     await vi.advanceTimersByTimeAsync(10);
   });
   expect(screen.getByText("No tickets match these filters")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  fireEvent.click(screen.getAllByRole("button", { name: "Clear filters" })[0]!);
   expect(screen.queryByLabelText("Active filters")).toBeNull();
 });
 

@@ -2,7 +2,6 @@
 .plan-map {
   --map-pad: 12px;
   --map-gap: 32px;
-  --map-icon: color-mix(in srgb, var(--foreground) 76%, var(--background));
   position: relative;
   display: flex;
   flex: 1;
@@ -48,7 +47,7 @@
   line-height: var(--text-ui-line);
 }
 .plan-map .plan-map-top .ui-button {
-  color: var(--map-icon);
+  color: var(--icon-foreground);
 }
 .plan-map .plan-map-top .ui-button[data-size="icon-sm"] {
   width: 28px;
@@ -63,7 +62,7 @@
   color: var(--foreground);
   box-shadow: none;
 }
-.plan-map .plan-map-foot .ui-button[data-open] {
+.plan-map .plan-map-foot .ui-button[data-open-ticket] {
   padding: 0 12px;
   font-weight: 500;
   box-shadow: none;
@@ -248,14 +247,14 @@
   gap: 4px;
 }
 .plan-map-meta > span:last-child {
-  color: var(--map-icon);
+  color: var(--icon-foreground);
   white-space: nowrap;
 }
 .plan-map-card[aria-pressed="true"] .plan-map-meta > span:first-child {
   color: var(--foreground);
 }
 .plan-map .plan-map-meta .ticket-agent-signal-label {
-  color: var(--map-icon);
+  color: var(--icon-foreground);
 }
 .plan-map
   .plan-map-meta
@@ -344,6 +343,27 @@
 .plan-map-list {
   width: min(380px, calc(100vw - 32px));
   padding: 4px;
+}
+.plan-map-search [data-slot="command-input-wrapper"] {
+  height: 32px;
+}
+.plan-map-search [data-slot="command-input-wrapper"]:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.plan-map-search [data-slot="command-list"] {
+  max-height: min(340px, 43vh);
+  padding-top: 4px;
+}
+.plan-map-search [data-slot="command-group"] {
+  padding: 0;
+}
+.plan-map-search [data-slot="reference"] {
+  min-width: 60px;
+  color: var(--muted-foreground);
+  font-family: inherit;
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
 }
 .plan-map-list-title {
   margin: 0;
