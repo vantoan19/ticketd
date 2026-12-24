@@ -4505,10 +4505,12 @@ kbd,
   outline-offset: var(--focus-outline-inset);
 }
 
-/* Command palette: the shared command/dialog recipe (DESIGN section 4). */
+/* Command palette: centred by its full height, so the field keeps its place
+   while the results change. */
 .ui-dialog[data-size="palette"] {
-  --dialog-top: 96px;
-  width: min(640px, calc(100vw - 32px));
+  --palette-height: min(612px, calc(100dvh - 32px));
+  --dialog-top: calc((100dvh - var(--palette-height)) / 2);
+  width: min(680px, calc(100vw - 32px));
   background: var(--popover);
   overflow: hidden;
 }
@@ -4528,77 +4530,197 @@ kbd,
 }
 [data-slot="command"][data-variant="palette"] {
   min-height: 0;
-  max-height: calc(100dvh - 112px);
   height: auto;
 }
 [data-variant="palette"] [data-slot="command-input-wrapper"] {
-  height: 44px;
-  padding: 0 14px;
+  flex: none;
+  height: 52px;
+  padding: 0 12px 0 16px;
   gap: 8px;
-  flex-shrink: 0;
+  border-bottom: 1px solid var(--group-hairline);
+  box-shadow: none;
+}
+[data-variant="palette"] [data-slot="command-input-wrapper"] > svg {
+  width: 16px;
+  height: 16px;
+}
+[data-variant="palette"]
+  [data-slot="command-input-wrapper"]:focus-within
+  > svg {
+  color: var(--ring);
 }
 [data-variant="palette"] [data-slot="command-input"] {
-  height: 44px;
-  padding-block: 0;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  height: 32px;
+  padding: 0;
+  outline: 0;
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
 }
 [data-variant="palette"] [data-slot="command-list"] {
   flex: 1 1 auto;
   min-height: 0;
-  max-height: 440px;
-  padding: 6px;
+  max-height: calc(var(--palette-height) - 92px);
+  padding: 8px;
+  scroll-padding: 8px;
 }
 [data-variant="palette"] [data-slot="command-group"] {
   padding: 0;
+  overflow: visible;
+}
+[data-variant="palette"]
+  [data-slot="command-group"]:not([hidden])
+  ~ [data-slot="command-group"]:not([hidden]) {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--group-hairline);
+}
+.ui-dialog[data-size="palette"] [data-slot="command-empty"] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 [data-variant="palette"] [cmdk-group-heading] {
+  line-height: var(--text-ui-line);
+  position: sticky;
+  top: -8px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
   height: 28px;
-  padding: 6px 10px;
+  padding: 0 8px;
+  background: var(--popover);
+  font-size: var(--text-ui);
+  font-weight: 400;
 }
 [data-variant="palette"] [data-slot="command-item"] {
   min-height: 36px;
-  padding: 0 10px;
-  gap: 10px;
+  padding: 8px;
+  gap: 8px;
   border-radius: var(--radius);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  white-space: nowrap;
+}
+[data-variant="palette"]
+  [data-slot="command-item"]
+  ~ [data-slot="command-item"] {
+  margin-top: 1px;
+}
+[data-variant="palette"] [data-slot="command-item"] > svg {
+  width: 16px;
+  height: 16px;
+}
+[data-variant="palette"] [data-slot="command-item"] [data-slot="reference"] {
+  font-family: inherit;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+}
+[data-variant="palette"] [data-slot="glide"] {
+  display: none;
+}
+[data-variant="palette"] [data-slot="command-item"][data-selected="true"] {
+  background: var(--accent);
+}
+/* The Return mark follows the highlighted row; every row keeps its slot. */
+[data-variant="palette"] [data-slot="command-item"]::after {
+  content: "";
+  flex: 0 0 16px;
+  height: 16px;
+  opacity: 0;
+}
+[data-variant="palette"]
+  [data-slot="command-item"][data-selected="true"]::after {
+  opacity: 1;
+  background: var(--muted-foreground);
+  mask: url("data:image/svg+xml,%3Csvg width='16' height='16' xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M20 5v7a3 3 0 0 1 -3 3H4m5 -5 -5 5 5 5' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.ui-palette-passage {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-overflow: ellipsis;
+}
+[data-variant="palette"]
+  [data-slot="command-item"]:has(.ui-palette-passage)
+  > :is(svg, [data-slot="reference"], [data-slot="command-shortcut"]) {
+  align-self: flex-start;
+}
+[data-variant="palette"]
+  [data-slot="command-item"]:has(.ui-palette-passage)
+  > svg {
+  margin-top: 2px;
+}
+[data-variant="palette"] [data-slot="command-empty"] {
+  justify-content: center;
+  min-height: 88px;
+  padding: 16px;
+  text-align: center;
 }
 .ui-command-match {
-  color: inherit;
+  color: var(--foreground);
   background: transparent;
-  font-weight: 600;
+  font-weight: inherit;
   text-decoration: underline;
-  text-decoration-color: var(--faint);
-  text-underline-offset: 3px;
+  text-decoration-color: var(--control-boundary);
+  text-underline-offset: 2px;
 }
 .ui-palette-footer {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 0 14px;
+  gap: 16px;
+  height: 40px;
+  padding: 0 16px;
   background: transparent;
-  box-shadow: inset 0 1px 0 var(--group-hairline);
+  border-top: 1px solid var(--group-hairline);
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .ui-palette-footer > span {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  white-space: nowrap;
+}
+:is(
+    .ui-palette-footer,
+    [data-variant="palette"] [data-slot="command-input-wrapper"]
+  )
+  kbd {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius-segment);
+  background: var(--recessed);
+  box-shadow: none;
+  color: var(--muted-foreground);
+  font-family: inherit;
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--text-caption-line);
 }
 @media (pointer: coarse) {
   [data-variant="palette"] [data-slot="command-item"] {
     min-height: var(--target-coarse);
   }
 }
-
 [data-variant="palette"] [data-slot="command-shortcut"] {
-  font-family: var(--font-mono);
+  font-family: inherit;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   letter-spacing: normal;
   font-variant-numeric: tabular-nums;
+}
+[data-variant="palette"]
+  [data-slot="command-shortcut"]
+  + [data-slot="command-shortcut"] {
+  margin-left: 8px;
 }
 
 .ui-palette-scope {
@@ -4622,6 +4744,8 @@ kbd,
 @media (max-width: 600px) {
   .ui-palette-footer {
     flex-wrap: wrap;
+    height: auto;
+    min-height: 40px;
     gap: 8px 16px;
     padding-block: 8px;
   }

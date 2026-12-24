@@ -49,14 +49,7 @@ import {
 import { Duplicates } from "@/features/tickets/Duplicates";
 import { ConfirmLeaveDuplicate } from "@/features/tickets/ConfirmLeaveDuplicate";
 import { useResultCascade } from "./use-result-cascade";
-import {
-  Fragment,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  type RefObject,
-} from "react";
+import { useContext, useEffect, useRef, useState, type RefObject } from "react";
 import {
   Command,
   CommandEmpty,
@@ -64,7 +57,6 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
-  CommandSeparator,
   CommandShortcut,
   CommandMatch,
 } from "@/components/ui/command";
@@ -90,13 +82,13 @@ const targets: {
 }[] = [
   { id: "inbox", label: "Inbox", icon: "Inbox", key: "go-inbox" },
   { id: "all", label: "All tickets", icon: "ListTodo", key: "go-all" },
-  { id: "ready", label: "Ready", icon: "CirclePlay", key: "go-ready" },
+  { id: "ready", label: "Ready", icon: "CircleCheck", key: "go-ready" },
   { id: "chats", label: "Chats", icon: "MessagesSquare", key: "go-chats" },
   { id: "automations", label: "Automations", icon: "Workflow" },
   {
     id: "documents",
     label: "Documents",
-    icon: "FileText",
+    icon: "Files",
     key: "go-documents",
   },
   {
@@ -119,17 +111,6 @@ function matchingPassage(body: string, query: string) {
   const start = Math.max(0, index - 28);
   const end = index + needle.length + 88;
   return `${start ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
-}
-
-function ReturnKeyHint() {
-  return (
-    <Kbd
-      aria-hidden="true"
-      className="invisible group-data-[selected=true]:visible"
-    >
-      ↵
-    </Kbd>
-  );
 }
 
 export function CommandPalette({
@@ -691,60 +672,58 @@ export function CommandPalette({
                 )
                   .filter(({ options }) => options.length > 0)
                   .map(({ heading, options }, groupIndex) => (
-                    <Fragment key={groupIndex}>
-                      {groupIndex > 0 && <CommandSeparator />}
-                      <CommandGroup
-                        {...(heading && { heading })}
-                        {...(options[0]?.groupId && {
-                          value: options[0].groupId,
-                        })}
-                      >
-                        {options.map((option) => {
-                          const index = actions.options.indexOf(option);
-                          return (
-                            <CommandItem
-                              key={option.value || "none"}
-                              aria-label={option.label}
-                              aria-keyshortcuts={
-                                index < 9 && option.value !== "Duplicate"
-                                  ? String(index + 1)
-                                  : undefined
-                              }
-                              value={option.value || "none"}
-                              disabled={actions.blocked || actions.pending}
-                              onSelect={() => choose(option.value)}
-                            >
-                              {scope === "Status" ? (
-                                <StatusIcon status={option.value} decorative />
-                              ) : option.change ? (
-                                <TagChoiceIcon
-                                  size="picker"
-                                  color={option.color ?? "neutral"}
-                                  icon={option.artwork ?? null}
-                                  empty={
-                                    option.change.kind === "group" &&
-                                    option.change.next === null
-                                  }
-                                />
-                              ) : (
-                                <span className="size-4" />
-                              )}
-                              <span className="flex-1">{option.label}</span>
-                              <CommandShortcut aria-hidden="true">
-                                <span className="flex items-center gap-2">
-                                  {option.selected && (
-                                    <DesktopIcon name="Check" />
-                                  )}
-                                  {index < 9 &&
-                                    option.value !== "Duplicate" &&
-                                    index + 1}
-                                </span>
-                              </CommandShortcut>
-                            </CommandItem>
-                          );
-                        })}
-                      </CommandGroup>
-                    </Fragment>
+                    <CommandGroup
+                      key={groupIndex}
+                      {...(heading && { heading })}
+                      {...(options[0]?.groupId && {
+                        value: options[0].groupId,
+                      })}
+                    >
+                      {options.map((option) => {
+                        const index = actions.options.indexOf(option);
+                        return (
+                          <CommandItem
+                            key={option.value || "none"}
+                            aria-label={option.label}
+                            aria-keyshortcuts={
+                              index < 9 && option.value !== "Duplicate"
+                                ? String(index + 1)
+                                : undefined
+                            }
+                            value={option.value || "none"}
+                            disabled={actions.blocked || actions.pending}
+                            onSelect={() => choose(option.value)}
+                          >
+                            {scope === "Status" ? (
+                              <StatusIcon status={option.value} decorative />
+                            ) : option.change ? (
+                              <TagChoiceIcon
+                                size="picker"
+                                color={option.color ?? "neutral"}
+                                icon={option.artwork ?? null}
+                                empty={
+                                  option.change.kind === "group" &&
+                                  option.change.next === null
+                                }
+                              />
+                            ) : (
+                              <span className="size-4" />
+                            )}
+                            <span className="flex-1">{option.label}</span>
+                            <CommandShortcut aria-hidden="true">
+                              <span className="flex items-center gap-2">
+                                {option.selected && (
+                                  <DesktopIcon name="Check" />
+                                )}
+                                {index < 9 &&
+                                  option.value !== "Duplicate" &&
+                                  index + 1}
+                              </span>
+                            </CommandShortcut>
+                          </CommandItem>
+                        );
+                      })}
+                    </CommandGroup>
                   ))}
               {!scope && actions.ticket && (
                 <CommandGroup
@@ -770,7 +749,6 @@ export function CommandPalette({
                         <CommandItem
                           key={action.scope}
                           value={action.scope}
-                          className="group"
                           shortcutId={action.shortcut}
                           disabled={actions.blocked}
                           onSelect={() => drill(action.scope)}
@@ -792,7 +770,6 @@ export function CommandPalette({
                               {shortcutLabel(action.shortcut)}
                             </span>
                           </CommandShortcut>
-                          <ReturnKeyHint />
                         </CommandItem>
                       );
                     })}
@@ -801,7 +778,6 @@ export function CommandPalette({
                     matches("Write an update") && (
                       <CommandItem
                         value="ticket-update"
-                        className="group"
                         shortcutId="ticket-update"
                         onSelect={() =>
                           run(() => requestAnimationFrame(writeUpdate))
@@ -814,7 +790,6 @@ export function CommandPalette({
                         <CommandShortcut aria-hidden="true">
                           {shortcutLabel("ticket-update")}
                         </CommandShortcut>
-                        <ReturnKeyHint />
                       </CommandItem>
                     )}
                   {linkedChats?.chats
@@ -837,7 +812,6 @@ export function CommandPalette({
                             ? `chat-${item.id}-${item.sub_agent.id}`
                             : `chat-${item.id}`
                         }
-                        className="group"
                         onSelect={() =>
                           run(() =>
                             chat.requestChat({
@@ -861,13 +835,11 @@ export function CommandPalette({
                         <CommandShortcut>
                           {statusLabel(item.status)}
                         </CommandShortcut>
-                        <ReturnKeyHint />
                       </CommandItem>
                     ))}
                   {matches("copy reference") && (
                     <CommandItem
                       value="copy-reference"
-                      className="group"
                       shortcutId="ticket-copy-reference"
                       onSelect={() => {
                         void navigator.clipboard.writeText(
@@ -881,7 +853,6 @@ export function CommandPalette({
                       <CommandShortcut aria-hidden="true">
                         {shortcutLabel("ticket-copy-reference")}
                       </CommandShortcut>
-                      <ReturnKeyHint />
                     </CommandItem>
                   )}
                 </CommandGroup>
@@ -892,6 +863,7 @@ export function CommandPalette({
                 ticketResults.length > 0 && (
                   <CommandGroup heading="Tickets">
                     {ticketResults.map((result) => {
+                      // Said, not shown: what tells two equal titles apart.
                       const context = [
                         result.status,
                         projects.find(
@@ -901,7 +873,11 @@ export function CommandPalette({
                       ]
                         .filter(Boolean)
                         .join(" · ");
+                      // The words around a match, when the title does not show it.
                       const passage =
+                        !result.title
+                          .toLowerCase()
+                          .includes(query.trim().toLowerCase()) &&
                         "body" in result &&
                         result.body &&
                         matchingPassage(result.body, query);
@@ -909,32 +885,26 @@ export function CommandPalette({
                         <CommandItem
                           key={result.reference}
                           value={result.reference}
-                          className="group"
                           onSelect={() =>
                             run(() => ticket(result.reference, result.trashed))
                           }
                         >
                           <StatusIcon status={result.status} decorative />
-                          <span className="min-w-0 flex-1 py-1.5 wrap-anywhere">
-                            <Reference>
-                              <CommandMatch
-                                text={result.reference}
-                                query={query}
-                              />
-                            </Reference>{" "}
+                          <Reference>
+                            <CommandMatch
+                              text={result.reference}
+                              query={query}
+                            />
+                          </Reference>
+                          <span className="min-w-0 flex-1 truncate">
                             <CommandMatch text={result.title} query={query} />
-                            <span className="block text-xs text-muted-foreground">
-                              {context}
-                              {passage && (
-                                <>
-                                  {" "}
-                                  ·{" "}
-                                  <CommandMatch text={passage} query={query} />
-                                </>
-                              )}
-                            </span>
+                            <span className="sr-only"> {context} </span>
+                            {passage && (
+                              <small className="ui-palette-passage">
+                                <CommandMatch text={passage} query={query} />
+                              </small>
+                            )}
                           </span>
-                          <ReturnKeyHint />
                         </CommandItem>
                       );
                     })}
@@ -945,63 +915,59 @@ export function CommandPalette({
                 !referencesOnly &&
                 query.trim() &&
                 documentResults.length > 0 && (
-                  <>
-                    {ticketResults.length > 0 && (
-                      <CommandSeparator alwaysRender />
-                    )}
-                    <CommandGroup heading="Documents">
-                      {documentResults.map((document) => {
-                        const context = [
-                          "Document",
-                          document.instruction_project?.name,
-                          document.plans?.[0]?.name,
-                          document.origin_ticket ??
-                            document.tickets?.[0]?.reference,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ");
-                        return (
-                          <CommandItem
-                            key={document.id}
-                            value={`document-${document.id}`}
-                            className="group"
-                            onSelect={() =>
-                              run(() => openDocument?.(document.id))
-                            }
-                          >
-                            <DesktopIcon name="FileText" />
-                            <span className="min-w-0 flex-1 py-1.5 wrap-anywhere">
-                              <CommandMatch
-                                text={document.heading || "Untitled"}
-                                query={query}
-                              />
-                              <span className="block text-xs text-muted-foreground">
-                                {context}
-                                {document.snippet && (
-                                  <>
-                                    {" "}
-                                    ·{" "}
-                                    <CommandMatch
-                                      text={document.snippet}
-                                      query={query}
-                                    />
-                                  </>
-                                )}
-                              </span>
-                            </span>
-                            <ReturnKeyHint />
-                          </CommandItem>
-                        );
-                      })}
-                    </CommandGroup>
-                  </>
+                  <CommandGroup heading="Documents">
+                    {documentResults.map((document) => {
+                      const context = [
+                        document.instruction_project?.name,
+                        document.plans?.[0]?.name,
+                        document.origin_ticket ??
+                          document.tickets?.[0]?.reference,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ");
+                      // The words around a match, when the heading does not
+                      // show it.
+                      const passage = (document.heading || "Untitled")
+                        .toLowerCase()
+                        .includes(query.trim().toLowerCase())
+                        ? ""
+                        : document.snippet;
+                      return (
+                        <CommandItem
+                          key={document.id}
+                          value={`document-${document.id}`}
+                          onSelect={() =>
+                            run(() => openDocument?.(document.id))
+                          }
+                        >
+                          <DesktopIcon name="Files" />
+                          <span className="min-w-0 flex-1 truncate">
+                            <CommandMatch
+                              text={document.heading || "Untitled"}
+                              query={query}
+                            />
+                            {context && (
+                              <span className="sr-only"> {context} </span>
+                            )}
+                            {passage && (
+                              <small className="ui-palette-passage">
+                                <CommandMatch text={passage} query={query} />
+                              </small>
+                            )}
+                          </span>
+                          {!passage && (
+                            <CommandShortcut>Document</CommandShortcut>
+                          )}
+                        </CommandItem>
+                      );
+                    })}
+                  </CommandGroup>
                 )}
               {!scope && documentCommands && (
                 <CommandGroup heading="Documents actions">
                   {matches("Search this Documents list") && (
                     <CommandItem
                       value="documents-search"
-                      className="group"
                       shortcutId="documents-search"
                       onSelect={() =>
                         run(() =>
@@ -1019,13 +985,11 @@ export function CommandPalette({
                       <CommandShortcut aria-hidden="true">
                         {shortcutLabel("documents-search")}
                       </CommandShortcut>
-                      <ReturnKeyHint />
                     </CommandItem>
                   )}
                   {matches("Pin or unpin the focused Document") && (
                     <CommandItem
                       value="documents-pin"
-                      className="group"
                       shortcutId="documents-pin"
                       disabled={!documentCommands.pin}
                       onSelect={() =>
@@ -1042,7 +1006,6 @@ export function CommandPalette({
                       <CommandShortcut aria-hidden="true">
                         {shortcutLabel("documents-pin")}
                       </CommandShortcut>
-                      <ReturnKeyHint />
                     </CommandItem>
                   )}
                 </CommandGroup>
@@ -1055,7 +1018,6 @@ export function CommandPalette({
                       <CommandItem
                         key={command.id}
                         value={command.id}
-                        className="group"
                         shortcutId={command.id}
                         disabled={!!command.disabledReason}
                         onSelect={() =>
@@ -1072,7 +1034,6 @@ export function CommandPalette({
                         <CommandShortcut aria-hidden="true">
                           {shortcutLabel(command.id)}
                         </CommandShortcut>
-                        <ReturnKeyHint />
                       </CommandItem>
                     ))}
                 </CommandGroup>
@@ -1118,7 +1079,6 @@ export function CommandPalette({
                       <CommandItem
                         key={command.id}
                         value={command.id}
-                        className="group"
                         shortcutId={command.id}
                         disabled={!command.run}
                         onSelect={() =>
@@ -1134,7 +1094,6 @@ export function CommandPalette({
                         <CommandShortcut aria-hidden="true">
                           {shortcutLabel(command.id)}
                         </CommandShortcut>
-                        <ReturnKeyHint />
                       </CommandItem>
                     ))}
                 </CommandGroup>
@@ -1160,7 +1119,6 @@ export function CommandPalette({
                       <CommandItem
                         key={item.id}
                         value={item.id}
-                        className="group"
                         shortcutId={item.id}
                         onSelect={() =>
                           run(() => workspaceGraphCommand(item.command))
@@ -1172,7 +1130,6 @@ export function CommandPalette({
                         <CommandShortcut aria-hidden="true">
                           {shortcutLabel(item.id)}
                         </CommandShortcut>
-                        <ReturnKeyHint />
                       </CommandItem>
                     ))}
                 </CommandGroup>
@@ -1185,7 +1142,6 @@ export function CommandPalette({
                   <CommandGroup heading="Plan">
                     <CommandItem
                       value="plan-full-graph"
-                      className="group"
                       shortcutId="flow-full-graph"
                       onSelect={() =>
                         run(() =>
@@ -1200,7 +1156,6 @@ export function CommandPalette({
                       <CommandShortcut aria-hidden="true">
                         {shortcutLabel("flow-full-graph")}
                       </CommandShortcut>
-                      <ReturnKeyHint />
                     </CommandItem>
                   </CommandGroup>
                 )}
@@ -1208,13 +1163,11 @@ export function CommandPalette({
                 <CommandGroup heading="Workspace">
                   <CommandItem
                     value="workspace-notice"
-                    className="group"
                     onSelect={() =>
                       run(() => requestAnimationFrame(workspaceNotice.run))
                     }
                   >
                     <span className="flex-1">{workspaceNotice.label}</span>
-                    <ReturnKeyHint />
                   </CommandItem>
                 </CommandGroup>
               )}
@@ -1231,7 +1184,6 @@ export function CommandPalette({
                         <CommandItem
                           key={target.id}
                           value={target.id}
-                          className="group"
                           shortcutId={target.key}
                           aria-label={
                             target.id === "automations" && automationCount
@@ -1272,7 +1224,6 @@ export function CommandPalette({
                               {shortcutLabel(target.key)}
                             </CommandShortcut>
                           )}
-                          <ReturnKeyHint />
                         </CommandItem>
                       );
                     })}
@@ -1297,7 +1248,6 @@ export function CommandPalette({
                       <CommandItem
                         key={target.id}
                         value={target.id}
-                        className="group"
                         shortcutId={target.id}
                         disabled={!navigateSettings}
                         onSelect={() =>
@@ -1311,7 +1261,6 @@ export function CommandPalette({
                         <CommandShortcut aria-hidden="true">
                           {shortcutLabel(target.id)}
                         </CommandShortcut>
-                        <ReturnKeyHint />
                       </CommandItem>
                     ))}
                   {plans
@@ -1325,7 +1274,6 @@ export function CommandPalette({
                         <CommandItem
                           key={plan.id}
                           value={`plan-${plan.id}`}
-                          className="group"
                           onSelect={() => run(() => openPlan?.(plan.id))}
                         >
                           <DesktopIcon name="Layers" />
@@ -1337,7 +1285,6 @@ export function CommandPalette({
                             {counts &&
                               ` · ${counts.done} of ${counts.todo + counts.in_progress + counts.in_review + counts.done} done`}
                           </CommandShortcut>
-                          <ReturnKeyHint />
                         </CommandItem>
                       );
                     })}
@@ -1377,7 +1324,6 @@ export function CommandPalette({
                       <CommandItem
                         key={item.id}
                         value={`create-${item.id}`}
-                        className="group"
                         shortcutId={
                           !createDisabledReason && "key" in item
                             ? item.key
@@ -1404,7 +1350,6 @@ export function CommandPalette({
                             {shortcutLabel(item.key)}
                           </CommandShortcut>
                         ) : null}
-                        <ReturnKeyHint />
                       </CommandItem>
                     ))}
                 </CommandGroup>
@@ -1435,7 +1380,6 @@ export function CommandPalette({
                       <CommandItem
                         key={item.id}
                         value={item.id}
-                        className="group"
                         aria-keyshortcuts={ariaKeyShortcuts(item.id)}
                         onSelect={() => {
                           onOpenChange(false);
@@ -1455,7 +1399,6 @@ export function CommandPalette({
                             · {shortcutLabel(item.id)}
                           </span>
                         </CommandShortcut>
-                        <ReturnKeyHint />
                       </CommandItem>
                     ))}
                 </CommandGroup>
