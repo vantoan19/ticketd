@@ -331,3 +331,9 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
+/* Placeholder rows are ruled like the rows they stand for. */
+.plan-index-list[aria-hidden="true"] > li {
+  margin-inline: 12px;
+  height: 96px;
+  border-bottom: 1px solid var(--hairline);
+}
