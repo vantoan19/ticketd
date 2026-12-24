@@ -799,17 +799,18 @@
   height: 100%;
 }
 
-/* One block for every state: a 112 × 72 tile, a title, one sentence and a
-   32px row, all from the same top so the tile never moves between states. The
-   row follows the sentence: a second line pushes it down, as on the boards. */
+/* One block for every state, centered on the stage: a tile, a title, one
+   sentence and the state's fix or progress. */
+.attachment-preview-canvas:has(> .attachment-state) {
+  align-items: safe center;
+  padding: 24px;
+}
 .attachment-state {
   display: flex;
   flex-direction: column;
   align-items: center;
-  align-self: flex-start;
-  gap: 4px;
-  max-width: 360px;
-  margin-top: clamp(40px, 12dvh, 120px);
+  gap: 8px;
+  max-width: 344px;
   text-align: center;
 }
 .attachment-state-tile {
@@ -818,13 +819,12 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  width: 112px;
-  height: 72px;
-  margin-bottom: 12px;
+  width: 88px;
+  height: 68px;
+  margin-bottom: 8px;
   border-radius: var(--radius-card);
-  background: var(--surface);
-  box-shadow: var(--shadow-border-base);
-  color: var(--muted-foreground);
+  background: var(--recessed);
+  color: var(--icon-foreground);
 }
 .attachment-state-tile svg {
   width: 22px;
@@ -842,9 +842,9 @@
   margin: 0;
 }
 .attachment-state-title {
-  font-size: inherit;
+  font-size: var(--text-reading);
   font-weight: 500;
-  line-height: inherit;
+  line-height: var(--text-reading-line);
 }
 .attachment-state-dot {
   display: inline-block;
@@ -855,8 +855,12 @@
   background: var(--status-blocked);
   vertical-align: 1px;
 }
-.attachment-state-sentence {
+.attachment-state-sentence,
+.attachment-state .attachment-hint {
   color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-wrap: pretty;
 }
 .attachment-state-action {
   display: flex;
@@ -865,32 +869,66 @@
   justify-content: center;
   gap: 8px;
   min-height: 32px;
-  /* 16px under the sentence with the block's 4px gap, as on the boards. */
-  margin-top: 12px;
+  margin-top: 8px;
+}
+.attachment-state-action .ui-button {
+  height: 32px;
+  padding-inline: 12px;
+  font-weight: 400;
+}
+.attachment-state-action + .attachment-hint {
+  margin-top: 8px;
+}
+/* A read that failed has one thing to do, so Retry leads. */
+.attachment-state[role="alert"] .ui-button-outline {
+  border-color: var(--primary);
+  background: var(--primary);
+  box-shadow: none;
+  color: var(--primary-foreground);
+}
+.attachment-state[role="alert"] .ui-button-outline:hover {
+  background: var(--primary-hover);
 }
 .attachment-unsupported-card {
-  width: min(100%, 460px);
+  display: grid;
+  gap: 24px;
+  width: min(100%, 392px);
   min-width: 0;
   margin: auto;
 }
 .attachment-unsupported-card .attachment-state {
-  gap: 14px;
   max-width: none;
-  margin: 0;
-}
-.attachment-unsupported-card .attachment-state-tile {
-  width: 96px;
-  margin: 0;
-}
-.attachment-unsupported-card .attachment-state-action {
-  margin: 0;
 }
 .attachment-unsupported-card .attachment-preview-facts {
-  margin-block-start: 24px;
-  padding: 16px 20px;
+  gap: 16px;
+  padding: 16px 0 0;
+  border-top: 1px solid var(--border);
+}
+.attachment-unsupported-card .attachment-preview-facts .attachment-facts {
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 1px 8px;
+  padding: 0;
+}
+.attachment-unsupported-card .attachment-facts dd {
+  padding-left: 0;
+}
+.attachment-unsupported-card .attachment-preview-usage {
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+.attachment-unsupported-card .attachment-uses small {
+  margin-top: 2px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .attachment-unsupported-card .attachment-state-title {
   overflow-wrap: anywhere;
+}
+/* The stage is paper; only a picture's mat is recessed. */
+.attachment-workspace
+  .attachment-preview
+  .attachment-preview-stage:not([data-picture]) {
+  background: var(--background);
 }
 /* The board's bar is wider than the shared 64px one: it is the state's whole action. */
 .attachment-state-progress [data-slot="progress"] {
@@ -1239,4 +1277,91 @@
   margin-block-start: 2px;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+
+/* A CSV file as a table. The header, the row numbers and the first column stay
+   while the rest moves; the table scrolls, not the stage around it. */
+.attachment-preview-stage:has(.attachment-sheet) {
+  position: relative;
+  overflow: hidden;
+}
+.attachment-preview-stage[data-text]
+  .attachment-preview-canvas:has(> .attachment-sheet) {
+  display: flex;
+  flex: 1 1 0;
+  align-items: stretch;
+  width: auto;
+  min-height: 0;
+}
+.attachment-sheet {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: auto;
+  padding-bottom: 72px; /* room under the last row for the view bar */
+  background: var(--background);
+  scrollbar-width: thin;
+}
+.attachment-sheet ~ .view-bar-dock {
+  position: absolute;
+  bottom: 16px;
+  z-index: 4;
+}
+.attachment-sheet table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+}
+.attachment-sheet :is(th, td) {
+  height: 30px;
+  max-width: 240px;
+  overflow: hidden;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--background);
+  font-weight: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachment-sheet [data-num] {
+  text-align: right;
+}
+.attachment-sheet thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  border-bottom-color: var(--border);
+  font-weight: 500;
+}
+.attachment-sheet tr > :first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 56px;
+  min-width: 56px;
+  color: var(--muted-foreground);
+  font-weight: 400;
+  text-align: right;
+}
+.attachment-sheet tr > :nth-child(2) {
+  position: sticky;
+  left: 56px;
+  z-index: 1;
+  border-right: 1px solid var(--border);
+}
+.attachment-sheet thead tr > :nth-child(-n + 2) {
+  z-index: 3;
+}
+.attachment-sheet tbody tr:hover > * {
+  background: var(--hover);
+}
+.attachment-sheet-cut {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.attachment-unsupported-card .attachment-preview-facts > section {
+  padding: 12px 0 0;
 }

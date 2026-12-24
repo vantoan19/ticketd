@@ -445,7 +445,7 @@ export function PreviewStage({
         label={label}
         role="alert"
         title="Couldn’t read this file"
-        sentence="ticketd can’t read its stored copy on this computer."
+        sentence="Check that the stored copy is accessible on this computer, then try again."
         action={
           <RetryActions onRetry={retryPreview} details={info.message ?? ""} />
         }
