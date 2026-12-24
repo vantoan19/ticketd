@@ -785,11 +785,7 @@ export function PlanFlow({
                 changeBranch({ origin: reference }, reference);
             }}
           >
-            {branch ? (
-              <DesktopIcon name="Layers" />
-            ) : (
-              <DesktopIcon name="Focus" />
-            )}
+            <DesktopIcon name={branch ? "X" : "Focus"} />
             {branch ? "Show all" : "Focus branch"}
           </Button>
           <Popover open={finding} onOpenChange={setFinding}>

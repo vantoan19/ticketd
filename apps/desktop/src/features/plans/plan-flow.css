@@ -124,6 +124,9 @@
 .plan-map-space {
   margin-inline-start: auto;
 }
+.plan-map-size {
+  font-variant-numeric: normal;
+}
 .plan-map-scroll {
   position: relative;
   flex: 1;
