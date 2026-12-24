@@ -270,7 +270,7 @@
   height: 5px;
 }
 .subtickets .ui-section-header {
-  margin-block-end: 12px;
+  margin-block-end: 8px;
 }
 .detail-connected:has(> .subtickets) {
   row-gap: 38px;

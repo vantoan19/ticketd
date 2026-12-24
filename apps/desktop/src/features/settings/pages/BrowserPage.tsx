@@ -229,7 +229,12 @@ export function BrowserPage({
           </p>
         ) : (
           sites.map(([host, list]) => (
-            <SettingsSection key={host} title={host} level={3}>
+            <SettingsSection
+              key={host}
+              className="browser-site"
+              title={host}
+              level={3}
+            >
               <SettingsList>
                 {list.map((decision) => (
                   <SettingsRow
