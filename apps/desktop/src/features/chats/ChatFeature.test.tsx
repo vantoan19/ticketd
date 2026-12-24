@@ -534,8 +534,8 @@ test("Chat details toggle shows 6px corner attention dot when rail is hidden and
     '[data-slot="status-dot"][data-tone="attention"]',
   ) as HTMLElement | null;
   expect(dot).not.toBeNull();
-  expect(dot?.style.width).toBe("6px");
-  expect(dot?.style.height).toBe("6px");
+  expect(dot?.style.width).toBe("var(--status-dot-size, 6px)");
+  expect(dot?.style.height).toBe("var(--status-dot-size, 6px)");
 
   fireEvent.keyDown(document.body, { key: "Tab" });
   act(() => toggle.focus());

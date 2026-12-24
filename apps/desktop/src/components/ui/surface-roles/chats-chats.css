@@ -15,7 +15,7 @@
   line-height: var(--text-row-line);
 }
 .chat-list-filters [data-slot="segmented-control"] > [role="radio"],
-.chat-list-filters [data-slot="segmented-control"] > .ui-glide {
+.chat-list-filters [data-slot="segmented-control"] .ui-glide {
   border-radius: var(--radius-segment);
 }
 .chat-list-filters [data-slot="segmented-control"] > [role="radio"] {
@@ -148,7 +148,6 @@
 }
 [data-context-count] {
   color: var(--muted-foreground);
-  font-variant-numeric: tabular-nums;
 }
 [data-context-count][data-full] {
   color: var(--foreground);
@@ -1271,6 +1270,29 @@ button.chat-steps:hover .chat-step-command {
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
   color: var(--muted-foreground);
+}
+.chat-tray-whisper:not(.chat-running),
+.chat-tray-whisper:not(.chat-running) .chat-fine,
+.chats-workspace .chat-pane .chat-head-status {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chats-workspace .chat-pane .detail-actions .ui-button,
+.ticket-list.chat-pane .ui-pane-header-actions .ui-button,
+.chats-workspace .rail-details-view .detail-header .ui-button {
+  color: var(--icon-foreground);
+}
+.chats-workspace .chat-pane .detail-actions .ui-button[aria-pressed="true"] {
+  color: var(--foreground);
+}
+.chats-workspace .chat-pane [data-chat-list-scope] svg {
+  color: var(--foreground);
+}
+[data-chat-rail] [data-chat-tree-select="main"] .rail-row-icon > svg {
+  color: var(--muted-foreground);
+}
+.chats-workspace .rail-plan-bar span:nth-child(2) {
+  background: var(--control-boundary);
 }
 .chat-whisper-sep {
   color: var(--disabled-foreground);
