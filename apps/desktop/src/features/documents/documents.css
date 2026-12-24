@@ -1904,3 +1904,52 @@
   max-width: calc(50% + min(var(--reading-column), 100%) / 2);
   margin-right: max(0px, calc(50% - min(var(--reading-column), 100%) / 2));
 }
+/* A diagram in a Document: a framed block with its actions named. */
+.document-workspace .mermaid-block {
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.document-workspace .mermaid-block > .markdown-block-toolbar {
+  gap: 4px;
+  min-height: 40px;
+  padding: 4px 8px 4px 16px;
+  background: var(--recessed);
+  box-shadow: inset 0 -1px var(--hairline);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.document-workspace .mermaid-block > .markdown-block-toolbar button {
+  width: 28px;
+  height: 28px;
+  color: var(--foreground);
+}
+.document-workspace
+  .mermaid-block
+  > .markdown-block-toolbar
+  button:has(> .mermaid-caption, > [data-slot="copy-caption"]) {
+  gap: 4px;
+  width: auto;
+  padding-inline: 8px;
+}
+.document-workspace
+  .mermaid-block
+  > .markdown-block-toolbar
+  :is(.mermaid-caption, [data-slot="copy-caption"]) {
+  display: inline;
+}
+.document-workspace .mermaid-block > .mermaid-viewer {
+  max-height: none;
+  padding: 16px;
+}
+.ui-popover[aria-label="Link a Document"] {
+  width: 320px;
+}
+[data-slot="popover-content"]:has(.editor-bubble) {
+  padding: 5px;
+}
+[data-slot="popover-content"] .editor-bubble button {
+  width: 28px;
+  padding: 0;
+}
