@@ -1194,11 +1194,11 @@ test("tall expanded rail updates smart-sticky top bi-directionally as the single
 
   // Trigger initial ResizeObserver measurement for smart-sticky
   resizePane(1200);
-  expect(rail.style.top).toBe("12px");
+  expect(rail.style.top).toBe("0px");
 
   scroller.scrollTop = 200;
   fireEvent.scroll(scroller);
-  expect(rail.style.top).toBe("-188px");
+  expect(rail.style.top).toBe("-200px");
 
   scroller.scrollTop = 600;
   fireEvent.scroll(scroller);
