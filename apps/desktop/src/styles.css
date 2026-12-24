@@ -1077,6 +1077,9 @@
   font-weight: 400;
   line-height: 20px;
 }
+.ui-select > svg:last-child {
+  opacity: 0.5;
+}
 .ui-input:focus-visible,
 .ui-card-composer:focus-within {
   box-shadow: none;

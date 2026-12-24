@@ -76,11 +76,7 @@ function SelectTrigger({
     >
       {children}
       <SelectPrimitive.Icon asChild>
-        <DesktopIcon
-          name="ChevronDown"
-          size={size === "default" ? 16 : 14}
-          className="opacity-50"
-        />
+        <DesktopIcon name="ChevronDown" size={size === "default" ? 16 : 14} />
       </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
   );
