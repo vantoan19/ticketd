@@ -3,6 +3,9 @@ import { themeFade } from "@/lib/motion-tokens";
 import { useEffect, useSyncExternalStore } from "react";
 import { z } from "zod";
 
+/** The widths where an unchosen sidebar folds to its rail. public/theme.js repeats it. */
+export const SIDEBAR_FOLD_QUERY = "(min-width: 768px) and (max-width: 1179px)";
+
 /** Personal, per-computer interface choices. They never leave this machine. */
 const preferencesSchema = z.object({
   theme: z.enum(["system", "light", "dark"]).catch("system"),
@@ -16,7 +19,8 @@ const preferencesSchema = z.object({
   planListDone: z.record(z.string(), z.boolean()).catch({}),
   /** The newest Plan activity seen in Overview, saved on this computer. */
   planLastLook: z.record(z.string(), z.iso.datetime()).catch({}),
-  sidebarCollapsed: z.boolean().catch(false),
+  /** `auto` follows the window width until the person folds or opens it. */
+  sidebar: z.enum(["auto", "folded", "open"]).catch("auto"),
   ticketRows: z.enum(["detailed", "simple"]).catch("simple"),
   followCreated: z.boolean().catch(true),
   /** Settings > Attention > Chat notifications. On by default; it takes effect once notifications are allowed. */
@@ -57,7 +61,7 @@ const DEFAULTS: Preferences = {
   ticketLayout: "list",
   planListDone: {},
   planLastLook: {},
-  sidebarCollapsed: false,
+  sidebar: "auto",
   ticketRows: "simple",
   followCreated: true,
   notifyChats: true,
@@ -86,7 +90,12 @@ function readRaw(): string | null {
 function parsePreferences(raw: string | null): Preferences {
   if (raw === null) return DEFAULTS;
   try {
-    return preferencesSchema.parse(JSON.parse(raw));
+    const stored = JSON.parse(raw) as Record<string, unknown>;
+    // Once a true/false choice. Only `true` was surely chosen: `false` was
+    // also written by saving any other preference.
+    if (stored.sidebar === undefined && stored.sidebarCollapsed === true)
+      stored.sidebar = "folded";
+    return preferencesSchema.parse(stored);
   } catch {
     return DEFAULTS;
   }
@@ -198,6 +207,23 @@ export function setPlanListDone(planId: string, open: boolean): boolean {
 
 export function usePreferences(): Preferences {
   return useSyncExternalStore(subscribe, getSnapshot, () => DEFAULTS);
+}
+
+function subscribeToFoldWidth(listener: () => void) {
+  const media = window.matchMedia(SIDEBAR_FOLD_QUERY);
+  media.addEventListener("change", listener);
+  return () => media.removeEventListener("change", listener);
+}
+
+/** Whether the sidebar is folded to its rail (the narrow sheet aside). */
+export function useSidebarFolded(): boolean {
+  const { sidebar } = usePreferences();
+  const narrow = useSyncExternalStore(
+    subscribeToFoldWidth,
+    () => window.matchMedia(SIDEBAR_FOLD_QUERY).matches,
+    () => false,
+  );
+  return sidebar === "auto" ? narrow : sidebar === "folded";
 }
 
 function subscribeToSystemTheme(listener: () => void) {

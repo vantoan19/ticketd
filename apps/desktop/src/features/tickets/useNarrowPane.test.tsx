@@ -11,8 +11,7 @@ import { useNarrowPane } from "./useNarrowPane";
 // every other change of width is followed at once.
 
 const SPRING_MS = 440;
-const foldSidebar = () =>
-  act(() => void setPreference("sidebarCollapsed", true));
+const foldSidebar = () => act(() => void setPreference("sidebar", "folded"));
 
 let restoreTokens: () => void;
 
@@ -35,7 +34,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
-  setPreference("sidebarCollapsed", false);
+  setPreference("sidebar", "open");
   vi.useRealTimers();
   restoreTokens();
 });

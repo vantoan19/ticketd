@@ -20,16 +20,23 @@
 .ui-card-summary [data-plan-index-open]:focus-visible {
   outline: none;
 }
-.plan-index-name {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+.plan-index-name,
+.plan-index-group h2 {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   font-weight: 500;
 }
-.plan-index-summary {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+.plan-index-purpose,
+.plan-index-summary > span,
+.plan-index-time {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
+}
+.plan-index-purpose,
+.plan-index-summary > span:first-child,
+.plan-index-time {
+  color: var(--muted-foreground);
 }
 .ui-card-summary[data-archived] .plan-index-name {
   color: var(--muted-foreground);

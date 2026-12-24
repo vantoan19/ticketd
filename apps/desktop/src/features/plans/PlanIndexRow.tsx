@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from "react";
-import { ChevronRight, Layers } from "lucide-react";
+import { Layers } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { Card, CardFooter } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -8,7 +9,7 @@ import { Time } from "@/components/ui/time";
 import type { GroupedListItemProps } from "@/components/ui/use-grouped-list";
 import { usePreferences } from "@/lib/preferences";
 import type { Plan } from "@/lib/api/plans";
-import { PlanSplitBar } from "./PlanProgress";
+import { PlanRing, PlanSplitBar } from "./PlanProgress";
 import type { PlanIndexData } from "./plan-index-data";
 
 function planStateWords(archived: boolean, { counts, details }: PlanIndexData) {
@@ -80,15 +81,20 @@ export function PlanIndexRow({
           {description}
         </span>
         <div className="plan-index-title">
-          {needsAttention && <StatusDot tone="attention" />}
-          {unread && <StatusDot tone="unread" />}
-          {!counts && <Layers size={14} aria-hidden />}
+          {counts ? (
+            <PlanRing name={plan.name} counts={counts} decorative />
+          ) : (
+            <Layers size={14} aria-hidden />
+          )}
+          {needsAttention && <StatusDot tone="attention" size={8} />}
+          {unread && <StatusDot tone="unread" size={8} />}
           <span className="plan-index-name truncate">{plan.name}</span>
         </div>
+        <span className="plan-index-purpose">{plan.purpose}</span>
         {counts && <PlanSplitBar name={plan.name} counts={counts} decorative />}
-        <div className="plan-index-summary text-muted-foreground">
+        <div className="plan-index-summary">
           <span>{state}</span>
-          {count && <span className="whitespace-nowrap">{count}</span>}
+          {count && <span className="whitespace-nowrap">{count} done</span>}
         </div>
       </div>
       <CardFooter
@@ -112,7 +118,7 @@ export function PlanIndexRow({
               aria-describedby={descriptionId}
               onClick={onOpen}
             >
-              Open plan <ChevronRight data-icon="inline-end" aria-hidden />
+              <DesktopIcon name="ChevronRight" data-icon="inline-end" />
             </Button>
           </>
         }
@@ -125,16 +131,29 @@ export function PlanIndexRowSkeleton() {
   return (
     <Card variant="summary">
       <div className="plan-index-body">
-        <Skeleton className="h-5 w-36 max-w-full" />
-        <Skeleton className="h-1.5 w-full" />
+        <div className="plan-index-title">
+          <span className="plan-index-name">
+            <Skeleton className="h-5 w-36 max-w-full" />
+          </span>
+        </div>
+        <span className="plan-index-purpose">
+          <Skeleton className="h-4 w-64 max-w-full" />
+        </span>
         <div className="plan-index-summary">
-          <Skeleton className="h-4 w-36 max-w-full" />
-          <Skeleton className="h-4 w-14" />
+          <span>
+            <Skeleton className="h-4 w-36 max-w-full" />
+          </span>
+          <span>
+            <Skeleton className="h-4 w-14" />
+          </span>
         </div>
       </div>
       <CardFooter
-        leading={<Skeleton className="h-4 w-24" />}
-        trailing={<Skeleton className="h-7 w-24" />}
+        leading={
+          <span className="plan-index-time">
+            <Skeleton className="h-4 w-24" />
+          </span>
+        }
       />
     </Card>
   );

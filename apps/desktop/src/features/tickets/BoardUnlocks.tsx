@@ -65,7 +65,11 @@ export const BoardUnlocks = memo(function BoardUnlocks({
           label="Unlocks"
         />
       </PopoverTrigger>
-      <PopoverContent align="end" aria-label="What this work unlocks">
+      <PopoverContent
+        align="end"
+        aria-label="What this work unlocks"
+        className="w-92.5"
+      >
         <div className="board-unlocks-content q-scroll">
           <PopoverTitle>Unlocks</PopoverTitle>
           <PopoverDescription>
