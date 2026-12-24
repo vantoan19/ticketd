@@ -1,16 +1,10 @@
 import type { HarnessInfo } from "@/features/chats/client";
-import type { ReactNode } from "react";
-import {
-  Bell,
-  Bot,
-  CalendarClock,
-  Play,
-  Split,
-  SquarePen,
-  Tag,
-  Zap,
-} from "lucide-react";
+import type { FC, ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
+import {
+  DesktopIcon,
+  type DesktopIconName,
+} from "@/components/ui/desktop-icon";
 import {
   folderName,
   projectName,
@@ -315,14 +309,22 @@ export const focusCard = (id: string) => cardElement(id)?.focus();
 /** The kind a card is colored by: every trigger alike, each step by its own. */
 export const cardColor = (card: Card) =>
   card.menu === "step" ? card.icon : "trigger";
+/** One of the drawn icons, sized by the place it sits in. */
+function drawn(name: DesktopIconName) {
+  const CardIcon: FC<{ size?: number; "aria-hidden"?: boolean }> = () => (
+    <DesktopIcon name={name} size="inherit" />
+  );
+  return CardIcon;
+}
+
 /** The icon a card leads with. */
 export const CARD_ICONS = {
-  trigger: Zap,
-  schedule: CalendarClock,
-  hand: Play,
-  tag: Tag,
-  agent: Bot,
-  change: SquarePen,
-  notify: Bell,
-  if: Split,
+  trigger: drawn("Zap"),
+  schedule: drawn("CalendarClock"),
+  hand: drawn("Play"),
+  tag: drawn("Tag"),
+  agent: drawn("Bot"),
+  change: drawn("SquarePen"),
+  notify: drawn("Bell"),
+  if: drawn("Split"),
 };
