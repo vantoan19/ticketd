@@ -1,16 +1,9 @@
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import { useSources } from "@/features/settings/sources/use-sources";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import {
-  ArrowLeft,
-  Maximize2,
-  MessageSquareText,
-  Minimize2,
-  RotateCcw,
-  Square,
-  X,
-} from "lucide-react";
+import { MessageSquareText, Square } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Item } from "@/components/ui/item";
@@ -540,7 +533,7 @@ export function RunView({
       <div className="detail-header run-header">
         <div className="detail-title-group">
           <IconButton label="Back to runs" onClick={onBack}>
-            <ArrowLeft aria-hidden />
+            <DesktopIcon name="ArrowLeft" />
           </IconButton>
           <h2
             id={headingId}
@@ -614,7 +607,7 @@ export function RunView({
                     )
                   }
                 >
-                  <RotateCcw aria-hidden />
+                  <DesktopIcon name="RotateCcw" />
                   Run again
                 </Button>
               )}
@@ -622,17 +615,17 @@ export function RunView({
           )}
           {expanded ? (
             <IconButton label="Show beside the list" onClick={onReturn}>
-              <Minimize2 aria-hidden />
+              <DesktopIcon name="Minimize2" />
             </IconButton>
           ) : (
             !single && (
               <IconButton label="Expand run" onClick={onExpand}>
-                <Maximize2 aria-hidden />
+                <DesktopIcon name="Maximize2" />
               </IconButton>
             )
           )}
           <IconButton label="Close run" onClick={onClose}>
-            <X aria-hidden />
+            <DesktopIcon name="X" />
           </IconButton>
         </div>
       </div>
