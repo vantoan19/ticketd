@@ -660,13 +660,11 @@ function ReplyActions({
         label="Copy response"
         caption="Copy"
         icon={<DesktopIcon name="Copy" size={12} />}
-        className={TURN_ACTION}
       />
       {!readOnly && (
         <Button
           variant="ghost"
           size="compact-caption"
-          className={TURN_ACTION}
           aria-label="Save as Document"
           onClick={() => actions.saveAsDocument(item)}
         >
@@ -679,7 +677,6 @@ function ReplyActions({
         <Button
           variant="ghost"
           size="compact-caption"
-          className={TURN_ACTION}
           onClick={() =>
             addQuote(quoteTarget.chatId, {
               source: quoteTarget.source,
@@ -694,8 +691,6 @@ function ReplyActions({
     </div>
   );
 }
-
-const TURN_ACTION = "gap-2 [&_svg]:size-3";
 
 /** A Project, Document or Plan linked to the Chat, by its title. */
 function useRecordName(): RecordName {

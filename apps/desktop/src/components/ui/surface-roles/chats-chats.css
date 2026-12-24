@@ -1641,7 +1641,6 @@ button.chat-steps:hover .chat-step-command {
   color: var(--error-foreground);
 }
 
-
 [data-chat-rail] .rail-row-review {
   color: var(--icon-caution);
   font-size: var(--text-ui);

@@ -3554,7 +3554,10 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   + :is(h1, h2, h3, h4, h5, h6, p[data-bold-only]) {
   margin-top: 28px;
 }
-.chat-ai .markdown-document > :is(h1, h2, h3, h4, h5, h6, p[data-bold-only]) + * {
+.chat-ai
+  .markdown-document
+  > :is(h1, h2, h3, h4, h5, h6, p[data-bold-only])
+  + * {
   margin-top: 12px;
 }
 .chat-ai .markdown-document li + li {
