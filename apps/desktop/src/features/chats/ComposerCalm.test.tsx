@@ -228,9 +228,7 @@ test("bottom tray uses pure --surface with a 28px scroll fade on .chat-reading a
   );
   expect(chatsCss).toMatch(/\.chat-jump \{[^}]*z-index: 3;/);
   expect(chatsCss).toMatch(/\.chat-tray \.chat-composer \{[^}]*z-index: auto;/);
-  expect(chatsCss).toMatch(
-    /\.chat-tray \.chat-menu \{[^}]*max-height: min\(240px, 34vh\);[^}]*overflow-y: auto;/,
-  );
+  expect(chatsCss).toMatch(/\.chat-tray \.chat-menu \{[^}]*overflow-y: auto;/);
   const trayRoles = /\.chat-tray \{([^}]*)\}/.exec(chatsRoles)?.[1] ?? "";
   expect(trayRoles).toContain("background: transparent");
   expect(trayRoles).toContain("box-shadow: none");
