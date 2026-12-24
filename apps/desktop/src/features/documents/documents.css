@@ -2173,10 +2173,7 @@
   .mermaid-block
   .ui-notice.ui-notice-error
   .ui-notice-description,
-.document-workspace
-  .floating-edit-feedback
-  .ui-notice-error
-  .ui-notice-title {
+.document-workspace .floating-edit-feedback .ui-notice-error .ui-notice-title {
   color: var(--document-error-foreground);
 }
 /* The New Document and Compare dialogs take the larger corner and the menu
