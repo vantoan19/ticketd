@@ -977,12 +977,13 @@ export function ChatsView({
     show(null);
   };
   const paneProps = {
-    expanded: expanded && !externalBeside,
+    // A narrow window has one pane, so expanded says nothing there.
+    expanded: expanded && !externalBeside && !narrow,
     single,
     onExpand: () => setExpanded(true),
     onReturn: () => {
       // Expanded returns to the split; a narrow window returns to the list.
-      if (expanded) setExpanded(false);
+      if (expanded && !narrow) setExpanded(false);
       else closeOpenChat();
     },
     onClose: closeOpenChat,
