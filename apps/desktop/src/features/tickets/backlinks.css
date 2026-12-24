@@ -92,10 +92,12 @@
 .ticket-detail-rail .backlink-source .mention-passage mark {
   padding-inline: 2px;
   border-radius: var(--tag-radius);
-  background: var(--chip-well);
+  background: var(--accent);
   color: var(--foreground);
   font-weight: 400;
 }
 .ticket-detail-rail .backlink-list .ui-button {
+  height: 28px;
+  min-height: 28px;
   margin-inline-start: 20px;
 }
