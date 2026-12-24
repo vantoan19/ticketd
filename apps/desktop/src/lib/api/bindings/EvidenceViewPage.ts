@@ -5,10 +5,4 @@ import type { LinkedPullRequest } from "./LinkedPullRequest";
 /**
  * The desktop lists watched pull requests above the paged ordinary evidence.
  */
-export type EvidenceViewPage = {
-  items: Array<Evidence>;
-  total: number;
-  ordinary_total: number;
-  proof: Array<Evidence>;
-  pull_requests: Array<LinkedPullRequest>;
-};
+export type EvidenceViewPage = { items: Array<Evidence>, total: number, ordinary_total: number, proof: Array<Evidence>, pull_requests: Array<LinkedPullRequest>, };

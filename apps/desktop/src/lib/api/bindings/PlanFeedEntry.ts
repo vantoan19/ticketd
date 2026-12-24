@@ -2,6 +2,4 @@
 import type { PlanEvent } from "./PlanEvent";
 import type { PlanUpdate } from "./PlanUpdate";
 
-export type PlanFeedEntry =
-  | { type: "authored"; update: PlanUpdate }
-  | { type: "automatic"; event: PlanEvent };
+export type PlanFeedEntry = { "type": "authored", update: PlanUpdate, } | { "type": "automatic", event: PlanEvent, };

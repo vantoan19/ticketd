@@ -10,100 +10,90 @@ import type { Status } from "./Status";
 /**
  * The external side of a ticket, as the clients see it.
  */
-export type TicketSource = {
-  provider: string;
-  /**
-   * What people call the provider, as shown in settings.
-   */
-  provider_name: string;
-  /**
-   * An optional provider mark, cached with the ticket for other desktops.
-   */
-  provider_icon_svg?: string;
-  /**
-   * Where the issue lives, such as "owner/repo" (empty when the locator has no place).
-   */
-  place: string;
-  /**
-   * Formatted place label for the state line.
-   */
-  place_label?: string;
-  /**
-   * A duplicate's short number when its target is in the same place.
-   */
-  duplicate_number?: string;
-  /**
-   * The provider's short number for the issue, such as "#98" (empty when it has none).
-   */
-  number: string;
-  /**
-   * The provider's stable id for the issue (never a display value).
-   */
-  id: string;
-  locator: string;
-  display: string;
-  url: string;
-  origin: Origin;
-  /**
-   * Last complete discovery membership observation; unknown until a full walk succeeds.
-   */
-  discovery_matches: boolean | null;
-  ownership_changed_at: string | null;
-  ownership: Ownership;
-  /**
-   * The external state last observed.
-   */
-  state: ExternalState;
-  /**
-   * The source identity that opened the issue. `None` until a refresh reads it.
-   */
-  author: string | null;
-  /**
-   * When the issue was opened at the source. `None` until a refresh reads it.
-   */
-  created_at: string | null;
-  /**
-   * The latest source closure time, only when the matching conversation is fresh.
-   */
-  closed_at: string | null;
-  /**
-   * The observed state category is unknown and did not change the status.
-   */
-  closure_unrecognized: boolean;
-  /**
-   * The last time a refresh confirmed this ticket against the source.
-   */
-  last_refreshed_at: string | null;
-  last_attempt_at: string | null;
-  /**
-   * Set when the most recent attempt failed; cleared by the next success.
-   */
-  last_error: SourceFailure | null;
-  /**
-   * Set when the latest read of the issue's comments and events failed. The
-   * issue itself was read, so this never makes the ticket unavailable; the
-   * conversation shown is what an earlier read stored.
-   */
-  conversation_error: SourceFailure | null;
-  /**
-   * Set while the ticket reads Source unavailable (see the `freshness` module for
-   * the exact rule): its latest attempt failed in a way that says the source
-   * cannot be read. Clients show a warning and never hide or complete the ticket.
-   */
-  unavailable: SourceUnavailable | null;
-  /**
-   * Title and description follow the source and cannot be edited here.
-   */
-  content_locked: boolean;
-  /**
-   * Status follows the source's closure and cannot be changed here. While an
-   * externally owned issue is open, only Todo, In progress and In review are local.
-   */
-  status_locked: boolean;
-  /**
-   * The statuses a person may choose for this ticket now (empty when none can be
-   * changed here), so no client repeats the rule.
-   */
-  status_choices: Array<Status>;
-  duplicate_target: DuplicateTarget | null;
-};
+export type TicketSource = { provider: string,
+/**
+ * What people call the provider, as shown in settings.
+ */
+provider_name: string,
+/**
+ * An optional provider mark, cached with the ticket for other desktops.
+ */
+provider_icon_svg?: string,
+/**
+ * Where the issue lives, such as "owner/repo" (empty when the locator has no place).
+ */
+place: string,
+/**
+ * Formatted place label for the state line.
+ */
+place_label?: string,
+/**
+ * A duplicate's short number when its target is in the same place.
+ */
+duplicate_number?: string,
+/**
+ * The provider's short number for the issue, such as "#98" (empty when it has none).
+ */
+number: string,
+/**
+ * The provider's stable id for the issue (never a display value).
+ */
+id: string, locator: string, display: string, url: string, origin: Origin,
+/**
+ * Last complete discovery membership observation; unknown until a full walk succeeds.
+ */
+discovery_matches: boolean | null, ownership_changed_at: string | null, ownership: Ownership,
+/**
+ * The external state last observed.
+ */
+state: ExternalState,
+/**
+ * The source identity that opened the issue. `None` until a refresh reads it.
+ */
+author: string | null,
+/**
+ * When the issue was opened at the source. `None` until a refresh reads it.
+ */
+created_at: string | null,
+/**
+ * The latest source closure time, only when the matching conversation is fresh.
+ */
+closed_at: string | null,
+/**
+ * The observed state category is unknown and did not change the status.
+ */
+closure_unrecognized: boolean,
+/**
+ * The last time a refresh confirmed this ticket against the source.
+ */
+last_refreshed_at: string | null, last_attempt_at: string | null,
+/**
+ * Set when the most recent attempt failed; cleared by the next success.
+ */
+last_error: SourceFailure | null,
+/**
+ * Set when the latest read of the issue's comments and events failed. The
+ * issue itself was read, so this never makes the ticket unavailable; the
+ * conversation shown is what an earlier read stored.
+ */
+conversation_error: SourceFailure | null,
+/**
+ * Set while the ticket reads Source unavailable (see the `freshness` module for
+ * the exact rule): its latest attempt failed in a way that says the source
+ * cannot be read. Clients show a warning and never hide or complete the ticket.
+ */
+unavailable: SourceUnavailable | null,
+/**
+ * Title and description follow the source and cannot be edited here.
+ */
+content_locked: boolean,
+/**
+ * Status follows the source's closure and cannot be changed here. While an
+ * externally owned issue is open, only Todo, In progress and In review are local.
+ */
+status_locked: boolean,
+/**
+ * The statuses a person may choose for this ticket now (empty when none can be
+ * changed here), so no client repeats the rule.
+ */
+status_choices: Array<Status>, duplicate_target: DuplicateTarget | null, };

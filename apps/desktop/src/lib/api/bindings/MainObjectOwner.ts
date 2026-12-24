@@ -3,7 +3,4 @@
 /**
  * Identifying owner for per-object desktop features (Terminals and the Chat, ticket and Plan owners of Browser tabs).
  */
-export type MainObjectOwner =
-  | { kind: "chat"; id: string }
-  | { kind: "ticket"; id: string }
-  | { kind: "plan"; id: string };
+export type MainObjectOwner = { "kind": "chat", id: string, } | { "kind": "ticket", id: string, } | { "kind": "plan", id: string, };
