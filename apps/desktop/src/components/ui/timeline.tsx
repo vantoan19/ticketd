@@ -118,7 +118,7 @@ function EventGroup({
         >
           <span className="ui-event-row-badge">
             {typeof Icon === "string" ? (
-              <DesktopIcon name={Icon} size={14} />
+              <DesktopIcon name={Icon} size={12} />
             ) : (
               <Icon aria-hidden="true" />
             )}

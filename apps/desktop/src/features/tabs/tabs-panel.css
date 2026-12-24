@@ -804,7 +804,7 @@
   flex: none;
   align-items: center;
   gap: 8px;
-  min-height: 36px;
+  min-height: 40px;
   padding: 0 4px 0 16px;
   background: var(--surface);
   box-shadow: inset 0 -1px 0 var(--group-hairline);
@@ -817,8 +817,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-row-line);
   color: var(--foreground);
 }
 
