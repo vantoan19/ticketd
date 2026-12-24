@@ -235,3 +235,15 @@ button.web-source-pill:hover {
   font-size: var(--text-meta);
   line-height: var(--text-meta-line);
 }
+/* Open, the summary and its files are one outlined block. */
+.chat-files:has(> .chat-files-summary[aria-expanded="true"]) {
+  border-radius: var(--radius-card);
+  box-shadow: 0 0 0 1px var(--input);
+}
+.chat-files > button.chat-files-summary.chat-steps[aria-expanded="true"] {
+  background: none;
+  box-shadow: none;
+}
+.chat-files > .chat-files-summary[aria-expanded="true"] + div {
+  border-top: 1px solid var(--hairline);
+}

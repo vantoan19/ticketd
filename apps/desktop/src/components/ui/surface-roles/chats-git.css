@@ -143,6 +143,10 @@
   color: var(--muted-foreground);
 }
 
+.git-commit-check {
+  color: var(--foreground);
+}
+
 .git-commit-card-actions > [data-slot="button"] {
   color: var(--icon-foreground);
 }
