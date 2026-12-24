@@ -483,3 +483,6 @@
 .plan-map[data-width~="max-450"] .plan-map-top {
   gap: 4px;
 }
+.plan-map-meta .ticket-agent-marks {
+  gap: 5px;
+}

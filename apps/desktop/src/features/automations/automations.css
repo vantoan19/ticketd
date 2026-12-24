@@ -287,14 +287,6 @@
     flex-wrap: wrap;
   }
 
-  html[data-window-bar]
-    .auto-editor
-    > .detail-header[data-window-caption]
-    > .detail-actions {
-    margin-inline-end: calc(-3 * var(--caption-button-width));
-    flex-basis: calc(100% + 3 * var(--caption-button-width));
-  }
-
   .flow-body:not([data-panel="none"]) {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(150px, 1fr) minmax(180px, 1fr);

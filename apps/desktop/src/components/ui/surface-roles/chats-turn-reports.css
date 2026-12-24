@@ -37,9 +37,6 @@
 .chat-plan-steps li[data-done] > svg {
   color: var(--icon-positive);
 }
-.chat-plan-steps li[data-now] {
-  font-weight: 500;
-}
 .chat-plan-steps li[data-now] > svg {
   color: var(--foreground);
 }

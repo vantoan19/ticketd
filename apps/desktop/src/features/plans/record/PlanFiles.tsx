@@ -6,14 +6,8 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import {
-  FileText,
-  MoreHorizontal,
-  Paperclip,
-  Play,
-  Plus,
-  Unlink,
-} from "lucide-react";
+import { FileText, MoreHorizontal, Paperclip, Unlink } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -50,7 +44,7 @@ import { Badge } from "@/components/ui/badge";
 import type { PlanViewState } from "../usePlanView";
 import "@/features/tickets/ticket-files.css";
 
-const cardWidth = 140;
+const cardWidth = 237;
 type PlanDocument = View["documents"][number];
 
 /**
@@ -112,7 +106,7 @@ export function PlanFiles({
     },
     cardWidth,
   );
-  const limit = 4;
+  const limit = 6;
   async function detach(file: Attachment) {
     setBusy(true);
     setError(null);
@@ -201,14 +195,22 @@ export function PlanFiles({
                       setSelected(files[0] ?? null);
                     }}
                   >
-                    <Play data-icon="inline-start" aria-hidden="true" />
+                    <DesktopIcon
+                      name="Play"
+                      size={14}
+                      data-icon="inline-start"
+                    />
                     Review {files.length}
                   </Button>
                 )}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button ref={anchor} variant="ghost" size="quiet">
-                      <Plus data-icon="inline-start" aria-hidden="true" />
+                      <DesktopIcon
+                        name="Plus"
+                        size={14}
+                        data-icon="inline-start"
+                      />
                       Add
                     </Button>
                   </DropdownMenuTrigger>

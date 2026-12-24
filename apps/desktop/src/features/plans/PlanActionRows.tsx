@@ -1,13 +1,6 @@
 import type { ReactNode } from "react";
-import {
-  Archive,
-  ArchiveRestore,
-  ArrowUpRight,
-  FileText,
-  MessageCircle,
-  Network,
-  Pencil,
-} from "lucide-react";
+import { ArchiveRestore, ArrowUpRight } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useMenuParts } from "@/components/ui/menu-parts";
 
 /**
@@ -49,7 +42,7 @@ export function PlanActionRows({ actions }: { actions: PlanActions }) {
       )}
       {actions.onOpenGraph && (
         <Item onSelect={actions.onOpenGraph}>
-          <Network aria-hidden />
+          <DesktopIcon name="Network" size={14} />
           Open in graph
         </Item>
       )}
@@ -60,7 +53,7 @@ export function PlanActionRows({ actions }: { actions: PlanActions }) {
           disabled={actions.rename.disabled ?? false}
           onSelect={actions.rename.run}
         >
-          <Pencil aria-hidden />
+          <DesktopIcon name="Pencil" size={14} />
           Rename
           {actions.rename.inline && (
             <Shortcut>{actions.rename.inline.shortcut}</Shortcut>
@@ -72,7 +65,7 @@ export function PlanActionRows({ actions }: { actions: PlanActions }) {
           disabled={actions.linkDocument.disabled ?? false}
           onSelect={actions.linkDocument.run}
         >
-          <FileText aria-hidden />
+          <DesktopIcon name="FileText" size={14} />
           Link a Document…
         </Item>
       )}
@@ -81,7 +74,7 @@ export function PlanActionRows({ actions }: { actions: PlanActions }) {
           disabled={actions.startChat.disabled ?? false}
           onSelect={actions.startChat.run}
         >
-          <MessageCircle aria-hidden />
+          <DesktopIcon name="MessageCircle" size={14} />
           Start chat
         </Item>
       )}
@@ -95,7 +88,7 @@ export function PlanActionRows({ actions }: { actions: PlanActions }) {
           {actions.archive.archived ? (
             <ArchiveRestore aria-hidden />
           ) : (
-            <Archive aria-hidden />
+            <DesktopIcon name="Archive" size={14} />
           )}
           {actions.archive.archived ? "Reactivate" : "Archive Plan"}
         </Item>

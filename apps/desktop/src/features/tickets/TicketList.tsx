@@ -501,6 +501,7 @@ export function TicketList({
         data-grouped={Boolean(grouping && !singleStatus) || undefined}
         data-empty={entries.length === 0 || undefined}
         data-primary-artwork={primaryHasIcons || undefined}
+        data-trash={trashView || undefined}
         style={{ "--reference-chars": referenceChars } as CSSProperties}
       >
         <Presence initial={mounted.cascading.size > 0}>

@@ -29,16 +29,15 @@
 
 .git-inspect-branch {
   font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 500;
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
+  font-weight: 400;
   color: var(--foreground);
 }
 
 .git-inspect-meta {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
@@ -47,8 +46,8 @@
 
 .git-inspect-committed {
   font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
   font-weight: 400;
   color: var(--icon-positive);
   white-space: nowrap;

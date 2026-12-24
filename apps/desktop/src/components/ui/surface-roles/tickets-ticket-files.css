@@ -5,8 +5,11 @@
 }
 
 .ticket-files-list-item {
-  border-radius: var(--radius);
+  border-bottom: 1px solid var(--hairline);
   transition: background-color var(--dur-1) var(--ease-out);
+}
+.ticket-files-list-item:first-child {
+  border-top: 1px solid var(--hairline);
 }
 .ticket-files-list-item:hover {
   background: var(--hover);
@@ -34,17 +37,22 @@
   text-align: center;
 }
 
+.ticket-files-list-icon {
+  border-radius: var(--tag-radius);
+  background: var(--well-tray);
+}
+
 .ticket-files-list-name {
   color: var(--foreground);
-  font-size: var(--text-preview);
+  font-size: var(--text-ui);
   font-weight: 500;
-  line-height: var(--text-preview-line);
+  line-height: var(--text-ui-line);
 }
 
 .ticket-files-list-meta {
-  color: var(--disabled-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 
 .ticket-file-lightbox-tray {

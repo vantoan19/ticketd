@@ -164,7 +164,6 @@ export function DocumentRow({
             aria-label={link.target_label}
             onClick={open}
           >
-            <span className="ticket-files-list-badge">DOC</span>
             <FileText aria-hidden="true" className="ticket-files-list-icon" />
             <Tooltip content={link.target_label} overflowOnly>
               <span className="ticket-files-list-name">

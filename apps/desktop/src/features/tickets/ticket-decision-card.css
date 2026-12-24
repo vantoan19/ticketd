@@ -29,6 +29,10 @@
       var(--report-byline-mark-size) + var(--report-byline-gap)
     );
   }
+  /* The reply form takes the card's full width, not the report's indent. */
+  .ticket-latest-actions:has(.ticket-reply) {
+    margin-inline-start: 0;
+  }
 }
 
 .ticket-decision-card[data-latest] .ticket-decision-sheet {

@@ -89,10 +89,6 @@
   line-height: var(--text-ui-line);
   font-weight: 500;
 }
-.task-log-title[data-mono] {
-  font-family: var(--font-mono);
-  font-size: var(--text-code);
-}
 .task-log-title-row > button {
   margin-left: auto;
 }

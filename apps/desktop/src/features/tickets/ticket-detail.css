@@ -765,3 +765,20 @@
 .ticket-rail-add {
   display: contents;
 }
+.ticket-detail-rail .linked-work .ui-section-header h2 > .ui-button,
+.ticket-detail-rail .ticket-rail-heading > .ui-button {
+  gap: 8px;
+  padding-inline-start: 8px;
+}
+.ticket-detail-rail .ticket-rail-properties-header,
+.ticket-detail-rail .linked-work .ui-section-header {
+  padding-inline-end: 2px;
+}
+.ticket-detail-rail
+  .linked-work
+  .ui-section-header
+  [data-slot="section-header-actions"]
+  .ui-button {
+  width: 28px;
+  height: 28px;
+}
