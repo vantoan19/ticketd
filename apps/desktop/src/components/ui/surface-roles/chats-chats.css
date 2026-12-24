@@ -1286,9 +1286,15 @@ button.chat-steps:hover .chat-step-command {
 .chat-tray-whisper.chat-running .chat-plan-pill[aria-expanded="true"] {
   background: var(--accent);
 }
-.chat-tray-whisper.chat-running .chat-plan-pill .chat-plan-pill-now,
-.chat-tray-whisper.chat-running .chat-plan-pill .chat-plan-pill-separator {
+.chat-tray-whisper.chat-running .chat-plan-pill .chat-plan-pill-now {
   color: var(--muted-foreground);
+}
+.chat-tray-whisper.chat-running .chat-plan-pill .chat-plan-pill-separator {
+  color: var(--disabled-foreground);
+}
+.chat-tray-whisper.chat-running .chat-task-clock[data-clock] {
+  font-family: inherit;
+  font-size: inherit;
 }
 .chat-subagent-pill-ref {
   color: var(--muted-foreground);
