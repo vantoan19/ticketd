@@ -4381,6 +4381,14 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .ui-tooltip {
   --tooltip-scale: 0.96;
 }
+/* A shortcut stays beside its words, which wrap, and never breaks itself. */
+.ui-tooltip:has(> kbd) {
+  flex-wrap: nowrap;
+}
+.ui-tooltip > kbd {
+  flex: none;
+  white-space: nowrap;
+}
 .ui-tooltip[data-state="delayed-open"] {
   animation: tooltip-enter var(--dur-2) var(--ease-out);
 }

@@ -624,7 +624,7 @@ export function AttachmentPreview({
       disabled={!canCompare}
       onClick={() => setCompare(!comparing)}
     >
-      <DesktopIcon name="Columns2" data-icon="inline-start" /> Compare
+      <DesktopIcon name="Columns2" size={14} data-icon="inline-start" /> Compare
     </Button>
   );
   function chooseRevision(revision: AttachmentRevision) {
