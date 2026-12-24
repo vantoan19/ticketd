@@ -19,7 +19,7 @@ export function TagChoiceIcon({
   icon?: TicketTagIcon | null;
   size?: "choice" | "picker" | "pill" | "swatch" | "tile" | "ledger" | "small";
   /** A surface's own glyph size, when it differs from the marker's. */
-  glyphSize?: 15 | undefined;
+  glyphSize?: 15 | 20 | undefined;
 }) {
   if (empty) {
     return (

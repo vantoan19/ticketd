@@ -549,7 +549,12 @@ function CutoverNotice({
   const inPopover = use(WorkspaceNoticeContext);
   if (inPopover) {
     return (
-      <div role="status" data-slot="workspace-band" className="workspace-band">
+      <div
+        role="status"
+        data-slot="workspace-band"
+        data-notice="cutover"
+        className="workspace-band"
+      >
         <PopoverBody>
           <p className="workspace-band-message">
             <StatusDot tone={failed ? "attention" : "neutral"} size={10} />

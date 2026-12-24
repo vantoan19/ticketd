@@ -8,7 +8,8 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
-import { ChevronDown, ChevronRight, ChevronUp, X } from "lucide-react";
+import { X } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SectionHeader } from "@/components/ui/section-header";
@@ -78,9 +79,9 @@ function Fold({
         onClick={onToggle}
       >
         {open ? (
-          <ChevronDown aria-hidden="true" />
+          <DesktopIcon name="ChevronDown" size="inherit" />
         ) : (
-          <ChevronRight aria-hidden="true" />
+          <DesktopIcon name="ChevronRight" size="inherit" />
         )}
         <span>{label}</span>
       </Button>
@@ -415,7 +416,7 @@ function TicketDescriptionReading({
             disabled={!search.matches.length}
             onClick={() => find(search.query, -1)}
           >
-            <ChevronUp aria-hidden="true" />
+            <DesktopIcon name="ChevronUp" size="inherit" />
           </Button>
           <Button
             type="button"
@@ -425,7 +426,7 @@ function TicketDescriptionReading({
             disabled={!search.matches.length}
             onClick={() => find(search.query, 1)}
           >
-            <ChevronDown aria-hidden="true" />
+            <DesktopIcon name="ChevronDown" size="inherit" />
           </Button>
           <Button
             type="button"
@@ -470,9 +471,9 @@ function TicketDescriptionReading({
                       onClick={() => setShowCompletedCriteria((open) => !open)}
                     >
                       {showCompletedCriteria ? (
-                        <ChevronUp aria-hidden="true" />
+                        <DesktopIcon name="ChevronUp" size="inherit" />
                       ) : (
-                        <ChevronDown aria-hidden="true" />
+                        <DesktopIcon name="ChevronDown" size="inherit" />
                       )}
                       <span>
                         {showCompletedCriteria ? "Hide" : "Show"}{" "}
