@@ -150,6 +150,21 @@
   }
 }
 
+/* One short sentence and Restore stay in one row at every width. */
+.ticket-notices .ui-notice[data-trash-notice] {
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 8px 8px 16px;
+}
+.ticket-notices
+  .ui-notice[data-trash-notice]
+  > [data-slot="alert-actions"][data-layout="footer"] {
+  width: auto;
+  margin-inline-start: auto;
+}
+
 .ticket-notices .ui-notice:has(> [data-ticket-notice-message]) {
   align-items: center;
   flex-wrap: wrap;
