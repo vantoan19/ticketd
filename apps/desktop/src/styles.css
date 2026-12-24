@@ -233,8 +233,8 @@
   /* The red of the Windows close button, which the in-app title bar repeats. */
   --window-close: #c42b1c;
   --window-close-foreground: #ffffff;
-  --error-surface: #fef2f2;
-  --error-foreground: #991b1b;
+  --error-surface: #fff0ee;
+  --error-foreground: #b52729;
   /* Menus and pickers float over the shared docked surface. */
   --popover: var(--surface);
   --scrim: rgb(17 19 24 / 19%);
@@ -629,8 +629,8 @@
   --header-boundary: var(--border);
   --ring: #83b3ff;
   --control-boundary: #898989;
-  --error-surface: #36191b;
-  --error-foreground: #ffd4d6;
+  --error-surface: #391d20;
+  --error-foreground: #ff9087;
   --destructive: #ff7a7f;
   --shadow-border-base: 0 0 0 1px #ffffff24;
   /* Dark tooltip elevation keeps a ring visible against the workspace. */
@@ -3325,6 +3325,13 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   right: 6px;
   box-shadow: 0 0 0 2px var(--surface);
   pointer-events: none;
+  --status-dot-size: 8px;
+}
+@media (pointer: fine) {
+  .shell-nav .ui-button {
+    width: 28px;
+    padding: 0;
+  }
 }
 .icon-button {
   display: inline-flex;
