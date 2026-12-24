@@ -7,9 +7,6 @@
   overflow-x: clip;
 }
 
-.ticket-description .markdown-check {
-  border-radius: calc(var(--radius-segment) - 1px);
-}
 .ticket-description .markdown-table-scroll,
 .ticket-description .doc-table-wrap {
   max-width: 100%;

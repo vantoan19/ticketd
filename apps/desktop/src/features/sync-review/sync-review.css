@@ -113,6 +113,7 @@
   line-height: var(--text-body-line);
 }
 .sync-compare .sync-body :is(ins, del) {
+  border-radius: var(--radius-xs);
   padding: 0;
   text-underline-offset: 2px;
   text-decoration-thickness: 1px;
