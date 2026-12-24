@@ -4747,14 +4747,13 @@ kbd,
   color: var(--muted-foreground);
   font-size: var(--text-caption);
 }
-@media (max-width: 600px) {
-  .ui-palette-footer {
-    flex-wrap: wrap;
-    height: auto;
-    min-height: 40px;
-    gap: 8px 16px;
-    padding-block: 8px;
+@media (max-width: 540px) {
+  /* The typing hint gives way to the keys. */
+  .ui-palette-footer .ml-auto {
+    display: none;
   }
+}
+@media (max-width: 600px) {
   .ui-palette-scope {
     max-width: 48%;
     overflow: hidden;
