@@ -232,7 +232,7 @@ export function AgentUsageSummary({
   }
   if (meter === "detail") {
     return (
-      <div className="flex flex-col gap-3 text-sm tabular-nums">
+      <div className="usage-detail flex flex-col gap-3 tabular-nums">
         <div className="flex items-baseline justify-between gap-2">
           <strong className="text-2xl">{remaining}% left</strong>
           <span className="text-muted-foreground">{used}% used</span>

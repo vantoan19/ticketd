@@ -503,6 +503,8 @@
 }
 .ticket-decision-card .ticket-review-ribbon-actions .ui-button kbd {
   color: var(--disabled-foreground);
+  font-family: inherit;
+  font-weight: 500;
 }
 .ticket-decision-card .ticket-report-actions.ticket-report-actions > button {
   background: var(--surface);
