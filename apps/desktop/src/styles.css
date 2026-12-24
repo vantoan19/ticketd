@@ -4627,6 +4627,7 @@ kbd,
 .shell-nav .ui-button-ghost {
   color: var(--muted-foreground);
 }
+/* A ticket's own header draws its way out in ink. */
 .detail-header .shell-nav .ui-button-ghost {
   color: var(--foreground);
 }
