@@ -4,7 +4,7 @@ import {
   GraphNodeCard,
 } from "@desktop/components/ui/graph-kit";
 import { StatusIcon } from "@desktop/features/tickets/StatusIcon";
-import { flowLinkPath } from "@desktop/features/plans/flow-model";
+import { flowLine } from "@desktop/features/plans/flow-model";
 import {
   dependentRef,
   featureRef,
@@ -31,14 +31,22 @@ const laneStyle = {
   "--flow-card-height": rowHeight + "px",
   "--flow-row-gap": rowGap + "px",
 } as CSSProperties;
+/** The desktop's line from a card to one in the next lane, across a 30 unit wide gutter. */
 function linkInGutter(from: number, to: number) {
-  const box = (left: number, index: number) => ({
-    left,
-    right: left,
-    top: index * rowPitch,
-    bottom: index * rowPitch + rowHeight,
+  const box = (column: number, x: number, index: number) => ({
+    column,
+    x,
+    y: index * rowPitch,
+    width: 0,
+    height: rowHeight,
   });
-  return flowLinkPath(box(0, from), box(30, to), []);
+  return flowLine({
+    from: box(0, 0, from),
+    to: box(1, 32, to),
+    head: 0,
+    rowTops: [],
+    cards: [],
+  });
 }
 
 /** The demo uses a fixed Flow snapshot for each stage and shares the desktop's curves.
@@ -143,13 +151,11 @@ export function PlanFlow({
                     (t) => t.reference === edge.dependent,
                   );
                   if (from < 0 || to < 0) return null;
-                  const y = to * rowPitch + rowHeight / 2;
+                  const line = linkInGutter(from, to);
                   return (
                     <g key={edge.blocker + "-" + edge.dependent}>
-                      <path d={linkInGutter(from, to)} />
-                      <path
-                        d={"M25 " + (y - 2.5) + " 30 " + y + " 25 " + (y + 2.5)}
-                      />
+                      <path d={line.path} />
+                      <path d={line.head} />
                     </g>
                   );
                 })}

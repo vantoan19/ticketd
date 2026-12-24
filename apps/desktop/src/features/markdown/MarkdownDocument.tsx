@@ -26,7 +26,11 @@ import ReactMarkdown, {
 import remarkGfm from "remark-gfm";
 import type { Position } from "unist";
 import type { Pluggable } from "unified";
-import { blockRanges, type MarkdownBlockRange } from "./block-ranges";
+import {
+  blockRanges,
+  changedMarks,
+  type MarkdownBlockRange,
+} from "./block-ranges";
 import {
   DocumentNavigation,
   PlanNavigation,
@@ -1314,8 +1318,9 @@ const components: Components = {
   input: CheckGlyph,
   td: tableCell("td"),
   th: tableCell("th"),
-  table: ({ children }) => (
+  table: ({ children, node }) => (
     <div
+      data-changed={node?.properties.dataChanged === "" ? "" : undefined}
       className="markdown-table-scroll"
       tabIndex={0}
       role="region"
@@ -1504,6 +1509,7 @@ export function MarkdownDocument({
   ranges,
   renderRange,
   onOpenFileLine,
+  changed,
 }: {
   source: string;
   select?:
@@ -1538,6 +1544,8 @@ export function MarkdownDocument({
   headings?: readonly OutlineHeading[] | undefined;
   /** Folds hide the sections named here and give each foldable heading its chevron. */
   folding?: SectionFolding | undefined;
+  /** Mark the blocks holding these source offsets as changed since last read. */
+  changed?: readonly number[] | undefined;
   /** Group top-level blocks at these source offsets. */
   ranges?: readonly MarkdownBlockRange[] | undefined;
   renderRange?: RenderBlockRange | undefined;
@@ -1628,6 +1636,7 @@ export function MarkdownDocument({
           [attachmentOrder, mentions],
           ...(groupProofs ? [groupProofBlocks] : []),
           ...(attachmentCards ? [cardGaps] : []),
+          ...(changed ? [[changedMarks, changed] satisfies Pluggable] : []),
           ...(ranges ? [[blockRanges, ranges] satisfies Pluggable] : []),
         ]}
         urlTransform={scopedImages ? scopedImageUrl : urlTransform}
@@ -1643,6 +1652,7 @@ export function MarkdownDocument({
       groupProofs,
       attachmentCards,
       ranges,
+      changed,
       scopedImages,
     ],
   );

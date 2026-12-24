@@ -3,4 +3,4 @@
 /**
  * The count reported by a source extension during its current call.
  */
-export type RefreshProgress = { completed: number; total: number | null };
+export type RefreshProgress = { completed: number, total: number | null, };

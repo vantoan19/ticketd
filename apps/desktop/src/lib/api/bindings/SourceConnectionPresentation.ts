@@ -3,9 +3,4 @@
 /**
  * Display data from the last verified connection configuration.
  */
-export type SourceConnectionPresentation = {
-  target_labels: { [key in string]: string };
-  open_url: string | null;
-  open_label?: string;
-  target_plural?: string;
-};
+export type SourceConnectionPresentation = { target_labels: { [key in string]: string }, open_url: string | null, open_label?: string, target_plural?: string, };

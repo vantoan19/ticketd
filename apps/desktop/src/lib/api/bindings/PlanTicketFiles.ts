@@ -2,9 +2,4 @@
 import type { Attachment } from "./Attachment";
 import type { Status } from "./Status";
 
-export type PlanTicketFiles = {
-  reference: string;
-  title: string;
-  status: Status;
-  files: Array<Attachment>;
-};
+export type PlanTicketFiles = { reference: string, title: string, status: Status, files: Array<Attachment>, };

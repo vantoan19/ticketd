@@ -3,4 +3,4 @@
 /**
  * Restricts a ticket list to externally owned or local tickets.
  */
-export type SourceFilter = "Local" | { Provider: string };
+export type SourceFilter = "Local" | { "Provider": string };

@@ -2,13 +2,8 @@
 import type { ChatState } from "./ChatState";
 import type { Item } from "./Item";
 
-export type Snapshot = {
-  chat: ChatState;
-  items: Array<Item>;
-  earlier: boolean;
-  history_start: number | null;
-  /**
-   * Changes on the view's feed are numbered from here, one apart.
-   */
-  cursor: number;
-};
+export type Snapshot = { chat: ChatState, items: Array<Item>, earlier: boolean, history_start: number | null,
+/**
+ * Changes on the view's feed are numbered from here, one apart.
+ */
+cursor: number, };

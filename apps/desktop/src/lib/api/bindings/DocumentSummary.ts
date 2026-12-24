@@ -5,36 +5,25 @@ import type { DocumentRole } from "./DocumentRole";
 import type { DocumentTicketContext } from "./DocumentTicketContext";
 import type { InstructionMode } from "./InstructionMode";
 
-export type DocumentSummary = {
-  id: string;
-  heading: string;
-  origin_ticket: string | null;
-  /**
-   * Short plain-text excerpt of the body, without Markdown markers.
-   */
-  snippet: string;
-  tags: Array<string>;
-  updated_at: string;
-  /**
-   * The Plans the Document is attached to, the one it is the spec of first, then Active
-   * before Archived, then by name.
-   */
-  plans: Array<DocumentPlanContext>;
-  /**
-   * The tickets (not in Trash) whose Documents include this one, by ticket number.
-   */
-  tickets: Array<DocumentTicketContext>;
-  /**
-   * Whether the Document has been opened on this computer.
-   */
-  opened: boolean;
-  /**
-   * Whether this computer has pinned the Document.
-   */
-  pinned: boolean;
-  summary: string | null;
-  role?: DocumentRole;
-  active_workflow_guide?: boolean;
-  instruction_project?: DocumentInstructionProject;
-  instruction_mode?: InstructionMode;
-};
+export type DocumentSummary = { id: string, heading: string, origin_ticket: string | null,
+/**
+ * Short plain-text excerpt of the body, without Markdown markers.
+ */
+snippet: string, tags: Array<string>, updated_at: string,
+/**
+ * The Plans the Document is attached to, the one it is the spec of first, then Active
+ * before Archived, then by name.
+ */
+plans: Array<DocumentPlanContext>,
+/**
+ * The tickets (not in Trash) whose Documents include this one, by ticket number.
+ */
+tickets: Array<DocumentTicketContext>,
+/**
+ * Whether the Document has been opened on this computer.
+ */
+opened: boolean,
+/**
+ * Whether this computer has pinned the Document.
+ */
+pinned: boolean, summary: string | null, role?: DocumentRole, active_workflow_guide?: boolean, instruction_project?: DocumentInstructionProject, instruction_mode?: InstructionMode, };

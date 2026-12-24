@@ -5,8 +5,4 @@
  * scratch Browser window (`id` is that window's label). Terminals never take this
  * type, so a scratch owner cannot reach them.
  */
-export type BrowserOwner =
-  | { kind: "chat"; id: string }
-  | { kind: "ticket"; id: string }
-  | { kind: "plan"; id: string }
-  | { kind: "scratch"; id: string };
+export type BrowserOwner = { "kind": "chat", id: string, } | { "kind": "ticket", id: string, } | { "kind": "plan", id: string, } | { "kind": "scratch", id: string, };
