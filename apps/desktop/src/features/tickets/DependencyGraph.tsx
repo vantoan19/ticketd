@@ -313,7 +313,7 @@ function legendItems(graph: Graph, outsideLabel: string) {
  * they block, one arrow per "blocks", the legend top-right and the zoom
  * control bottom-left. It opens at 100% around `focus` and pans from there.
  */
-export function Canvas({
+function Canvas({
   graph,
   focus,
   selected,
