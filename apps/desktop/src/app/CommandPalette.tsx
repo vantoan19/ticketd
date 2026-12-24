@@ -959,9 +959,7 @@ export function CommandPalette({
                               </small>
                             )}
                           </span>
-                          {!passage && (
-                            <CommandShortcut>Document</CommandShortcut>
-                          )}
+                          <CommandShortcut>Document</CommandShortcut>
                         </CommandItem>
                       );
                     })}

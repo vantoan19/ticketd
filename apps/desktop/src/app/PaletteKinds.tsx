@@ -1,6 +1,6 @@
 /** The palette's other kinds of result: Plans, Chats and Files, three rows each. */
 import { useContext, useEffect, useState } from "react";
-import { Layers, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import {
   CommandGroup,
   CommandItem,
@@ -79,7 +79,7 @@ export function PlanResults({
             value={`found-plan-${plan.id}`}
             onSelect={() => run(() => openPlan?.(plan.id))}
           >
-            <Layers aria-hidden="true" />
+            <DesktopIcon name="Layers" />
             <span className="min-w-0 flex-1 truncate">
               <CommandMatch text={plan.name} query={query} />
               <Passage name={plan.name} body={plan.purpose} query={query} />
