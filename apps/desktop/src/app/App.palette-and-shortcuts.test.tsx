@@ -1830,7 +1830,7 @@ test("J and K swap the open document and Escape returns focus to its navigator r
 });
 
 test.each(["All tickets", "Plan"])(
-  "%s keeps a narrow unselected list in the 36px ledger and uses the 52px navigator only for an open ticket",
+  "%s keeps a narrow unselected list in the 36px ledger and a Plan beside its ticket uses the 52px navigator",
   async (view) => {
     viewportState.ticketListWidth = 480;
     const ticket = bulkTicket(1, {
@@ -1865,11 +1865,13 @@ test.each(["All tickets", "Plan"])(
 
     fireEvent.click(row);
     await screen.findByRole("textbox", { name: "Title" });
-    expect(row.closest("li")?.getAttribute("data-variant")).toBe("navigator");
+    // A list beside its reader keeps the one-line rows; a Plan's takes two.
+    const beside = view === "Plan" ? "navigator" : "ledger";
+    expect(row.closest("li")?.getAttribute("data-variant")).toBe(beside);
     expect(within(row).getByText("T-KQ1")).toBeTruthy();
-    expect(caption()).toBeTruthy();
+    expect(Boolean(caption())).toBe(view === "Plan");
     expect(within(row).queryByText("narrow")).toBeNull();
-    expect(row.querySelector(".ticket-row-state")).toBeNull();
+    expect(row.querySelector(".ticket-row-state")?.textContent ?? "").toBe("");
 
     if (view === "Plan") {
       fireEvent.click(screen.getByRole("button", { name: "Close T-KQ1" }));
@@ -1950,9 +1952,7 @@ test("a compact ticket row reports both PR reasons and opens from the keyboard",
   expect(document.activeElement).toBe(affected);
   fireEvent.keyDown(affected, { key: "Enter" });
   await screen.findByRole("textbox", { name: "Title" });
-  expect(affected.closest("li")?.getAttribute("data-variant")).toBe(
-    "navigator",
-  );
+  expect(affected.closest("li")?.getAttribute("data-variant")).toBe("ledger");
   expect(
     screen.getByRole("button", {
       name: /Failed and reviewed/,

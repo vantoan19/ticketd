@@ -147,6 +147,18 @@
   white-space: normal;
   align-self: center;
 }
+.ui-graph-footnote:has(button) {
+  max-height: 50%;
+  overflow: auto;
+}
+.ui-graph-foot .ui-graph-footnote:has(button) {
+  margin-bottom: 0;
+}
+.ui-graph-footnote button {
+  min-height: 24px;
+  color: var(--ring);
+  font-size: var(--text-ui);
+}
 .ui-graph-zoom {
   display: flex;
   flex: none;
@@ -184,6 +196,7 @@
   outline-offset: 2px;
 }
 .ui-graph-zoom-note {
+  color: var(--muted-foreground);
   padding: 0 8px 0 6px;
   white-space: nowrap;
 }
@@ -297,11 +310,29 @@
   white-space: nowrap;
 }
 
-.ui-graph-availability [data-slot="status-dot"],
-.ui-graph-legend [data-slot="status-dot"],
-.ui-graph-panel [data-slot="status-dot"] {
-  width: 6px;
-  height: 6px;
+.ui-graph-availability,
+.ui-graph-legend {
+  --status-dot-size: 8px;
+}
+
+/* Who works on a ticket right now, in place of its state word. */
+.ui-graph-node .ticket-agent-signal {
+  height: 16px;
+  gap: 4px;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  vertical-align: top;
+}
+.ui-graph-node .ticket-agent-signal svg {
+  color: var(--icon-foreground);
+}
+.ui-graph-node .ticket-agent-signal-label {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.ui-graph-node .ticket-agent-signal[data-waiting] .ticket-agent-signal-label {
+  color: var(--icon-caution);
 }
 
 /* Selection panel: a fixed 280px column at the canvas's right edge. */
@@ -638,6 +669,7 @@
   border-radius: var(--radius);
 }
 .ui-graph-island > button > span {
+  line-height: var(--text-ui-line);
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   font-weight: 400;
@@ -671,6 +703,10 @@
   background: var(--card);
   border-radius: var(--radius);
 }
+.ui-graph-node[data-variant="chip"] .ui-graph-node-line .ui-reference {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
 .ui-graph-node[data-variant="chip"] .ui-graph-node-meta,
 .ui-graph-node[data-variant="chip"] .ui-graph-node-trailing {
   display: none;
@@ -698,10 +734,11 @@
 .ui-graph-foot:has(> .ui-graph-legend) .ui-graph-footnote {
   margin-bottom: 4px;
 }
+/* In the foot row (legendInFoot) the legend still sits in the canvas's corner. */
 .ui-graph-foot .ui-graph-legend {
-  position: static;
+  top: 0;
+  right: 0;
   max-width: 100%;
-  margin-left: auto;
 }
 
 .ui-graph-island[data-unplanned] {

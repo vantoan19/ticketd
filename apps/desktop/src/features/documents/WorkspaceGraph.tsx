@@ -1,3 +1,4 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { PlanRing } from "@/features/plans/PlanProgress";
 import type { PlanCounts } from "@/lib/api/plans";
 import { WORKSPACE_GRAPH_COMMAND } from "./navigation";
@@ -16,7 +17,7 @@ import {
 } from "@/components/ui/graph-kit";
 import { Reference } from "@/components/ui/reference";
 import { SearchInput } from "@/components/ui/search-input";
-import { Filter, Network, SearchX } from "lucide-react";
+import { Network, SearchX } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Viewport } from "@xyflow/react";
 import { ContextGraphCanvas } from "./ContextGraphCanvas";
@@ -541,6 +542,13 @@ export function WorkspaceGraph({
     connectionsOf(id) > 0 ||
     !!graph?.edges.some((edge) => edge.source === id || edge.target === id);
   const empty = !!graph && graph.nodes.length === 0 && !graph.next_cursor;
+  const shownWhole =
+    !!graph &&
+    !graph.partialTotal &&
+    !relationship &&
+    !graph.next_cursor &&
+    graph.omitted_groups.length === 0 &&
+    graph.nodes.length === graph.total;
   const statusText = graph && (
     <>
       {graph.partialTotal
@@ -863,11 +871,16 @@ export function WorkspaceGraph({
                   <Button
                     variant="ghost"
                     size="sm"
+                    data-graph-filter=""
                     aria-keyshortcuts={ariaKeyShortcuts(
                       "workspace-graph-filter",
                     )}
                   >
-                    <Filter aria-hidden="true" />
+                    <DesktopIcon
+                      name="Filter"
+                      size={14}
+                      data-icon="inline-start"
+                    />
                     Filter
                   </Button>
                 </PopoverTrigger>
@@ -951,7 +964,8 @@ export function WorkspaceGraph({
                   emptyState
                 )
               }
-              footnote={!empty && statusText}
+              // The header already counts a graph that is shown whole.
+              footnote={!empty && !shownWhole && statusText}
               nodeMenu={(id) => {
                 const node = mapNodes.find((each) => each.id === id);
                 if (!node) return null;

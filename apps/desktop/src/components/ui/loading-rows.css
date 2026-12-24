@@ -4,6 +4,10 @@
   animation: skeleton-appear var(--dur-instant) linear var(--dur-loading-delay)
     both;
 }
+/* A `WaitingGate` has already waited. */
+.ui-loading-rows:has(.ui-skeleton[data-immediate]) {
+  animation: none;
+}
 .ui-loading-rows[data-kind="wide"],
 .ui-loading-rows[data-kind="plan"] {
   width: 100%;

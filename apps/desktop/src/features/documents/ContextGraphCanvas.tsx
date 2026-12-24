@@ -625,8 +625,17 @@ export function ContextGraphCanvas({
   const lit = useMemo(() => {
     if (!focusId) return null;
     const island = islands?.find((each) => each.id === focusId);
-    return new Set([focusId, ...(island?.memberIds ?? [])]);
-  }, [focusId, islands]);
+    if (island) return new Set([focusId, ...(island.memberIds ?? [])]);
+    // A card keeps what it touches readable too.
+    return new Set([
+      focusId,
+      ...edges.flatMap((edge) =>
+        edge.source === focusId || edge.target === focusId
+          ? [edge.source, edge.target]
+          : [],
+      ),
+    ]);
+  }, [edges, focusId, islands]);
   // Lines bend around the cards in their way. That depends only on where the
   // cards are, so selecting a card does not route every line again.
   const cardRects = useMemo(() => {

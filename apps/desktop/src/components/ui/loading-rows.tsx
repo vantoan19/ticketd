@@ -31,6 +31,7 @@ export function LoadingRows({
   return (
     <div
       role="status"
+      aria-label={label}
       className={cn("ui-loading-rows", className)}
       data-kind={kind}
     >
