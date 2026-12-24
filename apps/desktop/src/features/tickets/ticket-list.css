@@ -18,6 +18,9 @@
   --ticket-select-width: 24px;
   --ticket-context-width: 152px;
   --ticket-state-width: 168px;
+  /* 44px as designed; wider when a row shows a date. Every row takes the same
+     width, so the lanes before it stay in line. */
+  --ticket-time-width: max(44px, calc(var(--time-chars, 0) * 8px + 14px));
   margin: 0;
   padding: 4px 0 64px;
   transition: padding var(--spring-smooth-t) var(--spring-smooth);
@@ -46,7 +49,8 @@
   grid-template-columns:
     28px minmax(64px, max-content) minmax(0, 1fr)
     var(--ticket-state-width) var(--ticket-tags-width)
-    var(--ticket-context-width) 44px;
+    var(--ticket-context-width)
+    var(--ticket-time-width);
   align-items: center;
   width: 100%;
   min-width: 0;
@@ -108,7 +112,8 @@
   position: absolute;
   inset-block-start: 10px;
   inset-inline-end: calc(
-    54px + var(--ticket-tags-width) + var(--ticket-context-width)
+    var(--ticket-time-width) + 10px + var(--ticket-tags-width) +
+      var(--ticket-context-width)
   );
   display: flex;
   align-items: center;
@@ -149,7 +154,7 @@
   position: absolute;
   pointer-events: none;
   top: 10px;
-  right: calc(52px + var(--ticket-context-width));
+  right: calc(var(--ticket-time-width) + 8px + var(--ticket-context-width));
   width: calc(var(--ticket-tags-width) - 12px);
 }
 .ticket-row-context {
@@ -174,7 +179,7 @@
   align-items: center;
   gap: 4px;
   padding-left: 0;
-  padding-right: 44px;
+  padding-right: var(--ticket-time-width);
 }
 .ticket-row-update .harness-mark {
   width: 12px;
