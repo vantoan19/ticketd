@@ -520,27 +520,73 @@
     --ticket-peek-width: 100%;
   }
 }
-/* The columns hold their width behind the peek, while the controls stay reachable. */
-.ticket-workspace[data-peek] header:has(#tickets-heading),
-.ticket-workspace[data-peek] .ticket-list .filter-chips {
-  max-inline-size: calc(100% - var(--ticket-peek-width));
+/* The Board ends where the peek begins. The title keeps Filters and the view on
+   its line; Ready, Blocked and Unlocks take the second. */
+.ticket-workspace[data-peek] :is(#list, [data-view-id="list"]) {
+  /* The panel library sets max-width inline. */
+  max-width: calc(100% - var(--ticket-peek-width)) !important;
+}
+@media (width < 836px) {
+  .ticket-workspace[data-peek] :is(#list, [data-view-id="list"]) {
+    max-width: none !important;
+  }
 }
 .ticket-workspace[data-peek] header:has(#tickets-heading) {
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-auto-flow: row dense;
+  align-items: center;
+  column-gap: 4px;
+  row-gap: 10px;
   height: auto;
-  min-height: var(--pane-header-height);
-  padding-block: 8px;
+  padding: 10px 12px 8px;
+}
+.ticket-workspace[data-peek] header:has(#tickets-heading) :empty {
+  display: none;
 }
 .ticket-workspace[data-peek]
   header:has(#tickets-heading)
-  > .ui-pane-header-title {
-  flex: 1 1 100%;
+  :is(.ui-pane-header-action-row, .ui-pane-header-actions) {
+  display: contents;
+}
+.ticket-workspace[data-peek] header:has(#tickets-heading) .ticket-availability {
+  grid-area: 2 / 1;
+  justify-self: start;
+  margin: 0;
+  padding: 0;
 }
 .ticket-workspace[data-peek]
   header:has(#tickets-heading)
-  > .ui-pane-header-actions {
-  flex-basis: 100%;
-  justify-content: flex-end;
+  .ticket-availability::before {
+  display: none;
+}
+.ticket-workspace[data-peek]
+  header:has(#tickets-heading)
+  [data-unlocks] {
+  grid-area: 2 / 2 / 3 / -1;
+  justify-self: end;
+}
+.ticket-workspace[data-peek]
+  header:has(#tickets-heading)
+  .ui-pane-header-title {
+  grid-area: 1 / 1;
+}
+.ticket-workspace[data-peek] header:has(#tickets-heading) .list-controls {
+  grid-area: 1 / 2;
+}
+.ticket-workspace[data-peek]
+  header:has(#tickets-heading)
+  [aria-label^="Display"] {
+  grid-area: 1 / 3;
+}
+@container ticketboard (width < 706px) {
+  .ticket-workspace[data-peek] .ticket-board {
+    gap: 8px;
+    padding: 12px;
+  }
+  .ticket-workspace[data-peek] .board-column:not([data-folded]) {
+    min-width: calc((100cqw - 32px) / 2);
+  }
 }
 .ticket-workspace[data-peek] :is(#detail, [data-view-id="detail"]) {
   /* The panel library supplies flex inline; an overlay owns its own width. */
@@ -642,6 +688,11 @@
     );
     scroll-snap-align: start;
   }
+}
+.ticket-workspace[data-peek]
+  header:has(#tickets-heading)
+  [aria-label^="Display"] {
+  grid-area: 1 / 3;
 }
 @container ticketboard (width < 706px) {
   .board-column:not([data-folded]) {
