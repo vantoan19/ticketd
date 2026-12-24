@@ -147,10 +147,28 @@
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
 }
 .plan-record-column .evidence-section .evidence-item {
+  grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1.2fr) auto auto;
   padding-block: 10px;
   row-gap: 2px;
+}
+/* From four rows on, the times differ in length: one width keeps the values in line. */
+.plan-record-column
+  .evidence-section
+  .evidence-list:has(> .evidence-item:nth-child(4))
+  .evidence-item {
+  grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1.2fr) 72px auto;
+}
+.plan-record-column[data-width~="max-480"]
+  .evidence-section
+  .evidence-list
+  .evidence-item {
+  grid-template-columns: 24px minmax(0, 1fr) auto auto;
+}
+.plan-record-column .pull-request-meta > time + div::before {
+  content: "· ";
 }
 .plan-record-column .evidence-section .evidence-item-title strong {
   font-size: var(--text-ui);
@@ -190,6 +208,46 @@
   padding: 3px;
   overflow: visible;
 }
+.plan-record-column .ticket-files .file-card-band {
+  padding: 9px 1px 0;
+}
+.plan-record-column .ticket-files .file-card-caption {
+  overflow: hidden;
+  padding-top: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* With all of them open the cards are smaller, so a group reads at a glance. */
+.plan-record-column .ticket-files-grid.file-grid[data-show-all] {
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+}
+.plan-record-column .ticket-files-grid[data-show-all] .file-card {
+  width: 140px;
+}
+.plan-record-column .ticket-files-grid > .plan-record-file-group,
+.plan-record-column .ticket-files-grid > .plan-record-file-more {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+.plan-record-column
+  .ticket-files-grid
+  > .plan-record-file-more
+  + .plan-record-file-group {
+  margin-top: 12px;
+}
+.plan-record-file-group h3 {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 500;
+}
+.plan-record-file-more button {
+  height: 32px;
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
 .plan-record-column .ticket-files-grid > .file-card-item,
 .plan-record-column .ticket-files-grid .file-card {
   width: 100%;
@@ -205,7 +263,7 @@
 .plan-record-column[data-width~="max-480"] .ticket-files-grid.file-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-.plan-record-column .evidence-section .evidence-kind-icon {
+.plan-record-column .evidence-section .evidence-item .evidence-kind-icon {
   display: flex;
   width: 24px;
   height: 24px;
@@ -256,4 +314,36 @@
 .plan-record-column .activity-composer-prompt,
 .plan-record-column .activity-composer-idle [data-slot="kbd"] {
   color: var(--muted-foreground);
+}
+
+/* A narrow main pane, such as beside Tabs: tighter sections and Latest card. */
+:where([data-width~="max-640"]) .plan-record-column {
+  gap: 32px;
+}
+:where([data-width~="max-519"]) .plan-record-column .plan-latest-card {
+  padding: 12px;
+}
+:where([data-width~="max-519"]) .plan-record-column .plan-latest-brief {
+  padding-inline-start: 0;
+}
+:where([data-width~="max-519"]) .plan-record-column .plan-latest-jump {
+  white-space: nowrap;
+}
+.plan-record-column .activity-composer {
+  border: 1px solid var(--input);
+  border-radius: var(--radius-card);
+  background: var(--background);
+  box-shadow: none;
+}
+.plan-record-column .activity-composer:focus-within {
+  border-color: var(--ring);
+  outline: 1px solid var(--ring);
+}
+.plan-record-column .activity-composer kbd {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+}
+.plan-record-column .activity [data-slot="segmented-control"] {
+  box-shadow: none;
 }

@@ -54,6 +54,17 @@
   color: var(--foreground);
   box-shadow: none;
 }
+/* Folded into one row, the view switch is a filled menu button. */
+.plan-header .ui-pane-header-actions .ui-button[data-plan-view] {
+  gap: 4px;
+  padding-inline: 8px;
+  background: var(--recessed);
+  color: var(--foreground);
+}
+.plan-header .ui-pane-header-actions .ui-button[data-plan-view] > svg {
+  width: 14px;
+  height: 14px;
+}
 .plan-header .ui-pane-header-actions .ui-button:hover {
   background: var(--hover);
   color: var(--foreground);
@@ -71,6 +82,9 @@
   .ui-pane-header-actions
   > [data-slot="segmented-control"] {
   margin-inline: 2px;
+}
+.plan-header[data-condensed] .ui-pane-header-actions {
+  gap: 2px;
 }
 .plan-workspace {
   /* Measured by lib/width-queries (data-width), not a query container: WebKit

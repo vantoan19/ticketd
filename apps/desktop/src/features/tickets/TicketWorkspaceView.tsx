@@ -48,6 +48,8 @@ import {
   MainObjectAttachmentOpenerContext,
   MainObjectDetailsPopover,
   MainObjectDocumentNavigationProvider,
+  DETAILS_COLUMN_WIDTH,
+  MIN_MAIN_WIDTH,
   MainObjectOwnerKeyContext,
   MainObjectTabsPanel,
   clampTabsPanelWidth,
@@ -853,6 +855,8 @@ export function TicketWorkspaceView({
     defaultOpen: planLayoutWidth > 0,
     enabled: planMainObjectActive,
     ownerKey: planOwnerKey,
+    // A Plan's page reads well beside its Details down to the tabs' main width.
+    minWidth: MIN_MAIN_WIDTH + DETAILS_COLUMN_WIDTH,
   });
   const outerPlanNavigation = useContext(PlanNavigation);
   const outerTicketNavigation = useContext(TicketNavigation);

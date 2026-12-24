@@ -154,6 +154,14 @@
   padding-left: 12px;
 }
 
+/* "N new": the rows that wait while the person reads. */
+.inbox [data-inbox-new] {
+  height: 28px;
+  margin-inline-start: 4px;
+  padding-inline: 8px;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
 .inbox-triage-document {
   max-width: 784px;
   width: 100%;
@@ -163,6 +171,19 @@
 }
 :where(.ticket-detail[data-width~="max-480"]) .inbox-triage-document {
   padding: 16px 16px 0;
+}
+/* The Ticket under the triage card starts as close as the card does above. */
+.ticket-detail
+  .detail-scroll:has(> .inbox-triage-document)
+  > .detail-content
+  > .detail-document:not(.grid) {
+  padding-top: 32px;
+}
+.ticket-detail[data-width~="max-480"]
+  .detail-scroll:has(> .inbox-triage-document)
+  > .detail-content
+  > .detail-document:not(.grid) {
+  padding-top: 16px;
 }
 .inbox-triage-document .ui-card-triage {
   padding: 0;
@@ -212,18 +233,25 @@
   > :is(.ui-footer-leading, .ui-footer-trailing) {
   gap: 8px;
 }
-.inbox-triage-lip > .ui-card-footer[data-size="wide"] [data-slot="button"] {
+.inbox-triage-lip > .ui-card-footer[data-size="wide"] .ui-button {
   height: 28px;
   min-height: 28px;
   padding-inline: 8px;
   gap: 8px;
 }
-.inbox-triage-lip
-  > .ui-card-footer[data-size="wide"]
-  [data-slot="button"]
-  > svg {
+.inbox-triage-lip > .ui-card-footer[data-size="wide"] .ui-button > svg {
   width: 14px;
   height: 14px;
+}
+.inbox-triage-lip .ui-button-key-hint {
+  min-width: 0;
+}
+.inbox-triage-card [data-triage-proof] {
+  max-width: 100%;
+  height: 28px;
+  margin: 8px 0 0 -4px;
+  padding-inline: 4px;
+  gap: 8px;
 }
 .inbox-triage-context {
   display: flex;

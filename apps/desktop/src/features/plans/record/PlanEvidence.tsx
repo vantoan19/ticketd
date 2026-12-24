@@ -6,20 +6,13 @@ import {
   useState,
   type RefObject,
 } from "react";
-import {
-  ArrowUpRight,
-  GitPullRequest,
-  Link2,
-  MoreHorizontal,
-  Pencil,
-  Plus,
-  Trash2,
-} from "lucide-react";
+import { Link2, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { EvidenceEditor } from "@/features/tickets/EvidenceEditor";
 import { useEvidenceDraft } from "@/features/tickets/use-evidence-draft";
 import { ExternalLinkMenu } from "@/components/ui/record-link-menu";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Disclosure } from "@/components/ui/disclosure";
 import {
   DropdownMenu,
@@ -236,7 +229,7 @@ export function PlanEvidence({
       >
         <div className="pull-request-heading">
           <span className="evidence-kind-icon text-muted-foreground">
-            <GitPullRequest aria-hidden="true" />
+            <DesktopIcon name="GitPullRequest" />
           </span>
           <ExternalLinkMenu
             href={url}
@@ -256,7 +249,7 @@ export function PlanEvidence({
                   }
                 >
                   <span className="truncate">{first.name}</span>
-                  <ArrowUpRight data-icon="inline-end" />
+                  <DesktopIcon name="ArrowUpRight" data-icon="inline-end" />
                 </Button>
               </Tooltip>
             </span>
@@ -426,7 +419,7 @@ export function PlanEvidence({
                 size="quiet"
                 onClick={(event) => startAdding(event.currentTarget)}
               >
-                <Plus data-icon="inline-start" aria-hidden="true" />
+                <DesktopIcon name="Plus" size={14} data-icon="inline-start" />
                 Add
               </Button>
             }
