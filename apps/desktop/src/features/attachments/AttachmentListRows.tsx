@@ -1,5 +1,4 @@
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Count } from "@/components/ui/count";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -148,7 +147,6 @@ function AttachmentStackRow({
       source.kind === row.home?.kind && source.id === row.home.id,
       stack,
     );
-  const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <li>
       <Item asChild variant="navigator">
@@ -232,7 +230,10 @@ function AttachmentStackRow({
                 onOpenChange(!open);
               }}
             >
-              <Chevron />
+              <DesktopIcon
+                name={open ? "ChevronDown" : "ChevronRight"}
+                size={14}
+              />
             </IconButton>
           </span>
         </div>

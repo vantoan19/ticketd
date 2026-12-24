@@ -87,7 +87,14 @@ export function PreviewFacts({
         </>
       )}
       <dt>Original name</dt>
-      <dd className="attachment-facts-name">{file.original_filename}</dd>
+      <dd
+        className="attachment-facts-name"
+        data-same-name={
+          file.original_filename === file.display_name || undefined
+        }
+      >
+        {file.original_filename}
+      </dd>
       {(info?.html || info?.html_bundle || pages !== undefined) && (
         <>
           <dt>Preview</dt>
@@ -112,7 +119,7 @@ export function PreviewFacts({
               entry.target?.kind === "ticket" ? "Ticket" : "FileText";
             return (
               <li key={`${entry.kind}:${entry.owner}`}>
-                <DesktopIcon name={icon} />
+                <DesktopIcon name={icon} size="inherit" />
                 <div>
                   {(entry.target?.kind === "ticket" && openTicket) ||
                   (entry.target?.kind === "document" && openDocument) ? (

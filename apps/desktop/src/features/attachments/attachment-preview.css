@@ -30,12 +30,12 @@
 :is(.attachment-preview, .attachment-contact-sheet) > .ui-pane-header {
   position: relative;
   z-index: 1;
-  gap: 4px;
-  padding-inline: 10px 6px;
+  gap: 8px;
+  padding-inline: 16px 12px;
 }
 :is(.attachment-preview, .attachment-contact-sheet)
   > .ui-pane-header[data-leading] {
-  padding-inline-start: 8px;
+  padding-inline-start: 16px;
 }
 /* The title takes the room the actions leave, so FittedTitle can measure it. */
 .attachment-preview [data-slot="pane-header"] .ui-pane-header-title {
@@ -100,8 +100,8 @@
 
 .attachment-preview:not([data-overlay-details]):has(.attachment-preview-details)
   > .ui-status-line-slot[data-inside] {
-  left: calc((100% - 280px) / 2);
-  max-width: min(480px, calc(100% - 296px));
+  left: calc((100% - var(--record-inspector-width)) / 2);
+  max-width: min(480px, calc(100% - var(--record-inspector-width) - 16px));
 }
 
 .attachment-preview-actions {
@@ -271,17 +271,45 @@
   height: 44px;
 }
 .attachment-preview-details {
-  --file-details-inset: 20px;
+  --file-details-inset: 16px;
   flex: none;
-  width: 280px;
-  padding: 18px var(--file-details-inset) 24px;
+  width: var(--record-inspector-width);
+  padding: 0;
+  border-left: 1px solid var(--border);
   overflow-y: auto;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .attachment-preview-details h3 {
   margin: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
 }
 .attachment-preview-details > h3 {
-  margin-block-end: 22px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 48px;
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.attachment-preview-facts {
+  display: flex;
+  flex-direction: column;
+  padding: 0 8px 16px;
+}
+.attachment-preview-facts > section {
+  padding: 16px 8px;
+  border-top: 1px solid var(--hairline);
+}
+.attachment-facts dd[data-same-name],
+.attachment-facts dt:has(+ dd[data-same-name]) {
+  display: none;
 }
 
 .attachment-preview-details.attachment-history {
@@ -509,7 +537,29 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 24px;
+  min-height: 28px;
+}
+.attachment-preview-details .attachment-preview-tags-heading {
+  justify-content: flex-start;
+  gap: 0;
+}
+.attachment-preview-details .attachment-preview-tags-heading h3 {
+  width: 80px;
+}
+.attachment-preview-details .attachment-preview-tags-heading .ui-button {
+  flex: 1;
+  justify-content: flex-start;
+  height: 28px;
+  padding-inline: 8px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
+.attachment-preview-details .attachment-preview-tags-heading .ui-button:hover {
+  background: var(--accent);
 }
 /* Anchor at the sheet edge and keep the picker aligned with the heading. */
 .attachment-preview-tag-anchor {
@@ -560,6 +610,14 @@
   padding-block: 0;
   padding-inline: 16px;
   border-radius: 0;
+}
+.attachment-preview-stage > [data-slot="alert"].ui-notice[data-quarantine] {
+  min-height: 44px;
+  padding: 8px 12px 8px 16px;
+  background: var(--recessed);
+  box-shadow: inset 0 -1px 0 var(--header-boundary);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .attachment-preview-stage > [data-slot="alert"] > svg,
 .attachment-text-scope > svg {
@@ -969,19 +1027,31 @@
 }
 .attachment-preview-facts .attachment-facts {
   display: grid;
-  grid-template-columns: 72px minmax(0, 1fr);
-  align-items: baseline;
-  gap: 10px 12px;
+  order: -1;
+  grid-template-columns: 80px minmax(0, 1fr);
+  align-items: center;
+  gap: 1px 0;
   margin: 0;
+  padding: 8px;
+}
+.attachment-facts :is(dt, dd) {
+  min-height: 30px;
+  padding: 5px 0;
+  font-variant-numeric: tabular-nums;
+}
+.attachment-facts dt {
+  padding-right: 8px;
+  color: var(--muted-foreground);
 }
 .attachment-facts dd {
   min-width: 0;
   margin: 0;
+  padding-left: 6px;
   overflow-wrap: anywhere;
 }
 .attachment-preview-usage {
   display: grid;
-  gap: 12px;
+  gap: 8px;
 }
 .attachment-preview-usage h3 {
   margin: 0;
@@ -1095,4 +1165,78 @@
   text-indent: calc(-1 * var(--text-hang));
   white-space: pre-wrap;
   word-break: break-all;
+}
+
+/* Details is a column of its own beside the file's header, not under it. */
+.attachment-workspace
+  .attachment-preview:not([data-overlay-details]):has(
+    .attachment-preview-details
+  ) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--record-inspector-width);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.attachment-workspace
+  .attachment-preview:not([data-overlay-details]):has(
+    .attachment-preview-details
+  )
+  > .attachment-preview-body {
+  display: contents;
+}
+.attachment-workspace
+  .attachment-preview:not([data-overlay-details])
+  .attachment-preview-details {
+  grid-area: 1 / 2 / -1 / -1;
+}
+.attachment-workspace
+  .attachment-preview:not([data-overlay-details])
+  .attachment-preview-main {
+  grid-area: 2 / 1 / -1 / 2;
+}
+.attachment-workspace .attachment-preview .attachment-preview-title h2 {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+}
+.attachment-workspace .attachment-preview .ui-pane-header-icon svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted-foreground);
+}
+.attachment-workspace
+  .attachment-preview
+  .attachment-preview-actions
+  .ui-button-ghost:not([aria-pressed="true"]) {
+  color: var(--muted-foreground);
+}
+.attachment-workspace .ui-pane-header .ui-button-outline {
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.attachment-workspace .attachment-preview .view-bar {
+  padding: 4px;
+  border-radius: var(--radius-panel);
+}
+.attachment-workspace .attachment-preview .ui-pane-header-title {
+  gap: 6px;
+}
+.attachment-workspace .attachment-preview-actions .attachment-preview-browse {
+  gap: 4px;
+  margin-inline-end: 6px;
+}
+.attachment-workspace .attachment-preview-actions .ui-button-outline {
+  margin-inline: 6px;
+}
+.attachment-workspace .ui-return-crumb .ui-button {
+  padding-inline-start: 12px;
+}
+.attachment-preview-stage:has(> [data-quarantine]) {
+  gap: 0;
+}
+.attachment-preview-details .attachment-preview-facts {
+  gap: 0;
+}
+.attachment-preview-details .attachment-uses small {
+  margin-block-start: 2px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
