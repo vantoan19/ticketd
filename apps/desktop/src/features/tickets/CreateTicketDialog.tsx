@@ -493,7 +493,6 @@ function RecoveredCreateTicketDialog({
             <Textarea
               id="create-title"
               data-variant="ticket-title"
-              className="min-h-0 px-0 py-0.5"
               rows={1}
               ref={titleRef}
               autoFocus
