@@ -129,7 +129,7 @@
   padding: 0;
 }
 
-.create-description .editor-controls {
+.ui-dialog[data-surface="create"] .create-description .editor-controls {
   justify-content: flex-end;
   gap: 2px;
   height: 30px;
@@ -157,10 +157,15 @@
   }
 }
 
-.create-properties .ui-button[data-variant="property"] svg {
-  color: var(--muted-foreground);
+.create-properties .ui-button[data-variant="property"] svg.lucide,
+.create-properties .ui-button[data-variant="property"] svg[data-glyph] {
+  color: var(--icon-foreground);
 }
 
+.ui-dialog[data-surface="create"] .dialog-shell-compact-header {
+  border-bottom: 1px solid var(--group-hairline);
+  box-shadow: none;
+}
 .ui-dialog[data-surface="create"] .dialog-shell-footer .ui-button-outline {
   border: 1px solid var(--input);
   background: transparent;
@@ -178,6 +183,7 @@
 .create-description :is(.slate-editor, textarea):focus-visible {
   border-radius: var(--radius-segment);
 }
-.ui-dialog[data-surface="create"] .editor-controls .ui-button {
+.ui-dialog[data-surface="create"] .editor-controls .ui-button,
+.ui-dialog[data-surface="create"] .dialog-shell-compact-actions .ui-button {
   color: var(--icon-foreground);
 }

@@ -11,14 +11,7 @@ import {
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { createPortal } from "react-dom";
 import { Progress } from "@/components/ui/progress";
-import {
-  ArrowUpRight,
-  ChevronRight,
-  Copy,
-  MoreHorizontal,
-  Unlink,
-  X,
-} from "lucide-react";
+import { ArrowUpRight, Copy, MoreHorizontal, Unlink, X } from "lucide-react";
 import {
   ContextMenuItem,
   ContextMenuSeparator,
@@ -575,7 +568,7 @@ export function LinkedWork({
           />
         </svg>
         <span aria-hidden="true">{ofTotal(done, total)}</span>
-        <ChevronRight aria-hidden="true" data-icon="inline-end" />
+        <DesktopIcon name="ChevronRight" size={14} data-icon="inline-end" />
       </Button>
     ) : null,
   );
