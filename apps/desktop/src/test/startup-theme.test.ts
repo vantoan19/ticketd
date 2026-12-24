@@ -334,6 +334,8 @@ it("draws the startup skeleton at the app's sidebar sizes", () => {
     [".startup-nav-row", `height: ${token("--sidebar-row-height")};`],
     [".startup-nav ul", `gap: ${token("--sidebar-row-gap")};`],
     [".startup-sidebar-heading", `height: ${token("--sidebar-row-height")};`],
+    [".startup-pane-header", `height: ${token("--pane-header-height")};`],
+    [".startup-pane-header", "padding: 0 12px 0 16px;"],
   ] as const)
     expect(declared(selector), selector).toContain(declaration);
 });
