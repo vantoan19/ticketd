@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useEffectEvent, useState } from "react";
-import { RefreshCw, Trash2 } from "lucide-react";
+import { RefreshCw, Trash2 } from "@/features/settings/icons";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";

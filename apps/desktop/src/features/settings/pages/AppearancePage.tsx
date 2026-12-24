@@ -14,82 +14,86 @@ import "@/features/settings/pages/appearance.css";
 
 type Resolved = "light" | "dark";
 
-/** Small token-scoped Board windows; System shows its light and dark halves together. */
-function MiniScreen({ theme }: { theme: Resolved }) {
+/** A token-scoped Board window; System shows its light and dark halves together. */
+function MiniWindow({ theme }: { theme: Resolved }) {
   return (
-    <span className="mini-screen" data-theme-preview={theme}>
-      <span className="mini-bar">
+    <span className="mgmt-mini-window" data-theme-preview={theme}>
+      <span className="mgmt-mini-toolbar">
         <i />
         <i />
         <i />
+        <b />
       </span>
-      <span className="mini-body">
-        <span className="mini-side">
+      <span className="mgmt-mini-content">
+        <span className="mgmt-mini-sidebar">
+          <b />
           <i />
-          <i data-on="" />
+          <i />
+          <i />
+          <br />
           <i />
           <i />
         </span>
-        <span className="mini-board">
-          <span className="mini-col">
-            <b data-head="" />
-            <b data-card="" />
-            <b data-card="" />
-          </span>
-          <span className="mini-col">
-            <b data-head="" />
-            <b data-card="" />
-            <b data-card="" />
-            <b data-card="" />
-          </span>
-          <span className="mini-col">
-            <b data-head="" />
-            <b data-card="" />
-          </span>
+        <span className="mgmt-mini-board">
+          {[3, 2, 2].map((cards, lane) => (
+            <span key={lane} className="mgmt-mini-lane">
+              <b />
+              {Array.from({ length: cards }, (_, card) => (
+                <span key={card} className="mgmt-mini-card">
+                  <i />
+                  <i />
+                </span>
+              ))}
+            </span>
+          ))}
         </span>
       </span>
-    </span>
-  );
-}
-function ThemeMini({ theme }: { theme: "system" | Resolved }) {
-  return (
-    <span
-      className="mini"
-      data-system={theme === "system" || undefined}
-      aria-hidden="true"
-    >
-      {theme === "system" ? (
-        <>
-          <MiniScreen theme="light" />
-          <MiniScreen theme="dark" />
-        </>
-      ) : (
-        <MiniScreen theme={theme} />
-      )}
     </span>
   );
 }
 
-function LayoutMini({ split = false }: { split?: boolean }) {
+function ThemeMini({ theme }: { theme: "system" | Resolved }) {
   return (
-    <span className="mini-screen layout-mini" aria-hidden="true">
-      <span className="mini-bar">
-        <i />
-        <i />
-        <i />
+    <span className="mgmt-theme-preview" aria-hidden="true">
+      <span
+        className="mgmt-theme-art"
+        data-system={theme === "system" || undefined}
+      >
+        <MiniWindow theme={theme === "system" ? "light" : theme} />
+        {theme === "system" && <MiniWindow theme="dark" />}
       </span>
-      <span className="mini-body">
-        {split && (
-          <span className="mini-side">
+    </span>
+  );
+}
+
+/** A window with a ticket beside its list, or across its whole width. */
+function LayoutMini({ layout }: { layout: OpenTicketsPreference }) {
+  return (
+    <span
+      className="mgmt-ticket-preview"
+      data-layout={layout}
+      aria-hidden="true"
+    >
+      <span className="mgmt-mini-toolbar">
+        <i />
+        <i />
+        <i />
+        <b />
+      </span>
+      <span className="mgmt-mini-content">
+        {layout === "split" && (
+          <span className="mgmt-mini-ticket-list">
+            <b />
             <i />
-            <i data-on="" />
+            <i />
             <i />
           </span>
         )}
-        <span className="mini-pane">
-          <b data-head="" />
+        <span className="mgmt-mini-ticket-body">
           <b />
-          <b />
+          <i />
+          <i />
+          <i />
         </span>
       </span>
     </span>
@@ -121,13 +125,17 @@ export function AppearancePage() {
       />
     );
   return (
-    <SettingsPage {...sectionMeta("appearance")}>
+    <SettingsPage
+      {...sectionMeta("appearance")}
+      lede="Choose a theme and how tickets open on this computer."
+    >
       <SettingsSection
         title="Theme"
         caption={`System follows your operating system${systemDark === null ? "." : systemDark ? ", and is dark right now." : ", and is light right now."}`}
       >
         <ChoiceTiles
           aria-label="Theme"
+          className="mgmt-theme-tiles"
           variant="preview"
           columns={3}
           value={theme}
@@ -163,6 +171,7 @@ export function AppearancePage() {
       >
         <ChoiceTiles
           aria-label="Open tickets"
+          className="mgmt-layout-tiles"
           variant="rows"
           value={openTickets}
           onValueChange={(value) =>
@@ -176,15 +185,17 @@ export function AppearancePage() {
           <ChoiceTile
             value="split"
             title="Beside the list"
-            description="The list narrows so you can move with J and K while you read."
-            preview={<LayoutMini split />}
-          />
+            description="Move between tickets with J and K while you read."
+          >
+            <LayoutMini layout="split" />
+          </ChoiceTile>
           <ChoiceTile
             value="expanded"
             title="Full width"
-            description="The ticket takes the whole panel; Esc returns to the list."
-            preview={<LayoutMini />}
-          />
+            description="Press Esc to return to the list."
+          >
+            <LayoutMini layout="expanded" />
+          </ChoiceTile>
         </ChoiceTiles>
         {failed("open")}
       </SettingsSection>

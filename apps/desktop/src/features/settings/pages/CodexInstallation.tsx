@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { Download, Monitor } from "lucide-react";
+import { Download, Monitor } from "@/features/settings/icons";
 
 import { Button } from "@/components/ui/button";
 import { PathText } from "@/components/ui/path-text";

@@ -1,6 +1,6 @@
 import { SettingsLink } from "@/features/settings/layout/SettingsLink";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { FileCheck, RefreshCw } from "lucide-react";
+import { FileCheck, RefreshCw } from "@/features/settings/icons";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureState } from "@/components/ui/failure-alert";
@@ -335,7 +335,7 @@ export function AgentSkillsCard({
                 <SettingsRow
                   leading={
                     <SettingsRowTile>
-                      <FileCheck size={20} />
+                      <FileCheck size={18} />
                     </SettingsRowTile>
                   }
                   title={
