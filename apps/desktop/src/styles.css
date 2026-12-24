@@ -298,6 +298,8 @@
   --icon-progress: #9a5b06;
   --icon-review: #7450af;
   --caution-surface: #fff6e7;
+  /* The ground behind the mark of a check that passed. */
+  --positive-surface: #e8f6ef;
   /* Indicator colors beyond the status set: Taken over and If, Change ticket,
      Notify me (DESIGN.md section 2). */
   --violet: #7820bc;
@@ -638,6 +640,8 @@
   --icon-progress: #edb158;
   --icon-review: #c7abfd;
   --caution-surface: #302316;
+  /* The ground behind the mark of a check that passed. */
+  --positive-surface: #102f28;
   --violet: #cf9eff;
   --teal: #45dec5;
   --pink: #ea3e83;

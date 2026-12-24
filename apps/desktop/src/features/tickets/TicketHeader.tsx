@@ -1,4 +1,5 @@
 import { useFollow } from "./use-follow";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { TicketAgentHeader } from "./TicketAgent";
 import { formatDateTime, relativeDateTime } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
@@ -6,18 +7,12 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   Bell,
-  ChevronDown,
-  ChevronUp,
   Download,
   Eye,
   EyeOff,
   FileText,
   History,
   Link2,
-  Maximize2,
-  Minimize2,
-  MoreHorizontal,
-  X,
 } from "lucide-react";
 import { MainObjectHeaderControls } from "@/features/tabs/MainObjectWorkspace";
 import { StatusIcon } from "./StatusIcon";
@@ -347,6 +342,7 @@ export function TicketHeader({
                     label="Copy reference"
                     text={selected}
                     shortcutId="ticket-copy-reference"
+                    icon={<DesktopIcon name="Copy" size={14} />}
                   />
                 </span>
               )}
@@ -437,7 +433,7 @@ export function TicketHeader({
                             onAdjacent(-1);
                           }}
                         >
-                          <ChevronUp />
+                          <DesktopIcon name="ChevronUp" />
                         </IconButton>
                         <IconButton
                           label={nextLabel}
@@ -454,7 +450,7 @@ export function TicketHeader({
                             onAdjacent(1);
                           }}
                         >
-                          <ChevronDown />
+                          <DesktopIcon name="ChevronDown" />
                         </IconButton>
                       </>
                     )}
@@ -470,7 +466,7 @@ export function TicketHeader({
                       label="Ticket actions"
                       disabled={trash.pending}
                     >
-                      <MoreHorizontal />
+                      <DesktopIcon name="MoreHorizontal" />
                     </IconButton>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent
@@ -649,12 +645,12 @@ export function TicketHeader({
                 )}
                 {expanded ? (
                   <IconButton label="Show beside the list" onClick={onReturn}>
-                    <Minimize2 />
+                    <DesktopIcon name="Minimize2" />
                   </IconButton>
                 ) : (
                   <span className="expand-ticket">
                     <IconButton label="Expand ticket" onClick={onExpand}>
-                      <Maximize2 />
+                      <DesktopIcon name="Maximize2" />
                     </IconButton>
                   </span>
                 )}
@@ -665,7 +661,7 @@ export function TicketHeader({
                     aria-keyshortcuts="Escape"
                     onClick={onClose}
                   >
-                    <X />
+                    <DesktopIcon name="X" />
                   </IconButton>
                 )}
                 {onToggleTabs && (

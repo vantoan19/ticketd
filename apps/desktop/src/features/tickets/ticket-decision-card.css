@@ -50,8 +50,32 @@
 
 .ticket-latest-actions .ticket-report-proof {
   margin-top: 0;
-  margin-inline-start: -6px;
+  margin-inline-start: -8px;
   min-width: 0;
+}
+/* One proof, one line: a check, "name · value", and a mark that it opens. */
+.ticket-decision-card .ticket-latest-actions .ticket-report-proof .ui-button {
+  height: 28px;
+  padding-inline: 8px;
+  gap: 8px;
+  color: var(--icon-foreground);
+}
+.ticket-latest-actions .ticket-report-proof svg {
+  width: 14px;
+  height: 14px;
+}
+.ticket-latest-actions .ticket-report-proof [data-proof="verification"] > svg {
+  color: var(--icon-positive);
+}
+.ticket-latest-actions .ticket-report-proof [data-opens]::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  flex: none;
+  margin-inline-end: 2px;
+  border: solid var(--muted-foreground);
+  border-width: 1px 1px 0 0;
+  rotate: 45deg;
 }
 
 .ticket-latest-actions .ticket-report-actions {
@@ -100,6 +124,16 @@
 .ticket-report-byline {
   min-height: 24px;
   gap: 6px;
+}
+
+.ticket-report-state > [data-slot="status-dot"] {
+  background: var(--icon-positive);
+}
+
+/* Drawn, not written: the name is read without it. */
+.ticket-report-byline time::before {
+  content: "·" / "";
+  margin-inline-end: calc(var(--spacing) * 2);
 }
 
 .ticket-report-review-heading {

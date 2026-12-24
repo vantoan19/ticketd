@@ -3,8 +3,8 @@
 }
 @media (pointer: fine) {
   .detail-header.ui-pane-header[data-slot="pane-header"] {
-    gap: 10px;
-    padding-inline: 12px;
+    gap: 8px;
+    padding-inline: 16px 12px;
   }
   :where(.ticket-detail[data-width~="max-480"])
     .detail-header.ui-pane-header[data-slot="pane-header"] {
@@ -27,8 +27,22 @@
 }
 .detail-header.ui-pane-header .list-position {
   height: var(--header-control-height);
-  padding-inline: 0;
+  padding-inline: 9px 3px;
   gap: 2px;
+}
+/* The crumb's words start on the header's edge, and its hover fill around them. */
+.detail-title-group.detail-title-group {
+  gap: 8px;
+}
+.detail-title-group .ui-return-crumb .ui-button {
+  margin-inline-start: -8px;
+  padding-inline: 8px;
+}
+.ticket-header-reference [data-ticket-reference-copy] .ui-button {
+  color: var(--muted-foreground);
+}
+.detail-header.ui-pane-header .list-position > .ui-button:disabled {
+  color: color-mix(in srgb, var(--muted-foreground) 77%, var(--surface));
 }
 .detail-header.ui-pane-header .list-position > .ui-button[data-size] {
   min-width: var(--header-control-height);
@@ -37,7 +51,8 @@
 /* Space between the action groups; the design draws no rule there. */
 .ticket-header-divider {
   width: 1px;
-  height: 14px;
+  height: 16px;
+  opacity: 0;
   margin-inline: 2px;
   flex: none;
 }
@@ -100,6 +115,13 @@
 .ticket-header-reference {
   gap: 2px;
 }
-.ticket-header-reference [data-ticket-reference-copy] .ui-button {
+.detail-header.ui-pane-header
+  :is([data-ticket-reference-copy], .ticket-personal-actions)
+  > .ui-button {
   width: 30px;
+}
+
+.detail-header.ui-pane-header .ticket-position-count {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
