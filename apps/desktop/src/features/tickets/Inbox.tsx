@@ -67,7 +67,7 @@ import { RunNavigation } from "@/features/automations/navigation";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
 import { Time } from "@/components/ui/time";
-import { formatTime } from "@/lib/format";
+import { formatTime, plural } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { inboxClient } from "@/lib/api/inbox";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -85,7 +85,7 @@ import {
 } from "./inboxModel";
 import "./inbox.css";
 import { EntrySlot, UnreadDot } from "./inbox-motion";
-import { useNewEntries } from "./inbox-arrivals";
+import { useHeldArrivals, useNewEntries } from "./inbox-arrivals";
 import { Reference } from "@/components/ui/reference";
 import { ChatStatus } from "@/features/chats/ChatStatus";
 import { ConflictReview } from "@/features/sync-review/ConflictReview";
@@ -586,7 +586,18 @@ function InboxContent({
   const [held, setHeld] = useState<Attention | null>(null);
   const [heldSync, setHeldSync] = useState<SyncEntry[] | null>(null);
   const [heldTime, setHeldTime] = useState<number | null>(null);
-  const projection = held ?? attention;
+  const arrivalHold = useHeldArrivals();
+  const known = arrivalHold.held;
+  const snapshot = held ?? attention;
+  const projection = known
+    ? {
+        ...snapshot,
+        entries: snapshot.entries.filter(({ id }) => known.has(`entry:${id}`)),
+        waitingChats: snapshot.waitingChats.filter(({ id }) =>
+          known.has(`chat:${id}`),
+        ),
+      }
+    : snapshot;
   const chats = useChatClient();
   const chatFeature = useChatFeature();
   const liveNow = useNow();
@@ -722,7 +733,45 @@ function InboxContent({
     }
     sync.reload();
   }
-  const syncShown = heldSync ?? sync.entries;
+  const syncShown = (heldSync ?? sync.entries).filter(
+    ({ id }) => !known || known.has(`sync:${id}`),
+  );
+  // What is waiting behind "N new": live, and not in the list as shown.
+  const listed = new Set([
+    ...projection.entries.map(({ id }) => `entry:${id}`),
+    ...projection.waitingChats.map(({ id }) => `chat:${id}`),
+    ...syncShown.map(({ id }) => `sync:${id}`),
+  ]);
+  const newEntries = attention.entries.filter(
+    ({ id }) => !listed.has(`entry:${id}`),
+  );
+  const newChats = attention.waitingChats.filter(
+    ({ id }) => !listed.has(`chat:${id}`),
+  );
+  const newCount =
+    held || known
+      ? newEntries.length +
+        newChats.length +
+        sync.entries.filter(({ id }) => !listed.has(`sync:${id}`)).length
+      : 0;
+  const newNeedsYou =
+    newChats.length +
+    newEntries.filter((entry) => needsYou(entry, attention, new Date(liveNow)))
+      .length;
+  const shownNow = () => ({
+    entries: projection.entries,
+    waiting: projection.waitingChats,
+    sync: syncShown,
+  });
+  function showNew() {
+    arrivalHold.release();
+    if (held) {
+      setHeld(attention);
+      setHeldSync(sync.entries);
+      setHeldTime(liveNow);
+    }
+    focusFirst.current = true;
+  }
   const unreadShown = entries.filter(
     (e) =>
       !(attention.entries.find((entry) => entry.id === e.id)?.read ?? e.read),
@@ -1057,6 +1106,14 @@ function InboxContent({
   const arriving = useRef<number | null>(null);
   const revealingRead = useRef(false);
   const body = useRef<HTMLDivElement>(null);
+  // The button leaves with its rows, so focus goes to the top of the list.
+  const focusFirst = useRef(false);
+  useEffect(() => {
+    if (!focusFirst.current) return;
+    focusFirst.current = false;
+    if (body.current) body.current.scrollTop = 0;
+    body.current?.querySelector<HTMLElement>(".inbox-ticket")?.focus();
+  });
   useStickyGroupHeadings(body);
   useLayoutEffect(() => {
     if (!focusSelection.current || !selectedId) return;
@@ -1078,9 +1135,41 @@ function InboxContent({
     body.current?.querySelectorAll<HTMLElement>(".inbox-ticket")[from]?.focus();
   }, [entries.length]);
   return (
-    <div className="inbox">
+    <div
+      className="inbox"
+      onPointerEnter={() => arrivalHold.enter("pointer", shownNow())}
+      onPointerLeave={() => arrivalHold.leave("pointer")}
+      onFocus={(event) => {
+        if (body.current?.contains(event.target))
+          arrivalHold.enter("focus", shownNow());
+      }}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget))
+          arrivalHold.leave("focus");
+      }}
+    >
       <PaneHeader
         title="Inbox"
+        leadingActions={
+          newCount > 0 && (
+            <Button
+              variant="secondary"
+              size="compact"
+              data-inbox-new=""
+              aria-label={`Show ${plural(newCount, "new item")}.${
+                newNeedsYou === 0
+                  ? ""
+                  : newNeedsYou === 1
+                    ? " One needs you."
+                    : ` ${newNeedsYou} need you.`
+              }`}
+              onClick={showNew}
+            >
+              {newNeedsYou > 0 && <StatusDot tone="attention" size={6} />}
+              {newCount} new
+            </Button>
+          )
+        }
         actions={
           // Only while something shown is unread (list I-07).
           unreadCount > 0 && (

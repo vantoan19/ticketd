@@ -170,6 +170,10 @@
   .ui-button-outline:not(:disabled) {
   color: var(--foreground);
 }
+.inbox > .ui-pane-header .ui-button[data-inbox-new] {
+  color: var(--foreground);
+  font-weight: 400;
+}
 @keyframes inbox-detail-enter {
   from {
     opacity: 0;

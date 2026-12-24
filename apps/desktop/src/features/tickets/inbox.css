@@ -154,6 +154,14 @@
   padding-left: 12px;
 }
 
+/* "N new": the rows that wait while the person reads. */
+.inbox [data-inbox-new] {
+  height: 28px;
+  margin-inline-start: 4px;
+  padding-inline: 8px;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
 .inbox-triage-document {
   max-width: 784px;
   width: 100%;
