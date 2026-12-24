@@ -756,35 +756,49 @@ impl Chats {
         (eligible, retry)
     }
 
-    /// Rebinds Codex usage executables after `invalidate_all_usage()` when quitting is
-    /// cancelled or backup restore finishes so ready slots do not stay stranded.
+    /// Rebinds ready Codex usage executables and refreshes `usage_generation` on all ready
+    /// usage-reporting entries after `invalidate_all_usage()` when quitting is cancelled or
+    /// backup restore finishes so neither backend polling nor the frontend stalls.
     pub(crate) fn resume_usage_after_invalidation(&self, host: &ChatHost) {
         self.check_codex_installation(host);
-        let Some(fingerprint) = lock(&self.readiness.last_installation)
-            .as_ref()
-            .and_then(|installation| installation.fingerprint)
-        else {
-            return;
+        let observations: Vec<HarnessReadiness> = {
+            // Match `observe_installation` lock order (`entries` before `last_installation`)
+            // so concurrent pause/remove/install resets cannot interleave stale bindings.
+            let mut entries = lock(&self.readiness.entries);
+            let fingerprint = lock(&self.readiness.last_installation)
+                .as_ref()
+                .and_then(|installation| installation.fingerprint);
+            let mut observations = Vec::new();
+            for (&target, entry) in entries.iter_mut() {
+                if entry.paused || entry.removed {
+                    continue;
+                }
+                let Some((status, _)) = entry.checked.as_mut() else {
+                    continue;
+                };
+                if status.status != HarnessState::Ready || !status.supports_usage {
+                    continue;
+                }
+                if target.harness_id == "codex"
+                    && let Some(fingerprint) = fingerprint
+                    && let Some(path) = status.path.as_deref()
+                {
+                    host.bind_usage_executable(target, PathBuf::from(path), fingerprint);
+                }
+                let generation = host.target_usage_generation(target);
+                if status.usage_generation != generation {
+                    status.usage_generation = generation;
+                    observations.push(HarnessReadiness::observation(
+                        target,
+                        Some(status.clone()),
+                        false,
+                    ));
+                }
+            }
+            observations
         };
-        let to_bind: Vec<(UsageTarget, PathBuf)> = lock(&self.readiness.entries)
-            .iter()
-            .filter_map(|(&target, entry)| {
-                let (status, _) = entry.checked.as_ref()?;
-                (target.harness_id == "codex"
-                    && !entry.paused
-                    && !entry.removed
-                    && status.status == HarnessState::Ready)
-                    .then(|| {
-                        status
-                            .path
-                            .as_deref()
-                            .map(|path| (target, PathBuf::from(path)))
-                    })
-                    .flatten()
-            })
-            .collect();
-        for (target, path) in to_bind {
-            host.bind_usage_executable(target, path, fingerprint);
+        for observation in observations {
+            let _ = self.readiness.updates.send(observation);
         }
     }
 

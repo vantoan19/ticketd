@@ -766,8 +766,10 @@ async fn cancel_quit_rebinds_ready_codex_slots_and_named_identity_unknown_stays_
     ready.send(SignedIn).unwrap();
     assert!(updates.recv().await.unwrap().status.unwrap().usable);
 
-    // SP1/ST2: invalidate_all() marks bound Codex slots Invalidated, and cancel_quit() rebinds them.
+    // SP1/ST2: invalidate_all() marks bound Codex slots Invalidated, and cancel_quit() rebinds
+    // them while advancing status.usage_generation and publishing a readiness observation.
     let target = UsageTarget::codex(work);
+    let before_gen = host.target_usage_generation(target);
     assert_eq!(host.due_usage_targets(&[target], Instant::now()), [target]);
     host.invalidate_all_usage();
     assert!(
@@ -775,11 +777,15 @@ async fn cancel_quit_rebinds_ready_codex_slots_and_named_identity_unknown_stays_
         "Invalidated slot must be skipped while stranded"
     );
     chats.cancel_quit();
+    let after_gen = host.target_usage_generation(target);
+    assert!(after_gen > before_gen);
     assert_eq!(
         host.due_usage_targets(&[target], Instant::now()),
         [target],
         "cancel_quit must rebind ready Codex slots so usage polling resumes"
     );
+    let refreshed = updates.try_recv().unwrap().status.unwrap();
+    assert_eq!(refreshed.usage_generation, after_gen);
 
     // SP2/ST1: named Codex account receiving IdentityUnknown stays unusable with problem/command.
     let read = tokio::spawn({

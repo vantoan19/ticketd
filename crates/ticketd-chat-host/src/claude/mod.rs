@@ -147,6 +147,21 @@ impl ClaudeAdapter {
     fn clear_offered(&self) {
         *self.offered.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
+
+    async fn options_at(&self, now: Instant) -> Result<HarnessOptions, String> {
+        let Some(executable) = self.executable() else {
+            self.clear_offered();
+            return Err("Claude Code was not found".to_owned());
+        };
+        if let Some(options) = self.cached_offered(&executable, now) {
+            return Ok(options);
+        }
+        let io = spawn(&self.bridge, &[], Serving::Nothing, self.harness(), None)
+            .map_err(|error| self.bridge_problem(&error).message)?;
+        let options = runtime::probe_options(io, &executable, self.options.clone()).await?;
+        self.store_offered(executable, options.clone(), now);
+        Ok(options)
+    }
 }
 
 /// Where Claude Code is installed, found the way Chats find it, without a bridge.
@@ -209,18 +224,7 @@ impl HarnessAdapter for ClaudeAdapter {
     }
 
     async fn options(&self) -> Result<HarnessOptions, String> {
-        let Some(executable) = self.executable() else {
-            self.clear_offered();
-            return Err("Claude Code was not found".to_owned());
-        };
-        if let Some(options) = self.cached_offered(&executable, Instant::now()) {
-            return Ok(options);
-        }
-        let io = spawn(&self.bridge, &[], Serving::Nothing, self.harness(), None)
-            .map_err(|error| self.bridge_problem(&error).message)?;
-        let options = runtime::probe_options(io, &executable, self.options.clone()).await?;
-        self.store_offered(executable, options.clone(), Instant::now());
-        Ok(options)
+        self.options_at(Instant::now()).await
     }
 
     async fn open(&self, request: OpenRequest) -> Result<OpenedRuntime, Problem> {
@@ -524,29 +528,40 @@ mod offered_cache_tests {
         fs::write(&exe_a, "").unwrap();
         fs::write(&exe_b, "").unwrap();
         let script = format!(
-            "#!/bin/sh\nprintf 'x\\n' >> '{}'\nwhile IFS= read -r line; do\n  case \"$line\" in\n    *\"\\\"cmd\\\":\\\"options\\\"\"*)\n      printf '{{\"v\":1,\"event\":\"options\",\"models\":[{{\"value\":\"m1\",\"displayName\":\"M1\"}}],\"efforts\":[],\"permissions\":[]}}\\n'\n      exit 0\n      ;;\n  esac\ndone\n",
+            "#!/bin/sh\nwhile IFS= read -r line; do\n  id=$(printf '%s' \"$line\" | sed -n 's/.*\"id\":\"\\([^\"]*\\)\".*/\\1/p')\n  case \"$line\" in\n    *'\"cmd\":\"hello\"'*)\n      printf '{{\"v\":1,\"event\":\"hello\",\"id\":\"%s\",\"protocol\":1,\"sdk_version\":\"0.3.322\",\"sdk_claude_code_version\":\"2.1.322\"}}\\n' \"$id\"\n      ;;\n    *'\"cmd\":\"inspect\"'*)\n      printf '{{\"v\":1,\"event\":\"inspection\",\"id\":\"%s\",\"claude_executable\":\"%s\",\"claude_version\":\"2.1.322\",\"sdk_version\":\"0.3.322\",\"sdk_claude_code_version\":\"2.1.322\",\"pairing\":\"matched\",\"error\":null}}\\n' \"$id\" \"$0\"\n      ;;\n    *'\"cmd\":\"options\"'*)\n      printf 'x\\n' >> '{}'\n      printf '{{\"v\":1,\"event\":\"options\",\"id\":\"%s\",\"models\":[{{\"value\":\"default\",\"resolved_model\":\"claude-opus-5-5\",\"display_name\":\"Default (recommended)\",\"description\":\"Opus 5.5\",\"effort_levels\":[\"low\",\"medium\",\"high\"]}}],\"error\":null}}\\n' \"$id\"\n      exit 0\n      ;;\n  esac\ndone\n",
             count_file.display()
         );
         fs::write(&bridge, script).unwrap();
         fs::set_permissions(&bridge, fs::Permissions::from_mode(0o700)).unwrap();
 
+        let base = Instant::now();
         let adapter = ClaudeAdapter::with_executable(&bridge, &exe_a);
-        assert!(adapter.options().await.is_ok());
-        assert!(adapter.options().await.is_ok());
+        assert!(adapter.options_at(base).await.is_ok());
+        assert!(
+            adapter
+                .options_at(base + Duration::from_secs(1))
+                .await
+                .is_ok()
+        );
         let calls = fs::read_to_string(&count_file).unwrap().lines().count();
         assert_eq!(calls, 1, "second options() call should hit cache");
 
-        // Force expiry by storing an entry older than OPTIONS_TTL.
-        let expired = Instant::now() - OPTIONS_TTL - Duration::from_secs(1);
-        adapter.store_offered(exe_a.clone(), HarnessOptions::default(), expired);
-        assert!(adapter.options().await.is_ok());
+        assert!(
+            adapter
+                .options_at(base + OPTIONS_TTL - Duration::from_secs(1))
+                .await
+                .is_ok()
+        );
         let calls = fs::read_to_string(&count_file).unwrap().lines().count();
-        assert_eq!(calls, 2, "expired cache entry must re-probe");
+        assert_eq!(calls, 1, "entry before OPTIONS_TTL must stay cached");
 
-        // Changing the selected executable must miss cache.
+        assert!(adapter.options_at(base + OPTIONS_TTL).await.is_ok());
+        let calls = fs::read_to_string(&count_file).unwrap().lines().count();
+        assert_eq!(calls, 2, "entry at OPTIONS_TTL must re-probe");
+
         let mut other = adapter.clone();
         other.selected = Some(exe_b);
-        assert!(other.options().await.is_ok());
+        assert!(other.options_at(base + OPTIONS_TTL).await.is_ok());
         let calls = fs::read_to_string(&count_file).unwrap().lines().count();
         assert_eq!(calls, 3, "different executable path must miss cache");
     }
