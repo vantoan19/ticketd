@@ -378,17 +378,17 @@ test("first run reads completed steps and opens the exact existing Settings sect
   const guide = await screen.findByRole("region", {
     name: "Your workspace is ready",
   });
-  expect(await within(guide).findByText(/Let your agents in/)).toBeTruthy();
+  expect(await within(guide).findByText(/Work with your agents/)).toBeTruthy();
   await act(async () => {});
   expect(
     within(guide)
-      .getByText(/Let your agents in/)
+      .getByText(/Work with your agents/)
       .closest('[data-slot="step"]')
       ?.getAttribute("data-state"),
   ).toBe("done");
   expect(
     within(guide)
-      .getByText(/Keep it on every computer/)
+      .getByText(/Sync across computers/)
       .closest('[data-slot="step"]')
       ?.getAttribute("data-state"),
   ).toBe("done");
@@ -402,7 +402,7 @@ test("first run reads completed steps and opens the exact existing Settings sect
   fireEvent.click(
     within(
       await screen.findByRole("region", { name: "Your workspace is ready" }),
-    ).getByRole("button", { name: "Set up" }),
+    ).getByRole("button", { name: "Workspace sync" }),
   );
   expect(
     await screen.findByRole("heading", { level: 1, name: "Workspace sync" }),

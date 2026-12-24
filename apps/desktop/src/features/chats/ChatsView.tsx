@@ -75,6 +75,7 @@ import { LinkPicker } from "@/features/chats/LinkPicker";
 import { Tooltip } from "@/components/ui/tooltip";
 import { tasksWords } from "@/features/chats/background-tasks";
 import { ChatStatus } from "@/features/chats/ChatStatus";
+import { RowTitle } from "@/features/chats/RowTitle";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
@@ -211,6 +212,7 @@ function ChatRow({
   order,
   onOpen,
   onResult,
+  query,
 }: {
   chat: ChatSummary;
   active: boolean;
@@ -220,6 +222,7 @@ function ChatRow({
   /** Rows are measured for a glide only when the list's layout changes. */
   order: string;
   onOpen: () => void;
+  query: string;
   onResult: (failure: ChatFailureNotice | null) => void;
 }) {
   const row = useRef<HTMLButtonElement>(null);
@@ -269,10 +272,11 @@ function ChatRow({
               className="chat-row-mark"
               decorative
             />
-            <span className="chat-row-title">
-              {chat.title}
-              <span className="sr-only">, {chat.harness_name},</span>
-            </span>
+            <RowTitle
+              title={chat.title}
+              query={query}
+              harness={chat.harness_name}
+            />
             <span className="chat-row-time">
               {chat.muted && <BellOff size={14} aria-hidden="true" />}
               {chatTime(chat.updated_at, now)}
@@ -830,7 +834,7 @@ export function ChatsView({
           <>
             {searchOpen ? (
               <IconButton label="Close search" onClick={closeSearch}>
-                <DesktopIcon name="X" />
+                <DesktopIcon name="X" size={15} />
               </IconButton>
             ) : (
               <IconButton
@@ -943,6 +947,7 @@ export function ChatsView({
                 tabStop={tabId === chat.id}
                 onOpen={() => show({ kind: "chat", id: chat.id })}
                 onResult={setFailure}
+                query={term}
               />
             </Fragment>
           ))}
