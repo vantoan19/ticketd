@@ -2188,3 +2188,28 @@
     border-left: 0;
   }
 }
+
+/* New Document: a card with room to write, its title a step larger. */
+.ui-dialog[data-surface="capture"] .document-main {
+  min-height: 148px;
+  gap: 8px;
+}
+.ui-dialog[data-surface="capture"] .ui-input[data-variant="capture-title"] {
+  height: 32px;
+  font-size: var(--text-ticket-title-compact);
+  line-height: var(--text-ticket-title-compact-line);
+  letter-spacing: -0.02em;
+}
+.ui-dialog[data-surface="capture"] .document-status {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog[data-surface="capture"] .dialog-shell-footer {
+  min-height: 48px;
+  padding-block: 12px;
+}
+.ui-dialog[data-surface="capture"] .dialog-shell-footer kbd {
+  font-family: inherit;
+  font-size: var(--text-caption);
+  font-weight: 500;
+}

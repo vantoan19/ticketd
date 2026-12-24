@@ -501,7 +501,9 @@ function RecoveredDocumentEditor({
   const [status, setStatus] = useState(
     initial && !modalCapture?.newlyCreated
       ? "Saved on this computer"
-      : "Start writing. We’ll save as you go.",
+      : modalCapture
+        ? "Start writing. We’ll save as you go."
+        : "Autosaves",
   );
   const [savedDocument, setSavedDocument] = useState(initial);
   const latestDocument = useRef(initial);
@@ -1342,6 +1344,7 @@ function RecoveredDocumentEditor({
       aria-label="Title"
       variant="capture-title"
       placeholder="Document title"
+      autoFocus={!modalCapture}
       readOnly={locked || restoringCapture}
       value={titleValue}
       onChange={(event) => changeTitle(event.target.value)}
@@ -2658,9 +2661,7 @@ function RecoveredDocumentEditor({
               autoFocus={
                 compact
                   ? writing && active
-                  : modalCapture
-                    ? focusBodyOnLoad
-                    : capture
+                  : Boolean(modalCapture) && focusBodyOnLoad
               }
               chrome={capture ? "compact" : "floating"}
               chromeHost={sessionHost}
