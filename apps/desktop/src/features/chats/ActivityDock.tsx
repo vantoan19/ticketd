@@ -28,6 +28,7 @@ import {
   Pencil,
   X,
   Paperclip,
+  TriangleAlert,
 } from "@/features/chats/icons";
 import { Presence } from "@/components/ui/motion";
 import { Rise, Space } from "@/features/chats/arrivals";
@@ -131,22 +132,54 @@ function CommandWell({
   id?: string;
   copy?: boolean;
 }) {
+  const box = useRef<HTMLPreElement>(null);
+  const [open, setOpen] = useState(false);
+  // Only a command that its box cuts off offers the rest.
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const out = box.current;
+    if (!out || open) return;
+    const measure = () => setCut(out.scrollHeight > out.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(out);
+    return () => observer.disconnect();
+  }, [text, open]);
+  const lines = text.split("\n").length;
   return (
-    <div className="chat-approval-command">
-      <pre
-        className="chat-out"
-        role="region"
-        aria-label="Command text"
-        tabIndex={0}
-      >
-        <code id={id}>{text}</code>
-      </pre>
-      {copy && (
-        <div className="chat-approval-copy">
-          <CopyButton size="icon-compact" text={text} label="Copy command" />
-        </div>
+    <>
+      <div className="chat-approval-command" data-open={open ? "" : undefined}>
+        <pre
+          ref={box}
+          className="chat-out"
+          role="region"
+          aria-label="Command text"
+          tabIndex={0}
+        >
+          <code id={id}>{text}</code>
+        </pre>
+        {copy && (
+          <div className="chat-approval-copy">
+            <CopyButton size="icon-compact" text={text} label="Copy command" />
+          </div>
+        )}
+      </div>
+      {(cut || open) && (
+        <button
+          type="button"
+          className="chat-command-more"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          {open
+            ? "Show less"
+            : lines > 1
+              ? `Show all ${lines} lines`
+              : "Show the whole command"}
+        </button>
       )}
-    </div>
+    </>
   );
 }
 
@@ -374,7 +407,12 @@ function Request({
               <small id={descriptionId} aria-hidden="true">
                 {option.description}
                 {option.description && option.warning && <br />}
-                {option.warning}
+                {option.warning && (
+                  <span className="chat-option-warning">
+                    <TriangleAlert aria-hidden />
+                    <span>{option.warning}</span>
+                  </span>
+                )}
               </small>
             )}
           </button>
