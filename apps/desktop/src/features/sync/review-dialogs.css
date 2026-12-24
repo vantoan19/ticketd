@@ -6,13 +6,13 @@
   max-width: none;
   max-height: calc(100dvh - clamp(16px, 10dvh, 104px) - 16px);
   translate: -50% 0;
-  border-radius: var(--radius-panel);
   font-variant-numeric: tabular-nums;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
 .ui-dialog:has(.sync-summary) {
   width: min(520px, calc(100vw - 32px));
+  border-radius: var(--radius-panel);
 }
 .ui-dialog:has(.sync-summary, .sync-pending)
   .dialog-shell-form

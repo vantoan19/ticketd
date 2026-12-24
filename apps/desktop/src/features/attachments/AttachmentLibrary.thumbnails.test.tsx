@@ -148,6 +148,9 @@ test("all 50 picture rows recover after the media protocol is busy", async () =>
   });
   protocol.observe(container, { childList: true, subtree: true });
   try {
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Show 42 more" }),
+    );
     await screen.findByRole("button", { name: "Screenshot 50" });
     await waitFor(
       () =>

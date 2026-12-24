@@ -64,7 +64,7 @@
   user-select: none;
 }
 .attachment-picture .attachment-preview-image {
-  border-radius: var(--radius-segment);
+  border-radius: var(--tag-radius);
   box-shadow: var(--shadow-medium);
 }
 .attachment-preview-image[data-zoom="in"] {
@@ -137,26 +137,21 @@
 }
 .attachment-preview-details {
   background: var(--surface);
-  box-shadow: -1px 0 0 var(--group-hairline);
 }
 .attachment-preview-details > h3,
 .attachment-preview-tags h3,
 .attachment-preview-usage h3 {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 500;
 }
 .attachment-preview-facts {
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .attachment-preview-facts .attachment-facts {
   font-size: inherit;
-  line-height: inherit;
-}
-.attachment-preview-facts .attachment-facts dt {
-  font-size: var(--text-caption);
   line-height: inherit;
 }
 .attachment-preview-text:focus-visible {
