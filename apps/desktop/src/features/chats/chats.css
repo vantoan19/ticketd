@@ -3276,6 +3276,9 @@ button.web-source-pill {
 .ui-return-crumb + .ui-return-crumb {
   margin-left: -4px;
 }
+.chat-crumb-path .ui-return-crumb + .ui-return-crumb {
+  margin-left: 2px;
+}
 
 /* ticketd's own note under the brief, and how a sub-agent ended: step-style rows. */
 .chat-subagent-note {
@@ -4109,14 +4112,14 @@ button.web-source-pill {
   flex: 1 1 0;
   align-items: center;
   min-width: 0;
-  gap: 2px;
+  gap: 8px;
   white-space: nowrap;
 }
 
 .chat-crumb-path > [data-slot="return-crumb"] {
   flex: 0 2 auto;
   min-width: 0;
-  max-width: 15ch;
+  max-width: 16ch;
 }
 
 .chat-crumb-path > [data-slot="return-crumb"]:first-child {
@@ -4127,8 +4130,9 @@ button.web-source-pill {
 .chat-crumb-path > [data-slot="return-crumb"] > button {
   min-width: 0;
   flex-shrink: 1;
-  gap: 6px;
-  padding-inline: 6px;
+  height: 30px;
+  gap: 8px;
+  padding-inline: 8px;
 }
 
 .chat-crumb-path
@@ -4719,4 +4723,16 @@ button.web-source-pill {
 .chat-guide-note {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+.detail-actions > .chat-subagent-level {
+  gap: 4px;
+  padding-inline: 8px;
+}
+.detail-actions > .chat-subagent-level > svg:first-child {
+  width: 16px;
+  height: 16px;
+}
+.detail-actions > .chat-subagent-level > svg:last-child {
+  width: 12px;
+  height: 12px;
 }
