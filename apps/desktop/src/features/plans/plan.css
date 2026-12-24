@@ -153,3 +153,13 @@
   .ui-button[data-details-toggle][aria-expanded="true"] {
   color: var(--foreground);
 }
+
+/* A phone-width Plan header: the title keeps the room the design gives it. */
+@media (max-width: 600px) {
+  .plan-header[data-main-object] .ui-pane-header {
+    padding-inline-end: 8px;
+  }
+  .plan-header .ui-shell-notice-slot:empty {
+    display: none;
+  }
+}

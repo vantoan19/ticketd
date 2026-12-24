@@ -409,7 +409,9 @@ export function PlanHeader({
               // The Overview has Add tickets beside its Plan | Tickets switch.
               <PaneHeaderButton
                 variant={condensed ? "ghost" : "outline"}
-                icon={<DesktopIcon name="Plus" size={14} />}
+                icon={
+                  <DesktopIcon name="Plus" size={condensed || narrow ? 16 : 14} />
+                }
                 label="Add tickets"
                 iconOnly={condensed || narrow}
                 disabled={pending}

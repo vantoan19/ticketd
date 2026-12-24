@@ -223,6 +223,7 @@
 }
 .plan-record-column .ticket-files-grid[data-show-all] .file-card {
   width: 140px;
+  max-width: 100%;
 }
 .plan-record-column .ticket-files-grid > .plan-record-file-group,
 .plan-record-column .ticket-files-grid > .plan-record-file-more {
@@ -260,7 +261,8 @@
 .plan-record-column .ticket-files .file-card-name {
   font-weight: 500;
 }
-.plan-record-column[data-width~="max-480"] .ticket-files-grid.file-grid {
+.plan-record-column[data-width~="max-480"]
+  .ticket-files-grid.file-grid:not([data-show-all]) {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .plan-record-column .evidence-section .evidence-item .evidence-kind-icon {

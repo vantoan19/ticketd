@@ -338,3 +338,19 @@
   height: 96px;
   border-bottom: 1px solid var(--hairline);
 }
+/* A phone-width row keeps only the Reactivate icon. */
+@media (max-width: 600px) {
+  .plan-index-list .plan-index-action .plan-index-action-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .plan-index-list .plan-index-action .ui-button {
+    gap: 0;
+    width: 28px;
+    padding: 0;
+  }
+}
