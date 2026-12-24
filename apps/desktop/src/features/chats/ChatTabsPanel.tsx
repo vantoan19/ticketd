@@ -80,12 +80,12 @@ function tabIcon(
 ) {
   switch (tab.kind) {
     case "diff":
-      return <DesktopIcon name="FileDiff" />;
+      return <DesktopIcon name="FileDiff" size={15} />;
     case "image":
-      return <DesktopIcon name="Image" />;
+      return <DesktopIcon name="Image" size={15} />;
     case "output":
     case "background-task":
-      return <DesktopIcon name="Terminal" />;
+      return <DesktopIcon name="Terminal" size={15} />;
     case "record":
       if (tab.recordKind === "ticket") {
         const ref = tab.reference ?? tab.id;
@@ -96,12 +96,13 @@ function tabIcon(
           />
         );
       }
-      if (tab.recordKind === "plan") return <DesktopIcon name="Layers" />;
-      return <DesktopIcon name="FileText" />;
+      if (tab.recordKind === "plan")
+        return <DesktopIcon name="Layers" size={15} />;
+      return <DesktopIcon name="FileText" size={15} />;
     case "attachment":
     case "sent":
     case "document":
-      return <DesktopIcon name="FileText" />;
+      return <DesktopIcon name="FileText" size={15} />;
   }
 }
 

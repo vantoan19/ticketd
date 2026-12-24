@@ -17,10 +17,11 @@
   gap: 2px;
   padding: 0 8px;
   background: var(--surface);
-  box-shadow: inset 0 -1px 0 var(--group-hairline);
+  border-bottom: 1px solid var(--group-hairline);
 }
 
-.bt button {
+.bt button,
+.bt button:disabled {
   color: var(--icon-foreground);
 }
 
@@ -132,6 +133,12 @@
 
 .browser-page.blank .ui-icon-tile {
   color: var(--foreground);
+  box-shadow: var(--shadow-border-base);
+}
+
+.browser-page.blank :is(.ui-empty, .ui-empty-title, .ui-empty-sentence) {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
 }
 
 .browser-page.blank .ui-empty-sentence {
@@ -139,19 +146,54 @@
   text-wrap: balance;
 }
 
+.browser-page.blank .ui-icon-tile {
+  background: var(--recessed);
+}
+
+.browser-page.blank .ui-empty-actions button {
+  height: 32px;
+  padding-inline: 12px;
+}
+
 .browser-page.blank .ui-empty-footnote {
   margin-top: 12px;
 }
 
 .browser-load-details {
+  display: block;
   max-width: 400px;
+  max-height: 108px;
+  overflow: auto;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  text-align: start;
   font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-row-line);
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   user-select: text;
+}
+
+/* A page that is slow to answer: how long you have waited, and nothing else moves. */
+.browser-wait {
+  position: absolute;
+  inset: auto 0 50%;
+  margin: 0;
+  padding-inline: 24px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-align: center;
+}
+
+.browser-wait-time {
+  display: inline-block;
+  min-width: 3ch;
+  font-variant-numeric: tabular-nums;
+  text-align: start;
 }
 
 /* Still screenshot placeholder shown while overlays paint above the page */
@@ -197,10 +239,10 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 44px;
-  padding: 6px 8px 6px 14px;
+  min-height: 48px;
+  padding: 8px 12px 8px 16px;
   background: var(--surface);
-  box-shadow: inset 0 1px 0 var(--header-boundary);
+  border-top: 1px solid var(--header-boundary);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   color: var(--foreground);
@@ -210,24 +252,25 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  color: var(--muted-foreground);
+  width: 16px;
+  height: 16px;
+  color: var(--icon-foreground);
+}
+
+.bn button {
+  height: 28px;
+  padding-inline: 12px;
 }
 
 .bn.err .bn-icon {
   color: var(--destructive);
 }
 
+/* Never cut the site or what it asks for. */
 .bn-text {
   flex: 1 1 0;
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* A question the page is waiting on: never cut the site or what it asks for. */
-.bn-request .bn-text {
-  white-space: normal;
+  padding-inline-end: 4px;
   overflow-wrap: anywhere;
 }
 
@@ -256,4 +299,18 @@
   height: 100vh;
   display: flex;
   flex-direction: column;
+}
+
+.scratch-browser .bt {
+  height: 48px;
+  padding-inline: 12px;
+  border-bottom-color: var(--header-boundary);
+}
+
+.scratch-browser .browser-url {
+  margin-inline: 2px;
+}
+
+.scratch-browser .browser-url-display {
+  padding-inline: 6px;
 }

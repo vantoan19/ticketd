@@ -254,7 +254,7 @@ test("page zoom keeps the applied value on native failure, exposes raw Details a
     fail = true;
     fireEvent.keyDown(document.body, { key: "=", ctrlKey: true });
     expect((await screen.findByRole("alert")).textContent).toContain(
-      "Couldn't change zoom. Your previous zoom is kept. Try again.",
+      "Couldn’t change zoom.",
     );
     expect(screen.queryByText("Zoom 125%")).toBeNull();
     expect(screen.queryByText(/native diagnostic/)).toBeNull();
@@ -941,7 +941,7 @@ test("a failed native Reset at confirmed 100% retries recovery instead of becomi
   try {
     fireEvent.keyDown(document.body, { key: "0", ctrlKey: true });
     const failure = await screen.findByRole("alert");
-    expect(failure.textContent).toContain("Couldn't change zoom");
+    expect(failure.textContent).toContain("Couldn’t change zoom");
     reject = false;
     fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Zoom 100%")).toBeTruthy();

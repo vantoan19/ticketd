@@ -1,7 +1,7 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal, type ITheme, type ITerminalOptions } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { CircleAlert, EyeOff, Folder, RotateCw } from "lucide-react";
+import { ArrowDown, CircleAlert, EyeOff, Folder, RotateCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureDetails } from "@/components/ui/failure-alert";
@@ -28,6 +28,8 @@ import "./terminal-tab.css";
 
 const DEFAULT_COLS = 80;
 const DEFAULT_ROWS = 24;
+/** How many lines of each shell are kept to scroll back through. */
+const SCROLLBACK = 10_000;
 
 export interface XtermHandle {
   readonly cols: number;
@@ -42,6 +44,9 @@ export interface XtermHandle {
   paste(text: string): void;
   onData(listener: (data: string) => void): () => void;
   attachCustomKeyEventHandler(handler: (event: KeyboardEvent) => boolean): void;
+  /** Tells how many lines came in below since the person scrolled up. */
+  watchNewLines?(listener: (lines: number) => void): () => void;
+  scrollToBottom?(): void;
   registerOsc133Handler(handler: (payload: string) => void): () => void;
   dispose(): void;
 }
@@ -55,7 +60,7 @@ function createBrowserXtermHandle(
   container: HTMLElement,
   options: ITerminalOptions,
 ): XtermHandle {
-  const terminal = new Terminal(options);
+  const terminal = new Terminal({ ...options, scrollback: SCROLLBACK });
   const fitAddon = new FitAddon();
   terminal.loadAddon(fitAddon);
   terminal.open(container);
@@ -111,6 +116,35 @@ function createBrowserXtermHandle(
     },
     attachCustomKeyEventHandler(handler) {
       terminal.attachCustomKeyEventHandler(handler);
+    },
+    watchNewLines(listener) {
+      // Where the output ended when the person scrolled up; null at the bottom.
+      let seen: number | null = null;
+      let told = 0;
+      const check = () => {
+        const buffer = terminal.buffer.active;
+        if (buffer.viewportY >= buffer.baseY) seen = null;
+        else seen ??= buffer.baseY;
+        const added = seen === null ? 0 : buffer.baseY - seen;
+        if (added !== told) listener((told = added));
+      };
+      const disposables = [
+        terminal.onScroll(check),
+        terminal.onWriteParsed(check),
+      ];
+      // A wheel or scrollbar scroll does not reach `onScroll`.
+      const viewport = terminal.element?.querySelector(".xterm-viewport");
+      const later = () => requestAnimationFrame(check);
+      viewport?.addEventListener("scroll", later);
+      terminal.element?.addEventListener("wheel", later);
+      return () => {
+        disposables.forEach((item) => item.dispose());
+        viewport?.removeEventListener("scroll", later);
+        terminal.element?.removeEventListener("wheel", later);
+      };
+    },
+    scrollToBottom() {
+      terminal.scrollToBottom();
     },
     registerOsc133Handler(handler) {
       const disposable = terminal.parser.registerOscHandler(133, (payload) => {
@@ -195,6 +229,7 @@ export function TerminalTabView({
   const [info, setInfo] = useState<TerminalInfo | null>(null);
   const [spawnError, setSpawnError] = useState<FailureDescription | null>(null);
   const [restarting, setRestarting] = useState(false);
+  const [newLines, setNewLines] = useState(0);
 
   const ownerKind = owner.kind;
   const ownerId = owner.id;
@@ -453,6 +488,8 @@ export function TerminalTabView({
       return true;
     });
 
+    const disposeNewLines = xterm.watchNewLines?.(setNewLines);
+
     const disposeData = xterm.onData((data) => {
       const current = infoRef.current;
       if (!current || current.status.kind !== "running") return;
@@ -507,6 +544,7 @@ export function TerminalTabView({
       themeObserver?.disconnect();
       disposeOsc();
       disposeData();
+      disposeNewLines?.();
       xterm.dispose();
       handleRef.current = null;
     };
@@ -598,7 +636,25 @@ export function TerminalTabView({
         className="terminal-stage"
         data-terminal-surface=""
         onMouseDown={() => handleRef.current?.focus()}
-      />
+      >
+        {newLines > 0 && (
+          <Button
+            type="button"
+            variant="outline"
+            size="compact"
+            data-term-latest=""
+            aria-label={`Go to the latest line, ${newLines} new`}
+            onMouseDown={(event) => event.stopPropagation()}
+            onClick={() => {
+              handleRef.current?.scrollToBottom?.();
+              handleRef.current?.focus();
+            }}
+          >
+            <ArrowDown aria-hidden="true" />
+            {newLines === 1 ? "1 new line" : `${newLines} new lines`}
+          </Button>
+        )}
+      </div>
       {spawnError ? (
         <div className="term-end" role="alert">
           <CircleAlert size={15} aria-hidden="true" />
@@ -627,7 +683,8 @@ export function TerminalTabView({
         <div className="term-end" role="status">
           <CircleAlert size={15} aria-hidden="true" />
           <span className="term-end-message">
-            Shell exited with code {exitedCode}
+            The shell stopped with code {exitedCode}. Its output is kept until
+            you restart it.
           </span>
           <span className="term-end-spacer" />
           <Button

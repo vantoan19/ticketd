@@ -294,7 +294,10 @@ body:has(.workspace.settings-open) {
   outline-offset: 1px;
 }
 /* A state written beside a row's name carries the name's weight. */
-.settings-page .settings-list-row-title > span [data-slot="status-label"] {
+.settings-page[data-github]
+  .settings-list-row-title
+  > span
+  [data-slot="status-label"] {
   font-weight: 500;
 }
 /* A conflict under a row is a line of text, not a filled block. */
@@ -325,4 +328,27 @@ body:has(.workspace.settings-open) {
 .settings-page .github-login-form [data-slot="input"] {
   font-size: var(--text-row);
   line-height: var(--text-row-line);
+}
+.settings-page .ui-badge-experimental {
+  --badge-radius: 4px;
+  border-radius: var(--badge-radius);
+}
+.ui-dialog:has(.restore-compare) .ui-notice {
+  box-shadow: none;
+}
+.settings-page .codex-account-row .ui-meter-value,
+.settings-page .settings-list-row-detail :is(.min-w-9, .account-reset) {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has(.program-facts) .dialog-shell-footer {
+  border: 0;
+  background: var(--surface);
+  box-shadow: inset 0 1px 0 var(--border);
+}
+.ui-dialog .program-facts .cli-code {
+  line-height: 20px;
+}
+.ui-dialog:has(.program-facts) .dialog-shell-note {
+  text-align: left;
 }

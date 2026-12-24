@@ -42,6 +42,8 @@ export type TabsPanelItem = {
   preview: boolean;
   icon?: ReactNode;
   tooltip?: string;
+  /** Something in this tab waits for the person, even while another tab is open. */
+  mark?: "asks" | undefined;
   /** Show tooltip on hover even when the label is not truncated (e.g. Terminal folder/status). */
   tooltipAlways?: boolean | undefined;
   /** Context menu rows shown before Close actions (e.g. `Hide from agents`). */
@@ -464,6 +466,9 @@ export function TabsPanel({
                 aria-selected={isActive}
                 aria-controls={panelBodyId}
                 aria-describedby={tab.preview ? `${baseId}-preview` : undefined}
+                aria-description={
+                  tab.mark === "asks" ? "Waits for your answer" : undefined
+                }
                 className="tabs-tab-trigger"
                 onClick={(event) => {
                   const now = performance.now();
@@ -551,6 +556,7 @@ export function TabsPanel({
                   )}
                   data-tab-key={tab.key}
                   data-preview={tab.preview ? "" : undefined}
+                  data-mark={tab.mark}
                   onClick={(event) => {
                     if (event.target !== event.currentTarget) return;
                     if (tab.key !== activeTab?.key) {
@@ -599,7 +605,7 @@ export function TabsPanel({
                   aria-label={`All ${tabs.length} tabs`}
                 >
                   {tabs.length}
-                  <DesktopIcon name="ChevronDown" />
+                  <DesktopIcon name="ChevronDown" size={14} />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" data-tabs-list="">

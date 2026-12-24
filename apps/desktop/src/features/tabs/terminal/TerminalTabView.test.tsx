@@ -256,7 +256,11 @@ describe("TerminalTabView", () => {
 
     mock.emit({ kind: "exit", id: "term-1", code: 2 });
     expect(onAutoClose).not.toHaveBeenCalled();
-    expect(screen.getByText("Shell exited with code 2")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "The shell stopped with code 2. Its output is kept until you restart it.",
+      ),
+    ).toBeTruthy();
     expect(screen.queryByText("~/project")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Restart" }));
@@ -269,7 +273,11 @@ describe("TerminalTabView", () => {
       );
     });
     expect(fakeXterm.getResetCount()).toBe(1);
-    expect(screen.queryByText("Shell exited with code 2")).toBeNull();
+    expect(
+      screen.queryByText(
+        "The shell stopped with code 2. Its output is kept until you restart it.",
+      ),
+    ).toBeNull();
     expect(screen.getByText("~/project")).toBeTruthy();
   });
 
