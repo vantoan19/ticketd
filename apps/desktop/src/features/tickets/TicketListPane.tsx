@@ -1,3 +1,4 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   useEffect,
   useLayoutEffect,
@@ -25,7 +26,6 @@ import { WaitingGate } from "@/components/ui/waiting";
 import { Button } from "@/components/ui/button";
 import { Pager } from "@/components/ui/pager";
 import { Count } from "@/components/ui/count";
-import { StatusDot } from "@/components/ui/status-dot";
 import { IconButton } from "@/components/ui/icon-button";
 import { Badge } from "@/components/ui/badge";
 import { useProjectLifecycle } from "@/features/projects/useProjectLifecycle";
@@ -489,10 +489,14 @@ function TicketListBody({
       >
         {(
           [
-            { name: "Ready", tone: "ready", count: workspace.readyCount },
-            { name: "Blocked", tone: "blocked", count: workspace.blockedCount },
+            { name: "Ready", icon: "CirclePlay", count: workspace.readyCount },
+            {
+              name: "Blocked",
+              icon: "LockKeyhole",
+              count: workspace.blockedCount,
+            },
           ] as const
-        ).map(({ name, tone, count }) => {
+        ).map(({ name, icon, count }) => {
           const pressed = availability === name;
           return (
             <Button
@@ -510,7 +514,7 @@ function TicketListBody({
                 resetPaging();
               }}
             >
-              <StatusDot tone={tone} size={8} />
+              <DesktopIcon name={pressed ? "Check" : icon} />
               {name} {count !== undefined && <Count>{count}</Count>}
             </Button>
           );
@@ -720,9 +724,6 @@ function TicketListBody({
                   tickets={tickets}
                 />
               )}
-              {!trash && (!bare || scopedProject) && (
-                <TicketFilters part="controls" {...filterProps} />
-              )}
               {!trash && (
                 <BoardUnlocks
                   columns={
@@ -731,7 +732,11 @@ function TicketListBody({
                       : undefined
                   }
                   tickets={workspace.layout === "list" ? tickets : undefined}
+                  onOpen={onOpen}
                 />
+              )}
+              {!trash && (!bare || scopedProject) && (
+                <TicketFilters part="controls" {...filterProps} />
               )}
               {(!bare || archivedProject) && (
                 <DisplayMenu
@@ -1108,7 +1113,9 @@ function filterPropsOf(w: TicketWorkspace) {
 export function PlanListControls({
   workspace,
   filtersMenu,
+  onOpen,
 }: {
+  onOpen: (reference: string) => void;
   workspace: TicketWorkspace;
   /** Shared with the list's chip row, so a chip reopens this menu. */
   filtersMenu: FiltersMenuState;
@@ -1121,7 +1128,7 @@ export function PlanListControls({
         menu={filtersMenu}
       />
       {workspace.layout === "board" && (
-        <BoardUnlocks columns={workspace.board.columns} />
+        <BoardUnlocks columns={workspace.board.columns} onOpen={onOpen} />
       )}
       <DisplayMenu onError={workspace.setError} rowsOnly />
     </>

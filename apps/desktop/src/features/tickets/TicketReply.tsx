@@ -175,7 +175,7 @@ export function TicketReply({
           disabled={disabled}
           aria-keyshortcuts={ariaKeyShortcuts("ticket-update")}
         >
-          <DesktopIcon name="Reply" />
+          <DesktopIcon name="Reply" size={14} />
           Reply
           <ButtonKeyHint>{shortcutLabel("ticket-update")}</ButtonKeyHint>
         </Button>

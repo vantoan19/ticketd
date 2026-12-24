@@ -6,7 +6,13 @@ import {
   type KeyboardEvent,
   type SetStateAction,
 } from "react";
-import { Bot, Check, ChevronDown, LoaderCircle } from "lucide-react";
+import {
+  Bot,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  LoaderCircle,
+} from "lucide-react";
 import { RadioGroup } from "radix-ui";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -53,7 +59,10 @@ type Filter = "all" | "live" | "tasks";
 
 export type AgentTreeState = {
   filter: Filter;
+  /** The "N finished" line is open. */
   showEarlier: boolean;
+  /** All running rows are shown, not the first few. */
+  moreRunning?: boolean;
   /** Owners whose finished tasks are all shown, not the latest few. */
   earlierTasks: ReadonlySet<string>;
 };
@@ -62,6 +71,8 @@ type TreeControls = {
   selected: string | null;
   filter: Filter;
   groups: ReadonlyMap<string, BackgroundTask[]>;
+  /** Parts held while the pointer or the focus is in the tree. */
+  held: ReadonlyMap<string, Part> | null;
   earlierTasks: ReadonlySet<string>;
   now: number;
   chatId: string;
@@ -75,11 +86,90 @@ type TreeControls = {
   toggleTasks: (owner: string) => void;
 };
 
-const showsBranch = (
-  filter: Filter,
-  branch: AgentBranch,
+/** Running rows the Main Chat lists before "Show N more running". */
+const RUNNING_CAP = 8;
+
+/** Where a row stands: needs you, running, failed or lost, finished. */
+type Part = 0 | 1 | 2 | 3;
+
+type Entry = { key: string; part: Part; started: string; ended: string } & (
+  | { branch: AgentBranch; task?: never }
+  | { task: BackgroundTask; branch?: never }
+);
+
+const endedPart = (state: BackgroundTask["state"] | SubAgent["status"]) =>
+  state === "failed" || state === "lost" ? 2 : 3;
+
+/**
+ * One owner's sub-agents and tasks in one order: what needs you, what runs (in
+ * the order it started), what failed or was lost, then what finished, the newest
+ * first.
+ */
+function entriesOf(
+  owner: string,
+  children: readonly AgentBranch[],
   groups: ReadonlyMap<string, BackgroundTask[]>,
-) => (filter === "live" ? branchHasLiveWork(branch, groups) : true);
+  held: ReadonlyMap<string, Part> | null,
+): Entry[] {
+  const agents = children.map((branch): Entry => {
+    const { agent } = branch;
+    const part: Part =
+      branch.approval || branch.needsApproval
+        ? 0
+        : branchHasLiveWork(branch, groups)
+          ? 1
+          : endedPart(agent.status);
+    return {
+      key: agent.id,
+      branch,
+      part,
+      started: agent.started_at,
+      ended: agent.ended_at ?? agent.started_at,
+    };
+  });
+  const tasks = (groups.get(owner) ?? []).map((task): Entry => ({
+    key: task.id,
+    task,
+    part: task.state === "running" ? 1 : endedPart(task.state),
+    started: task.started_at,
+    ended: task.ended_at ?? task.started_at,
+  }));
+  return [...tasks, ...agents]
+    .map((entry) => ({ ...entry, part: held?.get(entry.key) ?? entry.part }))
+    .sort(
+      (a, b) =>
+        a.part - b.part ||
+        (a.part < 2
+          ? a.started.localeCompare(b.started)
+          : b.ended.localeCompare(a.ended)),
+    );
+}
+
+/** Every row's part, for holding rows in place. */
+function partsOf(
+  owner: string,
+  children: readonly AgentBranch[],
+  groups: ReadonlyMap<string, BackgroundTask[]>,
+): [string, Part][] {
+  return entriesOf(owner, children, groups, null).flatMap((entry) => [
+    [entry.key, entry.part] as [string, Part],
+    ...(entry.branch ? partsOf(entry.key, entry.branch.children, groups) : []),
+  ]);
+}
+
+function Row({ entry, controls }: { entry: Entry; controls: TreeControls }) {
+  return entry.branch ? (
+    <Branch branch={entry.branch} controls={controls} />
+  ) : (
+    <TaskLeaf
+      chatId={controls.chatId}
+      harness={controls.harness}
+      task={entry.task}
+      now={controls.now}
+      openFile={controls.openFile}
+    />
+  );
+}
 
 function agentDuration(agent: SubAgent, now: number): string | undefined {
   const start = Date.parse(agent.started_at);
@@ -151,12 +241,12 @@ function Branch({
 }) {
   const { agent, depth, children, approval, needsApproval, live } = branch;
   const listId = useId();
-  const visible = children.filter((child) =>
-    showsBranch(controls.filter, child, controls.groups),
-  );
-  const leaves = leavesFor(agent.id, controls);
-  const hasContent =
-    visible.length > 0 || leaves.shown.length > 0 || leaves.hidden > 0;
+  const entries = entriesOf(
+    agent.id,
+    children,
+    controls.groups,
+    controls.held,
+  ).filter((entry) => controls.filter !== "live" || entry.part < 2);
   const liveWork = live || branchHasLiveWork(branch, controls.groups);
   const detail = approval
     ? "Approval needed"
@@ -223,16 +313,15 @@ function Branch({
           )}
         </button>
       </ContextMenuTarget>
-      {hasContent && (
+      {entries.length > 0 && (
         <ul
           id={listId}
           className="rail-sublist"
           data-flat={depth >= 2 || undefined}
           data-live={liveWork || undefined}
         >
-          <Leaves owner={agent.id} leaves={leaves} controls={controls} />
-          {visible.map((child) => (
-            <Branch key={child.agent.id} branch={child} controls={controls} />
+          {entries.map((entry) => (
+            <Row key={entry.key} entry={entry} controls={controls} />
           ))}
         </ul>
       )}
@@ -298,10 +387,16 @@ export function SubAgentTree({
     chat.background_tasks.some((task) => task.state === "running") ||
       chat.sub_agents.some((agent) => agent.status === "running"),
   );
+  const [held, setHeld] = useState<ReadonlyMap<string, Part> | null>(null);
+  const hold = () =>
+    setHeld(
+      (current) => current ?? new Map(partsOf(MAIN_OWNER, branches, groups)),
+    );
   const controls: TreeControls = {
     selected,
     filter,
     groups,
+    held,
     earlierTasks,
     now,
     chatId: chat.id,
@@ -328,22 +423,15 @@ export function SubAgentTree({
         return { ...current, earlierTasks: next };
       }),
   };
-  const earlier = new Set(
-    branches
-      .filter((branch) => !branchHasLiveWork(branch, groups))
-      .sort((a, b) =>
-        (b.agent.ended_at ?? b.agent.started_at).localeCompare(
-          a.agent.ended_at ?? a.agent.started_at,
-        ),
-      )
-      .slice(5),
+  const entries = entriesOf(MAIN_OWNER, branches, groups, held);
+  const running = entries.filter((entry) => entry.part === 1);
+  const overflow = state.moreRunning
+    ? []
+    : running.slice(RUNNING_CAP).map((entry) => entry.key);
+  const finished = entries.filter((entry) => entry.part === 3);
+  const shown = entries.filter(
+    (entry) => entry.part < 3 && !overflow.includes(entry.key),
   );
-  const visible = branches.filter(
-    (branch) =>
-      showsBranch(filter, branch, groups) &&
-      (showEarlier || !earlier.has(branch)),
-  );
-  const mainLeaves = leavesFor(MAIN_OWNER, controls);
   const groupId = useId();
   const bodyId = useId();
   const ownerKey = mainObjectKey("chat", chat.id);
@@ -378,9 +466,7 @@ export function SubAgentTree({
     filter === "tasks"
       ? owners.length === 0 && "No background tasks."
       : filter === "live"
-        ? mainLeaves.shown.length === 0 &&
-          visible.length === 0 &&
-          "Nothing running."
+        ? !entries.some((entry) => entry.part < 2) && "Nothing running."
         : false;
   return (
     <section className="rail-section" data-chat-rail="" aria-label="Activity">
@@ -436,6 +522,19 @@ export function SubAgentTree({
         className="rail-tree-body"
         hidden={!open}
         onKeyDown={moveInTree}
+        onPointerEnter={hold}
+        onFocus={hold}
+        onPointerLeave={(event) => {
+          if (!event.currentTarget.contains(document.activeElement))
+            setHeld(null);
+        }}
+        onBlur={(event) => {
+          if (
+            !event.currentTarget.contains(event.relatedTarget) &&
+            !event.currentTarget.matches(":hover")
+          )
+            setHeld(null);
+        }}
       >
         {filter === "tasks" ? (
           <ul className="rail-list">
@@ -497,19 +596,37 @@ export function SubAgentTree({
               {working && <span className="rail-row-meta">Working</span>}
             </button>
             <ul id={groupId} className="rail-list" data-live="">
-              <Leaves
-                owner={MAIN_OWNER}
-                leaves={mainLeaves}
-                controls={controls}
-              />
-              {visible.map((branch) => (
-                <Branch
-                  key={branch.agent.id}
-                  branch={branch}
-                  controls={controls}
-                />
-              ))}
-              {filter === "all" && earlier.size > 0 && (
+              {shown
+                .filter((entry) => entry.part < 2)
+                .map((entry) => (
+                  <Row key={entry.key} entry={entry} controls={controls} />
+                ))}
+              {overflow.length > 0 && (
+                <li>
+                  <button
+                    type="button"
+                    className="rail-row-more"
+                    data-chat-tree-more=""
+                    aria-expanded={false}
+                    aria-controls={groupId}
+                    onClick={() =>
+                      setState((current) => ({
+                        ...current,
+                        moreRunning: true,
+                      }))
+                    }
+                  >
+                    Show {overflow.length} more running
+                  </button>
+                </li>
+              )}
+              {filter === "all" &&
+                shown
+                  .filter((entry) => entry.part === 2)
+                  .map((entry) => (
+                    <Row key={entry.key} entry={entry} controls={controls} />
+                  ))}
+              {filter === "all" && finished.length > 0 && (
                 <li>
                   <button
                     type="button"
@@ -524,12 +641,16 @@ export function SubAgentTree({
                       }))
                     }
                   >
-                    {showEarlier
-                      ? "Hide earlier"
-                      : `Show ${earlier.size} earlier`}
+                    {finished.length} finished
+                    <ChevronRight className="chat-chevron" aria-hidden />
                   </button>
                 </li>
               )}
+              {filter === "all" &&
+                showEarlier &&
+                finished.map((entry) => (
+                  <Row key={entry.key} entry={entry} controls={controls} />
+                ))}
             </ul>
           </>
         )}

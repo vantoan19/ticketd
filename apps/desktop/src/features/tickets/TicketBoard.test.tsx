@@ -278,7 +278,7 @@ async function settle(ms = 0) {
 /** The Layout choice lives in the Display menu; open it when it is closed. */
 function layoutRadio(name: "List" | "Board") {
   if (!screen.queryByRole("radio", { name }))
-    fireEvent.click(screen.getByRole("button", { name: "Display" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Display/ }));
   return screen.getByRole("radio", { name });
 }
 function chooseLayout(name: "List" | "Board") {
@@ -387,7 +387,7 @@ test("Display holds Layout and Rows; both persist and the header carries no togg
   render(<App />);
   await settle();
   expect(screen.queryByRole("radiogroup", { name: "Layout" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Display" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Display/ }));
   expect(layoutRadio("List").getAttribute("aria-checked")).toBe("true");
   fireEvent.click(screen.getByRole("radio", { name: "Detailed" }));
   fireEvent.click(screen.getByRole("radio", { name: "One line" }));
@@ -579,7 +579,7 @@ test("R opens the full ticket's update composer when the board peek has no Reply
   render(<App />);
   await settle();
   await showBoard();
-  fireEvent.click(screen.getByRole("button", { name: "Display" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Display/ }));
   await settle();
   fireEvent.click(screen.getByRole("button", { name: /T-KQ1 Todo.*Ticket 1/ }));
   await settle();
@@ -633,7 +633,7 @@ test("R recovers a card reply after the ticket leaves and returns to In progress
   );
   await settle();
   await showBoard();
-  fireEvent.click(screen.getByRole("button", { name: "Display" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Display/ }));
   await settle();
   fireEvent.click(
     screen.getByRole("button", { name: /T-KQ2 In progress.*Ticket 2/ }),
@@ -2496,7 +2496,7 @@ test("layout preference survives navigation and restart while status filters rem
   ).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Inbox" }));
   await settle();
-  expect(screen.queryByRole("button", { name: "Display" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Display/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "All tickets" }));
   await settle();
   expect(layoutRadio("Board").getAttribute("aria-checked")).toBe("true");
@@ -2607,7 +2607,7 @@ test("cards retain source, project, Plan and core readiness context; project and
     screen.getByRole("menuitem", { name: "Filter and display…" }),
   );
   await settle();
-  fireEvent.click(screen.getByRole("button", { name: "Display" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Display/ }));
   expect(screen.getByRole("radiogroup", { name: "Rows" })).toBeTruthy();
   expect(screen.queryByRole("radiogroup", { name: "Layout" })).toBeNull();
 });
@@ -2894,24 +2894,27 @@ test("Unlocks pairs a prerequisite outside the Board with its dependent and name
     .getByRole("heading", { name: "All tickets" })
     .closest("header")!;
   const actions = within(header).getAllByRole("button");
-  expect(actions[actions.indexOf(filters) + 1]).toBe(trigger);
+  expect(actions[actions.indexOf(trigger) + 1]).toBe(filters);
   act(() => trigger.focus());
   fireEvent.click(trigger);
-  const popover = screen.getByRole("dialog", { name: "Unlocks" });
+  const popover = screen.getByRole("dialog", {
+    name: "What this work unlocks",
+  });
   expect(
-    within(popover).getByText("Outside the current Board results"),
+    within(popover).getByRole("button", {
+      name: /T-KQ2.*Outside this view.*Ticket 2/,
+    }),
   ).toBeTruthy();
-  fireEvent.click(
-    within(popover).getByRole("button", { name: /T-KQ2.*Ticket 2/ }),
-  );
-  const dependent = within(popover).getByRole("listitem");
-  expect(within(dependent).getByText("T-KQ1")).toBeTruthy();
   expect(
-    within(dependent).getByText("1 other prerequisite remains"),
+    within(popover).getByRole("button", {
+      name: /T-KQ1.*1 other prerequisite remains.*Ticket 1/,
+    }),
   ).toBeTruthy();
   fireEvent.keyDown(popover, { key: "Escape" });
   await settle();
-  expect(screen.queryByRole("dialog", { name: "Unlocks" })).toBeNull();
+  expect(
+    screen.queryByRole("dialog", { name: "What this work unlocks" }),
+  ).toBeNull();
   expect(document.activeElement).toBe(trigger);
 });
 
