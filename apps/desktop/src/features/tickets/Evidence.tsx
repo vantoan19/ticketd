@@ -1,4 +1,5 @@
 import { RecordOriginLine } from "./RecordOriginLine";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { evidenceOriginParts } from "./record-origin";
 import { useSources } from "@/features/settings/sources/use-sources";
 import type { SourceEntry } from "@/lib/api/sources";
@@ -13,17 +14,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Time } from "@/components/ui/time";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import {
-  ChevronDown,
-  ChevronUp,
-  Copy,
-  Link2,
-  MoreHorizontal,
-  Pencil,
-  Plus,
-  RefreshCw,
-  Trash2,
-} from "lucide-react";
+import { ChevronDown, ChevronUp, Copy, Link2, MoreHorizontal, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import { EvidenceEditor } from "./EvidenceEditor";
 import { useEvidenceDraft } from "./use-evidence-draft";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
@@ -503,7 +494,7 @@ export function Evidence({
                   aria-label="Add evidence"
                   onClick={(event) => startAdding(event.currentTarget)}
                 >
-                  <Plus aria-hidden="true" data-icon="inline-start" />
+                  <DesktopIcon name="Plus" size={14} data-icon="inline-start" />
                   {!compact && "Add"}
                 </Button>
               )}

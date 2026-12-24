@@ -390,3 +390,20 @@
 .ticket-detail-rail .ticket-rail-property svg:not(.status-glyph) {
   color: color-mix(in srgb, var(--foreground) 76.3%, var(--surface));
 }
+
+/* A row's chevron is quieter than the icon of its value. */
+.ticket-detail-rail .ticket-rail-property :is(.rail-row-trailing, .rail-row) > svg:last-child {
+  color: var(--muted-foreground);
+}
+.ticket-detail-rail .ticket-rail-property .rail-row-trailing > svg {
+  color: var(--muted-foreground);
+}
+.ticket-detail-rail .ticket-rail-chat-row .ui-button > svg:last-child {
+  color: var(--muted-foreground);
+}
+.ticket-detail-rail .ticket-rail-property .ticket-rail-chat-icon svg {
+  color: var(--muted-foreground);
+}
+.ticket-rail-add .ui-button svg {
+  color: var(--icon-foreground);
+}

@@ -8,17 +8,10 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { createPortal } from "react-dom";
 import { Progress } from "@/components/ui/progress";
-import {
-  ArrowUpRight,
-  ChevronRight,
-  Copy,
-  MoreHorizontal,
-  Plus,
-  Unlink,
-  X,
-} from "lucide-react";
+import { ArrowUpRight, ChevronRight, Copy, MoreHorizontal, Unlink, X } from "lucide-react";
 import {
   ContextMenuItem,
   ContextMenuSeparator,
@@ -640,7 +633,7 @@ export function LinkedWork({
               disabled={pending}
               onClick={(event) => work.openLink("related", event.currentTarget)}
             >
-              <Plus aria-hidden="true" />
+              <DesktopIcon name="Plus" />
             </IconButton>
           ) : undefined
         }
@@ -797,7 +790,7 @@ export function LinkedWork({
                 work.openLink("subticket", event.currentTarget)
               }
             >
-              <Plus aria-hidden="true" />
+              <DesktopIcon name="Plus" size={14} />
               Add
             </Button>
           )

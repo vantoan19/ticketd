@@ -1,5 +1,5 @@
 import { useId, useMemo, useState, type CSSProperties } from "react";
-import { LayoutGrid, List, Plus } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { SectionHeader } from "@/components/ui/section-header";
@@ -175,12 +175,12 @@ export function TicketFiles({
                         {
                           value: "grid",
                           label: "Grid",
-                          icon: <LayoutGrid aria-hidden="true" />,
+                          icon: <DesktopIcon name="LayoutGrid" size={14} />,
                         },
                         {
                           value: "list",
                           label: "List",
-                          icon: <List aria-hidden="true" />,
+                          icon: <DesktopIcon name="List" size={14} />,
                         },
                       ]}
                     />
@@ -204,7 +204,7 @@ export function TicketFiles({
                       aria-label="Add files"
                       onClick={() => setPicker(true)}
                     >
-                      <Plus aria-hidden="true" data-icon="inline-start" />
+                      <DesktopIcon name="Plus" size={14} data-icon="inline-start" />
                       {!compact && "Add"}
                     </Button>
                   )}

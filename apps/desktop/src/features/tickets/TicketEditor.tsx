@@ -1,4 +1,5 @@
-import { Check, LoaderCircle, Circle, Pencil } from "lucide-react";
+import { Check, LoaderCircle, Circle } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { ticketDraftKey } from "./ticket-draft";
 import { TITLE_MAX_LENGTH } from "@/lib/limits";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -981,7 +982,7 @@ function RecoveredTicketEditor({
                               aria-label="Edit description"
                               onClick={() => setBodyMode("editing-from-action")}
                             >
-                              <Pencil aria-hidden="true" />
+                              <DesktopIcon name="Pencil" size={14} />
                               Edit
                             </Button>
                           ),

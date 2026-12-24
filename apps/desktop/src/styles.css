@@ -290,6 +290,8 @@
   --icon-caution: #a15200;
   --caution-surface: #fff6e7;
   /* Ticket states on a Plan's Flow and Overview. */
+  /* The ground behind the mark of a check that passed. */
+  --positive-surface: #e8f6ef;
   --plan-ready: #08765c;
   --plan-progress: #9a5b06;
   --plan-review: #7450af;
@@ -626,6 +628,7 @@
   --icon-positive: #5ce09e;
   --icon-caution: #ffbe55;
   --caution-surface: #302316;
+  --positive-surface: #102f28;
   --plan-ready: #79d4b2;
   --plan-progress: #edb158;
   --plan-review: #c7abfd;

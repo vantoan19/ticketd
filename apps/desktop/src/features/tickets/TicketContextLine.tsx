@@ -9,23 +9,10 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import {
-  Ban,
-  Bell,
-  Check,
-  ChevronDown,
-  CornerDownRight,
-  CornerUpLeft,
-  Folder,
-  Layers,
-  Link2,
-  MessageSquare,
-  Plus,
-  Tag,
-  X,
-} from "lucide-react";
+import { Ban, Bell, Check, ChevronDown, CornerDownRight, CornerUpLeft, Folder, Layers, Link2, Plus, Tag, X } from "lucide-react";
 import { TicketTagPill, TicketTagsOverflowPopover } from "./TicketTagPill";
 import { useTicketTagDisplay } from "./ticket-tag-display";
+import { tagGlyph } from "@/features/settings/tags/tag-glyphs";
 import { useNarrowPane } from "./useNarrowPane";
 import {
   DropdownMenu,
@@ -307,6 +294,13 @@ export function TicketContextLine({
   const unresolved = blockers.filter((row) => row.unresolved);
   const firstBlocker = unresolved[0] ?? (rail ? blockers[0] : undefined);
   const progress = work.current?.links?.children_progress;
+  const { tagsFor } = useTicketTagDisplay(ticket.tags.length > 0);
+  // The type has its own property; the other tags keep the Tags row.
+  const tagged = tagsFor(ticket.tags);
+  const types = tagged.filter((tag) => tag.group === "Type");
+  const otherTags = tagged
+    .filter((tag) => tag.group !== "Type")
+    .map((tag) => tag.name);
   const chips: ReactElement[] = [];
   const addRow = (label: string, control: ReactElement, tone?: "muted") => {
     chips.push(
@@ -356,10 +350,28 @@ export function TicketContextLine({
       }
     />,
   );
+  if (types.length > 0) {
+    addRow(
+      "Type",
+      <span className="ticket-type-value">
+        {types.map((type) => (
+          <span key={type.name}>
+            {type.icon?.kind === "builtin" && (
+              <DesktopIcon
+                name={tagGlyph(type.icon.glyph)?.icon ?? "Tag"}
+                size={14}
+              />
+            )}
+            {type.name}
+          </span>
+        ))}
+      </span>,
+    );
+  }
   if (rail) {
-    for (const [scope, name, Icon, shortcut] of [
-      ["Project", projectName, Folder, "ticket-project"],
-      ["Plan", planName, Layers, "ticket-plan"],
+    for (const [scope, name, glyph, shortcut] of [
+      ["Project", projectName, "Folder", "ticket-project"],
+      ["Plan", planName, "Layers", "ticket-plan"],
     ] as const) {
       if (!name) continue;
       // In Details the Plan is a reference: it opens beside the ticket as a
@@ -368,7 +380,7 @@ export function TicketContextLine({
         addRow(
           scope,
           <RailRow
-            icon={<Icon aria-hidden="true" />}
+            icon={<DesktopIcon name={glyph} size={14} />}
             aria-label={`Open Plan ${name}`}
             title={`Open Plan ${name}`}
             onClick={(event) =>
@@ -390,7 +402,7 @@ export function TicketContextLine({
           scope={scope}
           trigger={
             <RailRow
-              icon={<Icon aria-hidden="true" />}
+              icon={<DesktopIcon name={glyph} size={14} />}
               className="ticket-rail-field"
               aria-label={`${scope}: ${name}`}
               aria-keyshortcuts={ariaKeyShortcuts(shortcut)}
@@ -410,7 +422,7 @@ export function TicketContextLine({
     addRow(
       "Plan",
       <RailRow
-        icon={<Layers aria-hidden="true" />}
+        icon={<DesktopIcon name="Layers" size={14} />}
         aria-label={`Open Plan ${planName}`}
         title={`Open Plan ${planName}`}
         onClick={() => openPlan(plan.id)}
@@ -426,9 +438,9 @@ export function TicketContextLine({
         muted
         icon={
           projectName ? (
-            <Folder aria-hidden="true" />
+            <DesktopIcon name="Folder" size={14} />
           ) : (
-            <Layers aria-hidden="true" />
+            <DesktopIcon name="Layers" size={14} />
           )
         }
         aria-label={`${projectName && planName ? "Project / Plan" : scope}: ${assignmentName}`}
@@ -457,11 +469,11 @@ export function TicketContextLine({
           onOpenChange={setAssignment}
         >
           <DropdownMenuItem onSelect={() => setAssignment("Project")}>
-            <Folder aria-hidden="true" />
+            <DesktopIcon name="Folder" size={14} />
             Project
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => setAssignment("Plan")}>
-            <Layers aria-hidden="true" />
+            <DesktopIcon name="Layers" size={14} />
             Plan
             <DropdownMenuShortcut aria-hidden="true">
               {shortcutLabel("ticket-plan")}
@@ -493,7 +505,9 @@ export function TicketContextLine({
   const chatsRow =
     chatCountValue > 0 ? (
       <span className="ticket-rail-chat-row">
-        <MessageSquare aria-hidden="true" className="ticket-rail-chat-icon" />
+        <span className="ticket-rail-chat-icon">
+          <DesktopIcon name="MessageSquare" size={14} />
+        </span>
         {chatsNode}
       </span>
     ) : (
@@ -577,8 +591,8 @@ export function TicketContextLine({
     );
   }
   if (!rail && !openPlan && chatsRow) addRow("Chats", chatsRow);
-  if (ticket.tags.length > 0) {
-    const hiddenCount = Math.max(0, ticket.tags.length - visibleTagLimit);
+  if (otherTags.length > 0) {
+    const hiddenCount = Math.max(0, otherTags.length - visibleTagLimit);
     addRow(
       "Tags",
       <div className="ticket-tags-row">
@@ -587,21 +601,21 @@ export function TicketContextLine({
           scope="Tags"
           trigger={
             <RailRow
-              aria-label={`Tags: ${ticket.tags.join(", ")}`}
+              aria-label={`Tags: ${otherTags.join(", ")}`}
               aria-keyshortcuts={ariaKeyShortcuts("ticket-tags")}
               disabled={readOnly}
               readOnly={readOnly}
               title={`Edit tags (${shortcutLabel("ticket-tags")})`}
             >
               <span className="ticket-context-tags">
-                <ContextTagPills tags={ticket.tags} limit={visibleTagLimit} />
+                <ContextTagPills tags={otherTags} limit={visibleTagLimit} />
               </span>
             </RailRow>
           }
         />
         {hiddenCount > 0 && (
           <TicketTagsOverflowPopover
-            tags={ticket.tags}
+            tags={otherTags}
             hiddenCount={hiddenCount}
           />
         )}
@@ -637,7 +651,7 @@ export function TicketContextLine({
   if (!projectName) missing.push("Project");
   const moveFromLinkedPlan = Boolean(openPlan && plan);
   if (!planName || moveFromLinkedPlan) missing.push("Plan");
-  if (ticket.tags.length === 0) missing.push("Tags");
+  if (otherTags.length === 0) missing.push("Tags");
   if (!reminder.value) missing.push("Reminder");
   const linkActions: { kind: AddableKind; label: string }[] = [
     { kind: "blocked_by", label: "Blocked by…" },
