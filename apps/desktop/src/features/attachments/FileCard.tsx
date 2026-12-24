@@ -67,7 +67,6 @@ export function FileCard({
   name,
   tooltip,
   caption,
-  meta,
   glyph,
   label,
   still,
@@ -79,8 +78,6 @@ export function FileCard({
   name: string;
   tooltip?: string | undefined;
   caption: ReactNode;
-  /** Optional internal footer metadata line (for example, Document origin). */
-  meta?: ReactNode;
   glyph: ReactNode;
   /** The tile's word: the extension, or "DOC". */
   label: string;
@@ -124,12 +121,6 @@ export function FileCard({
           </Tooltip>
           <small id={captionId} className="file-card-caption">
             <span>{caption}</span>
-            {meta && (
-              <>
-                <span aria-hidden="true"> · </span>
-                <span>{meta}</span>
-              </>
-            )}
           </small>
         </span>
       </button>

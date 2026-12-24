@@ -9,6 +9,7 @@ import {
 } from "@/lib/api/describe-failure";
 import { plansClient } from "@/lib/api/plans";
 import { PLAN_NAME_MAX_LENGTH } from "@/lib/limits";
+import "./new-plan-dialog.css";
 
 /**
  * Creates a Plan from its name (DialogShell sm), then opens it. The name is

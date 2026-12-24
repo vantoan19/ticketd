@@ -315,3 +315,27 @@ it("awaits ticketdThemePainted before mounting React in main.tsx", () => {
   expect(awaitIdx).toBeGreaterThan(-1);
   expect(rootIdx).toBeGreaterThan(awaitIdx);
 });
+
+it("draws the startup skeleton at the app's sidebar sizes", () => {
+  const read = (...path: string[]) =>
+    readFileSync(join(desktop, ...path), "utf8");
+  const startupCss = read("public", "startup.css");
+  const stylesCss = read("src", "styles.css");
+  const token = (name: string) =>
+    new RegExp(`\\n  ${name}: ([^;]+);`).exec(stylesCss)?.[1];
+  const declared = (selector: string) => {
+    const at = startupCss.indexOf(`\n${selector} {`);
+    expect(at, selector).toBeGreaterThan(-1);
+    return startupCss.slice(at, startupCss.indexOf("}", at));
+  };
+  for (const [selector, declaration] of [
+    [".startup-sidebar", `width: ${token("--workspace-navigation-width")};`],
+    [".startup-sidebar", "padding: 0 8px;"],
+    [".startup-nav-row", `height: ${token("--sidebar-row-height")};`],
+    [".startup-nav ul", `gap: ${token("--sidebar-row-gap")};`],
+    [".startup-sidebar-heading", `height: ${token("--sidebar-row-height")};`],
+    [".startup-pane-header", `height: ${token("--pane-header-height")};`],
+    [".startup-pane-header", "padding: 0 12px 0 16px;"],
+  ] as const)
+    expect(declared(selector), selector).toContain(declaration);
+});

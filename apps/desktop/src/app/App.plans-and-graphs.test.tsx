@@ -991,7 +991,7 @@ test("Document sync metadata survives floating Saved feedback and waits for Driv
   expect(screen.queryByRole("group", { name: "Edit controls" })).toBeNull();
 });
 
-test("the Workspace graph is hidden from desktop navigation by default", async () => {
+test("an unavailable Workspace graph is left out of desktop navigation", async () => {
   const plan = { id: "P-example", name: "Example Plan", archived: false };
   const ticket = bulkTicket(1, { plan_id: plan.id });
   bridge.invoke.mockImplementation(

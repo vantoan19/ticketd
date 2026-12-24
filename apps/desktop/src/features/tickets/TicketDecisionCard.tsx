@@ -64,6 +64,7 @@ import {
   isSolelyInspectingChat,
   showsTrackedWork,
 } from "./ticket-agent-state";
+import { splitReportLead } from "./report-lead";
 import { DecisionCardContent } from "./decision-card-motion";
 import { NewUpdateDot } from "./NewUpdateDot";
 import { RecordOriginLine } from "./RecordOriginLine";
@@ -840,6 +841,25 @@ function ReportClamp({
   );
 }
 
+function ReportProse({
+  source,
+  select,
+}: {
+  source: string;
+  select: (reference: string) => void;
+}) {
+  const split = splitReportLead(source);
+  if (!split) return <MarkdownDocument source={source} select={select} />;
+  return (
+    <>
+      <div className="ticket-report-lead">
+        <MarkdownDocument source={split.lead} select={select} />
+      </div>
+      {split.rest && <MarkdownDocument source={split.rest} select={select} />}
+    </>
+  );
+}
+
 function TicketReport({
   ticketReference,
   review,
@@ -940,7 +960,7 @@ function TicketReport({
         <div className="ticket-decision-report">
           {source?.trim() && (
             <ReportClamp reportKey={`${ticketReference}:${update.activity_id}`}>
-              <MarkdownDocument source={source} select={select} />
+              <ReportProse source={source} select={select} />
             </ReportClamp>
           )}
           {full.failure && (

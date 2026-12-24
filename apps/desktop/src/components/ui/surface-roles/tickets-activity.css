@@ -15,6 +15,7 @@
   background: color-mix(in srgb, var(--status-unread) 28%, transparent);
 }
 .activity-author {
+  font-weight: 500;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   white-space: nowrap;
@@ -26,6 +27,8 @@
 }
 .activity .ui-comment-row-time {
   color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .activity-edit {
   border-radius: var(--radius-panel);
@@ -52,11 +55,10 @@
   transition: box-shadow var(--dur-2) var(--ease-out);
 }
 .activity-composer:has(> .ticket-activity-composer-idle) {
+  border-radius: var(--radius-card);
+  border: 1px solid var(--hairline);
   background: var(--recessed);
-  box-shadow: inset 0 0 0 1px var(--hairline);
-}
-.detail-document .activity-composer:has(> .ticket-activity-composer-idle) {
-  border-radius: var(--radius-panel);
+  box-shadow: none;
 }
 .detail-document .ticket-activity-composer-idle {
   color: var(--muted-foreground);
@@ -69,7 +71,7 @@
 }
 .activity-composer:has(> .ticket-activity-composer-idle):hover {
   background: var(--hover);
-  box-shadow: inset 0 0 0 1px var(--hairline);
+  box-shadow: none;
 }
 .activity-composer[data-open]:focus-within {
   box-shadow: var(--shadow-sheet-hover);
@@ -87,15 +89,28 @@
   border: 0;
   border-radius: inherit;
   background: transparent;
-  color: var(--disabled-foreground);
-  font-size: var(--text-ui);
-  line-height: 20px;
+  color: var(--muted-foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   text-align: start;
   cursor: text;
   transition: color var(--dur-2) var(--ease-out);
 }
 .activity-composer-idle:hover {
+  color: var(--foreground);
+}
+.activity-composer-idle kbd {
+  min-width: 0;
+  height: 18px;
+  padding: 0 4px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-segment);
+  background: var(--surface);
+  box-shadow: none;
   color: var(--muted-foreground);
+  font-family: inherit;
+  font-size: var(--text-caption);
+  font-weight: 500;
 }
 .activity-composer-idle:focus-visible {
   outline: none;
@@ -138,8 +153,7 @@
   font-size: var(--text-caption);
   line-height: 16px;
 }
-:is(.ticket-detail[data-expanded], .detail-content[data-rail])
-  :is(.activity-note, .activity-note :is(p, li)) {
+.ticket-detail :is(.activity-note, .activity-note :is(p, li)) {
   font-size: var(--text-ticket-report);
   line-height: var(--text-ticket-report-line);
 }
@@ -249,8 +263,8 @@
 }
 .ui-timeline[data-variant="spine"] .ui-spine-row {
   color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .ui-timeline[data-variant="spine"] .ui-spine-action,
 .ui-timeline[data-variant="spine"] .ui-event-group-toggle {
@@ -258,8 +272,8 @@
   border-radius: var(--radius);
   background: transparent;
   color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   text-align: start;
   cursor: pointer;
   transition:
@@ -272,7 +286,6 @@
 }
 .ui-timeline[data-variant="spine"] .ui-spine-action[aria-expanded] {
   color: var(--foreground);
-  font-weight: 500;
 }
 .ui-timeline[data-variant="spine"] .ui-spine-action:hover,
 .ui-timeline[data-variant="spine"] .ui-event-group-toggle:hover {

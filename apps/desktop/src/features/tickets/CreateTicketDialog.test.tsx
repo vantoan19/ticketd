@@ -208,7 +208,7 @@ test("the empty description says what to write and that Markdown works", async (
     name: "Description rich text",
   });
   expect(editor.style.getPropertyValue("--editor-placeholder")).toBe(
-    '"Markdown works here; type / for blocks."',
+    '"Add a description or type / for blocks"',
   );
 });
 
