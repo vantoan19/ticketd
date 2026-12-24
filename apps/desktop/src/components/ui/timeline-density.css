@@ -12,3 +12,11 @@
   color: var(--muted-foreground);
   font-size: var(--text-ui);
 }
+/* The line that only points at the update shown above stays quiet. */
+.ui-timeline .ui-spine-row[data-latest-update] .latest-update-pointer {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.ui-timeline .ui-spine-row[data-latest-update] .latest-update-pointer:hover {
+  color: var(--foreground);
+}
