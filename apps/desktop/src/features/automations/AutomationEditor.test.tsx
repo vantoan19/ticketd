@@ -604,9 +604,9 @@ test("a list row shows the name, On or Off, and the tag that starts it; a row th
   const [on, off] = within(
     screen.getByRole("list", { name: "Automations" }),
   ).getAllByRole("button");
-  expect(on?.textContent).toBe("Triage new ticketsOnready-for-triage");
+  expect(on?.textContent).toBe("Triage new ticketsready-for-triageOn");
   expect(on?.hasAttribute("data-off")).toBe(false);
-  expect(off?.textContent).toBe("New AutomationOffno trigger yet");
+  expect(off?.textContent).toBe("New Automationno trigger yetOff");
   expect(off?.hasAttribute("data-off")).toBe(true);
 });
 

@@ -94,3 +94,4 @@ export const UserRound = desktopGlyph("UserRound");
 export const Workflow = desktopGlyph("Workflow");
 export const Wrench = desktopGlyph("Wrench");
 export const X = desktopGlyph("X");
+export const PanelLeftClose = desktopGlyph("PanelLeftClose");

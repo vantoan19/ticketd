@@ -864,7 +864,7 @@
 }
 :is(.knowledge-document-details, [aria-label="Details"]) .document-details {
   grid-template-columns: 88px minmax(0, 1fr);
-  gap: 1px 12px;
+  gap: 1px 8px;
   align-items: start;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
@@ -1952,4 +1952,14 @@
 [data-slot="popover-content"] .editor-bubble button {
   width: 28px;
   padding: 0;
+}
+.knowledge-document-details .document-details {
+  column-gap: 12px;
+}
+/* On a phone-wide window the way back is its arrow alone. */
+@media (max-width: 480px) {
+  .document-bar .document-return .document-crumb-name,
+  .document-bar .document-return ~ .document-crumb-sep {
+    display: none;
+  }
 }

@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
-import { WaitingGate } from "@/components/ui/waiting";
+import { LoadingRows } from "@/components/ui/loading-rows";
 import { IconButton } from "@/components/ui/icon-button";
 import { enter } from "@/components/ui/enter";
 import { ManagementPage, PageHeader } from "@/components/ui/page-header";
@@ -35,7 +35,6 @@ import {
   type ProjectActions,
 } from "./ProjectActionRows";
 import { useProjectLifecycle } from "./useProjectLifecycle";
-import { Skeleton } from "@/components/ui/skeleton";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { requestNewTicket } from "@/features/tickets/new-ticket-request";
 import { SettingsNavigation } from "@/lib/settings-navigation";
@@ -53,7 +52,6 @@ import { workspaceClient } from "@/lib/api/workspace";
 import { emptyCopy } from "@/lib/empty-copy";
 import { plural } from "@/lib/format";
 import { allowRemoval } from "@/lib/removal-guard";
-import { useWaitingDelay } from "@/lib/waiting";
 import { fileManagerName } from "@/lib/platform";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
 import { useProjectInstructionsSummaries } from "@/features/instructions/api";
@@ -522,8 +520,6 @@ export function Projects({
   }
 
   const projectsKnown = known ?? !loading;
-  const waiting = loading && (!projectsKnown || projects.length === 0);
-  const showPlaceholders = useWaitingDelay(waiting);
   const retryProjects = () => void (retry ? retry() : onChange());
 
   const newProject = (
@@ -582,13 +578,7 @@ export function Projects({
       {projects.length === 0 && failure ? (
         <FailureState failure={failure} onRetry={retryProjects} />
       ) : !projectsKnown && projects.length === 0 ? (
-        <WaitingGate when={showPlaceholders} label="Loading projects">
-          <div className="project-skeleton">
-            {[0, 1, 2].map((key) => (
-              <Skeleton key={key} className="h-10" />
-            ))}
-          </div>
-        </WaitingGate>
+        <LoadingRows kind="wide" count={5} label="Loading projects" />
       ) : projects.length === 0 ? (
         <EmptyState
           icon={<Folder aria-hidden />}
