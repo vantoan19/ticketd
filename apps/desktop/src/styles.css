@@ -240,6 +240,9 @@
   --popover-foreground: var(--foreground);
   /* Hover on selectable rows and cards: quieter than the --accent selection. */
   --hover: #f5f5f5;
+  /* The pointer on ghost and outline buttons and on report rows: a step stronger
+     than --hover in dark, which rows, menus and cards use. */
+  --ghost-hover: #f7f7f7;
   /* The tooltip chip: dark in both themes. */
   --tooltip: #171717;
   --tooltip-foreground: #fff;
@@ -592,6 +595,7 @@
   --scrim: rgb(0 0 0 / 47%);
   --scrim-soft: rgb(0 0 0 / 43%);
   --hover: #232323;
+  --ghost-hover: #2d2d2d;
   --tooltip: #2e2e2e;
   --tooltip-foreground: #f5f5f5;
   --link-foreground: #58b4ff;
@@ -917,6 +921,11 @@
 .ui-button-outline:hover,
 .ui-button-ghost:hover {
   color: var(--foreground);
+  background: var(--ghost-hover);
+}
+.settings-page .ui-button-outline:hover,
+.ui-dialog[data-surface="create"]
+  :is(.ui-button-outline, .ui-button-ghost):hover {
   background: var(--hover);
 }
 .ui-button-ghost:where(

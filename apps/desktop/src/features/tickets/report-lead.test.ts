@@ -9,9 +9,11 @@ test.each([
   expect(splitReportLead(source)).toEqual({ lead, rest });
 });
 
-test.each(["- A list. Then more.", "## Heading", "**Fixed. Shipped** now."])(
-  "leaves %j as it is written",
-  (source) => {
-    expect(splitReportLead(source)).toBeNull();
-  },
-);
+test.each([
+  "- A list. Then more.",
+  "## Heading",
+  "**Fixed. Shipped** now.",
+  "Send it? I can.",
+])("leaves %j as it is written", (source) => {
+  expect(splitReportLead(source)).toBeNull();
+});
