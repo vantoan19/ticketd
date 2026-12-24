@@ -1,5 +1,5 @@
 import { DesktopIcon } from "@/components/ui/desktop-icon";
-import { ChevronDown, ChevronUp, RotateCcw } from "lucide-react";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { Alert, AlertActions, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
@@ -496,7 +496,7 @@ export function TicketPage({
                 disabled={trash.pending}
                 onClick={() => void trash.setTrashed(ticket.reference, false)}
               >
-                <RotateCcw aria-hidden="true" />
+                <DesktopIcon name="RotateCcw" size={14} />
                 Restore
               </Button>
             }
