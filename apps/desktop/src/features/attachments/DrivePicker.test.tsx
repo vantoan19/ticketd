@@ -235,7 +235,9 @@ test.each(["inline", "library"])(
         { wrapper: TestReads },
       );
     }
-    expect(await screen.findByText(/Current source content/)).toBeTruthy();
+    expect(
+      await screen.findByText(/Open the latest version in Google Drive/),
+    ).toBeTruthy();
     expect(await screen.findByText("Google Docs")).toBeTruthy();
     expect(screen.getByText("Size unknown")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Export file" })).toBeNull();

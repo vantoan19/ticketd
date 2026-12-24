@@ -94,7 +94,7 @@ export function PurgeAttachment({
       }
       description={
         // The mark gives this dialog the look of a dialog about one file.
-        <span data-file-dialog="">
+        <span data-file-dialog="delete">
           {retained
             ? review.usage.protections.length
               ? "You can delete this file once all references are removed."

@@ -46,6 +46,10 @@
   min-width: 44px;
   color: var(--foreground);
 }
+/* A view that is not the chosen one still reads as a button. */
+.view-bar .ui-button-ghost[aria-pressed="false"] {
+  color: var(--icon-foreground);
+}
 .view-bar-group {
   display: flex;
   align-items: center;
