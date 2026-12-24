@@ -4100,3 +4100,6 @@ button.web-source-pill {
 .chat-turn-response + :is(.chat-subagent-row, .chat-subagent-crowd) {
   margin-top: 8px;
 }
+.chat-turn-unit .chat-changed {
+  margin-top: 0;
+}
