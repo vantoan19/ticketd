@@ -291,8 +291,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sync-block #s3-profile > svg,
-.sync-block .settings-list-row:has(#s3-bucket) .ui-button > svg {
+.sync-block :is(#s3-profile, #s3-bucket) > svg {
   opacity: 0.5;
 }
 
