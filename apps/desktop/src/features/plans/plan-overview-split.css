@@ -63,100 +63,122 @@
 }
 
 /* A Plan in a Tabs panel tab keeps its own `.read.compact` rules (record-tab.css). */
-/* Design v4 plan boards, `.read` and `.stepsbar` (style.css): a 704px reading
-   column with 26px 28px 30px padding; the switch row is 28px high with a 16px
-   gap below it. */
-.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
-  .plan-overview-switch {
-  margin-bottom: 16px;
-}
-/* The design's `.read` has no reserved scrollbar gutter. */
+/* Desktop 73: an 800px column with 32px gutters; the Plan | Tickets switch,
+   the title and the purpose lead both panes. */
 .plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
   :is(.plan-overview-scroll, .plan-overview-rail-scroll) {
   scrollbar-gutter: auto;
 }
 .plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
-  .plan-overview-switch
-  > [data-slot="button"] {
-  margin-left: auto;
-}
-.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
   .plan-overview-split
   :is(.plan-overview-column, .plan-overview-rail-column) {
   box-sizing: border-box;
-  max-width: 704px;
+  width: 100%;
+  max-width: 800px;
   margin-inline: auto;
-  padding: 26px 28px 30px;
+  padding: 24px 32px 80px;
 }
 .plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
   .plan-overview-split
   .plan-overview-rail-column {
   gap: 0;
 }
-/* `.read h1` (25/32, 600, -0.024em, 14px below) and `.read .desc` (15/24,
-   foreground, 18px below). */
 .plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
-  .plan-overview-title {
-  font-size: var(--text-ticket-title);
-  line-height: var(--text-ticket-title-line);
-  letter-spacing: var(--text-ticket-title-tracking);
-  font-weight: 600;
-  text-wrap: balance;
+  .plan-overview-rail
+  .plan-overview-switch {
+  margin-bottom: 32px;
+}
+.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
+  .plan-overview-switch
+  > [data-slot="button"] {
+  height: 28px;
+  margin-left: auto;
+  padding: 0 12px;
+  gap: 8px;
+  border: 1px solid var(--input);
+  background: var(--background);
+  box-shadow: none;
+  font-weight: 400;
+}
+.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
+  .plan-overview-switch
+  > [data-slot="button"]:hover {
+  background: var(--hover);
 }
 .plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
   .plan-overview-head {
-  gap: 0;
+  gap: 4px;
 }
 .plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
   .plan-overview-title {
-  margin-bottom: 14px;
+  margin: 0;
+  font-size: var(--text-title);
+  line-height: var(--text-title-line);
+  letter-spacing: var(--text-ticket-title-tracking);
+  font-weight: 500;
+  text-wrap: pretty;
 }
 .plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
   .plan-overview-purpose {
-  /* The design's 18px collapses into the next group's 22px; a flex column
-     does not collapse margins, so the group label's margin is all there is. */
-  margin-bottom: 0;
-  color: var(--foreground);
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
+  min-height: 28px;
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
 }
-/* `.rsegment` (style.css): a 26px track around 22px segments sized to their
-   words, 12px at weight 500, the current one on the paper-button thumb. */
+.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
+  .plan-overview-purpose-edit {
+  display: inline-flex;
+  max-width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 2px 8px;
+  gap: 8px;
+  border-radius: var(--radius);
+}
+.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
+  .plan-overview-purpose-edit:hover {
+  background: var(--hover);
+}
+.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
+  .plan-overview-purpose-edit
+  > svg {
+  width: 14px;
+  height: 14px;
+}
 .plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
   .plan-overview-switch
   .ui-segmented {
   display: inline-flex;
-  height: 26px;
+  width: auto;
+  height: 28px;
+  min-height: 28px;
   border-radius: var(--radius);
-  background: var(--segmented-track);
+  background: var(--recessed);
 }
 .plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
   .plan-overview-switch
   .ui-segmented
   [role="radio"] {
-  height: 22px;
+  height: 24px;
+  min-width: max-content;
+  padding: 0 12px;
+  border-radius: calc(var(--radius) - 1px);
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: 22px;
-  font-weight: 500;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
 }
 .plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
   .plan-overview-switch
   .ui-segmented
-  [role="radio"][data-state="checked"] {
+  [role="radio"]:is([data-state="checked"], :hover) {
   color: var(--foreground);
 }
 .plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
   .plan-overview-switch
   .ui-segmented
   .ui-glide {
-  box-shadow: var(--shadow-paper-button);
-  border-radius: var(--radius-segment);
-}
-.plan-overview[data-layout="single"]:not(.record-tab-plan-body .plan-overview)
-  .plan-overview-record
-  .plan-overview-switch {
-  margin-bottom: -16px; /* the column's 32px gap leaves the design's 16px */
+  border-radius: calc(var(--radius) - 1px);
 }
 .plan-overview-switch-summary {
   margin-left: auto;
@@ -165,7 +187,35 @@
   line-height: var(--text-meta-line);
   font-variant-numeric: tabular-nums;
 }
-/* `.read.compact` (a Tabs panel tab): 20px 22px 26px, and the 21/28 title. */
+.plan-overview[data-layout="single"]:not(
+    .record-tab-plan-body .plan-overview
+  )[data-width~="max-640"]
+  .plan-overview-split
+  :is(.plan-overview-column, .plan-overview-rail-column) {
+  padding: 24px 24px 48px;
+}
+.plan-overview[data-layout="single"]:not(
+    .record-tab-plan-body .plan-overview
+  )[data-width~="max-640"]
+  .plan-overview-title {
+  font-size: var(--text-ticket-title-compact);
+  line-height: var(--text-ticket-title-compact-line);
+}
+.plan-overview[data-layout="single"]:not(
+    .record-tab-plan-body .plan-overview
+  )[data-width~="max-430"]
+  .plan-overview-split
+  :is(.plan-overview-column, .plan-overview-rail-column) {
+  padding: 16px 16px 48px;
+}
+.plan-overview[data-layout="single"]:not(
+    .record-tab-plan-body .plan-overview
+  )[data-width~="max-430"]
+  .plan-overview-rail
+  .plan-overview-switch {
+  margin-bottom: 24px;
+}
+/* `.read.compact` (a Tabs panel tab): 20px 22px 26px, and the smaller title. */
 .plan-overview[data-layout="single"]:not(
     .record-tab-plan-body .plan-overview
   )[data-compact]
