@@ -233,8 +233,11 @@
   /* The red of the Windows close button, which the in-app title bar repeats. */
   --window-close: #c42b1c;
   --window-close-foreground: #ffffff;
-  --error-surface: #fef2f2;
-  --error-foreground: #991b1b;
+  --error-surface: #fff0ee;
+  --error-foreground: #b52729;
+  /* The design keeps these paler reds for an error notice inside a Document. */
+  --document-error-surface: #fef2f2;
+  --document-error-foreground: #991b1b;
   /* Menus and pickers float over the shared docked surface. */
   --popover: var(--surface);
   --scrim: rgb(17 19 24 / 19%);
@@ -629,8 +632,11 @@
   --header-boundary: var(--border);
   --ring: #83b3ff;
   --control-boundary: #898989;
-  --error-surface: #36191b;
-  --error-foreground: #ffd4d6;
+  --error-surface: #391d20;
+  --error-foreground: #ff9087;
+  /* The design keeps these paler reds for an error notice inside a Document. */
+  --document-error-surface: #36191b;
+  --document-error-foreground: #ffd4d6;
   --destructive: #ff7a7f;
   --shadow-border-base: 0 0 0 1px #ffffff24;
   /* Dark tooltip elevation keeps a ring visible against the workspace. */
