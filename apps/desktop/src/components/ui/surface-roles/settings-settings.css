@@ -80,6 +80,7 @@ body:has(.workspace.settings-open) {
   stroke-width: var(--icon-stroke);
 }
 .settings-nav-search-key > kbd {
+  font-variant-numeric: normal;
   font-family: inherit;
   background: none;
   box-shadow: none;
@@ -118,6 +119,7 @@ body:has(.workspace.settings-open) {
   font-size: var(--text-code);
 }
 .settings-setup-count {
+  font-variant-numeric: normal;
   font-size: var(--text-row);
   line-height: var(--text-row-line);
   color: var(--muted-foreground);
@@ -143,4 +145,11 @@ body:has(.workspace.settings-open) {
   [data-found] {
     animation: none;
   }
+}
+.shortcut-filter > .ui-search-input > input::placeholder {
+  color: var(--disabled-foreground);
+}
+.settings-page .shortcut-keys .ui-kbd-group > span[aria-hidden] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
