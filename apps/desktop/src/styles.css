@@ -870,6 +870,11 @@
 ):focus-visible {
   outline-offset: 1px;
 }
+/* Link a ticket and New Plan keep the usual ring on their buttons. */
+.ui-dialog:has(.link-ticket-dialog, [data-plan-name])
+  .ui-button.ui-button:focus-visible {
+  outline-offset: 2px;
+}
 .ui-navigation-button:focus-visible {
   /* Navigation rows touch their scroll container's edges and each other.
      Keep focus inside the row so clipping and selected neighbors cannot hide it. */
@@ -1486,6 +1491,13 @@ body:has([data-slot="dialog-overlay"])
 [data-slot="dropdown-menu-sub-content"] {
   --menu-inset: 5px;
   padding: var(--menu-inset);
+}
+/* The filter menu and a card's status menu sit a pixel closer to their edge. */
+[data-slot="dropdown-menu-content"]:is(
+  [aria-label^="Change status of"],
+  :has([data-slot="dropdown-menu-sub-trigger"] > .lucide-circle-dashed)
+) {
+  --menu-inset: 4px;
 }
 [data-slot="dropdown-menu-separator"] {
   margin-inline: calc(-1 * var(--menu-inset));
@@ -3499,7 +3511,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .editor-title textarea:focus-visible {
   outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: 4px;
-  border-radius: var(--radius-segment);
+  border-radius: calc(var(--radius-segment) - 1px);
 }
 .editor-save-state {
   margin-top: 12px;
@@ -4286,6 +4298,10 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   box-shadow: none;
   outline-offset: 0;
 }
+/* In a dialog a field's focus ring stands 1px off its fill. */
+.ui-dialog :is(.ui-input, .ui-select):focus-visible {
+  outline-offset: 1px;
+}
 .pagination {
   padding: 12px 8px;
 }
@@ -4550,59 +4566,6 @@ html[data-input="pointer"] .sidebar-nav button:focus-visible {
   text-align: right;
   text-wrap: pretty;
 }
-/* Export results share the existing dialog tokens in light and dark themes. */
-.portable-export-files {
-  display: grid;
-  gap: 12px;
-  font-size: var(--text-ui);
-  min-width: 0;
-}
-.portable-export-files li {
-  display: flex;
-  align-items: start;
-  gap: 12px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--border);
-  overflow-wrap: anywhere;
-}
-.portable-export-files svg {
-  flex-shrink: 0;
-  margin-top: 2px;
-}
-.portable-export-warning {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  font-size: var(--text-ui);
-}
-.portable-export-summary {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  border-block: 1px solid var(--border);
-}
-.portable-export-summary div {
-  display: flex;
-  flex-direction: column-reverse;
-  padding: 16px;
-}
-.portable-export-summary div + div {
-  border-left: 1px solid var(--border);
-}
-.portable-export-summary dt {
-  font-size: var(--text-caption);
-  color: var(--muted-foreground);
-}
-.portable-export-summary dd {
-  font-size: var(--text-ui);
-  font-weight: 400;
-}
-.portable-export-files p {
-  color: var(--muted-foreground);
-}
-
 /* One stroke weight for all Lucide icons, including portalled controls. */
 svg.lucide {
   stroke-width: var(--icon-stroke);

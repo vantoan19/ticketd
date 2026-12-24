@@ -41,7 +41,7 @@
 }
 
 .record-tab-ticket-body {
-  padding: 24px 16px 32px;
+  padding: 20px 16px 32px;
   --text-ticket-title: var(--text-ticket-title-compact);
   --text-ticket-title-line: var(--text-ticket-title-compact-line);
 }
@@ -597,9 +597,10 @@
   font-size: var(--text-body);
   line-height: var(--text-body-line);
 }
-.record-tab-ticket-body .activity > form.ui-card-composer {
+.record-tab-ticket-body .detail-document .activity > form.ui-card-composer {
   border: 0;
   background: var(--surface);
+  box-shadow: var(--shadow-menu);
 }
 
 .record-tab-ticket-body
@@ -710,6 +711,33 @@
   .ui-event-row-badge {
   background: var(--recessed);
   box-shadow: none;
+}
+
+.record-tab-ticket-body
+  .linked-work
+  :is(.ui-reference, .linked-work-note, .reference-row-caption, .ui-count),
+.record-tab-ticket-body .linked-work .ui-disclosure-trigger {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+}
+.record-tab-ticket-body .linked-work .ui-section-header h2 {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  letter-spacing: 0;
+}
+
+.record-tab-ticket-body .detail-document .ticket-decision-card {
+  margin-block-end: 24px;
+}
+.record-tab-ticket-body .ticket-decision-card .ticket-report-lead p {
+  font-size: var(--text-body);
+  font-weight: 400;
+  line-height: var(--text-body-line);
+}
+.record-tab-ticket-body .ticket-decision-card .ticket-decision-lip {
+  padding: 0 16px 16px;
+  border: 0;
 }
 
 /* ---- Plan tab: Design v4 `.read.compact` rhythm ---- */

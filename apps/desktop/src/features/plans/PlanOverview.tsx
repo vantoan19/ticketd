@@ -7,7 +7,6 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { Pencil } from "lucide-react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
@@ -403,7 +402,7 @@ function PlanPurpose({ plan, state }: { plan: Plan; state: PlanViewState }) {
           <span id={purposeId} className="plan-overview-purpose-text">
             {purpose || "Add purpose"}
           </span>
-          <Pencil aria-hidden="true" />
+          <DesktopIcon name="Pencil" size="inherit" />
         </button>
       )}
     </div>

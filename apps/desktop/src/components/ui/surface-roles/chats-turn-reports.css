@@ -182,7 +182,7 @@ button.chat-files-summary.chat-steps:hover {
   box-shadow: var(--shadow-border-base);
 }
 .chat-step-inline-toggle {
-  border-radius: var(--radius-segment);
+  border-radius: calc(var(--radius-segment) - 1px);
   background: transparent;
   color: inherit;
 }
