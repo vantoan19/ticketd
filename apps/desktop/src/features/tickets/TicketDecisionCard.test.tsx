@@ -1009,14 +1009,7 @@ test("update proof is one line, a check before a pull request", async () => {
     within(verification).getByText("Regression suite · 23 tests passed."),
   ).toBeTruthy();
   fireEvent.click(verification);
-  expect(
-    within(
-      await screen.findByRole("dialog", { name: "Regression suite" }),
-    ).getByText("23 tests passed."),
-  ).toBeTruthy();
-  fireEvent.keyDown(document.activeElement ?? document.body, {
-    key: "Escape",
-  });
+  expect(screen.queryByRole("dialog", { name: "Regression suite" })).toBeNull();
   expect(group.queryByRole("button", { name: /evidence$/ })).toBeNull();
 });
 

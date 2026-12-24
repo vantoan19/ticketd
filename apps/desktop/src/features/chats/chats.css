@@ -771,7 +771,12 @@
   padding: 1px 4px;
 }
 [data-chat-you-more] {
-  padding: 1px 4px;
+  min-height: 28px;
+  margin-inline-start: -8px;
+  padding: 0 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 /* Copy sits in the free space at the bubble's left, on its bottom line, so the
    16px under your message holds nothing. */
@@ -801,6 +806,27 @@
 }
 .chat-caption {
   align-self: flex-end;
+}
+.chat-caption:has(.chat-caption-actions) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--error-foreground);
+}
+.chat-caption-actions {
+  display: inline-flex;
+  align-items: center;
+  margin: -4px -8px -4px 0;
+  color: var(--muted-foreground);
+}
+.chat-caption-actions button {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  color: var(--foreground);
+}
+.chat-caption-actions button:hover {
+  background: var(--recessed);
 }
 /* Touch keeps message actions visible in normal flow, with room for the
    shared 44px targets before the next turn. */
@@ -2025,6 +2051,22 @@ button.web-source-pill {
   margin: 0;
   padding: 0 8px;
   gap: 8px;
+}
+/* The Plan pill gives way first: its step is cut before the pills break. */
+.chat-tray-whisper.chat-running .chat-plan-pill:not(.chat-subagent-pill) {
+  flex: 1 1 200px;
+  min-width: 0;
+  max-width: fit-content;
+}
+.chat-running .chat-plan-pill:not(.chat-subagent-pill) .chat-plan-pill-now {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-running .chat-plan-pill-count {
+  flex-shrink: 0;
 }
 @media (pointer: coarse) {
   .chat-tray-whisper.chat-running .chat-plan-pill {

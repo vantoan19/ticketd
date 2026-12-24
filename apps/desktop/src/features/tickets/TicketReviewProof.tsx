@@ -110,7 +110,7 @@ export function TicketReviewProof({
       aria-label="Update evidence"
     >
       {item ? (
-        <ProofLine item={item} />
+        <ProofLine item={item} onEvidence={onEvidence} />
       ) : (
         <Button variant="ghost" size="compact" onClick={onEvidence}>
           +{value.total} evidence
@@ -120,7 +120,14 @@ export function TicketReviewProof({
   );
 }
 
-function ProofLine({ item }: { item: Evidence }) {
+/** A link opens; any other proof leads to its row under Evidence. */
+function ProofLine({
+  item,
+  onEvidence,
+}: {
+  item: Evidence;
+  onEvidence: () => void;
+}) {
   const kind = item.kind;
   const Icon = evidenceIcons[kind];
   const inlineValue = shortValue(item);
@@ -150,25 +157,18 @@ function ProofLine({ item }: { item: Evidence }) {
       </SourceLink>
     </Button>
   ) : (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          variant="ghost"
-          size="compact"
-          className="min-w-0 max-w-full"
-          aria-label={inlineValue ? item.name : undefined}
-          aria-description={inlineValue}
-          data-opens=""
-          data-proof={kind}
-        >
-          {content}
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="start" aria-label={item.name}>
-        <PopoverTitle>{item.name}</PopoverTitle>
-        <p className="whitespace-pre-wrap break-words">{item.value}</p>
-      </PopoverContent>
-    </Popover>
+    <Button
+      variant="ghost"
+      size="compact"
+      className="min-w-0 max-w-full"
+      aria-label={inlineValue ? item.name : undefined}
+      aria-description={inlineValue}
+      data-opens=""
+      data-proof={kind}
+      onClick={onEvidence}
+    >
+      {content}
+    </Button>
   );
 }
 

@@ -63,11 +63,14 @@ export function Backlinks({
         label={
           <>
             Mentioned in{" "}
-            {summary && <span className="linked-work-note">{summary}</span>}
+            {summary && (
+              <span className="linked-work-note mention-count">{summary}</span>
+            )}
           </>
         }
         open={open}
         onOpenChange={setOpen}
+        {...(rail && { iconSize: 12 as const })}
       >
         {Boolean(count) && (
           <p className="linked-work-note">

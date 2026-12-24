@@ -1,15 +1,7 @@
 import { useReminderTime } from "./use-reminder-time";
 import "./properties.css";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import {
-  Bell,
-  BellOff,
-  CalendarClock,
-  Clock,
-  Folder,
-  Layers,
-  X,
-} from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { ChoiceList, type Choice } from "@/components/ui/choice-list";
 import { Button } from "@/components/ui/button";
 import {
@@ -282,7 +274,11 @@ export function TicketCommandPicker({
                         void actions.apply("custom", false, selected);
                     }}
                   >
-                    <Bell data-icon="inline-start" aria-hidden="true" />
+                    <DesktopIcon
+                      name="Bell"
+                      size="inherit"
+                      data-icon="inline-start"
+                    />
                     Set reminder
                   </Button>
                 }
@@ -301,27 +297,27 @@ export function TicketCommandPicker({
                 ...(scope === "Project" && {
                   icon:
                     option.value === "" ? (
-                      <X aria-hidden="true" />
+                      <DesktopIcon name="FolderDashed" size="inherit" />
                     ) : (
-                      <Folder aria-hidden="true" />
+                      <DesktopIcon name="Folder" size="inherit" />
                     ),
                 }),
                 ...(scope === "Plan" && {
                   icon:
                     option.value === "" ? (
-                      <X aria-hidden="true" />
+                      <DesktopIcon name="X" size="inherit" />
                     ) : (
-                      <Layers aria-hidden="true" />
+                      <DesktopIcon name="Layers" size="inherit" />
                     ),
                 }),
                 ...(scope === "Reminder" && {
                   icon:
                     option.value === "custom" ? (
-                      <CalendarClock aria-hidden="true" />
+                      <DesktopIcon name="CalendarClock" size="inherit" />
                     ) : option.value === "dismiss" ? (
-                      <BellOff aria-hidden="true" />
+                      <DesktopIcon name="BellOff" size="inherit" />
                     ) : (
-                      <Clock aria-hidden="true" />
+                      <DesktopIcon name="Clock" size="inherit" />
                     ),
                 }),
                 ...(option.change && {
@@ -439,9 +435,9 @@ export function TicketPropertyChoices({
   ];
   const fallbackIcon =
     scope === "Project" ? (
-      <Folder aria-hidden="true" />
+      <DesktopIcon name="Folder" size="inherit" />
     ) : scope === "Plan" ? (
-      <Layers aria-hidden="true" />
+      <DesktopIcon name="Layers" size="inherit" />
     ) : undefined;
   return (
     <ChoiceList
@@ -463,7 +459,14 @@ export function TicketPropertyChoices({
       {...(clear && {
         clear: {
           ...clear,
-          ...(!clear.icon && { icon: <X aria-hidden="true" /> }),
+          ...(!clear.icon && {
+            icon: (
+              <DesktopIcon
+                name={scope === "Project" ? "FolderDashed" : "X"}
+                size="inherit"
+              />
+            ),
+          }),
           disabled,
         },
       })}
