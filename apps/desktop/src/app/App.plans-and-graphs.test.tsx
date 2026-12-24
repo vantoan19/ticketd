@@ -167,12 +167,12 @@ test("Plans rows show counts, status words and the latest member change", async 
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Plans" }));
   const rows = await screen.findByRole("list", { name: "Active Plans" });
-  expect(await within(rows).findByText("4 of 10")).toBeTruthy();
+  expect(await within(rows).findByText("4 of 10 done")).toBeTruthy();
   expect(
     within(rows).getByText("1 in review · 2 in progress · 2 ready · 1 blocked"),
   ).toBeTruthy();
   expect(within(rows).queryByText("Desktop app")).toBeNull();
-  expect(within(rows).queryByText("Ship together")).toBeNull();
+  expect(within(rows).getByText("Ship together")).toBeTruthy();
   expect(within(rows).queryByText("Launch specification")).toBeNull();
   expect(rows.querySelector("time")?.getAttribute("datetime")).toBe(
     "2026-02-01T00:00:00Z",
@@ -279,7 +279,7 @@ test("a canceled-only Plan can be archived and has no invented time", async () =
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Plans" }));
   const cards = await screen.findByRole("list", { name: "Active Plans" });
-  expect(await within(cards).findByText("0 of 0")).toBeTruthy();
+  expect(await within(cards).findByText("0 of 0 done")).toBeTruthy();
   expect(
     within(cards).getByText("No open tickets · ready to archive"),
   ).toBeTruthy();
@@ -1074,7 +1074,7 @@ test("Plan Flow uses all members, selects only incident edges, opens tickets and
   const rect = vi
     .spyOn(Element.prototype, "getBoundingClientRect")
     .mockImplementation(function (this: Element) {
-      const reference = this.getAttribute("aria-label")?.split(" ")[0];
+      const reference = this.getAttribute("data-step");
       const index = reference === "T-KQ1" ? 1 : reference === "T-KQ2" ? 2 : 0;
       const x = index * 344;
       return {
@@ -1151,31 +1151,38 @@ test("Plan Flow uses all members, selects only incident edges, opens tickets and
   fireEvent.click(await screen.findByRole("button", { name: /^Flow example/ }));
   fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
   const flow = await screen.findByRole("region", { name: "Plan Flow" });
-  const now = within(flow).getByRole("region", { name: "Can start" });
+  const now = within(flow).getByRole("region", { name: "Now" });
   expect(
     (await within(now).findAllByRole("button")).map((button) =>
-      button.getAttribute("aria-label"),
+      button.getAttribute("data-step"),
     ),
-  ).toEqual(["T-KQ15 Drop indicator", "T-KQ14 Draggable ghost"]);
-  const next = within(flow).getByRole("region", { name: "After one step" });
+  ).toEqual(["T-KQ15", "T-KQ14"]);
+  expect(
+    within(now).getByRole("button", { name: "T-KQ15 Drop indicator" }),
+  ).toBeTruthy();
+  expect(
+    within(now).getByRole("button", { name: "T-KQ14 Draggable ghost" }),
+  ).toBeTruthy();
+  const next = within(flow).getByRole("region", { name: "Next" });
   const selected = within(next).getByRole("button", {
-    name: "T-KQ1 In progress Stable columns",
+    name: "T-KQ1 Stable columns",
   });
+  expect(selected.getAttribute("aria-description")).toContain("In progress");
   fireEvent.click(selected);
-  expect(flow.querySelectorAll("[data-hot]")).toHaveLength(3);
+  expect(flow.querySelectorAll("g[data-lit]")).toHaveLength(3);
   const ready = within(now).getByRole("button", { name: /T-KQ15/ });
   fireEvent.click(ready);
-  expect(flow.querySelectorAll("[data-hot]")).toHaveLength(1);
+  expect(flow.querySelectorAll("g[data-lit]")).toHaveLength(1);
   fireEvent.keyDown(ready, { key: "j" });
-  expect(document.activeElement?.getAttribute("aria-label")).toContain(
-    "T-KQ14",
-  );
+  expect(document.activeElement?.getAttribute("data-step")).toBe("T-KQ14");
   fireEvent.keyDown(document.activeElement!, { key: "Enter" });
   expect(
     await screen.findByRole("button", { name: "Open T-KQ14 as main view" }),
   ).toBeTruthy();
   // The Plan stays on Flow with the card selected while T-KQ14 opens in its Tabs panel.
-  expect(screen.getByRole("button", { name: "Flow" })).toBeTruthy();
+  expect(
+    screen.getByRole("radio", { name: "Flow", checked: true }),
+  ).toBeTruthy();
   expect(
     screen
       .getByRole("button", { name: /^T-KQ14 / })
@@ -1351,8 +1358,10 @@ test("Plan List and Board ticket clicks open preview tabs in the Plan Tabs panel
   expect(
     await screen.findByRole("button", { name: "Open T-KQ1 as main view" }),
   ).toBeTruthy();
-  // Plan stays the main object (the List view menu remains visible, not full ticket detail heading).
-  expect(screen.getByRole("button", { name: "List" })).toBeTruthy();
+  // Plan stays the main object: its view switch stays, not the full ticket heading.
+  expect(
+    screen.getByRole("radio", { name: "List", checked: true }),
+  ).toBeTruthy();
   expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
 
   // Clicking a second ticket row replaces the shared preview tab.
@@ -1407,7 +1416,7 @@ test("Flow refuses to invent lanes when a Plan exceeds its bounded member window
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Plans" }));
   const cards = await screen.findByRole("list", { name: "Active Plans" });
-  expect(await within(cards).findByText("0 of 501")).toBeTruthy();
+  expect(await within(cards).findByText("0 of 501 done")).toBeTruthy();
   expect(within(cards).getByText("501 ready")).toBeTruthy();
   expect(within(cards).queryByText("Ready to wrap up")).toBeNull();
   fireEvent.click(
@@ -1514,16 +1523,18 @@ test("Flow loads members beyond the first page before deriving blocking depth", 
   fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
   const flow = await screen.findByRole("region", { name: "Plan Flow" });
   expect(
-    await within(
-      within(flow).getByRole("region", { name: "Can start" }),
-    ).findByRole("button", { name: "T-KQ52 Flow member 52" }),
+    await within(within(flow).getByRole("region", { name: "Now" })).findByRole(
+      "button",
+      { name: "T-KQ52 Flow member 52" },
+    ),
   ).toBeTruthy();
   expect(
-    within(
-      within(flow).getByRole("region", { name: "After one step" }),
-    ).getByRole("button", { name: "T-KQ1 Flow member 1" }),
+    within(within(flow).getByRole("region", { name: "Next" })).getByRole(
+      "button",
+      { name: "T-KQ1 Flow member 1" },
+    ),
   ).toBeTruthy();
-  expect(within(flow).getByText("Waits on T-KQ52")).toBeTruthy();
+  expect(within(flow).getByText("Needs T-KQ52")).toBeTruthy();
 });
 
 test("Workspace graph bounds many Plan reads and exposes omitted islands for explicit expansion", async ({
