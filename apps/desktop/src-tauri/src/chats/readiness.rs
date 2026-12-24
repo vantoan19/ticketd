@@ -570,13 +570,20 @@ impl Chats {
         }
         self.check_codex_installation(host);
         let login = match update.usage.state {
-            UsageState::SignedOut => HarnessState::NotSignedIn,
-            UsageState::IdentityUnknown => HarnessState::SignInUnknown,
+            UsageState::SignedOut => LoginState::SignedOut,
+            UsageState::IdentityUnknown => LoginState::Unknown,
             _ => return true,
         };
         let target = UsageTarget {
             harness_id: "codex",
             account_id: update.account_id,
+        };
+        let Some(descriptor) = self
+            .catalog()
+            .into_iter()
+            .find(|descriptor| descriptor.key.as_str() == target.harness_id)
+        else {
+            return host.usage_login_is_current(update);
         };
         let mut entries = lock(&self.readiness.entries);
         if let Some(entry) = entries.get_mut(&target)
@@ -586,12 +593,22 @@ impl Chats {
             let Some(generation) = host.invalidate_current_usage_login(update) else {
                 return false;
             };
-            let mut status = previous.clone();
+            let previous = previous.clone();
             self.clear_readiness_entry(target, entry, false, false);
             self.publish_readiness_invalidation(target, false);
-            status.status = login;
-            status.usable = false;
-            status.word = status.status.word();
+            let mut status = harness_status(
+                descriptor,
+                Inspection::Installed {
+                    executable: previous.path.map(PathBuf::from).unwrap_or_default(),
+                    version: previous.version,
+                    login,
+                    capabilities: ticketd_chat_host::Capabilities {
+                        steering: ticketd_chat_host::Capability::Unknown {
+                            reason: "usage update".to_owned(),
+                        },
+                    },
+                },
+            );
             status.usage_generation = generation;
             entry.checked = Some((status.clone(), Instant::now() + RETRY_DELAY));
             let _ = self.readiness.updates.send(HarnessReadiness::observation(

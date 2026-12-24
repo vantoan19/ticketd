@@ -24,6 +24,7 @@ pub(crate) mod tests;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -82,15 +83,17 @@ pub(crate) fn make_adapter(
     }
 }
 
+/// Mirrors desktop `OPTIONS_TTL` so cached model lists expire when server catalogs change.
+const OPTIONS_TTL: Duration = Duration::from_secs(5 * 60);
+
 /// Hosts Chats on the Claude Code installation found in the launch environment, or
 /// on an executable the user selected, through the bridge at the given path.
 #[derive(Debug, Clone)]
 pub struct ClaudeAdapter {
     bridge: PathBuf,
     selected: Option<PathBuf>,
-    /// What the last check found Claude Code offers: the check already asked, so
-    /// `options` need not start it again.
-    offered: Arc<Mutex<Option<HarnessOptions>>>,
+    /// What the last check found Claude Code offers, bound to its executable path and time.
+    offered: Arc<Mutex<Option<(PathBuf, HarnessOptions, Instant)>>>,
     /// Shared by every bridge it starts, so they share what `inspect` found.
     options: Options,
 }
@@ -126,6 +129,25 @@ impl ClaudeAdapter {
             None => find(),
         }
     }
+
+    fn cached_offered(&self, executable: &Path, now: Instant) -> Option<HarnessOptions> {
+        let mut guard = self.offered.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, options, stored_at) = guard.as_ref()?;
+        if path == executable && now.saturating_duration_since(*stored_at) < OPTIONS_TTL {
+            return Some(options.clone());
+        }
+        *guard = None;
+        None
+    }
+
+    fn store_offered(&self, executable: PathBuf, options: HarnessOptions, now: Instant) {
+        *self.offered.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((executable, options, now));
+    }
+
+    fn clear_offered(&self) {
+        *self.offered.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
 }
 
 /// Where Claude Code is installed, found the way Chats find it, without a bridge.
@@ -148,14 +170,17 @@ impl HarnessAdapter for ClaudeAdapter {
 
     async fn inspect(&self) -> Inspection {
         let Some(executable) = self.executable() else {
+            self.clear_offered();
             return Inspection::NotInstalled;
         };
         match spawn(&self.bridge, &[], Serving::Nothing, self.harness(), None) {
             Ok(io) => {
                 let (inspection, offered) =
                     runtime::probe(io, &executable, self.options.clone()).await;
-                *self.offered.lock().unwrap_or_else(PoisonError::into_inner) =
-                    offered.and_then(Result::ok);
+                match offered.and_then(Result::ok) {
+                    Some(options) => self.store_offered(executable, options, Instant::now()),
+                    None => self.clear_offered(),
+                }
                 inspection
             }
             Err(error) => Inspection::ProbeFailed {
@@ -185,20 +210,18 @@ impl HarnessAdapter for ClaudeAdapter {
     }
 
     async fn options(&self) -> Result<HarnessOptions, String> {
-        let checked = self
-            .offered
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        if let Some(options) = checked {
+        let Some(executable) = self.executable() else {
+            self.clear_offered();
+            return Err("Claude Code was not found".to_owned());
+        };
+        if let Some(options) = self.cached_offered(&executable, Instant::now()) {
             return Ok(options);
         }
-        let executable = self
-            .executable()
-            .ok_or_else(|| "Claude Code was not found".to_owned())?;
         let io = spawn(&self.bridge, &[], Serving::Nothing, self.harness(), None)
             .map_err(|error| self.bridge_problem(&error).message)?;
-        runtime::probe_options(io, &executable, self.options.clone()).await
+        let options = runtime::probe_options(io, &executable, self.options.clone()).await?;
+        self.store_offered(executable, options.clone(), Instant::now());
+        Ok(options)
     }
 
     async fn open(&self, request: OpenRequest) -> Result<OpenedRuntime, Problem> {
@@ -465,5 +488,42 @@ pub(crate) fn scripted() -> crate::host_script::Runtime {
                 .await
             })
         },
+    }
+}
+
+#[cfg(test)]
+mod offered_cache_tests {
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
+
+    use super::{ClaudeAdapter, OPTIONS_TTL};
+    use crate::HarnessOptions;
+
+    #[test]
+    fn offered_cache_checks_executable_path_and_ttl_and_clears_on_uninstall() {
+        let adapter = ClaudeAdapter::new("bridge");
+        let exe_a = PathBuf::from("/opt/claude-a/claude");
+        let exe_b = PathBuf::from("/opt/claude-b/claude");
+        let start = Instant::now();
+
+        adapter.store_offered(exe_a.clone(), HarnessOptions::default(), start);
+        assert!(adapter.cached_offered(&exe_a, start).is_some());
+        assert!(
+            adapter
+                .cached_offered(&exe_a, start + OPTIONS_TTL - Duration::from_secs(1))
+                .is_some()
+        );
+        assert!(
+            adapter
+                .cached_offered(&exe_a, start + OPTIONS_TTL)
+                .is_none(),
+            "cached options must expire after OPTIONS_TTL"
+        );
+        assert!(
+            adapter.cached_offered(&exe_b, start).is_none(),
+            "cached options must not match a different executable"
+        );
+        adapter.clear_offered();
+        assert!(adapter.cached_offered(&exe_a, start).is_none());
     }
 }

@@ -596,6 +596,7 @@ export function NewChat({
     probe,
   ]);
   const offered = harnessKey ? options[harnessKey] : undefined;
+  const optionsReady = !usableHarness || offered !== undefined;
   // The last pick for this harness while the harness still offers it, else
   // its listed defaults: what the picker shows is what the first turn runs on.
   const [picks, setPicks] = useState<Record<string, Pick>>({});
@@ -835,6 +836,7 @@ export function NewChat({
                   send: "start",
                   enabled:
                     ready &&
+                    optionsReady &&
                     (!worktreeEnabled ||
                       Boolean(worktreeOptions?.branch.trim())) &&
                     (text.trim() !== "" || hasAttachments),
@@ -907,7 +909,7 @@ export function NewChat({
                   )
                 }
                 onSend={async (typed, mentioned, attachments) => {
-                  if (!ready || !harness) return;
+                  if (!ready || !harness || !optionsReady) return;
                   const message = quotedMessage(quotes, typed);
                   const target = {
                     folder: selectedWorktree?.path ?? folder,
@@ -1338,7 +1340,7 @@ export function NewChat({
                     label={checks.forcing ? "Refreshing…" : "Force refresh"}
                     size="icon-compact"
                     disabled={checks.forcing}
-                    onClick={checkAgain}
+                    onClick={recheckHarnesses}
                   >
                     {checks.forcing ? (
                       <LoaderCircle
@@ -1417,7 +1419,9 @@ export function NewChat({
                     ? { onRetry: failure.retry }
                     : !failure &&
                       !catalogFailure &&
-                      checks.phase === "failed" && { onRetry: checkAgain })}
+                      checks.phase === "failed" && {
+                        onRetry: recheckHarnesses,
+                      })}
               />
             )}
           </div>

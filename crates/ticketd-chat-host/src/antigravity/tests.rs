@@ -62,7 +62,7 @@ async fn inspection_disables_auto_updates_for_its_version_probe() {
     fs::write(
         &executable,
         "#!/bin/sh\n[ \"$1\" = --version ] || exit 2\n\
-         [ \"$AGY_CLI_DISABLE_AUTO_UPDATE\" = 1 ] || exit 3\n\
+         [ \"$AGY_CLI_DISABLE_AUTO_UPDATE\" = true ] || exit 3\n\
          [ \"$TICKETD_TEST_ANTIGRAVITY_VERSION_PROBE\" = inherited ] || exit 4\n\
          printf 'agy 1.5.15\\n'\n",
     )
@@ -2758,7 +2758,7 @@ async fn inspection_probes_login_over_acp_with_auto_update_disabled_and_options_
     fs::write(
         &executable,
         r#"#!/bin/sh
-[ "$AGY_CLI_DISABLE_AUTO_UPDATE" = 1 ] || exit 3
+[ "$AGY_CLI_DISABLE_AUTO_UPDATE" = true ] || exit 3
 case "$1" in
   --version)
     printf '1.5.20\n'

@@ -136,6 +136,9 @@ struct UsageSlot {
     login_epoch: u64,
     observation: u64,
     cached: Option<CachedEntry>,
+    /// Retained outside `cached` so transient invalidation keeps the last-known reading
+    /// available for up to `USAGE_DISPLAY_TTL` when the identity still matches.
+    retained_previous: Option<(HarnessUsage, Instant)>,
     active: Option<ActiveProbe>,
     queued: Option<QueuedProbe>,
     executable: Option<UsageExecutable>,
@@ -192,19 +195,26 @@ impl UsageSlot {
             0
         };
         let previous = if usage.state == UsageState::Reported {
-            Some((usage.clone(), now + USAGE_DISPLAY_TTL))
+            let kept = Some((usage.clone(), now + USAGE_DISPLAY_TTL));
+            self.retained_previous = kept.clone();
+            kept
         } else if usage.state == UsageState::Unavailable {
-            self.cached
+            let kept = self
+                .retained_previous
                 .as_ref()
-                .and_then(|entry| entry.previous.as_ref())
                 .filter(|(last, expires)| {
                     now < *expires
                         && usage.identity.is_some()
                         && usage.identity == last.identity
                         && (usage.plan.is_none() || usage.plan == last.plan)
                 })
-                .cloned()
+                .cloned();
+            if kept.is_none() {
+                self.retained_previous = None;
+            }
+            kept
         } else {
+            self.retained_previous = None;
             None
         };
         let next_auto_at = now
@@ -266,14 +276,17 @@ enum ReadPlan {
 pub(crate) struct UsageCache {
     slots: Mutex<HashMap<UsageTarget, UsageSlot>>,
     updates: broadcast::Sender<HarnessUsageUpdate>,
+    probe_activity: watch::Sender<u64>,
 }
 
 impl Default for UsageCache {
     fn default() -> Self {
         let (updates, _) = broadcast::channel(USAGE_EVENT_BUFFER);
+        let (probe_activity, _) = watch::channel(0);
         Self {
             slots: Mutex::new(HashMap::new()),
             updates,
+            probe_activity,
         }
     }
 }
@@ -285,6 +298,10 @@ impl UsageCache {
 
     pub(crate) fn subscribe(&self) -> broadcast::Receiver<HarnessUsageUpdate> {
         self.updates.subscribe()
+    }
+
+    pub(crate) fn subscribe_activity(&self) -> watch::Receiver<u64> {
+        self.probe_activity.subscribe()
     }
 
     pub(crate) fn cached(&self, key: UsageTarget) -> Option<HarnessUsage> {
@@ -364,7 +381,9 @@ impl UsageCache {
             .filter(|key| match slots.get(key) {
                 None => true,
                 Some(slot) => {
-                    if slot.has_current_probe() {
+                    if slot.has_current_probe()
+                        || matches!(slot.executable, Some(UsageExecutable::Invalidated))
+                    {
                         return false;
                     }
                     slot.cached
@@ -385,7 +404,9 @@ impl UsageCache {
             let due_at = match slots.get(key) {
                 None => Some(now),
                 Some(slot) => {
-                    if slot.has_current_probe() {
+                    if slot.has_current_probe()
+                        || matches!(slot.executable, Some(UsageExecutable::Invalidated))
+                    {
                         None
                     } else {
                         Some(
@@ -418,11 +439,7 @@ impl UsageCache {
     pub(crate) fn invalidate_all(&self) {
         let mut slots = self.slots();
         for slot in slots.values_mut() {
-            slot.generation = slot.generation.wrapping_add(1);
-            slot.cached = None;
-            if let Some(queued) = slot.queued.as_mut() {
-                queued.generation = slot.generation;
-            }
+            slot.invalidate();
         }
     }
 
@@ -608,18 +625,20 @@ impl UsageCache {
                 }),
             };
             let now = Instant::now();
-            let next = {
+            let (next, published) = {
                 let mut slots = self.slots();
                 let slot = slots.entry(key).or_default();
+                let mut published = false;
                 let result = if generation == slot.generation
                     && let Some(usage) = usage
                     && (login_epoch == slot.login_epoch || !is_login_failure(usage.state))
                 {
                     slot.record(usage.clone(), login_epoch, now);
                     if let Some(entry) = &slot.cached {
-                        let _ =
-                            self.updates
-                                .send(entry.update(key, generation, slot.observation, now));
+                        published = self
+                            .updates
+                            .send(entry.update(key, generation, slot.observation, now))
+                            .is_ok();
                     }
                     usage
                 } else {
@@ -630,7 +649,7 @@ impl UsageCache {
                     login_epoch,
                     observation: slot.observation,
                 }));
-                if let Some(queued) = slot.queued.take() {
+                let next = if let Some(queued) = slot.queued.take() {
                     slot.active = Some(ActiveProbe {
                         is_forced: queued.is_forced,
                         generation: queued.generation,
@@ -641,8 +660,13 @@ impl UsageCache {
                 } else {
                     slot.active = None;
                     None
-                }
+                };
+                (next, published)
             };
+            if !published {
+                self.probe_activity
+                    .send_modify(|tick| *tick = tick.wrapping_add(1));
+            }
             match next {
                 Some((next_gen, next_tx)) => {
                     generation = next_gen;
@@ -651,5 +675,152 @@ impl UsageCache {
                 None => break,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    use async_trait::async_trait;
+    use tokio::time::{Duration, Instant, advance};
+
+    use super::{USAGE_DISPLAY_TTL, UsageCache, UsageTarget};
+    use crate::{
+        Capabilities, Capability, Harness, HarnessAdapter, HarnessUsage, Inspection, LoginState,
+        OpenRequest, OpenedRuntime, Problem, UsageState, UsageWindow,
+    };
+
+    struct ScriptedUsageAdapter {
+        fingerprint: Arc<Mutex<Option<u64>>>,
+        next_usage: Arc<Mutex<HarnessUsage>>,
+        probe_called: Arc<AtomicBool>,
+    }
+
+    #[async_trait]
+    impl HarnessAdapter for ScriptedUsageAdapter {
+        fn harness(&self) -> Harness {
+            &ticketd_core::harnesses::CODEX
+        }
+
+        async fn inspect(&self) -> Inspection {
+            Inspection::Installed {
+                executable: PathBuf::from("/fake/codex"),
+                version: Some("0.177.4".to_owned()),
+                login: LoginState::SignedIn,
+                capabilities: Capabilities {
+                    steering: Capability::Unsupported {
+                        reason: "test".to_owned(),
+                    },
+                },
+            }
+        }
+
+        fn installation_fingerprint(&self) -> Option<u64> {
+            *self.fingerprint.lock().unwrap()
+        }
+
+        async fn read_usage(&self) -> HarnessUsage {
+            self.probe_called.store(true, Ordering::SeqCst);
+            self.next_usage.lock().unwrap().clone()
+        }
+
+        async fn read_usage_at(
+            &self,
+            _path: &std::path::Path,
+            _account_id: Option<uuid::Uuid>,
+        ) -> HarnessUsage {
+            self.read_usage().await
+        }
+
+        async fn open(&self, _request: OpenRequest) -> Result<OpenedRuntime, Problem> {
+            unreachable!("not used in usage cache tests")
+        }
+    }
+
+    fn reported(identity: &str, pct: f64) -> HarnessUsage {
+        HarnessUsage {
+            state: UsageState::Reported,
+            identity: Some(identity.to_owned()),
+            account: Some("test-account".to_owned()),
+            plan: Some("Test".to_owned()),
+            read_at: Some(1_000),
+            windows: vec![UsageWindow {
+                label: "Session".to_owned(),
+                used_percent: pct,
+                resets_at: None,
+                scope: None,
+            }],
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn invalidating_preserves_retained_previous_usage_for_matching_identity() {
+        let cache = Arc::new(UsageCache::default());
+        let mut updates = cache.subscribe();
+        let target = UsageTarget::system("codex");
+        let usage = Arc::new(Mutex::new(reported("id-1", 40.0)));
+        let adapter: Arc<dyn HarnessAdapter> = Arc::new(ScriptedUsageAdapter {
+            fingerprint: Arc::new(Mutex::new(Some(1))),
+            next_usage: usage.clone(),
+            probe_called: Arc::new(AtomicBool::new(false)),
+        });
+
+        let first = cache.read(target, adapter.clone(), false).await;
+        assert_eq!(first.state, UsageState::Reported);
+        let _ = updates.recv().await.unwrap();
+
+        cache.invalidate(target);
+        cache.bind_executable(target, PathBuf::from("/fake/codex"), 1);
+        *usage.lock().unwrap() = HarnessUsage {
+            identity: Some("id-1".to_owned()),
+            plan: Some("Test".to_owned()),
+            ..HarnessUsage::empty(UsageState::Unavailable)
+        };
+        advance(Duration::from_secs(10)).await;
+        assert!(Duration::from_secs(10) < USAGE_DISPLAY_TTL);
+
+        let second = cache.read(target, adapter, true).await;
+        assert_eq!(second.state, UsageState::Unavailable);
+        let update = updates.recv().await.unwrap();
+        assert_eq!(update.usage.state, UsageState::Unavailable);
+        assert_eq!(
+            update
+                .previous
+                .as_ref()
+                .map(|prev| prev.windows[0].used_percent),
+            Some(40.0)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn invalidate_all_marks_slots_invalidated_and_skips_scheduling() {
+        let cache = Arc::new(UsageCache::default());
+        let target = UsageTarget::system("codex");
+        cache.bind_executable(target, PathBuf::from("/fake/codex"), 1);
+        cache.invalidate_all();
+
+        let now = Instant::now();
+        assert!(cache.due_harnesses(&[target], now).is_empty());
+        assert_eq!(cache.next_refresh_at(&[target], now), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dropped_probe_notifies_probe_activity_channel() {
+        let cache = Arc::new(UsageCache::default());
+        let activity = cache.subscribe_activity();
+        let target = UsageTarget::system("codex");
+        cache.bind_executable(target, PathBuf::from("/fake/codex"), 1);
+        let adapter: Arc<dyn HarnessAdapter> = Arc::new(ScriptedUsageAdapter {
+            fingerprint: Arc::new(Mutex::new(Some(99))),
+            next_usage: Arc::new(Mutex::new(reported("id-1", 10.0))),
+            probe_called: Arc::new(AtomicBool::new(false)),
+        });
+
+        let result = cache.read(target, adapter, false).await;
+        assert_eq!(result.state, UsageState::Unavailable);
+        assert!(activity.has_changed().unwrap());
     }
 }

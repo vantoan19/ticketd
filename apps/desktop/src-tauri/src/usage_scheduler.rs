@@ -122,6 +122,7 @@ where
     };
 
     let mut updates = host.subscribe_usage();
+    let mut activity = host.subscribe_usage_activity();
     let mut live = host.changed();
     let mut running = host.running_chat_ids();
     let startup_ready_at = Instant::now() + USAGE_STARTUP_DEFER;
@@ -159,6 +160,11 @@ where
         tokio::select! {
             () = sleep_until(deadline) => {}
             changed = wake.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+            }
+            changed = activity.changed() => {
                 if changed.is_err() {
                     return;
                 }
@@ -419,10 +425,11 @@ mod tests {
         );
         assert_eq!(read.await.unwrap().state, UsageState::SignedOut);
         let _invalidation = readiness.recv().await.unwrap();
-        assert_eq!(
-            readiness.recv().await.unwrap().status.unwrap().status,
-            HarnessState::NotSignedIn
-        );
+        let updated = readiness.recv().await.unwrap().status.unwrap();
+        assert_eq!(updated.status, HarnessState::NotSignedIn);
+        assert!(!updated.usable);
+        assert!(updated.problem.is_some());
+        assert!(updated.command.is_some());
         assert!(
             chats
                 .harnesses()
@@ -430,6 +437,94 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|status| status.id == "codex" && !status.usable)
+        );
+        scheduler.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn codex_usage_identity_unknown_keeps_harness_usable_with_problem_and_command() {
+        use ticketd_chat_host::conditions::HarnessState;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        drop(Workspace::open(&path).unwrap());
+        let (probes, mut pending) = mpsc::unbounded_channel();
+        let chats = Chats::new(
+            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+            vec![Arc::new(ControlledUsageAdapter {
+                signed_in: Arc::new(AtomicBool::new(true)),
+                probes,
+            })],
+            Vec::new(),
+            None,
+        );
+        chats.harnesses().await.unwrap();
+        let mut readiness = chats.subscribe_readiness();
+        let scheduler = tokio::spawn(run_usage_scheduler(chats.clone(), || false, |_| {}));
+        tokio::task::yield_now().await;
+        let read = tokio::spawn({
+            let chats = chats.clone();
+            async move { chats.read_usage("codex", false).await.unwrap() }
+        });
+        reply(
+            pending.recv().await.unwrap(),
+            HarnessUsage::empty(UsageState::IdentityUnknown),
+        );
+        assert_eq!(read.await.unwrap().state, UsageState::IdentityUnknown);
+        let _invalidation = readiness.recv().await.unwrap();
+        let updated = readiness.recv().await.unwrap().status.unwrap();
+        assert_eq!(updated.status, HarnessState::SignInUnknown);
+        assert!(updated.usable);
+        assert!(updated.problem.is_some());
+        assert!(updated.command.is_some());
+        scheduler.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dropped_usage_probe_wakes_the_scheduler_instead_of_stalling() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        drop(Workspace::open(&path).unwrap());
+        let (probes, mut pending) = mpsc::unbounded_channel();
+        let chats = Chats::new(
+            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+            vec![Arc::new(ControlledUsageAdapter {
+                signed_in: Arc::new(AtomicBool::new(true)),
+                probes,
+            })],
+            Vec::new(),
+            None,
+        );
+        chats.harnesses().await.unwrap();
+        let (events, mut observed) = mpsc::unbounded_channel();
+        let scheduler = tokio::spawn(run_usage_scheduler(
+            chats.clone(),
+            || true,
+            move |update| {
+                let _ = events.send(update);
+            },
+        ));
+        tokio::time::advance(USAGE_STARTUP_DEFER).await;
+        let first = pending.recv().await.unwrap();
+        // Bump login_epoch without invalidating readiness so the first SignedOut is dropped.
+        let host = chats.started_usage_host().unwrap();
+        host.confirm_usage_login(ticketd_chat_host::UsageTarget::system("codex"));
+        reply(first, HarnessUsage::empty(UsageState::SignedOut));
+
+        // Scheduler must wake and spawn the next probe without hanging in pending().
+        let second = tokio::time::timeout(Duration::from_secs(5), pending.recv())
+            .await
+            .expect("scheduler must re-schedule after a dropped usage probe")
+            .unwrap();
+        reply(
+            second,
+            HarnessUsage {
+                read_at: Some(100),
+                ..HarnessUsage::empty(UsageState::Reported)
+            },
+        );
+        assert_eq!(
+            observed.recv().await.unwrap().usage.state,
+            UsageState::Reported
         );
         scheduler.abort();
     }

@@ -133,7 +133,7 @@ impl Antigravity {
             }
         };
         let version =
-            match version_output(&executable, &[("AGY_CLI_DISABLE_AUTO_UPDATE", "1")]).await {
+            match version_output(&executable, &[("AGY_CLI_DISABLE_AUTO_UPDATE", "true")]).await {
                 Ok(version) => version.trim().to_owned(),
                 Err(reason) => return Installation::ProbeFailed { reason },
             };
@@ -194,7 +194,7 @@ impl HarnessAdapter for Antigravity {
             |command| {
                 command
                     .stderr(Stdio::null())
-                    .env("AGY_CLI_DISABLE_AUTO_UPDATE", "1");
+                    .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
             },
         ) {
             Ok(io) => runtime::probe_login(io).await,
@@ -286,7 +286,7 @@ impl HarnessAdapter for Antigravity {
             |command| {
                 command
                     .current_dir(folder)
-                    .env("AGY_CLI_DISABLE_AUTO_UPDATE", "1");
+                    .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
             },
         )
         .map_err(|error| {

@@ -1620,12 +1620,11 @@ test.each(["unchanged", "model changed", "harness changed"])(
     client.setHarnesses([{ id: "codex", name: "Codex", status: "ready" }]);
     const probe = vi.spyOn(client, "harnesses");
     const initialOptions = client.harnessOptions;
-    let finishOptions!: () => void;
-    const loading = new Promise<void>((resolve) => {
-      finishOptions = resolve;
-    });
+    const failOptions = { current: true };
     vi.spyOn(client, "harnessOptions").mockImplementation(async (harness) => {
-      await loading;
+      if (failOptions.current) {
+        throw new Error("Options unavailable");
+      }
       return initialOptions(harness);
     });
     const save = client.createChat;
@@ -1655,12 +1654,12 @@ test.each(["unchanged", "model changed", "harness changed"])(
       { id: "claude-code", name: "Claude Code", status: "ready" },
       { id: "codex", name: "Codex", status: "ready" },
     ]);
+    failOptions.current = false;
     const previousProbes = probe.mock.calls.length;
     fireEvent.click(button("New Chat"));
     await waitFor(() =>
       expect(probe.mock.calls.length).toBeGreaterThan(previousProbes),
     );
-    await act(async () => finishOptions());
     const modelPicker = await screen.findByRole("button", {
       name: "Codex, model GPT-5.5 Codex, effort Medium",
     });
@@ -1688,6 +1687,72 @@ test.each(["unchanged", "model changed", "harness changed"])(
     }
   },
 );
+
+test("New Chat blocks Start Chat while harnessOptions is pending so NO_PICK is never sent", async () => {
+  localStorage.clear();
+  const client = await open([]);
+  client.setHarnesses([{ id: "codex", name: "Codex", status: "ready" }]);
+  const initialOptions = client.harnessOptions;
+  let resolveOptions!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    resolveOptions = resolve;
+  });
+  const optionsSpy = vi
+    .spyOn(client, "harnessOptions")
+    .mockImplementation(async (harness) => {
+      await gate;
+      return initialOptions(harness);
+    });
+  const create = vi.spyOn(client, "createChat");
+
+  fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+  await waitFor(() =>
+    expect(optionsSpy).toHaveBeenCalledWith("codex", undefined),
+  );
+  type("Wait for options", "Describe a task or ask a question");
+  expect((button("Start Chat") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(button("Start Chat"));
+  expect(create).not.toHaveBeenCalled();
+
+  await act(async () => resolveOptions());
+  await waitFor(() =>
+    expect((button("Start Chat") as HTMLButtonElement).disabled).toBe(false),
+  );
+  fireEvent.click(button("Start Chat"));
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+  expect(create.mock.calls[0]?.[0].model).toBe("gpt-5.5-codex");
+});
+
+test("Force refresh in New Chat retries failed harnessOptions even when path and version are unchanged", async () => {
+  localStorage.clear();
+  const client = await open([]);
+  client.setHarnesses([
+    {
+      id: "codex",
+      name: "Codex",
+      status: "sign_in_unknown",
+      path: "/usr/local/bin/codex",
+      version: "0.177.4",
+    },
+  ]);
+  let failOptions = true;
+  const initialOptions = client.harnessOptions;
+  const optionsSpy = vi
+    .spyOn(client, "harnessOptions")
+    .mockImplementation(async (harness) => {
+      if (failOptions) throw new Error("Temporary failure");
+      return initialOptions(harness);
+    });
+
+  fireEvent.click(await screen.findByRole("button", { name: "New Chat" }));
+  await waitFor(() => expect(optionsSpy).toHaveBeenCalled());
+  const before = optionsSpy.mock.calls.length;
+  failOptions = false;
+  fireEvent.click(await screen.findByRole("button", { name: "Force refresh" }));
+  await waitFor(() =>
+    expect(optionsSpy.mock.calls.length).toBeGreaterThan(before),
+  );
+});
 
 test.each(["another Chat", "narrow list"])(
   "a late New Chat success leaves the current pane alone (%s)",

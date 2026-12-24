@@ -981,6 +981,12 @@ impl ChatHost {
         self.inner.usage_cache.subscribe()
     }
 
+    /// Fires whenever a usage probe finishes without publishing a cache update so the
+    /// scheduler re-evaluates its deadline instead of parking indefinitely.
+    pub fn subscribe_usage_activity(&self) -> watch::Receiver<u64> {
+        self.inner.usage_cache.subscribe_activity()
+    }
+
     /// Takes a cache snapshot and subscribes only to updates following it.
     pub fn usage_snapshot_and_updates(
         &self,

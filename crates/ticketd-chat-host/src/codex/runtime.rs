@@ -687,32 +687,42 @@ async fn read_usage(io: Io, options: Options, expected: Option<&str>) -> Harness
     let (connection, _events) = AppServer::start(io, RuntimeGeneration(0), options);
     let read = async {
         connection.initialize(expected.is_some()).await.ok()?;
-        let before = connection.read_account().await?;
+        let mut before = connection.read_account().await?;
         if let Some(state) = profile_problem(&before) {
             return Some(HarnessUsage::empty(state));
         }
         if login_state(&before) != LoginState::SignedIn {
             return Some(super::usage::account_usage(&before));
         }
-        let updates = connection.rpc.state().peer.account_updates;
-        let limits = connection
-            .request("account/rateLimits/read", Value::Null)
-            .await;
-        let after = connection.read_account().await?;
-        if let Some(state) = profile_problem(&after) {
-            return Some(HarnessUsage::empty(state));
+        // Codex 0.177.4 emits an asynchronous startup `account/updated` notification
+        // right after `initialize`; retry once on the same connection when the account
+        // stays signed in so valid limits are not discarded by that startup race.
+        for attempt in 0..2 {
+            let updates = connection.rpc.state().peer.account_updates;
+            let limits = connection
+                .request("account/rateLimits/read", Value::Null)
+                .await;
+            let after = connection.read_account().await?;
+            if let Some(state) = profile_problem(&after) {
+                return Some(HarnessUsage::empty(state));
+            }
+            if updates != connection.rpc.state().peer.account_updates {
+                if attempt == 0 && login_state(&after) == LoginState::SignedIn {
+                    before = after;
+                    continue;
+                }
+                return None;
+            }
+            let mut usage = super::usage::account_usage(&after);
+            if let CallOutcome::Reply(limits) = limits
+                && super::usage::same_account(&before, &after)
+                && super::usage::limits_for_account(&limits, &after)
+            {
+                super::usage::apply_limits(&mut usage, &limits);
+            }
+            return Some(usage);
         }
-        if updates != connection.rpc.state().peer.account_updates {
-            return None;
-        }
-        let mut usage = super::usage::account_usage(&after);
-        if let CallOutcome::Reply(limits) = limits
-            && super::usage::same_account(&before, &after)
-            && super::usage::limits_for_account(&limits, &after)
-        {
-            super::usage::apply_limits(&mut usage, &limits);
-        }
-        Some(usage)
+        None
     };
     let usage = timeout(crate::CHECK_TIMEOUT, read).await.ok().flatten();
     connection.close().await;

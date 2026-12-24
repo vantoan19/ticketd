@@ -403,7 +403,8 @@ impl HarnessOptionsView {
     ) -> Option<String> {
         let chosen = match model {
             Some(model) => match self.models.iter().find(|choice| choice.model.id == model) {
-                Some(choice) => Some(choice),
+                Some(choice) if choice.model.allowed => Some(choice),
+                Some(_) => return Some(format!("{model} is not a model it lets ticketd choose")),
                 None => return Some(format!("{model} is not a model it offers")),
             },
             None => self.models.iter().find(|choice| choice.model.is_default),
@@ -551,6 +552,31 @@ mod tests {
         );
         let already_absolute = r"C:\work\checkout\fixture.txt";
         assert_eq!(absolute(already_absolute, folder), already_absolute);
+    }
+
+    #[test]
+    fn refusal_rejects_a_disallowed_model() {
+        let model = |id: &str, allowed: bool| ModelChoiceView {
+            model: SettingOptionView {
+                resolved: None,
+                id: id.to_owned(),
+                label: id.to_owned(),
+                description: None,
+                is_default: false,
+                permission: None,
+                allowed,
+            },
+            efforts: Vec::new(),
+            runs_as: None,
+        };
+        let view = HarnessOptionsView {
+            harness_id: "codex".to_owned(),
+            models: vec![model("allowed-model", true), model("blocked-model", false)],
+            permission: None,
+            unavailable: None,
+        };
+        assert_eq!(view.refusal(Some("allowed-model"), None, None), None);
+        assert!(view.refusal(Some("blocked-model"), None, None).is_some());
     }
 
     #[test]

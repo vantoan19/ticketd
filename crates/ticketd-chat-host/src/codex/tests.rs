@@ -3636,6 +3636,58 @@ async fn a_usage_timeout_cannot_confirm_the_account_read_before_an_update() {
     assert!(usage.windows.is_empty());
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_startup_account_updated_notification_retries_usage_read_once() {
+    let (mut peer, io) = pipes();
+    let mut script: Vec<_> = fixture!("usage").lines().collect();
+    script.insert(
+        7,
+        r#"{"server":{"method":"account/updated","params":{"authMode":"chatgpt","planType":"plus"}}}"#,
+    );
+    script.extend([
+        r#"{"client":{"id":5,"method":"account/rateLimits/read","params":null}}"#,
+        r#"{"server":{"id":5,"result":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":12,"windowDurationMins":300}},"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":12,"windowDurationMins":300},"secondary":{"usedPercent":80,"windowDurationMins":10080,"resetsAt":1893456000}}}}}}"#,
+        r#"{"client":{"id":6,"method":"account/read","params":{"refreshToken":false}}}"#,
+        r#"{"server":{"id":6,"result":{"account":{"type":"chatgpt","email":"user@example.com","planType":"plus"},"userId":"private-account-id","requiresOpenaiAuth":true}}}"#,
+    ]);
+    peer.load(&script.join("\n"));
+    let (usage, ()) = tokio::join!(super::runtime::probe_usage(io, options()), async {
+        peer.play().await;
+        assert!(peer.stdin_closed().await);
+        peer.exit(0);
+    });
+
+    assert_eq!(usage.state, crate::UsageState::Reported);
+    assert!(!usage.windows.is_empty());
+    assert!(usage.identity.is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_repeated_account_updated_notification_still_returns_unavailable() {
+    let (mut peer, io) = pipes();
+    let mut script: Vec<_> = fixture!("usage").lines().collect();
+    script.insert(
+        7,
+        r#"{"server":{"method":"account/updated","params":{"authMode":"chatgpt","planType":"plus"}}}"#,
+    );
+    script.extend([
+        r#"{"client":{"id":5,"method":"account/rateLimits/read","params":null}}"#,
+        r#"{"server":{"method":"account/updated","params":{"authMode":"chatgpt","planType":"plus"}}}"#,
+        r#"{"server":{"id":5,"result":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":12,"windowDurationMins":300}}}}}"#,
+        r#"{"client":{"id":6,"method":"account/read","params":{"refreshToken":false}}}"#,
+        r#"{"server":{"id":6,"result":{"account":{"type":"chatgpt","email":"user@example.com","planType":"plus"},"userId":"private-account-id","requiresOpenaiAuth":true}}}"#,
+    ]);
+    peer.load(&script.join("\n"));
+    let (usage, ()) = tokio::join!(super::runtime::probe_usage(io, options()), async {
+        peer.play().await;
+        assert!(peer.stdin_closed().await);
+        peer.exit(0);
+    });
+
+    assert_eq!(usage.state, crate::UsageState::Unavailable);
+    assert!(usage.windows.is_empty());
+}
+
 // -- background terminals as background tasks ----------------------------------------
 
 mod background_tasks {
