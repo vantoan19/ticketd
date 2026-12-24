@@ -4,15 +4,20 @@
  * What an Automation agent may do. Anything not allowed here is denied; the
  * ticketd command line is always allowed and so is not a setting.
  */
-export type AutomationAgentTools = { read_files: boolean, edit_files: boolean, run_commands: boolean,
-/**
- * With `run_commands`, the agent may run any command. It is said outright,
- * never read from an empty list, so that a list two desktops shortened and
- * Workspace sync merged to nothing still allows nothing.
- */
-any_command: boolean,
-/**
- * With `run_commands` and without `any_command`, the only commands allowed.
- * Empty allows none.
- */
-allowed_commands: Array<string>, use_web: boolean, };
+export type AutomationAgentTools = {
+  read_files: boolean;
+  edit_files: boolean;
+  run_commands: boolean;
+  /**
+   * With `run_commands`, the agent may run any command. It is said outright,
+   * never read from an empty list, so that a list two desktops shortened and
+   * Workspace sync merged to nothing still allows nothing.
+   */
+  any_command: boolean;
+  /**
+   * With `run_commands` and without `any_command`, the only commands allowed.
+   * Empty allows none.
+   */
+  allowed_commands: Array<string>;
+  use_web: boolean;
+};

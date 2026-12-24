@@ -4,4 +4,9 @@ import type { BrowserSiteDecisionKind } from "./BrowserSiteDecisionKind";
 /**
  * One remembered answer. `scheme` is set only for `external-app`.
  */
-export type BrowserSiteDecision = { origin: string, kind: BrowserSiteDecisionKind, scheme: string | null, allowed: boolean, };
+export type BrowserSiteDecision = {
+  origin: string;
+  kind: BrowserSiteDecisionKind;
+  scheme: string | null;
+  allowed: boolean;
+};

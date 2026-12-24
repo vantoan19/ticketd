@@ -1095,6 +1095,54 @@
   display: none;
 }
 
+/* What went wrong with a save, above the edit bar: one white card as raised as the bar. */
+.document-workspace .floating-edit-feedback {
+  max-width: 560px;
+  border-radius: var(--radius-panel);
+  background: var(--popover);
+  box-shadow: var(--shadow-menu);
+}
+.document-workspace .floating-edit-position .floating-edit-feedback .ui-notice {
+  padding: 0;
+  border-radius: var(--radius-panel);
+  background: var(--popover);
+  box-shadow: none;
+}
+.document-workspace .floating-edit-feedback .ui-notice-title {
+  padding: 12px 16px 0;
+  font-weight: 500;
+}
+.document-workspace .floating-edit-feedback .ui-notice-error .ui-notice-title {
+  color: var(--destructive);
+}
+.document-workspace
+  .floating-edit-position
+  .floating-edit-feedback
+  .ui-notice
+  > .ui-notice-description {
+  padding: 16px;
+  color: var(--foreground);
+}
+.document-workspace
+  .floating-edit-position
+  .floating-edit-feedback
+  .ui-notice
+  > .ui-notice-title
+  + .ui-notice-description {
+  padding-top: 4px;
+}
+.document-workspace
+  .floating-edit-position
+  .floating-edit-feedback
+  .ui-notice
+  > .ui-notice-actions[data-slot="alert-actions"] {
+  margin: 0;
+  padding: 8px;
+}
+.document-workspace .floating-edit-feedback .ui-button-primary {
+  font-weight: 400;
+}
+
 .document-workspace .floating-edit-bar {
   height: auto;
   min-height: 38px;
@@ -2018,5 +2066,125 @@
   .document-bar .document-return .document-crumb-name,
   .document-bar .document-return ~ .document-crumb-sep {
     display: none;
+  }
+}
+
+/* Compare two versions: one block for each passage that differs, saved text left, the draft right. */
+.ui-dialog:has(.document-compare) {
+  width: min(760px, calc(100vw - 32px));
+  border-radius: var(--radius-tray);
+  box-shadow: var(--shadow-menu);
+}
+.ui-dialog:has(.document-compare) .dialog-shell-form > .absolute {
+  top: 12px;
+  right: 12px;
+}
+.ui-dialog:has(.document-compare) [aria-label="Close"] {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--muted-foreground);
+}
+.ui-dialog:has(.document-compare) [data-slot="dialog-shell-header"] {
+  padding: 16px 48px 0 16px;
+}
+.ui-dialog:has(.document-compare) [data-slot="dialog-title"] {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  letter-spacing: 0;
+}
+.ui-dialog:has(.document-compare) .dialog-shell-body {
+  padding: 16px;
+}
+.ui-dialog:has(.document-compare) .dialog-shell-footer {
+  gap: 8px 16px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--hairline);
+  background: var(--popover);
+}
+.document-compare {
+  display: grid;
+  gap: 24px;
+  color: var(--foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.document-compare section {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.document-compare h3 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+}
+.document-compare h3 span,
+.document-compare h3 em {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.document-compare h3 em {
+  margin-left: auto;
+  color: var(--icon-caution);
+  font-style: normal;
+}
+.document-compare section > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  border-radius: var(--radius-card);
+  background: var(--recessed);
+}
+.document-compare section > div > div {
+  min-width: 0;
+  padding: 12px;
+}
+.document-compare section > div > div + div {
+  border-left: 1px solid var(--border);
+}
+.document-compare b {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
+.document-compare p {
+  max-height: 240px;
+  margin: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.document-compare i {
+  color: var(--muted-foreground);
+  font-style: normal;
+}
+.document-compare mark {
+  border-radius: var(--radius-xs, 0);
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+  color: inherit;
+}
+.document-compare .document-compare-rest {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+:root.dark .document-compare section > div {
+  background: var(--popover);
+}
+@media (max-width: 640px) {
+  .document-compare section > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .document-compare section > div > div + div {
+    border-top: 1px solid var(--border);
+    border-left: 0;
   }
 }

@@ -16,69 +16,90 @@ import type { SettingsView } from "./SettingsView";
 import type { Steering } from "./Steering";
 import type { SubAgentView } from "./SubAgentView";
 
-export type ChatState = { id: string, title: string, harness: HarnessRef, codex_account?: CodexAccountView, folder: Folder, retention: string, activity: string,
-/**
- * `false` while only sub-agents run: no turn does. Absent otherwise (a turn runs, or
- * nothing does).
- */
-turn_running?: boolean,
-/**
- * Set while ticketd holds a note on lost sub-agents for the next message.
- */
-restart_notice?: RestartNotice, problem: Problem | null,
-/**
- * A storage failure when another problem already has the main notice.
- */
-storage_problem?: Problem, doing: Doing | null,
-/**
- * Working while the harness session opens: "resume" or "start".
- */
-opening: string | null, catching_up: boolean, steering: Steering,
-/**
- * Stop was asked for and the harness has not ended the turn; Stop waits. Not set
- * once the wait ran out unconfirmed, so Stop can be asked for again.
- */
-stopping: boolean, saving_history?: boolean,
-/**
- * Stop can retry cleanup after the Chat goes idle.
- */
-can_retry_stop?: boolean, links: Array<LinkedRecord>, queue: Array<Queued>, queue_paused: boolean, workflow_guide?: ChatWorkflowGuideStatus, workflow_guide_source?: EffectiveGuideSource,
-/**
- * How full the live session's context window is, when the harness reported it.
- */
-context: ContextView | null,
-/**
- * The live session's settings, when the harness reported them.
- */
-settings: SettingsView | null,
-/**
- * The last turn ended after the person last saw the Chat, or they marked it unread.
- */
-unseen: boolean, muted: boolean, pinned?: boolean,
-/**
- * There is something to type into: the Chat is not in trash, and neither its
- * folder nor its session is gone.
- */
-has_composer: boolean, automation_ended_without_work?: boolean,
-/**
- * The last transcript item the person had in view: the New marker goes after it.
- */
-read_through: string | null,
-/**
- * Linked records now in the trash: a mention of one reads "(in Trash)".
- */
-trashed_links: Array<string>,
-/**
- * The slash commands the live session's harness lists, for the `/` menu.
- */
-commands: Array<CommandView>,
-/**
- * Every sub-agent of the Chat, oldest first: the one place a sub-agent's title, type,
- * model, brief and latest status live. Rows and items name one by its `id`.
- */
-sub_agents: Array<SubAgentView>,
-/**
- * Every background task of the Chat, oldest first; absent while there is none.
- * Rows name their owner by `SubAgentView::id` (`None`: the main agent).
- */
-background_tasks?: Array<BackgroundTaskView>, };
+export type ChatState = {
+  id: string;
+  title: string;
+  harness: HarnessRef;
+  codex_account?: CodexAccountView;
+  folder: Folder;
+  retention: string;
+  activity: string;
+  /**
+   * `false` while only sub-agents run: no turn does. Absent otherwise (a turn runs, or
+   * nothing does).
+   */
+  turn_running?: boolean;
+  /**
+   * Set while ticketd holds a note on lost sub-agents for the next message.
+   */
+  restart_notice?: RestartNotice;
+  problem: Problem | null;
+  /**
+   * A storage failure when another problem already has the main notice.
+   */
+  storage_problem?: Problem;
+  doing: Doing | null;
+  /**
+   * Working while the harness session opens: "resume" or "start".
+   */
+  opening: string | null;
+  catching_up: boolean;
+  steering: Steering;
+  /**
+   * Stop was asked for and the harness has not ended the turn; Stop waits. Not set
+   * once the wait ran out unconfirmed, so Stop can be asked for again.
+   */
+  stopping: boolean;
+  saving_history?: boolean;
+  /**
+   * Stop can retry cleanup after the Chat goes idle.
+   */
+  can_retry_stop?: boolean;
+  links: Array<LinkedRecord>;
+  queue: Array<Queued>;
+  queue_paused: boolean;
+  workflow_guide?: ChatWorkflowGuideStatus;
+  workflow_guide_source?: EffectiveGuideSource;
+  /**
+   * How full the live session's context window is, when the harness reported it.
+   */
+  context: ContextView | null;
+  /**
+   * The live session's settings, when the harness reported them.
+   */
+  settings: SettingsView | null;
+  /**
+   * The last turn ended after the person last saw the Chat, or they marked it unread.
+   */
+  unseen: boolean;
+  muted: boolean;
+  pinned?: boolean;
+  /**
+   * There is something to type into: the Chat is not in trash, and neither its
+   * folder nor its session is gone.
+   */
+  has_composer: boolean;
+  automation_ended_without_work?: boolean;
+  /**
+   * The last transcript item the person had in view: the New marker goes after it.
+   */
+  read_through: string | null;
+  /**
+   * Linked records now in the trash: a mention of one reads "(in Trash)".
+   */
+  trashed_links: Array<string>;
+  /**
+   * The slash commands the live session's harness lists, for the `/` menu.
+   */
+  commands: Array<CommandView>;
+  /**
+   * Every sub-agent of the Chat, oldest first: the one place a sub-agent's title, type,
+   * model, brief and latest status live. Rows and items name one by its `id`.
+   */
+  sub_agents: Array<SubAgentView>;
+  /**
+   * Every background task of the Chat, oldest first; absent while there is none.
+   * Rows name their owner by `SubAgentView::id` (`None`: the main agent).
+   */
+  background_tasks?: Array<BackgroundTaskView>;
+};

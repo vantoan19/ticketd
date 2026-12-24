@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Database, RefreshCw, Settings, TriangleAlert } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { formatSize } from "@/features/attachments/format-size";
@@ -109,11 +109,16 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
   const identity = {
     id: "workspace-sync",
     name,
-    icon: provider === "s3" ? <Database /> : driveIcon,
+    icon:
+      provider === "s3" ? (
+        <DesktopIcon name="Database" size="inherit" />
+      ) : (
+        driveIcon
+      ),
   };
   const settingsLink = {
     label: "Settings",
-    icon: <Settings aria-hidden="true" />,
+    icon: <DesktopIcon name="Settings" size="inherit" />,
     onClick: () => openSettings(),
   };
   if (!status)
@@ -238,7 +243,13 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
   const primary: SyncStatusCard["primary"] = canReview
     ? {
         label: "Review",
-        icon: <TriangleAlert data-icon="inline-start" aria-hidden="true" />,
+        icon: (
+          <DesktopIcon
+            name="TriangleAlert"
+            size="inherit"
+            data-icon="inline-start"
+          />
+        ),
         onClick: openReview,
         closeOnSelect: true,
       }
@@ -268,7 +279,13 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
         ? undefined
         : {
             label: "Sync now",
-            icon: <RefreshCw data-icon="inline-start" aria-hidden="true" />,
+            icon: (
+              <DesktopIcon
+                name="RefreshCw"
+                size="inherit"
+                data-icon="inline-start"
+              />
+            ),
             onClick: syncNow,
             busy: working,
           };
@@ -278,6 +295,7 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
       : "Open in AWS console";
   const folderLink =
     !activeUpload &&
+    !status.recovery &&
     status.folder &&
     (provider === "google_drive" || details?.console)
       ? {
@@ -292,7 +310,7 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
         settingsLink,
         {
           label: "Sync now",
-          icon: <RefreshCw aria-hidden="true" />,
+          icon: <DesktopIcon name="RefreshCw" size="inherit" />,
           onClick: syncNow,
           closeOnSelect: false,
           busy: working,
