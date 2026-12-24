@@ -32,6 +32,13 @@
   .ticket-latest-actions:has(.ticket-reply) {
     padding-inline-start: 0;
   }
+  .ticket-decision-sheet:has(> .ticket-report-byline .harness-mark)
+    .ticket-latest-actions:has(.ticket-reply)
+    .ticket-report-proof {
+    padding-inline-start: calc(
+      var(--report-byline-mark-size) + var(--report-byline-gap)
+    );
+  }
 }
 :where(.ticket-detail[data-width~="max-480"]) .ticket-decision-card {
   --report-byline-mark-size: 0px;
@@ -87,6 +94,9 @@
   margin-inline-start: auto;
 }
 
+.ticket-latest-actions:has(.ticket-reply) {
+  row-gap: 8px;
+}
 .ticket-latest-actions .ticket-reply {
   flex: 1 0 100%;
 }
