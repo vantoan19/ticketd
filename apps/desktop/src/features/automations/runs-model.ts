@@ -1,3 +1,4 @@
+import { duration } from "@/features/chats/model";
 import type { FlowStep } from "@/features/automations/canvas-layout";
 import {
   stepPaths,
@@ -180,3 +181,17 @@ export function runsByNeed<Run extends AutomationRun>(runs: Run[]) {
     .map((label) => ({ label, runs: inGroup(label) }))
     .filter((group) => group.runs.length > 0);
 }
+
+/** The time between two moments, or nothing while either is missing. */
+export const took = (from: string | null, to: string | null) =>
+  from && to ? duration(Date.parse(to) - Date.parse(from)) : null;
+
+/**
+ * A step whose Chat the person replied in: the run ended there, and nothing
+ * about it failed.
+ */
+export const wasTakenOver = (
+  run: AutomationRunDetail,
+  record: AutomationRunDetail["steps"][number],
+) =>
+  run.status === "taken_over" && record.status === "failed" && !!record.chat_id;
