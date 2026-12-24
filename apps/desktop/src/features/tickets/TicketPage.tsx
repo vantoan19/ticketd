@@ -824,9 +824,22 @@ export function TicketPage({
                 select={select}
                 onMention={onMention}
                 subticketSection={subticketSection}
-                railLead={properties}
+                railLead={(subtickets) => (
+                  <>
+                    {properties(subtickets)}
+                    <TicketOutline
+                      column={readingColumn}
+                      ticketId={ticket.id}
+                      placement="lead"
+                    />
+                  </>
+                )}
               />
-              <TicketOutline column={readingColumn} ticketId={ticket.id} />
+              <TicketOutline
+                column={readingColumn}
+                ticketId={ticket.id}
+                placement="trailing"
+              />
             </>
           ) : (
             properties()

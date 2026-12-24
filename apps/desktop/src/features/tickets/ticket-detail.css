@@ -1040,3 +1040,7 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+.ticket-detail-rail .ticket-outline-header .ticket-outline-count {
+  padding-inline-end: 8px;
+  color: var(--muted-foreground);
+}
