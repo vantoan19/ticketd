@@ -1,3 +1,4 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Background,
@@ -12,7 +13,6 @@ import {
   type ReactFlowInstance,
   type Viewport,
 } from "@xyflow/react";
-import { FileText, Layers } from "lucide-react";
 import {
   GRAPH_ZOOM,
   useViewportGlide,
@@ -67,7 +67,7 @@ function fitPadding(width: number) {
   return {
     top: 52,
     right: Math.round(24 * scale),
-    bottom: 56,
+    bottom: 60,
     left: Math.round(24 * scale),
   };
 }
@@ -135,9 +135,9 @@ function CardNode({ data }: NodeProps<Node<CardData>>) {
     <GraphNodeCard
       icon={
         data.kind === "plan" ? (
-          <Layers aria-hidden="true" />
+          <DesktopIcon name="Layers" size="inherit" />
         ) : data.kind === "document" ? (
-          <FileText aria-hidden="true" />
+          <DesktopIcon name="FileText" size="inherit" />
         ) : (
           <StatusIcon status={data.status || "Todo"} size={14} decorative />
         )
@@ -625,8 +625,17 @@ export function ContextGraphCanvas({
   const lit = useMemo(() => {
     if (!focusId) return null;
     const island = islands?.find((each) => each.id === focusId);
-    return new Set([focusId, ...(island?.memberIds ?? [])]);
-  }, [focusId, islands]);
+    if (island) return new Set([focusId, ...(island.memberIds ?? [])]);
+    // A card keeps what it touches readable too.
+    return new Set([
+      focusId,
+      ...edges.flatMap((edge) =>
+        edge.source === focusId || edge.target === focusId
+          ? [edge.source, edge.target]
+          : [],
+      ),
+    ]);
+  }, [edges, focusId, islands]);
   // Lines bend around the cards in their way. That depends only on where the
   // cards are, so selecting a card does not route every line again.
   const cardRects = useMemo(() => {

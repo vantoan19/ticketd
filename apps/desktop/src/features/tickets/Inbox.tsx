@@ -1021,6 +1021,8 @@ function InboxContent({
     try {
       const fresh = (await attention.readLatest?.(isCurrentVisit)) ?? attention;
       if (!isCurrentVisit()) return;
+      // Stepping on is the person asking for the list as it is now.
+      arrivalHold.release();
       if (next) {
         focusSelection.current = focusRow && next.kind === "entry";
         openSelection(next, fresh);
@@ -1207,7 +1209,7 @@ function InboxContent({
       >
         {loading && !entries.length && !error && (
           <WaitingGate when={waitingInbox}>
-            <LoadingRows kind="inbox" />
+            <LoadingRows kind="inbox" label="Loading Inbox" />
           </WaitingGate>
         )}
         {error &&

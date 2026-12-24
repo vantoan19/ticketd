@@ -317,6 +317,17 @@
 :where([data-width~="max-619"]) .ticket-row-tags-lane {
   display: none;
 }
+.ticket-list:where([data-width~="max-619"]) .ui-item-ledger .ticket-row {
+  grid-template-columns:
+    28px minmax(60px, max-content) minmax(0, 1fr)
+    var(--ticket-state-width) 0 0 minmax(36px, max-content);
+}
+/* A row with nothing to say about its state gives the column to the title. */
+.ticket-list:where([data-width~="max-619"])
+  li.ui-item-ledger:not(:has(.ticket-row-work))
+  .ticket-row:not(:has(.ticket-row-state-content, .ticket-pr-attention-icon)) {
+  --ticket-state-width: 0px;
+}
 :where([data-width~="max-619"]) .ticket-row-state {
   margin-left: 16px;
 }
@@ -524,7 +535,9 @@
   height: var(--pane-header-height);
   min-height: var(--pane-header-height);
   padding-block: 0;
+  padding-inline: 12px;
   margin-block-end: 36px;
+  box-shadow: none;
 }
 .ticket-workspace
   .ticket-list:where([data-width~="max-640"])
@@ -556,8 +569,16 @@
   inset-block-start: var(--pane-header-height);
   inset-inline: 0;
   height: 36px;
-  padding-inline: 10px;
+  align-items: flex-start;
+  margin: 0;
+  padding: 0 4px;
   box-shadow: inset 0 -1px 0 0 var(--header-boundary);
+}
+.ticket-workspace
+  .ticket-list:where([data-width~="max-640"])
+  .ui-pane-header
+  .ticket-availability::before {
+  content: none;
 }
 .ticket-workspace
   .ticket-list:where([data-width~="max-640"])
@@ -566,9 +587,39 @@
   )
   [data-unlocks] {
   position: absolute;
-  inset-block-start: calc(var(--pane-header-height) + 4px);
+  inset-block-start: var(--pane-header-height);
   inset-inline-end: 4px;
   z-index: 1;
+}
+/* The strip has room for the word the icon stands for. */
+.ticket-workspace
+  .ticket-list:where([data-width~="max-640"])
+  .ui-pane-header-responsive
+  [data-unlocks][aria-label="Unlocks"] {
+  width: auto;
+  padding-inline: 4px;
+  gap: 4px;
+}
+.ticket-workspace
+  .ticket-list:where([data-width~="max-640"])
+  .ui-pane-header-responsive
+  [data-unlocks][aria-label="Unlocks"]::after {
+  content: "Unlocks";
+}
+/* Beside its reader the List names its layout by the icon alone. */
+.ticket-workspace
+  .ticket-list:where([data-width~="max-450"])
+  .ui-pane-header-actions
+  [data-view-picker] {
+  min-width: 30px;
+  width: 30px;
+  margin-inline-start: 4px;
+  padding: 0;
+}
+.ticket-list:where([data-width~="max-450"])
+  [data-view-picker]
+  > svg:last-child {
+  display: none;
 }
 
 .ticket-rows .ticket-tag-icon-only .ticket-tag-marker > svg {
@@ -814,12 +865,13 @@
 .ticket-rows[data-trash] {
   --ticket-row-height: 52px;
 }
-.ticket-rows[data-trash] .ticket-row-tags-lane {
+.ticket-rows[data-trash] .ticket-row-tags-lane,
+.ticket-rows[data-trash] .ticket-list-primary-icon {
   top: 14px;
 }
 /* Phone widths trade the side gutters for the title. */
 .ticket-list:where([data-width~="max-619"]) .ticket-rows {
-  --ticket-select-width: 24px;
+  --ticket-select-width: 21px;
 }
 .ticket-list:where([data-width~="max-619"]) .ticket-rows > li.ui-item-ledger {
   padding-inline: 8px 12px;

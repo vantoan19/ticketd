@@ -419,10 +419,9 @@ test("an item created while the graph is open is added, not left counted but uns
     onOpen: vi.fn(),
   };
   const { rerender } = render(<WorkspaceGraph {...props} revision={0} />);
-  await screen.findByText(/Showing 1 of 1 item/);
+  await screen.findByText("1 item · 0 connections");
   rerender(<WorkspaceGraph {...props} revision={1} />);
-  await screen.findByText(/Showing 2 of 2 items/);
-  expect(screen.getByText("2 items · 0 connections")).toBeTruthy();
+  await screen.findByText("2 items · 0 connections");
   expect(screen.getByRole("button", { name: "Untitled" })).toBeTruthy();
 });
 

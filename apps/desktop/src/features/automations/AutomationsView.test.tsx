@@ -846,7 +846,7 @@ test("a list row says how the Automation's latest run stands, and Off for one th
   );
   const [on, off] = within(rows).getAllByRole("button");
   expect(on?.querySelector(".chat-row-time")?.textContent).not.toBe("");
-  expect(off?.querySelector(".chat-row-sub")?.textContent).toMatch(/^Off/);
+  expect(off?.querySelector(".chat-row-sub")?.textContent).toMatch(/Off$/);
 });
 
 test("the Automation library moves focus without opening and returns it after closing", async () => {
@@ -884,7 +884,7 @@ test("the Automation library says why a draft is off before it is opened", async
   const row = await screen.findByRole("button", {
     name: /^Triage new tickets/,
   });
-  expect(within(row).getByText("Choose an agent")).toBeTruthy();
+  expect(within(row).getByText("Needs setup")).toBeTruthy();
   expect(within(row).getByText("ready-for-triage")).toBeTruthy();
 });
 
@@ -1187,10 +1187,9 @@ test("a list row names a status trigger with what changes, and gives every name 
     await screen.findByRole("list", { name: "Automations" }),
   ).findByRole("button");
   expect(row.querySelector(".chat-row-title")?.textContent).toBe(long);
-  expect(row.querySelector(".auto-row-start")?.textContent).toBe(
+  expect(row.querySelector(".chat-row-sub > span")?.textContent).toBe(
     "Status → Done",
   );
-  expect(row.querySelector(".auto-row-start svg")).toBeTruthy();
 
   await selectAutomationView("Agents");
   const agent = await within(

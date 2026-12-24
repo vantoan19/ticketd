@@ -998,3 +998,45 @@
   > svg:last-child {
   opacity: 1;
 }
+.duplicate-leave-reference {
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ui-dialog:has(.duplicate-leave-reference) .dialog-shell-footer {
+  border-top-color: var(--header-boundary);
+}
+.ticket-rail-property .rail-row .status-glyph[data-status="Duplicate"] {
+  color: var(--foreground);
+}
+.ticket-wait {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin-block-start: 24px;
+  padding: 12px 16px;
+  border-radius: var(--radius-card);
+  background: var(--recessed);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-align: start;
+}
+.ticket-wait > svg:first-child {
+  color: var(--error-foreground);
+}
+.ticket-wait > svg:last-child {
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+}
+.ticket-wait-text {
+  display: grid;
+  gap: 2px;
+}
+.ticket-wait-text strong {
+  font-weight: 500;
+}
+.ticket-wait:hover .ticket-wait-text > span {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

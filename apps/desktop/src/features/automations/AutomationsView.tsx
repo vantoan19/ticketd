@@ -12,14 +12,10 @@ import {
   ArrowRight,
   Bot,
   CalendarClock,
-  ChevronDown,
   FlaskConical,
   History,
-  Play,
-  SquarePen,
   Tag,
   Workflow,
-  Zap,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
@@ -69,7 +65,11 @@ import { RunNavigation } from "@/features/automations/navigation";
 import { RunView } from "@/features/automations/RunView";
 import { runStatusText } from "@/features/automations/runs-model";
 import { chatTime } from "@/features/chats/model";
-import { StatusIcon } from "@/features/tickets/StatusIcon";
+import { LONG_LIST } from "@/features/automations/runs-model";
+import {
+  DesktopIcon,
+  type DesktopIconName,
+} from "@/components/ui/desktop-icon";
 import { useNarrowPane } from "@/features/tickets/useNarrowPane";
 import { useOnWorkspaceChange } from "@/lib/workspace-change";
 import { emptyCopy } from "@/lib/empty-copy";
@@ -115,55 +115,62 @@ const PANEL_STYLE = {
 
 /** What starts an Automation, as its list row says it. */
 function startedBy(trigger: Automation["trigger"]) {
-  if (!trigger) return <span>no trigger yet</span>;
+  if (!trigger) return "no trigger yet";
   if (trigger.kind === "tag_added" || trigger.kind === "tag_removed") {
     const tag = trigger.tag.trim();
-    return (
-      <span className="auto-row-start">
-        <Tag size={12} aria-hidden />
-        {!tag
-          ? "no tag yet"
-          : trigger.kind === "tag_added"
-            ? tag
-            : `${tag} removed`}
-      </span>
-    );
+    if (!tag) return "no tag yet";
+    return trigger.kind === "tag_added" ? tag : `${tag} removed`;
   }
-  if (trigger.kind === "schedule")
-    return (
-      <span className="auto-row-start">
-        <CalendarClock size={12} aria-hidden />
-        {scheduleText(trigger.schedule)}
-      </span>
-    );
-  if (trigger.kind === "by_hand")
-    return (
-      <span className="auto-row-start">
-        <Play size={12} aria-hidden />
-        By hand
-      </span>
-    );
-  if (trigger.kind === "status_changed" && trigger.to)
-    return (
-      <span className="auto-row-start">
-        <StatusIcon status={trigger.to} size={12} decorative />
-        Status → {trigger.to}
-      </span>
-    );
-  return (
-    <span className="auto-row-start">
-      <Zap size={12} aria-hidden />
-      {trigger.kind === "status_changed"
-        ? "no status yet"
-        : ROW_TRIGGERS[trigger.kind]}
-    </span>
-  );
+  if (trigger.kind === "schedule") return scheduleText(trigger.schedule);
+  if (trigger.kind === "by_hand") return "By hand";
+  if (trigger.kind === "status_changed")
+    return trigger.to ? `Status → ${trigger.to}` : "no status yet";
+  return ROW_TRIGGERS[trigger.kind];
+}
+
+/** The mark of an Automation's row: what starts it. */
+function triggerIcon(trigger: Automation["trigger"]): DesktopIconName {
+  switch (trigger?.kind) {
+    case "by_hand":
+      return "Play";
+    case "schedule":
+      return "CalendarClock";
+    case "tag_added":
+    case "tag_removed":
+      return "Tag";
+    case "ticket_created":
+    case "ticket_updated":
+    case "activity_created":
+      return "Zap";
+    default:
+      return "Workflow";
+  }
 }
 const ROW_TRIGGERS = {
   ticket_created: "Ticket created",
   ticket_updated: "Ticket updated",
   activity_created: "Update posted",
 } as const;
+
+/**
+ * A long library under what it asks of the person: the ones that cannot run
+ * yet, the ones that can, and the ones switched off. A short one is one list.
+ */
+function libraryGroups(automations: Automation[]) {
+  if (automations.length <= LONG_LIST) return undefined;
+  const group = (automation: Automation) =>
+    automation.problems.length > 0
+      ? "Needs you"
+      : !automation.enabled && automation.trigger?.kind !== "by_hand"
+        ? "Off"
+        : "On";
+  return (["Needs you", "On", "Off"] as const)
+    .map((label) => ({
+      label,
+      automations: automations.filter((item) => group(item) === label),
+    }))
+    .filter((item) => item.automations.length > 0);
+}
 
 /**
  * The Automations screen, in the Chats list-and-detail split. The list header
@@ -303,9 +310,12 @@ export function AutomationsView({
 
   const openId = openIds[tab];
   const automationList = useRef<HTMLUListElement>(null);
+  const groups = libraryGroups(automations ?? []);
   const automationFocus = useGroupedListFocus(
     automationList,
-    automations?.map((automation) => automation.id) ?? [],
+    (groups?.flatMap((group) => group.automations) ?? automations ?? []).map(
+      (automation) => automation.id,
+    ),
     "list-move",
     openIds.automations ?? undefined,
   );
@@ -551,6 +561,105 @@ export function AutomationsView({
       ))}
     </div>
   );
+  const automationRow = (automation: Automation) => {
+    // Runs arrive newest first: the first of its runs is the latest.
+    const latest = runs?.find((item) => item.automation_id === automation.id);
+    const byHand = automation.trigger?.kind === "by_hand";
+    const problem = automation.problems[0]?.message;
+    // Off says so; one that can run says how its latest run stands.
+    const state = automation.arrived_off
+      ? "Off on this desktop"
+      : !automation.enabled && !byHand
+        ? "Off"
+        : latest
+          ? runStatusText(latest)
+          : byHand
+            ? null
+            : "On";
+    return (
+      <li key={automation.id}>
+        <ContextMenuTarget
+          label={`${automation.name.trim() || "New Automation"} actions`}
+          selected={automation.id === openId}
+          menu={() => (
+            <AutomationRowActions
+              automation={automation}
+              stopsRuns={
+                runs?.some(
+                  (item) =>
+                    item.automation_id === automation.id &&
+                    (item.status === "queued" || item.status === "running"),
+                ) ?? false
+              }
+              onOpen={() => setOpenId(automation.id)}
+              onSetEnabled={(enabled) =>
+                enabled
+                  ? void setEnabled(automation.id, true)
+                  : askFromRow(automation, "turn-off")
+              }
+              onRename={() =>
+                setRowDialog({
+                  kind: "rename",
+                  automation,
+                  name: automation.name,
+                })
+              }
+              onDuplicate={() =>
+                void added(automationsClient.duplicateAutomation(automation.id))
+              }
+              onDelete={() => askFromRow(automation, "delete")}
+            />
+          )}
+        >
+          <Item asChild variant="navigator">
+            <button
+              type="button"
+              className="chat-row"
+              data-automation-id={automation.id}
+              data-needs-setup={problem ? "" : undefined}
+              {...automationFocus.item(automation.id)}
+              // One that is run by hand is neither on nor off.
+              data-off={
+                (!automation.enabled &&
+                  automation.trigger?.kind !== "by_hand") ||
+                undefined
+              }
+              aria-current={automation.id === openId ? "true" : undefined}
+              onClick={() => setOpenId(automation.id)}
+            >
+              <span className="chat-row-mark">
+                <DesktopIcon name={triggerIcon(automation.trigger)} size={15} />
+              </span>
+              <Tooltip
+                overflowOnly
+                content={automation.name.trim() || "New Automation"}
+              >
+                <span className="chat-row-title">
+                  {automation.name.trim() || "New Automation"}
+                </span>
+              </Tooltip>
+              <span className="chat-row-time">
+                {latest && chatTime(latest.created_at)}
+              </span>
+              <span className="chat-row-sub">
+                <span>{startedBy(automation.trigger)}</span>
+                {problem ? (
+                  <Tooltip overflowOnly content={problem}>
+                    <span className="mgmt-automation-state">Needs setup</span>
+                  </Tooltip>
+                ) : (
+                  state && (
+                    <span className="mgmt-automation-state">{state}</span>
+                  )
+                )}
+              </span>
+            </button>
+          </Item>
+        </ContextMenuTarget>
+      </li>
+    );
+  };
+
   const listPane = (
     <section
       className="ticket-list chat-pane auto-list-pane"
@@ -565,7 +674,7 @@ export function AutomationsView({
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="sm">
                   <span className="truncate">{title}</span>
-                  <ChevronDown aria-hidden />
+                  <DesktopIcon name="ChevronDown" size={14} />
                   {needsYou && (
                     <>
                       <StatusDot tone="attention" size={6} />
@@ -621,7 +730,7 @@ export function AutomationsView({
           actions={
             tab === "agents" ? (
               <IconButton label="New agent" onClick={() => void createAgent()}>
-                <SquarePen aria-hidden />
+                <DesktopIcon name="SquarePen" size={15} />
               </IconButton>
             ) : (
               tab === "automations" && (
@@ -629,7 +738,7 @@ export function AutomationsView({
                   label="New Automation"
                   onClick={() => void createAutomation()}
                 >
-                  <SquarePen aria-hidden />
+                  <DesktopIcon name="SquarePen" size={15} />
                 </IconButton>
               )
             )
@@ -665,109 +774,23 @@ export function AutomationsView({
             aria-label="Automations"
             {...(!empty && enter(1))}
           >
-            {automations?.map((automation) => {
-              // Runs arrive newest first: the first of its runs is the latest.
-              const latest = runs?.find(
-                (item) => item.automation_id === automation.id,
-              );
-              const byHand = automation.trigger?.kind === "by_hand";
-              const problem = automation.problems[0]?.message;
-              // Off says so; one that can run says how its latest run stands.
-              const state = automation.arrived_off
-                ? "Off on this desktop"
-                : !automation.enabled && !byHand
-                  ? "Off"
-                  : latest
-                    ? runStatusText(latest)
-                    : byHand
-                      ? null
-                      : "On";
-              return (
-                <li key={automation.id}>
-                  <ContextMenuTarget
-                    label={`${automation.name.trim() || "New Automation"} actions`}
-                    selected={automation.id === openId}
-                    menu={() => (
-                      <AutomationRowActions
-                        automation={automation}
-                        stopsRuns={
-                          runs?.some(
-                            (item) =>
-                              item.automation_id === automation.id &&
-                              (item.status === "queued" ||
-                                item.status === "running"),
-                          ) ?? false
-                        }
-                        onOpen={() => setOpenId(automation.id)}
-                        onSetEnabled={(enabled) =>
-                          enabled
-                            ? void setEnabled(automation.id, true)
-                            : askFromRow(automation, "turn-off")
-                        }
-                        onRename={() =>
-                          setRowDialog({
-                            kind: "rename",
-                            automation,
-                            name: automation.name,
-                          })
-                        }
-                        onDuplicate={() =>
-                          void added(
-                            automationsClient.duplicateAutomation(
-                              automation.id,
-                            ),
-                          )
-                        }
-                        onDelete={() => askFromRow(automation, "delete")}
-                      />
-                    )}
-                  >
-                    <Item asChild variant="navigator">
-                      <button
-                        type="button"
-                        className="chat-row"
-                        data-automation-id={automation.id}
-                        {...automationFocus.item(automation.id)}
-                        // One that is run by hand is neither on nor off.
-                        data-off={
-                          (!automation.enabled &&
-                            automation.trigger?.kind !== "by_hand") ||
-                          undefined
-                        }
-                        aria-current={
-                          automation.id === openId ? "true" : undefined
-                        }
-                        onClick={() => setOpenId(automation.id)}
-                      >
-                        <span className="chat-row-mark">
-                          <Workflow size={14} aria-hidden />
+            {groups
+              ? groups.map((group) => (
+                  <li key={group.label}>
+                    <section aria-label={group.label}>
+                      <h3 className="auto-group">
+                        {group.label}
+                        <span className="auto-group-count">
+                          {group.automations.length}
                         </span>
-                        <Tooltip
-                          overflowOnly
-                          content={automation.name.trim() || "New Automation"}
-                        >
-                          <span className="chat-row-title">
-                            {automation.name.trim() || "New Automation"}
-                          </span>
-                        </Tooltip>
-                        <span className="chat-row-time">
-                          {latest && chatTime(latest.created_at)}
-                        </span>
-                        <span className="chat-row-sub">
-                          {state && <span>{state}</span>}
-                          {problem && (
-                            <Tooltip overflowOnly content={problem}>
-                              <span className="truncate">{problem}</span>
-                            </Tooltip>
-                          )}
-                          {startedBy(automation.trigger)}
-                        </span>
-                      </button>
-                    </Item>
-                  </ContextMenuTarget>
-                </li>
-              );
-            })}
+                      </h3>
+                      <ul aria-label={`Automations, ${group.label}`}>
+                        {group.automations.map(automationRow)}
+                      </ul>
+                    </section>
+                  </li>
+                ))
+              : automations?.map(automationRow)}
           </ul>
         </>
       ) : (
@@ -888,16 +911,21 @@ export function AutomationsView({
           {!narrow && examples}
         </div>
       ) : (
-        <EmptyState
-          size="hint"
-          title={
-            tab === "runs"
-              ? "Open a run to see its steps."
+        <div className="auto-no-selection">
+          <DesktopIcon
+            name={
+              tab === "runs" ? "History" : tab === "agents" ? "Bot" : "Workflow"
+            }
+            size="inherit"
+          />
+          <p>
+            {tab === "runs"
+              ? "Select a run to see its steps and timeline."
               : tab === "agents"
-                ? "Open an agent, or make a new one."
-                : "Open an Automation, or make a new one."
-          }
-        />
+                ? "Select an agent to see its settings."
+                : "Select an Automation to see its steps and runs."}
+          </p>
+        </div>
       )}
     </section>
   );

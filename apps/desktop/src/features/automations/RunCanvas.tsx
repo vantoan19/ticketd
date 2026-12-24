@@ -29,6 +29,7 @@ import type {
 import {
   CARD_ICONS,
   cardColor,
+  cardWords,
   cardName,
   openCard,
   PATH_LABEL_SHAPE,
@@ -105,6 +106,7 @@ type RunCardData = {
 function RunCardNode({ data }: NodeProps<Node<RunCardData>>) {
   const { card, place, state, since, selected, onSelect, keyboard } = data;
   const Icon = CARD_ICONS[card.icon];
+  const words = cardWords(card);
   const label = state && STEP_STATE_LABELS[state];
   const name = [cardName(card), place, label].filter(Boolean).join(", ");
   return (
@@ -129,8 +131,8 @@ function RunCardNode({ data }: NodeProps<Node<RunCardData>>) {
             <Icon size={16} aria-hidden />
           </span>
           <span className="flow-card-text">
-            <span className="flow-card-kind">{card.kind}</span>
-            <span className="flow-card-title">{card.shown ?? card.title}</span>
+            <span className="flow-card-kind">{words.kind}</span>
+            <span className="flow-card-title">{words.title}</span>
             {card.detail && (
               <span className="flow-card-detail">{card.detail}</span>
             )}

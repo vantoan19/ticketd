@@ -2441,11 +2441,11 @@ function RecoveredDocumentEditor({
                   trailing={
                     <Button
                       type="button"
-                      size="sm"
+                      size="compact"
                       disabled={transitioning}
                       onClick={toggleTrash}
                     >
-                      <DesktopIcon name="RotateCcw" />
+                      <DesktopIcon name="RotateCcw" size={14} />
                       Restore
                     </Button>
                   }
