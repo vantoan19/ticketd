@@ -335,6 +335,12 @@
   .inbox-triage-summary {
   padding-inline-start: 0;
 }
+:where(.ticket-detail[data-width~="max-480"])
+  .inbox-triage-card[data-mark]
+  > [data-triage-proof] {
+  margin-inline-start: -4px;
+  max-width: 100%;
+}
 .inbox-chat-detail {
   display: flex;
   flex-direction: column;

@@ -503,7 +503,7 @@ export function TicketPage({
         />
       )}
       {trashVisible && (
-        <Alert role="status">
+        <Alert role="status" data-trash-notice="">
           <AlertDescription>In Trash. Relationships are kept.</AlertDescription>
           <AlertActions
             trailing={

@@ -699,8 +699,32 @@
 }
 .take-ownership-effects {
   display: grid;
-  grid-template-columns: 62px minmax(0, 1fr);
-  gap: 8px 12px;
+  grid-template-columns: 80px minmax(0, 1fr);
+  gap: 12px 8px;
+  margin: 0;
+  padding: 12px;
+  border-radius: var(--radius-card);
+  background: var(--recessed);
+}
+.take-ownership-effects dt {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+/* Take ownership: the design's width and spacing. */
+.ui-dialog:has(.take-ownership-effects) {
+  width: min(500px, calc(100vw - 32px));
+}
+.dialog-shell-body:has(> .take-ownership-effects) {
+  gap: 12px;
+}
+.take-ownership-effects + .source-caption {
+  margin: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.take-ownership-effects dd {
   margin: 0;
 }
 .source-caption {
@@ -1115,4 +1139,7 @@
   margin-inline-start: 8px;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+.take-ownership-effects + .source-caption .source-number {
+  color: var(--foreground);
 }
