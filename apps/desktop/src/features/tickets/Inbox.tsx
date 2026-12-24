@@ -29,7 +29,6 @@ import {
   useState,
 } from "react";
 import {
-  AlarmClock,
   Check,
   Circle,
   Clock,
@@ -72,6 +71,7 @@ import { Time } from "@/components/ui/time";
 import { formatTime } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { inboxClient } from "@/lib/api/inbox";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { StatusIcon } from "./StatusIcon";
 import { progressBrief } from "./progress-brief";
 import {
@@ -114,7 +114,7 @@ const MARK_BATCH = 100;
 
 function EntryIcon({ entry }: { entry: Entry }) {
   const editingHarness = useEditingHarness();
-  if (entry.kind === "reminder") return <AlarmClock aria-hidden="true" />;
+  if (entry.kind === "reminder") return <DesktopIcon name="AlarmClock" />;
   if (entry.kind === "activity") {
     const harness = editingHarness(entry.editing_agent);
     return harness ? (
@@ -1086,7 +1086,7 @@ function InboxContent({
                   disabled={!!blocked || pending}
                   onClick={markAll}
                 >
-                  <CheckCheck />
+                  <DesktopIcon name="CheckCheck" size={14} />
                   Mark all read
                 </Button>
               </span>

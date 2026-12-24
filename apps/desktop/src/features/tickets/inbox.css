@@ -16,28 +16,28 @@
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  padding: 4px 0 64px;
+  padding-bottom: 48px;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 /* Attention groups use quiet headings above inset rows (S08). */
 .inbox section h2 {
   position: sticky;
-  /* Cancel the scroll container’s initial list inset at the sticky edge. */
-  top: -4px;
+  top: 0;
   z-index: 1;
   display: flex;
+  flex: none;
   align-items: center;
   height: 36px;
   gap: 8px;
-  margin: 6px 8px 0;
-  padding: 0 10px 0 12px;
-}
-.inbox section h2[data-stuck] {
-  margin-inline: 0;
-  padding-inline: 20px 18px;
+  margin: 0;
+  padding: 0 16px;
 }
 .inbox section:first-of-type h2 {
-  margin-top: 0;
+  height: 40px;
+}
+.inbox section + section {
+  margin-top: 32px;
 }
 .inbox-entries {
   margin: 0;
@@ -48,22 +48,24 @@
   display: flex;
   align-items: flex-start;
   min-width: 0;
+  min-height: 64px;
   margin: 0 8px;
   gap: 8px;
-  padding: 10px 10px 10px 8px;
+  padding: 12px 8px;
 }
 .inbox-dot {
   display: flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 10px;
+  width: 6px;
   height: 20px;
 }
 .inbox-ticket {
   display: flex;
   flex: 1;
   flex-direction: column;
+  gap: 2px;
   min-width: 0;
   padding: 0;
 }
@@ -76,7 +78,7 @@
 .inbox-icon {
   display: flex;
   flex: none;
-  width: 22px;
+  width: 20px;
   height: 20px;
   align-items: center;
   justify-content: center;
@@ -93,7 +95,9 @@
 /* Unread: weight 500 and the dot (list I-02). */
 .inbox-summary {
   display: block;
-  padding-left: 30px;
+  padding-left: 28px;
+  /* The summary runs under the time, to the row's edge. */
+  margin-inline-end: -38px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -113,16 +117,19 @@
   flex: none;
   align-items: center;
   justify-content: flex-end;
-  min-width: 40px;
+  min-width: 30px;
   height: 20px;
-  padding-left: 8px;
 }
 .inbox-actions {
   position: absolute;
-  top: -6px;
-  right: 0;
+  top: -4px;
+  right: -4px;
   display: flex;
-  gap: 2px;
+}
+/* The header's button, in the design's 13px with an 8px icon gap. */
+.inbox > .ui-pane-header .ui-button {
+  gap: 8px;
+  padding-inline: 8px;
 }
 .inbox-snooze-time {
   margin-left: auto;
@@ -130,20 +137,20 @@
 }
 
 .inbox-triage-document {
-  max-width: 704px;
+  max-width: 784px;
   width: 100%;
   margin-inline: auto;
   align-self: center;
-  padding: 26px 32px 0;
+  padding: 32px 32px 0;
 }
 :where(.ticket-detail[data-width~="max-480"]) .inbox-triage-document {
-  padding: 18px 16px 0;
+  padding: 16px 16px 0;
 }
 .inbox-triage-document .ui-card-triage {
-  padding: 4px;
+  padding: 0;
 }
 .inbox-triage-card {
-  padding: 12px 14px;
+  padding: 16px 16px 12px;
 }
 .inbox-triage-header {
   display: flex;
@@ -162,12 +169,8 @@
   margin-inline-start: auto;
   flex-shrink: 0;
 }
-.inbox-triage-card > p {
-  max-width: 64ch;
-}
 .inbox-triage-summary {
-  margin: 6px 0 0;
-  max-width: 64ch;
+  margin: 8px 0 0;
 }
 .inbox-triage-summary[data-review] {
   display: -webkit-box;
@@ -182,22 +185,32 @@
 }
 
 .inbox-triage-lip > .ui-card-footer[data-size="wide"] {
-  padding: 6px 6px 4px 8px;
-  gap: 6px 8px;
+  min-height: 48px;
+  padding: 8px 16px 8px 8px;
+  gap: 8px;
 }
 .inbox-triage-lip
   > .ui-card-footer[data-size="wide"]
   > :is(.ui-footer-leading, .ui-footer-trailing) {
-  gap: 4px;
+  gap: 8px;
 }
 .inbox-triage-lip > .ui-card-footer[data-size="wide"] [data-slot="button"] {
-  padding-inline: 7px;
-  gap: 5px;
+  height: 28px;
+  min-height: 28px;
+  padding-inline: 8px;
+  gap: 8px;
+}
+.inbox-triage-lip
+  > .ui-card-footer[data-size="wide"]
+  [data-slot="button"]
+  > svg {
+  width: 14px;
+  height: 14px;
 }
 .inbox-triage-context {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 .inbox-triage-context svg {
