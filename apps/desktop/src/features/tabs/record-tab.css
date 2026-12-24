@@ -360,7 +360,12 @@
   .activity
   .activity-composer-prompt
   svg,
-.record-tab-plan-body .activity .activity-composer-idle kbd {
+.record-tab-plan-body .activity .activity-composer-idle kbd,
+.plan-workspace
+  .record-tab-ticket-body
+  .activity
+  .activity-composer-idle
+  kbd {
   display: none;
 }
 :is(.record-tab-ticket-body, .record-tab-plan-body)
@@ -718,8 +723,7 @@
 
 .record-tab-ticket-body
   .linked-work
-  :is(.ui-reference, .linked-work-note, .reference-row-caption, .ui-count),
-.record-tab-ticket-body .linked-work .ui-disclosure-trigger {
+  :is(.ui-reference, .linked-work-note, .reference-row-caption, .ui-count) {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
@@ -741,6 +745,110 @@
 .record-tab-ticket-body .ticket-decision-card .ticket-decision-lip {
   padding: 0 16px 16px;
   border: 0;
+}
+
+/* Beside a Plan the report card pads once around the sheet and its actions,
+   and the report starts at the card's edge under a small mark. */
+.plan-workspace .record-tab-ticket-body .detail-document .ticket-decision-card {
+  --report-byline-mark-size: 16px;
+  margin-block-end: 32px;
+}
+.plan-workspace .record-tab-ticket-body .ticket-decision-lip .ui-card-footer {
+  min-height: 32px;
+}
+.plan-workspace
+  .record-tab-ticket-body
+  .ticket-decision-card
+  .ticket-decision-layer {
+  gap: 12px;
+  padding: 16px;
+}
+.plan-workspace
+  .record-tab-ticket-body
+  .ticket-decision-card
+  :is(.ticket-decision-sheet, .ticket-decision-lip) {
+  padding: 0;
+}
+.plan-workspace
+  .record-tab-ticket-body
+  .ticket-decision-card
+  .ticket-report-byline {
+  min-height: 28px;
+}
+.plan-workspace
+  .record-tab-ticket-body
+  .ticket-decision-card
+  .ticket-report-byline
+  .harness-mark {
+  background: none;
+}
+.plan-workspace
+  .record-tab-ticket-body
+  .ticket-decision-card
+  .ticket-decision-sheet
+  :is(.ticket-decision-report, .ticket-report-proof) {
+  margin-block-start: 2px;
+  padding-inline-start: 0;
+}
+.plan-workspace .record-tab-ticket-body .ticket-report-state {
+  gap: 6px;
+}
+.plan-workspace .record-tab-ticket-body .ticket-report-state > svg {
+  width: 16px;
+  height: 16px;
+}
+.plan-workspace .record-tab-ticket-body .ticket-decision-lip .ui-button {
+  height: 28px;
+  min-height: 28px;
+  gap: 8px;
+  padding-inline: 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  box-shadow: none;
+}
+.plan-workspace .record-tab-ticket-body .ticket-decision-lip kbd {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--text-caption-line);
+  min-width: 17px;
+  opacity: 0.8;
+}
+.plan-workspace
+  .record-tab-ticket-body
+  .activity
+  :is(.activity-composer, .activity-composer-idle) {
+  border-radius: calc(var(--radius-panel) - 2px);
+}
+.plan-workspace .record-tab-ticket-body .activity-composer-prompt > span {
+  font-size: var(--text-row);
+}
+.plan-workspace .record-tab-ticket-body .latest-update-pointer strong {
+  font-weight: 500;
+}
+.plan-workspace
+  .record-tab-ticket-body
+  .activity
+  > .ui-section-header
+  [data-slot="segmented-control"] {
+  min-height: 28px;
+  border-radius: var(--radius);
+  box-shadow: none;
+}
+.plan-workspace
+  .record-tab-ticket-body
+  .ticket-context-line
+  .status-glyph[data-status="In review"] {
+  color: var(--icon-review);
+}
+.plan-workspace
+  .record-tab-ticket-body
+  .ticket-context-line
+  .status-glyph[data-status="Done"] {
+  color: var(--icon-positive);
 }
 
 /* ---- Plan tab: Design v4 `.read.compact` rhythm ---- */

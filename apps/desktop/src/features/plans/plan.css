@@ -65,6 +65,9 @@
   width: 14px;
   height: 14px;
 }
+.plan-header .ui-pane-header-actions .ui-button[aria-pressed="true"] {
+  color: var(--foreground);
+}
 .plan-header .ui-pane-header-actions .ui-button:hover {
   background: var(--hover);
   color: var(--foreground);
