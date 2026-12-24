@@ -1275,6 +1275,22 @@ button.chat-steps:hover .chat-step-command {
 .chat-tray-whisper .chat-plan-pill .chat-plan-pill-now {
   color: var(--disabled-foreground);
 }
+/* The running work pills: recessed chips at the UI size. */
+.chat-tray-whisper.chat-running .chat-plan-pill {
+  border-radius: var(--radius);
+  background: var(--recessed);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chat-tray-whisper.chat-running .chat-plan-pill:hover,
+.chat-tray-whisper.chat-running .chat-plan-pill[aria-expanded="true"] {
+  background: var(--accent);
+}
+.chat-tray-whisper.chat-running .chat-plan-pill .chat-plan-pill-now,
+.chat-tray-whisper.chat-running .chat-plan-pill .chat-plan-pill-separator {
+  color: var(--muted-foreground);
+}
 .chat-subagent-pill-ref {
   color: var(--muted-foreground);
   font-size: var(--text-caption);
@@ -1547,15 +1563,14 @@ button.chat-steps:hover .chat-step-command {
   border-radius: var(--radius-segment);
   background: transparent;
   color: var(--disabled-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 400;
   cursor: pointer;
 }
 
 [data-chat-rail] .rail-tab-quiet[data-state="checked"] {
   color: var(--foreground);
-  font-weight: 500;
 }
 
 [data-chat-rail] .rail-tab-quiet:hover {
@@ -1592,12 +1607,9 @@ button.chat-steps:hover .chat-step-command {
   outline-offset: -2px;
 }
 
-[data-chat-rail] .rail-row-icon {
-  color: var(--muted-foreground);
-}
-
-[data-chat-rail] .rail-row[aria-current="true"] .rail-row-icon {
-  color: var(--foreground);
+[data-chat-rail] .rail-row-icon,
+[data-chat-rail] .rail-row-icon > svg {
+  color: var(--icon-foreground);
 }
 
 [data-chat-rail] .rail-row-label {
@@ -1697,10 +1709,10 @@ button.chat-steps:hover .chat-step-command {
 .chat-task-group,
 .chat-task-note {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
 }
-.chat-task-total,
 .chat-task-depth {
   font-family: var(--font-mono);
 }
@@ -1715,7 +1727,8 @@ button.chat-steps:hover .chat-step-command {
 }
 .chat-task-name[data-command] {
   font-family: var(--font-mono);
-  font-size: var(--text-caption);
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
 }
 .chat-task-clock[data-clock] {
   font-family: var(--font-mono);

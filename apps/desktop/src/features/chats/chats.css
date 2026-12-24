@@ -842,6 +842,7 @@
 @media (pointer: fine) {
   .turn-actions-bar > [data-slot="button"] {
     height: 24px;
+    gap: 8px;
     padding-inline: 8px;
   }
   .turn-actions-bar > [data-slot="button"] > svg {
@@ -1777,12 +1778,12 @@ button.web-source-pill {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
 }
 .chat-tray-whisper .chat-plan-pill-icon > svg {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
 }
 /* One pill per kind above the bottom-anchored composer. Reserve room for
    wrapped pills so they do not cover the conversation. */
@@ -1795,15 +1796,8 @@ button.web-source-pill {
   max-width: 100%;
   height: 28px;
   margin: 0;
-  padding: 0 10px;
-  gap: 6px;
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  box-shadow: var(--shadow-card);
-}
-.chat-tray-whisper.chat-running .chat-plan-pill:hover,
-.chat-tray-whisper.chat-running .chat-plan-pill[aria-expanded="true"] {
-  background: var(--hover);
+  padding: 0 8px;
+  gap: 8px;
 }
 @media (pointer: coarse) {
   .chat-tray-whisper.chat-running .chat-plan-pill {
@@ -2949,7 +2943,7 @@ button.web-source-pill {
   display: flex;
   align-items: center;
   gap: 4px;
-  min-height: 32px;
+  min-height: 30px;
   padding: 0 4px;
   padding-inline-start: var(--strip-indent);
 }
@@ -2959,7 +2953,7 @@ button.web-source-pill {
   gap: 8px;
   flex: 1;
   min-width: 0;
-  height: 32px;
+  height: 30px;
 }
 .chat-subagent-item .chat-subagent-title {
   flex: 0 1 auto;
@@ -3603,6 +3597,11 @@ button.web-source-pill {
 
 [data-chat-rail] .rail-row-icon > svg {
   display: block;
+  width: 14px;
+  height: 14px;
+}
+
+[data-chat-rail] .rail-list .rail-row-icon > svg {
   width: 16px;
   height: 16px;
 }

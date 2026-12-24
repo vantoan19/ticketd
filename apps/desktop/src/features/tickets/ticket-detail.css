@@ -173,6 +173,18 @@
   color: var(--foreground);
   line-height: var(--text-ui-line);
 }
+.ticket-detail-rail .linked-work .ui-count {
+  font-family: inherit;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ticket-detail-rail .ticket-rail-property .ui-badge {
+  font-weight: 400;
+}
+.ticket-detail .detail-document .activity-composer {
+  min-height: 40px;
+  padding: 0;
+}
 .ticket-detail-rail .linked-work .ui-reference {
   font-family: inherit;
   font-size: var(--text-caption);

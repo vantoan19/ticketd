@@ -1131,7 +1131,7 @@ test.each(["old first", "new first", "new focus"])(
       render(<App />);
       const nav = await screen.findByRole("button", { name: "Documents" });
       await user.click(nav);
-      await user.click(await screen.findByRole("button", { name: "Display" }));
+      await user.click(await screen.findByRole("button", { name: /^Display/ }));
       await user.click(await screen.findByRole("menuitem", { name: /^Trash/ }));
       await screen.findByRole("button", { name: "Restore Alpha" });
       version++;

@@ -342,7 +342,7 @@ export function TicketContextLine({
           // Design v4: the status chip shows it opens a menu.
           {...((rail ? !readOnly : openPlan) && {
             trailing: rail ? (
-              <DesktopIcon name="ChevronDown" size={14} />
+              <DesktopIcon name="ChevronDown" size={12} />
             ) : (
               <ChevronDown
                 aria-hidden="true"
@@ -397,7 +397,7 @@ export function TicketContextLine({
               disabled={readOnly}
               readOnly={readOnly}
               trailing={
-                !readOnly && <DesktopIcon name="ChevronDown" size={14} />
+                !readOnly && <DesktopIcon name="ChevronDown" size={12} />
               }
             >
               <CrossfadeText>{name}</CrossfadeText>
