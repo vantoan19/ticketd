@@ -271,7 +271,7 @@ export function ConflictReview({
             <DesktopIcon
               name="ChevronRight"
               size={16}
-              className="sync-nav-back"
+              className="-scale-x-100"
             />
           </IconButton>
           <IconButton

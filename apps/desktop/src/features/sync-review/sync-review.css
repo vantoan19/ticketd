@@ -173,9 +173,6 @@
 .sync-nav .ui-button:disabled {
   opacity: 0.4;
 }
-.sync-nav-back {
-  transform: scaleX(-1);
-}
 .sync-nav-count {
   margin-inline-end: 4px;
 }
