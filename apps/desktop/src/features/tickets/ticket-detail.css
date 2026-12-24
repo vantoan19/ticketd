@@ -261,7 +261,6 @@
 }
 .ticket-rail-property .ticket-tags-row {
   width: 100%;
-  padding-inline-start: 7px;
 }
 .ticket-rail-property .ticket-tags-row > .ticket-command-anchor {
   min-width: 0;
@@ -757,4 +756,9 @@
 }
 .ticket-rail-property .ticket-tags-row .rail-row:has(.ticket-context-tags) {
   padding-block: 4px;
+}
+.ticket-rail-property .ticket-tags-row .ticket-tags-overflow-btn {
+  padding-inline: 8px;
+  border-radius: var(--radius);
+  font-weight: 400;
 }
