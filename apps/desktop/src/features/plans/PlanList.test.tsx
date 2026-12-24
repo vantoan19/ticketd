@@ -107,7 +107,7 @@ const summary = {
   updated_at: memberChangedAt,
   latest_activity_at: memberChangedAt,
 };
-test("a Plan row shows progress and nonzero status words instead of its purpose", async () => {
+test("a Plan row shows purpose, progress and nonzero status words", async () => {
   bridge.invoke.mockImplementation(async (command: string) => {
     if (command === "show_plan")
       return {
@@ -121,14 +121,14 @@ test("a Plan row shows progress and nonzero status words instead of its purpose"
   const open = vi.fn();
   list(false, [launch], { onOpen: open });
   const rows = await screen.findByRole("list", { name: "Active Plans" });
-  expect(await within(rows).findByText("3 of 5")).toBeTruthy();
+  expect(await within(rows).findByText("3 of 5 done")).toBeTruthy();
   expect(within(rows).getByText("1 in review · 1 ready")).toBeTruthy();
-  expect(within(rows).queryByText(launch.purpose)).toBeNull();
+  expect(within(rows).getByText(launch.purpose)).toBeTruthy();
   const row = within(rows).getByRole("button", {
     name: "Open Plan Launch",
     description: /Needs attention.*1 in review · 1 ready/i,
   });
-  expect(row.textContent?.trim()).toBe("Open plan");
+  expect(row.textContent?.trim()).toBe("");
   const footer = row.closest('[data-slot="card-footer"]');
   expect(footer?.querySelector("time")).toMatchObject({
     dateTime: memberChangedAt,
@@ -400,7 +400,7 @@ test("Plan row loading shows progress once ready and a failed refresh keeps the 
     });
     expect(screen.getByText("Couldn't load Plan details.")).toBeTruthy();
     expect(screen.getByText("1 in review")).toBeTruthy();
-    expect(screen.getByText("0 of 1")).toBeTruthy();
+    expect(screen.getByText("0 of 1 done")).toBeTruthy();
     const failedReads = bridge.invoke.mock.calls.length;
     page.rerender(plansPage(false, plans, {}, signal, true));
     page.rerender(plansPage(false, plans, {}, signal));

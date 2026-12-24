@@ -9,17 +9,13 @@ import {
   type KeyboardEvent,
 } from "react";
 import { Crop, Folder, Layers, Paperclip, Plus, Tag, X } from "lucide-react";
-import {
-  Alert,
-  AlertActions,
-  AlertDescription,
-  AlertTitle,
-} from "@/components/ui/alert";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { StatusDot } from "@/components/ui/status-dot";
 import { DraftPropertyPicker } from "@/features/tickets/DraftPropertyPicker";
 import type { Project } from "@/lib/api/client";
 import { failureText } from "@/lib/api/describe-failure";
@@ -178,7 +174,7 @@ export function QuickCaptureApp({
     const el = bodyRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(180, Math.max(56, el.scrollHeight))}px`;
+    el.style.height = `${Math.min(180, Math.max(60, el.scrollHeight))}px`;
   }, [body]);
 
   // Dynamically resize the frameless native window to fit content cleanly.
@@ -713,36 +709,6 @@ export function QuickCaptureApp({
             </Alert>
           )}
 
-          {captureNotice === "permission-denied" && (
-            <Alert tone="attention">
-              <AlertTitle>Screen capture needs permission</AlertTitle>
-              <AlertDescription>
-                Allow ticketd in System Settings › Privacy &amp; Security ›
-                Screen Recording.
-              </AlertDescription>
-              <AlertActions>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void client.openScreenCaptureSettings()}
-                >
-                  Open System Settings
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setCaptureNotice(null);
-                    bodyRef.current?.focus();
-                  }}
-                >
-                  Not now
-                </Button>
-              </AlertActions>
-            </Alert>
-          )}
           {captureNotice === "cancelled" && (
             <Alert size="compact" role="status">
               <AlertDescription>
@@ -892,6 +858,46 @@ export function QuickCaptureApp({
           </Button>
         </div>
       </footer>
+
+      {captureNotice === "permission-denied" && (
+        <section
+          className="qc-permission"
+          role="alert"
+          aria-label="Screen recording permission"
+        >
+          <div className="qc-permission-copy">
+            <span className="qc-permission-title">
+              <StatusDot tone="blocked" size={8} />
+              <span>Screen capture needs permission</span>
+            </span>
+            <span>
+              Allow ticketd in System Settings › Privacy &amp; Security › Screen
+              Recording.
+            </span>
+          </div>
+          <div className="qc-permission-actions">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void client.openScreenCaptureSettings()}
+            >
+              Open System Settings
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setCaptureNotice(null);
+                bodyRef.current?.focus();
+              }}
+            >
+              Not now
+            </Button>
+          </div>
+        </section>
+      )}
 
       <Dialog
         open={previewImage !== null}

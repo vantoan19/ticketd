@@ -191,87 +191,35 @@
   margin: 0;
 }
 
-/* Design v4 plan boards, `.sectionline` and `.workrow` (style.css). The group
-   label is 14/24 at weight 500 in a 28px row with 22px above and 6px below;
-   a ticket row is 7px 4px around two lines (title 14/20, second line 12/20),
-   with its mark, reference and age centred on both, and a hairline between
-   rows. */
+/* Desktop 73: a 16px group heading 44px below what precedes it; a ticket row
+   is 12px 8px around its title and one muted line, with a hairline above. */
 .plan-overview[data-layout="single"] {
-  --plan-overview-mark-column: 27px; /* 4px row padding + 15px mark + 8px gap */
-  --plan-overview-reference-column: 58px; /* Geist Mono 12px "T-UB412" + 8px gap */
+  --plan-overview-mark-column: 32px;
+  --plan-overview-reference-column: 72px;
 }
-.plan-overview[data-layout="single"] .plan-overview-work-heading {
-  height: 28px;
-  margin: 22px 0 6px;
-  font-size: var(--text-ui);
-  line-height: var(--text-doc-line);
-  font-weight: 500;
-}
-.plan-overview[data-layout="single"] .plan-overview-ticket-row {
-  margin-inline: 0;
-  padding-inline: 0;
-  align-items: center;
-}
-.plan-overview[data-layout="single"]
-  .plan-overview-ticket-row
-  + .plan-overview-ticket-row {
-  border-radius: 0 0 var(--radius) var(--radius);
-  box-shadow: inset 0 1px 0 var(--group-hairline);
-}
-.plan-overview[data-layout="single"] .plan-overview-ticket-row-button {
-  min-height: 0;
-  padding: 7px 4px;
-  row-gap: 0;
-  align-items: center;
-}
-.plan-overview[data-layout="single"] .plan-overview-row-status {
-  grid-row: 1 / span 2;
-  align-self: center;
-  margin-block-start: 0;
-  width: 15px;
-  height: 15px;
-}
-.plan-overview[data-layout="single"]
-  .plan-overview-ticket-row-button
-  > [data-slot="reference"] {
-  grid-row: 1 / span 2;
-  align-self: center;
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-ui-line);
-}
-.plan-overview[data-layout="single"] .plan-overview-row-meta,
-.plan-overview[data-layout="single"] .plan-overview-row-note {
-  grid-column: title / -1;
-  grid-row: 2;
-  margin-inline-start: 0;
-  font-size: var(--text-caption);
-  line-height: var(--text-ui-line);
-}
-.plan-overview[data-layout="single"] .plan-overview-row-time {
-  align-self: center;
-  margin-block-start: 0;
-  margin-inline-start: 8px;
-  padding-inline-end: 4px;
-  font-size: var(--text-caption);
-  line-height: var(--text-ui-line);
-}
-
-/* A folded group (Done) is the same label row, with its chevron at the far
-   end in a 28px square (`piece('Done', '3', ib('chevron-right'))`). */
+.plan-overview[data-layout="single"] .plan-overview-work-heading,
 .plan-overview[data-layout="single"]
   .plan-overview-folded-section
   > [data-slot="disclosure"]
   > .ui-disclosure-trigger {
   width: 100%;
-  height: 28px;
+  height: 32px;
   min-height: 0;
-  margin-top: 22px;
+  margin: 44px 0 8px;
   padding: 0;
-  gap: 6px;
-  font-size: var(--text-ui);
-  line-height: var(--text-doc-line);
+  gap: 8px;
+  color: var(--foreground);
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
   font-weight: 500;
+}
+.plan-overview[data-layout="single"]
+  :is(.plan-overview-work-heading, .ui-disclosure-trigger)
+  .ui-count {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
 }
 .plan-overview[data-layout="single"]
   .plan-overview-folded-section
@@ -279,10 +227,9 @@
   > .ui-disclosure-trigger
   > svg {
   order: 1;
-  margin-left: auto;
-  margin-right: 6px;
   width: 16px;
   height: 16px;
+  margin-inline: auto 6px;
   color: var(--muted-foreground);
 }
 .plan-overview[data-layout="single"]
@@ -292,6 +239,119 @@
   > svg {
   transform: rotate(90deg);
 }
+.plan-overview[data-layout="single"]
+  .plan-overview-folded-section
+  > [data-slot="disclosure"]
+  > .ui-disclosure-trigger:hover {
+  background: var(--hover);
+}
+.plan-overview[data-layout="single"] .plan-overview-folded-rows {
+  padding-inline: 0;
+}
+.plan-overview[data-layout="single"]
+  .plan-overview-folded-section
+  .ui-disclosure-body {
+  margin-inline: 0;
+  padding: 0 8px;
+}
+.plan-overview[data-layout="single"] .plan-overview-ticket-row {
+  margin: 0;
+  padding: 0;
+  align-items: center;
+  border-radius: 0;
+  background: transparent;
+}
+.plan-overview[data-layout="single"] .plan-overview-ticket-row::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1px;
+  background: var(--hairline);
+  pointer-events: none;
+}
+.plan-overview[data-layout="single"]
+  .plan-overview-ticket-row:has(
+    button:is(:hover, [aria-current="true"])
+  )::before,
+.plan-overview[data-layout="single"]
+  .plan-overview-ticket-row:has(button:is(:hover, [aria-current="true"]))
+  + .plan-overview-ticket-row::before {
+  opacity: 0;
+}
+.plan-overview[data-layout="single"] .plan-overview-ticket-row-button {
+  min-height: 44px;
+  padding: 12px 8px;
+  row-gap: 2px;
+  align-content: center;
+  align-items: center;
+}
+.plan-overview[data-layout="single"] .plan-overview-ticket-row-button:hover {
+  background: var(--hover);
+}
+.plan-overview[data-layout="single"]
+  .plan-overview-ticket-row[data-selected]
+  .plan-overview-ticket-row-button {
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.plan-overview[data-layout="single"] .plan-overview-row-title {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.plan-overview[data-layout="single"]
+  .plan-overview-ticket-row-button
+  :is(.plan-overview-row-status, [data-slot="reference"]) {
+  grid-row: 1;
+  align-self: start;
+  margin: 0;
+}
+.plan-overview[data-layout="single"] .plan-overview-row-status {
+  width: 15px;
+  height: 15px;
+}
+.plan-overview[data-layout="single"]
+  .plan-overview-ticket-row-button
+  .plan-overview-row-status {
+  margin-top: 2px;
+}
+.plan-overview[data-layout="single"]
+  .plan-overview-ticket-row-button
+  > [data-slot="reference"] {
+  margin-top: 1px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.plan-overview[data-layout="single"]
+  :is(.plan-overview-row-meta, .plan-overview-row-note) {
+  grid-column: title / -1;
+  grid-row: 2;
+  margin-inline-start: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.plan-overview[data-layout="single"] .plan-overview-row-meta[data-blocker] {
+  color: var(--muted-foreground);
+}
+.plan-overview[data-layout="single"]
+  .plan-overview-row-meta
+  ~ .plan-overview-row-note {
+  grid-row: 3;
+}
+.plan-overview[data-layout="single"] .plan-overview-row-time {
+  align-self: center;
+  margin-block-start: 0;
+  margin-inline-start: 8px;
+  padding-inline-end: 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.plan-overview[data-layout="single"]
+  .plan-overview-ticket-row:has(.plan-overview-row-title + *)
+  .plan-overview-row-time {
+  align-self: start;
+  padding-top: 13px;
+}
 /* Keep non-semantic status marks muted while active/done marks take role colors. */
 .plan-overview[data-layout="single"]
   .plan-overview-row-status:not(
@@ -300,4 +360,32 @@
     [data-status="Done"]
   ) {
   color: var(--muted-foreground);
+}
+.status-glyph.plan-overview-row-status[data-status="In progress"] {
+  color: var(--plan-progress);
+}
+.status-glyph.plan-overview-row-status[data-status="In review"] {
+  color: var(--plan-review);
+}
+.status-glyph.plan-overview-row-status[data-status="Done"] {
+  color: var(--plan-ready);
+}
+.plan-overview[data-layout="single"][data-width~="max-640"]
+  .plan-overview-row-title {
+  display: -webkit-box;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.plan-overview[data-layout="single"][data-width~="max-640"]
+  .plan-overview-work-heading {
+  margin-top: 28px;
+}
+.plan-overview[data-layout="single"][data-width~="max-430"] {
+  --plan-overview-reference-column: 64px;
+}
+.plan-overview[data-layout="single"][data-width~="max-430"]
+  .plan-overview-row-time {
+  display: none;
 }

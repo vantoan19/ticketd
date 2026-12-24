@@ -191,6 +191,8 @@
   /* Let the live ribbon reach the sheet edges across the top inset. */
   margin-block: calc(-1 * var(--ticket-sheet-top)) 4px;
   margin-inline: calc(-1 * var(--ticket-sheet-inline));
+  border-radius: calc(var(--radius-panel) - 2px) calc(var(--radius-panel) - 2px)
+    0 0;
   padding: 8px var(--ticket-sheet-inline);
   min-height: 40px;
   display: grid;
@@ -407,4 +409,5 @@
   font-family: inherit;
   font-size: var(--text-caption);
   font-weight: 500;
+  min-width: 0;
 }

@@ -144,6 +144,15 @@ export function runningTree(agents: readonly SubAgent[]) {
 export const runningWords = (count: number) =>
   `${count} ${count === 1 ? "sub-agent" : "sub-agents"} running`;
 
+/** The pill's words; one that waits for the person is not counted as running. */
+export function stripWords(count: number, waiting: number) {
+  if (waiting === 0) return runningWords(count);
+  const needs = `${waiting} ${waiting === 1 ? "needs" : "need"} you`;
+  return count > waiting
+    ? `${runningWords(count - waiting)} · ${needs}`
+    : `${waiting} ${waiting === 1 ? "sub-agent needs" : "sub-agents need"} you`;
+}
+
 export type AgentBranch = {
   agent: SubAgent;
   depth: number;

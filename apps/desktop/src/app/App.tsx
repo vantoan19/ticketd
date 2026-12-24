@@ -63,7 +63,13 @@ import {
   ticketScopeOf,
 } from "@/features/tickets/tickets-place";
 import { useReminderNotifications } from "@/features/tickets/useReminderNotifications";
-import { setPreference, usePreferences, useThemeSync } from "@/lib/preferences";
+import {
+  rememberOpened,
+  setPreference,
+  usePreferences,
+  useSidebarFolded,
+  useThemeSync,
+} from "@/lib/preferences";
 import { useInputModality } from "@/lib/input-modality";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { ReturnCrumb, ShellSlotProvider } from "@/components/ui/list-header";
@@ -516,7 +522,7 @@ function AppContent() {
     id: string;
     key: number;
   } | null>(null);
-  const { sidebarCollapsed } = usePreferences();
+  const sidebarFolded = useSidebarFolded();
   // The window opening, and a workspace switch, play the launch cascade; coming
   // back to the window does not.
   const workspaceRoot = useRef<HTMLDivElement>(null);
@@ -715,6 +721,12 @@ function AppContent() {
     navigation,
   } = workspace;
   const ticketsKey = ticketScopeKey(navigation);
+  // The sidebar lists the Projects and Plans opened here most recently first.
+  useEffect(() => {
+    if (view !== "tickets") return;
+    for (const id of [navigation.project, navigation.plan])
+      if (id && id !== "all" && id !== "unlinked") rememberOpened(id);
+  }, [view, navigation.project, navigation.plan]);
   // The place on screen, for the way back a jump or link leaves.
   const placeName =
     view === "tickets" ? workspace.scopeName : destinationName(view);
@@ -1380,7 +1392,7 @@ function AppContent() {
                       onOpenPage={setSettingsSection}
                       needsPageRef={needsPageRef}
                     >
-                      <SidebarProvider open={!sidebarCollapsed}>
+                      <SidebarProvider open={!sidebarFolded}>
                         <StatusLineBoundary>
                           <a
                             className="skip-link"

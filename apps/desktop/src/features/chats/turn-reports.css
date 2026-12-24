@@ -57,6 +57,14 @@
 .chat-plan-steps li > svg {
   flex: none;
 }
+.chat-plan-steps li[data-fold] > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.chat-plan-steps li[data-fold] > button[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
 
 /* The plan's recessed 28px pill in the dock. */
 .chat-plan-pill {
@@ -134,4 +142,13 @@
 .chat-file-error {
   margin: 0;
   padding: 0 8px 6px 32px;
+}
+
+.chat-files > .chat-files-summary[aria-expanded="true"] + div {
+  padding: 4px;
+}
+.chat-files-summary .chat-step-words {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }

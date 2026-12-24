@@ -523,6 +523,7 @@ export function TicketContextLine({
             data-linked-work-blockers=""
             data-unresolved={unresolved.length > 0 ? "" : undefined}
             icon={blockerIcon}
+            trailing={rail && <DesktopIcon name="ChevronDown" size={12} />}
             aria-label={
               rail
                 ? `Blocked by ${firstBlocker.reference}${more > 0 ? ` +${more}` : ""}`
@@ -754,7 +755,7 @@ export function TicketContextLine({
               Properties
             </TicketRailToggle>
           </h2>
-          {add}
+          {add && <span className="ticket-rail-add">{add}</span>}
         </div>
       )}
       {rail ? (

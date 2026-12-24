@@ -316,6 +316,29 @@ it("awaits ticketdThemePainted before mounting React in main.tsx", () => {
   expect(rootIdx).toBeGreaterThan(awaitIdx);
 });
 
+it("opens an unchosen sidebar folded only between 768px and 1179px", () => {
+  const folded = (stored: string | null, narrow: boolean) => {
+    const root = {
+      dataset: {} as Record<string, string | undefined>,
+      classList: { toggle() {} },
+      style: {},
+    };
+    runInNewContext(bootstrap, {
+      localStorage: { getItem: () => stored },
+      matchMedia: (query: string) => ({
+        matches: query.includes("1179px") && narrow,
+      }),
+      document: { documentElement: root },
+    });
+    return root.dataset.sidebarCollapsed === "true";
+  };
+  expect(folded(null, true)).toBe(true);
+  expect(folded(null, false)).toBe(false);
+  expect(folded('{"sidebarCollapsed":false}', true)).toBe(true);
+  expect(folded('{"sidebar":"open"}', true)).toBe(false);
+  expect(folded('{"sidebar":"folded"}', false)).toBe(true);
+});
+
 it("draws the startup skeleton at the app's sidebar sizes", () => {
   const read = (...path: string[]) =>
     readFileSync(join(desktop, ...path), "utf8");

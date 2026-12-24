@@ -347,7 +347,11 @@ function FiltersMenu(
           )}
         </PaneHeaderButton>
       </DropdownMenuTrigger>
-      <DropdownMenuContent ref={parentMenu} align="end" className="min-w-46">
+      <DropdownMenuContent
+        ref={parentMenu}
+        align="end"
+        className="min-w-46 w-46"
+      >
         {shown.Status && (
           <DropdownMenuSub {...sub("Status")}>
             <DropdownMenuSubTrigger>

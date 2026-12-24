@@ -1,38 +1,95 @@
-/* Plan Details content on the shell's primitives (tabs/main-object-details.css).
-   Design v4 style.css: `.pbar`, `.legend`, `.rr .meta.mono`, `.rsh .meta`. */
+/* Plan Details content on the shell's primitives (tabs/main-object-details.css),
+   drawn as Desktop 73's Plan inspector. */
+.main-details-column[aria-label="Plan details"] > .main-details-header {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+[data-plan-details-body].main-details-scroll {
+  padding: 4px 0 24px;
+}
+[data-plan-details-body] .main-details-section {
+  flex: none;
+  gap: 2px;
+  padding: 8px 0 12px;
+}
+[data-plan-details-body] .main-details-section + .main-details-section {
+  padding-top: 0;
+}
+[data-plan-details-body] .main-details-section + .main-details-section::before {
+  margin: 0 16px 10px;
+  background: var(--hairline);
+}
+[data-plan-details-body] .main-details-section-head {
+  padding: 0 16px;
+}
+[data-plan-details-body] .main-details-section-toggle {
+  gap: 8px;
+  height: 28px;
+  padding: 0;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+}
+[data-plan-details-body] .main-details-section-toggle:hover {
+  background: var(--hover);
+}
+[data-plan-details-body] .main-details-section-chevron {
+  order: -1;
+  width: 12px;
+  height: 12px;
+}
+[data-plan-details-body] .main-details-section-chevron svg {
+  width: 12px;
+  height: 12px;
+}
 .plan-details-meta {
-  /* `.rsh .meta`: weight 400, tabular, 16px from the column edge (the label row's own inset). */
-  margin-inline-end: 16px;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
-/* Design v4 `.rail .rs .note2`: 13/20 with 4px 16px 10px. */
 .plan-details-note {
   margin: 0;
-  padding: 4px 16px 10px;
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  padding: 0 16px 4px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
 }
-/* `.rail .rs .pbar`: 4px, 6px 16px 10px around it. */
-.plan-details-bar-wrap {
-  padding: 6px 16px 10px;
+p.plan-details-note {
+  color: var(--muted-foreground);
 }
-/* `.rail .rs .legend`: two columns, 6px 10px apart, 12px type on 20px lines. */
+.plan-details-bar-wrap {
+  padding: 4px 16px 8px;
+}
+.plan-details-bar {
+  display: flex;
+  gap: 2px;
+  height: 5px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+}
+.plan-details-bar:empty {
+  background: var(--accent);
+}
+.plan-details-bar > span {
+  display: block;
+}
 .plan-details-legend {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 6px 10px;
+  gap: 4px 8px;
   margin: 0;
-  padding: 2px 16px 9px;
+  padding: 0 16px 4px;
   list-style: none;
   color: var(--muted-foreground);
   font-size: var(--text-caption);
-  line-height: 20px;
+  line-height: var(--text-caption-line);
   font-variant-numeric: tabular-nums;
+}
+.plan-details-legend:empty {
+  display: none;
 }
 .plan-details-legend-item {
   display: flex;
@@ -40,34 +97,24 @@
   gap: 6px;
   min-width: 0;
 }
-.plan-details-bar {
-  display: flex;
-  height: 4px;
-  overflow: hidden;
-  border-radius: var(--radius-pill);
-  background: var(--track);
-}
-.plan-details-bar > span {
-  display: block;
-}
 .plan-details-bar > [data-tone="done"] {
   background: var(--foreground);
 }
 .plan-details-bar > [data-tone="review"],
 .plan-details-dot[data-tone="review"] {
-  background: var(--violet);
+  background: var(--plan-review);
 }
 .plan-details-bar > [data-tone="progress"],
 .plan-details-dot[data-tone="progress"] {
-  background: var(--teal);
+  background: var(--plan-progress);
 }
 .plan-details-bar > [data-tone="ready"],
 .plan-details-dot[data-tone="ready"] {
-  background: var(--status-ready);
+  background: var(--plan-ready);
 }
 .plan-details-bar > [data-tone="blocked"],
 .plan-details-dot[data-tone="blocked"] {
-  background: var(--status-blocked);
+  background: var(--error-foreground);
 }
 .plan-details-bar > [data-tone="held"],
 .plan-details-dot[data-tone="held"],
@@ -81,36 +128,68 @@
   flex: none;
   border-radius: var(--radius-pill);
 }
-.plan-details-mono {
-  font-family: var(--font-mono);
-}
-.plan-blocker-row {
-  align-items: flex-start;
+[data-plan-details-body] .main-details-section .main-details-row {
+  width: calc(100% - 16px);
   height: auto;
   min-height: 30px;
-  padding-block: 6px;
-  white-space: normal;
+  margin: 0 8px 1px;
+  gap: 8px;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
-.plan-blocker-row > .main-details-row-icon {
+[data-plan-details-body]
+  .main-details-section
+  .main-details-row:is(:has(.plan-event), .plan-block) {
+  align-items: flex-start;
+  padding-block: 8px;
+}
+[data-plan-details-body]
+  .main-details-row:is(:has(.plan-event), .plan-block)
+  .main-details-row-icon {
   margin-top: 2px;
 }
-.plan-blocker-row .main-details-row-label {
-  flex: none;
+[data-plan-details-body] .main-details-row-label {
+  text-align: left;
+}
+[data-plan-details-body]
+  .main-details-row:is(:has(.plan-event), .plan-block)
+  .main-details-row-label {
   white-space: normal;
-  line-height: 1.35;
 }
-.plan-blocker-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  flex: 1;
-}
-.plan-blocker-sub {
+[data-plan-details-body]
+  .main-details-row:is(:has(.plan-event), .plan-block)
+  strong {
+  display: -webkit-box;
   overflow: hidden;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  font-weight: 400;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+[data-plan-details-body] .main-details-row-label small {
+  display: block;
+  margin-top: 2px;
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+[data-plan-details-body] .main-details-row .main-details-row-meta {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+[data-plan-details-body] .main-details-section .show-blocks {
+  padding-left: 32px;
+  color: var(--muted-foreground);
+}
+[data-plan-details-body] .main-details-row-icon [data-status="In progress"] {
+  color: var(--plan-progress);
+}
+[data-plan-details-body] .main-details-row-icon [data-status="In review"] {
+  color: var(--plan-review);
+}
+[data-plan-details-body] .main-details-row-icon [data-status="Done"] {
+  color: var(--plan-ready);
 }

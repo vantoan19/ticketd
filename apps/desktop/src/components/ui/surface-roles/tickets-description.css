@@ -19,8 +19,8 @@
 :is(.editor-body, .ticket-description)
   :is(.markdown-document, .rich-document)
   :is(h1, h2) {
-  font-size: var(--text-body);
-  line-height: var(--text-body-line);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   letter-spacing: normal;
   font-weight: 500;
 }

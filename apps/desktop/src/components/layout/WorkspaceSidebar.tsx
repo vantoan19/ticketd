@@ -2,9 +2,8 @@ import { m } from "motion/react";
 import { arrival, departure, rowTokens } from "@/components/ui/row-motion";
 import { ArrivingGroup } from "./ArrivingGroup";
 import { FoldingGroup } from "./FoldingGroup";
-import { useFoldedRows, useMoreBelow } from "./use-folded-rows";
+import { useFoldedRows, useMoreBelow, useRecentFirst } from "./use-folded-rows";
 import { useInboxAttention } from "@/features/tickets/use-inbox-attention";
-import { LoaderCircle } from "lucide-react";
 import {
   DesktopIcon,
   type DesktopIconName,
@@ -45,6 +44,8 @@ import { StatusDot } from "@/components/ui/status-dot";
 import type { Project } from "@/lib/api/client";
 import type { SidebarCounts } from "@/lib/api/counts";
 import {
+  cloneElement,
+  isValidElement,
   useContext,
   useEffect,
   useId,
@@ -54,7 +55,7 @@ import {
   type RefObject,
 } from "react";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
-import { setPreference, usePreferences } from "@/lib/preferences";
+import { setPreference, useSidebarFolded } from "@/lib/preferences";
 import { SidebarSettingsButton } from "@/components/layout/SidebarSettingsButton";
 import { SidebarSyncStatus } from "@/features/sync-status/SidebarSyncStatus";
 import { useChatFeature } from "@/features/chats/use-chats";
@@ -241,7 +242,11 @@ function GroupMenu({
                 value={entry.key}
                 onSelect={entry.onSelect}
               >
-                {entry.icon}
+                {/* A menu row draws its icon at 14px; the row's is 16px. */}
+                {isValidElement<{ size: number }>(entry.icon) &&
+                entry.icon.type === DesktopIcon
+                  ? cloneElement(entry.icon, { size: 14 })
+                  : entry.icon}
                 {entry.label}
               </DropdownMenuRadioItem>
             ))}
@@ -364,9 +369,9 @@ export function WorkspaceSidebar({
   const view: View | null = workspaceGraphOpen ? null : viewName;
   // The close button and its Sheet must switch layouts together.
   const { isMobile } = useSidebar();
-  const { sidebarCollapsed } = usePreferences();
+  const sidebarFolded = useSidebarFolded();
   // The sheet below 768px is never collapsed to icons.
-  const collapsed = !isMobile && sidebarCollapsed;
+  const collapsed = !isMobile && sidebarFolded;
   const openGraph = useContext(ContextGraphNavigation);
   const change = useWorkspaceChange();
   const [planProgress, setPlanProgress] = useState<Record<string, PlanCounts>>(
@@ -447,8 +452,9 @@ export function WorkspaceSidebar({
   const chatsLabel = ["Chats", ...chatCounts].join(" · ");
   const chatsName = ["Chats", ...chatCounts].join(", ");
   const projectRowTokens = rowTokens();
+  const recentFirst = useRecentFirst();
   const projectEntries: GroupEntry[] = [
-    ...projects
+    ...recentFirst(projects)
       .filter((project) => !project.archived)
       .map((p) => ({
         key: p.id,
@@ -483,7 +489,7 @@ export function WorkspaceSidebar({
     );
   };
   const planScopeDescription = useId();
-  const planEntries: GroupEntry[] = plans
+  const planEntries: GroupEntry[] = recentFirst(plans)
     .filter((plan) => !plan.archived)
     .map((plan) => {
       const progress = planProgress[plan.id];
@@ -504,8 +510,8 @@ export function WorkspaceSidebar({
       };
     });
   const { setBody, more: moreBelow } = useMoreBelow();
-  const projectFold = useFoldedRows();
-  const planFold = useFoldedRows();
+  const projectFold = useFoldedRows("projects");
+  const planFold = useFoldedRows("plans");
   // "No project" goes with the hidden rows of a long list.
   const listed = projectEntries.length - 1;
   const projectsLong = listed > projectFold.limit;
@@ -552,7 +558,7 @@ export function WorkspaceSidebar({
                 label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
                 onClick={() =>
                   onError(
-                    setPreference("sidebarCollapsed", !collapsed)
+                    setPreference("sidebar", collapsed ? "open" : "folded")
                       ? ""
                       : "Couldn't save the sidebar state. This window can't store preferences right now.",
                   )
@@ -746,10 +752,9 @@ export function WorkspaceSidebar({
                     {(working > 0 || unreadChats > 0) && (
                       <span className="sidebar-count" aria-hidden="true">
                         {working > 0 && (
-                          <LoaderCircle
-                            className="sidebar-working animate-spin"
-                            aria-hidden="true"
-                          />
+                          <span className="sidebar-working animate-spin">
+                            <DesktopIcon name="LoaderCircle" />
+                          </span>
                         )}
                         {working > 0 && <span>{working}</span>}
                         {unreadChats > 0 && (

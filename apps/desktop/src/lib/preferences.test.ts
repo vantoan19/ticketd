@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   applyTheme,
   loadPreferences,
   resolveTheme,
   setPreference,
+  useSidebarFolded,
 } from "@/lib/preferences";
 
 afterEach(() => {
@@ -19,6 +21,47 @@ test("System follows the operating system while Light and Dark override it", () 
   expect(resolveTheme("light", true)).toBe("light");
 });
 
+test("an old folded sidebar stays folded; an old open one was never a choice", () => {
+  const stored = (value: object) => {
+    localStorage.setItem("ticketd.preferences", JSON.stringify(value));
+    return loadPreferences().sidebar;
+  };
+  expect(stored({ sidebarCollapsed: true })).toBe("folded");
+  expect(stored({ sidebarCollapsed: false })).toBe("auto");
+  expect(stored({ sidebar: "open", sidebarCollapsed: true })).toBe("open");
+});
+
+test("an unchosen sidebar follows the window; a choice holds at every width", () => {
+  let narrow = false;
+  const listeners = new Set<() => void>();
+  vi.spyOn(window, "matchMedia").mockImplementation(
+    () =>
+      ({
+        get matches() {
+          return narrow;
+        },
+        addEventListener: (_: string, run: () => void) => listeners.add(run),
+        removeEventListener: (_: string, run: () => void) =>
+          listeners.delete(run),
+      }) as unknown as MediaQueryList,
+  );
+  const { result } = renderHook(useSidebarFolded);
+  const resize = (next: boolean) =>
+    act(() => {
+      narrow = next;
+      listeners.forEach((run) => run());
+    });
+  resize(true);
+  expect(result.current).toBe(true);
+  resize(false);
+  expect(result.current).toBe(false);
+  act(() => void setPreference("sidebar", "folded"));
+  expect(result.current).toBe(true);
+  act(() => void setPreference("sidebar", "open"));
+  resize(true);
+  expect(result.current).toBe(false);
+});
+
 test("choices persist and unknown stored values fall back to defaults", () => {
   expect(loadPreferences()).toEqual({
     theme: "system",
@@ -29,7 +72,9 @@ test("choices persist and unknown stored values fall back to defaults", () => {
     planListDone: {},
     planLastLook: {},
     ticketRows: "simple",
-    sidebarCollapsed: false,
+    sidebar: "auto",
+    sidebarGroups: {},
+    sidebarOpened: {},
     followCreated: true,
     notifyChats: true,
     attachmentDetails: false,

@@ -1,5 +1,6 @@
-import { FileText, Image, ListPlus, MessagesSquare } from "lucide-react";
-import { useContext, useMemo, type ReactNode } from "react";
+import { ListPlus, MessagesSquare } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { useContext, useMemo, useState, type ReactNode } from "react";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { MainObjectDetailsSection } from "@/features/tabs/MainObjectWorkspace";
 import {
@@ -17,6 +18,7 @@ import { skip, useRead } from "@/lib/workspace-reads";
 import { fileType } from "@/features/attachments/file-words";
 import { planActivityRead } from "./plan-activity-read";
 import { overviewWork } from "./plan-overview-work";
+import { useRecordShown } from "./plan-record-shown";
 import { usePlanFeed } from "./record/use-plan-record";
 import { usePlanOverviewFiles } from "./usePlanOverviewFiles";
 import "./plan-details.css";
@@ -35,12 +37,15 @@ function ago(timestamp: string, now: number) {
 function changeText(event: PlanActivity) {
   switch (event.kind) {
     case "update":
-      return firstSentence(event.brief) || event.title;
+      return firstSentence(event.brief) || "Update";
     case "joined":
+      return "Joined the Plan";
     case "status":
-      return event.title;
+      return event.to;
   }
 }
+
+const FILES_SHOWN = 5;
 
 /**
  * Plan's own Details panel (Design v4 plan boards): Progress, Spec, Latest
@@ -60,7 +65,7 @@ export function PlanDetailsSidebar({
 }: {
   plan: Plan;
   view: View | null;
-  /** Overview already shows the Plan's latest update in the record. */
+  /** False where an Overview can show the Plan's record beside Details. */
   showLatestUpdate?: boolean;
   /** Called after navigating from a docked popover so it closes cleanly. */
   onNavigate?: (() => void) | undefined;
@@ -72,7 +77,9 @@ export function PlanDetailsSidebar({
   const openDocumentInTabs = useMainObjectDocumentOpener();
   const activeDocumentId = useActiveMainObjectDocumentId();
   const now = useNow();
-  const feed = usePlanFeed(plan.id, false, showLatestUpdate);
+  const recordShown = useRecordShown(plan.id);
+  const latestHere = showLatestUpdate || !recordShown;
+  const feed = usePlanFeed(plan.id, false, latestHere);
   const activity = useRead(
     planActivityRead,
     plan.archived || !view?.members.length ? skip : plan.id,
@@ -169,6 +176,9 @@ export function PlanDetailsSidebar({
   const memberFiles = files.groups.flatMap((group) =>
     group.files.map((file) => ({ file, reference: group.reference })),
   );
+  const [allFiles, setAllFiles] = useState(false);
+  const fileCount = ticketDocuments.length + memberFiles.length;
+  const fileLimit = allFiles ? fileCount : FILES_SHOWN;
 
   return (
     <div className="main-details-scroll" data-plan-details-body="">
@@ -225,13 +235,16 @@ export function PlanDetailsSidebar({
       </MainObjectDetailsSection>
 
       {blockers.length > 0 && (
-        <MainObjectDetailsSection title="Blockers" count={blockers.length}>
+        <MainObjectDetailsSection
+          title="Blockers"
+          actions={<Meta>{blockers.length}</Meta>}
+        >
           <ul className="main-details-list" aria-label="Plan blockers">
             {blockers.map((blocker) => (
               <li key={blocker.reference}>
                 <button
                   type="button"
-                  className="main-details-row plan-blocker-row"
+                  className="main-details-row plan-block"
                   onClick={() => {
                     onNavigate?.();
                     onOpenTicket?.(blocker.reference);
@@ -240,17 +253,13 @@ export function PlanDetailsSidebar({
                   <span className="main-details-row-icon" aria-hidden="true">
                     <StatusIcon status={blocker.status} size={14} decorative />
                   </span>
-                  <span className="plan-blocker-text">
-                    <span className="main-details-row-label">
-                      {blocker.title}
-                    </span>
-                    <span className="plan-blocker-sub">
-                      <span className="plan-details-mono">
-                        {blocker.reference}
-                      </span>
+                  <span className="main-details-row-label">
+                    <strong>{blocker.title}</strong>
+                    <small>
+                      {blocker.reference}
                       {" · Blocks "}
                       {blocker.dependents.join(", ")}
-                    </span>
+                    </small>
                   </span>
                 </button>
               </li>
@@ -271,7 +280,7 @@ export function PlanDetailsSidebar({
                 onClick={() => openDoc(spec.id, spec.heading)}
               >
                 <span className="main-details-row-icon" aria-hidden="true">
-                  <FileText size={14} />
+                  <DesktopIcon name="FileText" size={14} />
                 </span>
                 <span className="main-details-row-label">{spec.heading}</span>
               </button>
@@ -282,7 +291,7 @@ export function PlanDetailsSidebar({
         )}
       </MainObjectDetailsSection>
 
-      {showLatestUpdate && latest?.type === "authored" && (
+      {latestHere && latest?.type === "authored" && (
         <MainObjectDetailsSection
           title="Latest update"
           actions={<Meta>{ago(latest.update.reported_at, now)}</Meta>}
@@ -316,7 +325,12 @@ export function PlanDetailsSidebar({
                     )}
                   </span>
                   <span className="main-details-row-label">
-                    {event.reference} · {changeText(event)}
+                    <span className="plan-event">
+                      <strong>{event.title}</strong>
+                      <small>
+                        {event.reference} · {changeText(event)}
+                      </small>
+                    </span>
                   </span>
                   <span className="main-details-row-meta">
                     {compactAgo(event.timestamp, now)}
@@ -328,13 +342,10 @@ export function PlanDetailsSidebar({
         </MainObjectDetailsSection>
       )}
 
-      {memberFiles.length + ticketDocuments.length > 0 && (
-        <MainObjectDetailsSection
-          title="Files from tickets"
-          count={memberFiles.length + ticketDocuments.length}
-        >
+      {fileCount > 0 && (
+        <MainObjectDetailsSection title="Files from tickets" count={fileCount}>
           <ul className="main-details-list" aria-label="Files from tickets">
-            {ticketDocuments.map((doc) => (
+            {ticketDocuments.slice(0, fileLimit).map((doc) => (
               <li key={doc.id}>
                 <button
                   type="button"
@@ -346,41 +357,55 @@ export function PlanDetailsSidebar({
                   onClick={() => openDoc(doc.id, doc.heading)}
                 >
                   <span className="main-details-row-icon" aria-hidden="true">
-                    <FileText size={14} />
+                    <DesktopIcon name="FileText" size={14} />
                   </span>
                   <span className="main-details-row-label">{doc.heading}</span>
-                  <span className="main-details-row-meta plan-details-mono">
+                  <span className="main-details-row-meta">
                     {doc.origin_ticket}
                   </span>
                 </button>
               </li>
             ))}
-            {memberFiles.map(({ file, reference }) => (
-              <li key={`${reference}:${file.id}`}>
+            {memberFiles
+              .slice(0, Math.max(0, fileLimit - ticketDocuments.length))
+              .map(({ file, reference }) => (
+                <li key={`${reference}:${file.id}`}>
+                  <button
+                    type="button"
+                    className="main-details-row"
+                    onClick={() => {
+                      onNavigate?.();
+                      onOpenFile?.(file);
+                    }}
+                  >
+                    <span className="main-details-row-icon" aria-hidden="true">
+                      {fileType(file.original_filename).family === "image" ? (
+                        <DesktopIcon name="Image" size={14} />
+                      ) : (
+                        <DesktopIcon name="FileText" size={14} />
+                      )}
+                    </span>
+                    <span className="main-details-row-label">
+                      {file.display_name}
+                    </span>
+                    <span className="main-details-row-meta">{reference}</span>
+                  </button>
+                </li>
+              ))}
+            {fileCount > FILES_SHOWN && (
+              <li>
                 <button
                   type="button"
-                  className="main-details-row"
-                  onClick={() => {
-                    onNavigate?.();
-                    onOpenFile?.(file);
-                  }}
+                  className="main-details-row show-blocks"
+                  aria-expanded={allFiles}
+                  onClick={() => setAllFiles(!allFiles)}
                 >
-                  <span className="main-details-row-icon" aria-hidden="true">
-                    {fileType(file.original_filename).family === "image" ? (
-                      <Image size={14} />
-                    ) : (
-                      <FileText size={14} />
-                    )}
-                  </span>
-                  <span className="main-details-row-label">
-                    {file.display_name}
-                  </span>
-                  <span className="main-details-row-meta plan-details-mono">
-                    {reference}
-                  </span>
+                  {allFiles
+                    ? "Show fewer"
+                    : `Show ${fileCount - FILES_SHOWN} more`}
                 </button>
               </li>
-            ))}
+            )}
           </ul>
         </MainObjectDetailsSection>
       )}

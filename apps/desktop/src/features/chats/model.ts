@@ -213,8 +213,13 @@ export type ViewStep = Step & {
 };
 
 /** "+57", or "+19 −1" once something was removed: a count of nothing is not said. */
+/** A line count, with a comma from 1,000 up. */
+export const lineCount = (lines: number) => lines.toLocaleString("en-US");
+
 export const diffstat = (added: number, removed: number) =>
-  removed > 0 ? `+${added} −${removed}` : `+${added}`;
+  removed > 0
+    ? `+${lineCount(added)} −${lineCount(removed)}`
+    : `+${lineCount(added)}`;
 
 export type StepWords = {
   /**

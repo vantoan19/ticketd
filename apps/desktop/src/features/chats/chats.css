@@ -528,6 +528,9 @@
   height: 0;
   visibility: hidden;
 }
+.chat-jump-count {
+  font-variant-numeric: tabular-nums;
+}
 .chat-jump [data-slot="button"] {
   gap: 8px;
   padding-inline: 12px;
@@ -4020,7 +4023,6 @@ button.web-source-pill {
   margin-left: 0;
 }
 
-.chat-pane > [data-chat-compact] .chat-head-status > span,
 .chat-pane[data-width~="max-460"] .chat-head-status > span {
   position: absolute;
   width: 1px;
@@ -4092,4 +4094,20 @@ button.web-source-pill {
 }
 .chat-find > button {
   color: var(--icon-foreground);
+}
+
+.chat-turn-response + :is(.chat-subagent-row, .chat-subagent-crowd) {
+  margin-top: 8px;
+}
+.chat-turn-unit .chat-changed {
+  margin-top: 0;
+}
+
+.chat-turn-response + .chat-stretch {
+  margin-top: 8px;
+}
+@media (max-width: 640px) {
+  .chat-col {
+    padding-block: 16px 8px;
+  }
 }

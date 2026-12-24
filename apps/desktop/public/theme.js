@@ -16,7 +16,15 @@
   root.dataset.theme = dark ? "dark" : "light";
   root.classList.toggle("dark", dark);
   root.style.colorScheme = dark ? "dark" : "light";
-  if (prefs?.sidebarCollapsed === true) {
+  // Mirrors useSidebarFolded (lib/preferences.ts).
+  const sidebar =
+    prefs?.sidebar ?? (prefs?.sidebarCollapsed === true ? "folded" : "auto");
+  if (
+    sidebar === "folded" ||
+    (sidebar !== "open" &&
+      globalThis.matchMedia("(min-width: 768px) and (max-width: 1179px)")
+        .matches)
+  ) {
     root.dataset.sidebarCollapsed = "true";
   } else {
     delete root.dataset.sidebarCollapsed;

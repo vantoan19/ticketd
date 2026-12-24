@@ -7,7 +7,8 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { Pencil, Plus } from "lucide-react";
+import { Pencil } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
 import { Input } from "@/components/ui/input";
@@ -25,6 +26,7 @@ import { PlanOverviewWrapUp } from "./PlanOverviewWrapUp";
 import { PlanTicketsRail } from "./PlanTicketsRail";
 import type { ReportPlanActivity } from "./plan-last-look";
 import type { PlanOverviewWork } from "./plan-overview-work";
+import { reportRecordShown } from "./plan-record-shown";
 import { PlanRecordColumn } from "./record/PlanRecordColumn";
 import { usePlanFeed, usePlanRecord } from "./record/use-plan-record";
 import { usePlanAction, type PlanViewState } from "./usePlanView";
@@ -88,6 +90,10 @@ export function PlanOverview({
   const shown = useVisible() && activityVisible;
   const planShown = !beside && pane === "plan";
   const ticketsShown = beside || pane === "tickets";
+  useLayoutEffect(
+    () => (planShown ? reportRecordShown(plan.id) : undefined),
+    [plan.id, planShown],
+  );
   // Start the record and Activity feed in the same tick as the Plan view so
   // the column has no multi-round waterfall while `show_plan` settles.
   const { record: preloadedRecord } = usePlanRecord(plan.id, !beside);
@@ -144,7 +150,7 @@ export function PlanOverview({
   const switchRow = (
     <div className="plan-overview-switch">
       <SegmentedControl<NarrowPane>
-        aria-label="Show"
+        aria-label="Overview section"
         variant="section"
         value={pane}
         onValueChange={setPane}
@@ -174,7 +180,7 @@ export function PlanOverview({
             disabled={state.pending}
             onClick={() => state.setAdding(true)}
           >
-            <Plus aria-hidden="true" />
+            <DesktopIcon name="Plus" size={14} />
             Add tickets
           </Button>
         )

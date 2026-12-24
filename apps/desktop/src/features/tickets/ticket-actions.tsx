@@ -130,7 +130,7 @@ export function CopyForAgentRow({
       {command ? (
         <span className="flex min-w-0 flex-col">
           Copy for an agent
-          <span className="wrap-anywhere font-mono text-xs/4 text-muted-foreground">
+          <span className="wrap-anywhere font-mono text-ui leading-5 text-muted-foreground">
             {command}
           </span>
         </span>
