@@ -326,3 +326,40 @@
   [data-slot="choice-tile-radio"] {
   box-shadow: inset 0 0 0 4px var(--primary);
 }
+
+/* Restore points older than a week fold into one line for each month. */
+.settings-page .restore-month {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 44px;
+  padding: 0 16px;
+  border-top: 1px solid var(--group-hairline);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+  text-align: start;
+}
+.settings-page .restore-month:hover {
+  background: var(--hover);
+}
+.settings-page .restore-month:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.settings-page .restore-month svg {
+  inline-size: 16px;
+  block-size: 16px;
+  flex: none;
+  color: var(--icon-foreground);
+}
+.settings-page .restore-month[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.settings-page .restore-month-name {
+  flex: 1;
+  min-width: 0;
+  color: var(--foreground);
+}

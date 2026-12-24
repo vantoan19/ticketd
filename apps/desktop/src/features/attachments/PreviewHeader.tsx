@@ -17,7 +17,6 @@ import {
   ChevronRight,
   ChevronUp,
   CircleAlert,
-  Ellipsis,
   Maximize2,
   Minimize2,
 } from "lucide-react";
@@ -333,7 +332,7 @@ export function PreviewHeader({
   const [copyTarget, setCopyTarget] = useState<string>();
   const copyFeedback =
     link === copyTarget ? (copied ? "Copied link" : copyError) : "";
-  const MoreIcon = copyFeedback ? (copied ? Check : CircleAlert) : Ellipsis;
+  const MoreIcon = copyFeedback ? (copied ? Check : CircleAlert) : null;
   const exportBlocked = storedBlocked(preview);
   const canRestore = Boolean(file?.quarantined) && !preview.gone;
   const notDownloaded = preview.stored?.state === "not_downloaded";
@@ -615,7 +614,7 @@ export function PreviewHeader({
                     aria-keyshortcuts={ariaKeyShortcuts("attachments-more")}
                     disabled={busy}
                   >
-                    <MoreIcon />
+                    {MoreIcon ? <MoreIcon /> : <DesktopIcon name="Ellipsis" />}
                   </IconButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">

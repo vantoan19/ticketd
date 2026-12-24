@@ -56,7 +56,10 @@ export function GroupHeader({
           }
         }}
       >
-        <DesktopIcon name={open ? "ChevronDown" : "ChevronRight"} size={14} />
+        <DesktopIcon
+          name={open ? "ChevronDown" : "ChevronRight"}
+          size="inherit"
+        />
         <span className="ui-group-name">{label}</span> <Count>{count}</Count>
       </button>
     </h2>

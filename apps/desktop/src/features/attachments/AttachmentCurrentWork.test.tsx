@@ -272,7 +272,7 @@ test("a failed fold keeps the header focused and other rows available for retry"
   );
 });
 
-test("file rows show the whole file name and tell when and where they were added", async () => {
+test("file rows name the file and tell when and where they were added", async () => {
   const now = new Date(2026, 10, 28, 18, 0);
   vi.setSystemTime(now);
   const pictureName =
@@ -343,7 +343,10 @@ test("file rows show the whole file name and tell when and where they were added
   try {
     render(<AttachmentLibrary />, { wrapper: TestReads });
     const picture = await screen.findByRole("button", { name: pictureName });
-    expect(within(picture).getByText(pictureName)).toBeTruthy();
+    // One line, cut in the middle; the two parts still spell the whole name.
+    expect(picture.querySelector(".attachment-name-line")?.textContent).toBe(
+      pictureName,
+    );
     expect(
       screen.getByRole("button", {
         name: pictureName,

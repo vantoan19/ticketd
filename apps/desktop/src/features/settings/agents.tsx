@@ -63,7 +63,7 @@ export function agentLine(agent: HarnessStatus): AgentLine {
         label: agent.word?.word ?? "Can't be used",
         tone: "attention",
         description: agent.minimum_version
-          ? `Update to version ${agent.minimum_version} or newer to use it here.`
+          ? `${agent.version ? `You have ${agent.version}. ` : ""}Update to version ${agent.minimum_version} or newer to use it here.`
           : `Update ${agent.name} to use it here.`,
       };
     case "unavailable":
