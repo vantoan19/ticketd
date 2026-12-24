@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronRight, ExternalLink, FolderOpen } from "lucide-react";
+import {
+  ChevronRight,
+  ExternalLink,
+  FolderOpen,
+} from "@/features/settings/icons";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureAlert } from "@/components/ui/failure-alert";

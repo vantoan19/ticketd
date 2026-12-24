@@ -53,6 +53,7 @@ export function TicketTagPill({
         color={tag.color}
         icon={tag.icon}
         size={iconSurface === "navigator" ? "small" : "ledger"}
+        glyphSize={iconSurface === "list" ? 15 : undefined}
       />
     );
     if (!named) {

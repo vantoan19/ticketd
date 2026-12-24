@@ -350,7 +350,7 @@ function FiltersMenu(
       <DropdownMenuContent
         ref={parentMenu}
         align="end"
-        className="min-w-46 w-46"
+        className="min-w-46 w-auto"
       >
         {shown.Status && (
           <DropdownMenuSub {...sub("Status")}>

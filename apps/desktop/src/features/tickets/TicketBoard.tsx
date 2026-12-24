@@ -549,6 +549,9 @@ export function TicketBoard({
         ref={boardRef}
         hidden={Boolean(empty)}
         className="ticket-board"
+        data-relations={
+          activeHighlight?.kind === "prerequisite" ? "ticket" : undefined
+        }
         data-dragging={drag ? "" : undefined}
         role="region"
         aria-label="Ticket status board"
@@ -675,6 +678,13 @@ export function TicketBoard({
                   prAttention={pullRequestAttention.get(ticket.reference)}
                   pending={statusAction.pending.has(ticket.reference)}
                   failure={statusAction.failures[ticket.reference]}
+                  emphasis={
+                    activeHighlight?.kind === "prerequisite" &&
+                    [
+                      activeHighlight.reference,
+                      activeHighlight.dependent,
+                    ].includes(ticket.reference)
+                  }
                   highlightDescription={
                     activeHighlight?.kind === "plan" &&
                     ticket.plan_id === activeHighlight.id
@@ -748,10 +758,9 @@ export function TicketBoard({
                       <Tooltip content={`Show ${status}`} side="bottom">
                         <button
                           type="button"
-                          className={
-                            foldedPrerequisite
-                              ? `board-column-fold ${highlightOutline}`
-                              : "board-column-fold"
+                          className="board-column-fold"
+                          data-prerequisite={
+                            foldedPrerequisite ? "" : undefined
                           }
                           aria-label={`Show ${status}, ${total ?? "unknown"} ${total === 1 ? "ticket" : "tickets"}`}
                           aria-description={
@@ -1172,6 +1181,7 @@ const BoardCard = memo(function BoardCard({
   flying = false,
   arrival,
   highlightDescription,
+  emphasis,
 }: Parameters<typeof rowContextItem>[1] & {
   ticket: BrowseTicket;
   agents: readonly TicketAgent[] | undefined;
@@ -1198,6 +1208,8 @@ const BoardCard = memo(function BoardCard({
   /** Counts each time the card lands, to play the arrival fill. */
   arrival?: number | undefined;
   highlightDescription?: string | undefined;
+  /** One end of the blocker being traced; the other cards recede. */
+  emphasis?: boolean | undefined;
 }) {
   // How a card that arrived enters, fixed when it mounts. No motion means no
   // entrance: a card is never left collapsed for a frame.
@@ -1292,6 +1304,7 @@ const BoardCard = memo(function BoardCard({
       <m.div
         className="board-card-container"
         data-ticket-reference={ticket.reference}
+        data-emphasis={emphasis || undefined}
         data-dragging={dragging || undefined}
         data-flying={flying || undefined}
         aria-busy={pending}

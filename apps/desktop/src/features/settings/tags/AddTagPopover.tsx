@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Plus } from "lucide-react";
+import { Plus } from "@/features/settings/icons";
 import {
   Alert,
   AlertActions,

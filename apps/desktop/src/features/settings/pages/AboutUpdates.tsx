@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { Download, RefreshCw, RotateCw } from "lucide-react";
+import { Download, RefreshCw, RotateCw } from "@/features/settings/icons";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { StatusDot } from "@/components/ui/status-dot";

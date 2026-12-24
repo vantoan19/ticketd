@@ -1,6 +1,11 @@
 import { ShellNoticeSlot } from "@/components/ui/list-header";
 import { Fragment, useEffect, useRef, type ReactNode } from "react";
-import { ChevronDown, ChevronLeft, Menu, type LucideIcon } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronLeft,
+  Menu,
+  type SettingsIcon,
+} from "@/features/settings/icons";
 import { Button } from "@/components/ui/button";
 import { IconTile } from "@/components/ui/icon-tile";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -38,7 +43,7 @@ export function SettingsPage({
   group: string;
   /** Breadcrumb page name, in the foreground color. */
   label: string;
-  icon: LucideIcon;
+  icon: SettingsIcon;
   iconContent?: ReactNode;
   /** The `h1`; the label unless the page names itself differently. */
   title?: ReactNode;
@@ -234,7 +239,9 @@ export function SettingsPage({
             className="settings-page-header"
             data-wordmark={wordmark || undefined}
           >
-            {!wordmark && <IconTile>{iconContent ?? <Icon />}</IconTile>}
+            {!wordmark && (
+              <IconTile>{iconContent ?? <Icon size={20} />}</IconTile>
+            )}
             <div className="settings-page-heading">
               <div className="settings-page-title-line">
                 <h1 ref={heading} tabIndex={-1}>

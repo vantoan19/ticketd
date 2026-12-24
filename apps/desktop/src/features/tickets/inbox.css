@@ -3,6 +3,7 @@
 /* The Inbox is the list half of a triage split (S6): rows in the ticket
    row's anatomy, full width of the pane, the detail opening beside it. */
 .inbox {
+  container: inbox / inline-size;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -304,6 +305,15 @@
   .inbox-triage-evidence > .ui-button,
   .inbox-triage-meta [data-triage-blockers] {
     min-height: 44px;
+  }
+}
+.inbox-triage-document .ui-footer-trailing > .ui-button {
+  color: var(--icon-foreground);
+}
+/* Beside an open ticket the unread dot sits closer to its row. */
+@container inbox (width < 465px) {
+  .inbox-entry {
+    gap: 4px;
   }
 }
 .inbox-loading {

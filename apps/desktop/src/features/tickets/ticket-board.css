@@ -689,3 +689,28 @@
 .board-skeleton-card [data-slot="skeleton"] {
   max-width: 100%;
 }
+
+/* Tracing a blocker: the ticket that clears it and the one waiting stay, the
+   other cards recede, and a folded column holding the blocker is ringed. */
+.ticket-board[data-relations]
+  .board-card-container:not([data-emphasis])
+  [data-board-reference] {
+  background: color-mix(in srgb, var(--card) 38%, var(--recessed));
+  box-shadow: none;
+  color: var(--muted-foreground);
+}
+.ticket-board[data-relations]
+  .board-card-container:not([data-emphasis])
+  :is(.board-card-title, .board-card-primary-icon, .board-card-primary-icon *) {
+  color: var(--muted-foreground);
+}
+.ui-card-well.board-column[data-folded]:has([data-prerequisite]) {
+  box-shadow: inset 0 0 0 1.5px var(--foreground);
+}
+.board-column-fold[data-prerequisite] [data-slot="reference"] {
+  padding: 6px 1px;
+  border-radius: var(--tag-radius);
+  background: var(--foreground);
+  font-family: var(--font-mono);
+  color: var(--background);
+}

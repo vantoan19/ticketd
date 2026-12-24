@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ArrowUpRight, Copy, UserRound } from "lucide-react";
+import { ArrowUpRight, Copy, UserRound } from "@/features/settings/icons";
 import { Button } from "@/components/ui/button";
 import { StatusLabel } from "@/components/ui/status-label";
 import {
@@ -125,7 +125,7 @@ export function GithubSignInRow({
     <SettingsRow
       leading={
         <SettingsRowTile>
-          <UserRound />
+          <UserRound size={18} />
         </SettingsRowTile>
       }
       title={

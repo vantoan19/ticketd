@@ -6,7 +6,12 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { CircleCheck, ExternalLink, RefreshCw, Terminal } from "lucide-react";
+import {
+  CircleCheck,
+  ExternalLink,
+  RefreshCw,
+  Terminal,
+} from "@/features/settings/icons";
 import { Button } from "@/components/ui/button";
 import { CommandBlock } from "@/components/ui/command-block";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -551,7 +556,7 @@ export function CommandLineCard({
 function StatusTile() {
   return (
     <SettingsRowTile>
-      <Terminal />
+      <Terminal size={18} />
     </SettingsRowTile>
   );
 }

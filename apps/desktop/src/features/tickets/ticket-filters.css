@@ -55,6 +55,7 @@
   min-width: 0;
   max-width: 140px;
   margin-left: auto;
+  padding-left: 14px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
