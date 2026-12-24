@@ -61,7 +61,7 @@ import {
   type LinkedRecord,
 } from "@/features/chats/client";
 import { HarnessMark } from "@/features/chats/HarnessMark";
-import { duration, folderLabel } from "@/features/chats/model";
+import { duration, folderLabel, lineCount } from "@/features/chats/model";
 import {
   fileCounts,
   fileKind,
@@ -168,8 +168,24 @@ function WorkerContext({
   );
 }
 
+/** The files Details lists before "Show N more". */
+const FILE_ROWS = 8;
+/** One row past the limit shows rather than a line that says one more. */
+const firstRows = <T,>(rows: T[], all: boolean) =>
+  all || rows.length <= FILE_ROWS + 1 ? rows : rows.slice(0, FILE_ROWS);
+
+const baseName = (path: string) => path.split(/[/\\]/).at(-1) || path;
+
+/** A long file name is cut in its middle, so it keeps its ending. */
+function cutName(name: string) {
+  if (name.length <= 25) return name;
+  const tail = (name.match(/(\.\w+)+$/)?.[0].length ?? 0) + 5;
+  return `${name.slice(0, 24 - tail)}…${name.slice(-tail)}`;
+}
+
 function RailRecordRow({
   record,
+  named,
   beside,
   backLabel,
   beforeOpenTicket,
@@ -177,6 +193,8 @@ function RailRecordRow({
   onRemove,
 }: {
   record: LinkedRecord;
+  /** Says a ticket's title beside its ID: with more than one ticket. */
+  named: boolean;
   beside: string | null;
   backLabel: string;
   beforeOpenTicket: (reference: string) => void;
@@ -202,18 +220,20 @@ function RailRecordRow({
     ) : (
       <FileText size={14} aria-hidden />
     );
-  // A ticket is named by its ID and title, the rest by title. Only a
+  // A ticket is named by its ID, the rest by title. Only a
   // Document's source ticket stays as a note.
   const rightMeta =
     record.kind === "document" ? record.origin_ticket?.trim() : undefined;
   const rowLabel =
-    record.kind === "ticket" ? (
+    record.kind !== "ticket" ? (
+      record.title
+    ) : named ? (
       <>
         {record.reference}
         <span className="rail-row-name">{record.title}</span>
       </>
     ) : (
-      record.title
+      record.reference
     );
   const name =
     record.kind === "ticket"
@@ -565,6 +585,11 @@ export function RightChatSidebar({
     () => filterLinkedFiles(links, images, workspace),
     [images, links, workspace],
   );
+  const [allFiles, setAllFiles] = useState(false);
+  const names = files.map(({ file }) => baseName(file.path));
+  const sharedNames = new Set(
+    names.filter((name, index) => names.indexOf(name) !== index),
+  );
   const fileCount =
     files.length + attachments.length + images.length + linkedFiles.length;
   const previewFromDrawer = useRef(false);
@@ -583,6 +608,8 @@ export function RightChatSidebar({
     plan && hasPlan
       ? chat.links.filter((record) => record.kind !== "plan")
       : chat.links;
+  const namedTickets =
+    contextRecords.filter((record) => record.kind === "ticket").length > 1;
   const hasContext = !!(
     worker ||
     chat.folder.path ||
@@ -818,164 +845,206 @@ export function RightChatSidebar({
               </button>
               {filesOpen && (
                 <ul id={filesListId} className="rail-list">
-                  {files.map(({ file, reportId }) => {
-                    const diffTarget: TabTarget = {
-                      kind: "diff",
-                      path: file.open_path,
-                      title: fileTabTitle(file.path),
-                      ...(reportId && { toolId: reportId }),
-                    };
-                    const isActiveRow =
-                      highlightedTabKey === tabKey(diffTarget);
-                    const counts =
-                      file.added_lines != null && file.removed_lines != null
-                        ? fileCounts(file)
-                        : fileKind(file);
-                    return (
-                      <ContextMenuTarget
-                        key={file.open_path}
-                        label={`${file.path} actions`}
-                        ring="row"
-                        menu={() => (
-                          <ChangedFileRows
-                            relativePath={file.path}
-                            openPath={file.open_path}
-                            actions={menu}
-                            onOpenInTab={() => openPreview(diffTarget)}
-                          />
-                        )}
-                      >
-                        <li>
-                          <Tooltip content={file.path}>
+                  {firstRows(
+                    [
+                      ...files.map(({ file, reportId }) => {
+                        const diffTarget: TabTarget = {
+                          kind: "diff",
+                          path: file.open_path,
+                          title: fileTabTitle(file.path),
+                          ...(reportId && { toolId: reportId }),
+                        };
+                        const isActiveRow =
+                          highlightedTabKey === tabKey(diffTarget);
+                        const counts =
+                          file.added_lines != null && file.removed_lines != null
+                            ? fileCounts(file)
+                            : fileKind(file);
+                        return (
+                          <ContextMenuTarget
+                            key={file.open_path}
+                            label={`${file.path} actions`}
+                            ring="row"
+                            menu={() => (
+                              <ChangedFileRows
+                                relativePath={file.path}
+                                openPath={file.open_path}
+                                actions={menu}
+                                onOpenInTab={() => openPreview(diffTarget)}
+                              />
+                            )}
+                          >
+                            <li>
+                              <Tooltip content={file.path}>
+                                <button
+                                  type="button"
+                                  className="rail-row"
+                                  aria-label={fileLabel(file, true)}
+                                  aria-current={
+                                    isActiveRow ? "true" : undefined
+                                  }
+                                  onClick={(event) => {
+                                    openPreview(
+                                      diffTarget,
+                                      event.currentTarget,
+                                    );
+                                  }}
+                                >
+                                  <span
+                                    className="rail-row-icon"
+                                    aria-hidden="true"
+                                  >
+                                    <FileDiff aria-hidden />
+                                  </span>
+                                  <span className="rail-row-label truncate">
+                                    {cutName(baseName(file.path))}
+                                    {sharedNames.has(baseName(file.path)) && (
+                                      <span className="rail-row-folder">
+                                        {file.path.split(/[/\\]/).at(-2)}
+                                      </span>
+                                    )}
+                                  </span>
+                                  {!file.confirmed ? (
+                                    <span className="rail-row-meta">
+                                      Not confirmed
+                                    </span>
+                                  ) : (
+                                    counts && (
+                                      <span
+                                        className="rail-row-meta"
+                                        data-mono=""
+                                      >
+                                        {file.added_lines != null &&
+                                        file.removed_lines != null ? (
+                                          <>
+                                            <span className="rail-diff-add">{`+${lineCount(file.added_lines)}`}</span>
+                                            {file.removed_lines > 0 && (
+                                              <>
+                                                {" "}
+                                                <span className="rail-diff-del">{`\u2212${lineCount(file.removed_lines)}`}</span>
+                                              </>
+                                            )}
+                                          </>
+                                        ) : (
+                                          counts
+                                        )}
+                                      </span>
+                                    )
+                                  )}
+                                </button>
+                              </Tooltip>
+                            </li>
+                          </ContextMenuTarget>
+                        );
+                      }),
+                      ...attachments.map((file) => {
+                        const sentTarget: TabTarget = {
+                          kind: "sent",
+                          title: file.name,
+                          file,
+                        };
+                        const isActiveRow =
+                          highlightedTabKey === tabKey(sentTarget);
+                        return (
+                          <li key={file.id}>
                             <button
                               type="button"
                               className="rail-row"
-                              aria-label={fileLabel(file, true)}
                               aria-current={isActiveRow ? "true" : undefined}
-                              onClick={(event) => {
-                                openPreview(diffTarget, event.currentTarget);
-                              }}
+                              onClick={(event) =>
+                                openPreview(sentTarget, event.currentTarget)
+                              }
                             >
                               <span
                                 className="rail-row-icon"
                                 aria-hidden="true"
                               >
-                                <FileDiff aria-hidden />
+                                <File aria-hidden />
                               </span>
                               <span className="rail-row-label truncate">
-                                {file.path.split(/[/\\]/).at(-1) || file.path}
+                                {file.name}
                               </span>
-                              {!file.confirmed ? (
-                                <span className="rail-row-meta">
-                                  Not confirmed
-                                </span>
-                              ) : (
-                                counts && (
-                                  <span className="rail-row-meta" data-mono="">
-                                    {file.added_lines != null &&
-                                    file.removed_lines != null ? (
-                                      <>
-                                        <span className="rail-diff-add">{`+${file.added_lines}`}</span>
-                                        {file.removed_lines > 0 && (
-                                          <>
-                                            {" "}
-                                            <span className="rail-diff-del">{`\u2212${file.removed_lines}`}</span>
-                                          </>
-                                        )}
-                                      </>
-                                    ) : (
-                                      counts
-                                    )}
-                                  </span>
-                                )
-                              )}
                             </button>
-                          </Tooltip>
-                        </li>
-                      </ContextMenuTarget>
-                    );
-                  })}
-                  {attachments.map((file) => {
-                    const sentTarget: TabTarget = {
-                      kind: "sent",
-                      title: file.name,
-                      file,
-                    };
-                    const isActiveRow =
-                      highlightedTabKey === tabKey(sentTarget);
-                    return (
-                      <li key={file.id}>
-                        <button
-                          type="button"
-                          className="rail-row"
-                          aria-current={isActiveRow ? "true" : undefined}
-                          onClick={(event) =>
-                            openPreview(sentTarget, event.currentTarget)
-                          }
-                        >
-                          <span className="rail-row-icon" aria-hidden="true">
-                            <File aria-hidden />
-                          </span>
-                          <span className="rail-row-label truncate">
-                            {file.name}
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                  {images.map((file) => {
-                    const attTarget: TabTarget = {
-                      kind: "attachment",
-                      title: file.display_name,
-                      target: { id: file.id, initial: file },
-                    };
-                    const isActiveRow = highlightedTabKey === tabKey(attTarget);
-                    return (
-                      <li key={file.id}>
-                        <button
-                          type="button"
-                          className="rail-row"
-                          aria-current={isActiveRow ? "true" : undefined}
-                          onClick={(event) =>
-                            openPreview(attTarget, event.currentTarget)
-                          }
-                        >
-                          <span className="rail-row-icon" aria-hidden="true">
-                            <Image aria-hidden />
-                          </span>
-                          <span className="rail-row-label truncate">
-                            {file.display_name}
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                  {linkedFiles.map(([key, file]) => {
-                    const isActiveRow = highlightedTabKey === tabKey(file);
-                    return (
-                      <li key={key}>
-                        <button
-                          type="button"
-                          className="rail-row"
-                          aria-current={isActiveRow ? "true" : undefined}
-                          onClick={(event) =>
-                            openPreview(file, event.currentTarget)
-                          }
-                        >
-                          <span className="rail-row-icon" aria-hidden="true">
-                            {file.kind === "image" ? (
-                              <Image aria-hidden />
-                            ) : (
-                              <File aria-hidden />
-                            )}
-                          </span>
-                          <span className="rail-row-label truncate">
-                            {file.title}
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
+                          </li>
+                        );
+                      }),
+                      ...images.map((file) => {
+                        const attTarget: TabTarget = {
+                          kind: "attachment",
+                          title: file.display_name,
+                          target: { id: file.id, initial: file },
+                        };
+                        const isActiveRow =
+                          highlightedTabKey === tabKey(attTarget);
+                        return (
+                          <li key={file.id}>
+                            <button
+                              type="button"
+                              className="rail-row"
+                              aria-current={isActiveRow ? "true" : undefined}
+                              onClick={(event) =>
+                                openPreview(attTarget, event.currentTarget)
+                              }
+                            >
+                              <span
+                                className="rail-row-icon"
+                                aria-hidden="true"
+                              >
+                                <Image aria-hidden />
+                              </span>
+                              <span className="rail-row-label truncate">
+                                {file.display_name}
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      }),
+                      ...linkedFiles.map(([key, file]) => {
+                        const isActiveRow = highlightedTabKey === tabKey(file);
+                        return (
+                          <li key={key}>
+                            <button
+                              type="button"
+                              className="rail-row"
+                              aria-current={isActiveRow ? "true" : undefined}
+                              onClick={(event) =>
+                                openPreview(file, event.currentTarget)
+                              }
+                            >
+                              <span
+                                className="rail-row-icon"
+                                aria-hidden="true"
+                              >
+                                {file.kind === "image" ? (
+                                  <Image aria-hidden />
+                                ) : (
+                                  <File aria-hidden />
+                                )}
+                              </span>
+                              <span className="rail-row-label truncate">
+                                {file.title}
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      }),
+                    ],
+                    allFiles,
+                  )}
+                  {fileCount > FILE_ROWS + 1 && (
+                    <li>
+                      <button
+                        type="button"
+                        className="rail-row-more"
+                        aria-expanded={allFiles}
+                        onClick={() => setAllFiles(!allFiles)}
+                      >
+                        {allFiles
+                          ? "Show fewer"
+                          : `Show ${fileCount - FILE_ROWS} more`}
+                      </button>
+                    </li>
+                  )}
                 </ul>
               )}
             </section>
@@ -1152,6 +1221,7 @@ export function RightChatSidebar({
                         <RailRecordRow
                           key={`${record.kind}:${record.id}`}
                           record={record}
+                          named={namedTickets}
                           beside={besideRef}
                           backLabel={`Back to ${chat.title}`}
                           beforeOpenTicket={(reference) => {

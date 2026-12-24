@@ -528,6 +528,9 @@
   height: 0;
   visibility: hidden;
 }
+.chat-jump-count {
+  font-variant-numeric: tabular-nums;
+}
 .chat-jump [data-slot="button"] {
   gap: 8px;
   padding-inline: 12px;
@@ -4092,4 +4095,11 @@ button.web-source-pill {
 }
 .chat-find > button {
   color: var(--icon-foreground);
+}
+
+.chat-turn-response + :is(.chat-subagent-row, .chat-subagent-crowd) {
+  margin-top: 8px;
+}
+.chat-turn-unit .chat-changed {
+  margin-top: 0;
 }

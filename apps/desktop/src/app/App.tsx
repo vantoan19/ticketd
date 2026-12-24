@@ -64,6 +64,7 @@ import {
 } from "@/features/tickets/tickets-place";
 import { useReminderNotifications } from "@/features/tickets/useReminderNotifications";
 import {
+  rememberOpened,
   setPreference,
   usePreferences,
   useSidebarFolded,
@@ -720,6 +721,12 @@ function AppContent() {
     navigation,
   } = workspace;
   const ticketsKey = ticketScopeKey(navigation);
+  // The sidebar lists the Projects and Plans opened here most recently first.
+  useEffect(() => {
+    if (view !== "tickets") return;
+    for (const id of [navigation.project, navigation.plan])
+      if (id && id !== "all" && id !== "unlinked") rememberOpened(id);
+  }, [view, navigation.project, navigation.plan]);
   // The place on screen, for the way back a jump or link leaves.
   const placeName =
     view === "tickets" ? workspace.scopeName : destinationName(view);

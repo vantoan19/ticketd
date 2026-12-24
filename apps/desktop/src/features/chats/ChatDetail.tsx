@@ -898,6 +898,20 @@ function Conversation({
   const dock = useRef<HTMLDivElement>(null);
   // The pane's status line rises from the transcript, 8px above the tray, so
   // it never covers the composer's controls (DESIGN.md section 12).
+  const waitingAgents = useMemo(
+    () =>
+      new Set(
+        (items ?? []).flatMap((item) =>
+          item.kind === "request" &&
+          item.request === "approval" &&
+          item.state === "pending" &&
+          item.owner
+            ? [item.owner]
+            : [],
+        ),
+      ),
+    [items],
+  );
   const [tray, setTray] = useState<HTMLDivElement | null>(null);
   useStatusLineAbove(tray);
   // Opening a Chat whose opener left (a list row re-sorted, a pane swapped)
@@ -1567,6 +1581,7 @@ function Conversation({
           />
           <JumpToLatest
             shown={!following}
+            items={items}
             onJump={(fromKeyboard) => {
               follow();
               if (fromKeyboard) messageBox.current?.focus();
@@ -1675,6 +1690,7 @@ function Conversation({
                 if (runningAgents(chat) > 0) {
                   running.push(
                     <SubAgentStrip
+                      waiting={waitingAgents}
                       key="strip"
                       agents={chat.sub_agents}
                       heldRef={stripFocus}
@@ -2687,21 +2703,15 @@ export function ChatDetail({
     [chat, approvalCount],
   );
   const toggleSignal = !detailsOpen ? rawToggleSignal : null;
+  // The dot is for the person only: a question or an approval, never a failure.
   const anyNeedsAttention = Boolean(
     !detailsOpen &&
     chat &&
     (approvalCount > 0 ||
-      toggleSignal?.signal === "attention" ||
       chat.activity === "waiting" ||
-      chat.activity === "failed" ||
-      chat.activity === "interrupted" ||
       items?.some(
         (item) => item.kind === "request" && item.state === "pending",
-      ) ||
-      agents?.some(
-        (agent) => agent.status === "failed" || agent.status === "lost",
-      ) ||
-      backgroundTasks?.some((task) => task.state === "failed")),
+      )),
   );
   function closeSidebar() {
     if (detailsDocked) setDockedPreference(false);
