@@ -1198,6 +1198,7 @@
   border-block-start-color: var(--border);
   background: var(--popover);
 }
+.ticket-detail .ticket-notices .ui-notice,
 .ticket-detail .ticket-notices .ui-notice.ui-notice-card {
   border-radius: calc(var(--radius) + 3px);
   box-shadow: var(--shadow-tray);
