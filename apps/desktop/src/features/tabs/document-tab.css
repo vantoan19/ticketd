@@ -165,7 +165,8 @@
 .document-workspace[data-compact]
   .document-body
   :is(.markdown-document, .rich-document)
-  > * + * {
+  > *
+  + * {
   margin-top: 16px;
 }
 .document-workspace[data-compact]
