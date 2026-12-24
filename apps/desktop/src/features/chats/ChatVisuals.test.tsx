@@ -1064,7 +1064,10 @@ test("a message that the pane later narrows to more than eight lines offers Show
   ]);
   expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   const box = document.querySelector<HTMLElement>(".chat-you > div")!;
-  Object.defineProperty(box, "clientHeight", { configurable: true, value: 160 });
+  Object.defineProperty(box, "clientHeight", {
+    configurable: true,
+    value: 160,
+  });
   Object.defineProperty(box, "scrollHeight", {
     configurable: true,
     value: 240,
