@@ -475,9 +475,9 @@
   overflow-y: auto;
   overflow-anchor: none;
 }
-/* Reserve the outline's hit area and keep the transcript centered. */
+/* Reserve the outline's hit area. */
 .chat-reading:has(.chat-outline-rail) .chat-scroll {
-  padding-inline: max(var(--chat-gutter), 32px);
+  padding-inline-end: max(var(--chat-gutter), 32px);
 }
 
 @media (pointer: coarse) {
@@ -3261,7 +3261,7 @@ button.web-source-pill {
 [data-chat-sidebar] .detail-header {
   justify-content: space-between;
   flex: none;
-  padding-inline: 16px 10px;
+  padding-inline: 16px 12px;
 }
 
 .chat-inspector {
