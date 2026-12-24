@@ -1507,6 +1507,8 @@ button.chat-steps:hover .chat-step-command {
   color: var(--foreground);
 }
 .chat-restart-notice-title {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   font-weight: 500;
   color: var(--foreground);
 }
