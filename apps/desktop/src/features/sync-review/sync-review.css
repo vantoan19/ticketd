@@ -200,3 +200,18 @@
 .ui-dialog:has(.sync-history) .dialog-shell-footer {
   border-top-color: var(--header-boundary);
 }
+.sync-history .sync-body[data-lines] {
+  display: grid;
+  max-height: none;
+  gap: 4px;
+  overflow: visible;
+  white-space: normal;
+}
+.sync-body .sync-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sync-history .sync-body .sync-same {
+  margin-block: 4px;
+  padding-block: 6px;
+}

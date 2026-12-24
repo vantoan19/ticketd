@@ -375,7 +375,9 @@ export function RecordHistory({
               </ul>
               {byDay(versions, now).map(({ day, versions: items }) => (
                 <Fragment key={`${items[0]?.source}:${items[0]?.id}`}>
-                  <h3>{day}</h3>
+                  <h3>
+                    {day} <span className="ui-count">{items.length}</span>
+                  </h3>
                   <ul>
                     {items.map((entry) => (
                       <li key={`${entry.source}:${entry.id}`}>
