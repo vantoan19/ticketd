@@ -1554,7 +1554,10 @@ body:has([data-slot="dialog-overlay"])
 }
 [data-slot="command-item"],
 [data-slot="select-item"],
-[data-slot="dropdown-menu-item"] {
+[data-slot="dropdown-menu-item"],
+[data-slot="dropdown-menu-checkbox-item"],
+[data-slot="dropdown-menu-radio-item"],
+[data-slot="dropdown-menu-sub-trigger"] {
   min-height: 32px;
   font-size: var(--text-ui);
   border-radius: var(--radius);
@@ -4970,6 +4973,17 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 .ui-popover[data-variant="constrained-list"] {
   max-height: var(--radix-popover-content-available-height);
   overflow-y: auto;
+}
+/* A ticket property's picker (Status, Tags, Plan, Project): 250px, the search
+   field above rows that share its edges. */
+.ui-popover[data-variant="constrained-list"][aria-label$=" choices"] {
+  width: min(250px, calc(100vw - 24px));
+}
+.ui-popover[aria-label$=" choices"] [data-slot="command"] {
+  gap: 4px;
+}
+.ui-popover[aria-label$=" choices"] [data-slot="command-group"] {
+  padding: 0;
 }
 
 /* A constrained choice list keeps search visible and scrolls its results. */

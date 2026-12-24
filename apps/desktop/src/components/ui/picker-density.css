@@ -30,24 +30,22 @@
   color: var(--foreground);
 }
 
-/* Compact lists share the field inset and keep search outside the scroll region. */
+/* Compact lists share the field inset and keep search outside the scroll region.
+   The field is a recessed 30px well; the caret marks focus. */
 [data-choice-size="default"] > [data-slot="command-input-wrapper"] {
-  height: var(--control-height);
-  margin: 4px 4px 0;
+  height: 30px;
+  gap: 8px;
+  padding-inline: 8px;
   border-radius: var(--radius);
   background: var(--recessed);
   box-shadow: none;
 }
 
-[data-choice-size="default"]
-  > [data-slot="command-input-wrapper"]:focus-within {
-  outline: var(--focus-field-outline-width) solid var(--input-focus);
-  outline-offset: var(--focus-outline-inset);
-}
-
 [data-choice-size="default"] [data-slot="command-input"] {
   height: 100%;
-  padding-block: 0;
+  padding: 0;
+  outline: 0;
+  font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
 
