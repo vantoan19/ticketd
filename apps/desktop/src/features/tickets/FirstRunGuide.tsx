@@ -12,7 +12,7 @@ import { SettingsNavigation } from "@/lib/settings-navigation";
 import { useSyncStatus } from "@/features/sync/sync-status";
 import { useSettingsState } from "@/features/settings/use-settings-state";
 import { setupStep } from "@/features/setup/setup-state";
-import ticketArt from "./first-run-ticket.svg";
+import { firstRunTicket } from "./first-run-ticket";
 import "./first-run.css";
 
 /**
@@ -54,7 +54,7 @@ export function FirstRunGuide({
           <div {...enter(1)}>
             <img
               className="mgmt-welcome-ticket"
-              src={ticketArt}
+              src={firstRunTicket}
               alt=""
               draggable={false}
             />

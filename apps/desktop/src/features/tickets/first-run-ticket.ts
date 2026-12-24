@@ -1,4 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 76 56" width="54" height="40">
+/**
+ * The folded ticket above the first-run title: a picture with its own colors,
+ * the same in both themes, so it is an image and not an icon.
+ */
+const art = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 76 56" width="54" height="40">
   <defs>
     <linearGradient id="face" x1=".10" y1="0" x2=".89" y2="1">
       <stop stop-color="#fff"/>
@@ -21,4 +25,6 @@
     <path d="M6 8h47" fill="none" stroke="#fff" opacity=".84"/>
   </g>
   </g>
-</svg>
+</svg>`;
+
+export const firstRunTicket = `data:image/svg+xml,${encodeURIComponent(art)}`;
