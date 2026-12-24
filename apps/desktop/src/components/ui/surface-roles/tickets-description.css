@@ -13,16 +13,16 @@
 }
 :is(.editor-body, .ticket-description) :is(.markdown-document, .rich-document),
 .editor-body .ticket-no-description {
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
 }
 :is(.editor-body, .ticket-description)
   :is(.markdown-document, .rich-document)
   :is(h1, h2) {
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
-  letter-spacing: -0.015em;
-  font-weight: 600;
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+  letter-spacing: normal;
+  font-weight: 500;
 }
 /* The rich editor wraps each text leaf. A fully bold paragraph has no
    Slate text outside a strong element. */
@@ -32,10 +32,10 @@
 .editor-body
   .rich-document
   > p:has(strong):not(:has([data-slate-string]:not(strong *))) {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   letter-spacing: normal;
-  font-weight: 600;
+  font-weight: 500;
 }
 .editor-body:focus {
   outline: none;
@@ -90,13 +90,13 @@
   border-radius: var(--radius-sheet);
   background: var(--well-tray);
   box-shadow: var(--shadow-tray);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .source-description .source-readonly-bar .source-card-summary {
   color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .source-description .source-readonly-bar .source-card-actions .ui-button {
   font-size: var(--text-caption);
@@ -117,8 +117,8 @@
   border-radius: var(--radius-sheet);
   background: transparent;
   color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   text-align: start;
   cursor: pointer;
   transition:
@@ -153,8 +153,8 @@
   border-radius: var(--radius);
   background: transparent;
   color: var(--disabled-foreground);
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
   text-align: start;
   cursor: text;
 }

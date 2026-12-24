@@ -36,8 +36,6 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
-import { relativeDateTime } from "@/lib/format";
-import { actorAction } from "./record-origin";
 import { DocumentPage } from "./DocumentPage";
 
 function documentCaption(link: DocumentLink) {
@@ -81,17 +79,6 @@ export function DocumentRow({
   const copy = useCopyText();
   const [ref, near] = useNearViewport<HTMLDivElement>();
   const caption = documentCaption(link);
-  const originMeta = [
-    link.origin?.source_label,
-    actorAction("Authored", link.origin) ??
-      (link.target_created_at
-        ? `Created ${relativeDateTime(link.target_created_at)}`
-        : null),
-    actorAction("Linked", link.link_origin),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-
   function editDescription() {
     window.dispatchEvent(
       new CustomEvent("ticketd:edit-description", {
@@ -208,7 +195,6 @@ export function DocumentRow({
           label="DOC"
           name={link.target_label}
           caption={`Document · ${caption}`}
-          meta={originMeta || undefined}
           still={
             <DocumentPage
               id={link.target_id}

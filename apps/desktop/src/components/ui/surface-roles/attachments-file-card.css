@@ -145,9 +145,3 @@ img.file-card-still[data-paper] {
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
-
-.file-card-meta {
-  color: var(--disabled-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-}

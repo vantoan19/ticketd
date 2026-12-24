@@ -7,14 +7,14 @@
   margin-top: 48px;
 }
 .detail-document > .activity {
-  gap: 8px;
+  gap: 0;
 }
 .activity > .ui-timeline[data-variant="spine"] {
   margin-block-start: 6px;
 }
 .detail-document > .activity > .ui-timeline[data-variant="spine"] {
-  gap: 16px;
-  margin-block-start: 8px;
+  gap: 24px;
+  margin-block-start: 24px;
 }
 /* Keep the visible item stationary while the surrounding timeline glides. */
 .activity [data-activity-scroll-anchor] {
@@ -92,12 +92,9 @@
 .activity-composer-idle {
   display: flex;
   align-items: center;
-  height: 44px;
+  height: 38px;
   justify-content: space-between;
-  padding: 0 14px;
-}
-.detail-document .ticket-activity-composer-idle {
-  padding-inline: 13px;
+  padding: 0 12px;
 }
 .activity-composer-prompt {
   display: inline-flex;

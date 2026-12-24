@@ -131,8 +131,8 @@
   --text-ticket-title-tracking: -0.02em;
   --text-ticket-title-compact: 20px;
   --text-ticket-title-compact-line: 28px;
-  --text-ticket-report: var(--text-doc);
-  --text-ticket-report-line: var(--text-doc-line);
+  --text-ticket-report: var(--text-body);
+  --text-ticket-report-line: var(--text-body-line);
   --text-doc-title: var(--text-hero);
   --text-doc-title-line: var(--text-hero-line);
   --text-doc-title-tracking: var(--text-hero-tracking);
@@ -2274,16 +2274,8 @@ body:has([data-slot="dialog-overlay"])
   line-height: 20px;
   letter-spacing: -0.28px;
 }
-.detail-document .ui-section-header > h2 {
-  font-size: var(--text-doc);
-  font-weight: 600;
-  line-height: 22px;
-  letter-spacing: -0.22px;
-}
-:is(
-    .detail-document .ui-section-header > h2,
-    .ui-section-header[data-variant="compact"] > :is(h1, h2, h3, h4)
-  )
+.ui-section-header[data-variant="compact"]
+  > :is(h1, h2, h3, h4)
   > [data-slot="count"] {
   display: inline-flex;
   align-items: center;
@@ -3321,7 +3313,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   box-shadow: none;
   color: var(--foreground);
   font-size: var(--text-ticket-title);
-  font-weight: 600;
+  font-weight: 500;
   line-height: var(--text-ticket-title-line);
   letter-spacing: var(--text-ticket-title-tracking);
   text-wrap: pretty;
@@ -3344,7 +3336,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .detail-document > .detail-title {
   margin: 0;
   font-size: var(--text-ticket-title);
-  font-weight: 600;
+  font-weight: 500;
   line-height: var(--text-ticket-title-line);
   letter-spacing: var(--text-ticket-title-tracking);
   text-wrap: pretty;
