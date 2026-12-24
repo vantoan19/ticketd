@@ -1,6 +1,6 @@
 /** A report's first sentence, set as its lead line, and everything after it.
- *  Null when the report does not open with a plain statement: a question is
- *  read with what follows it. */
+ *  Null unless the report opens with a short plain statement and goes on: a
+ *  question is read with what follows it. */
 export function splitReportLead(
   source: string,
 ): { lead: string; rest: string } | null {
@@ -9,8 +9,12 @@ export function splitReportLead(
       source,
     )?.[0];
   // A split inside bold or code would break the markup on both sides.
+  // Only a short result stands as a lead: one line, said before the detail.
   if (
     !lead ||
+    lead.replace(/\*\*|`/g, "").length > 60 ||
+    /^\d|:/.test(lead) ||
+    !source.slice(lead.length).trim() ||
     lead.endsWith("?") ||
     (lead.split("**").length - 1) % 2 ||
     lead.split("`").length % 2 === 0

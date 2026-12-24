@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { UserRound } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { attachments } from "@/lib/api/attachments";
 import "./sync.css";
+import "@/features/sync/review-dialogs.css";
 
 /** What Workspace sync is doing with the Google account today. */
 export type SyncWithAccount = "syncing" | "choosing" | "off";
@@ -52,7 +53,7 @@ export function UseAnotherAccountDialog({
       title="Use another Google account?"
       description={`Files and Workspace sync use one Google account${account ? `, ${account}` : ""}. Switching changes both.`}
       primaryLabel="Use another account"
-      primaryIcon={<UserRound />}
+      primaryIcon={<DesktopIcon name="UserRound" size={14} />}
       blockedReason={null}
       size="sm"
       onSubmit={onConfirm}

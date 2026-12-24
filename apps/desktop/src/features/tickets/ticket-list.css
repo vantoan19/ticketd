@@ -538,6 +538,16 @@
   padding: 8px 8px 0;
 }
 
+/* A narrower List tightens its header buttons. */
+.ticket-workspace
+  .ticket-list:where([data-width~="max-719"])
+  .ui-pane-header-responsive
+  .ui-pane-header-actions
+  .ui-button {
+  gap: 4px;
+  padding-inline: 4px;
+}
+
 /* Below 640px the List header is one 48px row aligned with an adjacent Ticket
    header, with the Availability shortcuts and Unlocks in a slim strip below its
    hairline, in narrow windows too. */
@@ -621,6 +631,35 @@
   .ui-pane-header-responsive
   [data-unlocks][aria-label="Unlocks"]::after {
   content: "Unlocks";
+}
+.ticket-workspace
+  .ticket-list:where([data-width~="max-640"])
+  .ui-pane-header-actions
+  [data-view-picker] {
+  min-width: 74px;
+  margin-inline-start: 4px;
+}
+.ticket-workspace
+  .ticket-list:where([data-width~="max-640"])
+  [data-view-picker]
+  > svg:last-child {
+  margin-inline-start: 0;
+}
+@media (width < 660px) {
+  .ticket-list > .ui-pane-header > .ui-pane-header-title {
+    margin-inline-start: 4px;
+  }
+  /* A one-row header, as in Trash. */
+  .ticket-list > .ui-pane-header:not(.ui-pane-header-responsive) {
+    padding-inline: 12px;
+  }
+  .ticket-list
+    > .ui-pane-header:not(.ui-pane-header-responsive)
+    .ui-pane-header-actions
+    .ui-button {
+    gap: 6px;
+    padding-inline: 6px;
+  }
 }
 /* Beside its reader the List names its layout by the icon alone. */
 .ticket-workspace
@@ -886,7 +925,13 @@
   top: 14px;
 }
 /* Phone widths trade the side gutters for the title. */
-.ticket-list:where([data-width~="max-619"]) .ticket-rows {
+.ticket-list:where([data-width~="max-619"]) .ticket-list-primary-icon {
+  inset-inline-start: calc(8px + var(--ticket-select-width));
+}
+.ticket-list:where([data-width~="max-450"]) .ticket-list-primary-icon {
+  inset-inline-start: calc(12px + var(--ticket-select-width));
+}
+.ticket-list:where([data-width~="max-450"]) .ticket-rows {
   --ticket-select-width: 21px;
 }
 .ticket-list:where([data-width~="max-619"]) .ticket-rows > li.ui-item-ledger {

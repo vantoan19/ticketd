@@ -934,7 +934,7 @@ describe("T-UB775: Edit a Document beside the main object", () => {
     );
   });
 
-  test("concurrent-edit conflict shows 'Not saved — changed elsewhere' and supports both 'Reload saved content' (with Undo) and 'Save my draft'", async () => {
+  test("concurrent-edit conflict shows 'Unsaved draft' and supports both 'Reload saved content' (with Undo) and 'Compare and resolve'", async () => {
     const harness = createBridgeHarness([signInDoc]);
     harness.state.conflictOnce = true;
     harness.state.remoteDocOnConflict = {
@@ -974,7 +974,7 @@ describe("T-UB775: Edit a Document beside the main object", () => {
       expect(
         screen.getByRole("status", { name: "Document save status" })
           .textContent,
-      ).toBe("Not saved — changed elsewhere"),
+      ).toBe("Unsaved draft"),
     );
     expect(
       screen.getByRole("button", { name: "Reload saved content" }),
@@ -982,14 +982,12 @@ describe("T-UB775: Edit a Document beside the main object", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Compare and resolve" }),
     );
-    const comparison = within(
-      screen.getByRole("dialog", { name: "Compare Document edits" }),
-    );
-    expect(
-      comparison.getByText("Remote content from another device."),
-    ).toBeTruthy();
-    expect(comparison.getByText("Local conflicting draft.")).toBeTruthy();
-    fireEvent.click(comparison.getByRole("button", { name: "Save my draft" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Compare your draft with the saved Document",
+    });
+    expect(dialog.textContent).toContain("Remote content from another device.");
+    expect(dialog.textContent).toContain("Local conflicting draft.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(
         screen.getByRole("status", { name: "Document save status" })
@@ -1017,7 +1015,7 @@ describe("T-UB775: Edit a Document beside the main object", () => {
       expect(
         screen.getByRole("status", { name: "Document save status" })
           .textContent,
-      ).toBe("Not saved — changed elsewhere"),
+      ).toBe("Unsaved draft"),
     );
 
     fireEvent.click(

@@ -84,6 +84,19 @@ export function BoardQuickLook({
       <DialogContent
         variant="flush"
         size="lg"
+        onOpenAutoFocus={(event) => {
+          // The strip hides on a narrow screen; the pager takes its place.
+          const dialog = event.currentTarget as HTMLElement;
+          const pressed = dialog.querySelector<HTMLElement>(
+            '.board-look-film [aria-pressed="true"]',
+          );
+          const target = pressed?.offsetWidth
+            ? pressed
+            : dialog.querySelector<HTMLElement>("footer button");
+          if (!target) return;
+          event.preventDefault();
+          target.focus();
+        }}
         onKeyDown={(event) => {
           if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
           event.preventDefault();
