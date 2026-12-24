@@ -938,7 +938,6 @@ function TicketReport({
               decorative
             />
             <span className="font-medium text-foreground">{name}</span>
-            <span aria-hidden="true">·</span>
             <Time value={update.reported_at} />
             {newUpdate && <NewUpdateDot />}
           </>

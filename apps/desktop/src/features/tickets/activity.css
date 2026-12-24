@@ -104,6 +104,10 @@
 .activity-composer-prompt svg {
   width: 16px;
   height: 16px;
+  color: var(--icon-foreground);
+}
+.activity-composer-idle kbd {
+  border-radius: var(--tag-radius);
 }
 .activity-composer-feedback {
   min-width: 0;
