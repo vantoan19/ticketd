@@ -547,7 +547,8 @@
 /* Empty slots go; the strokes inside an icon are empty elements too. */
 .ticket-workspace[data-peek]
   .ticket-list:not([data-width~="max-640"])
-  header:has(#tickets-heading) :empty:not(svg *) {
+  header:has(#tickets-heading)
+  :empty:not(svg *) {
   display: none;
 }
 .ticket-workspace[data-peek]
@@ -558,7 +559,8 @@
 }
 .ticket-workspace[data-peek]
   .ticket-list:not([data-width~="max-640"])
-  header:has(#tickets-heading) .ticket-availability {
+  header:has(#tickets-heading)
+  .ticket-availability {
   grid-area: 2 / 1;
   justify-self: start;
   margin: 0 0 0 -8px;
@@ -572,7 +574,8 @@
 }
 .ticket-workspace[data-peek]
   .ticket-list:not([data-width~="max-640"])
-  header:has(#tickets-heading) [data-unlocks] {
+  header:has(#tickets-heading)
+  [data-unlocks] {
   grid-area: 2 / 2 / 3 / -1;
   justify-self: end;
   margin-right: -8px;
@@ -585,7 +588,8 @@
 }
 .ticket-workspace[data-peek]
   .ticket-list:not([data-width~="max-640"])
-  header:has(#tickets-heading) .list-controls {
+  header:has(#tickets-heading)
+  .list-controls {
   grid-area: 1 / 2;
 }
 .ticket-workspace[data-peek]
