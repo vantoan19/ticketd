@@ -89,8 +89,16 @@
   gap: 0;
 }
 .create-form .ui-input[data-variant="ticket-title"] {
-  height: 32px;
-  padding: 0;
+  min-height: 0;
+  padding: 2px 0;
+  max-height: 88px;
+  overflow-y: auto;
+  resize: none;
+  border: 0;
+  border-radius: var(--radius-segment);
+  background: transparent;
+  box-shadow: none;
+  scrollbar-width: thin;
   font-size: var(--text-ticket-title-compact);
   line-height: var(--text-ticket-title-compact-line);
   font-weight: 500;
@@ -131,4 +139,30 @@
   width: 28px;
   height: 28px;
   min-height: 28px;
+}
+
+/* A long description scrolls in its own box, so the buttons stay in view. */
+.ui-dialog[data-surface="create"]:not([data-expanded])
+  .create-description
+  .slate-editor {
+  max-height: 240px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+@media (max-width: 560px) {
+  .create-form .ui-input[data-variant="ticket-title"] {
+    max-height: 116px;
+  }
+}
+
+.create-properties .ui-button[data-variant="property"] svg {
+  color: var(--muted-foreground);
+}
+
+.ui-dialog[data-surface="create"] .dialog-shell-footer .ui-button-outline {
+  border: 1px solid var(--input);
+  background: transparent;
+  box-shadow: none;
 }

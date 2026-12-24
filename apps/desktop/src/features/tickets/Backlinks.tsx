@@ -40,7 +40,11 @@ export function Backlinks({
 }) {
   const { record, reference } = useOpenTicket();
   const openDocument = useContext(DocumentNavigation);
-  const [open, setOpen] = useLinkedGroup(record.id, "mentioned_in", false);
+  const [open, setOpen] = useLinkedGroup(
+    record.id,
+    "mentioned_in",
+    Boolean(rail),
+  );
   const { value, failure, retry, loadingMore, showMore } = mentions;
   const count = value?.total;
   const documentMentionCount = documentLinks.value?.total;
@@ -57,14 +61,10 @@ export function Backlinks({
     <div className="linked-work-disclosure">
       <Disclosure
         label={
-          rail && summary ? (
-            summary
-          ) : (
-            <>
-              Mentioned in{" "}
-              {summary && <span className="linked-work-note">{summary}</span>}
-            </>
-          )
+          <>
+            Mentioned in{" "}
+            {summary && <span className="linked-work-note">{summary}</span>}
+          </>
         }
         open={open}
         onOpenChange={setOpen}
@@ -190,7 +190,7 @@ function MentioningTicket({
           {index === 0 && (
             <span className="backlink-heading">
               <span role="img" aria-label={link.status}>
-                <StatusIcon status={link.status} size={16} decorative />
+                <StatusIcon status={link.status} size={14} decorative />
               </span>
               <Reference>{link.reference}</Reference>
               <strong>{link.title}</strong>
@@ -204,6 +204,10 @@ function MentioningTicket({
             </span>
           )}
           <span className="mention-passage">
+            <span className="mention-kind">
+              {passage.activity_id ? "Update" : "Description"}
+            </span>
+            {" · "}
             <EmphasizedPassage
               text={plainPassage(passage.passage)}
               reference={reference}

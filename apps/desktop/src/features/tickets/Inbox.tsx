@@ -29,7 +29,6 @@ import {
   useState,
 } from "react";
 import {
-  AlarmClock,
   Check,
   Circle,
   Clock,
@@ -72,6 +71,7 @@ import { Time } from "@/components/ui/time";
 import { formatTime } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { inboxClient } from "@/lib/api/inbox";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { StatusIcon } from "./StatusIcon";
 import { progressBrief } from "./progress-brief";
 import {
@@ -112,9 +112,13 @@ import { Count } from "@/components/ui/count";
 const PAGE_SIZE = 50;
 const MARK_BATCH = 100;
 
+/** Reminders and runs each ask for their own action, so they keep their row. */
+const foldable = (entry: Entry) =>
+  entry.kind !== "reminder" && entry.kind !== "automation_run";
+
 function EntryIcon({ entry }: { entry: Entry }) {
   const editingHarness = useEditingHarness();
-  if (entry.kind === "reminder") return <AlarmClock aria-hidden="true" />;
+  if (entry.kind === "reminder") return <DesktopIcon name="AlarmClock" />;
   if (entry.kind === "activity") {
     const harness = editingHarness(entry.editing_agent);
     return harness ? (
@@ -241,40 +245,30 @@ function InboxRowsSkeleton() {
   return (
     <div role="status" aria-label="Loading Inbox" className="inbox-loading">
       <span className="sr-only">Loading Inbox…</span>
-      <section aria-hidden="true">
-        <h2>
-          <Skeleton shape="circle" className="size-1.5" />
-          <Skeleton className="h-3 w-20" />
-          <Skeleton className="h-3 w-4" />
-        </h2>
-        <ul className="inbox-entries">
-          {[0, 1, 2].map((row) => (
-            <li key={row} className="inbox-entry">
-              <span className="inbox-dot">
-                <Skeleton shape="circle" className="size-1.5" />
-              </span>
-              <div className="inbox-ticket">
-                <div className="inbox-title-line">
-                  <span className="inbox-icon">
-                    <Skeleton shape="circle" className="size-4" />
-                  </span>
-                  <Skeleton className="h-3 w-11" />
-                  <Skeleton className="h-3 flex-1" />
-                </div>
-                <div className="inbox-summary inbox-loading-summary">
-                  <Skeleton className="h-3 w-2/3" />
-                </div>
-              </div>
-              <span className="inbox-trailing">
-                <Skeleton className="h-3 w-6" />
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
+      <ul className="inbox-entries" aria-hidden="true">
+        {skeletonRows.map(([title, summary], row) => (
+          <li key={row} className="inbox-skeleton-row">
+            <Skeleton className="size-5" />
+            <div>
+              <Skeleton className="h-3" style={{ width: title }} />
+              <Skeleton className="h-2.5" style={{ width: summary }} />
+            </div>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
+
+// Title and summary lengths, so the rows read as entries rather than stripes.
+const skeletonRows = [
+  ["34%", "64%"],
+  ["26%", "48%"],
+  ["42%", "72%"],
+  ["34%", "55%"],
+  ["26%", "40%"],
+  ["42%", "61%"],
+] as const;
 
 /** An Inbox row's right-click menu: Open, mark, Snooze (reminders), Copy reference. */
 function InboxRowMenu({
@@ -384,6 +378,7 @@ function InboxRow({
   arriving = false,
   opens = true,
   wrap = false,
+  more = 0,
 }: {
   reference: string | null;
   title: React.ReactNode;
@@ -408,6 +403,8 @@ function InboxRow({
   opens?: boolean;
   /** The summary wraps instead of being cut, for one naming a file path. */
   wrap?: boolean;
+  /** Older updates on the same Ticket that this row also stands for. */
+  more?: number;
 }) {
   const [snoozeRequest, setSnoozeRequest] = useState(0);
   return (
@@ -493,6 +490,7 @@ function InboxRow({
               {reference && <Reference>{reference}</Reference>}
               <span className="inbox-title">{title}</span>
               {!read && <span className="sr-only">Unread</span>}
+              {more > 0 && <span className="sr-only">, {more} more</span>}
             </span>
             <span className="inbox-summary">{summary}</span>
           </button>
@@ -515,6 +513,11 @@ function InboxRow({
               </IconButton>
             </span>
           </span>
+          {more > 0 && (
+            <span className="inbox-more" aria-hidden="true">
+              {more} more
+            </span>
+          )}
         </div>
       </ContextMenuTarget>
     </EntrySlot>
@@ -793,6 +796,30 @@ function InboxContent({
       "kind" in entry && entry.kind === "status" ? 0 : 1;
     return priority(a) - priority(b);
   });
+  // Several updates on one Ticket share its newest row, which stands for all
+  // of them: opening or marking it reaches every one.
+  const folded = new Map<number, Entry[]>();
+  for (const name of ["Updates", "Earlier"]) {
+    const rows = new Map<string, Entry[]>();
+    grouped.set(
+      name,
+      (grouped.get(name) ?? []).filter((item) => {
+        if ("summary" in item || !foldable(item)) return true;
+        const row = rows.get(item.reference);
+        if (row) {
+          row.push(item);
+          return false;
+        }
+        const started = [item];
+        rows.set(item.reference, started);
+        folded.set(item.id, started);
+        return true;
+      }),
+    );
+  }
+  const rowEntries = (entry: Entry) => folded.get(entry.id) ?? [entry];
+  const isRead = (entry: Entry) =>
+    attention.entries.find(({ id }) => id === entry.id)?.read ?? entry.read;
   const groups = [...grouped].filter(
     ([group, items]) =>
       items.length || (group === "Needs you" && projection.waitingChats.length),
@@ -887,9 +914,13 @@ function InboxContent({
       select(null);
     } else {
       const entry = selection.entry;
-      const read = fresh.entries.find(({ id }) => id === entry.id)?.read;
-      if (markOpened && !(read ?? entry.read))
-        void mark([entry.id], true, false);
+      const unread = rowEntries(entry)
+        .filter(
+          (one) =>
+            !(fresh.entries.find(({ id }) => id === one.id)?.read ?? one.read),
+        )
+        .map((one) => one.id);
+      if (markOpened && unread.length) void mark(unread, true, false);
       if (entry.kind === "activity") select(entry.reference, entry.from_value);
       else if (entry.kind === "automation_run" && openRun)
         openRun(entry.from_value);
@@ -1086,7 +1117,7 @@ function InboxContent({
                   disabled={!!blocked || pending}
                   onClick={markAll}
                 >
-                  <CheckCheck />
+                  <DesktopIcon name="CheckCheck" size={14} />
                   Mark all read
                 </Button>
               </span>
@@ -1163,10 +1194,9 @@ function InboxContent({
             />
           ) : (
             <EmptyState
-              size="inline"
-              plain
-              className="mx-4 my-3"
+              icon={<CheckCheck />}
               title="Your Inbox is empty"
+              description={emptyCopy("inbox-caught-up").sentence}
               action={
                 <Button variant="outline" size="sm" onClick={onBrowse}>
                   Browse all tickets
@@ -1262,9 +1292,8 @@ function InboxContent({
                     />
                   );
                 const noun = entryNoun(e);
-                const currentRead =
-                  attention.entries.find((entry) => entry.id === e.id)?.read ??
-                  e.read;
+                const row = rowEntries(e);
+                const currentRead = row.every(isRead);
                 const reviewStatus =
                   e.kind === "status" && e.to_value === "In review"
                     ? attention.statuses.get(e.reference)
@@ -1307,6 +1336,7 @@ function InboxContent({
                       />
                     }
                     read={currentRead}
+                    more={row.length - 1}
                     timestamp={e.timestamp}
                     current={
                       triage
@@ -1316,7 +1346,12 @@ function InboxContent({
                     markLabel={`Mark ${e.reference} ${noun} ${currentRead ? "unread" : "read"}`}
                     onOpen={() => openSelection({ kind: "entry", entry: e })}
                     disabledReason={blocked}
-                    onMark={() => void mark([e.id], !currentRead)}
+                    onMark={() =>
+                      void mark(
+                        row.map(({ id }) => id),
+                        !currentRead,
+                      )
+                    }
                     {...(e.kind === "reminder" && {
                       onSnooze: (choice: SnoozeChoice) =>
                         void snooze(e, choice),

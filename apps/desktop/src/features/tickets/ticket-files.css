@@ -179,16 +179,18 @@
   min-width: 0;
 }
 
-/* A Document's first page fills its frame, its type following the card's width. */
-/* A Document's first page is drawn at reading sizes and scaled with its card. */
+/* A Document's first page is drawn 333px wide and scaled to its card, however
+   wide the grid makes it. */
+.ticket-detail .ticket-files .file-card-frame {
+  container-type: inline-size;
+}
 .ticket-detail .ticket-files .file-card-frame > .file-card-page {
-  --page-scale: calc(var(--file-card-width) * 0.003);
   inset: 0 auto auto 0;
-  width: calc(100% / var(--page-scale));
-  height: calc(100% / var(--page-scale));
-  gap: 6px;
+  width: 333.33px;
+  height: 208.33px;
+  gap: 5.5px;
   padding: 20px;
-  transform: scale(var(--page-scale));
+  transform: scale(tan(atan2(100cqw, 333.33px)));
   transform-origin: top left;
 }
 .ticket-detail .ticket-files .file-card-page > strong {
@@ -196,6 +198,7 @@
   font-size: var(--text-reading-heading);
   line-height: 1.3;
   letter-spacing: -0.02em;
+  zoom: calc(19 / 18);
 }
 .ticket-detail .ticket-files .file-card-page > span {
   color: color-mix(in srgb, var(--foreground) 79%, var(--surface));
@@ -219,4 +222,15 @@
 }
 .ticket-detail .ticket-files-grid[data-ticket-files] {
   row-gap: 24px;
+}
+.ticket-detail .ticket-files .file-grid .file-card-frame {
+  background: var(--well-tray);
+  box-shadow: none;
+}
+.ticket-detail .ticket-files .file-grid .file-card-frame::after {
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--muted-foreground) 20%, transparent);
+}
+.ticket-detail .ticket-files .file-grid .file-card-frame > .file-card-page {
+  background: var(--surface);
 }

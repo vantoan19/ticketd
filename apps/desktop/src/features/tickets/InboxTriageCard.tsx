@@ -629,7 +629,9 @@ function InboxTriage({
                 ? "In review"
                 : isReview
                   ? "moved this to In review"
-                  : "brought this Ticket to your attention"}
+                  : entry?.kind === "activity"
+                    ? "posted an update"
+                    : "brought this Ticket to your attention"}
             </span>
             <span>·</span>
             <Time value={report?.reported_at ?? entry?.timestamp ?? ""} />
@@ -795,7 +797,7 @@ function InboxTriage({
                       </ButtonKeyHint>
                     </Button>
                   )}
-                  {!showResult && (
+                  {!showResult && (isReview || isReminder || !read) && (
                     <Tooltip
                       content={
                         primaryReason ??
