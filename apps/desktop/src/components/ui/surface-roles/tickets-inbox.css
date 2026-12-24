@@ -229,3 +229,7 @@
 .inbox-triage-card [data-triage-proof]:focus-visible {
   outline-offset: 1px;
 }
+.inbox-triage-context .harness-mark {
+  border-radius: var(--radius);
+  background: var(--recessed);
+}
