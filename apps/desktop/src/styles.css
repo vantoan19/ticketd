@@ -3027,9 +3027,8 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 /* The icon stays where it is; the label, already faded, is clipped by the row. */
 .sidebar[data-collapsed] .sidebar-nav button {
   position: relative;
-  justify-content: center;
   gap: 0;
-  padding: 0;
+  padding: 0 7px;
 }
 .sidebar[data-collapsed] .sidebar-group {
   padding-top: 8px;
@@ -3782,12 +3781,11 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   line-height: var(--text-meta-line);
 }
 .chat-ai .markdown-table-scroll :is(th, td) {
-  padding: 8px 12px;
+  padding: 12px;
   white-space: nowrap;
 }
 .chat-ai .markdown-table-scroll th {
   background: var(--well);
-  line-height: var(--text-meta-line);
 }
 .chat-ai .markdown-table-scroll tbody tr:last-child > td {
   box-shadow: none;
@@ -3968,7 +3966,13 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 @media (max-width: 767px) {
   [data-mobile="true"].sidebar {
     width: min(280px, calc(100vw - 32px));
-    padding: 0 12px 12px;
+    padding: 0 12px;
+  }
+  /* The last action's icon lines up with the counts above it. */
+  [data-mobile="true"].sidebar
+    .sidebar-footer-actions
+    > [data-sync-status-trigger] {
+    left: calc(100% - var(--header-control-height) - 2px);
   }
   .ticket-personal-actions {
     margin-left: auto;
@@ -4421,9 +4425,13 @@ kbd,
   padding-inline: 8px;
 }
 
-/* A header's quiet actions use the icon ink; hover and pressed states outrank it. */
-:where(.detail-header, .ui-pane-header) .ui-button-ghost {
+/* A list header's quiet actions use the icon ink; a record header's and a
+   title control's use the text ink. Hover and pressed states outrank both. */
+:where(.ui-pane-header) .ui-button-ghost {
   color: var(--icon-foreground);
+}
+:where(.detail-header, .ui-pane-header-title) .ui-button-ghost {
+  color: var(--foreground);
 }
 /* The narrow window's navigation buttons stay quieter than the pane's own. */
 .shell-nav .ui-button-ghost {
