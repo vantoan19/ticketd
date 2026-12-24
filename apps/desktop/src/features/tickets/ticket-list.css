@@ -325,9 +325,7 @@
 /* A row with nothing to say about its state gives the column to the title. */
 .ticket-list:where([data-width~="max-619"])
   li.ui-item-ledger:not(:has(.ticket-row-work))
-  .ticket-row:not(
-    :has(.ticket-row-state-content, .ticket-pr-attention-icon)
-  ) {
+  .ticket-row:not(:has(.ticket-row-state-content, .ticket-pr-attention-icon)) {
   --ticket-state-width: 0px;
 }
 :where([data-width~="max-619"]) .ticket-row-state {
@@ -618,7 +616,9 @@
   margin-inline-start: 4px;
   padding: 0;
 }
-.ticket-list:where([data-width~="max-450"]) [data-view-picker] > svg:last-child {
+.ticket-list:where([data-width~="max-450"])
+  [data-view-picker]
+  > svg:last-child {
   display: none;
 }
 
