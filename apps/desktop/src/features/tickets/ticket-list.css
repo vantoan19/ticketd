@@ -358,7 +358,9 @@
 :where([data-width~="max-619"])
   :is(
     .ticket-row-state-label,
-    .ticket-row-work .ticket-agent-signal-label,
+    .ticket-row-work
+      .ticket-agent-signal:not([data-waiting])
+      .ticket-agent-signal-label,
     .ticket-row-work-warning-label
   ),
 .ticket-row-work[data-warning] .ticket-agent-signal-label,
@@ -368,6 +370,25 @@
   height: 1px;
   clip-path: inset(50%);
   overflow: hidden;
+}
+
+/* At narrow widths an agent that waits says so in words, on a second line
+   under the title, like a blocker. */
+.ticket-list:where([data-width~="max-619"])
+  li.ui-item-ledger:has(.ticket-agent-signal[data-waiting])
+  .ticket-row {
+  --ticket-state-width: 0px;
+  height: 64px;
+  grid-template-rows: 20px 18px;
+  align-content: center;
+  row-gap: 2px;
+}
+.ticket-list:where([data-width~="max-619"])
+  li.ui-item-ledger:has(.ticket-agent-signal[data-waiting])
+  > .ticket-row-work {
+  inset: 31px 56px auto 126px;
+  inline-size: auto;
+  padding: 0;
 }
 
 /* At narrow widths, move the blocker below the title and give its column back. */
@@ -702,10 +723,7 @@
   gap: 8px;
   color: var(--muted-foreground);
 }
-.ticket-rows
-  .ticket-row-work
-  .ticket-agent-signal[data-waiting]
-  .ticket-agent-signal-label {
+.ticket-rows .ticket-row-work .ticket-agent-signal[data-waiting] {
   color: var(--icon-caution);
 }
 .ticket-rows .ticket-row-state-content {
