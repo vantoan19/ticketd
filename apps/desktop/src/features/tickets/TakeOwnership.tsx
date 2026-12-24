@@ -85,8 +85,8 @@ export function TakeOwnership({
         <dl className="take-ownership-effects">
           <dt>Kept</dt>
           <dd>
-            The last synced title, description and status, along with subtickets,
-            links, dependencies and activity.
+            The last synced title, description and status, along with
+            subtickets, links, dependencies and activity.
           </dd>
           <dt>Changes</dt>
           <dd>You can edit the title, description and status in ticketd.</dd>
