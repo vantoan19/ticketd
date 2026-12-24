@@ -7,30 +7,24 @@ import type { RunAnswer } from "./RunAnswer";
  * A run as a list shows it: no definition, event or steps. The run view reads the
  * whole run.
  */
-export type AutomationRunSummary = {
-  id: string;
-  automation_id: string;
-  /**
-   * The Automation as it is called now.
-   */
-  automation_name: string;
-  status: AutomationRunStatus;
-  /**
-   * Why it needs attention.
-   */
-  reason: string | null;
-  /**
-   * It needs attention and the person has not yet acted on it.
-   */
-  needs_you: boolean;
-  /**
-   * How the person answered it, once it no longer needs them.
-   */
-  answer: RunAnswer | null;
-  /**
-   * Its Automation was deleted: it cannot be run again.
-   */
-  automation_deleted: boolean;
-  ticket: AutomationRunTicket | null;
-  created_at: string;
-};
+export type AutomationRunSummary = { id: string, automation_id: string,
+/**
+ * The Automation as it is called now.
+ */
+automation_name: string, status: AutomationRunStatus,
+/**
+ * Why it needs attention.
+ */
+reason: string | null,
+/**
+ * It needs attention and the person has not yet acted on it.
+ */
+needs_you: boolean,
+/**
+ * How the person answered it, once it no longer needs them.
+ */
+answer: RunAnswer | null,
+/**
+ * Its Automation was deleted: it cannot be run again.
+ */
+automation_deleted: boolean, ticket: AutomationRunTicket | null, created_at: string, };

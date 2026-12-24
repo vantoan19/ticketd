@@ -4,5 +4,4 @@
  * How a source state affects ticketd's workflow. Connectors derive the
  * category from typed provider data and use Unknown for an unrecognized value.
  */
-export type StateCategory =
-  "open" | "completed" | "not_planned" | "duplicate" | "unknown";
+export type StateCategory = "open" | "completed" | "not_planned" | "duplicate" | "unknown";

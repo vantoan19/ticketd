@@ -3,10 +3,4 @@
 /**
  * In-memory input to the shared attachment preview stages. PDF bytes travel separately.
  */
-export type ChatAttachmentPreview =
-  | { kind: "image"; src: string }
-  | { kind: "pdf" }
-  | { kind: "html"; text: string }
-  | { kind: "svg"; text: string }
-  | { kind: "text"; text: string }
-  | { kind: "unsupported" };
+export type ChatAttachmentPreview = { "kind": "image", src: string, } | { "kind": "pdf" } | { "kind": "html", text: string, } | { "kind": "svg", text: string, } | { "kind": "text", text: string, } | { "kind": "unsupported" };

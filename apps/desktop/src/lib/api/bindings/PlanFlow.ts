@@ -2,8 +2,4 @@
 import type { PlanFlowMember } from "./PlanFlowMember";
 import type { PlanFlowWork } from "./PlanFlowWork";
 
-export type PlanFlow = {
-  members: Array<PlanFlowMember>;
-  work: PlanFlowWork | null;
-  omitted: boolean;
-};
+export type PlanFlow = { members: Array<PlanFlowMember>, work: PlanFlowWork | null, omitted: boolean, };

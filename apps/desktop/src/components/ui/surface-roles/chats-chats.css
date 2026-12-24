@@ -384,10 +384,6 @@ button.chat-steps:hover {
 .chat-output-prompt {
   color: var(--disabled-foreground);
 }
-.chat-note {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-}
 .chat-steplist {
   list-style: none;
   color: var(--muted-foreground);
@@ -1149,9 +1145,22 @@ button.chat-steps:hover .chat-step-command {
 .chat-pick-results svg {
   color: var(--muted-foreground);
 }
-.chat-pickrow > input,
 .chat-radio > input {
   accent-color: var(--interactive);
+}
+.chat-pickrow > input {
+  box-shadow: inset 0 0 0 1px var(--control-boundary);
+}
+.chat-pickrow > input:checked {
+  background: var(--primary);
+  box-shadow: none;
+}
+.chat-pickrow > input:checked::after {
+  border-color: var(--primary-foreground);
+}
+.chat-pickrow > input:focus-visible {
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-offset);
 }
 .chat-radios {
   border: 0;

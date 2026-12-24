@@ -3,14 +3,4 @@
 /**
  * What the Chat's harness lets ticketd show of its sub-agents.
  */
-export type SubAgentCapabilities = {
-  brief: boolean;
-  text: boolean;
-  reasoning: boolean;
-  model: boolean;
-  usage: boolean;
-  end: boolean;
-  stop: boolean;
-  resume: boolean;
-  direct_message: boolean;
-};
+export type SubAgentCapabilities = { brief: boolean, text: boolean, reasoning: boolean, model: boolean, usage: boolean, end: boolean, stop: boolean, resume: boolean, direct_message: boolean, };

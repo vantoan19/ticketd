@@ -4,30 +4,11 @@ import type { NotifyTarget } from "./NotifyTarget";
 import type { StepChange } from "./StepChange";
 
 export type Step = {
-  /**
-   * Stable for the life of the step, so a run can say which step it is on.
-   */
-  id: string;
-} & (
-  | {
-      kind: "run_agent";
-      /**
-       * An Automation agent's id.
-       */
-      agent_id: string | null;
-      execution_folder: string | null;
-      on_failure: Array<Step> | null;
-    }
-  | {
-      kind: "change_ticket";
-      change: StepChange | null;
-      on_failure: Array<Step> | null;
-    }
-  | {
-      kind: "notify";
-      text: string;
-      opens: NotifyTarget;
-      on_failure: Array<Step> | null;
-    }
-  | { kind: "if"; checks: Array<Check>; yes: Array<Step>; no: Array<Step> }
-);
+/**
+ * Stable for the life of the step, so a run can say which step it is on.
+ */
+id: string, } & ({ "kind": "run_agent",
+/**
+ * An Automation agent's id.
+ */
+agent_id: string | null, execution_folder: string | null, on_failure: Array<Step> | null, } | { "kind": "change_ticket", change: StepChange | null, on_failure: Array<Step> | null, } | { "kind": "notify", text: string, opens: NotifyTarget, on_failure: Array<Step> | null, } | { "kind": "if", checks: Array<Check>, yes: Array<Step>, no: Array<Step>, });

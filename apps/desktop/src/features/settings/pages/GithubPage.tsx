@@ -10,6 +10,7 @@ import {
   SettingsRowTile,
 } from "@/features/settings/layout/SettingsList";
 import { GithubRepositories } from "@/features/settings/sources/GithubRepositories";
+import { SourceRepositoryRoutes } from "@/features/settings/sources/SourceRepositoryRoutes";
 import { GithubMark } from "@/features/settings/sources/GithubMark";
 import { githubRepositoryHost } from "@/features/settings/sources/github-repositories";
 import type { GithubHost, GithubIntegration } from "@/lib/api/github";
@@ -90,6 +91,16 @@ export function GithubPage({
               integration={integration}
               onChanged={onChanged}
               {...(projectSetup && { projectSetup })}
+            />
+          )}
+          {integration && !projectSetup && (
+            <SourceRepositoryRoutes
+              connection={integration.id}
+              hidden={hidden}
+              savedKey={integration.repositories
+                .map(({ repository }) => repository)
+                .join("|")}
+              onProjectLinked={onChanged}
             />
           )}
         </>

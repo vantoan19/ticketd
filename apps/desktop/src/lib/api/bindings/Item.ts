@@ -9,224 +9,125 @@ import type { PlanStepView } from "./PlanStepView";
 import type { RequestOption } from "./RequestOption";
 import type { TurnOriginView } from "./TurnOriginView";
 
-export type Item =
-  | {
-      kind: "user";
-      id: string;
-      at: string;
-      text: string;
-      attachments?: Array<ChatAttachment>;
-      delivery: string;
-      /**
-       * The turn or sub-agent run that took this message.
-       */
-      turn_id: string | null;
-      owner?: string;
-      /**
-       * Sent to steer a turn in progress: what follows is a new segment of it.
-       */
-      steer: boolean;
-      /**
-       * What ticketd added for the harness, when it did.
-       */
-      note?: ChatMessageNote;
-    }
-  | {
-      kind: "response";
-      id: string;
-      at: string;
-      text: string;
-      state: string;
-      turn_id: string | null;
-      /**
-       * The sub-agent whose words these are; absent for the main agent's.
-       */
-      owner?: string;
-    }
-  | {
-      kind: "steps";
-      id: string;
-      at: string;
-      steps: Array<ChatStep>;
-      turn_id: string | null;
-      /**
-       * The sub-agent whose Steps these are; absent for the main agent's.
-       */
-      owner?: string;
-    }
-  | {
-      kind: "records";
-      id: string;
-      at: string;
-      changes: Array<ChatAgentChange>;
-      /**
-       * For each change, whether its record is now `trashed` or `deleted`; such a
-       * record is named, not linked. Filled in where the workspace can be read.
-       */
-      gone: Array<string | null>;
-      /**
-       * The turn's changes up to this call, netted by the Chat host's one rule
-       * (`attention::net_changes`): what the records row says. `changes` stay as
-       * they are, for the fold's step rows. The turn's last records item holds the
-       * whole turn's.
-       */
-      net: Array<ChatAgentChange>;
-      /**
-       * For each net change, as `gone` is for `changes`.
-       */
-      net_gone: Array<string | null>;
-      turn_id: string | null;
-      /**
-       * The sub-agent whose run's changes these are; absent for the main agent's.
-       */
-      owner?: string;
-    }
-  | {
-      kind: "turn";
-      /**
-       * `turn:` and the turn's id, apart from the id of its end marker.
-       */
-      id: string;
-      at: string;
-      turn_id: string;
-      started_at: string;
-      ended_at: string | null;
-      /**
-       * `active`, `completed`, `stopped` (by the person), `quit` (ticketd stopped it),
-       * `failed` or `lost` (contact was lost, so how it ended is unknown).
-       */
-      outcome: string;
-      /**
-       * The sub-agent whose run this is (its `turn_id` is then the run's); absent for
-       * the main agent's turns.
-       */
-      owner?: string;
-      /**
-       * Who started the turn when the person did not; absent when their message did.
-       */
-      origin?: TurnOriginView;
-    }
-  | {
-      kind: "request";
-      id: string;
-      at: string;
-      /**
-       * For a sub-agent's request, the run it asked in (the sub-agent's own "turn").
-       */
-      turn_id: string | null;
-      /**
-       * The sub-agent that asked; absent for the main agent. Its title is written before
-       * `title` by the interface, which is why `title` then has no harness name.
-       */
-      owner?: string;
-      request: string;
-      title: string;
-      subject: string | null;
-      /**
-       * Why the harness asks, apart from what would run.
-       */
-      reason: string | null;
-      options: Array<RequestOption>;
-      free_text: boolean;
-      state: string;
-      outcome: string | null;
-      /**
-       * For an answered question, the answer as given.
-       */
-      answer: string | null;
-      /**
-       * An answered approval: its decision is told on the step it was asked for, so
-       * it has no row of its own. Receipts are kept for questions and expiries.
-       */
-      folded: boolean;
-      /**
-       * When it was answered or expired; `at` is when it was asked. Absent from
-       * requests recorded before ticketd kept them.
-       */
-      resolved_at: string | null;
-      /**
-       * Exactly what would run, when `subject` shows it shortened or as sentences.
-       */
-      command: string | null;
-      /**
-       * The command’s execution folder when it differs from the Chat’s.
-       */
-      folder?: string;
-      /**
-       * A command that only calls ticketd, as sentences after the title.
-       */
-      ticketd: Array<Call> | null;
-    }
-  | {
-      kind: "marker";
-      id: string;
-      at: string;
-      reason: string;
-      message: string | null;
-      /**
-       * Set for the marker that ends a turn.
-       */
-      turn_id: string | null;
-      /**
-       * The sub-agent it is about; absent for the main agent's.
-       */
-      owner?: string;
-      /**
-       * For `sub_agents_stopped`: how many.
-       */
-      count?: number;
-    }
-  | { kind: "session"; id: string; at: string; history: string; count: number }
-  | {
-      kind: "sub_agent";
-      id: string;
-      at: string;
-      turn_id: string | null;
-      owner?: string;
-      /**
-       * The sub-agent this is a run of; its record is in `ChatState.sub_agents`.
-       */
-      sub_agent: string;
-      run: number;
-      status: string;
-      stopped_by: string | null;
-      stop_reason: string | null;
-      started_at: string;
-      ended_at: string | null;
-    }
-  | {
-      kind: "reasoning";
-      id: string;
-      at: string;
-      turn_id: string;
-      state: string;
-      started_at: number | null;
-      ended_at: number | null;
-      text: string | null;
-      heading: string | null;
-      /**
-       * The sub-agent whose reasoning it is; absent for the main agent's.
-       */
-      owner?: string;
-    }
-  | {
-      kind: "plan";
-      id: string;
-      at: string;
-      turn_id: string;
-      state: string;
-      steps: Array<PlanStepView>;
-      explanation: string | null;
-    }
-  | {
-      kind: "files";
-      id: string;
-      at: string;
-      turn_id: string;
-      state: string;
-      files: Array<FileView>;
-      /**
-       * The sub-agent whose run's files these are; absent for the main agent's.
-       */
-      owner?: string;
-    };
+export type Item = { "kind": "user", id: string, at: string, text: string, attachments?: Array<ChatAttachment>, delivery: string,
+/**
+ * The turn or sub-agent run that took this message.
+ */
+turn_id: string | null, owner?: string,
+/**
+ * Sent to steer a turn in progress: what follows is a new segment of it.
+ */
+steer: boolean,
+/**
+ * What ticketd added for the harness, when it did.
+ */
+note?: ChatMessageNote, } | { "kind": "response", id: string, at: string, text: string, state: string, turn_id: string | null,
+/**
+ * The sub-agent whose words these are; absent for the main agent's.
+ */
+owner?: string, } | { "kind": "steps", id: string, at: string, steps: Array<ChatStep>, turn_id: string | null,
+/**
+ * The sub-agent whose Steps these are; absent for the main agent's.
+ */
+owner?: string, } | { "kind": "records", id: string, at: string, changes: Array<ChatAgentChange>,
+/**
+ * For each change, whether its record is now `trashed` or `deleted`; such a
+ * record is named, not linked. Filled in where the workspace can be read.
+ */
+gone: Array<string | null>,
+/**
+ * The turn's changes up to this call, netted by the Chat host's one rule
+ * (`attention::net_changes`): what the records row says. `changes` stay as
+ * they are, for the fold's step rows. The turn's last records item holds the
+ * whole turn's.
+ */
+net: Array<ChatAgentChange>,
+/**
+ * For each net change, as `gone` is for `changes`.
+ */
+net_gone: Array<string | null>, turn_id: string | null,
+/**
+ * The sub-agent whose run's changes these are; absent for the main agent's.
+ */
+owner?: string, } | { "kind": "turn",
+/**
+ * `turn:` and the turn's id, apart from the id of its end marker.
+ */
+id: string, at: string, turn_id: string, started_at: string, ended_at: string | null,
+/**
+ * `active`, `completed`, `stopped` (by the person), `quit` (ticketd stopped it),
+ * `failed` or `lost` (contact was lost, so how it ended is unknown).
+ */
+outcome: string,
+/**
+ * The sub-agent whose run this is (its `turn_id` is then the run's); absent for
+ * the main agent's turns.
+ */
+owner?: string,
+/**
+ * Who started the turn when the person did not; absent when their message did.
+ */
+origin?: TurnOriginView, } | { "kind": "request", id: string, at: string,
+/**
+ * For a sub-agent's request, the run it asked in (the sub-agent's own "turn").
+ */
+turn_id: string | null,
+/**
+ * The sub-agent that asked; absent for the main agent. Its title is written before
+ * `title` by the interface, which is why `title` then has no harness name.
+ */
+owner?: string, request: string, title: string, subject: string | null,
+/**
+ * Why the harness asks, apart from what would run.
+ */
+reason: string | null, options: Array<RequestOption>, free_text: boolean, state: string, outcome: string | null,
+/**
+ * For an answered question, the answer as given.
+ */
+answer: string | null,
+/**
+ * An answered approval: its decision is told on the step it was asked for, so
+ * it has no row of its own. Receipts are kept for questions and expiries.
+ */
+folded: boolean,
+/**
+ * When it was answered or expired; `at` is when it was asked. Absent from
+ * requests recorded before ticketd kept them.
+ */
+resolved_at: string | null,
+/**
+ * Exactly what would run, when `subject` shows it shortened or as sentences.
+ */
+command: string | null,
+/**
+ * The command’s execution folder when it differs from the Chat’s.
+ */
+folder?: string,
+/**
+ * A command that only calls ticketd, as sentences after the title.
+ */
+ticketd: Array<Call> | null, } | { "kind": "marker", id: string, at: string, reason: string, message: string | null,
+/**
+ * Set for the marker that ends a turn.
+ */
+turn_id: string | null,
+/**
+ * The sub-agent it is about; absent for the main agent's.
+ */
+owner?: string,
+/**
+ * For `sub_agents_stopped`: how many.
+ */
+count?: number, } | { "kind": "session", id: string, at: string, history: string, count: number, } | { "kind": "sub_agent", id: string, at: string, turn_id: string | null, owner?: string,
+/**
+ * The sub-agent this is a run of; its record is in `ChatState.sub_agents`.
+ */
+sub_agent: string, run: number, status: string, stopped_by: string | null, stop_reason: string | null, started_at: string, ended_at: string | null, } | { "kind": "reasoning", id: string, at: string, turn_id: string, state: string, started_at: number | null, ended_at: number | null, text: string | null, heading: string | null,
+/**
+ * The sub-agent whose reasoning it is; absent for the main agent's.
+ */
+owner?: string, } | { "kind": "plan", id: string, at: string, turn_id: string, state: string, steps: Array<PlanStepView>, explanation: string | null, } | { "kind": "files", id: string, at: string, turn_id: string, state: string, files: Array<FileView>,
+/**
+ * The sub-agent whose run's files these are; absent for the main agent's.
+ */
+owner?: string, };

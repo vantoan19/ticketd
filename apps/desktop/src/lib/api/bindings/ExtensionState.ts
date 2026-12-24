@@ -4,25 +4,19 @@
  * An installed extension and whether it still matches what was approved.
  */
 export type ExtensionState = {
-  /**
-   * Its files changed or are missing, so it stays stopped until it is added again.
-   */
-  stopped: boolean;
-  /**
-   * Installed with the app itself rather than added by a person.
-   */
-  bundled: boolean;
-  id: string;
-  version: string;
-  path: string;
-  development: boolean;
-  hosts: Array<string>;
-  /**
-   * The program and arguments as the manifest names them, such as `node dist/index.js`.
-   */
-  command: string;
-  /**
-   * The folder an installed extension was added from, when it is known.
-   */
-  origin?: string;
-};
+/**
+ * Its files changed or are missing, so it stays stopped until it is added again.
+ */
+stopped: boolean,
+/**
+ * Installed with the app itself rather than added by a person.
+ */
+bundled: boolean, id: string, version: string, path: string, development: boolean, hosts: Array<string>,
+/**
+ * The program and arguments as the manifest names them, such as `node dist/index.js`.
+ */
+command: string,
+/**
+ * The folder an installed extension was added from, when it is known.
+ */
+origin?: string, };
