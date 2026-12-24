@@ -2,6 +2,7 @@ import { m } from "motion/react";
 import { arrival, departure, rowTokens } from "@/components/ui/row-motion";
 import { ArrivingGroup } from "./ArrivingGroup";
 import { FoldingGroup } from "./FoldingGroup";
+import { useFoldedRows, useMoreBelow } from "./use-folded-rows";
 import { useInboxAttention } from "@/features/tickets/use-inbox-attention";
 import { LoaderCircle } from "lucide-react";
 import {
@@ -141,12 +142,17 @@ function SidebarNavRows({
 /** A secondary, trailing count; it is part of the row's name for assistive technology. */
 function SidebarCount({ value }: { value: number }) {
   if (value === 0) return null;
+  // Exact up to 9,999, then thousands.
+  const exact = value.toLocaleString("en-US");
+  const short = value < 10000 ? exact : `${Math.floor(value / 1000)}k`;
   return (
     <>
       {" "}
-      <span className="sidebar-count">
-        <CrossfadeText>{String(value)}</CrossfadeText>
-      </span>
+      <Tooltip content={exact} disabled={short === exact}>
+        <span className="sidebar-count">
+          <CrossfadeText>{short}</CrossfadeText>
+        </span>
+      </Tooltip>
     </>
   );
 }
@@ -222,7 +228,11 @@ function GroupMenu({
             </SidebarMenuButton>
           </DropdownMenuTrigger>
         </Tooltip>
-        <DropdownMenuContent side="right" align="start">
+        <DropdownMenuContent
+          side="right"
+          align="start"
+          data-menu="sidebar-group"
+        >
           <DropdownMenuLabel>{label}</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={current?.key ?? ""}>
             {entries.map((entry) => (
@@ -247,11 +257,48 @@ function GroupMenu({
   );
 }
 
+/** "Show 22 more" at the end of a long group; "Show fewer" once it is open. */
+function MoreRow({
+  open,
+  hidden,
+  waiting,
+  onToggle,
+}: {
+  open: boolean;
+  hidden: number;
+  /** Hidden Plans with work to review. */
+  waiting: number;
+  onToggle: () => void;
+}) {
+  const label = open ? "Show fewer" : `Show ${hidden} more`;
+  return (
+    <li
+      className="sidebar-more group/menu-item relative"
+      data-slot="sidebar-menu-item"
+      data-key={label + waiting}
+    >
+      <SidebarMenuButton aria-expanded={open} onClick={onToggle}>
+        <DesktopIcon name={open ? "ChevronUp" : "ChevronDown"} />{" "}
+        <span className="sidebar-label">{label}</span>
+        {!open && waiting > 0 && (
+          <>
+            <Tooltip content={`${waiting} of these Plans have work to review`}>
+              <span className="sidebar-count" aria-hidden="true">
+                <StatusDot tone="attention" size={6} />
+                {waiting}
+              </span>
+            </Tooltip>
+            <span className="sr-only">, {waiting} with work to review</span>
+          </>
+        )}
+      </SidebarMenuButton>
+    </li>
+  );
+}
+
 /** The project glyph; dashed for "No project", the tickets that have none. */
 const projectIcon = (unlinked = false) => (
-  <span className={unlinked ? "sidebar-project-unlinked" : undefined}>
-    <DesktopIcon name="Folder" />
-  </span>
+  <DesktopIcon name={unlinked ? "FolderDashed" : "Folder"} />
 );
 
 export type View =
@@ -456,6 +503,21 @@ export function WorkspaceSidebar({
         onSelect: () => scope("all", "all", plan.id),
       };
     });
+  const { setBody, more: moreBelow } = useMoreBelow();
+  const projectFold = useFoldedRows();
+  const planFold = useFoldedRows();
+  // "No project" goes with the hidden rows of a long list.
+  const listed = projectEntries.length - 1;
+  const projectsLong = listed > projectFold.limit;
+  const planLong = planEntries.length > planFold.limit;
+  const projectHidden = (entry: GroupEntry, index: number) =>
+    projectsLong &&
+    !projectFold.open &&
+    !entry.active &&
+    (index >= projectFold.limit || entry.key === "unlinked");
+  const planHidden = (entry: GroupEntry, index: number) =>
+    !planFold.open && !entry.active && index >= planFold.limit;
+  const hiddenPlans = planEntries.filter(planHidden);
   // Ended as Needs attention, and not yet run again, taken over or dismissed.
   const runsWaiting = counts?.runs_needing_you ?? 0;
   const automationsLabel =
@@ -471,6 +533,7 @@ export function WorkspaceSidebar({
         className="sidebar"
         data-responsive-navigation="navigation"
         data-collapsed={collapsed || undefined}
+        data-more-below={moreBelow || undefined}
         closeOnAction
       >
         <SidebarHeader
@@ -552,6 +615,7 @@ export function WorkspaceSidebar({
           </div>
         </SidebarHeader>
         <SidebarContent
+          ref={setBody}
           className="sidebar-body"
           data-responsive-navigation="navigation"
         >
@@ -707,7 +771,7 @@ export function WorkspaceSidebar({
                   <span className="sidebar-label">Automations</span>
                   {runsWaiting > 0 && (
                     <span className="sidebar-count" aria-hidden="true">
-                      <StatusDot tone="attention" />
+                      <StatusDot tone="attention" size={6} />
                       <span>{runsWaiting}</span>
                     </span>
                   )}
@@ -728,7 +792,10 @@ export function WorkspaceSidebar({
           </span>
           <div className="sidebar-scroll">
             <ArrivingGroup present={projects.length > 0 || hasTickets}>
-              <SidebarGroup className="sidebar-group">
+              <SidebarGroup
+                className="sidebar-group"
+                data-open={(projectsLong && projectFold.open) || undefined}
+              >
                 <FoldingGroup
                   collapsed={collapsed}
                   rail={
@@ -760,9 +827,10 @@ export function WorkspaceSidebar({
                   <nav aria-label="Project scopes" className="sidebar-nav">
                     <SidebarMenu>
                       <Presence initial={false}>
-                        {projectEntries.map((entry) => (
+                        {projectEntries.map((entry, index) => (
                           <ProjectSidebarItem
                             key={entry.key}
+                            hidden={projectHidden(entry, index)}
                             {...arrival(0, { space: true }, projectRowTokens)}
                             {...departure({ space: true }, projectRowTokens)}
                           >
@@ -783,13 +851,24 @@ export function WorkspaceSidebar({
                           </ProjectSidebarItem>
                         ))}
                       </Presence>
+                      {projectsLong && (
+                        <MoreRow
+                          open={projectFold.open}
+                          hidden={projectEntries.filter(projectHidden).length}
+                          waiting={0}
+                          onToggle={projectFold.toggle}
+                        />
+                      )}
                     </SidebarMenu>
                   </nav>
                 </FoldingGroup>
               </SidebarGroup>
             </ArrivingGroup>
             <ArrivingGroup present={plans.length > 0 || hasTickets}>
-              <SidebarGroup className="sidebar-group">
+              <SidebarGroup
+                className="sidebar-group"
+                data-open={(planLong && planFold.open) || undefined}
+              >
                 <FoldingGroup
                   collapsed={collapsed}
                   rail={
@@ -816,8 +895,11 @@ export function WorkspaceSidebar({
                   />
                   <nav aria-label="Plan scopes" className="sidebar-nav">
                     <SidebarMenu>
-                      {planEntries.map((entry) => (
-                        <SidebarMenuItem key={entry.key}>
+                      {planEntries.map((entry, index) => (
+                        <SidebarMenuItem
+                          key={entry.key}
+                          hidden={planHidden(entry, index)}
+                        >
                           <PlanRowMenu
                             plan={{
                               id: entry.key,
@@ -869,6 +951,17 @@ export function WorkspaceSidebar({
                           </PlanRowMenu>
                         </SidebarMenuItem>
                       ))}
+                      {planLong && (
+                        <MoreRow
+                          open={planFold.open}
+                          hidden={hiddenPlans.length}
+                          waiting={
+                            hiddenPlans.filter((entry) => entry.reviewCount)
+                              .length
+                          }
+                          onToggle={planFold.toggle}
+                        />
+                      )}
                     </SidebarMenu>
                   </nav>
                 </FoldingGroup>

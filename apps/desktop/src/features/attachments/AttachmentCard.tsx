@@ -69,7 +69,6 @@ export function AttachmentCard({
   file,
   label,
   keptVersionLabel,
-  meta,
   storage,
   storageKnown = true,
   storageCurrent = true,
@@ -82,8 +81,6 @@ export function AttachmentCard({
   /** An authored label that differs from the file's name: it names the card. */
   label?: string | undefined;
   keptVersionLabel?: string | undefined;
-  /** Optional internal footer metadata rendered cleanly inside the card. */
-  meta?: ReactNode;
   storage?: Availability | undefined;
   /**
    * False until the first availability read answers: nothing is asked of the file
@@ -148,7 +145,6 @@ export function AttachmentCard({
         />
       }
       label={tileLabel(file, drive)}
-      meta={meta}
       still={
         still?.kind === "image" ? (
           <img

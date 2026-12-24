@@ -1,4 +1,4 @@
-export const RAIL_STICKY_TOP = 12;
+export const RAIL_STICKY_TOP = 0;
 export const RAIL_STICKY_MARGIN = 20;
 export const QUIET_SCROLL_HIDE_MS = 700;
 

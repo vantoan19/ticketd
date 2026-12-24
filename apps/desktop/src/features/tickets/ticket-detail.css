@@ -20,6 +20,13 @@
      restyles a container's whole subtree each time it resizes. */
   contain: inline-size layout style;
 }
+.ticket-detail .detail-scroll {
+  scrollbar-gutter: auto;
+  scrollbar-width: none;
+}
+.ticket-detail .detail-scroll::-webkit-scrollbar {
+  display: none;
+}
 .detail-scroll > .detail-content:not([data-rail]) > .detail-document {
   --ticket-document-padding: max(
     0px,
@@ -36,8 +43,6 @@
   --ticket-document-gutter: 16px;
 }
 .detail-content[data-rail] {
-  --ticket-rail-inset: 28px;
-  --ticket-rail-bottom: 96px;
   grid-template-columns: minmax(0, 1fr) var(--record-inspector-width);
 }
 .detail-content[data-rail]::after {
@@ -46,49 +51,173 @@
   border-inline-start: 1px solid var(--header-boundary);
   pointer-events: none;
 }
+/* The reading column: 720px of text, 48px between its sections. */
+.ticket-detail .detail-document {
+  --ticket-section-gap: 48px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.ticket-detail .detail-scroll > .detail-content > .detail-document:not(.grid) {
+  max-width: calc(720px + 2 * 32px);
+  padding: 48px 32px 80px;
+}
 .detail-content[data-rail] .detail-document {
   grid-area: 1 / 1;
-  padding-block: var(--ticket-rail-inset) var(--ticket-rail-bottom);
-  padding-inline: 32px;
 }
-.detail-content[data-rail]
-  > .detail-document
-  > :is(.evidence-section, .detail-connected:has(> .ticket-files), .activity) {
-  margin-block-start: 24px;
+.ticket-detail
+  .detail-document
+  :is(.editor-body, .activity, .evidence-section, .source-conversation),
+.ticket-detail .detail-document > .detail-connected:not(:empty) {
+  margin-block-start: var(--ticket-section-gap);
+}
+.ticket-detail .detail-document .ticket-files {
+  margin-block-start: 0;
+}
+.ticket-detail .detail-document .ui-section-header[data-variant="compact"] {
+  gap: 8px;
+  min-height: 28px;
+}
+.ticket-detail
+  .detail-document
+  .ui-section-header[data-variant="compact"]
+  > h2 {
+  gap: 8px;
+  font-size: var(--text-reading);
+  font-weight: 500;
+  line-height: var(--text-reading-line);
+  letter-spacing: normal;
+}
+.ticket-detail
+  .detail-document
+  .ui-section-header[data-variant="compact"]
+  > h2
+  > [data-slot="count"] {
+  height: auto;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+:where(.ticket-detail[data-width~="max-719"]) .detail-document {
+  --ticket-section-gap: 32px;
+}
+.ticket-detail[data-width~="max-719"]
+  .detail-scroll
+  > .detail-content
+  > .detail-document:not(.grid) {
+  padding: 24px 24px 80px;
+}
+.ticket-detail[data-width~="max-519"]
+  .detail-scroll
+  > .detail-content
+  > .detail-document:not(.grid) {
+  padding: 16px 16px 80px;
+}
+/* Section actions: one quiet 28px control each. */
+.ticket-detail
+  .detail-document
+  .ui-section-header
+  [data-slot="section-header-actions"] {
+  gap: 8px;
+}
+.ticket-detail .detail-document .ui-section-header .ui-button,
+.ticket-detail .detail-document .ticket-description-edit .ui-button {
+  height: 28px;
+  min-height: 28px;
+  gap: 4px;
+  padding-inline: 8px;
+  color: color-mix(in srgb, var(--foreground) 76.3%, var(--surface));
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.ticket-detail .detail-document [data-slot="segmented-control"] button {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.ticket-detail
+  .detail-document
+  [data-slot="segmented-control"]
+  button[aria-checked="true"] {
+  color: var(--foreground);
+}
+/* Proof rows stand between two rules, so the tray needs no more room. */
+.ticket-detail
+  .detail-document
+  :is(.evidence-section, .activity)
+  > .ui-section-header {
+  margin-block-end: 12px;
+}
+.ticket-detail .detail-document [data-slot="segmented-control"] {
+  gap: 2px;
+  height: 28px;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--radius);
+  box-shadow: none;
+}
+.ticket-detail
+  .detail-document
+  [data-slot="segmented-control"]
+  :is(button, [data-slot="glide"]) {
+  height: 24px;
+  min-height: 24px;
+  border-radius: calc(var(--radius) - 1px);
+}
+.ticket-detail-rail .ticket-rail-chat-row .linked-chats-line {
+  color: var(--foreground);
+  line-height: var(--text-ui-line);
+}
+.ticket-detail-rail .linked-work .ui-reference {
+  font-family: inherit;
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--text-caption-line);
+}
+@media (pointer: fine) {
+  .ticket-detail-rail
+    .ticket-rail-property
+    .rail-row:has(.ticket-context-tags) {
+    height: 28px;
+    min-height: 28px;
+  }
 }
 .ticket-detail-rail {
   grid-area: 1 / 2;
   position: sticky;
-  top: 12px;
+  top: 0;
   align-self: start;
   display: grid;
   gap: 0;
   min-width: 0;
-  margin-top: 12px;
-  padding: 0 12px 2px;
+  padding: 0 8px 24px 9px;
   overflow: visible;
 }
 .ticket-rail-properties {
   min-width: 0;
-  padding-block: 0 14px;
+  padding-block: 12px;
 }
 .ticket-rail-property-list:not([hidden]) {
   display: grid;
-  gap: 6px;
+  gap: 2px;
 }
 .ticket-rail-properties-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   min-height: var(--control-height);
-  margin-block-end: 6px;
 }
 .ticket-rail-property {
   display: grid;
   grid-template-columns: 80px minmax(0, 1fr);
   align-items: start;
   min-width: 0;
-  padding-inline-start: 10px;
+  padding-inline-start: 8px;
 }
 .ticket-rail-label {
   display: flex;
@@ -99,8 +228,8 @@
   min-height: 28px;
   width: 100%;
   margin: 0;
-  padding-inline: 7px;
-  gap: 6px;
+  padding-inline: 8px;
+  gap: 8px;
   text-align: start;
   white-space: nowrap;
 }
@@ -158,7 +287,7 @@
 }
 .ticket-rail-chat-icon {
   position: absolute;
-  inset-inline-start: 7px;
+  inset-inline-start: 8px;
   width: 14px;
   height: 14px;
   pointer-events: none;
@@ -171,8 +300,8 @@
   justify-content: flex-start;
   width: 100%;
   min-height: 28px;
-  gap: 6px;
-  padding-inline: 27px 7px;
+  gap: 8px;
+  padding-inline: 30px 8px;
 }
 .ticket-rail-property
   .ticket-rail-chat-row
@@ -222,13 +351,13 @@
   }
 }
 .ticket-detail-rail .reference-row[data-density="rail"] {
-  grid-template-columns: 14px minmax(0, 1fr) auto;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
   grid-template-rows: auto auto;
   align-items: start;
-  row-gap: 2px;
-  min-height: 42px;
+  gap: 2px 4px;
+  min-height: 0;
   margin-inline: 0;
-  padding: 6px 4px 8px 10px;
+  padding: 6px 4px 6px 8px;
 }
 .ticket-detail-rail .reference-row[data-density="rail"] .reference-row-title {
   grid-area: 2 / 2 / 3 / -1;
@@ -243,24 +372,18 @@
 }
 .ticket-detail-rail > :is(.ticket-outline, .linked-work) {
   min-width: 0;
-  padding: 10px 0 12px;
-}
-.ticket-outline li > .ui-button {
-  margin-inline-start: 8px;
-  width: calc(100% - 8px);
-  min-height: var(--control-height);
+  padding: 12px 0;
 }
 .ticket-detail-rail .linked-work > .ui-section-header {
   min-height: var(--control-height);
-  margin-block-end: 4px;
 }
 .ticket-detail-rail
   .linked-work
   :is(.linked-work-disclosure, .linked-work-fold) {
   > [data-slot="disclosure"] > .ui-disclosure-trigger {
-    min-height: var(--control-height);
-    gap: 6px;
-    padding-inline: 10px 8px;
+    min-height: 30px;
+    gap: 8px;
+    padding-inline: 8px;
 
     @media (pointer: coarse) {
       min-height: 44px;
@@ -300,23 +423,27 @@
 }
 .ticket-outline ul {
   display: grid;
-  gap: 2px;
-  margin: 4px 0 0 7px;
-  padding-inline-start: 0;
+  gap: 1px;
+  margin: 0 0 0 13px;
+  padding-inline-start: 6px;
   list-style-type: none;
 }
 .ticket-outline li {
   position: relative;
 }
+.ticket-detail-rail
+  :is(.ticket-outline-header, .linked-work > .ui-section-header) {
+  min-height: 30px;
+}
 .ticket-outline li[data-subsection] .ui-button {
-  padding-inline-start: 20px;
+  padding-inline-start: 24px;
 }
 .ticket-outline-body .ui-button {
   display: block;
   width: 100%;
   height: auto;
-  min-height: 24px;
-  padding: 3px 8px 3px 11px;
+  min-height: 30px;
+  padding: 6px 8px;
   text-align: start;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -476,21 +603,6 @@
 }
 .ticket-closing-line {
   margin-top: 8px;
-}
-.detail-document .editor-body {
-  margin-top: 24px;
-}
-.detail-document .ticket-decision-card ~ .editor-body {
-  margin-top: 32px;
-}
-:where(.detail-content[data-rail])
-  .detail-document
-  .ticket-decision-card[data-latest]
-  ~ .editor-body {
-  margin-top: 24px;
-}
-.detail-document .ticket-decision-card ~ .editor-body:has(.source-description) {
-  margin-top: 16px;
 }
 .list-position {
   display: flex;

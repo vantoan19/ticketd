@@ -41,16 +41,18 @@
 .evidence-item:hover {
   background: var(--hover);
 }
+.evidence-proof-tray {
+  border-block: 1px solid var(--border);
+}
 .evidence-proof-tray .evidence-list {
   gap: 0;
-  border-block-start: 1px solid var(--hairline);
 }
 .evidence-proof-tray .evidence-item {
   border-radius: 0;
-  border-block-end: 1px solid var(--hairline);
+  border-block-end: 1px solid var(--border);
 }
-.detail-document .evidence-proof-tray :is(.evidence-list, .evidence-item) {
-  border-color: var(--hairline);
+.evidence-proof-tray .evidence-item:last-child {
+  border-block-end: 0;
 }
 .detail-document .evidence-proof-tray .evidence-item-meta {
   color: var(--muted-foreground);
@@ -59,10 +61,14 @@
   border-radius: var(--radius);
   background: var(--recessed);
 }
+.evidence-proof-tray .evidence-kind-icon[aria-label="Verification"] {
+  background: color-mix(in srgb, var(--status-ready) 10%, var(--surface));
+  color: var(--icon-positive);
+}
 .evidence-item-name {
   font-size: var(--text-ui);
   font-weight: 500;
-  line-height: 20px;
+  line-height: var(--text-ui-line);
   white-space: nowrap;
 }
 .evidence-proof-tray .evidence-item-title > strong {
@@ -114,7 +120,9 @@
   line-height: 16px;
 }
 .evidence-item-meta {
-  color: var(--disabled-foreground);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -124,8 +132,9 @@
   line-height: 20px;
 }
 .evidence-proof-tray .evidence-item-value {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  color: var(--icon-positive);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .evidence-item-value[data-kind="code"] {
   font-family: var(--font-mono);
@@ -141,10 +150,7 @@
   line-height: var(--text-caption-line);
 }
 .evidence-proof-tray .evidence-item-value[data-kind="text"] {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  font-weight: 500;
-  line-height: var(--text-caption-line);
+  color: var(--icon-positive);
 }
 
 .ticket-add-row .ui-button {
@@ -166,7 +172,7 @@
   box-shadow: var(--shadow-sheet);
 }
 .evidence-proof-tray [data-pull-request-title] {
-  font-size: var(--text-meta);
+  font-size: var(--text-ui);
   font-weight: 500;
   line-height: 19px;
 }
