@@ -56,7 +56,7 @@ vi.mock("./ContextGraphCanvas", () => ({
     onSelect: (id: string) => void;
     footnote?: import("react").ReactNode;
   }) => (
-    <div>
+    <div data-testid="graph-canvas-stub">
       Canvas
       {nodes.map((node) => (
         <button key={node.id} onClick={() => onSelect(node.id)}>
@@ -107,7 +107,10 @@ test("previews a connection and focuses it only on request", async () => {
   });
   const open = vi.fn();
   render(<ContextGraph origin="T-KQ1" onBack={vi.fn()} onOpen={open} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Discovery" }));
+  const canvas = await screen.findByTestId("graph-canvas-stub");
+  fireEvent.click(
+    await within(canvas).findByRole("button", { name: "Discovery" }),
+  );
   // The panel names the connection from the item's side, with its passage.
   expect(screen.getByRole("heading", { name: "Mentioned by 1" })).toBeTruthy();
   expect(screen.getByText("“Read this”")).toBeTruthy();
@@ -338,8 +341,9 @@ test("marks a trashed item in the Connected items list", async () => {
   });
   render(<ContextGraph origin="T-KQ1" onBack={vi.fn()} onOpen={vi.fn()} />);
   // On the map, and in the List.
+  const canvas = await screen.findByTestId("graph-canvas-stub");
   expect(
-    await screen.findByRole("button", { name: "Old notes (Trash)" }),
+    await within(canvas).findByRole("button", { name: "Old notes (Trash)" }),
   ).toBeTruthy();
   fireEvent.click(screen.getByRole("radio", { name: "List" }));
   expect(
