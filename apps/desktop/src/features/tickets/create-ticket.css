@@ -187,3 +187,25 @@
 .ui-dialog[data-surface="create"] .dialog-shell-compact-actions .ui-button {
   color: var(--icon-foreground);
 }
+
+/* The create dialog is a raised panel; dark sets it off the page. */
+.ui-dialog.ui-dialog[data-surface="create"] {
+  background: var(--popover);
+}
+.ui-dialog[data-surface="create"]
+  [data-state="unchecked"]
+  [data-slot="switch-thumb"] {
+  background: var(--segmented-thumb);
+}
+
+/* A narrow window tightens the footer's buttons. */
+@media (max-width: 540px) {
+  .ui-dialog[data-surface="create"] .dialog-shell-footer button.ui-button {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 390px) {
+  .ui-dialog[data-surface="create"] .dialog-shell-footer kbd {
+    display: none;
+  }
+}

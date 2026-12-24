@@ -108,11 +108,12 @@ export function SubAgentHeaderContext({
           variant="ghost"
           size="compact-caption"
           data-header-context=""
+          data-subagent-level=""
           aria-label={`Sub-agent details, L${depth}`}
         >
-          <GitBranch size={14} aria-hidden />
+          <GitBranch data-icon="inline-start" aria-hidden />
           <span className="tabular-nums">L{depth}</span>
-          <ChevronDown size={14} aria-hidden />
+          <ChevronDown size={12} aria-hidden />
         </Button>
       </PopoverTrigger>
       <PopoverContent
