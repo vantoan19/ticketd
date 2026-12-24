@@ -82,3 +82,8 @@
 .ui-menu[data-filters-menu] {
   min-width: 184px;
 }
+
+/* A pressed shortcut reads as one: its count takes the label's ink. */
+.ticket-availability [aria-pressed="true"] .ui-count {
+  color: var(--foreground);
+}

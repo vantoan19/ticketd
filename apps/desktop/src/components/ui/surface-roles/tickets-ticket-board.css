@@ -362,3 +362,17 @@
 .board-card-meta .ticket-agent-signal[data-waiting] .ticket-agent-signal-label {
   color: var(--icon-caution);
 }
+.board-card-meta .ticket-agent-signal[data-waiting] {
+  color: var(--icon-caution);
+}
+.ticket-list .board-card-container > [data-board-reference]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.board-unlocks-row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.board-card-container .board-card-status [data-slot="button"][data-state="open"] {
+  background: var(--recessed);
+}

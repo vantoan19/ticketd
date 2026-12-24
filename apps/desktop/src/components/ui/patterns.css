@@ -1127,3 +1127,8 @@
   color: var(--muted-foreground);
   font-weight: 400;
 }
+
+/* A failure's answers read in full ink; its Details toggle stays quiet. */
+.ui-status-line [data-tone="error"] button:not([aria-expanded]) {
+  color: var(--foreground);
+}

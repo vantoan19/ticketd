@@ -572,7 +572,7 @@
 }
 
 .ticket-rows .ticket-tag-icon-only .ticket-tag-marker > svg {
-  stroke-width: 1.65;
+  stroke-width: var(--icon-stroke);
 }
 
 /* A shortcut in use is filled; an open header menu keeps the hover fill. */
