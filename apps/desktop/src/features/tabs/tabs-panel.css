@@ -421,8 +421,42 @@
   height: 40px;
   min-height: 40px;
   align-items: center;
+  padding-inline: 16px 12px;
   border-bottom: 1px solid var(--group-hairline);
   box-shadow: none;
+}
+
+/* Changes read at the diff size beside a Chat, ticket or Plan. */
+.tabs-panel
+  .chat-file-stage[data-surface]
+  :is(
+    .diff-line-code,
+    .diff-line-number,
+    .diff-hunk-header,
+    .diff-stage-path,
+    .diff-stage-stats
+  ) {
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
+}
+
+.tabs-panel .chat-file-stage[data-surface] .diff-hunk-header {
+  padding-inline: 16px;
+  color: var(--muted-foreground);
+  background: var(--well);
+}
+
+@media not (pointer: coarse) {
+  .tabs-panel .chat-file-stage[data-surface] .diff-line-row {
+    min-height: 21px;
+  }
+}
+
+.tabs-panel .chat-git-ahead {
+  font-family: inherit;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
 }
 
 .tabs-body {
@@ -758,4 +792,12 @@
   color: var(--muted-foreground);
   font-size: var(--text-meta);
   line-height: var(--text-meta-line);
+}
+
+/* The branch stays on one line beside a Chat; the rest of the bar keeps its words. */
+.tabs-panel .git-inspect-branch > bdo {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
