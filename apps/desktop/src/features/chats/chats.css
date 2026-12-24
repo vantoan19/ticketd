@@ -4855,14 +4855,18 @@ button.web-source-pill {
 .chat-guide-note .project-icon {
   border-radius: calc(var(--radius-segment) - 1px);
 }
-.chat-guide-popover .ui-popover-footer {
+[data-slot="popover-content"][aria-label="Workflow guide"] .ui-popover-footer {
   gap: 8px;
   padding: 8px;
 }
-.chat-guide-popover .ui-popover-footer .ui-button:not([data-variant="default"]) {
+[data-slot="popover-content"][aria-label="Workflow guide"]
+  .ui-popover-footer
+  .ui-button:not([data-variant="default"]) {
   padding-inline: 8px;
 }
-.chat-guide-popover .ui-popover-footer .ui-button-primary {
+[data-slot="popover-content"][aria-label="Workflow guide"]
+  .ui-popover-footer
+  .ui-button-primary {
   padding-inline: 12px;
 }
 .detail-actions > [data-subagent-level] {

@@ -145,7 +145,7 @@ function GuidePopover({
         aria-label="Workflow guide"
         align="start"
         variant="form-footer"
-        className="chat-guide-popover w-80 max-w-(--radix-popover-content-available-width)"
+        className="w-80 max-w-(--radix-popover-content-available-width)"
         tabIndex={-1}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
