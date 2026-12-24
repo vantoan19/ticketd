@@ -2975,6 +2975,10 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 }
 /* A long group's last row shows the rest; the heading of an open one stays in
    view while it scrolls. */
+/* `clip` hides the same overflow as `hidden` and lets the heading stick. */
+.sidebar-scroll .ui-expand-body {
+  overflow: clip;
+}
 .sidebar-nav .sidebar-more button {
   color: var(--muted-foreground);
 }
@@ -4763,9 +4767,12 @@ kbd,
   padding: 16px;
 }
 
-.sidebar-working {
+.ui-navigation-button[data-active="true"] .sidebar-working {
   color: var(--foreground);
-  stroke-width: 1.75;
+}
+.sidebar-working {
+  display: flex;
+  color: var(--icon-foreground);
 }
 
 .ui-button[data-size="icon-card"] {
@@ -5555,6 +5562,12 @@ kbd,
   display: flex;
   align-items: center;
   gap: 2px;
+}
+/* A dialog's header buttons are 28px, smaller than a toolbar's. */
+.ui-dialog .dialog-shell-compact-actions .ui-button,
+.ui-dialog [data-slot="dialog-close"].ui-button[data-size="icon-sm"] {
+  width: 28px;
+  height: 28px;
 }
 .ui-dialog[data-surface="create"][data-expanded] .dialog-shell-body {
   flex: 1;
