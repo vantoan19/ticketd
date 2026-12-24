@@ -9,6 +9,9 @@ import { useReminderTime } from "@/features/tickets/use-reminder-time";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { searchMatch } from "@/lib/search-match";
 import { plainText } from "@/lib/plain-text";
+import { matchingPassage } from "./matching-passage";
+import { ChatResults, FileResults, PlanResults } from "./PaletteKinds";
+import type { Attachment } from "@/lib/api/attachments";
 import { documents, type DocumentSummary } from "@/features/documents/api";
 import {
   DocumentNavigation,
@@ -103,16 +106,6 @@ const targets: {
   { id: "trash", label: "Trash", icon: "Trash2", key: "go-trash" },
 ];
 
-function matchingPassage(body: string, query: string) {
-  const text = plainText(body);
-  const needle = query.trim().toLowerCase();
-  const index = text.toLowerCase().indexOf(needle);
-  if (index < 0) return "";
-  const start = Math.max(0, index - 28);
-  const end = index + needle.length + 88;
-  return `${start ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
-}
-
 export function CommandPalette({
   pageZoom = null,
   workspaceNotice = null,
@@ -131,6 +124,7 @@ export function CommandPalette({
   onOpenChange,
   go,
   ticket,
+  openFile,
   returnFocus,
   resolveReturnFocus,
   reference,
@@ -180,6 +174,8 @@ export function CommandPalette({
   go: (target: GoTo) => void;
   /** Jump to a ticket; `trashed` tells where it lives. */
   ticket: (reference: string, trashed: boolean) => void;
+  /** Open a stored file in Files. */
+  openFile: (file: Attachment) => void;
 }) {
   const navigateSettings = useContext(SettingsNavigation);
   const openGraph = useContext(ContextGraphNavigation);
@@ -572,7 +568,7 @@ export function CommandPalette({
                       if (event.key === "Enter") event.stopPropagation();
                     }}
                   >
-                    <DesktopIcon name="X" size={14} />
+                    <DesktopIcon name="X" size={16} />
                   </IconButton>
                 )
               }
@@ -880,7 +876,7 @@ export function CommandPalette({
                           .includes(query.trim().toLowerCase()) &&
                         "body" in result &&
                         result.body &&
-                        matchingPassage(result.body, query);
+                        matchingPassage(plainText(result.body), query);
                       return (
                         <CommandItem
                           key={result.reference}
@@ -910,6 +906,14 @@ export function CommandPalette({
                     })}
                   </CommandGroup>
                 )}
+              {!scope && !commandsOnly && !referencesOnly && query.trim() && (
+                <PlanResults
+                  plans={plans}
+                  counts={planCounts}
+                  query={query}
+                  run={run}
+                />
+              )}
               {!scope &&
                 !commandsOnly &&
                 !referencesOnly &&
@@ -963,6 +967,15 @@ export function CommandPalette({
                     })}
                   </CommandGroup>
                 )}
+              {!scope && !commandsOnly && !referencesOnly && query.trim() && (
+                <>
+                  <ChatResults query={query} run={run} />
+                  <FileResults
+                    query={query}
+                    openFile={(file) => run(() => openFile(file))}
+                  />
+                </>
+              )}
               {!scope && documentCommands && (
                 <CommandGroup heading="Documents actions">
                   {matches("Search this Documents list") && (

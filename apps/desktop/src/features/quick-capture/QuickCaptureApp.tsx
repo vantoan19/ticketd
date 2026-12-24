@@ -8,7 +8,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
 } from "react";
-import { Crop, Folder, Layers, Paperclip, Plus, Tag, X } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -526,7 +526,7 @@ export function QuickCaptureApp({
       ...projects.map((project) => ({
         value: project.id,
         label: project.name,
-        icon: <Folder aria-hidden="true" />,
+        icon: <DesktopIcon name="Folder" size={14} />,
       })),
       { value: "", label: "No project" },
     ],
@@ -538,7 +538,7 @@ export function QuickCaptureApp({
       ...plans.map((plan) => ({
         value: plan.id,
         label: plan.name,
-        icon: <Layers aria-hidden="true" />,
+        icon: <DesktopIcon name="Layers" size={14} />,
       })),
       { value: "", label: "No Plan" },
     ],
@@ -617,7 +617,7 @@ export function QuickCaptureApp({
             label="Hide Quick Capture"
             onClick={() => void client.hide()}
           >
-            <X aria-hidden="true" />
+            <DesktopIcon name="X" size={16} />
           </IconButton>
         </div>
       </header>
@@ -683,7 +683,7 @@ export function QuickCaptureApp({
                       )
                     }
                   >
-                    <X size={12} aria-hidden="true" />
+                    <DesktopIcon name="X" size={12} />
                   </button>
                 </div>
               ))}
@@ -697,7 +697,7 @@ export function QuickCaptureApp({
                     : handleAttachClick
                 }
               >
-                <Plus size={15} aria-hidden="true" />
+                <DesktopIcon name="Plus" size={15} />
                 <span>Add</span>
               </button>
             </div>
@@ -728,7 +728,7 @@ export function QuickCaptureApp({
                 <DraftPropertyPicker
                   label="Project"
                   display={selectedProjectName}
-                  icon={<Folder aria-hidden="true" />}
+                  icon={<DesktopIcon name="Folder" size={14} />}
                   selected={projectId}
                   disabled={submitting}
                   onSelect={(next) => {
@@ -743,7 +743,7 @@ export function QuickCaptureApp({
               <DraftPropertyPicker
                 label="Plan"
                 display={selectedPlanName}
-                icon={<Layers aria-hidden="true" />}
+                icon={<DesktopIcon name="Layers" size={14} />}
                 selected={planId}
                 disabled={submitting}
                 onSelect={setPlanId}
@@ -760,14 +760,14 @@ export function QuickCaptureApp({
                 onClick={() => toggleTag(tag)}
               >
                 <span>{tag}</span>
-                <X size={12} aria-hidden="true" />
+                <DesktopIcon name="X" size={12} />
               </button>
             ))}
             <span className="qc-prop qc-prop-empty">
               <DraftPropertyPicker
                 label="Tags"
                 display="Add tag"
-                icon={<Tag aria-hidden="true" />}
+                icon={<DesktopIcon name="Tag" size={14} />}
                 selected={tags}
                 disabled={submitting}
                 onSelect={toggleTag}
@@ -793,7 +793,7 @@ export function QuickCaptureApp({
               disabled={submitting || capturing}
               onClick={() => void runScreenshot()}
             >
-              <Crop aria-hidden="true" />
+              <DesktopIcon name="Crop" size={15} />
               <span>{capturing ? "Capturing…" : "Screenshot"}</span>
             </Button>
           )}
@@ -819,7 +819,7 @@ export function QuickCaptureApp({
             disabled={submitting || capturing}
             onClick={handleAttachClick}
           >
-            <Paperclip aria-hidden="true" />
+            <DesktopIcon name="Paperclip" size={15} />
             <span>Attach</span>
           </Button>
         </div>

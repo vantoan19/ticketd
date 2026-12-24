@@ -2,12 +2,7 @@ import { useId, useState, type RefObject } from "react";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
-import {
-  Field,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-} from "@/components/ui/field";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { SettingsList } from "@/features/settings/layout/SettingsList";
 import { GithubSignInRow } from "@/features/settings/sources/GithubSignInRow";
@@ -35,7 +30,7 @@ import {
 const repositoryField: SchemaField = {
   key: "repositories",
   label: "Repository",
-  help: "Choose a repository or type owner/name and press Enter.",
+  help: "Pick a repository or enter owner/name and press Enter.",
   placeholder: "e.g. northwind/web",
   required: true,
   type: "multi_select",
@@ -49,14 +44,14 @@ const filterFields: SchemaField[] = [
   {
     key: "assignee",
     label: "Assignee",
-    help: "Leave empty for any assignee. Use @me for your GitHub login.",
+    help: "Use @me for your login or leave blank for anyone.",
     required: false,
     type: "text",
   },
   {
     key: "labels",
     label: "Labels",
-    help: "Open issues must have every label you choose.",
+    help: "Open issues must have all selected labels.",
     required: false,
     type: "multi_select",
     allow_custom: true,
@@ -208,7 +203,10 @@ export function GithubRepositoryEditor({
         <div
           role="group"
           aria-label="Repository scope"
-          className="settings-list-row-description break-all"
+          // The row above shows the filters and Project; screen readers hear the scope here.
+          className={
+            repository ? "sr-only" : "settings-list-row-description break-all"
+          }
         >
           <p>{rule.repository}</p>
           {(repository || project) && (
@@ -236,11 +234,6 @@ export function GithubRepositoryEditor({
                 update("repositories", []);
               }}
             />
-            {readiness?.login && (
-              <FieldDescription>
-                Host login · {readiness.login}
-              </FieldDescription>
-            )}
           </Field>
         </FieldGroup>
       )}
@@ -336,7 +329,7 @@ export function GithubRepositoryEditor({
         error={error}
         returnFocus={returnFocus}
       >
-        {fields}
+        <div className="github-add-fields">{fields}</div>
       </DialogShell>
     );
 
