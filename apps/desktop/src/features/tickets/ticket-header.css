@@ -48,8 +48,8 @@
   min-width: var(--header-control-height);
   min-height: var(--header-control-height);
 }
-/* A phone-width header gives the position arrows less room. */
-:where(.ticket-detail[data-width~="max-480"])
+/* A narrow header gives the position arrows less room. */
+:where(.ticket-detail[data-width~="max-519"])
   .detail-header.ui-pane-header
   .list-position
   > .ui-button[data-size] {

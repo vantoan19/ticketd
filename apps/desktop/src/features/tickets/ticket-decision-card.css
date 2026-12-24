@@ -40,7 +40,7 @@
     );
   }
 }
-:where(.ticket-detail[data-width~="max-480"]) .ticket-decision-card {
+:where(.ticket-detail[data-width~="max-519"]) .ticket-decision-card {
   --report-byline-mark-size: 0px;
   --report-byline-gap: 0px;
 
@@ -110,7 +110,7 @@
   gap: 8px;
   padding: var(--ticket-sheet-top) var(--ticket-sheet-inline) 16px;
 }
-:where(.ticket-detail[data-width~="max-480"]) .ticket-decision-sheet {
+:where(.ticket-detail[data-width~="max-519"]) .ticket-decision-sheet {
   --ticket-sheet-top: 12px;
   --ticket-sheet-inline: 12px;
   padding-bottom: 12px;
@@ -127,14 +127,14 @@
 .ticket-decision-lip {
   padding: 0 16px 16px;
 }
-:where(.ticket-detail[data-width~="max-480"]) .ticket-decision-lip {
+:where(.ticket-detail[data-width~="max-519"]) .ticket-decision-lip {
   padding: 0 12px 12px;
 }
 
 .ticket-decision-lip:has(> .ui-card-footer) {
   padding: 8px 16px;
 }
-:where(.ticket-detail[data-width~="max-480"])
+:where(.ticket-detail[data-width~="max-519"])
   .ticket-decision-lip:has(> .ui-card-footer) {
   padding: 8px 12px;
 }
@@ -195,7 +195,7 @@
 :where(
     .ticket-detail[data-width~="max-999"],
     .ticket-detail[data-width~="max-600"],
-    .ticket-detail[data-width~="max-480"],
+    .ticket-detail[data-width~="max-519"],
     .ticket-workspace[data-peek],
     .chat-beside-ticket,
     .inbox-detail[data-beside]
@@ -208,7 +208,7 @@
 :where(
     .ticket-detail[data-width~="max-999"],
     .ticket-detail[data-width~="max-600"],
-    .ticket-detail[data-width~="max-480"],
+    .ticket-detail[data-width~="max-519"],
     .ticket-workspace[data-peek],
     .chat-beside-ticket,
     .inbox-detail[data-beside]
@@ -549,4 +549,7 @@
 /* A request's choices stand 12px under what it asks. */
 .ticket-decision-sheet:has(+ .ticket-decision-lip > .ticket-approval-choices) {
   padding-bottom: 12px;
+}
+.ticket-latest-actions .ticket-reply textarea.ui-input {
+  background: var(--background);
 }
