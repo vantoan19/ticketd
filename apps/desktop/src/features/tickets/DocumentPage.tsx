@@ -40,10 +40,13 @@ export function DocumentPage({
   id,
   title,
   wanted,
+  paper = true,
 }: {
   id: string;
   title: string;
   wanted: boolean;
+  /** False where the page follows the theme instead of staying white. */
+  paper?: boolean;
 }) {
   const [page, setPage] = useState<{ id: string; lines: string[] } | null>(
     null,
@@ -77,7 +80,7 @@ export function DocumentPage({
     <span
       className="file-card-page"
       data-paper=""
-      data-theme-preview="light"
+      data-theme-preview={paper ? "light" : undefined}
       aria-hidden="true"
     >
       <strong>{title}</strong>

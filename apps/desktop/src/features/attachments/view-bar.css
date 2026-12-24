@@ -58,8 +58,8 @@
 .view-bar-value {
   min-width: 4ch;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
@@ -94,9 +94,11 @@
 .view-bar-search > .ui-input {
   padding-inline-start: 28px;
 }
-/* Find in a file: the board's small steps beside the field. */
-.view-bar-search ~ .ui-button-ghost[data-size^="icon"] {
-  width: 28px;
+/* The board's small steps: 28px, drawn in the icon ink. */
+.view-bar .ui-button-ghost[data-size^="icon"] {
   height: 28px;
   color: var(--icon-foreground);
+}
+.ui-dialog[data-attachment-viewer] .view-bar-value {
+  color: var(--foreground);
 }

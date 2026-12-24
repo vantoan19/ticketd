@@ -552,3 +552,10 @@
 .attachment-list-scroll .ui-search-match {
   border-radius: var(--tag-radius);
 }
+
+/* Quarantine needs the whole header for its way back and its name. */
+.attachment-list-pane
+  .ui-pane-header:has(.ui-return-crumb)
+  .ui-shell-notice-slot:empty {
+  display: none;
+}
