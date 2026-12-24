@@ -672,9 +672,6 @@
   margin-inline-start: 0;
 }
 @media (width < 660px) {
-  .ticket-list > .ui-pane-header > .ui-pane-header-title {
-    margin-inline-start: 4px;
-  }
   /* A one-row header, as in Trash. */
   .ticket-list > .ui-pane-header:not(.ui-pane-header-responsive) {
     padding-inline: 12px;
