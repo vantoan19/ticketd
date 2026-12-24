@@ -1,5 +1,6 @@
-import { PanelRightOpen } from "lucide-react";
+import { PanelLeftOpen, X } from "lucide-react";
 import { useEffect } from "react";
+import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useBrowserClient } from "@/lib/api/browser";
@@ -41,17 +42,29 @@ export function ScratchBrowserApp({
             if (title) onTitleChange?.(title);
           }}
           toolbarAction={(url) => (
-            <IconButton
-              type="button"
-              label="Move to Chat, ticket or Plan…"
-              size="icon-compact"
-              disabled={!url}
-              onClick={() =>
-                void scratch.requestMove({ url, windowLabel }).catch(() => {})
-              }
-            >
-              <PanelRightOpen aria-hidden="true" />
-            </IconButton>
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="compact"
+                aria-label="Move to Chat, ticket or Plan…"
+                disabled={!url}
+                onClick={() =>
+                  void scratch.requestMove({ url, windowLabel }).catch(() => {})
+                }
+              >
+                <PanelLeftOpen aria-hidden="true" />
+                <span>Move to…</span>
+              </Button>
+              <IconButton
+                type="button"
+                label="Close browser window"
+                size="icon-compact"
+                onClick={() => void scratch.close(windowLabel).catch(() => {})}
+              >
+                <X aria-hidden="true" />
+              </IconButton>
+            </>
           )}
         />
       </div>

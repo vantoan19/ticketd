@@ -4,7 +4,10 @@
 }
 
 .ui-icon-tile .github-mark {
-  width: 16px;
+  width: 18px;
+}
+.settings-page-header .ui-icon-tile .github-mark {
+  width: 20px;
 }
 
 /* The name is the keyboard stop. Its hit area reaches the rest of the row,
@@ -38,7 +41,7 @@
 .github-add-icon {
   display: inline-flex;
   width: 16px;
-  color: var(--muted-foreground);
+  color: var(--icon-foreground);
 }
 .github-repository-editor {
   display: flex;
@@ -48,4 +51,28 @@
 }
 .github-repository-editor + .settings-list-row {
   box-shadow: inset 0 1px 0 var(--group-hairline);
+}
+
+/* The heading and its note read as one block; Refresh sits beside both. */
+.github-repositories > [data-slot="section-header"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.github-repositories > [data-slot="section-header"] > small {
+  grid-column: 1;
+}
+.github-repositories
+  > [data-slot="section-header"]
+  > [data-slot="section-header-actions"] {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+.github-repository-row .github-row-chevron {
+  align-self: center;
+}
+.github-repository-row:has([aria-expanded="true"]) .github-row-chevron {
+  rotate: 90deg;
+}
+.github-repositories .github-repository-row {
+  gap: 12px;
 }

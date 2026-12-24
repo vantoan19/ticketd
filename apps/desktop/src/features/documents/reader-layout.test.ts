@@ -28,14 +28,13 @@ it("keeps 72px between the text and the ticks' hover area, which ends 12px from 
   );
 });
 
-it("keeps a folded row on one line: only the group name sets a wrap mode, never the folded summary or the page", () => {
+it("keeps a folded row on one line: no rule sets a wrap mode on the folded summary or the page", () => {
   // `text-wrap` is a shorthand that also sets text-wrap-mode, which would cancel the row's nowrap.
   expect(rule(".markdown-document .folded-summary")).not.toContain("text-wrap");
   expect(rule(".context-view-wrapper > .cgraph-page")).not.toContain(
     "text-wrap",
   );
-  expect(css.match(/text-wrap:/g)).toHaveLength(1);
-  expect(rule(".documents-group-name")).toContain("text-wrap: wrap");
+  expect(css).not.toContain("text-wrap:");
   expect(
     rule(
       ".document-workspace .document-body .markdown-document > [data-folded]",

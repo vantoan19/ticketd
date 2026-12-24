@@ -231,7 +231,7 @@ test("a table shows each source's status, sign-in and what it brings in", () => 
 
   expect(
     screen.getByText(
-      "Connected on this computer only. Connect them again on your other computers.",
+      "Connections stay on this computer. Set them up separately on other devices.",
     ),
   ).toBeTruthy();
 });

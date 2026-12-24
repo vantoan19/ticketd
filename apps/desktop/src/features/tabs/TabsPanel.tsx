@@ -14,6 +14,13 @@ import {
   type ReactNode,
 } from "react";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";
@@ -35,6 +42,8 @@ export type TabsPanelItem = {
   preview: boolean;
   icon?: ReactNode;
   tooltip?: string;
+  /** Something in this tab waits for the person, even while another tab is open. */
+  mark?: "asks" | undefined;
   /** Show tooltip on hover even when the label is not truncated (e.g. Terminal folder/status). */
   tooltipAlways?: boolean | undefined;
   /** Context menu rows shown before Close actions (e.g. `Hide from agents`). */
@@ -457,6 +466,9 @@ export function TabsPanel({
                 aria-selected={isActive}
                 aria-controls={panelBodyId}
                 aria-describedby={tab.preview ? `${baseId}-preview` : undefined}
+                aria-description={
+                  tab.mark === "asks" ? "Waits for your answer" : undefined
+                }
                 className="tabs-tab-trigger"
                 onClick={(event) => {
                   const now = performance.now();
@@ -544,6 +556,7 @@ export function TabsPanel({
                   )}
                   data-tab-key={tab.key}
                   data-preview={tab.preview ? "" : undefined}
+                  data-mark={tab.mark}
                   onClick={(event) => {
                     if (event.target !== event.currentTarget) return;
                     if (tab.key !== activeTab?.key) {
@@ -581,6 +594,38 @@ export function TabsPanel({
           })}
         </div>
         <div className="tph-actions">
+          {(overflow.start || overflow.end) && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="compact"
+                  data-tabs-count=""
+                  aria-label={`All ${tabs.length} tabs`}
+                >
+                  {tabs.length}
+                  <DesktopIcon name="ChevronDown" size={14} />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" data-tabs-list="">
+                <DropdownMenuRadioGroup
+                  aria-label="All tabs"
+                  value={activeTab?.key ?? ""}
+                  onValueChange={onSelectTab}
+                >
+                  {tabs.map((tab) => (
+                    <DropdownMenuRadioItem key={tab.key} value={tab.key}>
+                      <span className="tabs-list-icon" aria-hidden="true">
+                        {tab.icon}
+                      </span>
+                      <span className="tabs-list-name">{tab.title}</span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           {newTabControl ?? (
             <Tooltip content="New tab" fallbackSide="bottom">
               <span className="inline-flex">
