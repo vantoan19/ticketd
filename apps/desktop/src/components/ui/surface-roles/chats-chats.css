@@ -1228,7 +1228,7 @@ button.chat-steps:hover .chat-step-command {
 .chat-tray > .chat-subagent-foot {
   border-radius: var(--radius-card);
   background: var(--surface);
-  box-shadow: 0 0 0 1px var(--input);
+  box-shadow: var(--shadow-border-base);
 }
 .chat-subagent-telemetry {
   color: var(--muted-foreground);

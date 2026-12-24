@@ -687,7 +687,7 @@
 .chat-you > [data-clamped] {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 8;
   overflow: hidden;
 }
 .chat-you code.inline-code {
@@ -1735,14 +1735,9 @@ button.web-source-pill {
   overflow-y: auto;
   z-index: 35;
 }
-.chat-tray-top:has(.chat-dock-slot-content > :not(.chat-activity:empty)),
+.chat-tray-top:has(.chat-activity > :not(.sr-only), .ui-notice),
 .chat-tray-top[data-gliding] {
-  margin-bottom: 12px;
-}
-.chat-tray-top:has(
-  .chat-dock-slot-content > .ui-notice[data-chat-account-recovery]
-) {
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 .ui-notice[data-chat-account-recovery] {
   flex-wrap: wrap;
@@ -2365,6 +2360,20 @@ button.web-source-pill {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+.chat-subagent-linked {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--hairline);
+}
+.chat-subagent-linked .chat-chip {
+  max-width: min(100%, 420px);
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: none;
+}
+.chat-subagent-actions > button {
+  height: 28px;
+  padding-inline: 8px;
 }
 .chat-subagent-undo {
   display: inline-flex;

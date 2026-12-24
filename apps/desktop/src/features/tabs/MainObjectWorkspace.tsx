@@ -170,7 +170,7 @@ export function MainObjectDetailsSection({
         >
           <span className="main-details-section-title">{title}</span>
           <span className="main-details-section-chevron">
-            <DesktopIcon name="ChevronDown" size={14} />
+            <DesktopIcon name="ChevronDown" size={12} />
           </span>
           {count !== undefined && count > 0 && (
             <span className="main-details-section-count">{count}</span>
