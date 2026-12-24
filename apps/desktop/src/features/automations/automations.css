@@ -1181,6 +1181,7 @@
 .ticket-run-name {
   overflow-wrap: anywhere;
   font-size: var(--text-ui);
+  font-weight: 500;
   line-height: var(--text-ui-line);
 }
 .ticket-run-mark {
@@ -1194,8 +1195,8 @@
 .ticket-run-state,
 .ticket-run time {
   color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -1210,10 +1211,10 @@
   background: color-mix(in srgb, var(--icon-caution) 8%, transparent);
 }
 .ticket-run[data-run-state="completed"] .ticket-run-state {
-  color: var(--status-ready);
+  color: var(--icon-positive);
 }
 .ticket-run[data-run-state="completed"] .ticket-run-mark {
-  background: color-mix(in srgb, var(--status-ready) 8%, transparent);
+  background: color-mix(in srgb, var(--icon-positive) 8%, transparent);
 }
 .ticket-detail .rail-section:has(> .ticket-runs) {
   container: ticket-runs / inline-size;
@@ -1514,17 +1515,33 @@
   line-height: var(--text-reading-line);
   font-weight: 500;
 }
-.ticket-notices .ui-notice > .run-notice-message {
-  flex-basis: 330px;
+.detail-document .ticket-notices .ui-notice:has(> .run-notice-message) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  background: var(--card-hover);
 }
-.ticket-notices .ui-notice:has(> .run-notice-message) {
-  border: 1px solid var(--hairline);
-  background: var(--background);
+.ticket-notices .ui-notice > .run-notice-message {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ticket-notices .run-notice-message > * {
+  flex: none;
+}
+@media (max-width: 720px) {
+  .detail-document .ticket-notices .ui-notice:has(> .run-notice-message) {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .ticket-detail .rail-section:has(> .ticket-runs) h2 {
   font-size: var(--text-reading);
   line-height: var(--text-reading-line);
   font-weight: 500;
+  letter-spacing: 0;
   color: var(--foreground);
 }
 
@@ -1551,6 +1568,7 @@
   width: 28px;
   min-width: 28px;
   height: 32px;
+  color: var(--icon-foreground);
   /* The design lets the remove button reach 4px into the panel's side. */
   margin-inline-end: -4px;
   padding: 0;
@@ -1617,4 +1635,8 @@
 /* Stacked in a column, a choice keeps its own height. */
 [data-management-pane] .flow-condition-value > * {
   flex: none;
+}
+/* With a run history the connected sections sit 28px apart. */
+.ticket-detail .detail-connected:has(.ticket-runs) {
+  gap: 28px;
 }

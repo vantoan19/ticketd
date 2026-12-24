@@ -38,6 +38,10 @@ const SECTION_LANDMARKS = [
     selector: 'section.evidence-section [data-slot="section-header"] h2',
   },
   {
+    offset: -101.5,
+    selector: "section:has(> .ticket-runs) h2",
+  },
+  {
     offset: -102,
     selector: 'section.ticket-files [data-slot="section-header"] h2',
   },
