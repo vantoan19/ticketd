@@ -71,9 +71,12 @@
   cursor: pointer;
 }
 .sources-table-open:focus-visible {
+  outline: 0;
+}
+/* The whole row opens, so the whole row carries the focus ring. */
+.sources-table tbody tr:has(.sources-table-open:focus-visible) {
   outline: 2px solid var(--ring);
-  outline-offset: 4px;
-  border-radius: var(--radius);
+  outline-offset: -2px;
 }
 .sources-table-name {
   display: flex;

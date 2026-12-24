@@ -18,7 +18,7 @@
 }
 .custom-source-add:focus-visible {
   outline: 2px solid var(--ring);
-  outline-offset: 4px;
+  outline-offset: 2px;
   border-radius: var(--radius);
 }
 .custom-source-chevron {
