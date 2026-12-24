@@ -1532,9 +1532,22 @@
 .ticket-notices .run-notice-message > * {
   flex: none;
 }
-@media (max-width: 720px) {
+.ticket-notices:has(.run-notice-message) {
+  container: run-notice / inline-size;
+}
+@container run-notice (max-width: 640px) {
   .detail-document .ticket-notices .ui-notice:has(> .run-notice-message) {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .detail-document
+    .ticket-notices
+    .ui-notice:has(> .run-notice-message)
+    > [data-slot="alert-actions"][data-layout="footer"] {
+    justify-content: space-between;
+    justify-self: stretch;
+    width: 100%;
+    margin-inline: 0;
+    margin-top: 4px;
   }
 }
 .ticket-detail .rail-section:has(> .ticket-runs) h2 {
