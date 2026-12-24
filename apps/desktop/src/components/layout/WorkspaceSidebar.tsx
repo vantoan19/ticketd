@@ -528,14 +528,17 @@ export function WorkspaceSidebar({
   // "No project" goes with the hidden rows of a long list.
   const listed = projectEntries.length - 1;
   const projectsLong = listed > projectFold.limit;
-  const planLong = planEntries.length > planFold.limit;
+  // A single row with work to review is shown rather than folded behind "Show 1 more".
+  const overflow = planEntries.slice(planFold.limit);
+  const planLong =
+    overflow.length > 1 || (overflow.length === 1 && !overflow[0]!.reviewCount);
   const projectHidden = (entry: GroupEntry, index: number) =>
     projectsLong &&
     !projectFold.open &&
     !entry.active &&
     (index >= projectFold.limit || entry.key === "unlinked");
   const planHidden = (entry: GroupEntry, index: number) =>
-    !planFold.open && !entry.active && index >= planFold.limit;
+    planLong && !planFold.open && !entry.active && index >= planFold.limit;
   const hiddenPlans = planEntries.filter(planHidden);
   // Ended as Needs attention, and not yet run again, taken over or dismissed.
   const runsWaiting = counts?.runs_needing_you ?? 0;

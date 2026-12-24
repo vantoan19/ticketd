@@ -319,6 +319,7 @@
   height: 16px;
   vertical-align: -3px;
   color: var(--foreground);
+  font-variant-numeric: normal;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
