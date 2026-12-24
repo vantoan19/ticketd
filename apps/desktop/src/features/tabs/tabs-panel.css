@@ -293,6 +293,12 @@
   color: var(--icon-foreground);
 }
 
+/* A pressed button is filled but keeps the colour of its neighbours. */
+.tph-actions button[aria-pressed="true"]:not(:hover) {
+  color: var(--icon-foreground);
+  background: var(--accent);
+}
+
 .tph-actions [data-tabs-count] {
   width: auto;
   min-width: 28px;
@@ -368,7 +374,6 @@
 .tph-actions
   button:not(:disabled):is(
     :hover,
-    [aria-pressed="true"],
     [aria-expanded="true"],
     [data-state="open"]
   ) {

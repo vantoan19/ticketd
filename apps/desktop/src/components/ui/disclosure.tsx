@@ -179,7 +179,10 @@ export function Clamp({
             onClick={() => setExpanded(!expanded)}
           >
             {quiet && (
-              <DesktopIcon name={expanded ? "ChevronUp" : "ChevronDown"} />
+              <DesktopIcon
+                name={expanded ? "ChevronUp" : "ChevronDown"}
+                size={12}
+              />
             )}
             {expanded ? "Show less" : expandLabel}
           </Button>
