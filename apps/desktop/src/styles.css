@@ -288,6 +288,11 @@
      Raw --status-blocked stays strictly for StatusDot fills. */
   --icon-positive: #18794e;
   --icon-caution: #a15200;
+  /* Ticket states on a Plan's Flow and Overview. */
+  --plan-ready: #08765c;
+  --plan-progress: #9a5b06;
+  --plan-review: #7450af;
+  --plan-alert: #9b4907;
   /* Indicator colors beyond the status set: Taken over and If, Change ticket,
      Notify me (DESIGN.md section 2). */
   --violet: #7820bc;
@@ -619,6 +624,10 @@
   --status-neutral: var(--disabled-foreground);
   --icon-positive: #5ce09e;
   --icon-caution: #ffbe55;
+  --plan-ready: #79d4b2;
+  --plan-progress: #edb158;
+  --plan-review: #c7abfd;
+  --plan-alert: #ffc078;
   --violet: #cf9eff;
   --teal: #45dec5;
   --pink: #ea3e83;

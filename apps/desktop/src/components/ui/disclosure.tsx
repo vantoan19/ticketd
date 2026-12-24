@@ -36,11 +36,14 @@ export function Disclosure({
   open: controlled,
   onOpenChange,
   className,
+  iconSize,
   children,
 }: {
   label: ReactNode;
   "aria-label"?: string;
   count?: number | string;
+  /** 12 in a dense inspector. */
+  iconSize?: 12;
   variant?: "gutter" | "caption";
   defaultOpen?: boolean;
   closeOnEscape?: boolean;
@@ -93,7 +96,10 @@ export function Disclosure({
         aria-controls={body}
         onClick={() => changeOpen(!open)}
       >
-        <DesktopIcon name="ChevronRight" />
+        <DesktopIcon
+          name="ChevronRight"
+          {...(iconSize && { size: iconSize })}
+        />
         <span>{label}</span>
         {count !== undefined && " "}
         {count !== undefined && <Count>{count}</Count>}

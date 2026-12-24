@@ -1371,6 +1371,7 @@ export function TicketWorkspaceView({
                                   id={scopedPlan.id}
                                   active={!hidden}
                                   openTicket={selected ?? activePlanTicketRef}
+                                  tickets={planState.view?.members}
                                   readPlace={workspace.flowPlace}
                                   onPlaceChange={workspace.rememberFlow}
                                   emptyPlan={

@@ -120,3 +120,15 @@
   min-height: 94px;
   padding: 0;
 }
+
+.create-description .editor-controls {
+  justify-content: flex-end;
+  gap: 2px;
+  height: 30px;
+  padding: 0;
+}
+.create-description .editor-controls .ui-button {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+}
