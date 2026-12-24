@@ -5,7 +5,8 @@ import {
   type RefObject,
   type KeyboardEventHandler,
 } from "react";
-import { XIcon, FilePlus2, type LucideIcon } from "lucide-react";
+import { FilePlus2, type LucideIcon } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
@@ -365,7 +366,7 @@ export function DialogShell({
                   {...(onCancel && { onClick: onCancel })}
                   disabled={!canDismiss}
                 >
-                  <XIcon />
+                  <DesktopIcon name="X" />
                 </IconButton>
               </DialogClose>
             </div>

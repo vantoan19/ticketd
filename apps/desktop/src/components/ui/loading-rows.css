@@ -1,0 +1,49 @@
+/* Loading rows: the real row heights, so nothing moves when the data arrives.
+   The whole block waits 300ms, so its separators never flash on their own. */
+.ui-loading-rows {
+  animation: skeleton-appear var(--dur-instant) linear var(--dur-loading-delay)
+    both;
+}
+.ui-loading-rows[data-kind="wide"],
+.ui-loading-rows[data-kind="plan"] {
+  width: 100%;
+  max-width: 768px;
+  margin-inline: auto;
+  padding-top: 32px;
+}
+.ui-loading-row {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  height: 56px;
+  padding: 0 16px;
+}
+.ui-loading-rows:is([data-kind="wide"], [data-kind="inbox"]) .ui-loading-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  height: 68px;
+  border-bottom: 1px solid var(--hairline);
+  padding: 0 8px;
+}
+.ui-loading-rows[data-kind="inbox"] .ui-loading-row {
+  height: 64px;
+  padding: 0 24px;
+}
+.ui-loading-rows[data-kind="plan"] .ui-loading-row {
+  height: 96px;
+  gap: 12px;
+  border-bottom: 1px solid var(--hairline);
+  padding: 0 8px;
+}
+.ui-loading-row-text {
+  display: grid;
+  flex: 1;
+  gap: 10px;
+}
+.ui-loading-row .ui-skeleton {
+  max-width: 100%;
+  border-radius: var(--radius-segment);
+}

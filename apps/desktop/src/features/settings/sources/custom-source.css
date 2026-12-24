@@ -29,3 +29,9 @@
 .program-facts dt:first-of-type + dd {
   box-shadow: none;
 }
+.settings-list-row:has(.custom-source-add) {
+  gap: 12px;
+}
+.settings-list-row:has(.custom-source-add) .custom-source-chevron {
+  color: var(--muted-foreground);
+}

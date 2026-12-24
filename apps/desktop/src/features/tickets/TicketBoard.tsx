@@ -62,6 +62,7 @@ import { useWaitingDelay } from "@/lib/waiting";
 import { emptyCopy } from "@/lib/empty-copy";
 import { ticketStatuses } from "@/lib/statuses";
 import type { BrowseTicket, Project } from "@/lib/api/client";
+import { FailureState } from "@/components/ui/failure-alert";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { useConflicts } from "@/features/sync-review/use-conflicts";
@@ -184,6 +185,12 @@ export function TicketBoard({
       column.tickets.some((ticket) => ticket.tags.length > 0),
     ),
   );
+  // One message stands in for the Board when not a single column could be read.
+  const allFailed =
+    workspace.board.columns.length > 0 &&
+    workspace.board.columns.every(
+      (column) => column.failed && column.total === null,
+    );
   // Columns are the statuses, so only the other filters can empty one.
   const narrowed = Boolean(
     workspace.query ||
@@ -532,7 +539,22 @@ export function TicketBoard({
         onCancel={statusAction.cancelReview}
         onConfirm={statusAction.confirmLeave}
       />
-      {workspace.board.countsFailed && (
+      {allFailed && (
+        <div className="ticket-scroll">
+          <FailureState
+            failure={{
+              code: "failed",
+              title: "Couldn’t load tickets",
+              sentence:
+                "Nothing was changed. Try again, or open Details to see why.",
+              action: "retry",
+              details: workspace.board.columns[0]?.error ?? "",
+            }}
+            onRetry={() => void workspace.board.retryFailed()}
+          />
+        </div>
+      )}
+      {workspace.board.countsFailed && !allFailed && (
         <div className="board-read-error" role="status">
           <span>Couldn’t load Board totals.</span>
           <Button
@@ -547,7 +569,7 @@ export function TicketBoard({
       {empty && <div className="ticket-scroll">{empty}</div>}
       <div
         ref={boardRef}
-        hidden={Boolean(empty)}
+        hidden={Boolean(empty) || allFailed}
         className="ticket-board"
         data-relations={
           activeHighlight?.kind === "prerequisite" ? "ticket" : undefined
@@ -860,7 +882,7 @@ export function TicketBoard({
                           <div className="board-read-error" role="status">
                             <span>
                               {total === null
-                                ? `Couldn't load ${status} tickets.`
+                                ? `Couldn’t load ${status}.`
                                 : "Can’t refresh. Showing the saved tickets."}
                             </span>
                             <Button

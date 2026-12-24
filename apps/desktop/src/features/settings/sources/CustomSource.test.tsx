@@ -146,9 +146,7 @@ test("the add row names what a custom source is and picks a folder with the syst
   vi.mocked(sourcesClient.prepareExtension).mockResolvedValue(consent);
   showTable();
   expect(
-    screen.getByText(
-      "A program built on ticketd’s ticket source contract, by you or someone else.",
-    ),
+    screen.getByText("Choose a folder containing a ticket source extension."),
   ).toBeTruthy();
   await pickFolder();
   await screen.findByRole("dialog");

@@ -316,22 +316,6 @@
     gap: 4px;
   }
 }
-.inbox-loading {
-  pointer-events: none;
-}
-.inbox-skeleton-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  height: 64px;
-  padding: 0 24px;
-}
-.inbox-skeleton-row > div {
-  display: grid;
-  flex: 1;
-  gap: 10px;
-}
-
 .ticket-detail[data-expanded] .inbox-triage-document {
   max-width: 760px;
 }
