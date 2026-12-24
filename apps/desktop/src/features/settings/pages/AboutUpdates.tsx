@@ -192,7 +192,7 @@ export function AboutUpdates() {
         <SettingsListFooter actions={action}>
           <div className="flex flex-wrap items-center gap-x-2">
             <div className="min-w-0 wrap-anywhere" role="status">
-              <div className="flex items-center gap-2 font-mono">
+              <div className="about-update-title flex items-center gap-2 font-mono">
                 {state.status === "ready" && <StatusDot tone="unread" />}
                 <span>{title}</span>
               </div>
