@@ -1188,15 +1188,20 @@
 .ui-dialog:has(.take-ownership-effects) [data-slot="status-dot"] {
   --status-dot-size: 8px;
 }
-.ui-dialog:has(.take-ownership-effects) {
+.ui-dialog:has(.take-ownership-effects),
+.ui-dialog:has(.duplicate-leave-reference) {
   top: min(12vh, 104px);
 }
 .ui-dialog:has(.take-ownership-effects)
   .dialog-shell-form
+  > div:has(> [aria-label="Close"]),
+.ui-dialog:has(.duplicate-leave-reference)
+  .dialog-shell-form
   > div:has(> [aria-label="Close"]) {
   top: 14px;
 }
-.ui-dialog:has(.take-ownership-effects) .dialog-shell-footer {
+.ui-dialog:has(.take-ownership-effects) .dialog-shell-footer,
+.ui-dialog:has(.duplicate-leave-reference) .dialog-shell-footer {
   border-block-start-color: var(--border);
   background: var(--popover);
 }

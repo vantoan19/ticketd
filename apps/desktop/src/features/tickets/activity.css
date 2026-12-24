@@ -662,3 +662,6 @@
 .activity .ui-timeline[data-variant="spine"] .ui-event-group-toggle {
   gap: 8px;
 }
+.activity-author [data-slot="badge"] {
+  font-weight: 400;
+}
