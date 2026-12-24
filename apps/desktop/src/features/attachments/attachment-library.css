@@ -572,3 +572,12 @@
   .ui-shell-notice-slot:empty {
   display: none;
 }
+
+/* A row's still is cropped about its middle; a drawing is shown whole. */
+.attachment-workspace .attachment-mrow .file-thumb img {
+  object-position: 50% 50%;
+}
+.attachment-workspace .file-thumb img[src^="data:image/svg"] {
+  object-fit: contain;
+  background: var(--recessed);
+}

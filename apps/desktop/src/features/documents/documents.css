@@ -481,6 +481,10 @@
   flex: none;
   margin-right: 4px;
 }
+/* In dark the separator steps back further than the crumbs it parts. */
+:root[data-theme="dark"] .document-bar .document-crumb-sep {
+  color: var(--faint);
+}
 /* The "Documents" crumb gives its padding back like the Plan crumb: its arrow sits on the bar's
    12px inset and the "/" is 6px away. */
 .document-bar .document-return {
