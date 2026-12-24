@@ -18,8 +18,8 @@
 
 .document-reader-bar.ui-reader-bar {
   z-index: 2;
-  gap: 8px;
-  padding-inline: 16px 12px;
+  gap: 6px;
+  padding-inline: 20px 12px;
 }
 
 /* The bar's name and save state read at the working 13/18. */
@@ -269,4 +269,10 @@
   .rich-document
   li:has(> input[type="checkbox"]) {
   margin-inline-start: -20px;
+}
+.document-tab-stage .document-workspace[data-compact] > .document-main {
+  padding-inline: 28px;
+}
+.document-tab-stage .document-main > p {
+  margin-bottom: 8px;
 }

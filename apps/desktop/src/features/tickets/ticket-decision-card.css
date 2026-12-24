@@ -546,3 +546,7 @@
   background: var(--surface);
   box-shadow: none;
 }
+/* A request's choices stand 12px under what it asks. */
+.ticket-decision-sheet:has(+ .ticket-decision-lip > .ticket-approval-choices) {
+  padding-bottom: 12px;
+}

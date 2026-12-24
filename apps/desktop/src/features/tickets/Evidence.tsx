@@ -21,7 +21,6 @@ import {
   Link2,
   MoreHorizontal,
   Pencil,
-  RefreshCw,
   Trash2,
 } from "lucide-react";
 import { EvidenceEditor } from "./EvidenceEditor";
@@ -484,14 +483,15 @@ export function Evidence({
                     onClick={pullRequestState.refresh}
                     tooltipSide="top"
                   >
-                    <RefreshCw
-                      aria-hidden="true"
+                    <span
                       className={
                         pullRequestState.checking
                           ? "evidence-refresh-spinning"
-                          : undefined
+                          : "evidence-refresh"
                       }
-                    />
+                    >
+                      <DesktopIcon name="RefreshCw" size={14} />
+                    </span>
                   </IconButton>
                 </>
               )}
