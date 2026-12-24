@@ -125,3 +125,17 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
+
+/* The preview's way into the whole ticket: a filled button, flat. */
+.detail-actions.detail-actions:has([data-open-ticket]) {
+  gap: 4px;
+  margin-inline-start: 7px;
+}
+.detail-actions:has([data-open-ticket]) .ticket-header-divider {
+  display: none;
+}
+.detail-actions [data-open-ticket][data-open-ticket] {
+  gap: 8px;
+  padding-inline: 12px;
+  box-shadow: none;
+}

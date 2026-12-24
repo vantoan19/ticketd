@@ -5,6 +5,7 @@ import { Disclosure } from "@/components/ui/disclosure";
 import { FailureState } from "@/components/ui/failure-alert";
 import "./notices.css";
 import {
+  Fragment,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -308,7 +309,7 @@ export function TicketPage({
       key={ticket.reference}
       onOpenUpdate={openUpdate}
       canEditDescription={!peeking && !contentLocked}
-      wide={rail}
+      wide={rail || peeking}
       addRequest={fileAddRequest}
       hideEmpty
       addTrigger={addTrigger}
@@ -540,6 +541,15 @@ export function TicketPage({
         !work.pending && { onRemove: () => void work.remove(parentRow) })}
     />
   );
+  const evidence = active && !tabPlan && (
+    <Evidence
+      trashed={ticket.trashed}
+      folded
+      addRequest={evidenceRequest}
+      showRequest={showEvidenceRequest}
+      addTrigger={addTrigger}
+    />
+  );
   const linkedColumn = (
     <RailPlacement value="column">
       <div ref={linked} className="detail-connected">
@@ -564,17 +574,9 @@ export function TicketPage({
             />
           )
         )}
+        {peeking && evidence}
       </div>
     </RailPlacement>
-  );
-  const evidence = active && !tabPlan && (
-    <Evidence
-      trashed={ticket.trashed}
-      folded
-      addRequest={evidenceRequest}
-      showRequest={showEvidenceRequest}
-      addTrigger={addTrigger}
-    />
   );
   const beforeTitle = (
     <>
@@ -618,6 +620,50 @@ export function TicketPage({
         sourceName={source?.provider_name}
       />
     ) : null;
+  const sections = {
+    linked:
+      !peeking && rail ? (
+        <div ref={setSubticketSection} className="detail-connected" />
+      ) : (
+        linkedColumn
+      ),
+    evidence: !peeking && evidence,
+    files: (
+      <RailPlacement value="column">
+        <div className="detail-connected">
+          {runs}
+          {files}
+        </div>
+      </RailPlacement>
+    ),
+    source: !peeking && active && ticket.source && (
+      <SourceConversation
+        source={ticket.source}
+        reference={ticket.reference}
+        revision={revision}
+        select={select}
+      />
+    ),
+    activity: peeking ? (
+      <Disclosure
+        className="ticket-peek-activity"
+        aria-label={activityOpen ? "Hide activity" : "Show activity"}
+        label={
+          <>
+            <span className="ticket-peek-activity-name">Activity</span>
+            <span>{activityOpen ? "Hide activity" : "Show activity"}</span>
+          </>
+        }
+        open={activityOpen}
+        onOpenChange={(open) => setPreviewActivity(open ? "open" : "closed")}
+        closeOnEscape
+      >
+        {activity}
+      </Disclosure>
+    ) : (
+      activity
+    ),
+  };
   return (
     <div
       ref={page}
@@ -740,41 +786,14 @@ export function TicketPage({
             )}
           </>
         )}
-        {!peeking && rail ? (
-          <div ref={setSubticketSection} className="detail-connected" />
-        ) : (
-          linkedColumn
-        )}
-        {evidence}
-        {/* Crossing the Board breakpoint must keep open file viewers mounted. */}
-        <RailPlacement value="column">
-          <div className="detail-connected">
-            {runs}
-            {files}
-          </div>
-        </RailPlacement>
-        {!peeking && active && ticket.source && (
-          <SourceConversation
-            source={ticket.source}
-            reference={ticket.reference}
-            revision={revision}
-            select={select}
-          />
-        )}
-        {peeking ? (
-          <Disclosure
-            label={activityOpen ? "Hide activity" : "Show activity"}
-            open={activityOpen}
-            onOpenChange={(open) =>
-              setPreviewActivity(open ? "open" : "closed")
-            }
-            closeOnEscape
-          >
-            {activity}
-          </Disclosure>
-        ) : (
-          activity
-        )}
+        {/* The preview puts files and the conversation before what is linked
+            and proved. Keys keep open file viewers mounted across the change. */}
+        {(peeking
+          ? (["files", "activity", "linked", "evidence"] as const)
+          : (["linked", "evidence", "files", "source", "activity"] as const)
+        ).map((part) => (
+          <Fragment key={part}>{sections[part]}</Fragment>
+        ))}
       </div>
       {!peeking && rail && (
         <aside className="ticket-detail-rail" aria-label="Ticket details">

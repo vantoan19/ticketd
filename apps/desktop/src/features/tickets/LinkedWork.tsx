@@ -737,7 +737,7 @@ export function LinkedWork({
               key={kind}
             >
               <Disclosure
-                iconSize={12}
+                {...(density === "rail" && { iconSize: 12 as const })}
                 label={linkLabel(kind)}
                 count={rows.length}
                 open={isDuplicateOf ? duplicateOfOpen : duplicatesOpen}
@@ -865,6 +865,7 @@ function RelationshipGroup({
   inlineAction?: ReactNode;
   filter?: ReturnType<typeof useLinkedGroup> | undefined;
 }) {
+  const rail = use(RailPlacement) !== "column";
   const active = (row: LinkRow) => kind === "parent" || isOpen(row);
   const openRows = rows.filter(active).sort((a, b) => {
     const rank = (status: string) => {
@@ -982,7 +983,7 @@ function RelationshipGroup({
         </>
       ) : (
         <Disclosure
-          iconSize={12}
+          {...(rail && { iconSize: 12 as const })}
           label={
             triggerLabel ?? (
               <>
@@ -1014,6 +1015,7 @@ function RelationshipFold({
   renderRow: (row: LinkRow) => ReactNode;
   focusRestore: LinkedWorkRowFocus | undefined;
 }) {
+  const rail = use(RailPlacement) !== "column";
   if (count === 0) return null;
   const preview = rows.slice(0, 2).map((row) => row.reference);
   const name = [`${count} ${label}`, preview.join(", ")]
@@ -1026,7 +1028,7 @@ function RelationshipFold({
   return (
     <div className="linked-work-fold">
       <Disclosure
-        iconSize={12}
+        {...(rail && { iconSize: 12 as const })}
         key={String(restoreOpen)}
         defaultOpen={restoreOpen}
         label={`${name}${preview.length > 0 && count > preview.length ? ` +${count - preview.length}` : ""}`}
