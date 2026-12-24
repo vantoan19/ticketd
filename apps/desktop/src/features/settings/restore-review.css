@@ -261,3 +261,7 @@
   height: 28px;
   padding-inline: 8px;
 }
+.ui-dialog:has(.restore-compare, .restore-file)
+  [data-slot="dialog-description"] {
+  font-variant-numeric: normal;
+}

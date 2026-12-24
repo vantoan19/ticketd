@@ -5,6 +5,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
+import { ReturnCrumb } from "@/components/ui/list-header";
 import { conditionsLine } from "@/features/automations/automation-text";
 import {
   automationsClient,
@@ -256,6 +257,7 @@ export function RunView({
       <ChatDetail
         key={chat}
         id={chat}
+        crumb={<ReturnCrumb origin="Run" separator onReturn={viewRun} />}
         // The title the runner gives a run's Chat (`run_agent`), until it is read.
         title={
           run?.ticket
@@ -270,7 +272,14 @@ export function RunView({
                     ? "The agent never started, so there is no agent work to take over."
                     : "The agent never started, so this Chat is empty.";
                 }
-                return `A run of ${automationName}. Reply to take it over; it moves to your Chats${takeover}.`;
+                const asks = takeover.replace(/^ and /, "");
+                return (
+                  <span className="auto-handoff">
+                    <strong>Reply to take over. </strong>
+                    The run ends and this conversation moves to Chats.
+                    {asks && ` ${asks}.`}
+                  </span>
+                );
               }
             : run?.status === "taken_over" && (
                 <TakenOverLine

@@ -130,7 +130,7 @@ export function FloatingPromptCard({
                   tooltipSide="top"
                   onClick={dismiss}
                 >
-                  <DesktopIcon name="X" />
+                  <DesktopIcon name="X" size={14} />
                 </IconButton>
               </span>
             </header>

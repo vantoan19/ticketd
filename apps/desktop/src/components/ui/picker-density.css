@@ -94,7 +94,6 @@
   [data-slot="choice-check"]
   svg {
   color: var(--ring);
-  stroke-width: 2.25;
 }
 
 .pick-none {
