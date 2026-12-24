@@ -19,6 +19,7 @@ export function useMainObjectDetailsState({
   defaultOpen = true,
   enabled = true,
   ownerKey = null,
+  minWidth = RECORD_INSPECTOR_MIN_WIDTH,
 }: {
   canvasWidth: number;
   tabsPanelOpen: boolean;
@@ -26,10 +27,12 @@ export function useMainObjectDetailsState({
   defaultOpen?: boolean | undefined;
   enabled?: boolean | undefined;
   ownerKey?: string | null | undefined;
+  /** The width the workspace beside Tabs needs for Details to keep its column. */
+  minWidth?: number | undefined;
 }) {
   const detailsDocked =
     remainingMainWidth(canvasWidth, tabsPanelOpen, panelWidth, 0) <
-    RECORD_INSPECTOR_MIN_WIDTH;
+    minWidth;
   const [columnState, setColumnState] = useState<{
     ownerKey: string | null;
     value: boolean | undefined;
