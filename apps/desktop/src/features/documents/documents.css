@@ -2166,16 +2166,6 @@
 }
 
 /* Compare two versions: one block for each passage that differs, saved text left, the draft right. */
-.document-workspace .mermaid-block .ui-notice.ui-notice-error {
-  background: var(--document-error-surface);
-}
-.document-workspace
-  .mermaid-block
-  .ui-notice.ui-notice-error
-  .ui-notice-description,
-.document-workspace .floating-edit-feedback .ui-notice-error .ui-notice-title {
-  color: var(--document-error-foreground);
-}
 /* The New Document and Compare dialogs take the larger corner and the menu
    shadow. Compare stands on the card surface; a capture's form paints its own. */
 .ui-dialog.ui-dialog:has(.document-compare, .document-main) {
