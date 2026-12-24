@@ -881,7 +881,7 @@
   row-gap: 16px;
   border-top: 1px solid var(--header-boundary);
 }
-.ticket-peek-activity + .detail-connected .ui-section-header > h2 {
+.ticket-detail .detail-document .linked-work .ui-section-header > h2 {
   font-size: var(--text-reading);
   line-height: var(--text-reading-line);
   font-weight: 500;
@@ -907,13 +907,16 @@
   > .ui-disclosure-trigger {
   min-height: 30px;
 }
-.ticket-peek-activity + .detail-connected .linked-work > .ui-section-header {
+.ticket-detail .detail-document .linked-work > .ui-section-header {
   margin-block-end: 4px;
 }
-.ticket-peek-activity + .detail-connected .reference-row[data-density="list"] {
+.ticket-detail
+  .detail-document
+  .linked-work
+  .reference-row[data-density="list"] {
   padding-inline-end: 10px;
 }
-.ticket-peek-activity + .detail-connected .reference-row-caption {
+.ticket-detail .detail-document .linked-work .reference-row-caption {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
@@ -931,17 +934,17 @@
 .ticket-detail[data-width~="max-719"] .detail-document .detail-title {
   min-height: 32px;
 }
-.ticket-peek-activity + .detail-connected :is(.linked-work-note, .ui-count) {
+.ticket-detail .detail-document .linked-work :is(.linked-work-note, .ui-count) {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.ticket-peek-activity + .detail-connected .reference-row-title {
+.ticket-detail .detail-document .linked-work .reference-row-title {
   font-weight: 500;
 }
-.ticket-peek-activity + .detail-connected .ui-section-header > h2 {
+.ticket-detail .detail-document .linked-work .ui-section-header > h2 {
   letter-spacing: normal;
 }
-.ticket-peek-activity + .detail-connected .ui-disclosure-trigger .ui-count {
+.ticket-detail .detail-document .linked-work .ui-disclosure-trigger .ui-count {
   font-variant-numeric: normal;
 }
 .ticket-peek-activity
@@ -1045,4 +1048,15 @@
 .ticket-detail-rail .ticket-outline-header .ticket-outline-count {
   padding-inline-end: 8px;
   color: var(--muted-foreground);
+}
+.ticket-detail
+  .detail-document
+  .linked-work
+  :is(.linked-work-disclosure, .linked-work-fold)
+  .ui-disclosure-trigger {
+  min-height: 30px;
+  padding-block: 6px;
+}
+.inbox-triage-context .font-medium {
+  color: var(--foreground);
 }

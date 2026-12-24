@@ -314,9 +314,26 @@
   gap: 8px;
   flex-wrap: wrap;
 }
+.inbox-triage-context .harness-mark {
+  inline-size: 24px;
+  block-size: 24px;
+}
 .inbox-triage-context svg {
   width: 16px;
   height: 16px;
+}
+/* What the agent said starts where its name does. */
+.inbox-triage-card[data-mark] .inbox-triage-summary {
+  padding-inline-start: 32px;
+}
+.inbox-triage-card[data-mark] > [data-triage-proof] {
+  margin-inline-start: 28px;
+  max-width: calc(100% - 28px);
+}
+:where(.ticket-detail[data-width~="max-480"])
+  .inbox-triage-card[data-mark]
+  .inbox-triage-summary {
+  padding-inline-start: 0;
 }
 .inbox-chat-detail {
   display: flex;

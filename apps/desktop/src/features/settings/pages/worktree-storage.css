@@ -1,9 +1,11 @@
 .worktree-storage-scroll {
   container: worktree-storage / inline-size;
-  max-block-size: 320px;
+  max-block-size: min(480px, 72dvh);
   overflow: auto;
+  scroll-padding-top: 40px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-panel);
-  box-shadow: var(--shadow-border-base);
+  background: var(--surface);
 }
 
 .worktree-storage-table {
@@ -11,9 +13,9 @@
   table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
-  background: var(--surface);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
 }
 
 .worktree-storage-table thead {
@@ -24,57 +26,83 @@
 
 .worktree-storage-table th,
 .worktree-storage-table td {
-  padding: 6px 16px;
+  position: relative;
+  block-size: 68px;
+  padding: 8px 16px;
   text-align: start;
+  font-weight: 400;
 }
 
 .worktree-storage-table thead th {
+  block-size: 40px;
+  padding-block: 4px;
   background: var(--recessed);
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
 }
 
 .worktree-storage-table thead th:nth-child(2) {
-  width: 104px;
+  width: 100px;
 }
 
 .worktree-storage-table thead th:nth-child(3) {
-  width: 128px;
+  width: 146px;
 }
 
-.worktree-storage-table thead th:last-child {
-  width: 60px;
+.worktree-storage-edit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 28px;
+  align-items: center;
+  gap: 4px 8px;
 }
 
 .worktree-storage-table th:nth-child(n + 2),
 .worktree-storage-table td {
   text-align: end;
   white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
 
-.worktree-storage-table tbody tr {
-  box-shadow: inset 0 1px 0 var(--group-hairline);
+/* A line between rows starts after the branch mark and stops before the edge. */
+.worktree-storage-table tbody tr + tr > :is(th, td)::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  block-size: 1px;
+  background: var(--group-hairline);
+  pointer-events: none;
 }
 
-.worktree-storage-table tbody th {
-  font-weight: 500;
+.worktree-storage-table tbody tr + tr > th::before {
+  inset-inline-start: 38px;
 }
 
-.worktree-storage-table thead button {
-  block-size: 24px;
+.worktree-storage-table tbody tr + tr > td:last-child::before {
+  inset-inline-end: 16px;
+}
+
+.worktree-storage-table tbody tr:is(:hover, :focus-within) {
+  background: var(--hover);
+}
+
+.worktree-section .worktree-storage-table thead button[data-slot="button"] {
+  block-size: 28px;
+  justify-content: flex-end;
+  justify-self: end;
   gap: 4px;
-  padding: 0 2px;
+  margin-inline-end: -8px;
+  padding-inline: 8px;
   color: inherit;
   font-size: inherit;
   line-height: inherit;
   font-weight: inherit;
 }
 
-.worktree-storage-table thead button svg {
-  inline-size: 12px;
-  block-size: 12px;
+.worktree-section .worktree-storage-table thead th[aria-sort] button {
+  color: var(--foreground);
+}
+
+.worktree-section .worktree-storage-table thead button svg {
+  inline-size: 14px;
+  block-size: 14px;
 }
 
 .worktree-storage-table
@@ -85,12 +113,34 @@
   visibility: hidden;
 }
 
-.worktree-storage-label {
-  display: -webkit-box;
-  overflow: hidden;
+.worktree-section
+  .worktree-storage-edit
+  > button[data-slot="dropdown-menu-trigger"] {
+  color: var(--icon-foreground);
+}
+
+.worktree-storage-branch {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  font-weight: 500;
+}
+
+.worktree-storage-branch > span {
   overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+}
+
+.worktree-storage-branch > svg {
+  flex: none;
+  margin-block-start: 2px;
+  color: var(--muted-foreground);
+}
+
+.worktree-storage-branch:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
 }
 
 .worktree-storage-caption,
@@ -100,15 +150,37 @@
 
 .worktree-storage-caption {
   margin: 0;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 400;
 }
 
+.worktree-storage-label {
+  width: fit-content;
+  max-width: calc(100% - 22px);
+  margin: 4px 0 0 22px;
+  overflow-wrap: anywhere;
+}
+
 .worktree-storage-scroll + .worktree-storage-caption {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
   margin-block-start: 8px;
+}
+
+.worktree-storage-caption[role="status"]:not(:empty) {
+  margin-block: 8px;
+  color: var(--foreground);
+}
+
+.worktree-section [data-slot="section-header"] {
+  margin-block-end: 12px;
+}
+
+.worktree-section [data-slot="section-header-actions"] {
+  margin-block: -4px;
+}
+
+.worktree-section [data-slot="section-header"] > [data-slot="count"] {
+  margin: 0;
 }
 
 @container worktree-storage (width < 451px) {
@@ -124,12 +196,14 @@
   }
 
   .worktree-storage-table thead tr {
-    grid-template-columns: minmax(0, 1fr) repeat(3, auto);
-    align-items: stretch;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    background: var(--recessed);
   }
 
   .worktree-storage-table th,
   .worktree-storage-table td {
+    block-size: auto;
     padding-inline: 8px;
   }
 
@@ -138,30 +212,59 @@
   }
 
   .worktree-storage-table tbody tr {
-    grid-template-columns: max-content minmax(0, 1fr) auto;
+    position: relative;
+    grid-template-columns: minmax(0, 1fr) 124px;
+  }
+
+  .worktree-storage-table tbody th,
+  .worktree-storage-table tbody td {
+    position: static;
   }
 
   .worktree-storage-table tbody th {
-    grid-column: 1 / 3;
+    grid-column: 1 / -1;
+    padding-inline-end: 44px;
   }
 
-  .worktree-storage-table tbody td:not(:last-child) {
-    grid-row: 2;
+  .worktree-storage-table tbody td {
     padding-block-start: 0;
-    text-align: start;
+    text-align: end;
   }
 
-  .worktree-storage-table tbody td:last-child {
-    grid-column: 3;
-    grid-row: 1;
+  .worktree-storage-table tbody td:nth-of-type(1) {
+    padding-inline-end: 32px;
+  }
+
+  .worktree-storage-table tbody td:nth-of-type(2) {
+    padding-inline-end: 32px;
+    color: var(--muted-foreground);
+  }
+
+  .worktree-storage-table tbody .worktree-storage-edit {
+    display: block;
+  }
+
+  .worktree-storage-table tbody .worktree-storage-edit > button {
+    position: absolute;
+    inset: 4px 8px auto auto;
+  }
+
+  .worktree-storage-table tbody tr + tr > :is(th, td)::before {
+    display: none;
+  }
+
+  .worktree-storage-table tbody tr + tr {
+    box-shadow: inset 0 1px 0 var(--group-hairline);
   }
 }
 
-.worktree-removal-details {
-  display: grid;
-  grid-template-columns: 112px minmax(0, 1fr);
-  gap: 8px 12px;
-  margin-top: 8px;
+/* The removal review. */
+.ui-dialog:has(.worktree-removal-details) {
+  --dialog-top: max(16px, min(16dvh, 128px));
+  width: min(480px, calc(100vw - 32px));
+  border-radius: var(--radius-panel);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 
 .dialog-shell-form:has(.worktree-removal-details) [data-slot="dialog-title"] {
@@ -172,66 +275,151 @@
   -webkit-line-clamp: 2;
 }
 
+.ui-dialog:has(.worktree-removal-details) .dialog-shell-body {
+  gap: 12px;
+}
+
+.ui-dialog:has(.worktree-removal-details) [data-slot="alert"] {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border-radius: var(--radius-card);
+  background: var(--caution-surface);
+  box-shadow: none;
+  color: var(--icon-caution);
+}
+
+.ui-dialog:has(.worktree-removal-details)
+  [data-slot="alert"]
+  :is([data-slot="alert-title"], [data-slot="alert-description"]) {
+  text-wrap: pretty;
+  margin: 0;
+  color: inherit;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.ui-dialog:has(.worktree-removal-details) .dialog-shell-footer {
+  min-height: 56px;
+}
+
+.ui-dialog:has(.worktree-removal-details) .dialog-shell-footer .ui-button {
+  padding-inline: 12px;
+}
+
+.ui-dialog:has(.worktree-removal-details) .dialog-shell-footer {
+  gap: 8px;
+}
+
+.ui-dialog:has(.worktree-removal-details) .dialog-shell-note {
+  text-align: start;
+}
+
+.ui-dialog:has(.worktree-removal-details) .dialog-shell-note:empty {
+  display: none;
+}
+
+.ui-dialog:has(.worktree-removal-details)
+  .dialog-shell-footer
+  button[data-variant="ghost"] {
+  color: var(--muted-foreground);
+}
+
+.ui-dialog:has(.worktree-removal-details)
+  .dialog-shell-footer
+  button[data-variant="destructive"] {
+  font-weight: 500;
+}
+
+.ui-dialog:has(.worktree-removal-details)
+  .dialog-shell-footer
+  button[data-variant="destructive"]:disabled {
+  background: var(--recessed);
+  box-shadow: none;
+}
+
+.ui-dialog:has(.worktree-removal-details)
+  .dialog-shell-footer
+  button[data-variant="destructive"]:enabled {
+  background: var(--recessed);
+  color: var(--error-foreground);
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+
+.ui-dialog:has(.worktree-removal-details)
+  .dialog-shell-footer
+  button[data-variant="destructive"]:enabled:hover {
+  background: var(--error-surface);
+}
+
+.ui-dialog:has(.worktree-removal-details) [data-slot="dialog-close"] {
+  color: var(--icon-foreground);
+}
+
+.worktree-removal-details {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.worktree-removal-details :is(dt, dd) {
+  min-width: 0;
+  padding-block: 5px;
+  overflow-wrap: anywhere;
+}
+
 .worktree-removal-details dt {
   color: var(--muted-foreground);
 }
 
 .worktree-removal-details dd {
-  overflow-wrap: anywhere;
   user-select: text;
 }
 
-.worktree-removal-details code {
+.worktree-removal-details code,
+.worktree-removal-ignored code {
   font-family: var(--font-mono);
   font-size: var(--text-code);
+  line-height: var(--text-code-line);
+  overflow-wrap: anywhere;
 }
 
-/* Desktop 73's table: an 8px frame, a 36px head and the branch beside its mark. */
-.worktree-section .worktree-storage-scroll {
-  max-block-size: min(420px, 70dvh);
-  border-radius: var(--radius-card);
-  box-shadow: none;
-  outline: 1px solid var(--border);
-  outline-offset: -1px;
+.worktree-removal-ignored {
+  display: grid;
+  gap: 4px;
+  padding-block-start: 16px;
+  border-block-start: 1px solid var(--group-hairline);
 }
-.worktree-section .worktree-storage-table thead th {
-  block-size: 36px;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  font-weight: 400;
-}
-.worktree-section .worktree-storage-table tbody :is(th, td) {
-  padding-block: 7px;
-}
-.worktree-section .worktree-storage-table tbody tr:is(:hover, :focus-within) {
-  background: var(--hover);
-}
-.worktree-storage-branch {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: fit-content;
-  max-width: 100%;
+
+.worktree-removal-ignored p {
   font-weight: 500;
 }
-.worktree-storage-branch > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.worktree-storage-branch > svg {
-  flex: none;
+
+.worktree-removal-ignored ul {
+  display: grid;
+  gap: 2px;
   color: var(--muted-foreground);
 }
-.worktree-storage-branch:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
-}
-.worktree-section th[scope="row"] .worktree-storage-caption {
-  margin-inline-start: 21px;
+
+.worktree-removal-ignored label {
+  display: flex;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+  min-height: 28px;
+  align-items: center;
+  gap: 8px;
 }
-.worktree-section .worktree-storage-table td > button {
-  color: var(--icon-foreground);
+
+.worktree-removal-ignored input {
+  inline-size: 14px;
+  block-size: 14px;
+  accent-color: var(--foreground);
+}
+
+@media (width < 640px) {
+  .worktree-removal-details {
+    grid-template-columns: 82px minmax(0, 1fr);
+  }
 }
