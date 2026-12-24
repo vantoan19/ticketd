@@ -528,7 +528,7 @@ test("a lost-response submission reuses its request ID and follow choice after r
       theme: "system",
       openTickets: "split",
       ticketLayout: "list",
-      sidebarCollapsed: false,
+      sidebar: "auto",
       ticketRows: "detailed",
       followCreated: false,
     }),
