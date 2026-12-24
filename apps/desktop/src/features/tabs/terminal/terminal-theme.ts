@@ -85,7 +85,7 @@ export function readTerminalTypography(element: Element): {
 } {
   const style = window.getComputedStyle(element);
   const fontFamily = readToken(style, "--font-mono") || DEFAULT_FONT_FAMILY;
-  const rawSize = Number.parseFloat(readToken(style, "--text-ui"));
+  const rawSize = Number.parseFloat(readToken(style, "--text-body"));
   const fontSize =
     Number.isFinite(rawSize) && rawSize > 0 ? rawSize : DEFAULT_FONT_SIZE;
   return {

@@ -750,7 +750,7 @@ function ViewBarFind({
         {finding ? (
           <>
             <span className="view-bar-search">
-              <DesktopIcon name="Search" />
+              <DesktopIcon name="Search" size={14} />
               <Input
                 ref={inputRef}
                 variant="inline"
