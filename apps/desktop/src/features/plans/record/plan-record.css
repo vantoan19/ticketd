@@ -347,3 +347,43 @@
 .plan-record-column .activity [data-slot="segmented-control"] {
   box-shadow: none;
 }
+
+/* Updates read as running text: name, then handle and age, then the body. */
+.plan-record-column .activity .activity-author {
+  gap: 8px;
+  font-weight: 400;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.plan-record-column .activity .activity-author > strong {
+  font-weight: 500;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.plan-record-column .activity .activity-author time {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.plan-record-column
+  .activity
+  .ui-comment-row
+  .markdown-document
+  :is(p, li, .slate-p) {
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+.plan-record-column .activity .ui-comment-row .markdown-document {
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+  letter-spacing: 0;
+}
+.plan-record-column .activity .ui-comment-row .ui-event-row-badge {
+  width: 24px;
+  height: 24px;
+}
+.plan-record-column .activity .ui-comment-row-main {
+  gap: 6px;
+}
+.plan-record-column .activity .activity-composer[data-open]:focus-within {
+  box-shadow: none;
+}
