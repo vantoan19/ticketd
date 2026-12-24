@@ -998,3 +998,14 @@
   > svg:last-child {
   opacity: 1;
 }
+.duplicate-leave-reference {
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ui-dialog:has(.duplicate-leave-reference) .dialog-shell-footer {
+  border-top-color: var(--header-boundary);
+}
+.ticket-rail-property .rail-row .status-glyph[data-status="Duplicate"] {
+  color: var(--foreground);
+}
