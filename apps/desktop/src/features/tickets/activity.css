@@ -384,10 +384,10 @@
   font-size: var(--text-row);
   line-height: var(--text-row-line);
 }
-@container (width < 520px) {
-  .activity-note[data-pictures] .markdown-document {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+.ticket-detail[data-width~="max-519"]
+  .activity-note[data-pictures]
+  .markdown-document {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 /* Opened earlier updates: one heading for each day. It covers the timeline's
