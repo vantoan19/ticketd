@@ -992,3 +992,9 @@
 .activity > [data-slot="empty-state"] {
   margin-block-start: calc(var(--spacing) * 2);
 }
+.ticket-rail-property
+  .ticket-rail-chat-row
+  [data-slot="dropdown-menu-trigger"]
+  > svg:last-child {
+  opacity: 1;
+}
