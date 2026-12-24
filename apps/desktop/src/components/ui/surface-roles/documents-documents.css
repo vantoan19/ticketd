@@ -46,3 +46,7 @@
   background: var(--hover);
   color: var(--foreground);
 }
+
+.document-rail .document-linked-items li .ui-button:hover {
+  background: var(--hover);
+}
