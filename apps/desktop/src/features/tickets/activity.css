@@ -383,7 +383,8 @@
 
 /* Opened earlier updates: one heading for each day. It covers the timeline's
    line while it sticks. */
-.activity-day {
+.ui-timeline[data-variant="spine"] > li.activity-day {
+  display: block;
   position: sticky;
   top: 0;
   z-index: 2;

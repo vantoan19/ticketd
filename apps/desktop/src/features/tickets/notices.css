@@ -202,3 +202,8 @@
     min-height: 44px;
   }
 }
+
+/* The ticket's reference reads as words, not code. */
+[data-ticket-notice-message] code {
+  font: inherit;
+}
