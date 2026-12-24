@@ -516,6 +516,26 @@
 .ticket-blocker-row .rail-row {
   min-width: 0;
 }
+.ticket-blockers-popover {
+  width: min(440px, calc(100vw - 24px));
+}
+.ticket-blockers-popover .ticket-blocker-row .rail-row {
+  min-height: 30px;
+}
+.ticket-blockers-popover p {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+/* A remove cross keeps its place and shows for the row you are on. */
+@media (hover: hover) {
+  .ticket-blocker-row > [data-slot="button"]:not(.rail-row) {
+    opacity: 0;
+  }
+  .ticket-blocker-row:is(:hover, :focus-within)
+    > [data-slot="button"]:not(.rail-row) {
+    opacity: 1;
+  }
+}
 .ticket-follow-slot {
   display: inline-flex;
   align-items: center;
