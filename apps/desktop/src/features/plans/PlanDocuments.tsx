@@ -273,31 +273,32 @@ export function PlanDocumentPicker({
       <PopoverContent
         align="end"
         variant="list"
-        className="plan-link-document"
         aria-label={`Link a Document to ${planName}`}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           anchor.current?.focus();
         }}
       >
-        <DocumentPicker
-          includeSupport
-          exclude={view.documents.map((doc) => doc.id)}
-          onPick={(doc) => {
-            onLinkingChange(false);
-            void act(
-              () => plansClient.setDocument(planId, doc.id, true),
-              `link ${doc.heading} to ${planName}`,
-              {
-                message: `Linked ${doc.heading} to ${planName}`,
-                undo: () =>
-                  state.apply(() =>
-                    plansClient.setDocument(planId, doc.id, false),
-                  ),
-              },
-            );
-          }}
-        />
+        <div className="plan-link-document">
+          <DocumentPicker
+            includeSupport
+            exclude={view.documents.map((doc) => doc.id)}
+            onPick={(doc) => {
+              onLinkingChange(false);
+              void act(
+                () => plansClient.setDocument(planId, doc.id, true),
+                `link ${doc.heading} to ${planName}`,
+                {
+                  message: `Linked ${doc.heading} to ${planName}`,
+                  undo: () =>
+                    state.apply(() =>
+                      plansClient.setDocument(planId, doc.id, false),
+                    ),
+                },
+              );
+            }}
+          />
+        </div>
       </PopoverContent>
     </Popover>
   );

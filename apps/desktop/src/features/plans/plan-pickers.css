@@ -1,6 +1,6 @@
 /* Picking a ticket or a Document for a Plan: a boxed search over short rows. */
 
-.ui-popover.plan-link-document {
+.ui-popover:has(.plan-link-document) {
   width: min(360px, calc(100vw - 24px));
   padding: 8px;
 }
