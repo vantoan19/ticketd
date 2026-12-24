@@ -4,28 +4,26 @@ import type { ChatAttentionRank } from "./ChatAttentionRank";
 /**
  * A Chat's ranked status and the words its row's second line says.
  */
-export type ChatAttentionStatus = {
-  rank: ChatAttentionRank;
-  /**
-   * The last turn ended after the person last saw the Chat, or they marked it unread.
-   */
-  unseen: boolean;
-  /**
-   * "Approval needed", "Working", or for Idle the plain last line ("You stopped it").
-   */
-  word: string;
-  /**
-   * The word naming its rank, for a one-line summary such as a ticket's Chats line:
-   * `word`, except that Idle after a finished turn says "Done", not the reply.
-   */
-  label: string;
-  /**
-   * What it is about; truncated first.
-   */
-  detail: string | null;
-  /**
-   * Running monitors and long-running processes: a quiet count beside Done or Idle,
-   * never a reason to hold Done or to show Monitoring. Zero is omitted when serialised.
-   */
-  quiet_tasks?: number;
-};
+export type ChatAttentionStatus = { rank: ChatAttentionRank,
+/**
+ * The last turn ended after the person last saw the Chat, or they marked it unread.
+ */
+unseen: boolean,
+/**
+ * "Approval needed", "Working", or for Idle the plain last line ("You stopped it").
+ */
+word: string,
+/**
+ * The word naming its rank, for a one-line summary such as a ticket's Chats line:
+ * `word`, except that Idle after a finished turn says "Done", not the reply.
+ */
+label: string,
+/**
+ * What it is about; truncated first.
+ */
+detail: string | null,
+/**
+ * Running monitors and long-running processes: a quiet count beside Done or Idle,
+ * never a reason to hold Done or to show Monitoring. Zero is omitted when serialised.
+ */
+quiet_tasks?: number, };

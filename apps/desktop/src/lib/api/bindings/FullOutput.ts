@@ -3,4 +3,4 @@
 /**
  * Where a step's whole output is read when its row opens (`chat_step_output`).
  */
-export type FullOutput = { tool_id: string; bytes: number };
+export type FullOutput = { tool_id: string, bytes: number, };

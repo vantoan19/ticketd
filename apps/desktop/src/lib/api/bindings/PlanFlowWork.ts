@@ -2,9 +2,4 @@
 import type { PlanFlowEdge } from "./PlanFlowEdge";
 import type { PlanFlowTicket } from "./PlanFlowTicket";
 
-export type PlanFlowWork = {
-  lanes: [Array<string>, Array<string>, Array<string>];
-  edges: Array<PlanFlowEdge>;
-  undrawn: number;
-  tickets: { [key in string]: PlanFlowTicket };
-};
+export type PlanFlowWork = { lanes: [Array<string>, Array<string>, Array<string>], edges: Array<PlanFlowEdge>, undrawn: number, tickets: { [key in string]: PlanFlowTicket }, };

@@ -4,12 +4,8 @@ import type { SafetyBackupKind } from "./SafetyBackupKind";
 /**
  * A safety or pre-migration backup kept beside the workspace.
  */
-export type SafetyBackup = {
-  path: string;
-  kind: SafetyBackupKind;
-  /**
-   * When the file was last written, as an RFC 3339 timestamp.
-   */
-  saved_at: string;
-  size_bytes: number;
-};
+export type SafetyBackup = { path: string, kind: SafetyBackupKind,
+/**
+ * When the file was last written, as an RFC 3339 timestamp.
+ */
+saved_at: string, size_bytes: number, };
