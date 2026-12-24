@@ -137,7 +137,7 @@
   min-height: 28px;
   gap: 4px;
   padding-inline: 8px;
-  color: color-mix(in srgb, var(--foreground) 76.3%, var(--surface));
+  color: var(--icon-foreground);
   font-size: var(--text-ui);
   font-weight: 400;
   line-height: var(--text-ui-line);

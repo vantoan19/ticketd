@@ -10,7 +10,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { ArrowRight, ChevronDown, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import {
   ariaKeyShortcuts,
   matchesShortcut,
@@ -615,7 +615,7 @@ function NextReviewAction({
             }}
           >
             Next to review
-            <ArrowRight aria-hidden="true" />
+            <DesktopIcon name="ArrowRight" size={14} />
           </a>
         </Button>
       </div>

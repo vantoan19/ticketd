@@ -116,6 +116,11 @@
   padding-bottom: 12px;
 }
 .ticket-decision-sheet:has(+ .ticket-decision-lip) {
+  padding-bottom: 8px;
+}
+/* A footer draws its own line, which sits 4px further from the text. */
+.ticket-decision-sheet:has(+ .ticket-decision-lip[data-form]),
+.ticket-decision-sheet:has(+ .ticket-decision-lip > .ui-card-footer) {
   padding-bottom: 12px;
 }
 
