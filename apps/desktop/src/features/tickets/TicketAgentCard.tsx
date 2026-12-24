@@ -676,13 +676,15 @@ function AgentRequest({
       )}
       {approval && (folder || request?.at) && (
         <p className="ticket-decision-byline">
-          {folder && <span>{folder}</span>}
-          {folder && request?.at && <span aria-hidden="true">·</span>}
-          {request?.at && (
-            <span>
-              asked <Time value={request.at} />
-            </span>
-          )}
+          <span>
+            {folder}
+            {folder && request?.at && " · "}
+            {request?.at && (
+              <>
+                asked <Time value={request.at} />
+              </>
+            )}
+          </span>
         </p>
       )}
     </div>
@@ -793,7 +795,7 @@ function ApprovalChoices({
                 <Button
                   type="button"
                   size="compact"
-                  variant="outline"
+                  variant={index === 0 ? "default" : "outline"}
                   disabled={
                     deliveryUnknown || (picked !== null && picked !== option.id)
                   }

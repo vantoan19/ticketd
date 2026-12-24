@@ -1,0 +1,48 @@
+import { expect, test } from "vitest";
+import { compareMarkdown } from "./compare-passages";
+
+const base = `## Payment
+
+First rule.
+
+Second rule.
+
+## Email
+
+One receipt.`;
+
+test("changes that do not touch are both kept, and the draft wins where both changed", () => {
+  const draft = base.replace("First rule.", "First rule, mine.");
+  const saved = base
+    .replace("First rule.", "First rule, theirs.")
+    .replace("One receipt.", "One receipt, by mail.");
+  const { passages, merged, same } = compareMarkdown(base, draft, saved);
+  expect(passages.map(({ side, name }) => [side, name])).toEqual([
+    ["both", "Payment"],
+    ["saved", "Email"],
+  ]);
+  expect(merged).toBe(draft.replace("One receipt.", "One receipt, by mail."));
+  expect(same).toBe(0);
+});
+
+test("a new part is named by its own heading", () => {
+  const saved = `${base}\n\n## Refunds\n\nWithin a week.`;
+  const { passages, merged } = compareMarkdown(base, base, saved);
+  expect(passages).toEqual([
+    {
+      side: "saved",
+      trail: [],
+      name: "Refunds",
+      saved: "Within a week.",
+      draft: "",
+      added: 1,
+    },
+  ]);
+  expect(merged).toBe(saved);
+});
+
+test("a blank line inside fenced code does not split it", () => {
+  const code = "```\na\n\nb\n```";
+  const draft = code.replace("b", "c");
+  expect(compareMarkdown(code, draft, code).merged).toBe(draft);
+});

@@ -125,17 +125,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.chat-menu-title[data-mid] {
-  display: flex;
-}
-.chat-menu-title[data-mid] > span:first-child {
-  overflow: hidden;
-  min-width: 0;
-  text-overflow: ellipsis;
-}
-.chat-menu-title[data-mid] > span:last-child {
-  flex: none;
-}
 /* A folder is cut from its start. */
 .chat-menu-title + .chat-menu-detail {
   flex: 0 2 auto;
