@@ -2123,7 +2123,7 @@ function RecoveredDocumentEditor({
           data-document-reader-bar=""
         >
           <span className="document-reader-bar-identity">
-            <DesktopIcon name="FileText" size={16} />
+            <DesktopIcon name="FileText" size={15} />
             <span className="ui-reader-bar-title document-reader-bar-title">
               Document
             </span>
@@ -2162,7 +2162,7 @@ function RecoveredDocumentEditor({
                   disabled={transitioning || trashed}
                   onClick={() => setEditing(true)}
                 >
-                  <DesktopIcon name="Pencil" size={13} />
+                  <DesktopIcon name="Pencil" size={14} />
                   Edit
                 </Button>
               ))}

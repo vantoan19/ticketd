@@ -3883,7 +3883,7 @@ button.web-source-pill {
   display: flex;
   flex: none;
   justify-content: center;
-  padding: 8px 16px 12px;
+  padding: 8px 16px 16px;
 }
 
 .floating-composer-pill {
@@ -3892,6 +3892,26 @@ button.web-source-pill {
   gap: 6px;
   width: 100%;
   max-width: 520px;
+}
+
+/* Floating, the pill carries the one edge and shadow; the composer inside is bare. */
+.inspect-floating-dock .floating-composer-pill {
+  padding-bottom: 8px;
+  box-shadow: var(--shadow-menu);
+}
+.inspect-floating-dock .floating-composer-pill .chat-composer {
+  background: transparent;
+  box-shadow: none;
+}
+.inspect-floating-dock .floating-composer-pill:focus-within {
+  outline: 1px solid var(--input);
+}
+.inspect-floating-dock .floating-composer-pill .chat-fine {
+  margin-left: 0;
+  padding-inline: 16px;
+  gap: 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 
 .floating-composer-error {
