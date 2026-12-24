@@ -58,6 +58,22 @@
 .ticket-list.chat-pane > .ui-pane-header > .ui-pane-header-title {
   gap: 8px;
 }
+.ticket-list.chat-pane > .ui-pane-header > .ui-pane-header-title > h1 {
+  margin-inline-start: 0;
+}
+.ticket-list.chat-pane .ui-pane-header-actions .ui-button > svg {
+  width: 15px;
+  height: 15px;
+}
+.ticket-list.chat-pane [data-slot="count"] {
+  margin-inline-start: 2px;
+}
+.chats-workspace .chat-pane > .detail-header > .detail-title-group {
+  gap: 8px;
+}
+.chats-workspace .chat-pane .detail-actions {
+  gap: 2px;
+}
 .ticket-list.chat-pane
   > .ui-pane-header:not([data-leading])
   > .ui-pane-header-title
@@ -432,7 +448,7 @@
 }
 /* The composer's context count: quiet tokens, words from 80%. */
 [data-context-count] {
-  gap: 6px;
+  gap: 8px;
   height: 28px;
   min-height: 28px;
 }
@@ -1721,11 +1737,13 @@ button.web-source-pill {
   display: flex;
   flex: none;
   align-items: center;
+  gap: 2px;
 }
 .chat-send-tip {
   display: inline-flex;
 }
 .chat-send-tip [data-send-mode] {
+  gap: 8px;
   padding-inline: 12px;
 }
 .chat-send-tip [data-send-mode] > svg {
@@ -1822,9 +1840,12 @@ button.web-source-pill {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   margin-top: 8px;
-  padding: 0 4px;
+}
+.chat-tray-whisper:not(.chat-running) .chat-fine {
+  gap: 8px;
+  padding-inline: 16px;
 }
 .chat-tray-whisper .chat-plan-pill {
   height: auto;
@@ -4084,7 +4105,7 @@ button.web-source-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-left: 2px;
+  margin-left: 10px;
   font-size: var(--text-meta);
   line-height: var(--text-meta-line);
   color: var(--foreground);
