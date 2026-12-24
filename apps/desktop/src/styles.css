@@ -3005,7 +3005,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 }
 .sidebar-heading-link[aria-current="page"] {
   background: var(--accent);
-  color: var(--foreground);
 }
 .sidebar-group {
   padding-top: 16px;
