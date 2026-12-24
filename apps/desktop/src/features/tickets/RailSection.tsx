@@ -25,7 +25,7 @@ export function TicketRailToggle({
       aria-expanded={expanded}
       onClick={onToggle}
     >
-      <DesktopIcon name={expanded ? "ChevronDown" : "ChevronRight"} />
+      <DesktopIcon name={expanded ? "ChevronDown" : "ChevronRight"} size={12} />
       {children}
     </Button>
   );

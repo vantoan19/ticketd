@@ -320,7 +320,7 @@ test.each([
   },
 );
 
-test("Flow names its first two columns and shows Later only when it has work", async () => {
+test("Flow always shows Now, Next and Later", async () => {
   const blockedBy = (reference: string): Partial<Ticket> => ({
     availability: "Blocked",
     prerequisites: [
@@ -343,27 +343,30 @@ test("Flow names its first two columns and shows Later only when it has work", a
   render(<App />);
   await openPlan("Launch", "Flow");
   let flow = await screen.findByRole("region", { name: "Plan Flow" });
-  await within(flow).findByRole("button", { name: /T-KQ2/ });
+  await within(flow).findByRole("button", { name: /^T-KQ2 / });
   const headings = () =>
     within(flow)
       .getAllByRole("heading", { level: 2 })
       .map((item) => item.textContent);
-  expect(headings()).toEqual(["Can start", "After one step"]);
+  expect(headings()).toEqual(["Now 1", "Next 1", "Later 0"]);
   expect(
-    within(within(flow).getByRole("region", { name: "Can start" })).getByRole(
+    within(within(flow).getByRole("region", { name: "Now" })).getByRole(
       "button",
-      { name: /T-KQ1/ },
+      { name: /^T-KQ1 / },
     ),
   ).toBeTruthy();
   expect(
-    within(
-      within(flow).getByRole("region", { name: "After one step" }),
-    ).getByRole("button", { name: /T-KQ2/ }),
+    within(within(flow).getByRole("region", { name: "Next" })).getByRole(
+      "button",
+      { name: /^T-KQ2 / },
+    ),
   ).toBeTruthy();
 
   await openPlan("Beta", "Flow");
   flow = await screen.findByRole("region", { name: "Plan Flow" });
   const later = await within(flow).findByRole("region", { name: "Later" });
-  expect(within(later).getByRole("button", { name: /T-KQ5/ })).toBeTruthy();
-  expect(headings()).toEqual(["Can start", "After one step", "Later"]);
+  expect(
+    await within(later).findByRole("button", { name: /^T-KQ5 / }),
+  ).toBeTruthy();
+  expect(headings()).toEqual(["Now 1", "Next 1", "Later 1"]);
 });
