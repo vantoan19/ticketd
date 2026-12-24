@@ -1,0 +1,19 @@
+/* A failed export fills the foot of its list, with Retry first. */
+.settings-list-footer:has(.export-failure) {
+  padding-block: 8px;
+  background: var(--error-surface);
+}
+.export-failure .ui-notice-error {
+  gap: 8px;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.export-failure .ui-notice-error > .ui-button {
+  color: var(--foreground);
+}
+.export-failure .ui-notice-error > .ui-button:not([aria-expanded]) {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 500;
+}

@@ -60,7 +60,7 @@
 .ui-floating-prompt-dismiss {
   display: inline-flex;
   flex: none;
-  margin: -4px -6px -4px auto;
+  margin: -4px 0 -4px auto;
 }
 
 .ui-floating-prompt-description {
@@ -83,7 +83,7 @@
 }
 
 .ui-floating-prompt-dismiss .ui-button {
-  width: 28px;
+  width: 24px;
   height: 28px;
   min-height: 28px;
 }

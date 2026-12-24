@@ -595,7 +595,7 @@
   line-height: var(--text-ui-line);
 }
 [data-slot="dialog-content"]:has([data-project-form]) .ui-select svg {
-  opacity: 1;
+  opacity: 0.5;
 }
 [data-slot="dialog-content"]:has([data-project-form]) .ui-input {
   font-size: var(--text-row);
