@@ -19,9 +19,9 @@
 }
 
 .reader-bar-ref {
-  font-family: var(--font-mono);
-  font-size: var(--text-code);
-  line-height: var(--text-meta-line);
+  font-family: Geist, sans-serif;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   color: var(--muted-foreground);
   font-weight: 400;
   white-space: nowrap;
@@ -41,7 +41,7 @@
 }
 
 .record-tab-ticket-body {
-  padding: 20px 22px 26px;
+  padding: 20px 16px 32px;
   --text-ticket-title: var(--text-ticket-title-compact);
   --text-ticket-title-line: var(--text-ticket-title-compact-line);
 }
@@ -92,22 +92,6 @@
   line-height: var(--text-ticket-title-compact-line);
   font-weight: 500;
   letter-spacing: var(--text-ticket-title-tracking);
-}
-
-/* Design v4 `.read.compact`: a plain property row, not chips. */
-.record-tab-ticket-body .ticket-context-line {
-  --context-gap: 8px;
-  margin: 14px 0 18px;
-}
-.record-tab-ticket-body
-  .ticket-context-line
-  .rail-row:not(:has(.ticket-context-tags)),
-.record-tab-ticket-body
-  .ticket-context-add
-  [data-slot="dropdown-menu-trigger"] {
-  height: 24px;
-  min-height: 24px;
-  padding-inline: 0;
 }
 .record-tab-ticket-body .ticket-context-add {
   inline-size: 16px;
@@ -172,12 +156,25 @@
   gap: 4px;
 }
 
+.record-tab-ticket-body
+  .ticket-description
+  > [data-slot="section-header"]
+  > h2 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 /* The description's Edit button shows on hover or focus, not as a row of its own. */
 @media (pointer: fine) {
   .record-tab-ticket-body .ticket-description {
     position: relative;
   }
-  .record-tab-ticket-body .ticket-description-edit {
+  .record-tab-ticket-body
+    .ticket-description
+    > :is(.ticket-description-edit, [data-slot="section-header"]) {
     position: absolute;
     inset-block-start: 0;
     inset-inline-end: 0;
@@ -187,7 +184,7 @@
   }
   .record-tab-ticket-body
     .ticket-description:is(:hover, :focus-within)
-    > .ticket-description-edit {
+    > :is(.ticket-description-edit, [data-slot="section-header"]) {
     opacity: 1;
   }
 }
@@ -241,20 +238,6 @@
   li.task-list-item
   > :is(.markdown-check, p:first-of-type > .markdown-check) {
   inset-block-start: calc(3px + (1lh - 14px) / 2);
-}
-
-/* ---- Design v4 `.read.compact` rhythm (record tab, round 3) ---- */
-
-/* Property row: `.prop` is 24px tall; tags are `.tags2` chips (20px, 12px/16, 1px border). */
-.record-tab-ticket-body .ticket-context-line {
-  margin: 14px 0 18px;
-}
-.record-tab-ticket-body
-  .ticket-context-line
-  .ui-badge-ticket-tag.ui-badge[data-tag-size="property"] {
-  min-height: 20px;
-  padding: 1px 6px;
-  gap: 5px;
 }
 /* The reminder is a Details row in the design, not a chip in the Tab. */
 .record-tab-ticket-body
@@ -339,75 +322,16 @@
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
-
-/* `.sectionline`: 28px tall, 22px above and 6px below, 14/500 title, 13px muted count. */
-.record-tab-ticket-body .detail-connected {
-  margin-block-start: 0;
-}
-:is(.record-tab-ticket-body, .record-tab-plan-body)
+.record-tab-plan-body
   :is(.ticket-files, .activity)
   > [data-slot="section-header"] {
   min-height: 28px;
   margin-block-end: 6px;
   gap: 6px;
 }
-:is(.record-tab-ticket-body, .record-tab-plan-body)
-  :is(.ticket-files, .activity) {
+.record-tab-plan-body :is(.ticket-files, .activity) {
   gap: 0;
   margin-block-start: 22px;
-}
-
-/* Tags row: 20px chips inside the 24px property row. */
-.record-tab-ticket-body
-  .ticket-context-line
-  .rail-row:has(.ticket-context-tags),
-.record-tab-ticket-body .ticket-context-line .ticket-tags-row,
-.record-tab-ticket-body .ticket-context-line .ticket-context-tags {
-  min-height: 0;
-  height: 20px;
-}
-.record-tab-ticket-body .ticket-context-line .ticket-context-tags {
-  gap: 5px;
-}
-
-/* Files: `.recordlink` rows (icon, name, meta), not the Grid/List chrome. */
-.record-tab-ticket-body .ticket-files-list {
-  gap: 0;
-  margin: 0;
-  padding: 0;
-}
-.record-tab-ticket-body .ticket-files-list-row {
-  min-height: 32px;
-  gap: 8px;
-  padding: 0;
-  font-size: var(--text-ui);
-  line-height: var(--text-doc-line);
-}
-.record-tab-ticket-body .ticket-files-list-badge,
-.record-tab-ticket-body .ticket-files-list-caption {
-  display: none;
-}
-.record-tab-ticket-body .ticket-files-list-icon svg {
-  width: 15px;
-  height: 15px;
-}
-.record-tab-ticket-body .ticket-files-list-icon {
-  display: block;
-  width: 15px;
-  height: 15px;
-  flex: none;
-  color: var(--muted-foreground);
-}
-.record-tab-ticket-body .ticket-files-list-name {
-  font-size: var(--text-ui);
-  font-weight: 400;
-  line-height: var(--text-doc-line);
-}
-.record-tab-ticket-body .ticket-files-list-meta {
-  max-width: none;
-  color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
 }
 
 /* Activity: Updates | All, the update as a plain line, the composer last. */
@@ -416,7 +340,7 @@
   > [data-slot="section-header"] {
   margin-block-end: 0;
 }
-:is(.record-tab-ticket-body, .record-tab-plan-body) .activity > .ui-timeline {
+.record-tab-plan-body .activity > .ui-timeline {
   order: 1;
   margin-block: 12px 0;
 }
@@ -436,10 +360,7 @@
   .activity
   .activity-composer-prompt
   svg,
-:is(.record-tab-ticket-body, .record-tab-plan-body)
-  .activity
-  .activity-composer-idle
-  kbd {
+.record-tab-plan-body .activity .activity-composer-idle kbd {
   display: none;
 }
 :is(.record-tab-ticket-body, .record-tab-plan-body)
@@ -481,23 +402,15 @@
   opacity: 1;
   pointer-events: auto;
 }
-:is(.record-tab-ticket-body, .record-tab-plan-body) .activity .ui-comment-row {
+.record-tab-plan-body .activity .ui-comment-row {
   column-gap: 8px;
 }
-:is(.record-tab-ticket-body, .record-tab-plan-body)
-  .activity
-  .ui-event-row-badge {
+.record-tab-plan-body .activity .ui-event-row-badge {
   width: 15px;
   height: 24px;
 }
-:is(.record-tab-ticket-body, .record-tab-plan-body)
-  .activity
-  .ui-event-row-badge
-  .harness-mark,
-:is(.record-tab-ticket-body, .record-tab-plan-body)
-  .activity
-  .ui-event-row-badge
-  svg {
+.record-tab-plan-body .activity .ui-event-row-badge .harness-mark,
+.record-tab-plan-body .activity .ui-event-row-badge svg {
   width: 15px;
   height: 15px;
 }
@@ -526,6 +439,305 @@
 :is(.record-tab-ticket-body, .record-tab-plan-body) .activity .activity-note {
   margin-block-start: 5px;
   padding-inline-start: 1px;
+}
+
+/* ---- Ticket tab: Desktop 73 ---- */
+.record-tab-ticket-body .ticket-context-line {
+  gap: 8px;
+  align-items: center;
+  margin: 12px 0 16px;
+}
+.record-tab-ticket-body
+  .ticket-context-line
+  :is(.ticket-tags-row, .ticket-context-property) {
+  min-height: 28px;
+  align-items: center;
+}
+.record-tab-ticket-body .detail-document .ticket-context-line .rail-row {
+  min-height: 28px;
+  padding: 0 8px;
+  gap: 8px;
+  border-radius: var(--radius);
+  color: var(--icon-foreground);
+  font-size: var(--text-ui);
+}
+.record-tab-ticket-body .ticket-context-line .rail-row[aria-label^="Status"] {
+  background: var(--recessed);
+  color: var(--foreground);
+}
+.record-tab-ticket-body .ticket-context-line .rail-row:hover {
+  background: var(--accent);
+}
+/* The kind shows as the ticket's mark in the design, and the reminder is in Details. */
+.record-tab-ticket-body
+  .ticket-context-property:has(
+    > .ticket-type-value,
+    [aria-label^="Manage reminder"]
+  ) {
+  display: none;
+}
+
+.record-tab-ticket-body
+  :is(
+    .ticket-tab-chat-line,
+    .ticket-tab-chat-status,
+    .ticket-tab-linked,
+    .ticket-tab-linked-action
+  ) {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.record-tab-ticket-body .ticket-tab-chat-line {
+  gap: 8px;
+}
+.record-tab-ticket-body .ticket-tab-linked-action {
+  font-variant-numeric: tabular-nums;
+}
+.record-tab-ticket-body
+  .ticket-files-list
+  :is(
+    .ticket-files-list-name,
+    .ticket-files-list-meta,
+    .ticket-files-list-caption
+  ) {
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.record-tab-ticket-body .ticket-files-list-row {
+  gap: 8px;
+}
+.record-tab-ticket-body .activity > .ui-timeline {
+  order: 1;
+  margin-block: 12px 0;
+}
+.record-tab-ticket-body
+  .activity
+  .activity-row-actions
+  > button[aria-label^="Reply"] {
+  display: none;
+}
+
+.record-tab-ticket-body
+  .detail-document
+  .ticket-context-line
+  .ui-badge-ticket-tag.ui-badge[data-tag-size="property"] {
+  height: 20px;
+  min-height: 20px;
+  padding: 1px 6px;
+  gap: 5px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.record-tab-ticket-body
+  .ticket-context-line
+  :is(.ticket-context-tags, .rail-row:has(.ticket-context-tags)) {
+  gap: 5px;
+}
+.record-tab-ticket-body .ticket-context-line .ticket-context-tags {
+  min-height: 20px;
+  height: 20px;
+}
+.record-tab-ticket-body
+  .ticket-context-line
+  :is(.rail-row-value, .ui-crossfade > span) {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.record-tab-ticket-body .ticket-files-list .ticket-files-list-item {
+  min-height: 40px;
+  border: 0;
+}
+.record-tab-ticket-body .ticket-files-list .ticket-files-list-row {
+  min-height: 40px;
+  padding: 5px 0;
+}
+.record-tab-ticket-body
+  .ticket-files-list
+  .ticket-files-list-row
+  :is(.ticket-files-list-icon, .file-thumb, .ui-badge.file-thumb) {
+  width: 30px;
+  height: 26px;
+}
+.record-tab-ticket-body .ticket-files-list-caption {
+  display: none;
+}
+/* Desktop 73 keeps the sections of a narrow ticket 22px apart. */
+.record-tab-ticket-body .detail-document > .detail-connected {
+  margin-block-start: 0;
+}
+.record-tab-ticket-body
+  .detail-document
+  :is(.detail-connected > .ticket-files, .ticket-files, .activity) {
+  margin-block-start: 22px;
+}
+.record-tab-ticket-body
+  .detail-document
+  :is(.ticket-files, .activity)
+  > .ui-section-header
+  > h2 {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.record-tab-ticket-body
+  .detail-document
+  :is(.ui-section-header .ui-count, .ui-segmented [role="radio"]) {
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.record-tab-ticket-body
+  .detail-document
+  .activity
+  .ui-clamp-body
+  .markdown-document
+  p {
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+.record-tab-ticket-body .detail-document .activity > form.ui-card-composer {
+  border: 0;
+  background: var(--surface);
+  box-shadow: var(--shadow-menu);
+}
+
+.record-tab-ticket-body
+  .detail-document
+  .ticket-context-line
+  .ui-crossfade
+  > span {
+  color: var(--icon-foreground);
+}
+.record-tab-ticket-body
+  .detail-document
+  .ticket-context-line
+  .ui-badge-ticket-tag
+  .truncate {
+  color: var(--muted-foreground);
+}
+.record-tab-ticket-body
+  .detail-document
+  .ticket-context-line
+  .rail-row[aria-label^="Status"]
+  .ui-crossfade
+  > span {
+  color: var(--foreground);
+}
+.record-tab-ticket-body
+  .detail-document
+  .ticket-context-line
+  .status-glyph[data-status="In progress"] {
+  color: var(--icon-caution);
+}
+.record-tab-ticket-body
+  .detail-document
+  .ticket-context-line
+  .ticket-context-add
+  button {
+  height: 24px;
+  min-height: 24px;
+  width: 16px;
+  min-width: 16px;
+}
+.record-tab-ticket-body
+  .detail-document
+  .ticket-context-line
+  .ticket-context-add
+  button
+  svg {
+  width: 13px;
+  height: 13px;
+}
+.record-tab-ticket-body .ticket-files .ui-section-header button svg {
+  width: 16px;
+  height: 16px;
+}
+.record-tab-ticket-body .ticket-files-list-icon {
+  color: var(--muted-foreground);
+}
+.record-tab-ticket-body
+  .detail-connected
+  .ticket-tab-linked
+  > span:first-of-type {
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+.record-tab-stage .reader-bar {
+  background: transparent;
+}
+.record-tab-stage .reader-bar .ui-button-outline {
+  padding-inline: 8px;
+  border: 1px solid var(--input);
+  box-shadow: none;
+}
+
+.record-tab-ticket-body .detail-document .activity > .ui-timeline {
+  gap: 18px;
+}
+.record-tab-ticket-body .detail-document .activity .ui-comment-row {
+  column-gap: 9px;
+  padding-block-end: 0;
+}
+.record-tab-ticket-body .detail-document .activity .ui-comment-row-header {
+  min-height: 24px;
+  margin-block-end: 2px;
+}
+.record-tab-ticket-body .detail-document .activity .activity-author {
+  gap: 8px;
+}
+
+.record-tab-ticket-body .detail-document :is(.ticket-files, .activity) {
+  gap: 0;
+}
+.record-tab-ticket-body
+  .detail-document
+  :is(.ticket-files, .activity)
+  > .ui-section-header {
+  min-height: 28px;
+  gap: 6px;
+}
+.record-tab-ticket-body .detail-document .ticket-files > .ui-section-header {
+  margin-block-end: 6px;
+}
+.record-tab-ticket-body .detail-document .activity > .ui-timeline {
+  margin-block-start: 12px;
+}
+.record-tab-ticket-body
+  .detail-document
+  .activity
+  .ui-event-group-header
+  .ui-event-row-badge {
+  background: var(--recessed);
+  box-shadow: none;
+}
+
+.record-tab-ticket-body
+  .linked-work
+  :is(.ui-reference, .linked-work-note, .reference-row-caption, .ui-count),
+.record-tab-ticket-body .linked-work .ui-disclosure-trigger {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+}
+.record-tab-ticket-body .linked-work .ui-section-header h2 {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  letter-spacing: 0;
+}
+
+.record-tab-ticket-body .detail-document .ticket-decision-card {
+  margin-block-end: 24px;
+}
+.record-tab-ticket-body .ticket-decision-card .ticket-report-lead p {
+  font-size: var(--text-body);
+  font-weight: 400;
+  line-height: var(--text-body-line);
+}
+.record-tab-ticket-body .ticket-decision-card .ticket-decision-lip {
+  padding: 0 16px 16px;
+  border: 0;
 }
 
 /* ---- Plan tab: Design v4 `.read.compact` rhythm ---- */
@@ -768,38 +980,4 @@
 /* Evidence row: 32px (`.recordlink`), the row's own 5px padding made it 34. */
 .record-tab-plan-body .plan-record-column .evidence-item {
   padding-block: 4px;
-}
-/* Ticket tab Activity: the spine variant's 24px badge pushes the text 9px right of `.activityline`; the
-   badge is the generic message-circle (not the agent's mark) and Reply stays in the row's menu. */
-.record-tab-ticket-body
-  .activity
-  .ui-timeline[data-variant]
-  .ui-comment-row
-  > .ui-event-row-badge {
-  width: 15px;
-  height: 24px;
-}
-.record-tab-ticket-body
-  .activity
-  .ui-comment-row
-  > .ui-event-row-badge:has(.harness-mark) {
-  position: relative;
-}
-.record-tab-ticket-body
-  .activity
-  .activity-row-actions
-  > button:has(.lucide-reply) {
-  display: none;
-}
-
-/* Files rows: the meta ends at the right edge (`.recordlink`); the row's Remove button overlays it on hover. */
-.record-tab-ticket-body .ticket-files-list-item {
-  position: relative;
-}
-.record-tab-ticket-body .ticket-files-list-action {
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline-end: 0;
-  margin: 0;
-  background: var(--surface);
 }

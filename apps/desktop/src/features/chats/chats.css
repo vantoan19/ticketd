@@ -1415,6 +1415,11 @@ button.web-source-pill {
 .chat-composer :is(textarea, .chat-composer-mirror) {
   padding: 12px 16px 4px;
 }
+/* The mirror never stands taller than the box it mirrors. */
+.chat-composer .chat-composer-mirror {
+  max-height: min(168px, 24vh);
+  overflow: hidden;
+}
 .chat-composer textarea {
   min-width: 0;
   min-height: 56px;
@@ -1469,6 +1474,8 @@ button.web-source-pill {
   width: 48px;
   height: 48px;
   object-fit: cover;
+  border-radius: var(--radius);
+  box-shadow: 0 0 0 1px var(--scrim-soft);
 }
 .chat-attachments > li[data-image] > .chat-attached {
   position: absolute;
@@ -4703,4 +4710,13 @@ button.web-source-pill {
   .chats-workspace .chat-pane .chat-dock {
     padding-block: 6px 10px;
   }
+}
+.chat-pop-title.chat-guide-title {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  font-weight: 500;
+}
+.chat-guide-note {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }

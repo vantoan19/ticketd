@@ -9,7 +9,7 @@ import {
   type Ref,
 } from "react";
 import {
-  AlertCircle,
+  TriangleAlert,
   File,
   LoaderCircle,
   Paperclip,
@@ -349,7 +349,7 @@ export function Composer({
               ) : item.state === "capturing" ? (
                 <LoaderCircle className="chat-spin" aria-hidden />
               ) : item.state === "failed" ? (
-                <AlertCircle aria-hidden />
+                <TriangleAlert aria-hidden />
               ) : (
                 <File aria-hidden />
               )}
@@ -368,13 +368,14 @@ export function Composer({
                   )}
                   {item.state === "failed" &&
                     !item.source &&
+                    !item.overLimit &&
                     (item.dropped
                       ? " Drop the file again to retry."
                       : " Paste the screenshot again to retry.")}
                   {item.state === "ready" && fileFacts(item.content, item.size)}
                 </small>
               </span>
-              {item.state === "failed" && item.source && (
+              {item.state === "failed" && item.source && !item.overLimit && (
                 <IconButton
                   type="button"
                   variant="ghost"

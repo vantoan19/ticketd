@@ -455,3 +455,9 @@
     flex: 1 1 100%;
   }
 }
+/* The heading's Refresh and the column sorts answer the pointer on the darker
+   step, which still shows on the recessed table head. */
+.worktree-section .ui-button[data-variant="ghost"]:enabled:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}

@@ -120,6 +120,16 @@
   > .ui-button {
   width: 30px;
 }
+/* Desktop 73 draws the ticket's header actions 30px wide, 2px apart. */
+.ticket-detail .detail-header.ui-pane-header .detail-actions.detail-actions {
+  gap: 2px;
+}
+:where(.ticket-detail:not([data-width~="max-400"]))
+  .detail-header.ui-pane-header
+  .detail-actions
+  > .ui-button[data-size^="icon"] {
+  width: 30px;
+}
 
 .detail-header.ui-pane-header .ticket-position-count {
   font-size: var(--text-ui);
@@ -138,4 +148,11 @@
   gap: 8px;
   padding-inline: 12px;
   box-shadow: none;
+}
+
+/* The open ticket menu says so itself; its button takes no fill. */
+.detail-header.ui-pane-header
+  .ticket-personal-actions
+  > .ui-button[data-state="open"]:not(:hover) {
+  background: transparent;
 }

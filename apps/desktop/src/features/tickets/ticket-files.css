@@ -276,3 +276,31 @@
 .ticket-detail .ticket-files .file-card-open:focus-visible {
   outline-offset: 2px;
 }
+
+/* Pointing at a card, or focusing it, underlines its name. */
+:is(.ticket-detail, .plan-record-column)
+  .ticket-files
+  .file-card-open:is(:hover, :focus-visible)
+  .file-card-name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* The card's remove button sits on its own small raised square. */
+:is(.ticket-detail, .plan-record-column)
+  .ticket-files
+  .file-grid
+  .file-card-action
+  .ui-button {
+  width: 28px;
+  height: 28px;
+  background: var(--surface);
+  box-shadow: var(--shadow-segmented-thumb);
+}
+:is(.ticket-detail, .plan-record-column)
+  .ticket-files
+  .file-grid
+  .file-card-action {
+  top: 6px;
+  right: 6px;
+}

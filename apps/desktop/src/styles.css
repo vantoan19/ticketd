@@ -870,6 +870,11 @@
 ):focus-visible {
   outline-offset: 1px;
 }
+/* Link a ticket and New Plan keep the usual ring on their buttons. */
+.ui-dialog:has(.link-ticket-dialog, [data-plan-name])
+  .ui-button.ui-button:focus-visible {
+  outline-offset: 2px;
+}
 .ui-navigation-button:focus-visible {
   /* Navigation rows touch their scroll container's edges and each other.
      Keep focus inside the row so clipping and selected neighbors cannot hide it. */
@@ -1486,6 +1491,13 @@ body:has([data-slot="dialog-overlay"])
 [data-slot="dropdown-menu-sub-content"] {
   --menu-inset: 5px;
   padding: var(--menu-inset);
+}
+/* The filter menu and a card's status menu sit a pixel closer to their edge. */
+[data-slot="dropdown-menu-content"]:is(
+  [aria-label^="Change status of"],
+  :has([data-slot="dropdown-menu-sub-trigger"] > .lucide-circle-dashed)
+) {
+  --menu-inset: 4px;
 }
 [data-slot="dropdown-menu-separator"] {
   margin-inline: calc(-1 * var(--menu-inset));
@@ -3499,7 +3511,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .editor-title textarea:focus-visible {
   outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: 4px;
-  border-radius: var(--radius-segment);
+  border-radius: calc(var(--radius-segment) - 1px);
 }
 .editor-save-state {
   margin-top: 12px;
@@ -3614,7 +3626,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   font-size: var(--text-reading-heading);
   font-weight: 500;
   line-height: var(--text-reading-heading-line);
-  letter-spacing: -0.01em;
+  letter-spacing: 0;
 }
 .chat-ai
   .markdown-document
@@ -3627,6 +3639,9 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   > :is(h1, h2, h3, h4, h5, h6, p[data-bold-only])
   + * {
   margin-top: 12px;
+}
+.chat-ai .markdown-document > :is(h1, h2, h3) + * {
+  margin-top: 6px;
 }
 .chat-ai .markdown-document li + li {
   margin-top: 4px;
@@ -3805,6 +3820,9 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   color: var(--foreground);
   font-weight: 500;
 }
+.chat-ai .markdown-code-block .hljs-literal {
+  color: var(--syntax-keyword-diff);
+}
 .chat-ai .markdown-code-block :is(.hljs-title, .hljs-function, .hljs-number) {
   color: var(--foreground);
 }
@@ -3952,6 +3970,12 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 :is(.markdown-document, .rich-document) td {
   box-shadow: inset 0 -1px 0 var(--group-hairline);
 }
+.chat-ai
+  .markdown-document
+  > :is(h1, h2, h3, h4, h5, h6)
+  + .markdown-table-scroll {
+  margin-top: 16px;
+}
 .chat-ai .markdown-table-scroll {
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-border-base);
@@ -4034,8 +4058,9 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   padding-block: 12px;
 }
 .chat-ai .mermaid-block > .markdown-block-toolbar .ui-button {
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
+  color: var(--foreground);
 }
 .mermaid-block :is(.mermaid-caption, [data-slot="copy-caption"]) {
   display: none;
@@ -4272,6 +4297,10 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .ui-input:focus-visible {
   box-shadow: none;
   outline-offset: 0;
+}
+/* In a dialog a field's focus ring stands 1px off its fill. */
+.ui-dialog :is(.ui-input, .ui-select):focus-visible {
+  outline-offset: 1px;
 }
 .pagination {
   padding: 12px 8px;

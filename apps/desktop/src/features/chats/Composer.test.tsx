@@ -273,7 +273,7 @@ test("an oversized pasted image blocks sending until it is removed", async () =>
   });
   fireEvent.paste(box, { clipboardData: { files: [image] } });
   expect((await screen.findByRole("alert")).textContent).toMatch(
-    /upload limit/i,
+    /^Over the .+ limit$/,
   );
   fireEvent.keyDown(box, { key: "Enter" });
   expect(onSend).not.toHaveBeenCalled();
