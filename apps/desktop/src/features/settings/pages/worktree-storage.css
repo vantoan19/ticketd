@@ -106,6 +106,8 @@
 }
 
 .worktree-storage-scroll + .worktree-storage-caption {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   margin-block-start: 8px;
 }
 
@@ -182,4 +184,54 @@
 .worktree-removal-details code {
   font-family: var(--font-mono);
   font-size: var(--text-code);
+}
+
+/* Desktop 73's table: an 8px frame, a 36px head and the branch beside its mark. */
+.worktree-section .worktree-storage-scroll {
+  max-block-size: min(420px, 70dvh);
+  border-radius: var(--radius-card);
+  box-shadow: none;
+  outline: 1px solid var(--border);
+  outline-offset: -1px;
+}
+.worktree-section .worktree-storage-table thead th {
+  block-size: 36px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
+.worktree-section .worktree-storage-table tbody :is(th, td) {
+  padding-block: 7px;
+}
+.worktree-section .worktree-storage-table tbody tr:is(:hover, :focus-within) {
+  background: var(--hover);
+}
+.worktree-storage-branch {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: fit-content;
+  max-width: 100%;
+  font-weight: 500;
+}
+.worktree-storage-branch > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.worktree-storage-branch > svg {
+  flex: none;
+  color: var(--muted-foreground);
+}
+.worktree-storage-branch:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.worktree-section th[scope="row"] .worktree-storage-caption {
+  margin-inline-start: 21px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.worktree-section .worktree-storage-table td > button {
+  color: var(--icon-foreground);
 }
