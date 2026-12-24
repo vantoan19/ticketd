@@ -427,17 +427,17 @@ export function TicketPage({
         decisionFocusRef={decisionFocusRef}
         blockerCount={blockerCount}
         blockers={
-          blockerCount > 0 && !waitStrip ? (
+          blockerCount > 0 ? (
             <TicketBlockersPopover
               work={work}
               select={select}
               trigger={
                 <Button
-                  variant="attention"
+                  variant="ghost"
                   size="compact"
                   aria-label={`${plural(blockerCount, "blocker")} still open`}
                 >
-                  <StatusDot tone="attention" size={6} />
+                  <StatusDot tone="blocked" size={6} />
                   <span className="ticket-blocker-text">
                     {plural(blockerCount, "blocker")}
                   </span>

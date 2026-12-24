@@ -3,42 +3,47 @@
 .ticket-decision-card {
   display: grid;
   gap: 0;
-  margin-top: 20px;
-  padding: 4px;
-}
-
-.ticket-decision-card[data-latest] {
   margin-top: 24px;
   padding: 0;
 }
 
-:where(.ticket-detail:not([data-width~="max-480"]))
-  .ticket-decision-card[data-latest] {
+.ticket-decision-card {
   --report-byline-mark-size: 24px;
   --report-byline-gap: 8px;
 
-  .ticket-report-byline {
-    column-gap: var(--report-byline-gap);
-  }
-  .harness-mark {
+  .ticket-report-byline .harness-mark {
     inline-size: var(--report-byline-mark-size);
     block-size: var(--report-byline-mark-size);
   }
-  :is(.ticket-decision-report, .ticket-latest-actions) {
-    margin-inline-start: calc(
+  /* A report under a mark starts where the author's name does. */
+  .ticket-decision-sheet:has(> .ticket-report-byline .harness-mark)
+    :is(.ticket-decision-report, .ticket-report-proof),
+  .ticket-latest-actions {
+    padding-inline-start: calc(
       var(--report-byline-mark-size) + var(--report-byline-gap)
     );
   }
+  .ticket-decision-sheet:has(> .ticket-report-byline .harness-mark)
+    .ticket-latest-actions
+    .ticket-report-proof {
+    padding-inline-start: 0;
+  }
   /* The reply form takes the card's full width, not the report's indent. */
   .ticket-latest-actions:has(.ticket-reply) {
-    margin-inline-start: 0;
+    padding-inline-start: 0;
   }
 }
+:where(.ticket-detail[data-width~="max-480"]) .ticket-decision-card {
+  --report-byline-mark-size: 0px;
+  --report-byline-gap: 0px;
 
-.ticket-decision-card[data-latest] .ticket-decision-sheet {
-  --ticket-sheet-top: 16px;
-  --ticket-sheet-inline: 16px;
-  padding-bottom: 16px;
+  .ticket-report-byline {
+    column-gap: 8px;
+  }
+  .ticket-report-byline .harness-mark {
+    inline-size: 24px;
+    block-size: 24px;
+  }
 }
 
 .ticket-latest-actions {
@@ -87,29 +92,40 @@
 }
 
 .ticket-decision-sheet {
-  --ticket-sheet-top: 15px;
-  --ticket-sheet-inline: 17px;
+  --ticket-sheet-top: 16px;
+  --ticket-sheet-inline: 16px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   gap: 8px;
-  padding: var(--ticket-sheet-top) var(--ticket-sheet-inline) 14px;
+  padding: var(--ticket-sheet-top) var(--ticket-sheet-inline) 16px;
 }
 :where(.ticket-detail[data-width~="max-480"]) .ticket-decision-sheet {
-  --ticket-sheet-top: 13px;
-  --ticket-sheet-inline: 14px;
+  --ticket-sheet-top: 12px;
+  --ticket-sheet-inline: 12px;
+  padding-bottom: 12px;
+}
+.ticket-decision-sheet:has(+ .ticket-decision-lip) {
   padding-bottom: 12px;
 }
 
 .ticket-decision-lip {
-  padding: 8px 8px 4px 12px;
+  padding: 0 16px 16px;
 }
-
-.ticket-decision-lip[data-form] {
-  padding: 10px 8px 6px;
+:where(.ticket-detail[data-width~="max-480"]) .ticket-decision-lip {
+  padding: 0 12px 12px;
 }
 
 .ticket-decision-lip:has(> .ui-card-footer) {
+  padding: 8px 16px;
+}
+:where(.ticket-detail[data-width~="max-480"])
+  .ticket-decision-lip:has(> .ui-card-footer) {
+  padding: 8px 12px;
+}
+.ticket-decision-lip > .ui-card-footer {
+  min-height: 28px;
+  gap: 8px;
   padding: 0;
 }
 
@@ -123,9 +139,13 @@
 
 .ticket-report-byline {
   min-height: 24px;
-  gap: 6px;
+  gap: 8px;
 }
 
+.ticket-report-state > svg {
+  width: 14px;
+  height: 14px;
+}
 .ticket-report-state > [data-slot="status-dot"] {
   background: var(--icon-positive);
 }
@@ -149,7 +169,7 @@
 
 .ticket-report-meta .ui-button {
   padding-inline: 4px;
-  gap: 4px;
+  gap: 8px;
   white-space: nowrap;
 }
 
@@ -194,18 +214,15 @@
   gap: 6px;
 }
 .ticket-report-proof[data-review] {
-  align-items: flex-start;
-  gap: 10px;
-  padding-top: 10px;
+  gap: 8px;
 }
 .ticket-report-proof[data-review] > .ui-button {
-  height: 26px;
-  gap: 5px;
+  height: 28px;
+  gap: 8px;
   padding-inline: 8px;
-  margin-inline-end: -8px;
 }
 .ticket-open-checks {
-  flex: 1 1 240px;
+  flex: 1 1 100%;
   min-width: 0;
   padding-top: 2px;
 }
@@ -227,11 +244,11 @@
 
 .ticket-decision-sheet > .ticket-review-ribbon {
   /* Let the live ribbon reach the sheet edges across the top inset. */
-  margin-block: calc(-1 * var(--ticket-sheet-top)) 4px;
-  margin-inline: calc(-1 * var(--ticket-sheet-inline));
+  margin-block: calc(1px - var(--ticket-sheet-top)) 4px;
+  margin-inline: calc(-1px - var(--ticket-sheet-inline));
   border-radius: calc(var(--radius-panel) - 2px) calc(var(--radius-panel) - 2px)
     0 0;
-  padding: 8px var(--ticket-sheet-inline);
+  padding: 8px calc(var(--ticket-sheet-inline) + 1px);
   min-height: 40px;
   display: grid;
   align-items: center;
@@ -383,10 +400,14 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-  gap: 2px;
+  gap: 0;
 }
 
 .ticket-agent-content {
+  gap: 0;
+}
+[role="alert"].ticket-agent-content,
+[role="status"].ticket-agent-content {
   gap: 8px;
 }
 
@@ -410,6 +431,9 @@
 .ticket-decision-row.ticket-approval-choices {
   align-items: flex-start;
 }
+.ticket-approval-choices > .ui-button:last-child {
+  margin-inline-start: auto;
+}
 
 .ticket-work-byline {
   justify-content: space-between;
@@ -423,22 +447,39 @@
   margin-inline-start: auto;
 }
 
-.ticket-decision-card .ticket-report-actions .ui-button svg {
+.ticket-decision-card .ticket-report-actions .ui-button svg,
+.ticket-decision-card .ticket-decision-lip .ui-button svg {
   width: 14px;
   height: 14px;
 }
-.ticket-decision-card .ticket-report-actions .ui-button {
+.ticket-decision-card
+  :is(.ticket-report-actions, .ticket-decision-lip)
+  .ui-button {
+  min-height: 28px;
   height: 28px;
+  gap: 8px;
+  padding-inline: 8px;
+}
+.ticket-decision-card .ticket-decision-lip .ticket-report-meta .ui-button {
+  padding-inline: 4px;
+}
+.ticket-decision-card .ticket-report-actions .ui-button {
   border: 1px solid var(--input);
   box-shadow: none;
-  padding-inline: 8px;
-  gap: 8px;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   font-weight: 400;
 }
-.ticket-decision-card .ticket-review-ribbon-actions .ui-button kbd,
-.ticket-decision-card .ticket-report-actions .ui-button kbd {
+.ticket-decision-card
+  :is(
+    .ticket-review-ribbon-actions,
+    .ticket-report-actions,
+    .ticket-decision-lip
+  )
+  .ui-button
+  kbd {
+  height: auto;
+  min-width: 0;
   padding: 0;
   border: 0;
   background: none;
@@ -446,9 +487,31 @@
   color: var(--muted-foreground);
   font-family: inherit;
   font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
   font-weight: 500;
-  min-width: 0;
+}
+.ticket-decision-card
+  .ticket-decision-lip
+  .ui-button[data-variant="default"]
+  kbd {
+  color: var(--primary-foreground);
+}
+.ticket-decision-card
+  :is(.ticket-decision-lip)
+  .ui-button[data-variant="default"] {
+  font-weight: 400;
+}
+.ticket-decision-card .ticket-review-ribbon-actions .ui-button kbd {
+  color: var(--disabled-foreground);
 }
 .ticket-decision-card .ticket-report-actions.ticket-report-actions > button {
   background: var(--surface);
+}
+.ticket-decision-card
+  .ticket-approval-choices
+  > div
+  .ui-button[data-variant="outline"] {
+  border: 1px solid var(--input);
+  background: var(--surface);
+  box-shadow: none;
 }

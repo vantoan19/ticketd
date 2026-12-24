@@ -55,7 +55,6 @@ import {
   completeTicketReview,
   openBlockersLabel,
   orderPrerequisiteBlockers,
-  reviewDoneButtonVariant,
   unresolvedPrerequisiteBlockers,
   useTicketReviewDecision,
   type ReviewPrerequisite,
@@ -830,11 +829,6 @@ function InboxTriage({
                       <span>
                         <Button
                           size="compact"
-                          variant={
-                            isReview
-                              ? reviewDoneButtonVariant(openBlockerCount)
-                              : "default"
-                          }
                           aria-keyshortcuts={ariaKeyShortcuts(primaryShortcut)}
                           disabled={pending || !!primaryReason}
                           onClick={primary}

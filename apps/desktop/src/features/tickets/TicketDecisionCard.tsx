@@ -37,7 +37,6 @@ import { TicketReply } from "./TicketReply";
 import { TicketSendBackForm } from "./TicketSendBackForm";
 import { DraftRecoveryGate } from "@/lib/draft-recovery-context";
 import {
-  reviewDoneButtonVariant,
   unresolvedPrerequisiteBlockers,
   type NextReview,
   type TicketReviewDecision,
@@ -479,7 +478,6 @@ export function TicketDecisionCard({
                     <Button
                       type="button"
                       size="compact"
-                      variant={reviewDoneButtonVariant(effectiveBlockerCount)}
                       disabled={!canMove}
                       busy={pending}
                       onClick={startMove}
