@@ -14,7 +14,7 @@
 .sync-compare-field {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
-  font-weight: 500;
+  color: var(--muted-foreground);
 }
 .sync-compare-choices .sync-body {
   font-weight: 400;

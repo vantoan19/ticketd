@@ -811,7 +811,7 @@ export function AutomationsView({
                     onClick={() => setOpenId(agent.id)}
                   >
                     <span className="chat-row-mark">
-                      <Bot size={14} aria-hidden />
+                      <DesktopIcon name="Bot" size={15} />
                     </span>
                     <Tooltip
                       overflowOnly

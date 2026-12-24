@@ -179,3 +179,39 @@ export function diffLines(
   flushSame();
   return sides;
 }
+
+/** A marked line, or a run of equal lines that is folded to its count. */
+export type FoldedLine =
+  { kind: "folded"; count: number } | { kind: "line"; parts: DiffPart[] };
+
+/**
+ * One side of a comparison, line by line: three or more unmarked lines in a row
+ * become their count. Null where there is nothing to fold.
+ */
+export function foldLines(value: string, against: string): FoldedLine[] | null {
+  const lines: DiffPart[][] = [[]];
+  for (const { text, changed } of diffWords(value, against).before)
+    text.split("\n").forEach((piece, index) => {
+      if (index) lines.push([]);
+      if (piece) lines.at(-1)!.push({ text: piece, changed });
+    });
+  const out: FoldedLine[] = [];
+  let same: DiffPart[][] = [];
+  let folded = false;
+  const flush = () => {
+    const count = same.filter((line) => line.length).length;
+    if (count >= 3) {
+      out.push({ kind: "folded", count });
+      folded = true;
+    } else out.push(...same.map((parts) => ({ kind: "line" as const, parts })));
+    same = [];
+  };
+  for (const parts of lines) {
+    if (parts.some((part) => part.changed && part.text.trim())) {
+      flush();
+      out.push({ kind: "line", parts });
+    } else same.push(parts);
+  }
+  flush();
+  return folded ? out : null;
+}

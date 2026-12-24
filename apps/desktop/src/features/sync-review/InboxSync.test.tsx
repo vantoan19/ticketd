@@ -180,8 +180,13 @@ test.each([
     name: "Description from this desktop",
   });
   if (newField) conflicts = [conflict, other, arriving];
-  fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Save and next" }),
+  );
 
+  // The next record opens in the same dialog.
+  await within(dialog).findByText(new RegExp(other.title));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Later" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   if (newField) {
     expect(
