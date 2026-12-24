@@ -19,6 +19,7 @@
   line-height: var(--text-row-line);
 }
 .mgmt-welcome-ticket {
+  display: block;
   width: 54px;
   height: 40px;
   margin: 0 0 16px -4px;

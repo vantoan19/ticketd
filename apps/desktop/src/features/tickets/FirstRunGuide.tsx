@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { enter } from "@/components/ui/enter";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DrawnPath } from "@/components/ui/motion";
@@ -12,6 +12,7 @@ import { SettingsNavigation } from "@/lib/settings-navigation";
 import { useSyncStatus } from "@/features/sync/sync-status";
 import { useSettingsState } from "@/features/settings/use-settings-state";
 import { setupStep } from "@/features/setup/setup-state";
+import ticketArt from "./first-run-ticket.svg";
 import "./first-run.css";
 
 /**
@@ -51,7 +52,12 @@ export function FirstRunGuide({
       >
         <section className="mgmt-welcome">
           <div {...enter(1)}>
-            <FirstTicketArt />
+            <img
+              className="mgmt-welcome-ticket"
+              src={ticketArt}
+              alt=""
+              draggable={false}
+            />
             <h2 id="first-run-title">{copy.title}</h2>
             <p>
               {connected
@@ -139,50 +145,6 @@ export function FirstRunGuide({
         </section>
       </div>
     </div>
-  );
-}
-
-/** The folded ticket above the title; its colors are the same in both themes. */
-function FirstTicketArt() {
-  const id = useId();
-  return (
-    <svg className="mgmt-welcome-ticket" viewBox="0 0 76 56" aria-hidden="true">
-      <defs>
-        <linearGradient id={id} x1=".10" y1="0" x2=".89" y2="1">
-          <stop stopColor="#fff" />
-          <stop offset="1" stopColor="#c7cad0" />
-        </linearGradient>
-        <linearGradient id={`${id}-fold`} x1="0" x2="1" y1="0" y2="1">
-          <stop stopColor="#9298a2" />
-          <stop offset="1" stopColor="#505766" />
-        </linearGradient>
-      </defs>
-      <filter id={`${id}-shadow`} x="-20%" y="-20%" width="140%" height="150%">
-        <feDropShadow
-          dy="2.8"
-          stdDeviation="2.8"
-          floodColor="#101010"
-          floodOpacity=".13"
-        />
-      </filter>
-      <g filter={`url(#${id}-shadow)`}>
-        <g transform="rotate(-9 38 28)">
-          <path
-            d="M6 8H53L70 24V29a6 6 0 0 0 0 12v9H6V35a6 6 0 0 0 0-12Z"
-            fill={`url(#${id})`}
-          />
-          <path d="M53 8v16h17Z" fill={`url(#${id}-fold)`} />
-          <path d="M53 24l17 14V24Z" fill="#111" opacity=".08" />
-          <path
-            d="M23 11v37"
-            stroke="#747b88"
-            strokeDasharray="2 3"
-            strokeWidth="1.4"
-          />
-          <path d="M6 8h47" stroke="#fff" opacity=".84" />
-        </g>
-      </g>
-    </svg>
   );
 }
 
