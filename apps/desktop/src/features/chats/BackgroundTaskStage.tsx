@@ -203,7 +203,7 @@ function TaskLog({
             <Button
               type="button"
               variant="ghost-destructive"
-              size="compact-caption"
+              size="compact"
               aria-label="Stop task"
               disabled={stopping && running}
               onClick={stop}
@@ -261,7 +261,7 @@ function TaskLog({
           <Button
             type="button"
             variant="ghost"
-            size="compact-caption"
+            size="compact"
             aria-label="Wrap"
             aria-pressed={wrap}
             onClick={() => setWrap(!wrap)}
@@ -272,7 +272,7 @@ function TaskLog({
           <Button
             type="button"
             variant="ghost"
-            size="compact-caption"
+            size="compact"
             aria-label="Copy output"
             onClick={() => void copy("Output", text)}
           >

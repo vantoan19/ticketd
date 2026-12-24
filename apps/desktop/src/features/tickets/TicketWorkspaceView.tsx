@@ -36,7 +36,6 @@ import { cn } from "cn";
 import { setPreference, usePreferences } from "@/lib/preferences";
 import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
 import { PlanNavigation } from "@/features/documents/navigation";
-import { PlanDependencies } from "@/features/plans/PlanDependencies";
 import { PlanDetailsSidebar } from "@/features/plans/PlanDetailsSidebar";
 import { PlanEmptyState } from "@/features/plans/PlanEmptyState";
 import { PlanFlow } from "@/features/plans/PlanFlow";
@@ -1055,21 +1054,6 @@ export function TicketWorkspaceView({
       id: scopedPlan.id,
     }),
   );
-  const [dependencyPlanId, setDependencyPlanId] = useState<string | null>(null);
-  const dependencyOpener = useRef<HTMLButtonElement | null>(null);
-  const restoreDependencyFocus = useRef(false);
-  const managingDependencies =
-    planMainObjectActive && dependencyPlanId === scopedPlan?.id;
-  function closeDependencies() {
-    restoreDependencyFocus.current = true;
-    setDependencyPlanId(null);
-  }
-  useBackLayer(managingDependencies, closeDependencies);
-  useLayoutEffect(() => {
-    if (managingDependencies || !restoreDependencyFocus.current) return;
-    restoreDependencyFocus.current = false;
-    dependencyOpener.current?.focus({ preventScroll: true });
-  }, [managingDependencies]);
   const planHeader = scopedPlan && !inboxMode && (
     <PlanHeader
       key={scopedPlan.id}
@@ -1086,16 +1070,14 @@ export function TicketWorkspaceView({
       }
       onModeChange={setPlanMode}
       onShowTicketView={() => setPlanView("tickets")}
-      {...(planMainObjectActive && {
-        onManageDependencies: (opener: HTMLButtonElement) => {
-          dependencyOpener.current = opener;
-          setDependencyPlanId(scopedPlan.id);
-        },
-      })}
       compact={besideList}
       narrow={narrow}
       controls={
-        <PlanListControls workspace={workspace} filtersMenu={filtersMenu} />
+        <PlanListControls
+          workspace={workspace}
+          filtersMenu={filtersMenu}
+          onOpen={openTicketFromPlan}
+        />
       }
       {...(planMainObjectActive &&
         wayBack && {
@@ -1228,27 +1210,7 @@ export function TicketWorkspaceView({
                 }
               >
                 {!besideList && !narrowTicket && planHeader && (
-                  <div
-                    className={managingDependencies ? undefined : "contents"}
-                    hidden={managingDependencies}
-                  >
-                    {planHeader}
-                  </div>
-                )}
-                {managingDependencies && scopedPlan && (
-                  <PlanDependencies
-                    id={scopedPlan.id}
-                    planName={scopedPlan.name}
-                    revision={workspace.revision}
-                    projects={workspace.projects}
-                    refresh={() => planState.apply(async () => {})}
-                    archived={scopedPlan.archived}
-                    onClose={closeDependencies}
-                    onOpen={(reference) => {
-                      setDependencyPlanId(null);
-                      openTicketFromPlan(reference);
-                    }}
-                  />
+                  <div className="contents">{planHeader}</div>
                 )}
                 <ResizablePanelGroup
                   orientation="horizontal"
@@ -1307,7 +1269,7 @@ export function TicketWorkspaceView({
                       ).onLayoutChanged(layout, meta);
                     }
                   }}
-                  hidden={hidden || managingDependencies}
+                  hidden={hidden}
                 >
                   <ResizablePanel
                     id="list"
@@ -1339,9 +1301,7 @@ export function TicketWorkspaceView({
                             projects={workspace.projects}
                             paneRef={listRef}
                             activityVisible={
-                              !managingDependencies &&
-                              !expanded &&
-                              !(narrow && narrowDetail)
+                              !expanded && !(narrow && narrowDetail)
                             }
                             onActivitySeen={reportPlanActivity}
                             header={besideList ? planHeader : null}

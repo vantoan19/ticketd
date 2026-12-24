@@ -385,7 +385,7 @@ test("names an unfinished prerequisite on a blocked Todo ticket", () => {
       ],
     }),
   ]);
-  expect(screen.getByText("Blocked by T-KQ2 and 1 more")).toBeTruthy();
+  expect(screen.getByText("Blocked by 2 tickets")).toBeTruthy();
 });
 
 test("a ready ticket has no redundant state word", () => {
@@ -596,13 +596,10 @@ test("a Plan and a project carry different icons", () => {
     ticket({ id: "2", reference: "T-KQ2", project_id: "p1" }),
   ]);
   const icon = (name: string) =>
-    screen
-      .getByText(name)
-      .closest(".ticket-row-context")
-      ?.querySelector("svg")
-      ?.getAttribute("class");
-  expect(icon("Launch")).toContain("lucide-layers");
-  expect(icon("Website")).toContain("lucide-folder");
+    screen.getByText(name).closest(".ticket-row-context")?.querySelector("svg")
+      ?.innerHTML;
+  expect(icon("Launch")).toBeTruthy();
+  expect(icon("Website")).not.toBe(icon("Launch"));
   expect(container.querySelectorAll(".ticket-row-context svg")).toHaveLength(2);
 });
 

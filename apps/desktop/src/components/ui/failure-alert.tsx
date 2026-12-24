@@ -15,7 +15,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
-import { IconTile } from "@/components/ui/icon-tile";
 import {
   Popover,
   PopoverBody,
@@ -292,9 +291,9 @@ export function FailureState({
       data-size="block"
       className={cn("ui-failure-state", className)}
     >
-      <IconTile className="mb-2">
+      <span aria-hidden="true" className="ui-failure-state-icon">
         <DesktopIcon name="TriangleAlert" size={20} />
-      </IconTile>
+      </span>
       <p className="ui-failure-state-title">{failure.title}</p>
       <p className="ui-failure-state-sentence">{failure.sentence}</p>
       <div className="ui-failure-state-actions">

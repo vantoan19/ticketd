@@ -224,7 +224,7 @@ button.web-source-pill:hover {
 .step-error-box {
   border-radius: var(--radius-card);
   background: var(--error-surface);
-  color: var(--error-foreground);
+  color: var(--destructive);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }

@@ -354,3 +354,12 @@ button.ticket-more-tags:focus-visible {
 .ticket-tag-measure [data-tag-sample]::before {
   content: attr(data-tag-sample);
 }
+
+/* List rows and Board cards name a tag without its dot. */
+:is(.board-card-tags, .ticket-rows) .ticket-row-tags .ui-badge-ticket-tag {
+  height: 20px;
+  padding: 2px 8px;
+}
+:is(.board-card-tags, .ticket-rows) .ticket-tag-marker:has(.ticket-tag-dot) {
+  display: none;
+}

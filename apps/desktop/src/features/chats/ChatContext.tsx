@@ -310,10 +310,7 @@ export function ContextGroup({
           />
         )}
       </div>
-      <small className="chat-pop-context-note">
-        {words.full && <StatusDot tone="attention" size={6} />}
-        {note}
-      </small>
+      <small className="chat-pop-context-note">{note}</small>
       {categories.length > 0 && (
         <>
           <Button

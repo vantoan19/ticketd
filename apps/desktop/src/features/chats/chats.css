@@ -528,6 +528,10 @@
   height: 0;
   visibility: hidden;
 }
+.chat-jump [data-slot="button"] {
+  gap: 8px;
+  padding-inline: 12px;
+}
 @media (pointer: coarse) {
   .chat-jump[data-shown] {
     height: 52px;
@@ -842,6 +846,7 @@
 @media (pointer: fine) {
   .turn-actions-bar > [data-slot="button"] {
     height: 24px;
+    gap: 8px;
     padding-inline: 8px;
   }
   .turn-actions-bar > [data-slot="button"] > svg {
@@ -870,6 +875,7 @@
   width: 100%;
   margin-left: 0;
   padding: 8px 12px;
+  min-height: 40px;
 }
 .chat-files-summary .chat-chevron {
   margin: 0 0 0 auto;
@@ -1777,12 +1783,12 @@ button.web-source-pill {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
 }
 .chat-tray-whisper .chat-plan-pill-icon > svg {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
 }
 /* One pill per kind above the bottom-anchored composer. Reserve room for
    wrapped pills so they do not cover the conversation. */
@@ -1795,15 +1801,8 @@ button.web-source-pill {
   max-width: 100%;
   height: 28px;
   margin: 0;
-  padding: 0 10px;
-  gap: 6px;
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  box-shadow: var(--shadow-card);
-}
-.chat-tray-whisper.chat-running .chat-plan-pill:hover,
-.chat-tray-whisper.chat-running .chat-plan-pill[aria-expanded="true"] {
-  background: var(--hover);
+  padding: 0 8px;
+  gap: 8px;
 }
 @media (pointer: coarse) {
   .chat-tray-whisper.chat-running .chat-plan-pill {
@@ -2486,7 +2485,7 @@ button.web-source-pill {
 .chat-pop-meter {
   position: relative;
   height: 4px;
-  margin: 6px 0;
+  margin: 4px 0 6px;
 }
 .chat-pop-meter-fill {
   position: absolute;
@@ -2507,6 +2506,7 @@ button.web-source-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  margin-block-start: 4px;
 }
 .chat-pop [data-details] {
   align-self: flex-start;
@@ -2803,11 +2803,11 @@ button.web-source-pill {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 12px;
+  gap: 4px 12px;
   max-width: var(--chat-column);
   min-height: 36px;
   margin-inline: auto;
-  padding-block: 6px;
+  padding-block: 8px;
 }
 .chat-subagent .chat-step-words[data-line] > .chat-subagent-title {
   flex: 0 1 auto;
@@ -2832,9 +2832,14 @@ button.web-source-pill {
 }
 
 /* A sub-agent's view: the brief the main agent gave it, in place of a message. */
+.chat-pane:has(> [data-chat-header]:not([data-chat-compact]))
+  .chat-subagent-telemetry
+  li:first-child {
+  display: none;
+}
 .chat-brief {
   margin: 0;
-  padding: 2px 0 2px 12px;
+  padding: 0 0 0 12px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -2949,7 +2954,7 @@ button.web-source-pill {
   display: flex;
   align-items: center;
   gap: 4px;
-  min-height: 32px;
+  min-height: 30px;
   padding: 0 4px;
   padding-inline-start: var(--strip-indent);
 }
@@ -2959,7 +2964,7 @@ button.web-source-pill {
   gap: 8px;
   flex: 1;
   min-width: 0;
-  height: 32px;
+  height: 30px;
 }
 .chat-subagent-item .chat-subagent-title {
   flex: 0 1 auto;
@@ -3603,6 +3608,11 @@ button.web-source-pill {
 
 [data-chat-rail] .rail-row-icon > svg {
   display: block;
+  width: 14px;
+  height: 14px;
+}
+
+[data-chat-rail] .rail-list .rail-row-icon > svg {
   width: 16px;
   height: 16px;
 }
@@ -3963,6 +3973,11 @@ button.web-source-pill {
   padding: 0;
   list-style: none;
 }
+.chat-pop-linked-list > .rail-row-more {
+  height: 30px;
+  padding: 0 24px;
+  text-align: start;
+}
 .chat-pop-linked-list .chat-chip {
   display: flex;
   max-width: none;
@@ -4033,4 +4048,48 @@ button.web-source-pill {
     overflow: hidden;
     clip-path: inset(50%);
   }
+}
+
+/* Find in Chat: a 49px row, the glass inside the recessed field. */
+.chat-find {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  height: 49px;
+  padding: 8px 12px 8px 16px;
+  border-bottom: 1px solid var(--hairline);
+}
+.chat-find-icon {
+  position: absolute;
+  left: 24px;
+  display: inline-flex;
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+.chat-find > input {
+  height: 32px;
+  padding: 0 8px 0 32px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: none;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chat-find > input::-webkit-search-cancel-button {
+  display: none;
+}
+.chat-find-count {
+  min-width: 54px;
+  margin-inline: 4px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.chat-find > button {
+  color: var(--icon-foreground);
 }

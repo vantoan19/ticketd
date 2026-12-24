@@ -66,8 +66,6 @@ export function ChatGitCommitCard({
   const [prFailure, setPrFailure] = useState<FailureDescription | null>(null);
 
   const commitBranch = commit.branch ?? (commit.detached ? "Detached" : null);
-  const checkoutBranch =
-    status?.branch ?? (status?.detached ? "Detached" : "Git");
   const diffTarget = commit.diffTarget ?? fallbackDiffTarget;
   const canOpenPr = status ? status.is_git_repo : Boolean(commitBranch);
   const showDiffStats =
@@ -100,12 +98,15 @@ export function ChatGitCommitCard({
     >
       <div className="git-commit-card-head">
         <div className="git-commit-card-lead">
-          <GitCommitHorizontal size={14} aria-hidden />
+          <GitCommitHorizontal size={16} aria-hidden />
           <span className="git-sha-pill">{commit.shortSha}</span>
           {commitBranch && (
             <span className="git-commit-branch">
               <bdo dir="ltr">{commitBranch}</bdo>
             </span>
+          )}
+          {status?.is_git_repo && status.ahead > 0 && (
+            <span className="chat-git-ahead">{`↑${status.ahead}`}</span>
           )}
         </div>
         <div className="git-commit-card-actions">
@@ -113,7 +114,7 @@ export function ChatGitCommitCard({
             <Button
               type="button"
               variant="ghost"
-              size="compact-caption"
+              size="compact"
               onClick={() => onOpenDiff(diffTarget)}
             >
               View diff
@@ -122,7 +123,7 @@ export function ChatGitCommitCard({
           <Button
             type="button"
             variant="ghost"
-            size="compact-caption"
+            size="compact"
             onClick={() => void copy("Commit SHA", commit.sha)}
           >
             {copiedSha ? <Check aria-hidden /> : <Copy aria-hidden />}
@@ -132,7 +133,7 @@ export function ChatGitCommitCard({
             <Button
               type="button"
               variant="ghost"
-              size="compact-caption"
+              size="compact"
               disabled={openingPr}
               onClick={() => void handleOpenPr()}
             >
@@ -146,31 +147,13 @@ export function ChatGitCommitCard({
       <div className="git-commit-card-body">
         <p className="git-commit-title">{commit.title}</p>
         {commit.body && <p className="git-commit-body">{commit.body}</p>}
-        {status?.is_git_repo && (
-          <div className="git-commit-checkout text-(length:--text-caption) text-muted-foreground">
-            <span>Checkout</span>{" "}
-            <bdo className="git-commit-branch" dir="ltr">
-              {checkoutBranch}
-            </bdo>
-            {" · "}
-            {status.dirty_count > 0 ? `${status.dirty_count} changed` : "clean"}
-            {status.ahead > 0 && (
-              <>
-                {" "}
-                <span className="chat-git-ahead">{`↑${status.ahead}`}</span>
-              </>
-            )}
-          </div>
-        )}
         <div className="git-commit-card-meta">
           {showDiffStats && (
             <span className="git-commit-meta">
-              {commit.filesChanged !== null
-                ? `${commit.filesChanged} ${commit.filesChanged === 1 ? "file" : "files"} (`
-                : "("}
+              {commit.filesChanged !== null &&
+                `${commit.filesChanged} ${commit.filesChanged === 1 ? "file" : "files"} `}
               <span className="git-diff-add">{`+${commit.added}`}</span>{" "}
               <span className="git-diff-del">{`\u2212${commit.removed}`}</span>
-              {")"}
             </span>
           )}
           {showDiffStats && <span aria-hidden>·</span>}
