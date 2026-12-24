@@ -111,6 +111,9 @@ test("a workspace save failure keeps the attempted title and retries through the
   expect(title.value).toBe("Keep this title");
   expect(screen.getByText("The disk is full. Can’t save.")).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
+  expect(
+    screen.getByRole("group", { name: "Edit controls" }).textContent,
+  ).toContain("Not saved");
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await autosave();
   expect(title.disabled).toBe(false);
