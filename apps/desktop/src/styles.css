@@ -4771,8 +4771,8 @@ kbd,
   color: var(--foreground);
 }
 .sidebar-working {
+  display: flex;
   color: var(--icon-foreground);
-  stroke-width: 1.75;
 }
 
 .ui-button[data-size="icon-card"] {

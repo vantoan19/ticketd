@@ -752,10 +752,9 @@ export function WorkspaceSidebar({
                     {(working > 0 || unreadChats > 0) && (
                       <span className="sidebar-count" aria-hidden="true">
                         {working > 0 && (
-                          <DesktopIcon
-                            name="LoaderCircle"
-                            className="sidebar-working animate-spin"
-                          />
+                          <span className="sidebar-working animate-spin">
+                            <DesktopIcon name="LoaderCircle" />
+                          </span>
                         )}
                         {working > 0 && <span>{working}</span>}
                         {unreadChats > 0 && (
