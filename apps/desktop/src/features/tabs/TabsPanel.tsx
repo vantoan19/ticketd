@@ -14,6 +14,13 @@ import {
   type ReactNode,
 } from "react";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";
@@ -581,6 +588,38 @@ export function TabsPanel({
           })}
         </div>
         <div className="tph-actions">
+          {(overflow.start || overflow.end) && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="compact"
+                  className="tabs-count"
+                  aria-label={`All ${tabs.length} tabs`}
+                >
+                  {tabs.length}
+                  <DesktopIcon name="ChevronDown" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="tabs-list-menu">
+                <DropdownMenuRadioGroup
+                  aria-label="All tabs"
+                  value={activeTab?.key ?? ""}
+                  onValueChange={onSelectTab}
+                >
+                  {tabs.map((tab) => (
+                    <DropdownMenuRadioItem key={tab.key} value={tab.key}>
+                      <span className="tabs-list-icon" aria-hidden="true">
+                        {tab.icon}
+                      </span>
+                      <span className="tabs-list-name">{tab.title}</span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           {newTabControl ?? (
             <Tooltip content="New tab" fallbackSide="bottom">
               <span className="inline-flex">
