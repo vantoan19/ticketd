@@ -746,6 +746,37 @@
 .document-trash-notice {
   margin-bottom: 24px;
 }
+/* One row, as a Ticket in Trash says it. */
+.document-main .document-trash-notice .ui-notice,
+.document-main
+  .document-trash-notice
+  .ui-notice:has(> [data-slot="alert-actions"][data-layout="footer"]) {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 8px 8px 16px;
+  box-shadow: none;
+}
+.document-main
+  .document-trash-notice
+  .ui-notice
+  > [data-slot="alert-actions"][data-layout="footer"] {
+  flex: none;
+  width: auto;
+  margin: 0 0 0 auto;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.document-main .document-trash-notice .ui-footer-trailing .ui-button {
+  padding-inline: 12px;
+  gap: 8px;
+  font-weight: 400;
+}
 /* The end of a Document: what it belongs to, then the mentions behind one closed line. */
 .document-end {
   display: flex;
