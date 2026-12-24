@@ -117,7 +117,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { writeClipboard } from "@/lib/clipboard";
-import { FileCode2 } from "lucide-react";
 import {
   DesktopIcon,
   type DesktopIconName,
@@ -629,15 +628,18 @@ function LinkForm({ onDone }: { onDone: () => void }) {
 function LinkButton({
   open,
   onOpenChange,
+  size,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  size?: "icon-compact";
 }) {
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
         <IconButton
           type="button"
+          size={size}
           label="Link"
           shortcut="⌘K"
           onMouseDown={keepFocus}
@@ -894,11 +896,18 @@ function SessionFormatting({
 }
 
 /**
- * Formatting for a quick composer (Activity, Capture, New ticket): a small bar
- * over the selected text, never a docked toolbar. It opens only while text is
+ * Formatting for a quick composer (Activity, Capture, New ticket) and a Document:
+ * a small bar over the selected text, never a docked toolbar. It opens only while text is
  * selected in the focused editor and never takes focus from it.
  */
-function SelectionBubble({ focused }: { focused: boolean }) {
+function SelectionBubble({
+  focused,
+  reading,
+}: {
+  focused: boolean;
+  /** Over a Document's text, where the bar is set 4px around its buttons. */
+  reading: boolean;
+}) {
   const editor = useEditorRef();
   const [linkOpen, setLinkOpen] = useState(false);
   const expanded = useEditorSelector(
@@ -940,6 +949,7 @@ function SelectionBubble({ focused }: { focused: boolean }) {
           role="toolbar"
           aria-label="Selection formatting"
           className="editor-bubble"
+          data-document-selection={reading || undefined}
         >
           <IconButton
             type="button"
@@ -988,7 +998,11 @@ function SelectionBubble({ focused }: { focused: boolean }) {
             className="editor-bubble-divider"
             aria-hidden="true"
           />
-          <LinkButton open={linkOpen} onOpenChange={setLinkOpen} />
+          <LinkButton
+            size="icon-compact"
+            open={linkOpen}
+            onOpenChange={setLinkOpen}
+          />
         </span>
       </PopoverContent>
     </Popover>
@@ -1015,7 +1029,10 @@ function SlashMenu({
 }) {
   const virtual = useMemo(
     () => ({
-      current: { getBoundingClientRect: () => anchor ?? new DOMRect() },
+      // The menu follows the caret, past the "/" and whatever is typed after it.
+      current: {
+        getBoundingClientRect: () => caretRect() ?? anchor ?? new DOMRect(),
+      },
     }),
     [anchor],
   );
@@ -1029,6 +1046,7 @@ function SlashMenu({
       <PopoverAnchor virtualRef={virtual} />
       <PopoverContent
         variant="compact-list"
+        updatePositionStrategy="always"
         side="bottom"
         align="start"
         onEscapeKeyDown={(event) => {
@@ -1906,7 +1924,7 @@ export function MarkdownEditor({
         onMouseDown={keepFocus}
         onClick={toggleSource}
       >
-        <FileCode2 aria-hidden="true" />
+        <DesktopIcon name="FileCodeCorner" size={14} />
         Markdown
       </Button>
     ) : (
@@ -1917,7 +1935,7 @@ export function MarkdownEditor({
         onMouseDown={keepFocus}
         onClick={toggleSource}
       >
-        <FileCode2 />
+        <DesktopIcon name="FileCodeCorner" />
       </IconButton>
     ));
   const attach = !readOnly && showAttachmentButton && (
@@ -2272,9 +2290,14 @@ export function MarkdownEditor({
               }}
             />
           </AttachmentProtection.Provider>
-          {!readOnly && chrome === "compact" && (
-            <SelectionBubble focused={focused} />
-          )}
+          {!readOnly &&
+            (chrome === "compact" ||
+              (chrome === "floating" && label === "Document")) && (
+              <SelectionBubble
+                focused={focused}
+                reading={chrome === "floating"}
+              />
+            )}
           {(chrome === "compact" || readOnly) && controls(null)}
           {slash && !readOnly && (
             <SlashMenu

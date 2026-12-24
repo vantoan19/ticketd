@@ -17,14 +17,15 @@ type Heading = { offset: number; text: string; level: number };
 const READING_BAND_OFFSET = 120;
 const JUMP_SETTLE_MS = 700;
 const LATEST_UPDATE_OFFSET = -106;
+const DESCRIPTION_OFFSET = -105;
 const SECTION_LANDMARKS = [
   {
     offset: LATEST_UPDATE_OFFSET,
-    selector: '.ticket-decision-card[data-latest][aria-label="Latest update"]',
-    label: "Latest update",
+    selector:
+      '.ticket-decision-card:is([aria-label="Latest update"], [aria-label="Ready for review"], [aria-label="Request from an agent"])',
   },
   {
-    offset: -105,
+    offset: DESCRIPTION_OFFSET,
     selector: ".ticket-description",
     label: "Description",
   },
@@ -115,11 +116,14 @@ export function TicketOutline({
     const read = () => {
       // Folded sections keep their headings in the DOM, so a heading can take
       // the reader to a section whose disclosure has not been opened yet.
-      const markdownElements = Array.from(
+      const described = Array.from(
         content.querySelectorAll<HTMLElement>(
           ".ticket-description [data-heading-offset]",
         ),
       );
+      // Only a long description lists its own headings.
+      const markdownElements =
+        described.length >= OUTLINE_MINIMUM ? described : [];
       const nextTracked: {
         element: HTMLElement;
         offset: number;
@@ -133,7 +137,11 @@ export function TicketOutline({
       }));
       const nextTargets = new Map<number, HTMLElement>();
       for (const landmark of SECTION_LANDMARKS) {
-        if (landmark.offset === -105 && markdownElements.length > 0) continue;
+        if (
+          landmark.offset === DESCRIPTION_OFFSET &&
+          markdownElements.length > 0
+        )
+          continue;
         const headingEl = content.querySelector<HTMLElement>(landmark.selector);
         if (!headingEl || headingEl.closest("[hidden]")) continue;
         nextTargets.set(landmark.offset, headingEl);
@@ -141,7 +149,11 @@ export function TicketOutline({
           element: headingEl,
           offset: landmark.offset,
           text:
-            "label" in landmark ? landmark.label : headingLabelText(headingEl),
+            "label" in landmark
+              ? landmark.label
+              : landmark.offset === LATEST_UPDATE_OFFSET
+                ? (headingEl.getAttribute("aria-label") ?? "")
+                : headingLabelText(headingEl),
           level: 2,
         });
       }
@@ -181,7 +193,7 @@ export function TicketOutline({
       childList: true,
       subtree: true,
       characterData: true,
-      attributeFilter: ["hidden", "data-heading-offset"],
+      attributeFilter: ["aria-label", "hidden", "data-heading-offset"],
     });
     const sizes =
       typeof ResizeObserver === "undefined"
@@ -205,8 +217,7 @@ export function TicketOutline({
   }, [column, ticketId]);
 
   // Description headings have document offsets; page sections are negative.
-  const long =
-    headings.filter(({ offset }) => offset >= 0).length >= OUTLINE_MINIMUM;
+  const long = headings.some(({ offset }) => offset >= 0);
   if (headings.length < OUTLINE_MINIMUM) return null;
   if (placement && long !== (placement === "lead")) return null;
   // The newest update sits above the headings it would be listed with.
@@ -306,9 +317,9 @@ export function TicketOutline({
             }
           >
             {subheadingsOpen ? (
-              <DesktopIcon name="ChevronUp" />
+              <DesktopIcon name="ChevronUp" size={14} />
             ) : (
-              <DesktopIcon name="ChevronDown" />
+              <DesktopIcon name="ChevronDown" size={14} />
             )}
             <span>
               {subheadingsOpen

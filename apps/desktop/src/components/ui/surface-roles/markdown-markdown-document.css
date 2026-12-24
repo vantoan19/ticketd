@@ -84,3 +84,7 @@ button.file-line-chip:focus-visible {
   line-height: var(--text-ui-line);
   color: var(--foreground);
 }
+
+.markdown-document button.fold:hover {
+  background: var(--ghost-hover);
+}

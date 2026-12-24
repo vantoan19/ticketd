@@ -179,3 +179,9 @@
 .settings-page .mgmt-layout-tiles [data-slot="choice-tile"]:last-of-type {
   border-radius: 0 0 var(--radius-panel) var(--radius-panel);
 }
+
+.settings-page
+  .mgmt-theme-tiles
+  [data-slot="choice-tile"]:enabled[data-state="unchecked"]:hover {
+  box-shadow: inset 0 0 0 1px var(--border);
+}

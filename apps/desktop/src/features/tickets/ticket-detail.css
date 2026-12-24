@@ -106,9 +106,7 @@
   --text-ticket-title: var(--text-ticket-title-compact);
   --text-ticket-title-line: var(--text-ticket-title-compact-line);
 }
-.ticket-detail[data-width~="max-719"]
-  .detail-document
-  .ticket-decision-card[data-latest] {
+.ticket-detail[data-width~="max-719"] .detail-document .ticket-decision-card {
   margin-top: 16px;
 }
 .ticket-detail[data-width~="max-719"] .detail-document .ticket-context-line {
@@ -1008,6 +1006,10 @@
 }
 .ticket-rail-property .rail-row .status-glyph[data-status="Duplicate"] {
   color: var(--foreground);
+}
+/* A card at the top already says, or sits beside, what the ticket waits for. */
+.ticket-editor:has(.ticket-decision-card) .ticket-wait {
+  display: none;
 }
 .ticket-wait {
   display: flex;
