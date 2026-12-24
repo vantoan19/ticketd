@@ -126,7 +126,7 @@ function Outline({
           side="left"
           align="start"
           aria-label="Turn Outline"
-          className="chat-outline-pop"
+          className="w-90"
           onPointerEnter={clearHover}
           onPointerLeave={leave}
           onOpenAutoFocus={(event) => {

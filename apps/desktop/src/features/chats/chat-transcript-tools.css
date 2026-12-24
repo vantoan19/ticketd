@@ -25,8 +25,8 @@
   }
 }
 
-.chat-outline-pop {
-  width: min(360px, 100vw - 24px);
+[data-slot="popover-content"]:has(> .chat-outline-title) {
+  max-width: calc(100vw - 24px);
   padding: 8px;
 }
 .chat-outline-title {

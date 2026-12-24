@@ -163,7 +163,9 @@ test("a running plan lives in the dock; an unfinished one becomes a card that sa
   client.push("c1", reply);
   client.patch("c1", { activity: "idle" });
   const card = await screen.findByRole("region", { name: "Plan, 1 of 2 done" });
-  expect(within(card).getByText("· Not finished", { exact: false })).toBeTruthy();
+  expect(
+    within(card).getByText("· Not finished", { exact: false }),
+  ).toBeTruthy();
   const doneIcon = within(card).getByRole("img", { name: "Done" });
   expect(doneIcon.getAttribute("width")).toBe("14");
   expect(doneIcon.getAttribute("height")).toBe("14");
