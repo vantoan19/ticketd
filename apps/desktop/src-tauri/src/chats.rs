@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ticketd_chat_host::{
     Activity, ChatHost, ChatLive, ChatProblem, ChatUpdate, ContextSource, Harness, HarnessAdapter,
-    HostError, Inspection, InteractionAnswer, InteractionKind, LoginState, ProblemKind,
-    Question, QuestionAnswer, REGISTRATIONS, ResumeMode, SendMode, SettingKey, StartSettings, StopReason,
+    HostError, Inspection, InteractionAnswer, InteractionKind, LoginState, ProblemKind, Question,
+    QuestionAnswer, REGISTRATIONS, ResumeMode, SendMode, SettingKey, StartSettings, StopReason,
     Subscription, TurnEnding, UnconfirmedCleanup, WorkspaceOpener,
 };
 use ticketd_core::harnesses::ResumePolicy;
@@ -600,10 +600,7 @@ pub type Sink = Arc<dyn Fn(Value) -> bool + Send + Sync>;
 
 /// The answers in the order the parts were asked: every part once, with one value where
 /// the part allows one.
-fn part_answers(
-    questions: &[Question],
-    answers: Vec<PartAnswer>,
-) -> Outcome<Vec<QuestionAnswer>> {
+fn part_answers(questions: &[Question], answers: Vec<PartAnswer>) -> Outcome<Vec<QuestionAnswer>> {
     if answers.len() != questions.len() {
         return Err(failed("answer every part of this question"));
     }

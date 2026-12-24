@@ -10195,7 +10195,10 @@ async fn a_question_in_parts_is_answered_part_by_part() {
         owner: None,
         item: None,
         kind: InteractionKind::Question {
-            questions: vec![part("where", &["Here", "There"], false), part("show", &["A", "B"], true)],
+            questions: vec![
+                part("where", &["Here", "There"], false),
+                part("show", &["A", "B"], true),
+            ],
         },
         detail: None,
     }))

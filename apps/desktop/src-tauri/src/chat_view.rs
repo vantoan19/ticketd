@@ -1952,10 +1952,9 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
         ),
         Some(InteractionKind::Question { questions }) => match questions.as_slice() {
             [question] if question.options.is_empty() => (Vec::new(), true),
-            [question] if !question.multi_select => (
-                question.options.iter().map(written_option).collect(),
-                false,
-            ),
+            [question] if !question.multi_select => {
+                (question.options.iter().map(written_option).collect(), false)
+            }
             _ => (Vec::new(), false),
         },
         None => (Vec::new(), false),
