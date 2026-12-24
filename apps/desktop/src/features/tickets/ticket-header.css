@@ -34,6 +34,7 @@
   min-width: var(--header-control-height);
   min-height: var(--header-control-height);
 }
+/* Space between the action groups; the design draws no rule there. */
 .ticket-header-divider {
   width: 1px;
   height: 14px;
@@ -95,4 +96,10 @@
 .ticket-header-reference [data-ticket-reference-copy] .ui-button svg {
   width: 14px;
   height: 14px;
+}
+.ticket-header-reference {
+  gap: 2px;
+}
+.ticket-header-reference [data-ticket-reference-copy] .ui-button {
+  width: 30px;
 }

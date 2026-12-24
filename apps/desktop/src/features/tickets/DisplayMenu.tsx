@@ -1,4 +1,4 @@
-import { Columns3, List, SlidersHorizontal } from "lucide-react";
+import { Columns3, List } from "lucide-react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { PaneHeaderButton } from "@/components/ui/list-header";
 import {
@@ -30,7 +30,11 @@ export function DisplayMenu({
     <Popover>
       <PopoverTrigger asChild>
         {rowsOnly ? (
-          <PaneHeaderButton icon={<SlidersHorizontal />} label="Display" />
+          <PaneHeaderButton
+            data-display-options=""
+            icon={<DesktopIcon name="SlidersHorizontal" size={14} />}
+            label="Display"
+          />
         ) : (
           <PaneHeaderButton
             data-view-picker=""

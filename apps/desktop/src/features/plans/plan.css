@@ -130,6 +130,8 @@
 .plan-header .ui-pane-header-icon {
   color: var(--muted-foreground);
 }
-.plan-header .ui-pane-header-actions .ui-button[aria-expanded="true"] {
+.plan-header
+  .ui-pane-header-actions
+  .ui-button[data-details-toggle][aria-expanded="true"] {
   color: var(--foreground);
 }
