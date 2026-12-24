@@ -797,7 +797,7 @@
 }
 /* A reference's own line box must not stretch the row by a pixel. */
 .document-end .connected-label .ui-reference {
-  line-height: 1;
+  line-height: var(--text-ui-line);
 }
 .document-end .document-linked-items .ui-reference {
   color: inherit;
@@ -864,7 +864,7 @@
 }
 :is(.knowledge-document-details, [aria-label="Details"]) .document-details {
   grid-template-columns: 88px minmax(0, 1fr);
-  gap: 1px 8px;
+  gap: 1px 12px;
   align-items: start;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
@@ -1610,17 +1610,6 @@
   margin-top: 3px;
   color: var(--icon-foreground);
 }
-.document-rail .document-linked-more button {
-  width: max-content;
-  max-width: 100%;
-  height: 30px;
-  margin: 0;
-  padding: 0 8px;
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  font-variant-numeric: tabular-nums;
-  line-height: var(--text-ui-line);
-}
 .document-rail-linked .connected-label {
   min-width: 0;
   line-height: var(--text-ui-line);
@@ -1792,4 +1781,175 @@
 }
 .documents-list-view .document-list-meta .ticket-more-tags {
   margin-block: -3px;
+}
+
+/* Find in the Document: one strip under the bar. */
+.document-workspace > [role="search"] {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: 49px;
+  padding: 8px 12px 8px 16px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--surface);
+}
+.document-workspace > [role="search"] > svg {
+  position: absolute;
+  left: 24px;
+  width: 14px;
+  height: 14px;
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+.document-workspace > [role="search"] input {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px 0 32px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: none;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.document-workspace > [role="search"] input::-webkit-search-cancel-button {
+  display: none;
+}
+.document-workspace > [role="search"] input:focus {
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: 0;
+}
+.document-workspace > [role="search"] [role="status"] {
+  min-width: 54px;
+  margin-inline: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.document-workspace > [role="search"] button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--radius);
+  color: var(--icon-foreground);
+}
+.document-workspace > [role="search"] button:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.document-workspace > [role="search"] button > svg {
+  width: 16px;
+  height: 16px;
+}
+.document-workspace ::highlight(document-find) {
+  background-color: var(--accent);
+  color: var(--foreground);
+}
+.document-workspace ::highlight(document-find-current) {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+}
+.document-end .document-passages .document-passage p {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+/* "Show 35 more" under the first records of a long list. */
+.document-workspace .document-linked-more.document-linked-more button {
+  display: flex;
+  width: max-content;
+  max-width: 100%;
+  height: 30px;
+  margin: 0;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--text-ui-line);
+  text-decoration: none;
+}
+.document-workspace .document-linked-more.document-linked-more button:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.document-workspace .document-end .document-linked-more {
+  margin-left: 14px;
+}
+.document-workspace
+  dd.knowledge-detail-tickets
+  .document-linked-more.document-linked-more
+  button {
+  height: 28px;
+}
+/* The design sets these rows without the character variants, and the reference in
+   proportional figures: a title wraps where it does there. */
+.document-rail-linked .connected-label {
+  font-feature-settings: normal;
+}
+.document-rail-linked .connected-label > * {
+  font-variant-numeric: normal;
+}
+/* A wide table keeps to the column's right edge and grows to the left only. */
+.context-view-wrapper:not([data-width~="max-879"])
+  .document-main[data-rail]
+  .document-body
+  .markdown-document
+  > .markdown-table-scroll {
+  max-width: calc(50% + min(var(--reading-column), 100%) / 2);
+  margin-right: max(0px, calc(50% - min(var(--reading-column), 100%) / 2));
+}
+/* A diagram in a Document: a framed block with its actions named. */
+.document-workspace .mermaid-block {
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.document-workspace .mermaid-block > .markdown-block-toolbar {
+  gap: 4px;
+  min-height: 40px;
+  padding: 4px 8px 4px 16px;
+  background: var(--recessed);
+  box-shadow: inset 0 -1px var(--hairline);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.document-workspace .mermaid-block > .markdown-block-toolbar button {
+  width: 28px;
+  height: 28px;
+  color: var(--foreground);
+}
+.document-workspace
+  .mermaid-block
+  > .markdown-block-toolbar
+  button:has(> .mermaid-caption, > [data-slot="copy-caption"]) {
+  gap: 4px;
+  width: auto;
+  padding-inline: 8px;
+}
+.document-workspace
+  .mermaid-block
+  > .markdown-block-toolbar
+  :is(.mermaid-caption, [data-slot="copy-caption"]) {
+  display: inline;
+}
+.document-workspace .mermaid-block > .mermaid-viewer {
+  max-height: none;
+  padding: 16px;
+}
+.ui-popover[aria-label="Link a Document"] {
+  width: 320px;
+}
+[data-slot="popover-content"]:has(.editor-bubble) {
+  padding: 5px;
+}
+[data-slot="popover-content"] .editor-bubble button {
+  width: 28px;
+  padding: 0;
 }

@@ -270,7 +270,12 @@ export function PlanHeader({
     // The same trigger as the Chats list's scope menu ("Chats ⌄").
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="compact">
+        <Button
+          variant="ghost"
+          size="compact"
+          data-plan-view=""
+          title="Plan view"
+        >
           <span className="truncate">
             {PLAN_VIEWS.find((item) => item.value === mode)?.label}
           </span>
@@ -301,6 +306,7 @@ export function PlanHeader({
   return (
     <div
       className="plan-header"
+      data-condensed={condensed || undefined}
       data-main-object={hosting || undefined}
       ref={header}
     >
@@ -370,7 +376,7 @@ export function PlanHeader({
                 label="Start chat with this plan"
                 onClick={startChat}
               >
-                <DesktopIcon name="MessageCircle" size={14} />
+                <DesktopIcon name="MessageCircle" size={16} />
               </IconButton>
             )}
             {view && !loadError && !current.archived && !condensed && (

@@ -1735,3 +1735,24 @@ test("drops stale out-of-order reads and abandoned readLatest visits without pru
     localStorage.getItem("ticketd.inbox-review-undo:workspace"),
   ).not.toBeNull();
 });
+
+test("an entry that arrives under the pointer waits behind a button in the header", async () => {
+  store = [entry({ id: 1 })];
+  const view = (revision: number) => (
+    <Inbox revision={revision} select={vi.fn()} onBrowse={vi.fn()} />
+  );
+  const { rerender } = render(view(0));
+  const first = await screen.findByText("Ticket 1");
+  fireEvent.pointerEnter(first.closest(".inbox")!);
+
+  store = [entry({ id: 2 }), ...store];
+  rerender(view(1));
+  const waiting = await screen.findByRole("button", {
+    name: "Show 1 new item.",
+  });
+  expect(screen.queryByText("Ticket 2")).toBeNull();
+
+  fireEvent.click(waiting);
+  expect(await screen.findByText("Ticket 2")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Show 1 new item." })).toBeNull();
+});

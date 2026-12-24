@@ -874,6 +874,7 @@
   height: 36px;
 }
 .ticket-peek-activity
+  > [data-slot="disclosure"]
   > .ui-disclosure-trigger[aria-expanded="true"]
   .ticket-peek-activity-name {
   visibility: hidden;
@@ -944,4 +945,24 @@
 }
 .ticket-peek-activity + .detail-connected .ui-disclosure-trigger .ui-count {
   font-variant-numeric: normal;
+}
+.ticket-peek-activity
+  > [data-slot="disclosure"]
+  > .ui-expand
+  > .ui-expand-body
+  > .ui-disclosure-body {
+  padding: 0;
+}
+.ticket-detail .detail-document .ticket-peek-activity .activity {
+  margin-block-start: 0;
+}
+.detail-header .ticket-header-title.ticket-header-title {
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.ticket-detail
+  .detail-document
+  .ticket-peek-activity:has(> [data-slot] > [aria-expanded="true"])
+  + .detail-connected:not(:empty) {
+  margin-block-start: 16px;
 }

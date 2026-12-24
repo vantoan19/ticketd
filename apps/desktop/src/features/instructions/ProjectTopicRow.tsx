@@ -1,6 +1,7 @@
-import { ChevronDown, Plus, Replace } from "lucide-react";
+import { Plus, Replace } from "lucide-react";
 import type { Ref } from "react";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -80,7 +81,11 @@ export function ProjectTopicRow({
                   aria-label={`How ${label} instructions apply: ${modeCopy.state}`}
                 >
                   {modeCopy.state}
-                  <ChevronDown data-icon="inline-end" aria-hidden />
+                  <DesktopIcon
+                    name="ChevronDown"
+                    size={14}
+                    data-icon="inline-end"
+                  />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent
@@ -116,9 +121,7 @@ export function ProjectTopicRow({
               </DropdownMenuContent>
             </DropdownMenu>
           ) : (
-            <span className="text-xs font-normal text-muted-foreground">
-              {state}
-            </span>
+            <span className="project-topic-state">{state}</span>
           )}
         </div>
       }
@@ -151,7 +154,9 @@ export function ProjectTopicRow({
                 : onOpen(event.currentTarget)
             }
           >
-            {!trashed && <Plus data-icon="inline-start" aria-hidden />}
+            {!trashed && (
+              <DesktopIcon name="Plus" size={14} data-icon="inline-start" />
+            )}
             {trashed ? "Restore" : "Add"}
           </Button>
         )

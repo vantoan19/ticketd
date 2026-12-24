@@ -1,133 +1,342 @@
-/* Projects page: calm project rows (P12) in a ManagementPage. A row is
-   48px with a full-row hover; it opens in place to its checkouts. */
+/* The Projects page (Desktop 73): a 768px directory of repositories under the
+   shared 48px bar. A row is two columns and opens in place to its checkouts. */
+.ui-management-page[aria-labelledby="projects-heading"] {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  margin: 0;
+  padding: 0 0 64px;
+}
+[aria-labelledby="projects-heading"] > * {
+  flex: none;
+}
+[aria-labelledby="projects-heading"] > :not(:first-child) {
+  width: min(768px, calc(100% - 64px));
+  margin-inline: auto;
+}
+[aria-labelledby="projects-heading"] > :first-child {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  min-width: 0;
+  background: var(--background);
+}
+[aria-labelledby="projects-heading"] [data-slot="page-header"] {
+  margin: 0;
+  padding: 0;
+}
+[aria-labelledby="projects-heading"] .ui-page-header {
+  display: flex;
+  flex-flow: row nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 48px;
+  margin: 0;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--header-boundary);
+}
+[aria-labelledby="projects-heading"]
+  .ui-page-header
+  :is(.ui-page-header-text, .ui-page-header-title, .ui-page-header-actions) {
+  display: flex;
+  flex: none;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  width: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+[aria-labelledby="projects-heading"] .ui-page-header h1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+[aria-labelledby="projects-heading"] .ui-page-header h1 svg {
+  width: 16px;
+  height: 16px;
+  color: var(--icon-foreground);
+  stroke-width: var(--icon-stroke);
+}
+[aria-labelledby="projects-heading"]
+  :is(.ui-page-header, .project-row-actions, .settings-section)
+  .ui-button {
+  height: 28px;
+  min-height: 28px;
+}
+[aria-labelledby="projects-heading"] .ui-page-header .ui-button {
+  gap: 8px;
+  padding: 0 12px;
+}
+[aria-labelledby="projects-heading"] .projects-directory {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  row-gap: 4px;
+  padding-block: 48px 20px;
+}
+[aria-labelledby="projects-heading"] .projects-directory h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-title);
+  line-height: var(--text-title-line);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+[aria-labelledby="projects-heading"]
+  .projects-directory
+  h2
+  [data-slot="count"] {
+  background: none;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+[aria-labelledby="projects-heading"] .projects-directory p {
+  grid-column: 1 / -1;
+  color: var(--muted-foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  text-wrap: pretty;
+}
 .project-list {
   container: project-list / inline-size;
   display: flex;
   flex-direction: column;
-  margin: 0 -8px;
+  margin: 0;
   padding: 0;
   list-style: none;
+}
+.project-row {
+  position: relative;
+  scroll-margin-top: 56px;
+}
+.project-row:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 52px;
+  height: 1px;
+  background: var(--hairline);
+  pointer-events: none;
 }
 .project-row-main {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 48px;
-  padding-inline-end: 8px;
+  min-height: 68px;
+  margin: 0 -8px;
+  padding: 0 8px;
   border-radius: var(--radius);
 }
-.project-row-main:hover {
-  background: var(--hover);
+.project-row-main:is(:hover, :focus-within),
+.project-row[data-open] .project-row-main {
+  background: var(--well);
 }
 .project-row-heading {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
 }
 .project-row-toggle {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   width: 100%;
-  min-height: 48px;
-  padding: 0 8px;
+  min-height: 68px;
+  padding: 8px 0;
   border-radius: var(--radius);
   color: var(--foreground);
   text-align: left;
 }
 .project-row-toggle:focus-visible {
   outline: 2px solid var(--ring);
-  outline-offset: -2px;
+  outline-offset: -1px;
 }
-.project-row-chevron {
+.project-row-toggle > svg:first-child {
   flex: none;
-  width: 16px;
-  height: 16px;
-  margin-inline-end: -4px;
+  margin-inline-end: -2px;
   color: var(--muted-foreground);
   transition: transform var(--dur-2) var(--ease-out);
 }
-.project-row-toggle[aria-expanded="true"] .project-row-chevron {
+.project-row-toggle[aria-expanded="true"] > svg:first-child {
   transform: rotate(90deg);
 }
+.project-row .project-icon[data-size="20"] {
+  width: 24px;
+  height: 24px;
+}
+.project-row .project-icon[data-size="20"][data-look="letter"] {
+  border-radius: var(--radius);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  color: var(--icon-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
+.project-row:is([data-open], :has(.project-row-main:is(:hover, :focus-within)))
+  .project-icon[data-look="letter"] {
+  background: var(--background);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
 .project-row-text {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(220px, 42fr) minmax(0, 58fr);
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+.project-identity,
+.project-facts {
+  display: grid;
+  align-content: center;
+  gap: 2px;
   min-width: 0;
 }
 .project-row-name {
   overflow: hidden;
-  font-size: var(--text-ui);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   font-weight: 500;
-  line-height: var(--text-ui-line);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.project-row-meta {
+.project-remote,
+.project-row-meta,
+.project-override,
+.project-expanded-remote {
   overflow: hidden;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 400;
-  line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.project-expanded-remote {
+  display: none;
 }
 .project-row-actions {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+  color: var(--icon-foreground);
+}
+[aria-labelledby="projects-heading"] .project-row-actions .ui-button {
+  padding: 0 8px;
+}
+[aria-labelledby="projects-heading"]
+  .project-row-actions
+  .ui-button:not([aria-haspopup]) {
+  color: var(--foreground);
+}
+[aria-labelledby="projects-heading"]
+  :is(.project-row-actions, .checkout-actions)
+  .ui-button[aria-haspopup] {
+  width: 28px;
+  min-width: 28px;
+  padding: 0;
+  color: var(--icon-foreground);
+}
+[aria-labelledby="projects-heading"]
+  [data-slot="segmented-control"]
+  > [aria-checked="false"]:not(:hover) {
   color: var(--muted-foreground);
 }
-/* Checkouts hang under the name: chevron 16 + gap 8 + icon 20 + gap 12. */
-.project-checkouts {
-  padding: 0 8px 8px 56px;
+[aria-labelledby="projects-heading"] [data-slot="segmented-control"] .ui-glide {
+  border-radius: var(--radius-segment);
 }
-@container project-list (max-width: 440px) {
-  .project-row-main {
-    flex-wrap: wrap;
-    row-gap: 0;
-  }
-  .project-row-heading {
-    flex-basis: 184px;
-  }
-  .project-row-actions {
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    max-width: 100%;
-    margin-inline-start: auto;
-  }
-  .project-checkouts {
-    padding-inline-start: 32px;
-  }
+[aria-labelledby="projects-heading"] .projects-unassigned .ui-button {
+  height: 24px;
+  min-height: 24px;
+  color: var(--ring);
+}
+.project-checkouts {
+  padding: 20px 0 40px 52px;
+}
+.project-checkouts > div:first-of-type {
+  margin: 0 0 32px;
+}
+[aria-labelledby="projects-heading"] .project-checkouts .settings-section {
+  gap: 8px;
+  margin: 0;
+}
+[aria-labelledby="projects-heading"]
+  .project-checkouts
+  [data-register-checkout] {
+  gap: 8px;
+  margin-right: -8px;
+  padding: 0 8px;
+  color: var(--muted-foreground);
 }
 .checkout-list {
-  margin: 0;
+  margin: -4px 0 0;
   padding: 0;
   list-style: none;
 }
 .checkout-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 36px;
-  margin-inline: -8px;
-  padding-inline: 8px 4px;
+  min-height: 40px;
+  margin: 0 -8px;
+  padding: 4px 8px;
   border-radius: var(--radius);
 }
+.checkout-row + .checkout-row::before {
+  content: "";
+  position: absolute;
+  inset: 0 8px auto 32px;
+  height: 1px;
+  background: var(--hairline);
+  pointer-events: none;
+}
 .checkout-row:hover {
-  background: var(--hover);
+  background: var(--well);
+}
+.checkout-row svg {
+  width: 16px;
+  height: 16px;
+  color: var(--icon-foreground);
+  stroke-width: var(--icon-stroke);
 }
 .checkout-path {
   display: flex;
   flex: 0 1 auto;
   min-width: 0;
-  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-code);
+  line-height: var(--text-code-line);
+}
+[aria-labelledby="projects-heading"] .checkout-path .ui-path-text span {
+  font-weight: 400;
 }
 .checkout-note {
   flex: none;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+[aria-labelledby="projects-heading"] .checkout-actions .ui-button {
+  width: 28px;
+  min-width: 28px;
 }
 .checkout-actions {
   display: flex;
@@ -136,21 +345,172 @@
   margin-inline-start: auto;
 }
 .project-checkouts-empty {
-  min-height: 36px;
-  padding-top: 8px;
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+  overflow-wrap: anywhere;
 }
 .projects-unassigned {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 0 0 52px;
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.project-skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+@container project-list (max-width: 700px) {
+  .project-row-text {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+  }
+  .project-remote,
+  .project-override {
+    display: none;
+  }
+  .project-expanded-remote {
+    display: block;
+    margin-bottom: 12px;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .project-checkouts {
+    padding-inline-start: 20px;
+  }
+}
+@container project-list (max-width: 465px) {
+  .project-checkouts {
+    padding-inline-start: 0;
+  }
+  .project-row-main {
+    gap: 4px;
+  }
+  .project-row-meta {
+    overflow-wrap: anywhere;
+    text-wrap: pretty;
+    white-space: normal;
+  }
+  .checkout-row {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+    gap: 0 8px;
+  }
+  .checkout-note {
+    grid-column: 2;
+  }
+  .checkout-actions {
+    grid-area: 1 / 3 / 3 / 4;
+  }
+}
+@container project-list (max-width: 414px) {
+  .project-row-main:has([aria-label^="Reactivate "]) {
+    flex-wrap: wrap;
+    gap: 0;
+    padding-bottom: 8px;
+  }
+  .project-row-main:has([aria-label^="Reactivate "]) .project-row-heading {
+    flex: 1 1 100%;
+  }
+  .project-row-main:has([aria-label^="Reactivate "]) .project-row-actions {
+    margin-inline-start: 52px;
+  }
+}
+@media (max-width: 767px) {
+  [aria-labelledby="projects-heading"] > :not(:first-child) {
+    width: calc(100% - 32px);
+  }
+  [aria-labelledby="projects-heading"] .ui-page-header {
+    gap: 4px;
+    padding-inline: 8px;
+  }
+  [aria-labelledby="projects-heading"] .ui-page-header h1 svg {
+    display: none;
+  }
+  [aria-labelledby="projects-heading"] .projects-directory {
+    padding-block: 32px 16px;
+  }
+  [aria-labelledby="projects-heading"] .projects-directory h2 {
+    font-size: var(--text-ticket-title-compact);
+    line-height: var(--text-ticket-title-compact-line);
+  }
+}
+@media (max-width: 350px) {
+  [aria-labelledby="projects-heading"] .projects-directory {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  [aria-labelledby="projects-heading"] .projects-directory p {
+    grid-row: 2;
+  }
+  [aria-labelledby="projects-heading"]
+    .projects-directory
+    [data-slot="segmented-control"] {
+    justify-self: start;
+  }
+}
+/* "Instructions" is only said aloud when it has something to add. */
+[aria-labelledby="projects-heading"]
+  .project-checkouts
+  > .settings-section
+  > .ui-section-header:not(:has(small)),
+[aria-labelledby="projects-heading"]
+  .project-checkouts
+  > .settings-section
+  > [data-slot="section-header"]:not(:has(small)) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+[aria-labelledby="projects-heading"]
+  .project-checkouts
+  :is(div, .project-checkouts)
+  > .settings-section:not(.project-instructions-editor *)
+  > .ui-section-header,
+[aria-labelledby="projects-heading"]
+  .project-checkouts
+  > .settings-section
+  > .ui-section-header {
+  min-height: 28px;
+  gap: 2px 8px;
+  margin: 0 0 12px;
+  padding: 0;
+}
+[aria-labelledby="projects-heading"] .project-checkouts .ui-section-header h3 {
+  color: var(--foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+[aria-labelledby="projects-heading"]
+  .project-checkouts
+  .ui-section-header
+  small {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+[aria-labelledby="projects-heading"]
+  .settings-section
+  .project-checkouts-empty
+  .ui-button {
+  height: 24px;
+  min-height: 24px;
+  color: var(--ring);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+[aria-labelledby="projects-heading"]
+  .project-checkouts
+  > .settings-section
+  > .ui-section-header:has(small) {
+  margin-bottom: 16px;
 }
 
 /* New project and Register checkout: the folder reads as a field. */
@@ -163,10 +523,7 @@
   border-radius: var(--radius);
   box-shadow: inset var(--shadow-border-base);
 }
-.folder-picker-icon {
-  flex: none;
-  width: 16px;
-  height: 16px;
+.folder-picker > svg {
   color: var(--muted-foreground);
 }
 .folder-path {
@@ -182,6 +539,112 @@
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: 16px;
+}
+
+/* New project, Edit project, Register checkout and Connect source: the label
+   sits beside its field, and every field is a 32px well. */
+[data-slot="dialog-content"]:has([data-project-form]) {
+  --dialog-top: max(16px, min(16dvh, 128px));
+}
+[data-slot="dialog-content"]:has([data-project-form])
+  [data-slot="dialog-close"][aria-label="Close"] {
+  color: var(--icon-foreground);
+}
+[data-slot="dialog-content"]:has([data-project-form]) .dialog-shell-body {
+  gap: 12px;
+  padding-block: 16px;
+}
+[data-slot="dialog-content"]:has([data-project-form])
+  [data-slot="field-group"] {
+  gap: 12px;
+}
+[data-slot="dialog-content"]:has([data-project-form]) [data-slot="field"] {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+[data-slot="dialog-content"]:has([data-project-form]) [data-slot="field"] > * {
+  grid-column: 2;
+  min-width: 0;
+}
+[data-slot="dialog-content"]:has([data-project-form])
+  [data-slot="field"]
+  > [data-slot="field-label"] {
+  grid-area: 1 / 1;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+}
+[data-slot="dialog-content"]:has([data-project-form])
+  :is(.ui-input, .ui-select, .folder-picker) {
+  width: 100%;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 8px;
+  gap: 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--well);
+  box-shadow: none;
+}
+[data-slot="dialog-content"]:has([data-project-form]) .ui-select {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+[data-slot="dialog-content"]:has([data-project-form]) .ui-select svg {
+  opacity: 1;
+}
+[data-slot="dialog-content"]:has([data-project-form]) .ui-input {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+[data-slot="dialog-content"]:has([data-project-form]) .folder-picker {
+  padding-right: 0;
+}
+[data-slot="dialog-content"]:has([data-project-form])
+  .folder-picker
+  .folder-path,
+[data-slot="dialog-content"]:has([data-project-form])
+  .folder-picker
+  .folder-path
+  span {
+  font-family: var(--font-mono);
+  font-size: var(--text-code);
+  line-height: var(--text-code-line);
+  font-weight: 400;
+}
+[data-slot="dialog-content"]:has([data-project-form])
+  .folder-picker
+  .ui-button {
+  flex: none;
+  height: 100%;
+  min-height: 0;
+  padding-inline: 12px;
+  box-shadow: none;
+}
+[data-slot="dialog-content"]:has([data-project-form])
+  .folder-picker
+  .ui-button:hover {
+  background: var(--accent);
+}
+[data-slot="dialog-content"]:has([data-project-form]) .folder-hint {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+[data-slot="dialog-content"]:has([data-project-form])
+  :is(.ui-input, .ui-select)[aria-invalid="true"] {
+  box-shadow: inset 0 0 0 1px var(--destructive);
+}
+@media (max-width: 485px) {
+  [data-slot="dialog-content"]:has([data-project-form]) [data-slot="field"] {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
 }
 
 /* A Project's icon (#368): a 16px frame, 20px on cards. A transparent favicon

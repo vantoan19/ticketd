@@ -216,8 +216,10 @@
   line-height: 1.3;
   letter-spacing: -0.02em;
 }
-:is(.ticket-detail, .plan-record-column) .ticket-files .file-card-page > span {
+.ticket-detail .ticket-files .file-card-page > span {
   color: color-mix(in srgb, var(--foreground) 79%, var(--surface));
+}
+:is(.ticket-detail, .plan-record-column) .ticket-files .file-card-page > span {
   --text-page-line: clamp(7px, 3.6cqw, var(--text-caption));
   font-size: var(--text-page-line);
   line-height: 1.35;
