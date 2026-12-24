@@ -410,7 +410,10 @@ export function PlanHeader({
               <PaneHeaderButton
                 variant={condensed ? "ghost" : "outline"}
                 icon={
-                  <DesktopIcon name="Plus" size={condensed || narrow ? 16 : 14} />
+                  <DesktopIcon
+                    name="Plus"
+                    size={condensed || narrow ? 16 : 14}
+                  />
                 }
                 label="Add tickets"
                 iconOnly={condensed || narrow}
