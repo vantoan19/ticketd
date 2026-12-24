@@ -9,6 +9,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { Alert, AlertActions, AlertDescription } from "@/components/ui/alert";
 import "./description.css";
 import { TicketDescription } from "./TicketDescription";
+import { SectionHeader } from "@/components/ui/section-header";
 import {
   TICKET_DESCRIPTION_REVEAL,
   revealTicketDescription,
@@ -897,6 +898,19 @@ function RecoveredTicketEditor({
             {bodyConflict ? (
               <p className="conflict-block-label">Your unsaved draft</p>
             ) : null}
+            {/* The heading stays above the field while you write. */}
+            {editingBody && (
+              <div
+                key="body-label"
+                className="ticket-description ticket-description-editing"
+              >
+                <SectionHeader
+                  title="Description"
+                  level={2}
+                  variant="compact"
+                />
+              </div>
+            )}
             {bodyMode !== "unopened" && (
               <div key="body-editor" hidden={!editingBody}>
                 <LazyMarkdownEditor

@@ -158,7 +158,12 @@ export function TagAppearancePage({
       label={tag.name}
       icon={Tag}
       iconContent={
-        <TagChoiceIcon color={tag.color} icon={tag.icon} size="tile" />
+        <TagChoiceIcon
+          color={tag.color}
+          icon={tag.icon}
+          size="tile"
+          glyphSize={20}
+        />
       }
       lede={group}
       onBack={back}

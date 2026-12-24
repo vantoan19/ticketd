@@ -6060,6 +6060,22 @@ kbd,
 .ui-popover[data-variant="workspace"] .workspace-band-message {
   align-items: flex-start;
 }
+.ui-popover[data-variant="workspace"] .ui-popover-footer .ui-button {
+  height: 28px;
+  min-height: 28px;
+  padding-inline: 12px;
+}
+/* The cutover notice carries a long action. */
+.ui-popover[data-variant="workspace"]:has([data-notice="cutover"]) {
+  width: min(306px, 100vw - 24px);
+}
+.ticket-list .ui-pane-header-actions [data-workspace-notice] svg {
+  width: 15px;
+  height: 15px;
+}
+[data-workspace-notice][data-state="open"] {
+  background: transparent;
+}
 .ui-popover[data-variant="workspace"]
   .workspace-band-message
   > [data-slot="status-dot"] {

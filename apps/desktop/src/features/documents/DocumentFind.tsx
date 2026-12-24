@@ -102,7 +102,7 @@ function DocumentFind({
     const view = scroller.getBoundingClientRect();
     const at = current.range.getBoundingClientRect?.();
     if (at && (at.top < view.top || at.bottom > view.bottom))
-      scroller.scrollBy?.({ top: at.top - view.top - view.height / 3 });
+      scroller.scrollBy?.({ top: at.top - view.top - view.height * 0.4 });
   }, [scroller, current]);
 
   function step(direction: 1 | -1) {

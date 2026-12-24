@@ -363,3 +363,24 @@
   min-width: 0;
   color: var(--foreground);
 }
+
+/* The rest of a long list, one row under it. */
+.settings-page .settings-more {
+  display: block;
+  width: 100%;
+  height: 40px;
+  padding: 0 16px;
+  border-top: 1px solid var(--group-hairline);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-align: start;
+}
+.settings-page .settings-more:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.settings-page .settings-more:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
