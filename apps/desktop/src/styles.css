@@ -2975,6 +2975,10 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 }
 /* A long group's last row shows the rest; the heading of an open one stays in
    view while it scrolls. */
+/* `clip` hides the same overflow as `hidden` and lets the heading stick. */
+.sidebar-scroll .ui-expand-body {
+  overflow: clip;
+}
 .sidebar-nav .sidebar-more button {
   color: var(--muted-foreground);
 }
@@ -4763,8 +4767,11 @@ kbd,
   padding: 16px;
 }
 
-.sidebar-working {
+.ui-navigation-button[data-active="true"] .sidebar-working {
   color: var(--foreground);
+}
+.sidebar-working {
+  color: var(--icon-foreground);
   stroke-width: 1.75;
 }
 
