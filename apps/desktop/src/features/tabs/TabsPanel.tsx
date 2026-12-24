@@ -44,6 +44,10 @@ export type TabsPanelItem = {
   tooltip?: string;
   /** Something in this tab waits for the person, even while another tab is open. */
   mark?: "asks" | undefined;
+  /** The row's name in the All tabs list, when the tab's short title does not say enough. */
+  listName?: ReactNode;
+  /** What is happening in the tab, shown at the end of its row in the All tabs list. */
+  listState?: string | undefined;
   /** Show tooltip on hover even when the label is not truncated (e.g. Terminal folder/status). */
   tooltipAlways?: boolean | undefined;
   /** Context menu rows shown before Close actions (e.g. `Hide from agents`). */
@@ -619,7 +623,14 @@ export function TabsPanel({
                       <span className="tabs-list-icon" aria-hidden="true">
                         {tab.icon}
                       </span>
-                      <span className="tabs-list-name">{tab.title}</span>
+                      <span className="tabs-list-name">
+                        {tab.listName ?? tab.title}
+                      </span>
+                      {(tab.listState ?? tab.mark) && (
+                        <span className="tabs-list-state">
+                          {tab.listState ?? "Waits for you"}
+                        </span>
+                      )}
                     </DropdownMenuRadioItem>
                   ))}
                 </DropdownMenuRadioGroup>
