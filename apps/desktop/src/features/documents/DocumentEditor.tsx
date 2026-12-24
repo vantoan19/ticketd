@@ -2196,7 +2196,7 @@ function RecoveredDocumentEditor({
               aria-label={backLabel}
               onClick={requestClose}
             >
-              <DesktopIcon name="ArrowLeft" />
+              <DesktopIcon name="ArrowLeft" size="inherit" />
               <span className="document-crumb-name">
                 {backLabel.replace(/^Back to /, "")}
               </span>
