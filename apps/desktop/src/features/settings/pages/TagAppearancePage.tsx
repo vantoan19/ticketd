@@ -222,7 +222,7 @@ export function TagAppearancePage({
                   );
                   if (color) void setColor(color);
                 }}
-                className="flex flex-wrap gap-1.5 aria-disabled:opacity-60"
+                className="flex flex-wrap gap-1 aria-disabled:opacity-60"
               >
                 {ticketTagColors.map((color) => (
                   <RadioGroup.Item
