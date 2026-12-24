@@ -2797,11 +2797,11 @@ button.web-source-pill {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 12px;
+  gap: 4px 12px;
   max-width: var(--chat-column);
   min-height: 36px;
   margin-inline: auto;
-  padding-block: 6px;
+  padding-block: 8px;
 }
 .chat-subagent .chat-step-words[data-line] > .chat-subagent-title {
   flex: 0 1 auto;
@@ -2826,9 +2826,14 @@ button.web-source-pill {
 }
 
 /* A sub-agent's view: the brief the main agent gave it, in place of a message. */
+.chat-pane:has(> [data-chat-header]:not([data-chat-compact]))
+  .chat-subagent-telemetry
+  li:first-child {
+  display: none;
+}
 .chat-brief {
   margin: 0;
-  padding: 2px 0 2px 12px;
+  padding: 0 0 0 12px;
   display: flex;
   flex-direction: column;
   gap: 4px;

@@ -197,9 +197,7 @@ test("Enter opens a sub-agent's view: the path back, the brief, its own work and
   expect(
     screen.getByRole("button", { name: "Back to Main Chat" }),
   ).toBeTruthy();
-  expect(
-    screen.getByText("Asked by the main agent · Explore · Claude Haiku 5.5"),
-  ).toBeTruthy();
+  expect(screen.getByText("Asked by the main agent")).toBeTruthy();
   expect(
     screen.getByText(/^Find every way a request could get past/),
   ).toBeTruthy();
@@ -346,9 +344,7 @@ test("a nested sub-agent opens from its parent's view with the whole path back, 
     screen.getByRole("button", { name: "Back to Update the refund calls" }),
   ).toBeTruthy();
   expect(
-    screen.getByText(
-      "Asked by the sub-agent Update the refund calls · GPT-6.2",
-    ),
+    screen.getByText("Asked by the sub-agent Update the refund calls"),
   ).toBeTruthy();
   expect(
     screen.getByText("Codex doesn't report what a sub-agent was asked."),
