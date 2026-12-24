@@ -218,3 +218,14 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
+
+.inbox > .ui-pane-header .ui-button:hover {
+  color: var(--foreground);
+}
+.inbox-triage-card [data-triage-proof]:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.inbox-triage-card [data-triage-proof]:focus-visible {
+  outline-offset: 1px;
+}

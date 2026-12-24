@@ -78,8 +78,8 @@
   font-weight: 500;
 }
 .plan-latest-author > svg {
-  width: 20px;
-  height: 20px;
+  width: 14px;
+  height: 14px;
 }
 .plan-latest-new {
   display: inline-flex;
@@ -386,4 +386,16 @@
 }
 .plan-record-column .activity .activity-composer[data-open]:focus-within {
   box-shadow: none;
+}
+.plan-record-more button {
+  margin-top: 4px;
+  height: 32px;
+  padding: 0 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+}
+.plan-record-column .plan-latest-new {
+  line-height: var(--text-caption-line);
 }

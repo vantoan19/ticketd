@@ -32,7 +32,7 @@
 }
 .plan-overview :is(button, a, time[tabindex]):focus-visible {
   outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline-offset: 1px;
   box-shadow: none;
 }
 .plan-overview-progress-line {
@@ -122,4 +122,18 @@
   [data-slot="record-title"]
   > :is(svg, [data-slot="badge"]) {
   flex: none;
+}
+
+[aria-labelledby="plan-index-heading"]
+  .ui-card-summary
+  [data-plan-index-open]:focus-visible {
+  outline: 2px solid var(--ring);
+}
+[data-plan-details-body]
+  :is(.main-details-row, .main-details-section-toggle):focus-visible,
+.plan-map-foot button:focus-visible {
+  outline-offset: 1px;
+}
+.plan-map-foot > button:first-child:hover svg {
+  color: var(--foreground);
 }

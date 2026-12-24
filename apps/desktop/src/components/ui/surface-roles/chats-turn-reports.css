@@ -171,7 +171,7 @@ button.chat-files-summary.chat-steps {
   box-shadow: var(--shadow-border-base);
 }
 button.chat-files-summary.chat-steps:hover {
-  background: var(--hover);
+  background: var(--ghost-hover);
 }
 .chat-files-summary-label {
   color: var(--foreground);
