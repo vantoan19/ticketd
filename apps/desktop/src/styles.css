@@ -3321,6 +3321,13 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   right: 6px;
   box-shadow: 0 0 0 2px var(--surface);
   pointer-events: none;
+  --status-dot-size: 8px;
+}
+@media (pointer: fine) {
+  .shell-nav .ui-button {
+    width: 28px;
+    padding: 0;
+  }
 }
 .icon-button {
   display: inline-flex;
