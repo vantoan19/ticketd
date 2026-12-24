@@ -144,6 +144,12 @@ export function runsByDay(runs: AutomationRun[], now = Date.now()): RunDay[] {
 }
 
 /**
+ * More rows than this and a list is long: it scrolls, so its headings count
+ * their rows and what needs the person comes first.
+ */
+export const LONG_LIST = 12;
+
+/**
  * Runs under what they ask of the person: going now, waiting on them, or over.
  * A run that needed attention and was dismissed, run again or taken over is
  * over. `runs` arrive newest first, and the groups keep that order, except Now:
@@ -166,7 +172,11 @@ export function runsByNeed<Run extends AutomationRun>(runs: Run[]) {
         ]
       : members;
   };
-  return (["Now", "Needs you", "Earlier"] as const)
+  const order =
+    runs.length > LONG_LIST
+      ? (["Needs you", "Now", "Earlier"] as const)
+      : (["Now", "Needs you", "Earlier"] as const);
+  return order
     .map((label) => ({ label, runs: inGroup(label) }))
     .filter((group) => group.runs.length > 0);
 }

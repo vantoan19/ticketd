@@ -1,3 +1,4 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { ChevronDown, ChevronUp, RotateCcw } from "lucide-react";
 import { Alert, AlertActions, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -14,7 +15,6 @@ import {
   type ReactNode,
 } from "react";
 import { ReadingPlaceContext } from "./reading-place";
-import { CheckCheck, FileText, Paperclip } from "lucide-react";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Evidence } from "@/features/tickets/Evidence";
 import type { MentionTarget } from "@/features/tickets/Backlinks";
@@ -337,7 +337,7 @@ export function TicketPage({
           <DropdownMenuItem
             onSelect={() => setEvidenceRequest((count) => count + 1)}
           >
-            <CheckCheck aria-hidden="true" />
+            <DesktopIcon name="CheckCheck" size={14} />
             Evidence…
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -345,7 +345,7 @@ export function TicketPage({
               setFileAddRequest({ kind: "file", key: Date.now() })
             }
           >
-            <Paperclip aria-hidden="true" />
+            <DesktopIcon name="Paperclip" size={14} />
             File…
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -353,7 +353,7 @@ export function TicketPage({
               setFileAddRequest({ kind: "document", key: Date.now() })
             }
           >
-            <FileText aria-hidden="true" />
+            <DesktopIcon name="FileText" size={14} />
             Document…
           </DropdownMenuItem>
         </>
@@ -609,7 +609,6 @@ export function TicketPage({
         active={active && (!peeking || activityOpen)}
         trashed={ticket.trashed}
         select={select}
-        foldEmpty={!peeking}
         defaultView={tabPlan ? "all" : "updates"}
         composeOnOpen={composer.requested}
         latestNoteId={ticket.latest_update?.activity_id}

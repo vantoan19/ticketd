@@ -119,23 +119,23 @@ const hiddenBelow = (selector: string) => {
   return widths[0];
 };
 
-test("Permissions drops its label at 420px before the picker gives up the effort's word at 380px, keeping Ask before edits unclipped", () => {
+test("Permissions drops its label at 510px before the picker gives up the effort's word at 460px, keeping Ask before edits unclipped", () => {
   const permission = hiddenBelow(".chat-permission-label");
   const word = hiddenBelow(".chat-control-effort");
-  expect(word).toBe(380);
+  expect(word).toBe(460);
   expect(permission).toBeGreaterThan(word ?? 0);
-  expect(permission).toBe(420);
+  expect(permission).toBe(510);
   expect(css).toMatch(
     /\.chat-controls > \[data-control="permission"\]\s*\{[^}]*flex:\s*none;/,
   );
 });
 
-test("the bars show beside the effort word at every width and stay visible when the word hides below 380px", () => {
-  expect(css).not.toMatch(
-    /\[data-control\] \.effort-glyph \{\s*display: none;/,
+test("the effort's word stands alone and gives way to its bars below 460px", () => {
+  expect(css).toMatch(
+    /:has\(\.chat-control-effort:not\(:empty\)\) > \.effort-glyph \{\s*display: none;/,
   );
-  expect(css).toMatch(/\[data-control\] \.effort-glyph \{\s*display: block;/);
-  const narrow = /@container \(max-width: 380px\) \{([\s\S]*?\n)\}\n/.exec(css);
+  const narrow = /@container \(max-width: 460px\) \{([\s\S]*?\n)\}\n/.exec(css);
+  expect(narrow?.[1]).toMatch(/\.effort-glyph \{\s*display: block;/);
   expect(narrow?.[1]).toMatch(/\.chat-control-effort \{\s*display: none;/);
 });
 

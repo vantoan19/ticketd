@@ -125,7 +125,7 @@ export function AttachmentRow({
   const family =
     "family" in row ? row.family : fileType(file.original_filename).family;
   const facts = [
-    family !== "image" && fileCaption(file, pages),
+    fileCaption(file, pages),
     downloading ? "Downloading…" : storage,
   ]
     .filter(Boolean)

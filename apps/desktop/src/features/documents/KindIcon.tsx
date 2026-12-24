@@ -12,7 +12,8 @@ export function KindIcon({
   kind: string;
   status?: string | null | undefined;
 }) {
-  if (kind === "plan") return <DesktopIcon name="Layers" />;
-  if (kind === "document") return <DesktopIcon name="FileText" />;
+  if (kind === "plan") return <DesktopIcon name="Layers" size="inherit" />;
+  if (kind === "document")
+    return <DesktopIcon name="FileText" size="inherit" />;
   return <StatusIcon status={status || "Todo"} size={16} decorative />;
 }

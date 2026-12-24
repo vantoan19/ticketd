@@ -61,24 +61,22 @@
 .ticket-list.chat-pane > .ui-pane-header > .ui-pane-header-title > h1 {
   margin-inline-start: 0;
 }
-.ticket-list.chat-pane .ui-pane-header-actions .ui-button svg {
+.ticket-list.chat-pane
+  > .ui-pane-header[data-slot="pane-header"]
+  .ui-pane-header-actions
+  .ui-button
+  svg {
   width: 15px;
   height: 15px;
 }
 .ticket-list.chat-pane .ui-pane-header-title [data-slot="count"] {
-  margin-inline-start: 2px;
+  margin-inline-start: 4px;
 }
 .chats-workspace .chat-pane > .detail-header > .detail-title-group {
   gap: 8px;
 }
 .chats-workspace .chat-pane .detail-actions {
   gap: 2px;
-}
-.ticket-list.chat-pane
-  > .ui-pane-header:not([data-leading])
-  > .ui-pane-header-title
-  > [data-slot="count"] {
-  margin-inline-start: 0;
 }
 .ticket-list.chat-pane [data-chat-list-scope] {
   gap: 8px;
@@ -1523,25 +1521,32 @@ button.web-source-pill {
    Stop and Send. The composer is measured by the Chat tray (a query container)
    or, outside one, by its pane (data-width). The label goes just before the
    widest usual row would truncate: "✳ Extra high" beside "Ask before edits"
-   needs a 506px tray ("Full access" beside "✳ Medium" needs 462px). */
+   needs a 506px tray ("Full access" beside "✳ Medium" needs 462px), so the
+   label goes at 510px. */
 [data-control] .effort-glyph {
   display: block;
   flex: none;
 }
-@container (max-width: 420px) {
-  .chat-permission-label {
-    display: none;
-  }
-}
-:where([data-width~="max-420"]) .chat-permission-label {
+:where([data-width~="max-510"]) .chat-permission-label {
   display: none;
 }
-@container (max-width: 380px) {
+[data-control="model"]:has(.chat-control-effort:not(:empty)) > .effort-glyph {
+  display: none;
+}
+@container (max-width: 460px) {
+  [data-control="model"]:has(.chat-control-effort:not(:empty)) > .effort-glyph {
+    display: block;
+  }
   [data-control] .chat-control-effort {
     display: none;
   }
 }
-:where([data-width~="max-400"]) [data-control] .chat-control-effort {
+:where([data-width~="max-460"])
+  [data-control="model"]:has(.chat-control-effort:not(:empty))
+  > .effort-glyph {
+  display: block;
+}
+:where([data-width~="max-460"]) [data-control] .chat-control-effort {
   display: none;
 }
 .chat-pick-option {
@@ -1575,6 +1580,21 @@ button.web-source-pill {
   gap: 0;
   max-height: var(--radix-popover-content-available-height);
   overflow-y: auto;
+}
+.chat-picker-left {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 8px 0 16px;
+}
+.chat-picker-left > span {
+  flex: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .chat-picker-head {
   flex: none;
@@ -1719,7 +1739,7 @@ button.web-source-pill {
   min-height: 0;
 }
 .chat-picker[data-switch] .chat-picker-body:not(:has(> [data-slot="alert"])) {
-  height: 272px;
+  height: 348px;
 }
 .chat-picker-models {
   display: flex;
@@ -2344,14 +2364,14 @@ button.web-source-pill {
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
   width: 100%;
   min-width: 0;
-  max-width: 640px;
+  max-width: var(--chat-column);
   margin: 0 auto;
 }
 .chat-new h2 {
-  margin-bottom: 4px;
+  margin-bottom: 8px;
   text-wrap: balance;
 }
 /* Worktree adds a third trailing control. Give the harness its own line if
@@ -2370,9 +2390,6 @@ button.web-source-pill {
 }
 .chat-new .chat-composer textarea {
   min-height: 76px;
-}
-.chat-new > div + div {
-  padding-top: 10px;
 }
 .chat-new-usage-row > [data-slot="button"][data-size="compact-wrap"] {
   margin-inline-start: -6px;
@@ -2430,16 +2447,33 @@ button.web-source-pill {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  margin-top: -4px;
+  margin-top: -8px;
+}
+.chat-new .chat-chips .ui-button {
+  gap: 8px;
+  height: 28px;
+  min-height: 28px;
+  padding-inline: 8px;
+}
+.chat-new .chat-chips .ui-button svg {
+  width: 14px;
+  height: 14px;
+}
+.chat-new .chat-chips .ui-button .lucide-chevron-down {
+  width: 12px;
+  height: 12px;
 }
 @media (pointer: fine) {
   .chat-new .chat-chips {
-    margin-inline-start: -6px;
+    margin-inline-start: -8px;
   }
-  .chat-new .chat-chips > [data-size="xs"],
-  .chat-new .chat-chips > div > [data-size="xs"] {
-    height: 28px;
-    padding-inline: 6px;
+}
+@media (max-width: 640px) {
+  .chat-new .chat-chips {
+    gap: 2px;
+  }
+  .chat-new .chat-chips .ui-button {
+    gap: 4px;
   }
 }
 /* The bottom inset keeps the link button's focus ring off the transcript. */
@@ -2832,7 +2866,8 @@ button.web-source-pill {
 .chat-suggestions {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+  margin-top: 16px;
 }
 .chat-suggestions h3 {
   margin: 0;

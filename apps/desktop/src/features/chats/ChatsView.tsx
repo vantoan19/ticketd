@@ -20,6 +20,9 @@ import {
   BellOff,
   MessagesSquare,
   Trash2,
+  Search,
+  PanelLeftClose,
+  SquarePen,
 } from "@/features/chats/icons";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -835,7 +838,7 @@ export function ChatsView({
                 label="Search Chats"
                 onClick={() => setSearchOpen(true)}
               >
-                <DesktopIcon name="Search" />
+                <Search size={15} />
               </IconButton>
             )}
             {!single && !beside && (
@@ -846,12 +849,12 @@ export function ChatsView({
                 aria-controls={listId}
                 onClick={toggleList}
               >
-                <DesktopIcon name="PanelLeftClose" />
+                <PanelLeftClose size={15} />
               </IconButton>
             )}
             {!searchOpen && (
               <IconButton label="New Chat" onClick={startNew}>
-                <DesktopIcon name="SquarePen" />
+                <SquarePen size={15} />
               </IconButton>
             )}
           </>

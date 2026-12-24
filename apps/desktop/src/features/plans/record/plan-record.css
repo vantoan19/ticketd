@@ -315,3 +315,35 @@
 .plan-record-column .activity-composer-idle [data-slot="kbd"] {
   color: var(--muted-foreground);
 }
+
+/* A narrow main pane, such as beside Tabs: tighter sections and Latest card. */
+:where([data-width~="max-640"]) .plan-record-column {
+  gap: 32px;
+}
+:where([data-width~="max-519"]) .plan-record-column .plan-latest-card {
+  padding: 12px;
+}
+:where([data-width~="max-519"]) .plan-record-column .plan-latest-brief {
+  padding-inline-start: 0;
+}
+:where([data-width~="max-519"]) .plan-record-column .plan-latest-jump {
+  white-space: nowrap;
+}
+.plan-record-column .activity-composer {
+  border: 1px solid var(--input);
+  border-radius: var(--radius-card);
+  background: var(--background);
+  box-shadow: none;
+}
+.plan-record-column .activity-composer:focus-within {
+  border-color: var(--ring);
+  outline: 1px solid var(--ring);
+}
+.plan-record-column .activity-composer kbd {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+}
+.plan-record-column .activity [data-slot="segmented-control"] {
+  box-shadow: none;
+}
