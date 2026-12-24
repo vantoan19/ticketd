@@ -15,15 +15,20 @@ const IMAGE_LIMIT = 5 * 1024 * 1024;
 const HTML_LIMIT = 2 * 1024 * 1024;
 /** A PDF is read whole for its first page, so only the smaller ones get a still. */
 const PDF_LIMIT = 8 * 1024 * 1024;
+/** An SVG is read whole into its still's address, so only the small ones get one. */
+const SVG_STILL_LIMIT = 512 * 1024;
 /** The first page is drawn this wide: the paper in a card is 109px, at 2x with room. */
 const PAPER_WIDTH = 240;
 const PAPER_MAX_HEIGHT = 480;
 const IMAGE = /\.(png|jpe?g|gif|webp|bmp)$/i;
 const HTML = /\.html?$/i;
 const PDF = /\.pdf$/i;
+const SVG = /\.svg$/i;
 
 /** What a card could show in place of its tile, from the file alone. */
-export function stillKind(file: Attachment): "image" | "html" | "pdf" | null {
+export function stillKind(
+  file: Attachment,
+): "image" | "svg" | "html" | "pdf" | null {
   if (
     file.kind !== "local_snapshot" ||
     file.quarantined ||
@@ -37,6 +42,8 @@ export function stillKind(file: Attachment): "image" | "html" | "pdf" | null {
     return "html";
   if (PDF.test(file.original_filename) && file.size_bytes <= PDF_LIMIT)
     return "pdf";
+  if (SVG.test(file.original_filename) && file.size_bytes <= SVG_STILL_LIMIT)
+    return "svg";
   return null;
 }
 
@@ -66,6 +73,7 @@ let retryNumber = 0;
 const KEPT = 8;
 const kept = new Map<string, string | null>();
 const keptPages = new Map<string, { url: string; pages: number }>();
+const keptSvgs = new Map<string, string>();
 const waiting: Array<() => void> = [];
 let running = 0;
 
@@ -159,6 +167,31 @@ async function pdfStill(
   keptPages.set(key, still);
   if (keptPages.size > KEPT) keptPages.delete(keptPages.keys().next().value!);
   return still;
+}
+
+/**
+ * A stored SVG as a picture, on the same terms as the viewer (`SvgStage`): read
+ * as text and drawn by an `<img>` from a data address, so no script runs and
+ * nothing loads. It is never put in the page as markup.
+ */
+async function svgStill(
+  workspace: string,
+  id: string,
+  locator: string,
+  cancelled: () => boolean,
+) {
+  const key = `${workspace}/${id}/${locator}`;
+  const had = keptSvgs.get(key);
+  if (had) return had;
+  const source = await scheduleStillRead(
+    () => attachments.text(workspace, id),
+    cancelled,
+  );
+  if (source === undefined) return null;
+  const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(source)}`;
+  keptSvgs.set(key, url);
+  if (keptSvgs.size > KEPT) keptSvgs.delete(keptSvgs.keys().next().value!);
+  return url;
 }
 
 function loadPicture(
@@ -262,11 +295,13 @@ export function useStill(
     !purged(file) &&
     !HTML.test(file.original_filename) &&
     !PDF.test(file.original_filename) &&
+    !SVG.test(file.original_filename) &&
     ["text", "code", "table", "file"].includes(
       fileType(file.original_filename).family,
     );
   const kind =
     (candidate === "image" ||
+    candidate === "svg" ||
     formats === "all" ||
     formats === "all-with-text" ||
     (candidate === "pdf" && formats === "picture-or-pdf")
@@ -296,6 +331,24 @@ export function useStill(
     const { signal } = controller;
     void (async () => {
       const workspace = await cardWorkspace();
+      if (kind === "svg") {
+        const url = await svgStill(
+          workspace,
+          id,
+          locator,
+          () => signal.aborted,
+        );
+        if (signal.aborted || !url) return;
+        const picture: PictureStill = {
+          kind: "image",
+          url,
+          loaded: false,
+          onLoad: () => setStill({ ...picture, loaded: true }),
+          onError: () => setStill(null),
+        };
+        setStill(picture);
+        return;
+      }
       if (kind === "pdf") {
         const page = await pdfStill(workspace, id, locator, signal);
         if (!signal.aborted && page) setStill({ kind, ...page });
