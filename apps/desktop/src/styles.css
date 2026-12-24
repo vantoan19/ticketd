@@ -4618,6 +4618,9 @@ kbd,
 }
 /* The narrow window's navigation buttons stay quieter than the pane's own. */
 .shell-nav .ui-button-ghost {
+  color: var(--muted-foreground);
+}
+.detail-header .shell-nav .ui-button-ghost {
   color: var(--foreground);
 }
 
