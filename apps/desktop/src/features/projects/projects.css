@@ -329,12 +329,18 @@
   font-weight: 400;
 }
 .checkout-note {
+  display: inline-flex;
   flex: none;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-[aria-labelledby="projects-heading"] .checkout-actions .ui-button {
+[aria-labelledby="projects-heading"]
+  .checkout-actions
+  .ui-button[data-size^="icon"] {
   width: 28px;
   min-width: 28px;
 }
