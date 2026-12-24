@@ -233,10 +233,13 @@
   align-items: center;
   gap: 8px;
   height: 36px;
-  min-height: 36px;
   /* The 6px above a group is its margin-top, which the header's motion opens and
      closes with its height (row-motion `gap`); the first header has none. */
   padding: 0 10px 0 16px;
+}
+/* The header's height comes from its title, so the motion can still close it. */
+.ticket-group-header h2 {
+  padding-block: 8px;
 }
 .ticket-group-header svg {
   flex: none;

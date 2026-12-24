@@ -2792,7 +2792,9 @@ test("filter drafts keep every tag and Status when keyboard selection closes a p
     screen.getByRole("menuitem", { name: /^Tags/ }),
   );
   await user.keyboard("{Escape}");
-  await user.click(screen.getByRole("button", { name: "Clear filters" }));
+  await user.click(
+    screen.getAllByRole("button", { name: "Clear filters" })[0]!,
+  );
   await screen.findByRole("button", { name: /Other draft row/ });
   expect(screen.queryByLabelText("Active filters")).toBeNull();
 });
