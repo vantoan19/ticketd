@@ -4867,6 +4867,54 @@ button.web-source-pill {
     gap: 4px;
   }
 }
+/* A narrow New Chat names its Account row by one word; the menu says which. */
+@media (max-width: 640px) {
+  .chats-workspace .chat-pane .chat-new .chat-chips [aria-label^="Account:"] {
+    > span {
+      display: none;
+    }
+    &::after {
+      content: "Account";
+      font-size: var(--text-ui);
+    }
+    > .lucide-chevron-down {
+      order: 2;
+    }
+  }
+  .chats-workspace .chat-pane .chat-linked {
+    padding-inline: 16px;
+  }
+  .chats-workspace .chat-pane .chat-linked > div {
+    margin-inline-start: -8px;
+  }
+  .chats-workspace
+    .chat-pane
+    .detail-title-group
+    > .ui-return-crumb
+    > .ui-button,
+  .chats-workspace .chat-pane .detail-title-group > .ui-button {
+    height: 30px;
+    gap: 8px;
+  }
+  .chats-workspace .chat-pane .detail-title-group > .ui-button {
+    width: 30px;
+  }
+}
+@media (max-width: 360px) {
+  .chats-workspace
+    .chat-pane
+    .chat-new
+    .chat-chips
+    [aria-label^="Account:"]::after {
+    content: none;
+  }
+}
+.chat-linked .chat-chip .ui-reference,
+.chat-linked .chat-chip,
+.chat-linked .chat-chip > button {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
 @media (max-height: 620px) {
   .chats-workspace .chat-pane .chat-new {
     padding-top: 36px;

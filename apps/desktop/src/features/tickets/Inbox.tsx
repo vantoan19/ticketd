@@ -537,6 +537,11 @@ function SyncRow({
   );
 }
 
+const CONFLICT_GROUP = "Changed on two computers";
+/** More than this many conflicts make their own group, showing the newest. */
+const GROUPED_CONFLICTS = 3;
+const slug = (group: string) => group.replaceAll(" ", "-").toLowerCase();
+
 /**
  * The Inbox (DESIGN.md section 9, S08): the list half of a triage split. An
  * entry opens its ticket in the detail pane beside it, so several can be
@@ -799,8 +804,13 @@ function InboxContent({
   const unreadWaiting = projection.waitingChats.filter(chatUnseen);
   const unreadCount =
     unreadShown.length + unreadSync.length + unreadWaiting.length;
+  // Many records from one sync share a group, so they do not bury the rest.
+  const conflicts = syncShown.filter((entry) => entry.conflict);
+  const together = conflicts.length > GROUPED_CONFLICTS;
+  const [allConflicts, setAllConflicts] = useState(false);
   const grouped = new Map<string, (Entry | SyncEntry)[]>([
     ["Needs you", []],
+    [CONFLICT_GROUP, []],
     ["Updates", []],
     ["Earlier", []],
   ]);
@@ -808,11 +818,13 @@ function InboxContent({
     b.timestamp.localeCompare(a.timestamp),
   )) {
     const group =
-      "summary" in entry
-        ? attentionGroup(entry, new Date(now))
-        : needsYou(entry, projection, new Date(now))
-          ? "Needs you"
-          : attentionGroup(entry, new Date(now));
+      together && "summary" in entry && entry.conflict
+        ? CONFLICT_GROUP
+        : "summary" in entry
+          ? attentionGroup(entry, new Date(now))
+          : needsYou(entry, projection, new Date(now))
+            ? "Needs you"
+            : attentionGroup(entry, new Date(now));
     grouped.get(group)?.push(entry);
   }
   grouped.get("Needs you")?.sort((a, b) => {
@@ -1275,9 +1287,15 @@ function InboxContent({
             />
           ))}
         {groups.map(([group, items]) => (
-          <section key={group} aria-labelledby={`inbox-group-${group}`}>
-            <h2 id={`inbox-group-${group}`} data-sticky-group-heading>
-              {group === "Needs you" && <StatusDot tone="attention" size={6} />}
+          <section
+            key={group}
+            className={group === CONFLICT_GROUP ? "inbox-conflicts" : undefined}
+            aria-labelledby={`inbox-group-${slug(group)}`}
+          >
+            <h2 id={`inbox-group-${slug(group)}`} data-sticky-group-heading>
+              {(group === "Needs you" || group === CONFLICT_GROUP) && (
+                <StatusDot tone="attention" size={6} />
+              )}
               {group}
               <Count>
                 {items.reduce(
@@ -1288,6 +1306,15 @@ function InboxContent({
                   (hiddenCounts.get(group) ?? 0) +
                   (group === "Needs you" ? projection.waitingChats.length : 0)}
               </Count>
+              {group === CONFLICT_GROUP && (
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  onClick={() => setReviewing(conflicts[0]!.conflict!)}
+                >
+                  Review all…
+                </Button>
+              )}
             </h2>
             <ul className="inbox-entries">
               {group === "Needs you" &&
@@ -1335,7 +1362,10 @@ function InboxContent({
                     }
                   />
                 ))}
-              {items.map((e) => {
+              {(group === CONFLICT_GROUP && !allConflicts
+                ? items.slice(0, GROUPED_CONFLICTS)
+                : items
+              ).map((e) => {
                 if ("summary" in e)
                   return (
                     <SyncRow
@@ -1343,6 +1373,9 @@ function InboxContent({
                       arriving={arrivals.has(String(e.id))}
                       entry={{
                         ...e,
+                        ...(group === CONFLICT_GROUP && {
+                          summary: `${e.fields} · also changed on another computer`,
+                        }),
                         read:
                           sync.entries.find((entry) => entry.id === e.id)
                             ?.read ?? e.read,
@@ -1442,6 +1475,17 @@ function InboxContent({
                 );
               })}
             </ul>
+            {group === CONFLICT_GROUP &&
+              !allConflicts &&
+              items.length > GROUPED_CONFLICTS && (
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  onClick={() => setAllConflicts(true)}
+                >
+                  {`Show ${items.length - GROUPED_CONFLICTS} more`}
+                </Button>
+              )}
           </section>
         ))}
         {more && (

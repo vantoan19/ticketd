@@ -24,6 +24,8 @@ export type SyncEntry = {
   read: boolean;
   /** Present on a conflict: opening the entry opens its comparison. */
   conflict?: ConflictSummary;
+  /** The fields a conflict holds, in words. */
+  fields?: string;
   target?: { kind: "document" | "attachment_tags"; id: string };
   icon: "review" | "dependency" | "file";
   /**
@@ -34,11 +36,17 @@ export type SyncEntry = {
 };
 
 export function fromConflict(conflict: ConflictSummary): SyncEntry {
+  const fields = fieldList(
+    conflict.kind,
+    conflict.fields,
+    conflict.field_labels,
+  );
   return {
     id: conflict.id,
     reference: conflict.reference,
     title: conflict.title,
-    summary: `Needs review · ${fieldList(conflict.kind, conflict.fields, conflict.field_labels)} changed on two desktops`,
+    summary: `Needs review · ${fields} changed on two desktops`,
+    fields,
     timestamp: conflict.detected_at,
     read: conflict.read,
     conflict,

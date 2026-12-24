@@ -440,3 +440,25 @@
     margin-inline-start: 4px;
   }
 }
+
+/* Records that changed on two computers. */
+.inbox-conflicts h2 > .ui-button {
+  margin-inline-start: auto;
+  height: 28px;
+  min-height: 28px;
+  padding-inline: 8px;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.inbox-conflicts > .ui-button {
+  height: 28px;
+  min-height: 28px;
+  margin: 4px 0 0 44px;
+  padding-inline: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}

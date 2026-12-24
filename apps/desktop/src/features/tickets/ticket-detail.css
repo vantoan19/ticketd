@@ -1153,6 +1153,8 @@
 .ticket-detail .floating-edit-status {
   width: auto;
   padding-inline: 4px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .ticket-detail .floating-edit-status:empty + .floating-edit-tools {
   border-inline-start: 0;

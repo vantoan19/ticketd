@@ -4876,10 +4876,18 @@ kbd,
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  white-space: normal;
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A narrow palette gives the words around a match a second line. */
+@media (max-width: 540px) {
+  .ui-palette-passage {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
 }
 [data-variant="palette"] [data-slot="command-item"]:has(.ui-palette-passage) {
   align-items: flex-start;

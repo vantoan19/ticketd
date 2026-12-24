@@ -4,6 +4,7 @@ import { ArrivingGroup } from "./ArrivingGroup";
 import { FoldingGroup } from "./FoldingGroup";
 import { useFoldedRows, useMoreBelow, useRecentFirst } from "./use-folded-rows";
 import { useInboxAttention } from "@/features/tickets/use-inbox-attention";
+import { useSyncStatus } from "@/features/sync/sync-status";
 import {
   DesktopIcon,
   type DesktopIconName,
@@ -438,7 +439,10 @@ export function WorkspaceSidebar({
       },
     );
   };
-  const needsCount = attention?.needsCount ?? 0;
+  // Many records changed on two computers wait as one group in the Inbox.
+  const conflictGroup =
+    (useSyncStatus().status?.needs_review?.length ?? 0) > 3 ? 1 : 0;
+  const needsCount = (attention?.needsCount ?? 0) + conflictGroup;
   const unread = (counts?.unread_inbox ?? 0) > 0;
   const inboxLabel = needsCount
     ? `Inbox, ${needsCount} ${needsCount === 1 ? "needs" : "need"} you`

@@ -114,6 +114,28 @@ test("a conflict is an Inbox entry that opens the comparison", async () => {
   expect(syncReview.setRead).toHaveBeenCalledWith(["guid-12"], true);
 });
 
+test("more than three conflicts share a group that opens the rest and reviews all", async () => {
+  vi.mocked(syncReview.conflicts).mockResolvedValue(
+    [1, 2, 3, 4].map((n) => ({
+      ...conflict,
+      id: `guid-${n}`,
+      title: `Record ${n}`,
+      detected_at: hours(n),
+    })),
+  );
+  open();
+  const group = within(
+    await screen.findByRole("region", {
+      name: /Changed on two computers/,
+    }),
+  );
+  expect(group.getAllByRole("listitem")).toHaveLength(3);
+  fireEvent.click(group.getByRole("button", { name: "Show 1 more" }));
+  expect(group.getAllByRole("listitem")).toHaveLength(4);
+  fireEvent.click(group.getByRole("button", { name: "Review all…" }));
+  expect(screen.getByRole("dialog", { name: "Review changes" })).toBeTruthy();
+});
+
 test.each([
   { outcome: "removes its row when no fields remain", newField: false },
   {

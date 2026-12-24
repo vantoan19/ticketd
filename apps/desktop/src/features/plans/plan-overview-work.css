@@ -379,7 +379,11 @@
   -webkit-line-clamp: 2;
 }
 .plan-overview[data-layout="single"][data-width~="max-640"]
-  .plan-overview-work-heading {
+  .plan-overview-work-heading,
+.plan-overview[data-layout="single"][data-width~="max-640"]
+  .plan-overview-folded-section
+  > [data-slot="disclosure"]
+  > .ui-disclosure-trigger {
   margin-top: 28px;
 }
 .plan-overview[data-layout="single"][data-width~="max-430"] {
