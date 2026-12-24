@@ -469,6 +469,7 @@ function TicketListBody({
   const anchorReference = selected ?? selectedOverride;
   const availabilityShortcuts = !trash &&
     navigation.kind === "all" &&
+    !navigation.plan &&
     !bare && (
       <div
         role="group"
