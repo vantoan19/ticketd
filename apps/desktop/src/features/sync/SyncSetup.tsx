@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Cloud, Download, ExternalLink, Upload } from "lucide-react";
+import { Cloud, Download, Upload } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -296,7 +296,7 @@ function WhereItSyncs({
                       }
                     >
                       Connect Google Drive
-                      <ExternalLink aria-hidden="true" />
+                      <DesktopIcon name="ExternalLink" size="inherit" />
                     </Button>
                   </>
                 }
