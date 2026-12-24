@@ -310,7 +310,8 @@
   gap: 2px 8px;
 }
 .settings-page
+  .settings-page-column
   .project-instructions-editor.project-instructions-editor
-  > .settings-section {
+  > .settings-section.settings-section {
   margin-block-start: 0;
 }
