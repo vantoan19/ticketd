@@ -86,7 +86,7 @@ export function DocumentRail({
                     ?.focus({ preventScroll: true });
                 }}
               >
-                <DesktopIcon name="ChevronUp" />
+                <DesktopIcon name="ChevronUp" size={14} />
               </IconButton>
             )}
             {!folds.allFolded && (
