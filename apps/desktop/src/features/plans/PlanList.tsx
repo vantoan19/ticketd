@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type ComponentProps,
 } from "react";
 import { ArchiveRestore, Layers } from "lucide-react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -34,7 +35,11 @@ import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import type { FailureDescription } from "@/lib/api/describe-failure";
 import { PlanRowMenu } from "./PlanRowMenu";
 import { PlanIndexRow, PlanIndexRowSkeleton } from "./PlanIndexRow";
-import { usePlanIndexData, type PlanIndexData } from "./plan-index-data";
+import {
+  usePlanAgents,
+  usePlanIndexData,
+  type PlanIndexData,
+} from "./plan-index-data";
 import "./plan-index.css";
 /**
  * The Plans page (DESIGN.md section 10): a management page with "New Plan"
@@ -265,6 +270,7 @@ function PlanIndexRows({
   pending: string;
   reactivate: (plan: Plan) => Promise<void>;
 }) {
+  const agents = usePlanAgents();
   const [observations, setObservations] = useState(
     () => new Map<string, RowObservation>(),
   );
@@ -325,6 +331,7 @@ function PlanIndexRows({
         onOpen={() => onOpen(id)}
         focus={focus.item(id)}
         observe={observe}
+        agents={agents.get(id)}
       >
         {archived && (
           <span className="plan-index-action">
@@ -389,6 +396,7 @@ function ReadPlanIndexRow({
   onOpen,
   focus,
   observe,
+  agents,
   children,
 }: {
   plan: Plan;
@@ -397,6 +405,7 @@ function ReadPlanIndexRow({
   onOpen: () => void;
   focus: GroupedListItemProps;
   observe: (id: string, row: RowObservation) => void;
+  agents: ComponentProps<typeof PlanIndexRow>["agents"];
   children: ReactNode;
 }) {
   const { value, failure, retry, current } = usePlanIndexData(plan.id);
@@ -423,6 +432,7 @@ function ReadPlanIndexRow({
             data={value ?? unknownPlanData}
             onOpen={onOpen}
             focus={focus}
+            agents={agents}
           >
             {children}
           </PlanIndexRow>
