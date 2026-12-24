@@ -34,6 +34,6 @@
   }
 }
 
-.ui-menu [data-slot="dropdown-menu-check"] > svg {
+.ui-menu [data-slot="dropdown-menu-check"] svg {
   color: var(--foreground);
 }

@@ -300,7 +300,7 @@ function DropdownMenuShortcut({
       data-slot="dropdown-menu-shortcut"
       aria-hidden={ariaHidden}
       className={cn(
-        "ml-auto shrink-0 pl-3 font-mono text-xs tracking-normal tabular-nums text-(--disabled-foreground)",
+        "ml-auto shrink-0 pl-3 text-xs font-medium tracking-normal tabular-nums text-(--disabled-foreground)",
         className,
       )}
       {...props}
