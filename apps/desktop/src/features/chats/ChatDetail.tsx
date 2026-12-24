@@ -1660,11 +1660,11 @@ function Conversation({
               </Button>
             </div>
           ) : trashed ? (
-            <p className="chat-line">
-              <Trash2 size={14} aria-hidden />
+            <p className="chat-line chat-trash-notice">
+              <Trash2 size={16} aria-hidden />
               <span>
-                In Trash. It was stopped; its history, queued messages and files
-                are kept. Restoring never re-runs anything.
+                In Trash. History, queued messages and files are kept. Restoring
+                won’t restart any work.
               </span>
             </p>
           ) : !chat.has_composer ? (
@@ -3066,6 +3066,7 @@ export function ChatDetail({
           {!view && chat?.retention === "archived" && (
             <Button
               size="sm"
+              data-retention-action="unarchive"
               onClick={() =>
                 retain("unarchive the Chat", () => client.unarchive(id))
               }
@@ -3076,6 +3077,7 @@ export function ChatDetail({
           {!view && chat?.retention === "trashed" && (
             <Button
               size="sm"
+              data-retention-action="restore"
               onClick={() =>
                 retain("restore the Chat", () => client.restore(id))
               }

@@ -183,7 +183,7 @@ test("a running plan lives in the dock; an unfinished one becomes a card that sa
   ).not.toBeNull();
   fireEvent.click(saveButton);
   const dialog = await screen.findByRole("dialog");
-  expect(dialog.textContent).toContain("only finished steps are checked");
+  expect(dialog.textContent).toContain("Only completed steps will be checked");
   fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
   await waitFor(() => expect(client.savedDocuments).toHaveLength(1));
   expect(save).toHaveBeenCalledWith(
