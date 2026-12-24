@@ -317,6 +317,15 @@
   flex-shrink: 0;
 }
 
+/* A long report: headings and tables at 14/20, lists a little more open. */
+.activity-note .markdown-document :is(h3, table, td, td .ui-reference) {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.activity-note .markdown-document li {
+  line-height: 22px;
+}
+
 /* In the timeline a picture stops at 240px tall; a click opens the viewer. */
 .activity-note .markdown-image img {
   max-height: 240px;

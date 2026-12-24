@@ -237,7 +237,8 @@
   color: var(--foreground);
 }
 
-/* A page that waits for an answer: an amber dot where Close is, so the tab keeps its width. */
+/* A mark where Close is, so the tab keeps its width: an amber dot for a page that
+   waits for an answer, a hollow ring for text that is not saved. */
 .tabs-tab[data-mark] {
   color: var(--foreground);
 }
@@ -259,6 +260,17 @@
   margin: auto;
   border-radius: var(--radius-pill);
   background: var(--icon-caution);
+}
+
+.tabs-tab[data-mark="unsaved"]:not(:hover, :focus-within)
+  .tabs-tab-close::after,
+.tabs-list-state .tabs-mark {
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--icon-foreground);
+  border-radius: var(--radius-pill);
+  background: none;
 }
 
 .tabs-tab-close:focus-visible {
@@ -342,6 +354,9 @@
 }
 
 .tabs-list-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   flex: none;
   color: var(--muted-foreground);
   font-size: var(--text-meta);

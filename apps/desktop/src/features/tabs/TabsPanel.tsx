@@ -43,7 +43,7 @@ export type TabsPanelItem = {
   icon?: ReactNode;
   tooltip?: string;
   /** Something in this tab waits for the person, even while another tab is open. */
-  mark?: "asks" | undefined;
+  mark?: "asks" | "unsaved" | undefined;
   /** The row's name in the All tabs list, when the tab's short title does not say enough. */
   listName?: ReactNode;
   /** What is happening in the tab, shown at the end of its row in the All tabs list. */
@@ -130,6 +130,11 @@ function TabContextMenu({
     </>
   );
 }
+
+const MARK_DESCRIPTION = {
+  asks: "Waits for your answer",
+  unsaved: "Not saved",
+};
 
 /**
  * Shared right-hand Tabs panel shell (`520px` default, `[410, canvas - 480]` clamped).
@@ -470,9 +475,7 @@ export function TabsPanel({
                 aria-selected={isActive}
                 aria-controls={panelBodyId}
                 aria-describedby={tab.preview ? `${baseId}-preview` : undefined}
-                aria-description={
-                  tab.mark === "asks" ? "Waits for your answer" : undefined
-                }
+                aria-description={tab.mark && MARK_DESCRIPTION[tab.mark]}
                 className="tabs-tab-trigger"
                 onClick={(event) => {
                   const now = performance.now();
@@ -628,7 +631,13 @@ export function TabsPanel({
                       </span>
                       {(tab.listState ?? tab.mark) && (
                         <span className="tabs-list-state">
-                          {tab.listState ?? "Waits for you"}
+                          {tab.mark === "unsaved" && (
+                            <span className="tabs-mark" aria-hidden="true" />
+                          )}
+                          {tab.listState ??
+                            (tab.mark === "unsaved"
+                              ? "Not saved"
+                              : "Waits for you")}
                         </span>
                       )}
                     </DropdownMenuRadioItem>

@@ -1492,7 +1492,7 @@ button.chat-steps:hover .chat-step-command {
 .chat-started {
   color: var(--muted-foreground);
   font-size: var(--text-ui);
-  line-height: 20px;
+  line-height: var(--text-ui-line);
 }
 .chat-started .chat-row-icon {
   color: var(--muted-foreground);

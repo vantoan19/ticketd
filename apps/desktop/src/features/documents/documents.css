@@ -307,11 +307,23 @@
   display: flex;
   flex: none;
 }
-.document-list-pin,
-.document-list li > [data-restore] {
+.document-list-pin {
   position: absolute;
   right: 4px;
   bottom: 4px;
+}
+/* A trashed row's one action sits in the middle of the row. */
+.document-list li > [data-restore] {
+  position: absolute;
+  top: 0;
+  right: 8px;
+  bottom: 0;
+  margin-block: auto;
+  padding-inline: 12px;
+  gap: 8px;
+}
+.document-list li > .document-list-content:has(+ [data-restore]) {
+  padding-right: 64px;
 }
 .documents-list-view .document-list li .document-list-pin {
   top: 6px;
@@ -351,10 +363,6 @@
   color: var(--foreground);
 }
 .document-list [data-has-tag-preview] .document-list-pin {
-  bottom: auto;
-  top: 4px;
-}
-.document-list [data-has-tag-preview] > [data-restore] {
   bottom: auto;
   top: 4px;
 }
@@ -748,7 +756,44 @@
   min-width: 0;
 }
 .document-trash-notice {
-  margin-bottom: 24px;
+  margin-bottom: 17px;
+}
+.document-trash-notice ~ .document-meta + .document-body {
+  margin-top: 8px;
+}
+/* A trashed Document links nowhere, and its end line still closes it. */
+.document-trash-notice ~ .document-end:empty {
+  display: flex;
+}
+/* In Trash the list's crumb and name share one quiet line. */
+.documents-list-head .ui-pane-header:has(> .ui-return-crumb) {
+  gap: 4px;
+  padding-inline: 8px;
+}
+.documents-list-head .ui-return-crumb-origin {
+  color: inherit;
+}
+.document-trash-notice ~ .document-meta .document-tag-controls .ui-button {
+  color: var(--muted-foreground);
+}
+.documents-list-head .ui-return-crumb {
+  gap: 4px;
+}
+.documents-list-head .ui-return-crumb > .ui-button:not(:last-child) {
+  padding-inline-end: 8px;
+  color: var(--icon-foreground);
+}
+.documents-list-head .ui-return-crumb > span {
+  margin-inline-end: 4px;
+}
+.documents-list-head .ui-return-crumb ~ .ui-pane-header-title > h1 {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
+.document-return .ui-button svg {
+  width: 14px;
+  height: 14px;
 }
 /* One row, as a Ticket in Trash says it. */
 .document-main .document-trash-notice .ui-notice,

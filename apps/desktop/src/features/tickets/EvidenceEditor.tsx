@@ -57,6 +57,7 @@ export function EvidenceEditor({
   } = editor;
   return (
     <DialogShell
+      size="sm"
       open={!readOnly && composing}
       onOpenChange={setComposing}
       onCancel={() => {
@@ -94,7 +95,7 @@ export function EvidenceEditor({
     >
       {dialogError && <FailureAlert size="compact" failure={dialogError} />}
       {children}
-      <fieldset disabled={pending}>
+      <fieldset className="evidence-fields" disabled={pending}>
         <FieldGroup>
           <Field>
             <FieldLabel htmlFor={`${formId}-type`}>Type</FieldLabel>

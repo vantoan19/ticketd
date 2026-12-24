@@ -97,7 +97,9 @@
   .codex-account-row > [data-slot="icon-tile"] {
     display: none;
   }
-  .settings-page .codex-accounts .settings-list-row.codex-account-row {
+  .settings-page
+    .codex-accounts:has(.account-columns)
+    .settings-list-row.codex-account-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto;
     align-items: center;
@@ -105,7 +107,7 @@
     padding-inline: 12px;
   }
   .settings-page
-    .codex-accounts
+    .codex-accounts:has(.account-columns)
     .codex-account-row
     > :is(
       .settings-list-row-main,
@@ -118,13 +120,13 @@
     max-width: none;
   }
   .settings-page
-    .codex-accounts
+    .codex-accounts:has(.account-columns)
     .codex-account-row
     > .settings-list-row-detail {
     justify-self: end;
   }
   .settings-page
-    .codex-accounts
+    .codex-accounts:has(.account-columns)
     .codex-account-row
     > .settings-list-row-detail
     .ui-button {

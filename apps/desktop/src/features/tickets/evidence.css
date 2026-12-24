@@ -660,3 +660,8 @@
   width: 12px;
   height: 12px;
 }
+
+/* The evidence form's footer note starts at the left, as in Desktop 73. */
+.ui-dialog:has(.evidence-fields) .dialog-shell-note {
+  text-align: start;
+}

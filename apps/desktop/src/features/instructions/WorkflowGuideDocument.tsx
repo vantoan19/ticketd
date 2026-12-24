@@ -7,6 +7,7 @@ import { useWrote } from "@/lib/workspace-reads";
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
 import { instructions, useWorkspaceInstructions } from "./api";
 import { useInstructionTrash } from "./use-instruction-trash";
+import "./workflow-guide-dialog.css";
 
 export function WorkflowGuideReader({
   onAction,
