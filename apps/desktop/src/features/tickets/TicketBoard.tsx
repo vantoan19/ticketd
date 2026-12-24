@@ -31,8 +31,6 @@ import { useTicketAgentDigest } from "@/features/chats/use-ticket-agents";
 import { TicketAgentSignal } from "./TicketAgentSignal";
 import { linkedTicketSignal } from "./ticket-agent-state";
 import { useNearStill } from "@/features/attachments/attachment-still";
-import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
-import { attachments, type Attachment } from "@/lib/api/attachments";
 import { useInboxAttention } from "./use-inbox-attention";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { Card } from "@/components/ui/card";
@@ -58,6 +56,8 @@ import {
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { useNow } from "@/lib/use-now";
 import { BoardColumnSkeleton } from "./BoardColumnSkeleton";
+import { BoardQuickLook } from "./BoardQuickLook";
+import { coverAttachment, type CoverImage } from "./board-cover";
 import { useWaitingDelay } from "@/lib/waiting";
 import { emptyCopy } from "@/lib/empty-copy";
 import { ticketStatuses } from "@/lib/statuses";
@@ -716,6 +716,10 @@ export function TicketBoard({
                         ? `Prerequisite for ${activeHighlight.dependent}`
                         : undefined
                   }
+                  prerequisite={
+                    activeHighlight?.kind === "prerequisite" &&
+                    activeHighlight.reference === ticket.reference
+                  }
                   actions={cardActions}
                   menu={menu}
                 />
@@ -1204,6 +1208,7 @@ const BoardCard = memo(function BoardCard({
   arrival,
   highlightDescription,
   emphasis,
+  prerequisite,
 }: Parameters<typeof rowContextItem>[1] & {
   ticket: BrowseTicket;
   agents: readonly TicketAgent[] | undefined;
@@ -1232,6 +1237,8 @@ const BoardCard = memo(function BoardCard({
   highlightDescription?: string | undefined;
   /** One end of the blocker being traced; the other cards recede. */
   emphasis?: boolean | undefined;
+  /** It clears the blocker being traced. */
+  prerequisite?: boolean;
 }) {
   // How a card that arrived enters, fixed when it mounts. No motion means no
   // entrance: a card is never left collapsed for a frame.
@@ -1327,6 +1334,7 @@ const BoardCard = memo(function BoardCard({
         className="board-card-container"
         data-ticket-reference={ticket.reference}
         data-emphasis={emphasis || undefined}
+        data-prerequisite={prerequisite || undefined}
         data-dragging={dragging || undefined}
         data-flying={flying || undefined}
         aria-busy={pending}
@@ -1593,9 +1601,10 @@ const BoardCard = memo(function BoardCard({
         )}
         {cover && looking && (
           <BoardQuickLook
-            reference={ticket.reference}
-            cover={cover.id}
+            ticket={ticket}
+            cover={cover}
             onClose={() => setLooking(false)}
+            onOpenTicket={actions.openTicket}
           />
         )}
         <span className="board-card-status">
@@ -1616,6 +1625,7 @@ const BoardCard = memo(function BoardCard({
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"
+              data-board-status-menu=""
               aria-label={`Change status of ${ticket.reference}`}
             >
               <DropdownMenuLabel>Status</DropdownMenuLabel>
@@ -1664,26 +1674,8 @@ const BoardCard = memo(function BoardCard({
   );
 });
 
-type CoverImage = NonNullable<
-  Extract<BrowseTicket, { cover_image?: unknown }>["cover_image"]
->;
-
 function BoardCardMedia({ image }: { image: CoverImage }) {
-  const file = useMemo<Attachment>(
-    () => ({
-      id: image.id,
-      display_name: image.display_name,
-      original_filename: image.original_filename,
-      size_bytes: 1,
-      kind: "local_snapshot",
-      uploaded_copy: false,
-      locator: image.locator,
-      quarantined: false,
-      purge_state: "retained",
-      added_at: null,
-    }),
-    [image.id, image.display_name, image.original_filename, image.locator],
-  );
+  const file = useMemo(() => coverAttachment(image), [image]);
   const { ref, still } = useNearStill(file, "picture");
   const picture = still?.kind === "image" ? still : null;
   return (
@@ -1712,7 +1704,7 @@ function BoardCardMedia({ image }: { image: CoverImage }) {
 /** The file name, cut in the middle, and how many pictures the ticket has. */
 function BoardCardCaption({ image }: { image: CoverImage }) {
   const tail =
-    image.display_name.length > 24 ? image.display_name.length - 8 : 0;
+    image.display_name.length > 24 ? image.display_name.length - 9 : 0;
   return (
     <>
       <DesktopIcon name="Image" size={14} />
@@ -1725,47 +1717,6 @@ function BoardCardCaption({ image }: { image: CoverImage }) {
         {image.image_count === 1 ? " image" : " images"}
       </span>
     </>
-  );
-}
-
-/** The ticket's pictures in the file viewer, opened on the card's cover. */
-function BoardQuickLook({
-  reference,
-  cover,
-  onClose,
-}: {
-  reference: string;
-  cover: string;
-  onClose: () => void;
-}) {
-  const [current, setCurrent] = useState(cover);
-  const [files, setFiles] = useState<Attachment[]>([]);
-  useEffect(() => {
-    let active = true;
-    // Without the list the viewer still shows the cover; only Next is missing.
-    void attachments.forTicket(reference).then(
-      (found) => {
-        if (active)
-          setFiles(
-            found.filter((file) =>
-              /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(file.original_filename),
-            ),
-          );
-      },
-      () => {},
-    );
-    return () => {
-      active = false;
-    };
-  }, [reference]);
-  return (
-    <AttachmentPreview
-      target={{ id: current }}
-      onClose={onClose}
-      {...(files.length > 1 && {
-        browse: { files, onSelect: (file) => setCurrent(file.id) },
-      })}
-    />
   );
 }
 
