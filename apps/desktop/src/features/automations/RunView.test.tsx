@@ -294,7 +294,7 @@ test("a run that needs attention opens on the canvas with each step's status and
   ]);
   expect(screen.getByRole("status").textContent).toBe("Needs attention");
   // It opens on the step that failed: why, and the agent's Chat.
-  const panel = screen.getByRole("complementary", { name: "Run agent" });
+  const panel = screen.getByRole("complementary", { name: "Timeline" });
   expect(panel.textContent).toContain(
     "The agent reached its limit of 40 turns before finishing.",
   );
@@ -585,7 +585,7 @@ test("a run whose failed step had a failure path is Completed, with the step Fai
         ...path.map((step) => reached(step.id, "completed")),
       ],
     });
-  const WENT_ON = "The run went on down this step’s failure path.";
+  const WENT_ON = "The failure path ran and the automation completed.";
   runs = [
     handled([
       { id: "say-so", kind: "notify", text: "Not verified", opens: "run" },
@@ -594,20 +594,24 @@ test("a run whose failed step had a failure path is Completed, with the step Fai
   const view = await openRun();
 
   expect(screen.getByRole("status").textContent).toBe("Completed");
-  const timeline = screen.getByRole("list", { name: "Execution timeline" });
-  const entries = within(timeline).getAllByRole("button");
+  const timeline = screen.getByRole("list", { name: "Steps reached" });
+  const entries = within(timeline)
+    .getAllByRole("listitem")
+    .map((item) => within(item).getAllByRole("button")[0]!);
   expect(entries).toHaveLength(3);
   expect(entries[1]?.textContent).toMatch(/Verifier.*Failed/);
-  expect(entries[2]?.textContent).toMatch(/Notify me.*Completed/);
+  expect(entries[2]?.textContent).toMatch(/Not verified.*Completed/);
   entries[1]?.focus();
   fireEvent.keyDown(entries[1]!, { key: "j" });
   expect(document.activeElement).toBe(entries[2]);
   fireEvent.click(entries[2]!);
-  const recovery = screen.getByRole("complementary", { name: "Notify me" });
-  expect(within(recovery).getByText("Completed")).toBeTruthy();
-  expect(entries[2]?.getAttribute("aria-pressed")).toBe("true");
-  fireEvent.keyDown(recovery, { key: "Escape" });
-  expect(document.activeElement).toBe(entries[2]);
+  expect(entries[2]?.getAttribute("aria-current")).toBe("step");
+  // Escape closes the timeline and leaves focus on the button that shows it.
+  fireEvent.keyDown(entries[2]!, { key: "Escape" });
+  expect(screen.queryByRole("list", { name: "Steps reached" })).toBeNull();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Show timeline" }),
+  );
   // The failure path follows its step; the steps after the one that failed did
   // not run.
   expect(cards().slice(1)).toEqual([
@@ -620,7 +624,7 @@ test("a run whose failed step had a failure path is Completed, with the step Fai
   fireEvent.click(
     screen.getByRole("button", { name: /^Run agent: Verifier, .*Failed$/ }),
   );
-  const panel = screen.getByRole("complementary", { name: "Run agent" });
+  const panel = screen.getByRole("complementary", { name: "Timeline" });
   expect(panel.textContent).toContain(
     "The agent reached its limit of 1 turns.",
   );
@@ -631,7 +635,7 @@ test("a run whose failed step had a failure path is Completed, with the step Fai
   view.rerender(page(1));
   await waitFor(() => expect(cards()).toHaveLength(5));
   expect(
-    screen.getByRole("complementary", { name: "Run agent" }).textContent,
+    screen.getByRole("complementary", { name: "Timeline" }).textContent,
   ).toContain(WENT_ON);
 });
 

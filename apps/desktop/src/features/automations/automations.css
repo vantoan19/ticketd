@@ -803,11 +803,11 @@
   color: var(--ring);
 }
 .flow-card[data-run="failed"] .flow-card-icon {
-  background: var(--caution-surface);
-  color: var(--icon-caution);
+  background: var(--error-surface);
+  color: var(--error-foreground);
 }
 .flow-card-status strong {
-  color: var(--foreground);
+  color: var(--error-foreground);
   font-weight: 500;
 }
 /* A step the run did not reach: dashed and quiet. */
@@ -841,7 +841,7 @@
   stroke-width: 1.8;
 }
 .flow-canvas .flow-edge-failure .react-flow__edge-path {
-  stroke: var(--icon-caution);
+  stroke: var(--muted-foreground);
   stroke-dasharray: 5 4;
 }
 .flow-canvas .react-flow__edge-textbg {
@@ -855,7 +855,7 @@
   font-weight: 400;
 }
 .flow-canvas .flow-edge-failure .react-flow__edge-text {
-  fill: var(--icon-caution);
+  fill: var(--muted-foreground);
 }
 /* A failed Stop or Run again, under the run's header. */
 .run-failure,
@@ -1152,4 +1152,18 @@
   [data-slot="switch-thumb"] {
   background: var(--primary-foreground);
   transform: translateX(12px);
+}
+
+/* The marks of the runs list, and a state that is never cut before its
+   Automation's name. */
+.auto-runs .chat-row-mark [data-slot="status-dot"] {
+  --status-dot-size: 8px;
+}
+
+.auto-runs .chat-row-sub > span:first-child {
+  flex: none;
+}
+
+.auto-runs .auto-ref {
+  font-variant-numeric: tabular-nums;
 }

@@ -156,8 +156,8 @@ test("an Inbox entry for a run that needs attention says which Automation and wh
   fireEvent.click(entry);
 
   expect(
-    (await screen.findByRole("heading", { name: /Run on T-ZB8$/ })).textContent,
-  ).toBe("Triage new tickets › Run on T-ZB8");
+    (await screen.findByRole("heading", { name: /›\s*T-ZB8$/ })).textContent,
+  ).toBe("Triage new tickets › T-ZB8");
   // Reading and opening the run leaves its attention count intact in Go to.
   fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
   expect(

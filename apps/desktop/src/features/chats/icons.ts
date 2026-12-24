@@ -96,3 +96,4 @@ export const Wrench = desktopGlyph("Wrench");
 export const X = desktopGlyph("X");
 export const PanelLeftClose = desktopGlyph("PanelLeftClose");
 export const MessageCircleQuestion = desktopGlyph("MessageCircleQuestionMark");
+export const TriangleAlert = desktopGlyph("TriangleAlert");

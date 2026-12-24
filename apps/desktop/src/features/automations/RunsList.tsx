@@ -1,15 +1,8 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Item } from "@/components/ui/item";
-import {
-  ArrowUpRight,
-  CircleCheck,
-  Copy,
-  Clock,
-  History,
-  LoaderCircle,
-  UserRound,
-} from "lucide-react";
+import { ArrowUpRight, Copy, History } from "lucide-react";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { useCopyText } from "@/components/ui/use-copy-text";
@@ -43,25 +36,40 @@ import { useOnWorkspaceChange } from "@/lib/workspace-change";
  */
 export function RunMark({
   run,
+  size = 14,
 }: {
+  /** 15 on a row of the list, 14 in a run's header. */
+  size?: 14 | 15;
   run: Pick<AutomationRun, "status" | "answer">;
 }) {
   switch (run.status) {
     case "queued":
       // Grey wherever it is drawn, not the color of the text around it.
-      return <Clock size={14} className="text-muted-foreground" aria-hidden />;
+      return (
+        <span className="contents text-muted-foreground">
+          <DesktopIcon name="Clock" size={size} />
+        </span>
+      );
     case "running":
       return (
-        <LoaderCircle size={14} className="text-status-unread" aria-hidden />
+        <span className="contents text-status-unread">
+          <DesktopIcon name="LoaderCircle" size={size} />
+        </span>
       );
     case "completed":
       return (
-        <CircleCheck size={14} className="text-status-ready" aria-hidden />
+        <span className="contents text-status-ready">
+          <DesktopIcon name="CircleCheck" size={size} />
+        </span>
       );
     case "needs_attention":
       return <StatusDot tone={run.answer ? "neutral" : "attention"} />;
     case "taken_over":
-      return <UserRound size={14} className="text-violet" aria-hidden />;
+      return (
+        <span className="contents text-violet">
+          <DesktopIcon name="UserRound" size={size} />
+        </span>
+      );
   }
 }
 
@@ -106,7 +114,7 @@ function RunRow({
             {...(run.needs_you && { "data-attention": "" })}
           >
             <span className="chat-row-mark">
-              <RunMark run={run} />
+              <RunMark run={run} size={15} />
             </span>
             <Tooltip
               overflowOnly

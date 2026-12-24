@@ -710,7 +710,7 @@ test("the Runs view lists every run under Now, Needs you and Earlier, naming its
 
   fireEvent.click(screen.getByRole("button", { name: /Login flickers/ }));
 
-  const heading = await screen.findByRole("heading", { name: /Run on T-2/ });
+  const heading = await screen.findByRole("heading", { name: /›\s*T-2/ });
   expect(heading.textContent).toContain("Triage new tickets");
 });
 
@@ -822,7 +822,7 @@ test("a run chosen in the Runs view goes through the page's run navigation and o
   expect(navigate).toHaveBeenCalledWith("2");
   rerender(page({ id: "2", key: 1 }));
 
-  await screen.findByRole("heading", { name: /Run on T-2/ });
+  await screen.findByRole("heading", { name: /›\s*T-2/ });
   expect(screen.getByRole("region", { name: "Run list" })).toBeTruthy();
 });
 
@@ -898,7 +898,7 @@ test("a run asked for from elsewhere is opened once, and one whose Automation wa
     </ChatClientContext>,
   );
 
-  await screen.findByRole("heading", { name: /Run on T-2/ });
+  await screen.findByRole("heading", { name: /›\s*T-2/ });
   expect(screen.getByRole("region", { name: "Run list" })).toBeTruthy();
   // The asker is told, so it forgets the run and a later visit shows the list.
   await waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
@@ -932,7 +932,7 @@ test("a read of the open run that fails says so only until that read works again
   fireEvent.click(
     await screen.findByRole("button", { name: /Login flickers/ }),
   );
-  await screen.findByRole("heading", { name: /Run on T-2/ });
+  await screen.findByRole("heading", { name: /›\s*T-2/ });
 
   // The Workspace changes while it is busy: the run cannot be read this once.
   runUnreadable = "the workspace is busy";
@@ -944,7 +944,7 @@ test("a read of the open run that fails says so only until that read works again
   runUnreadable = null;
   workspaceChanged();
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-  expect(screen.getByRole("heading", { name: /Run on T-2/ })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: /›\s*T-2/ })).toBeTruthy();
 });
 
 test("Run commands allows only the commands listed unless Any command is chosen", async () => {
@@ -1212,7 +1212,7 @@ test("New Automation while a run is open opens the new Automation, not the run",
       <AutomationsView openRun={{ id: "2", key: 1 }} />
     </ChatClientContext>,
   );
-  await screen.findByRole("heading", { name: /Run on T-2/ });
+  await screen.findByRole("heading", { name: /›\s*T-2/ });
 
   fireEvent.click(
     screen.getAllByRole("button", { name: "New Automation" })[0]!,
