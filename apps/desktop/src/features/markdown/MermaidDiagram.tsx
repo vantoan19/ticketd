@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { Code, Maximize2, X } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -141,7 +141,7 @@ export function MermaidDiagram({ source }: { source: string }) {
             disabled={Boolean(current?.error)}
             onClick={() => setShowSource((value) => !value)}
           >
-            <Code aria-hidden="true" />
+            <DesktopIcon name="Code" />
             <span className="mermaid-caption" aria-hidden="true">
               Source
             </span>
@@ -149,7 +149,7 @@ export function MermaidDiagram({ source }: { source: string }) {
           <CopyButton label="Copy" iconCaption="Copy" text={source} />
           <DialogTrigger asChild>
             <IconButton type="button" label="Expand" disabled={!current?.svg}>
-              <Maximize2 aria-hidden="true" />
+              <DesktopIcon name="Maximize2" />
             </IconButton>
           </DialogTrigger>
         </BlockHeader>
@@ -191,7 +191,7 @@ export function MermaidDiagram({ source }: { source: string }) {
                 <CopySourceButton label="Copy source" icon source={source} />
                 <DialogClose asChild>
                   <IconButton label="Close" shortcut="Esc">
-                    <X aria-hidden="true" />
+                    <DesktopIcon name="X" />
                   </IconButton>
                 </DialogClose>
               </span>

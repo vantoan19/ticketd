@@ -1,5 +1,5 @@
 import { useContext, useState } from "react";
-import { FileText, Layers, Plus, X } from "lucide-react";
+import { FileText, Layers, Plus, X } from "@/features/chats/icons";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import {

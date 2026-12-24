@@ -49,10 +49,10 @@
   line-height: var(--text-ui-line);
 }
 .board-column-header > .status-glyph[data-status="In progress"] {
-  color: var(--icon-caution);
+  color: var(--icon-progress);
 }
 .board-column-header > .status-glyph[data-status="In review"] {
-  color: var(--violet);
+  color: var(--icon-review);
 }
 .board-column-header > .status-glyph[data-status="Done"] {
   color: var(--icon-positive);
@@ -360,5 +360,5 @@
   border-radius: var(--tag-radius);
 }
 .board-card-meta .ticket-agent-signal[data-waiting] .ticket-agent-signal-label {
-  color: var(--plan-alert);
+  color: var(--icon-caution);
 }

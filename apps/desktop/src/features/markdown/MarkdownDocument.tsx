@@ -60,15 +60,9 @@ import { attachmentOrder, type PlaceMentions } from "./attachment-order";
 import { AttachmentPlace } from "@/features/attachments/attachment-place";
 import { CopyButton } from "@/components/ui/copy-button";
 import {
-  AlertCircle,
-  AlertTriangle,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Info,
-  Lightbulb,
-  type LucideIcon,
-} from "lucide-react";
+  DesktopIcon,
+  type DesktopIconName,
+} from "@/components/ui/desktop-icon";
 import { AttachmentImage as InlineAttachmentImage } from "./InlineImage";
 import { InlineImageLink } from "./inline-image-link";
 import { BlockHeader } from "./BlockHeader";
@@ -204,12 +198,15 @@ const TitledCallouts = createContext(false);
 
 type CalloutKind = "note" | "tip" | "important" | "warning" | "caution";
 
-const CALLOUT_META: Record<CalloutKind, { label: string; icon: LucideIcon }> = {
-  note: { label: "Note", icon: Info },
-  tip: { label: "Tip", icon: Lightbulb },
-  important: { label: "Important", icon: AlertCircle },
-  warning: { label: "Warning", icon: AlertTriangle },
-  caution: { label: "Caution", icon: AlertCircle },
+const CALLOUT_META: Record<
+  CalloutKind,
+  { label: string; icon: DesktopIconName }
+> = {
+  note: { label: "Note", icon: "Info" },
+  tip: { label: "Tip", icon: "Lightbulb" },
+  important: { label: "Important", icon: "AlertCircle" },
+  warning: { label: "Warning", icon: "TriangleAlert" },
+  caution: { label: "Caution", icon: "AlertCircle" },
 };
 
 function parseCalloutChildren(
@@ -1163,9 +1160,9 @@ function mentionBlock(tag: string) {
           onClick={() => folding.toggle(outlined.id)}
         >
           {isFolded && !showsSubsections ? (
-            <ChevronRight aria-hidden="true" />
+            <DesktopIcon name="ChevronRight" size={14} />
           ) : (
-            <ChevronDown aria-hidden="true" />
+            <DesktopIcon name="ChevronDown" size={14} />
           )}
         </button>,
         <span id={labelId} className="fold-title">
@@ -1241,7 +1238,7 @@ function mentionBlock(tag: string) {
             aria-label={callout.title ? `${label}: ${callout.title}` : label}
           >
             <div className="md-callout-head">
-              <CalloutIcon size={14} aria-hidden="true" />
+              <DesktopIcon name={CalloutIcon} size={14} />
               <span>
                 {callout.title && openFileLine
                   ? decorateFileLineNodes(callout.title)
@@ -1378,7 +1375,7 @@ function CheckGlyph({
           control.toggle();
         }}
       >
-        <Check aria-hidden="true" />
+        <DesktopIcon name="Check" size={12} />
       </button>
     );
 
@@ -1389,7 +1386,7 @@ function CheckGlyph({
       role="img"
       aria-label={checked ? "Done" : "Not done"}
     >
-      <Check aria-hidden="true" />
+      <DesktopIcon name="Check" size={12} />
     </span>
   );
 }

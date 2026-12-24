@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { outlineView, type OutlineHeading } from "@/features/markdown/outline";
@@ -58,90 +58,82 @@ export function DocumentRail({
   const skeleton = folds.allFolded && folds.folded > 0;
   const edges = useScrollEdges(list, skeleton ? -1 : shown.length);
   return (
-    // A zero-height track that sticks to the reader's top: the rail hangs from it.
-    <div className="document-rail-track">
-      <div className="document-rail">
-        <nav ref={nav} aria-label={`On this page, ${headings.length} headings`}>
-          <div className="document-rail-head">
-            <p className="document-rail-title">
-              {skeleton
-                ? `${folds.folded} ${folds.folded === 1 ? "section" : "sections"} folded`
-                : "On this page"}
-            </p>
-            <span className="document-rail-actions">
-              {past && (
-                <IconButton
-                  label="Back to top"
-                  size="icon-compact"
-                  onClick={() => {
-                    if (!scroller) return;
-                    scroller.scrollTo({
-                      top: 0,
-                      behavior: readingScrollBehavior(),
-                    });
-                    // The button leaves once the reader is back at the top: focus stays in the rail. Moving
-                    // focus must not scroll: it would cancel the smooth scroll above.
-                    nav.current
-                      ?.querySelector<HTMLElement>(
-                        "a, .document-rail-unfold button",
-                      )
-                      ?.focus({ preventScroll: true });
-                  }}
-                >
-                  <ChevronUp aria-hidden="true" />
-                </IconButton>
-              )}
-              {!folds.allFolded && (
-                <Button variant="ghost" size="compact" onClick={folds.foldAll}>
-                  Fold all
-                </Button>
-              )}
-              {folds.folded > 0 && !skeleton && (
-                <Button
-                  variant="ghost"
-                  size="compact"
-                  onClick={folds.unfoldAll}
-                >
-                  Unfold all
-                </Button>
-              )}
-            </span>
-          </div>
-          {skeleton ? (
-            <div className="document-rail-unfold">
+    <div className="document-rail">
+      <nav ref={nav} aria-label={`On this page, ${headings.length} headings`}>
+        <div className="document-rail-head">
+          <p className="document-rail-title">
+            {skeleton
+              ? `${folds.folded} ${folds.folded === 1 ? "section" : "sections"} folded`
+              : "On this page"}
+          </p>
+          <span className="document-rail-actions">
+            {past && (
+              <IconButton
+                label="Back to top"
+                size="icon-compact"
+                onClick={() => {
+                  if (!scroller) return;
+                  scroller.scrollTo({
+                    top: 0,
+                    behavior: readingScrollBehavior(),
+                  });
+                  // The button leaves once the reader is back at the top: focus stays in the rail. Moving
+                  // focus must not scroll: it would cancel the smooth scroll above.
+                  nav.current
+                    ?.querySelector<HTMLElement>(
+                      "a, .document-rail-unfold button",
+                    )
+                    ?.focus({ preventScroll: true });
+                }}
+              >
+                <DesktopIcon name="ChevronUp" />
+              </IconButton>
+            )}
+            {!folds.allFolded && (
+              <Button variant="ghost" size="compact" onClick={folds.foldAll}>
+                Fold all
+              </Button>
+            )}
+            {folds.folded > 0 && !skeleton && (
               <Button variant="ghost" size="compact" onClick={folds.unfoldAll}>
-                <ChevronDown aria-hidden="true" />
                 Unfold all
               </Button>
-            </div>
-          ) : (
-            <ul ref={list} className="document-rail-outline" data-fade={edges}>
-              {shown.map((heading) => (
-                <li key={heading.id}>
-                  <a
-                    href={`#${heading.id}`}
-                    data-level={heading.section ? "section" : "subsection"}
-                    data-current={heading.id === current ? "" : undefined}
-                    data-section-current={
-                      heading.id === headings[sectionAt]?.id ? "" : undefined
-                    }
-                    aria-current={
-                      heading.id === current ? "location" : undefined
-                    }
-                    onClick={(event) => {
-                      event.preventDefault();
-                      onChoose(heading);
-                    }}
-                  >
-                    {heading.text}
-                  </a>
-                </li>
-              ))}
-            </ul>
-          )}
-        </nav>
-        {children}
-      </div>
+            )}
+          </span>
+        </div>
+        {skeleton ? (
+          <div className="document-rail-unfold">
+            <Button variant="ghost" size="compact" onClick={folds.unfoldAll}>
+              <DesktopIcon name="ChevronDown" />
+              Unfold all
+            </Button>
+          </div>
+        ) : (
+          <ul ref={list} className="document-rail-outline" data-fade={edges}>
+            {shown.map((heading) => (
+              <li key={heading.id}>
+                <a
+                  href={`#${heading.id}`}
+                  data-level={heading.section ? "section" : "subsection"}
+                  data-part={heading.level === 1 ? "" : undefined}
+                  data-current={heading.id === current ? "" : undefined}
+                  data-section-current={
+                    heading.id === headings[sectionAt]?.id ? "" : undefined
+                  }
+                  aria-current={heading.id === current ? "location" : undefined}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    onChoose(heading);
+                  }}
+                >
+                  {heading.text}
+                </a>
+              </li>
+            ))}
+          </ul>
+        )}
+      </nav>
+      {children}
     </div>
   );
 }

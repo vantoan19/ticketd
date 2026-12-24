@@ -1,5 +1,5 @@
 import { useState, type MouseEventHandler, type ReactNode } from "react";
-import { Bookmark } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import type { Attachment } from "@/lib/api/attachments";
 import type { Availability } from "@/lib/sync-review-api";
 import { formatSize } from "./format-size";
@@ -122,9 +122,10 @@ export function AttachmentCard({
       caption={
         keptVersionLabel ? (
           <>
-            <Bookmark
-              aria-hidden="true"
-              className="me-1 inline size-3 fill-current align-text-top"
+            <DesktopIcon
+              name="Bookmark"
+              size={12}
+              className="me-1 inline align-text-top"
             />
             <span className="sr-only">Kept version </span>
             {keptVersionLabel}

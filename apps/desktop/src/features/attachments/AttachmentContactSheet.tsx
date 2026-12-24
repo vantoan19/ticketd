@@ -1,15 +1,5 @@
 import { useContext, useId, useLayoutEffect, useRef } from "react";
-import {
-  ArrowLeft,
-  Ellipsis,
-  ExternalLink,
-  FileText,
-  GalleryHorizontalEnd,
-  Layers,
-  Link,
-  List,
-  X,
-} from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -126,7 +116,7 @@ function ContactSheet({
         titleLevel={2}
         leading={
           <IconButton label={backLabel} size="icon-compact" onClick={onBack}>
-            <ArrowLeft />
+            <DesktopIcon name="ArrowLeft" />
           </IconButton>
         }
         titleEditor={
@@ -137,9 +127,9 @@ function ContactSheet({
                 <Reference>{source.reference}</Reference>
               </>
             ) : source.kind === "plan" ? (
-              <Layers aria-hidden="true" />
+              <DesktopIcon name="Layers" />
             ) : (
-              <FileText aria-hidden="true" />
+              <DesktopIcon name="FileText" />
             )}
             <Tooltip content={source.title} overflowOnly>
               <h2 id={titleId} ref={heading} tabIndex={-1}>
@@ -156,7 +146,7 @@ function ContactSheet({
               </span>
             )}
             <PaneHeaderButton
-              icon={<GalleryHorizontalEnd aria-hidden="true" />}
+              icon={<DesktopIcon name="GalleryHorizontalEnd" />}
               label="Go through all"
               variant="default"
               disabled={!first}
@@ -164,7 +154,7 @@ function ContactSheet({
             />
             {navigate && (
               <PaneHeaderButton
-                icon={<ExternalLink aria-hidden="true" />}
+                icon={<DesktopIcon name="ExternalLink" />}
                 label={openLabel}
                 variant="outline"
                 size="compact"
@@ -177,7 +167,7 @@ function ContactSheet({
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <IconButton label="More actions" size="icon-compact">
-                  <Ellipsis />
+                  <DesktopIcon name="Ellipsis" />
                 </IconButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
@@ -187,7 +177,7 @@ function ContactSheet({
                       void copy("link", `ticketd://${source.kind}/${target}`)
                     }
                   >
-                    <Link aria-hidden="true" /> Copy link
+                    <DesktopIcon name="Link" /> Copy link
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     disabled={!first}
@@ -200,14 +190,14 @@ function ContactSheet({
                       )
                     }
                   >
-                    <List aria-hidden="true" /> Copy file names
+                    <DesktopIcon name="List" /> Copy file names
                   </DropdownMenuItem>
                 </DropdownMenuGroup>
               </DropdownMenuContent>
             </DropdownMenu>
             {onClose && (
               <IconButton label="Close" size="icon-compact" onClick={onClose}>
-                <X />
+                <DesktopIcon name="X" />
               </IconButton>
             )}
           </>

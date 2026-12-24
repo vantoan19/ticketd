@@ -64,19 +64,7 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { enter } from "@/components/ui/enter";
-import {
-  ArrowDownAZ,
-  ArrowLeft,
-  Clock,
-  FileText,
-  History,
-  MoreHorizontal,
-  Pin,
-  Plus,
-  Search,
-  SearchX,
-  Trash2,
-} from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { WaitingGate } from "@/components/ui/waiting";
@@ -721,7 +709,7 @@ export function Documents({
   const recentHeading = (items: DocumentSummary[]) =>
     groupPins.length > 0 && (
       <h2 className="documents-group">
-        <Clock aria-hidden="true" />
+        <DesktopIcon name="Clock" />
         Recent
         <Count>{unpinned(items).length}</Count>
       </h2>
@@ -1108,7 +1096,7 @@ export function Documents({
                         )
                       }
                     >
-                      <Pin fill={pinned ? "currentColor" : "none"} />
+                      <DesktopIcon name="Pin" />
                     </IconButton>
                   </span>
                 )}
@@ -1184,7 +1172,7 @@ export function Documents({
     (groupPins.length > 0 || pinsWait.failure !== null) && (
       <section aria-label="Pinned">
         <h2 className="documents-group">
-          <Pin aria-hidden="true" />
+          <DesktopIcon name="Pin" />
           Pinned
           {groupPins.length > 0 && <Count>{groupPins.length}</Count>}
         </h2>
@@ -1235,7 +1223,7 @@ export function Documents({
                 )
               : workWait.empty && (
                   <EmptyState
-                    icon={<FileText />}
+                    icon={<DesktopIcon name="FileText" />}
                     title={
                       filter
                         ? "No matching Documents"
@@ -1347,7 +1335,7 @@ export function Documents({
       </p>
       {tagSections.total === 0 && !tagTotalPartial && (
         <EmptyState
-          icon={<SearchX />}
+          icon={<DesktopIcon name="SearchX" />}
           title="No matching Documents"
           {...(searching &&
             !includeSupport &&
@@ -1415,7 +1403,7 @@ export function Documents({
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <IconButton label="Display">
-          <MoreHorizontal />
+          <DesktopIcon name="MoreHorizontal" />
         </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={4} data-library-overlay>
@@ -1440,15 +1428,15 @@ export function Documents({
                     onValueChange={chooseSort}
                   >
                     <DropdownMenuRadioItem value="opened">
-                      <Clock aria-hidden="true" />
+                      <DesktopIcon name="Clock" />
                       Recently opened
                     </DropdownMenuRadioItem>
                     <DropdownMenuRadioItem value="updated">
-                      <History aria-hidden="true" />
+                      <DesktopIcon name="History" />
                       Recently updated
                     </DropdownMenuRadioItem>
                     <DropdownMenuRadioItem value="title">
-                      <ArrowDownAZ aria-hidden="true" />
+                      <DesktopIcon name="ArrowDownAZ" />
                       Title
                     </DropdownMenuRadioItem>
                   </DropdownMenuRadioGroup>
@@ -1461,7 +1449,7 @@ export function Documents({
               checked={includeSupport}
               onCheckedChange={chooseSupport}
             >
-              <FileText aria-hidden="true" />
+              <DesktopIcon name="FileText" />
               Show update details
             </DropdownMenuCheckboxItem>
             <DropdownMenuSeparator />
@@ -1473,7 +1461,7 @@ export function Documents({
                 setShowTrash(true);
               }}
             >
-              <Trash2 aria-hidden="true" />
+              <DesktopIcon name="Trash2" />
               Trash
               {work && <Count className="ml-auto">{work.trashed}</Count>}
             </DropdownMenuItem>
@@ -1515,7 +1503,7 @@ export function Documents({
           ) : (
             wait.empty && (
               <EmptyState
-                icon={<FileText />}
+                icon={<DesktopIcon name="FileText" />}
                 title={
                   filter ? "No matching Documents" : emptyCopy(emptyKey).title
                 }
@@ -1639,7 +1627,7 @@ export function Documents({
                         setShowTrash(false);
                       }}
                     >
-                      <Search />
+                      <DesktopIcon name="Search" />
                     </IconButton>
                     {onCapture && (
                       <IconButton
@@ -1648,7 +1636,7 @@ export function Documents({
                         aria-keyshortcuts={ariaKeyShortcuts("capture")}
                         onClick={onCapture}
                       >
-                        <Plus />
+                        <DesktopIcon name="Plus" />
                       </IconButton>
                     )}
                   </>
@@ -1770,7 +1758,7 @@ export function Documents({
                   ) : (
                     trashWait.empty && (
                       <EmptyState
-                        icon={<Trash2 />}
+                        icon={<DesktopIcon name="Trash2" />}
                         title={emptyCopy("documents-trash").title}
                         description={emptyCopy("documents-trash").sentence}
                         action={
@@ -1821,7 +1809,7 @@ export function Documents({
                     </p>
                   ) : searchWait.empty ? (
                     <EmptyState
-                      icon={<SearchX />}
+                      icon={<DesktopIcon name="SearchX" />}
                       title={`No Documents match “${query.trim()}”`}
                       description={
                         !includeSupport && hiddenMatches
@@ -1933,7 +1921,7 @@ export function Documents({
                   onDocumentClose?.();
                 }}
               >
-                <ArrowLeft aria-hidden="true" />
+                <DesktopIcon name="ArrowLeft" />
                 {backLabel.replace(/^Back to /, "")}
               </Button>
             </span>
