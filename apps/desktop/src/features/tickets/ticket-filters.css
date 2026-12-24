@@ -14,15 +14,31 @@
   flex: none;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   height: 44px;
-  padding: 0 16px 0 20px;
+  padding: 0 16px;
   overflow: hidden;
+  border-bottom: 1px solid var(--hairline);
 }
 .filter-chips > [data-filter-chip] {
   display: flex;
   flex: 0 1 auto;
   min-width: 0;
+}
+.filter-chips .ui-badge.ui-badge-filter {
+  height: 28px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: none;
+  color: var(--icon-foreground);
+}
+.filter-chips .ui-badge-filter [data-slot="badge-edit"] {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.filter-chips .ui-badge-filter [data-slot="badge-value"] {
+  color: var(--foreground);
 }
 .filter-chips[data-measuring] > [data-filter-chip] {
   flex-shrink: 0;

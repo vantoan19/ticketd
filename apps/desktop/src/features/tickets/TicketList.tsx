@@ -16,7 +16,7 @@ import {
   type ReactNode,
 } from "react";
 import { m, useIsPresent, type MotionStyle } from "motion/react";
-import { ChevronRight, Cloud, LoaderCircle, Plus } from "lucide-react";
+import { ChevronRight, Cloud, LoaderCircle } from "lucide-react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { Item } from "@/components/ui/item";
@@ -590,7 +590,7 @@ export function TicketList({
                             grouping.onAdd?.(status, event.currentTarget)
                           }
                         >
-                          <Plus aria-hidden="true" />
+                          <DesktopIcon name="Plus" />
                         </IconButton>
                       </span>
                     )}
