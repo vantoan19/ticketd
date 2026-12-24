@@ -153,3 +153,51 @@ body:has(.workspace.settings-open) {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
+/* Who saved a restore point sits in a filled 4px chip. */
+.settings-page .restore-kind > .ui-badge-sm {
+  background: var(--recessed);
+  box-shadow: none;
+  padding-block: 2px;
+}
+.location-mono {
+  font-weight: 400;
+  line-height: 20px;
+}
+/* The tag scope dialog. */
+.ui-dialog:has(.tag-scope-fields) .dialog-shell-footer {
+  border: 0;
+  background: var(--surface);
+  box-shadow: inset 0 1px 0 var(--border);
+}
+.ui-dialog
+  .tag-scope-fields
+  :is(h3, legend, p, label, label > span, li .text-sm, li .text-xs) {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog .tag-scope-fields :is(h3, legend) {
+  font-weight: 500;
+  color: var(--foreground);
+}
+.ui-dialog .tag-scope-fields label {
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--recessed);
+}
+.ui-dialog .tag-scope-fields label:has(:checked) {
+  background: var(--accent);
+}
+.tag-scope-fields label input {
+  accent-color: var(--primary);
+}
+.tag-scope-fields ul:has(.ticket-tag-review-row) {
+  border-radius: var(--radius-card);
+  box-shadow: 0 0 0 1px var(--border);
+}
+/* A section's own action stays as quiet as its caption. */
+.settings-page
+  .ui-section-header
+  [data-slot="section-header-actions"]
+  > .ui-button[data-variant="ghost"] {
+  color: var(--muted-foreground);
+}

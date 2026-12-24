@@ -234,7 +234,7 @@ function AgentSignIn({
         <SettingsRow
           leading={
             <SettingsRowTile>
-              <UserRound />
+              <UserRound size={18} />
             </SettingsRowTile>
           }
           title={

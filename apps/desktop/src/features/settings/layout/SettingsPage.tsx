@@ -184,7 +184,7 @@ export function SettingsPage({
             type="button"
             variant="ghost"
             size="icon-sm"
-            className="-ml-2"
+            className="-mr-0.5"
             aria-label={`Back to ${drillIn.parent}`}
             onClick={drillIn.onBack}
           >

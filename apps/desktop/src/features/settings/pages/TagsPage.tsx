@@ -112,7 +112,7 @@ export function TagsPage() {
             {...(tag.description && { description: tag.description })}
             detail={
               <div
-                className="settings-tag-usage text-xs tabular-nums text-muted-foreground"
+                className="settings-tag-usage tabular-nums text-muted-foreground"
                 role="group"
                 aria-label="Usage by collection"
               >

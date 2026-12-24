@@ -22,6 +22,7 @@ function SearchInput({
   fill = false,
   count,
   clearable = true,
+  clearIconSize = 14,
   className,
   onKeyDown,
   ...props
@@ -34,6 +35,7 @@ function SearchInput({
   count?: number | string | undefined;
   /** Show the clear button. Escape clears either way. */
   clearable?: boolean;
+  clearIconSize?: 14 | 16;
 }) {
   const input = React.useRef<HTMLInputElement>(null);
   return (
@@ -76,7 +78,7 @@ function SearchInput({
             input.current?.focus();
           }}
         >
-          <DesktopIcon name="X" size={14} />
+          <DesktopIcon name="X" size={clearIconSize} />
         </IconButton>
       )}
     </span>
