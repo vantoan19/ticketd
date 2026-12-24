@@ -363,3 +363,23 @@ button.ticket-more-tags:focus-visible {
 :is(.board-card-tags, .ticket-rows) .ticket-tag-marker:has(.ticket-tag-dot) {
   display: none;
 }
+
+/* A ticket's own type icon is a softer tone than the marks in tag pickers. */
+.ticket-tag-icon-only [data-tag-color="teal"] {
+  color: var(--tag-teal-glyph);
+}
+.ticket-tag-icon-only [data-tag-color="red"] {
+  color: var(--tag-red-glyph);
+}
+.ticket-tag-icon-only [data-tag-color="purple"] {
+  color: var(--tag-purple-glyph);
+}
+.ticket-tag-icon-only [data-tag-color="orange"] {
+  color: var(--tag-orange-glyph);
+}
+.ticket-tag-icon-only [data-tag-color="green"] {
+  color: var(--tag-green-glyph);
+}
+.ticket-tag-icon-only [data-tag-color="yellow"] {
+  color: var(--tag-yellow-glyph);
+}

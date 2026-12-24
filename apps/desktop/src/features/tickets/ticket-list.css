@@ -248,6 +248,7 @@
 .ticket-group-add {
   display: flex;
   margin-left: auto;
+  margin-right: -2px;
 }
 .ticket-group-add [data-slot="button"],
 .ticket-group-add .ui-button {
@@ -445,7 +446,10 @@
 .ui-pane-header .ticket-availability {
   position: relative;
   margin-inline-start: 8px;
-  padding-inline-start: 9px;
+  padding-inline-start: 8px;
+}
+.ticket-list .ui-pane-header-title > .ui-count {
+  margin-inline-start: 2px;
 }
 .ui-pane-header .ticket-availability::before {
   content: "";
@@ -459,6 +463,9 @@
 .ticket-list .ui-pane-header-actions .ui-button,
 .ticket-list .filter-chips > .ui-button {
   padding-inline: 8px;
+}
+.ticket-availability .ui-button {
+  gap: 8px;
 }
 .ticket-list .filter-chips-tail .ui-button {
   height: 28px;
@@ -487,10 +494,6 @@
 }
 .ticket-list .ui-pane-header-actions [data-display-options] {
   color: var(--muted-foreground);
-}
-.ticket-list .ui-pane-header-actions [data-display-options] > svg {
-  width: 14px;
-  height: 14px;
 }
 /* The layout in use reads as a picker. */
 .ticket-list .ui-pane-header-actions [data-view-picker] {
@@ -566,6 +569,39 @@
   inset-block-start: calc(var(--pane-header-height) + 4px);
   inset-inline-end: 4px;
   z-index: 1;
+}
+
+.ticket-rows .ticket-tag-icon-only .ticket-tag-marker > svg {
+  stroke-width: 1.65;
+}
+
+/* A shortcut in use is filled; an open header menu keeps the hover fill. */
+.ticket-availability .ui-button[aria-pressed="true"] {
+  background: var(--accent);
+  box-shadow: none;
+}
+.ticket-list .ui-pane-header-actions .ui-button[data-state="open"] {
+  background: var(--recessed);
+}
+
+.ticket-list:where(:not([data-width~="max-619"])) .ticket-row-work {
+  margin-inline-end: 6px;
+}
+.ticket-rows .ticket-row-work .ticket-agent-signal {
+  gap: 8px;
+  color: var(--muted-foreground);
+}
+.ticket-rows
+  .ticket-row-work
+  .ticket-agent-signal[data-waiting]
+  .ticket-agent-signal-label {
+  color: var(--plan-alert);
+}
+.ticket-rows .ticket-row-state-content {
+  gap: 8px;
+}
+.ticket-rows .ticket-row-state-content > .harness-mark {
+  margin-inline: -2px;
 }
 
 .source-refresh {
@@ -795,4 +831,9 @@
 }
 .ticket-list:where([data-width~="max-619"]) .ui-item-ledger::before {
   inset-inline: 12px;
+}
+
+/* Key caps are set in the interface face, as in the triage card. */
+.ticket-scroll .ui-empty-actions kbd {
+  font-family: inherit;
 }
