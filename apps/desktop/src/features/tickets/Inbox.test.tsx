@@ -982,7 +982,7 @@ test("returning to the Inbox reselects an entry that sits beyond the first page"
   expect(screen.getAllByRole("listitem")).toHaveLength(60);
 });
 
-test("only the open event is current when two Inbox events name the same ticket", async () => {
+test("updates on one ticket share a row that opens and marks them all", async () => {
   store[1] = { ...store[1]!, reference: "T-KQ1" };
   render(
     <InboxTriageProvider active>
@@ -994,14 +994,15 @@ test("only the open event is current when two Inbox events name the same ticket"
       />
     </InboxTriageProvider>,
   );
-  const finding = await screen.findByRole("button", { name: /T-KQ1.*Finding/ });
-  fireEvent.click(finding);
-  expect(finding.closest(".inbox-entry")?.getAttribute("aria-current")).toBe(
+  const row = await screen.findByRole("button", { name: /T-KQ1.*1 more/ });
+  expect(screen.getAllByRole("button", { name: /T-KQ1.*Unread/ })).toHaveLength(
+    1,
+  );
+  fireEvent.click(row);
+  expect(row.closest(".inbox-entry")?.getAttribute("aria-current")).toBe(
     "true",
   );
-  expect(
-    document.querySelectorAll(".inbox-entry[aria-current=true]"),
-  ).toHaveLength(1);
+  await waitFor(() => expect(store.every((item) => item.read)).toBe(true));
 });
 
 test("returning after a removed event selects and focuses its next surviving neighbor", async () => {

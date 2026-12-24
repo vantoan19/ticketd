@@ -4746,14 +4746,13 @@ kbd,
   color: var(--muted-foreground);
   font-size: var(--text-caption);
 }
-@media (max-width: 600px) {
-  .ui-palette-footer {
-    flex-wrap: wrap;
-    height: auto;
-    min-height: 40px;
-    gap: 8px 16px;
-    padding-block: 8px;
+@media (max-width: 540px) {
+  /* The typing hint gives way to the keys. */
+  .ui-palette-footer .ml-auto {
+    display: none;
   }
+}
+@media (max-width: 600px) {
   .ui-palette-scope {
     max-width: 48%;
     overflow: hidden;
@@ -5561,6 +5560,13 @@ kbd,
   display: flex;
   align-items: center;
   gap: 2px;
+}
+/* A dialog's shortcut hint is set in the interface face, like its label. */
+.dialog-shell-footer .ui-button-key-hint {
+  font-family: inherit;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
 }
 /* A dialog's header buttons are 28px, smaller than a toolbar's. */
 .ui-dialog .dialog-shell-compact-actions .ui-button,

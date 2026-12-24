@@ -63,7 +63,7 @@ export function TicketTagPill({
         <button
           type="button"
           className="ticket-tag-icon-only"
-          aria-label={label}
+          aria-label={tag.group === "Type" ? `Ticket type, ${tag.name}` : label}
           aria-description={tag.description ?? undefined}
           tabIndex={keyboard ? 0 : -1}
         >

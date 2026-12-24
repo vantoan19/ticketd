@@ -398,6 +398,10 @@ html.qc-window body {
   font-weight: 500;
 }
 
+.qc-footer-right .ui-button:disabled kbd {
+  opacity: 1;
+}
+
 .qc-permission {
   display: flex;
   flex-wrap: wrap;
@@ -502,6 +506,24 @@ html.qc-window body {
   }
 
   .qc-footer {
+    padding-inline: 8px;
+  }
+
+  .qc-footer-left .ui-button {
+    width: 28px;
+    padding: 0;
+  }
+
+  /* Icons alone; the words stay the buttons' names. */
+  .qc-footer-left .ui-button span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .qc-footer-right .ui-button {
     padding-inline: 8px;
   }
 }

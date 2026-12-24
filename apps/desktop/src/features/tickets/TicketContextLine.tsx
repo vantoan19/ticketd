@@ -755,7 +755,7 @@ export function TicketContextLine({
               Properties
             </TicketRailToggle>
           </h2>
-          {add}
+          {add && <span className="ticket-rail-add">{add}</span>}
         </div>
       )}
       {rail ? (

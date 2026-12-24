@@ -941,7 +941,9 @@ test("a compact tag icon discloses its name and description without opening its 
   });
   const onOpen = vi.fn();
   renderList([ticket({ tags: ["bug", "urgent"] })], { onOpen });
-  const primary = await screen.findByRole("button", { name: "Type: bug" });
+  const primary = await screen.findByRole("button", {
+    name: "Ticket type, bug",
+  });
   expect(primary.textContent).toBe("");
   expect(screen.getByRole("button", { name: "urgent" }).textContent).toBe("");
   fireEvent.click(primary);
