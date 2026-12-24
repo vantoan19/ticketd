@@ -125,10 +125,7 @@ export function AppearancePage() {
       />
     );
   return (
-    <SettingsPage
-      {...sectionMeta("appearance")}
-      lede="Choose a theme and how tickets open on this computer."
-    >
+    <SettingsPage {...sectionMeta("appearance")}>
       <SettingsSection
         title="Theme"
         caption={`System follows your operating system${systemDark === null ? "." : systemDark ? ", and is dark right now." : ", and is light right now."}`}

@@ -49,7 +49,7 @@ export const SETTINGS_SECTIONS = [
     label: "Appearance",
     group: "Preferences",
     icon: Contrast,
-    job: "How ticketd looks on this computer.",
+    job: "Choose a theme and how tickets open on this computer.",
   },
   {
     id: "attention",
