@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Cloud, Download, ExternalLink, Upload } from "lucide-react";
+import { Cloud, Download, ExternalLink, Upload } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { ChoiceTile, ChoiceTiles } from "@/components/ui/choice-tiles";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { Progress } from "@/components/ui/progress";
@@ -46,6 +47,7 @@ import "@/features/settings/settings.css";
 import "@/features/settings/restore-review.css";
 import "@/features/settings/pages/attachments.css";
 import "./sync.css";
+import "@/features/sync/review-dialogs.css";
 
 /**
  * What the person said in step 1. It only matters in step 3 when the storage
@@ -142,7 +144,7 @@ function StartOrJoin({
                 <ul aria-label={heading}>
                   {items.map((item) => (
                     <li key={item}>
-                      <Check size={16} aria-hidden="true" />
+                      <DesktopIcon name="Check" />
                       <span>
                         <span className="backups-contains-title">{item}</span>
                       </span>
@@ -415,7 +417,7 @@ export function Choose({
           <SettingsRow
             leading={
               <SettingsRowTile>
-                <Cloud size={20} />
+                <DesktopIcon name="Cloud" size={18} />
               </SettingsRowTile>
             }
             title={<StatusLabel tone="positive">Signed in</StatusLabel>}
@@ -492,7 +494,7 @@ export function Choose({
               <ChoiceTile
                 value={START}
                 title="Start a separate Workspace"
-                description={`Your ${where} then holds two Workspaces, and they can't be merged later.`}
+                description={`The Workspaces in your ${where} stay separate. You can’t merge them later.`}
               />
             )}
           </ChoiceTiles>
@@ -630,10 +632,10 @@ export function Choose({
           description={
             status.s3
               ? `Downloads “${download.folder_name}” from S3 using ${account}.`
-              : `Downloads “${download.folder_name}” from ${status.account ? `${status.account}’s ` : ""}Google Drive.`
+              : `Downloads “${download.folder_name}” from Drive.`
           }
           primaryLabel="Replace Workspace"
-          primaryIcon={<Download />}
+          primaryIcon={<DesktopIcon name="Download" size={14} />}
           primaryVariant="destructive"
           footerNote="A safety backup is saved first."
           blockedReason={null}
@@ -662,7 +664,7 @@ export function Choose({
         >
           <Alert tone="attention" role="note">
             <AlertTitle>
-              This replaces everything in this Workspace on this computer
+              This replaces everything in the local Workspace
             </AlertTitle>
             <AlertDescription>
               The Workspace from {place} takes its place. What is here now is

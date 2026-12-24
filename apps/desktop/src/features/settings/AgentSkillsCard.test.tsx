@@ -265,7 +265,8 @@ test("an edited copy is left alone and is replaced only through the review, whic
   });
   const cancel = within(review).getByRole("button", { name: "Cancel" });
   expect(document.activeElement).toBe(cancel);
-  expect(review.textContent).toContain("~/.agents/skills/ticketd/SKILL.md");
+  expect(review.textContent).toContain("Folder");
+  expect(review.textContent).toContain("~/.agents/skills/ticketd");
   expect(review.textContent).toContain("current SKILL.md is saved beside it");
   fireEvent.click(cancel);
   await waitFor(() => expect(document.activeElement).toBe(replace));
@@ -440,7 +441,7 @@ test("the Replace review shows the file, and the footer links open Command line 
     await screen.findByRole("button", { name: "Replace for Claude Code" }),
   );
   const dialog = await screen.findByRole("dialog");
-  expect(dialog.textContent).toContain("~/.claude/skills/ticketd/SKILL.md");
+  expect(dialog.textContent).toContain("~/.claude/skills/ticketd");
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   const agents = screen.getByRole("region", {
     name: "Agents on this computer",
