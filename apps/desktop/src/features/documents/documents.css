@@ -2242,3 +2242,31 @@
 :where([data-width~="max-509"]) .document-live-since {
   display: none;
 }
+
+/* Link a Document: a short list under a filled search field. */
+.ui-popover.document-link-pick {
+  width: min(320px, calc(100vw - 24px));
+  padding: 8px;
+  --choice-tall-height: 28px;
+}
+.document-link-pick [data-slot="command-input-wrapper"] {
+  height: 32px;
+  margin-bottom: 8px;
+  padding-inline: 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  color: var(--icon-foreground);
+}
+.document-link-pick [data-slot="command-input"] {
+  height: 32px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.document-link-pick [data-slot="command-item"] {
+  min-height: 28px;
+  padding-block: 0;
+}
+.document-link-pick [data-slot="command-group"] {
+  padding: 0;
+}

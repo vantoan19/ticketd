@@ -384,10 +384,6 @@ button.chat-steps:hover {
 .chat-output-prompt {
   color: var(--disabled-foreground);
 }
-.chat-note {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-}
 .chat-steplist {
   list-style: none;
   color: var(--muted-foreground);

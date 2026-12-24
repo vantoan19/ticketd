@@ -94,3 +94,9 @@
 .view-bar-search > .ui-input {
   padding-inline-start: 28px;
 }
+/* Find in a file: the board's small steps beside the field. */
+.view-bar-search ~ .ui-button-ghost[data-size^="icon"] {
+  width: 28px;
+  height: 28px;
+  color: var(--icon-foreground);
+}

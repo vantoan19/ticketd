@@ -38,30 +38,38 @@ it(
     row.focus();
     await user.keyboard("{Enter}");
     expect(row.getAttribute("aria-current")).toBe("true");
-    const run = await screen.findByRole("region", { name: /Run on T-HL1/ });
+    const run = await screen.findByRole("region", { name: /›\s*T-HL1$/ });
     expect(within(run).getByRole("status").textContent).toBe("Completed");
-    const timeline = within(run).getByRole("list", {
-      name: "Execution timeline",
-    });
-    const failed = within(timeline).getByRole("button", {
+    const cards = within(run).getByRole("application", { name: "Steps" });
+    const failed = within(cards).getByRole("button", {
       name: /Release tester.*Failed/,
     });
+    const panel = () =>
+      within(run).getByRole("complementary", { name: "Timeline" });
+    const timeline = panel();
     failed.focus();
     await user.keyboard("{Enter}");
-    const step = within(run).getByRole("complementary", { name: "Run agent" });
     expect(
-      within(step).getByText("The run went on down this step’s failure path."),
+      within(timeline).getByText(
+        "The failure path ran and the automation completed.",
+      ),
     ).toBeDefined();
     expect(
-      within(step).queryByRole("button", { name: "Open Chat" }),
+      within(timeline).queryByRole("button", { name: "Open Chat" }),
     ).toBeNull();
+    // Escape in the Timeline closes it and leaves focus on the button for it.
+    within(timeline)
+      .getByRole("button", { name: /Release tester.*Failed/ })
+      .focus();
     await user.keyboard("{Escape}");
-    expect(document.activeElement).toBe(failed);
+    expect(document.activeElement).toBe(
+      within(run).getByRole("button", { name: "Show timeline" }),
+    );
+    failed.focus();
     await user.keyboard("{ArrowDown}{Enter}");
     expect(
-      within(run).getByRole("complementary", { name: "Notify me" }),
-    ).toBeDefined();
-    await user.keyboard("{Escape}");
+      within(panel()).getByRole("button", { current: "step" }).textContent,
+    ).toContain("Check the failed run");
     const rerun = within(run).getByRole("button", { name: "Run again" });
     rerun.focus();
     await user.keyboard("{Enter}");

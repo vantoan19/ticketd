@@ -294,7 +294,7 @@ export function TriggerFields({
               </DropdownMenuRadioGroup>
             </Pick>
           </div>
-          <div className="flow-panel-section">
+          <div className="flow-panel-section flow-panel-next">
             <span aria-hidden="true">From</span>
             <Pick
               name={`From: ${trigger.from ?? "Any status"}`}

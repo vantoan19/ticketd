@@ -4,6 +4,7 @@ import { FileText } from "lucide-react";
 import { Button } from "./button";
 import { Progress, ProgressKey } from "./progress";
 import { Skeleton } from "./skeleton";
+import { LoadingRows } from "./loading-rows";
 import { StatusLabel } from "./status-label";
 import { StatusDot, type StatusDotTone } from "./status-dot";
 import { Count } from "./count";
@@ -63,6 +64,7 @@ const meta = {
     Progress,
     ProgressKey,
     Skeleton,
+    LoadingRows,
     StatusLabel,
     StatusDot,
     Count,
@@ -73,7 +75,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Required — name the bar and write its count beside it. Keep status words next to dots. Default — use a still Skeleton for a pending read and announce the group once. Reserve Ready and Blocked for tickets. [Source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/progress.tsx) · [Related example](./?path=/story/components-status-line--undo)",
+          "Required — name the bar and write its count beside it. Keep status words next to dots. Default — use a still Skeleton for a pending read and announce the group once; a page or list uses LoadingRows in its real row height. Reserve Ready and Blocked for tickets. [Source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/progress.tsx) · [Related example](./?path=/story/components-status-line--undo)",
       },
     },
   },
@@ -140,6 +142,15 @@ function LoadingReport() {
 export const Loading: Story = {
   tags: ["canonical", "manifest", "intent-skeleton", "intent-loading"],
   render: () => <LoadingReport />,
+};
+
+export const PageRows: Story = {
+  tags: ["canonical", "manifest", "intent-loading-rows"],
+  render: () => (
+    <div className="w-72 max-w-full">
+      <LoadingRows kind="side" count={3} label="Loading reports" />
+    </div>
+  ),
 };
 
 function WaitingStates() {
