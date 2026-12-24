@@ -149,10 +149,7 @@ function CommandWell({
   const lines = text.split("\n").length;
   return (
     <>
-      <div
-        className="chat-approval-command"
-        data-open={open ? "" : undefined}
-      >
+      <div className="chat-approval-command" data-open={open ? "" : undefined}>
         <pre
           ref={box}
           className="chat-out"
@@ -164,11 +161,7 @@ function CommandWell({
         </pre>
         {copy && (
           <div className="chat-approval-copy">
-            <CopyButton
-              size="icon-compact"
-              text={text}
-              label="Copy command"
-            />
+            <CopyButton size="icon-compact" text={text} label="Copy command" />
           </div>
         )}
       </div>
