@@ -202,19 +202,19 @@ function LinkedRowRows({
   return (
     <>
       <ContextMenuItem onSelect={onOpen}>
-        <ArrowUpRight aria-hidden />
+        <DesktopIcon name="ArrowUpRight" size={14} />
         Open
         <ContextMenuShortcut>↵</ContextMenuShortcut>
       </ContextMenuItem>
       <ContextMenuItem onSelect={() => copy("reference", row.reference)}>
-        <Copy aria-hidden />
+        <DesktopIcon name="Copy" size={14} />
         Copy reference
       </ContextMenuItem>
       {removable && (
         <>
           <ContextMenuSeparator />
           <ContextMenuItem variant="destructive" onSelect={() => onRemove(row)}>
-            <Unlink aria-hidden />
+            <DesktopIcon name="Unlink" size={14} />
             {removeLabel(row.kind)}
           </ContextMenuItem>
           {blocker && (
@@ -222,7 +222,7 @@ function LinkedRowRows({
               variant="destructive"
               onSelect={() => onRemove(blocker)}
             >
-              <Unlink aria-hidden />
+              <DesktopIcon name="Unlink" size={14} />
               Remove blocker
             </ContextMenuItem>
           )}

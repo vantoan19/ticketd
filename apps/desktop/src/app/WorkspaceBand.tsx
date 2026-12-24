@@ -131,8 +131,8 @@ export function WorkspaceBand({
       <FailureDetails details={state.details} variant="popover" />
       <Button
         type="button"
-        variant="outline"
-        size="sm"
+        variant="default"
+        size="compact"
         disabled={pending}
         onClick={retry}
       >
