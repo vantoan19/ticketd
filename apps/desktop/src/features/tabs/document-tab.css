@@ -20,6 +20,13 @@
   z-index: 2;
 }
 
+/* The bar's name and save state read at the working 13/18. */
+.document-reader-bar .document-reader-bar-title,
+.document-reader-bar .document-reader-status {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
 .document-reader-bar-identity {
   display: inline-flex;
   align-items: center;

@@ -3443,6 +3443,17 @@ button.web-source-pill {
   min-height: 28px;
   margin: 0;
 }
+/* One line: the words stay whole and the source's name is cut. */
+.chat-started > * {
+  flex: none;
+  white-space: nowrap;
+}
+.chat-started .chat-started-link {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 /* The tray's neutral notice after a restart: nothing waits for the person. */
 .chat-restart-notice {
@@ -4730,7 +4741,12 @@ button.web-source-pill {
   padding-top: 20px;
 }
 @media (max-width: 640px) {
-  .chats-workspace .chat-pane.chat-pane > .detail-header {
+  .chats-workspace .chat-pane.chat-pane > .detail-header,
+  .chats-workspace
+    .chat-pane.chat-pane
+    > .detail-header:has(
+      > .detail-title-group > [data-slot="return-crumb"]:first-child
+    ) {
     gap: 4px;
     padding-inline: 16px 8px;
   }
