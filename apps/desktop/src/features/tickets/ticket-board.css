@@ -531,7 +531,10 @@
     padding-inline-end: 0;
   }
 }
-.ticket-workspace[data-peek] header:has(#tickets-heading) {
+/* A narrow list already has its own two rows. */
+.ticket-workspace[data-peek]
+  .ticket-list:not([data-width~="max-640"])
+  header:has(#tickets-heading) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   grid-auto-flow: row dense;
@@ -542,39 +545,55 @@
   padding: 10px 12px 8px;
 }
 /* Empty slots go; the strokes inside an icon are empty elements too. */
-.ticket-workspace[data-peek] header:has(#tickets-heading) :empty:not(svg *) {
+.ticket-workspace[data-peek]
+  .ticket-list:not([data-width~="max-640"])
+  header:has(#tickets-heading)
+  :empty:not(svg *) {
   display: none;
 }
 .ticket-workspace[data-peek]
+  .ticket-list:not([data-width~="max-640"])
   header:has(#tickets-heading)
   :is(.ui-pane-header-action-row, .ui-pane-header-actions) {
   display: contents;
 }
-.ticket-workspace[data-peek] header:has(#tickets-heading) .ticket-availability {
+.ticket-workspace[data-peek]
+  .ticket-list:not([data-width~="max-640"])
+  header:has(#tickets-heading)
+  .ticket-availability {
   grid-area: 2 / 1;
   justify-self: start;
   margin: 0 0 0 -8px;
   padding: 0;
 }
 .ticket-workspace[data-peek]
+  .ticket-list:not([data-width~="max-640"])
   header:has(#tickets-heading)
   .ticket-availability::before {
   display: none;
 }
-.ticket-workspace[data-peek] header:has(#tickets-heading) [data-unlocks] {
+.ticket-workspace[data-peek]
+  .ticket-list:not([data-width~="max-640"])
+  header:has(#tickets-heading)
+  [data-unlocks] {
   grid-area: 2 / 2 / 3 / -1;
   justify-self: end;
   margin-right: -8px;
 }
 .ticket-workspace[data-peek]
+  .ticket-list:not([data-width~="max-640"])
   header:has(#tickets-heading)
   .ui-pane-header-title {
   grid-area: 1 / 1;
 }
-.ticket-workspace[data-peek] header:has(#tickets-heading) .list-controls {
+.ticket-workspace[data-peek]
+  .ticket-list:not([data-width~="max-640"])
+  header:has(#tickets-heading)
+  .list-controls {
   grid-area: 1 / 2;
 }
 .ticket-workspace[data-peek]
+  .ticket-list:not([data-width~="max-640"])
   header:has(#tickets-heading)
   [aria-label^="Display"] {
   grid-area: 1 / 3;

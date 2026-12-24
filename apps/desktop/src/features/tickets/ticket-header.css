@@ -149,6 +149,28 @@
   padding-inline: 12px;
   box-shadow: none;
 }
+/* A narrow peek keeps Open ticket as its icon; the name stays for readers. */
+:where(.ticket-detail[data-width~="max-480"])
+  .detail-actions.detail-actions:has([data-open-ticket]) {
+  gap: 2px;
+  margin-inline-start: 0;
+}
+:where(.ticket-detail[data-width~="max-480"])
+  .detail-actions
+  [data-open-ticket][data-open-ticket] {
+  width: 30px;
+  gap: 0;
+  padding: 0;
+  background: transparent;
+  font-size: 0;
+}
+:where(.ticket-detail[data-width~="max-480"])
+  .detail-actions
+  [data-open-ticket]
+  svg {
+  width: 16px;
+  height: 16px;
+}
 
 /* The open ticket menu says so itself; its button takes no fill. */
 .detail-header.ui-pane-header
