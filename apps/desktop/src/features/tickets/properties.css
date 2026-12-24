@@ -401,6 +401,10 @@
 .ticket-detail-rail .ticket-rail-property .rail-row-trailing > svg {
   color: var(--muted-foreground);
 }
+.ticket-detail-rail
+  .ticket-rail-property
+  > [data-ticket-rail-subtickets]
+  > svg:is(svg, :last-child),
 .ticket-detail-rail .ticket-rail-chat-row .ui-button > svg:last-child {
   color: var(--muted-foreground);
 }

@@ -59,6 +59,10 @@ html.qc-window body {
   color: var(--muted-foreground);
 }
 
+.qc-header .ui-segmented .ui-glide {
+  border-radius: calc(var(--radius) - 2px);
+}
+
 .qc-header .ui-segmented [aria-checked="true"] {
   color: var(--foreground);
 }
@@ -72,7 +76,7 @@ html.qc-window body {
 
 .qc-header .ui-button {
   height: 28px;
-  color: var(--muted-foreground);
+  color: var(--icon-foreground);
 }
 
 .qc-header .ui-button:hover {
@@ -146,6 +150,7 @@ html.qc-window body {
   font-size: var(--text-ticket-title-compact);
   line-height: var(--text-ticket-title-compact-line);
   font-weight: 500;
+  letter-spacing: -0.02em;
 }
 
 .qc-body-input {
@@ -313,7 +318,7 @@ html.qc-window body {
 .qc-properties .ui-button[data-variant="property"] svg {
   width: 14px;
   height: 14px;
-  color: var(--muted-foreground);
+  color: var(--icon-foreground);
 }
 
 .qc-tag-remove {
@@ -358,7 +363,7 @@ html.qc-window body {
 .qc-footer-left .ui-button {
   height: 28px;
   padding: 0 8px;
-  color: var(--muted-foreground);
+  color: var(--icon-foreground);
 }
 
 .qc-footer-left .ui-button:hover {
@@ -526,4 +531,8 @@ html.qc-window body {
   .qc-footer-right .ui-button {
     padding-inline: 8px;
   }
+}
+
+.qc-permission-actions .ui-button[data-variant="ghost"] {
+  color: var(--icon-foreground);
 }

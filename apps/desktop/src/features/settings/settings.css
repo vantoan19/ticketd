@@ -384,3 +384,17 @@
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
+
+/* Browser page: a site's name is a quiet label over its decisions. */
+.settings-page .browser-site:first-of-type {
+  margin-top: 16px;
+}
+.settings-page .browser-site h3 {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: 18px;
+  font-weight: 400;
+}
+.program-facts dt {
+  padding-block: 13px 11px;
+}

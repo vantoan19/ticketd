@@ -293,6 +293,13 @@
 }
 .ticket-rail-property .ticket-tags-row {
   width: 100%;
+  align-items: flex-start;
+  row-gap: 0;
+}
+.ticket-rail-property .ticket-tags-overflow-btn {
+  min-height: 22px;
+  margin-bottom: 4px;
+  font-variant-numeric: normal;
 }
 .ticket-rail-property .ticket-tags-row > .ticket-command-anchor {
   min-width: 0;
@@ -495,10 +502,10 @@
 .ticket-outline-body > .ui-button {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   width: auto;
-  margin: 4px 0 0 1px;
-  padding: 3px 6px;
+  margin: 4px 0 0;
+  padding: 0 8px;
 }
 .ticket-blocker-row {
   display: flex;

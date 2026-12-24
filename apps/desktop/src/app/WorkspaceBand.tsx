@@ -121,7 +121,12 @@ export function WorkspaceBand({
     );
   }
   return (
-    <div role="status" data-slot="workspace-band" className="workspace-band">
+    <div
+      role="status"
+      data-slot="workspace-band"
+      data-notice="failure"
+      className="workspace-band"
+    >
       <p className="workspace-band-message">
         <StatusDot tone="attention" size={10} />
         <Tooltip content={workspaceMessages[state.problem]} overflowOnly>
@@ -129,13 +134,7 @@ export function WorkspaceBand({
         </Tooltip>
       </p>
       <FailureDetails details={state.details} variant="popover" />
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        disabled={pending}
-        onClick={retry}
-      >
+      <Button type="button" size="sm" disabled={pending} onClick={retry}>
         Retry
       </Button>
     </div>
