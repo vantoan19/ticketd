@@ -262,7 +262,7 @@ function GroupMenu({
           </DropdownMenuRadioGroup>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={manage.onSelect}>
-            <DesktopIcon name="Rows3" />
+            <DesktopIcon name="Rows3" size={14} />
             {manage.label}
           </DropdownMenuItem>
         </DropdownMenuContent>
