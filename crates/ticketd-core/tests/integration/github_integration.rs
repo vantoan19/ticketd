@@ -434,3 +434,52 @@ fn saved_repositories_read_returns_local_state_without_checking_hosts() {
     assert_eq!(readiness.hosts.len(), 2);
     assert!(readiness.migration_notices.is_empty());
 }
+
+#[test]
+fn github_repositories_show_their_projects_and_can_be_linked() {
+    use ticketd_core::source::Engine;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let project = workspace
+        .create_project("Site", directory.path().to_str().unwrap())
+        .unwrap();
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO github_repository_rules (repository, host, assignee, labels, revision, saved_at)
+             VALUES ('github.com/mori/studio-site', 'github.com', NULL, '[]', 'rev-1', '2026-01-01T00:00:00Z')",
+        )
+        .unwrap();
+    let engine = Engine::new();
+
+    let routes = workspace
+        .source_repository_routes(&engine, "github")
+        .unwrap();
+    assert_eq!(routes.len(), 1);
+    assert_eq!(routes[0].repository, "github.com/mori/studio-site");
+    assert!(routes[0].project.is_none());
+
+    assert!(matches!(
+        workspace.link_source_repository_project(
+            &engine,
+            "github",
+            "github.com/mori/other",
+            &project.id
+        ),
+        Err(ticketd_core::Error::SourceRepositoryNotListed(_))
+    ));
+    workspace
+        .link_source_repository_project(
+            &engine,
+            "github",
+            "github.com/mori/studio-site",
+            &project.id,
+        )
+        .unwrap();
+    let routes = workspace
+        .source_repository_routes(&engine, "github")
+        .unwrap();
+    assert_eq!(routes[0].project.as_ref().unwrap().id, project.id);
+}

@@ -37,7 +37,19 @@ Canonical hex, pixel, shadow, and spring definitions live in [`apps/desktop/src/
 
 - **Families and weights:** Local Geist Sans (real `400`, `500`, `600` faces — never synthesize `550`, `650`, or `700`) for UI and prose; Geist Mono for references, paths, commands, and code. Prose wraps with `text-wrap-style: pretty`; headings use `balance`.
 - **Root and working roles:** Keep root `16px` for `rem` math; `body`, dialogs, sheets, popovers, and menus default to the `13px/18px` working role (`--text-ui`), never shrinking the workspace to a 13px root. Minimum text size is `12px` (`--text-caption`).
-- **Reading scales.** Ticket and Document titles use 24/32. Ticket titles switch to 20/28 in panes up to 480px wide. Ticket descriptions and review reports use 15/24. Long-form Document readers and expanded Chats use 16/24. First run and expanded hero headers use 32/40.
+- **Each kind of page has its own scale.** Do not apply one size to every page. Read the values from the named tokens in `styles.css`:
+
+  | Page                                                | Title                                                 | Text people read                                            | Rows and labels                      |
+  | --------------------------------------------------- | ----------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------ |
+  | Board and card collections                          | 14/20 medium on the card                              | –                                                           | 12/16 details                        |
+  | Lists (tickets, Plans, Projects, Automations, runs) | 14/20 regular on the row (`--text-row`)               | –                                                           | 13/18 (`--text-ui`)                  |
+  | Ticket and Plan                                     | 24/32 (`--text-ticket-title`), 20/28 in a narrow pane | 14/23 (`--text-body`), 16/24 for the lead line of an update | 13/18, section headings 16/24 medium |
+  | Chat                                                | 14/20 medium in the header                            | 14/23                                                       | 13/18 steps and actions              |
+  | Document                                            | 28/36 regular (`--text-doc-title`)                    | 15/25 (`--text-doc`), headings 18/26                        | 13/18                                |
+  | Settings                                            | 24/32 regular                                         | 13/18                                                       | 13/18                                |
+  | First run and recovery                              | 28/36 regular (`--text-hero`)                         | 14/20                                                       | 13/18                                |
+
+- **One line, one size.** Separate the parts of a line with color, not size. Selected, hovered and current rows never change weight.
 - **Inline code:** Use regular Geist Mono 13/20 with the recessed fill and inset tray hairline. Each wrapped fragment keeps the same inset edge and corner radius in reading and rich editing.
 - **Shortcuts in text:** Use boxless Geist Mono `ButtonKeyHint` (`12px`) inside buttons; reserve boxed `<Kbd>` chips for tooltips, standalone shortcut tables, and palette/capture footers.
 
@@ -64,8 +76,8 @@ Canonical hex, pixel, shadow, and spring definitions live in [`apps/desktop/src/
 - **Icon-only compact surfaces:** Tags with a built-in glyph (96 glyphs across 8 headings in a 320px keyboard-navigable icon picker) or uploaded static thumbnail render icon-only (`16px` beside list titles, `14px` on board cards and two-line navigators, `24px` hit target) with accessible name `"{Group}: {name}"` and hover/focus tooltip. Pickers, ticket property bars, Settings, filters, and conflict reviews always pair the icon with its text name. When the first group uses icons, reserve an aligned 24px slot between list reference and title.
 - **Conflict review on scope/move:** Creating a group, moving a tag into a group, or expanding a group's collection scope previews overlapping assignments (including Trash and quarantine), requires an explicit per-item resolution before enabling Apply, refreshes if assignments changed during review, and offers Undo in the status line.
 
-## Desktop 70 adoption
+## Handoff roles
 
-The [role mapping](desktop-70-roles.csv) records all 400 handoff decisions, including aliases whose values depend on pane width or theme. An owner layout identifies the component or feature that adopts the measurement in its own slice. The token browser reads computed production CSS for active roles.
+Desktop 73 is the design the app follows. It keeps the roles of the Desktop 70 handoff and changes their sizes, weights and spacing. The [role mapping](desktop-70-roles.csv) records all 400 handoff decisions, including aliases whose values depend on pane width or theme. An owner layout identifies the component or feature that adopts the measurement in its own slice. The token browser reads computed production CSS for active roles.
 
 Keep one designated editor for changes to `styles.css` and the shared rules in `patterns.css` during parallel adoption. The individual density sheets belong to their named component owners. Keep `density.css` as the common import while existing and migrated controls coexist.

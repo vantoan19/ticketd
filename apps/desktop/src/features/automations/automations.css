@@ -534,7 +534,7 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 280px;
+  grid-template-columns: minmax(0, 1fr) 300px;
   grid-template-rows: minmax(0, 1fr);
 }
 .flow-body[data-panel="none"] {
@@ -1142,47 +1142,91 @@
   align-self: stretch;
   display: flex;
   flex-direction: column;
-  gap: 2px;
   min-width: 0;
   margin: 0;
   padding: 0;
+  border-block: 1px solid var(--border);
   list-style: none;
 }
+.ticket-runs > li + li {
+  border-top: 1px solid var(--hairline);
+}
 .ticket-run {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
   width: 100%;
-  min-width: 0;
-  padding: 4px;
-  border-radius: var(--radius);
-  text-align: left;
+  min-height: 40px;
+  padding: 8px 0;
+  text-align: start;
 }
 .ticket-run:hover {
-  background: var(--accent);
+  background: var(--recessed);
 }
 .ticket-run:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
-.ticket-notices .run-notice-message .ui-notice-title:last-child::after {
+.ticket-notices .run-notice-message .ui-notice-title::after {
   content: none;
 }
 
 .ticket-run-name {
-  overflow: hidden;
+  overflow-wrap: anywhere;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
-  text-overflow: ellipsis;
+}
+.ticket-run-mark {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+}
+.ticket-run-state,
+.ticket-run time {
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.ticket-run-state {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+.ticket-run time {
+  min-width: 60px;
+  text-align: end;
+}
+.ticket-run[data-run-state="needs_attention"] .ticket-run-state {
+  color: var(--icon-caution);
+}
+.ticket-run[data-run-state="needs_attention"] .ticket-run-mark {
+  background: color-mix(in srgb, var(--icon-caution) 8%, transparent);
+}
+.ticket-run[data-run-state="completed"] .ticket-run-state {
+  color: var(--status-ready);
+}
+.ticket-run[data-run-state="completed"] .ticket-run-mark {
+  background: color-mix(in srgb, var(--status-ready) 8%, transparent);
+}
+.ticket-detail .rail-section:has(> .ticket-runs) {
+  container: ticket-runs / inline-size;
+}
+@container ticket-runs (width < 460px) {
+  .ticket-run {
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+    row-gap: 2px;
+  }
+  .ticket-run-mark {
+    grid-row: 1 / span 2;
+  }
+  .ticket-run-state {
+    grid-row: 2;
+    grid-column: 2;
+  }
+}
+.ticket-list.auto-list-pane.chat-pane .ui-pane-header-title h1 button {
+  gap: 4px;
 }
 .ticket-list.auto-list-pane.chat-pane .ui-pane-header-title {
   gap: 8px;
@@ -1284,6 +1328,33 @@
   padding: 8px;
   line-height: var(--text-row-line);
 }
+/* A flow's labels grow against their cards as the canvas is zoomed out. */
+[data-management-pane] .react-flow {
+  --text-flow-caption: calc(var(--text-caption) * var(--flow-label-scale, 1));
+  --text-flow-caption-line: calc(
+    var(--text-caption-line) * var(--flow-label-scale, 1)
+  );
+  --text-flow-ui: calc(var(--text-ui) * var(--flow-label-scale, 1));
+  --text-flow-ui-line: calc(var(--text-ui-line) * var(--flow-label-scale, 1));
+}
+
+[data-management-pane]
+  .flow-card
+  :is(.flow-card-kind, .flow-card-detail, .flow-card-status) {
+  font-size: var(--text-flow-caption);
+  line-height: var(--text-flow-caption-line);
+}
+
+[data-management-pane] .flow-card .flow-card-title {
+  font-size: var(--text-flow-ui);
+  line-height: var(--text-flow-ui-line);
+}
+
+/* Past 1.2 there is no room for the detail line, so it steps aside. */
+[data-management-pane] .flow-card .flow-card-detail {
+  max-height: calc((1.2 - var(--flow-label-scale, 1)) * 999px);
+}
+
 .flow-card-text {
   gap: 2px;
 }
@@ -1353,4 +1424,85 @@
 
 .auto-runs .auto-ref {
   font-variant-numeric: tabular-nums;
+}
+
+/* A choice sits beside its name, and a note runs under both. */
+[data-management-pane] .flow-panel-section:has(> button > .flow-pick-text),
+[data-management-pane] .flow-panel-section.auto-recovery {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+[data-management-pane] .flow-panel-section .flow-panel-note {
+  grid-column: 1 / -1;
+}
+[data-management-pane] .auto-recovery [data-slot="switch"] {
+  justify-self: end;
+}
+[data-management-pane] .flow-condition {
+  grid-template-columns: 76px minmax(0, 1fr) auto;
+}
+[data-management-pane] .flow-condition-value {
+  flex-direction: column;
+}
+/* To and From are one block. */
+[data-management-pane] .flow-panel-section + .flow-panel-next {
+  padding-top: 0;
+  border-top: 0;
+  margin-top: -8px;
+}
+[data-management-pane] .flow-condition {
+  align-items: start;
+}
+[data-management-pane] .flow-condition > strong {
+  color: var(--muted-foreground);
+  font-weight: 400;
+  line-height: 32px;
+}
+
+/* A schedule's time sits beside its name, and the week takes one row under it. */
+[data-management-pane] .flow-panel-section:has(> .flow-days) {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+[data-management-pane] .flow-panel-section > .flow-days {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+[data-management-pane] .flow-panel-section .flow-days .ui-button {
+  width: 100%;
+  padding: 0;
+}
+
+/* A step without its agent asks for one in the colour of what needs you. */
+[data-management-pane] .flow-panel-section .ui-button[data-unset],
+[data-management-pane] .flow-panel-section .ui-button[data-unset] svg,
+[data-management-pane] .detail-header .auto-left {
+  color: var(--icon-caution);
+}
+
+/* A run that needs attention says what it is, then why, on its own lines. */
+.ticket-notices
+  .run-notice-message
+  :is(.ui-notice-title, .ui-notice-description) {
+  display: block;
+}
+.ticket-notices .run-notice-message .ui-notice-title {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  font-weight: 500;
+}
+.ticket-notices .ui-notice:has(> .run-notice-message) {
+  border: 1px solid var(--hairline);
+  background: var(--background);
+}
+.ticket-detail .rail-section:has(> .ticket-runs) h2 {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  font-weight: 500;
+  color: var(--foreground);
 }

@@ -1333,6 +1333,9 @@ button.web-source-pill {
 .chat-note {
   align-items: flex-start;
 }
+.chat-turn-rows > .chat-note:not(:first-child) {
+  margin-block: 12px 8px;
+}
 .chat-note > svg {
   flex: none;
   margin-top: 1px;
@@ -4722,7 +4725,8 @@ button.web-source-pill {
   margin: 4px -16px 0;
   padding: 10px 16px;
 }
-.chat-new > div:has(> .chat-new-usage-row, > .chat-suggestions) {
+.chat-new
+  > div:has(> .chat-new-usage-row, > .chat-suggestions, > [data-slot="alert"]) {
   padding-top: 20px;
 }
 @media (max-width: 640px) {
