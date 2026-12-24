@@ -342,9 +342,10 @@
   .ui-item-ledger
   .ticket-row:has(.ticket-row-state[data-blocker]) {
   --ticket-state-width: 0px;
-  height: 56px;
-  grid-template-rows: 24px 16px;
-  padding-block: 6px 10px;
+  height: 64px;
+  grid-template-rows: 20px 18px;
+  align-content: center;
+  row-gap: 2px;
 }
 .ticket-list:where([data-width~="max-619"])
   .ui-item-ledger
@@ -512,7 +513,7 @@
    its hairline. Stacked narrow workspaces keep the wrapped responsive header
    so active filter chips sit directly under the header line, and Windows
    narrow caption headers keep their wrapped layout from styles.css. */
-.ticket-workspace:not([data-narrow])
+.ticket-workspace
   .ticket-list:where([data-width~="max-640"])
   > .ui-pane-header-responsive:not([data-window-caption]):has(
     > .ui-pane-header-action-row > .ticket-availability
@@ -524,7 +525,7 @@
   padding-block: 0;
   margin-block-end: 36px;
 }
-.ticket-workspace:not([data-narrow])
+.ticket-workspace
   .ticket-list:where([data-width~="max-640"])
   > .ui-pane-header-responsive:not([data-window-caption]):has(
     > .ui-pane-header-action-row > .ticket-availability
@@ -532,7 +533,7 @@
   > .ui-pane-header-action-row {
   display: contents;
 }
-.ticket-workspace:not([data-narrow])
+.ticket-workspace
   .ticket-list:where([data-width~="max-640"])
   > .ui-pane-header-responsive:not([data-window-caption]):has(
     > .ui-pane-header-action-row > .ticket-availability
@@ -543,7 +544,7 @@
   justify-content: flex-end;
   margin-inline-start: auto;
 }
-.ticket-workspace:not([data-narrow])
+.ticket-workspace
   .ticket-list:where([data-width~="max-640"])
   > .ui-pane-header-responsive:not([data-window-caption]):has(
     > .ui-pane-header-action-row > .ticket-availability
@@ -556,6 +557,17 @@
   height: 36px;
   padding-inline: 10px;
   box-shadow: inset 0 -1px 0 0 var(--header-boundary);
+}
+.ticket-workspace
+  .ticket-list:where([data-width~="max-640"])
+  > .ui-pane-header-responsive:not([data-window-caption]):has(
+    > .ui-pane-header-action-row > .ticket-availability
+  )
+  [data-unlocks] {
+  position: absolute;
+  inset-block-start: calc(var(--pane-header-height) + 4px);
+  inset-inline-end: 4px;
+  z-index: 1;
 }
 
 .source-refresh {
@@ -770,4 +782,19 @@
 }
 .ticket-rows[data-trash] .ticket-row-tags-lane {
   top: 14px;
+}
+/* Phone widths trade the side gutters for the title. */
+.ticket-list:where([data-width~="max-619"]) .ticket-rows {
+  --ticket-select-width: 24px;
+}
+.ticket-list:where([data-width~="max-619"]) .ticket-rows > li.ui-item-ledger {
+  padding-inline: 8px 12px;
+}
+.ticket-list:where([data-width~="max-619"])
+  .ticket-rows
+  li.ticket-group-header {
+  padding-inline: 12px 6px;
+}
+.ticket-list:where([data-width~="max-619"]) .ui-item-ledger::before {
+  inset-inline: 12px;
 }
