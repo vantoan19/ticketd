@@ -3310,6 +3310,10 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   flex: none;
   align-self: center;
 }
+/* The navigation and Search buttons are 30 wide, two more than a pane's. */
+.shell-nav .ui-button {
+  min-width: 30px;
+}
 .shell-nav-button {
   position: relative;
   display: inline-flex;
