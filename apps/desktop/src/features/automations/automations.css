@@ -699,7 +699,7 @@
 }
 /* Nothing chosen yet: a dashed edge, like the graph's out-of-scope cards. */
 .flow-card[data-unset] {
-  background: var(--background);
+  background: var(--popover);
   box-shadow: none;
   outline: 1px dashed var(--control-boundary);
 }
@@ -819,7 +819,7 @@
   width: 28px;
   height: 28px;
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--popover);
   box-shadow: 0 0 0 1px var(--input);
   color: var(--icon-foreground);
   cursor: pointer;
