@@ -482,3 +482,6 @@
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
+.sync-status-card-surface .ui-popover-footer .ui-button-popover-row {
+  padding-inline-start: 16px;
+}

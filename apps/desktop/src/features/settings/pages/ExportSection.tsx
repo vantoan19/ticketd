@@ -19,6 +19,7 @@ import {
   SettingsRow,
 } from "@/features/settings/layout/SettingsList";
 import "@/features/settings/pages/export-page.css";
+import "./export-failure.css";
 
 /** The JSON row, then `children` (the rows under it), then the result of the last export as the list's footer. */
 function JsonRows({ children }: { children: ReactNode }) {
@@ -119,11 +120,13 @@ function JsonRows({ children }: { children: ReactNode }) {
             </span>
           )}
           {failure && (
-            <FailureAlert
-              size="compact"
-              failure={failure.description}
-              onRetry={failure.retry}
-            />
+            <div className="export-failure">
+              <FailureAlert
+                size="compact"
+                failure={failure.description}
+                onRetry={failure.retry}
+              />
+            </div>
           )}
         </SettingsListFooter>
       )}
