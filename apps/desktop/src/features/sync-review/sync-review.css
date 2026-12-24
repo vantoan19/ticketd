@@ -6,9 +6,10 @@
 /* Conflict review: one row per conflicting field, this desktop beside the other one. */
 .sync-compare {
   display: grid;
-  grid-template-columns: 112px minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: 96px minmax(0, 1fr) minmax(0, 1fr);
   gap: 12px;
   align-items: stretch;
+  font-variant-numeric: tabular-nums;
 }
 .sync-compare-head {
   display: flex;
@@ -29,11 +30,44 @@
   grid-column: 2 / -1;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
 }
 .sync-compare-choices > [data-slot="choice-tiles"] {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.sync-compare [data-slot="choice-tile"] {
+  padding: 12px;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--background);
+  box-shadow: inset 0 0 0 1px var(--input);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.sync-compare [data-slot="choice-tile"][data-state="checked"] {
+  background: var(--recessed);
+  box-shadow: inset 0 0 0 1px var(--foreground);
+}
+.sync-compare [data-slot="choice-tile"][data-state="unchecked"]:enabled:hover {
+  background: var(--recessed);
+}
+.sync-compare [data-slot="choice-tile"] > span:first-child {
+  gap: 8px;
+  max-width: 100%;
+}
+.sync-compare [data-slot="choice-tile-radio"] {
+  width: 14px;
+  height: 14px;
+}
+.sync-compare [data-state="unchecked"] [data-slot="choice-tile-radio"] {
+  box-shadow: inset 0 0 0 1px var(--control-boundary);
+}
+.sync-compare [data-state="checked"] [data-slot="choice-tile-radio"] {
+  box-shadow: inset 0 0 0 4px var(--primary);
+  background: var(--background);
 }
 /* A value is the tile's title: long text reads at body weight. */
 .sync-value {
@@ -68,8 +102,117 @@
   gap: 8px;
 }
 .sync-result textarea {
-  min-height: 132px;
+  min-height: 88px;
   resize: vertical;
+}
+/* The comparison reads its texts in full: the dialog scrolls, both columns as one. */
+.sync-compare .sync-body {
+  max-height: none;
+  overflow: visible;
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+.sync-compare .sync-body :is(ins, del) {
+  padding: 0;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--control-boundary);
+}
+.sync-compare .sync-body .sync-diff {
+  display: block;
+}
+.sync-compare .sync-body .sync-same {
+  display: block;
+  margin-block: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.sync-compare .sync-body .sync-same:first-child {
+  margin-top: 0;
+}
+.sync-compare .sync-result > div {
+  display: flex;
+  gap: 4px;
+}
+.sync-compare .sync-result textarea {
+  padding: 12px;
+  border-radius: var(--radius-card);
+  box-shadow: inset 0 0 0 1px var(--border);
+  background: var(--recessed);
+  font-family: inherit;
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+.sync-compare .sync-result .ui-button {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+/* One record of many: the position beside the close button. */
+.sync-nav {
+  position: absolute;
+  top: 14px;
+  right: 44px;
+  display: flex;
+  align-items: center;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+}
+.sync-nav .ui-button {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  color: var(--muted-foreground);
+}
+.sync-nav .ui-button:disabled {
+  opacity: 0.4;
+}
+.sync-nav-back {
+  transform: scaleX(-1);
+}
+.sync-nav-count {
+  margin-inline-end: 4px;
+}
+.ui-dialog:has(.sync-nav) [data-slot="dialog-shell-header"] {
+  padding-inline-end: 176px;
+}
+.sync-compare-head:has(.sync-use-all) {
+  position: relative;
+  padding-inline-end: 64px;
+}
+.sync-use-all {
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.sync-use-all:hover {
+  background: var(--hover);
+}
+.sync-use-all:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+/* A save that could not be done is a warning here: nothing is lost. */
+.ui-dialog:has(.sync-compare) .dialog-shell-form .ui-notice-error {
+  background: var(--caution-surface);
+  color: var(--icon-caution);
+}
+.ui-dialog:has(.sync-compare)
+  .ui-notice-error
+  :is(.ui-notice-title-inline, .ui-notice-description) {
+  color: inherit;
 }
 
 /* History: versions on the left, the selected one compared with now on the right. */
@@ -214,4 +357,8 @@
 .sync-history .sync-body .sync-same {
   margin-block: 4px;
   padding-block: 6px;
+}
+.ui-dialog:has(.sync-compare) .dialog-shell-form .ui-notice {
+  padding: 12px;
+  border-radius: var(--radius-card);
 }
