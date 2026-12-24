@@ -1018,7 +1018,7 @@ test("a Project topic draft stays open when its row leaves the Active list", asy
   expect(editor).toHaveProperty("value", "Keep my unsaved draft");
 });
 
-test("waits 300 ms before showing project placeholders and never shows No projects yet while loading or after failure", async () => {
+test("shows project placeholders while loading and never No projects yet while loading or after failure", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     const retry = vi.fn(async () => {});
@@ -1037,16 +1037,10 @@ test("waits 300 ms before showing project placeholders and never shows No projec
       />,
     );
 
-    act(() => void vi.advanceTimersByTime(299));
-    expect(
-      screen.queryByRole("status", { name: "Loading projects" }),
-    ).toBeNull();
-    expect(screen.queryByText("No projects yet")).toBeNull();
-
-    act(() => void vi.advanceTimersByTime(1));
-    expect(
-      screen.getByRole("status", { name: "Loading projects" }),
-    ).toBeTruthy();
+    // The shared rows hold themselves back 300ms in CSS.
+    expect(screen.getByRole("status").textContent).toContain(
+      "Loading projects",
+    );
     expect(screen.queryByText("No projects yet")).toBeNull();
 
     rerender(
