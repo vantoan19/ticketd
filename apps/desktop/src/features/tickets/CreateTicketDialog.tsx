@@ -9,7 +9,7 @@ import { Field, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { LazyMarkdownEditor } from "@/features/markdown/LazyMarkdownEditor";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
-import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { TITLE_MAX_LENGTH } from "@/lib/limits";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
@@ -154,7 +154,7 @@ function RecoveredCreateTicketDialog({
     const timer = window.setTimeout(() => setAnnouncement(""), 6000);
     return () => window.clearTimeout(timer);
   }, [announcement]);
-  const titleRef = useRef<HTMLInputElement>(null);
+  const titleRef = useRef<HTMLTextAreaElement>(null);
   // The body scrolls inside a viewport-bound dialog, so a failure below the
   // fold would leave "Retry safely" unexplained: bring the notice into view.
   const errorRef = useRef<HTMLDivElement>(null);
@@ -489,16 +489,32 @@ function RecoveredCreateTicketDialog({
             <FieldLabel htmlFor="create-title" className="sr-only">
               Title
             </FieldLabel>
-            <Input
+            {/* One line of text that wraps: Return still creates the ticket. */}
+            <Textarea
               id="create-title"
-              variant="ticket-title"
+              data-variant="ticket-title"
+              className="min-h-0 px-0 py-0.5"
+              rows={1}
               ref={titleRef}
               autoFocus
               placeholder="Ticket title"
               maxLength={TITLE_MAX_LENGTH}
               disabled={fieldsLocked}
               value={draft.title}
-              onChange={(event) => update({ title: event.target.value })}
+              onChange={(event) =>
+                update({ title: event.target.value.replace(/[\r\n]+/g, " ") })
+              }
+              onKeyDown={(event) => {
+                if (
+                  event.key !== "Enter" ||
+                  event.ctrlKey ||
+                  event.metaKey ||
+                  event.nativeEvent.isComposing
+                )
+                  return;
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }}
             />
           </Field>
           <Field data-disabled={fieldsLocked}>

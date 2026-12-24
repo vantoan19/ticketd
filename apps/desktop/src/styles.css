@@ -5556,6 +5556,12 @@ kbd,
   align-items: center;
   gap: 2px;
 }
+/* A dialog's header buttons are 28px, smaller than a toolbar's. */
+.ui-dialog .dialog-shell-compact-actions .ui-button,
+.ui-dialog [data-slot="dialog-close"].ui-button[data-size="icon-sm"] {
+  width: 28px;
+  height: 28px;
+}
 .ui-dialog[data-surface="create"][data-expanded] .dialog-shell-body {
   flex: 1;
 }
