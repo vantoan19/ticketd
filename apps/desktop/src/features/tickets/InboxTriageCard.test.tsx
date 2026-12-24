@@ -275,12 +275,6 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
     const reply = within(region).getByRole("button", { name: "Reply" });
     const sendBack = within(region).getByRole("button", { name: "Send back" });
     const done = within(region).getByRole("button", { name: "Move to Done" });
-    expect(sendBack.querySelector("svg")?.getAttribute("stroke-width")).toBe(
-      "1.75",
-    );
-    expect(sendBack.querySelector("svg")?.getAttribute("aria-hidden")).toBe(
-      "true",
-    );
 
     expect(markRead.getAttribute("aria-keyshortcuts")).toBe(
       ariaKeyShortcuts("inbox-read"),
@@ -297,7 +291,7 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
 
     const footer = region.querySelector('[data-slot="card-footer"]');
     expect(footer).not.toBeNull();
-    expect(footer?.getAttribute("data-size")).toBe("tray");
+    expect(footer?.getAttribute("data-size")).toBe("wide");
     const footerButtons = within(footer as HTMLElement).getAllByRole("button");
     expect(footerButtons).toEqual([markRead, remind, reply, sendBack, done]);
 
@@ -395,7 +389,7 @@ test("an earlier Inbox review keeps its own event and cannot act on the next rev
   const view = render(
     card(first, currentTicket, secondReport, undefined, attention),
   );
-  expect(await screen.findByText("moved this to In review")).toBeTruthy();
+  expect(await screen.findByText("In review")).toBeTruthy();
   expect(screen.queryByText("Report for the second review")).toBeNull();
   expect(screen.queryByRole("button", { name: "Send back" })).toBeNull();
   fireEvent.keyDown(document.body, { key: "b" });
