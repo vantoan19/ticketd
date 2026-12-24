@@ -54,3 +54,9 @@
   top: 14px;
   right: 12px;
 }
+
+:root[data-theme="dark"]
+  .settings-list-row:has(.custom-source-add)
+  .custom-source-chevron {
+  color: var(--disabled-foreground);
+}
