@@ -55,6 +55,7 @@ import {
 } from "@/features/markdown/outline";
 import { flushSync } from "react-dom";
 import { DocumentOutline } from "./DocumentOutline";
+import { DocumentFind } from "./DocumentFind";
 import { DocumentRail } from "./DocumentRail";
 import { useSectionFolds } from "./section-folds";
 import { headingElement, useCurrentHeading } from "./use-current-heading";
@@ -85,7 +86,7 @@ import { DocumentMeta } from "./DocumentMeta";
 import { topicCopy } from "@/features/instructions/topic-copy";
 import { readingMinutes } from "./reading-time";
 import { DocumentDetails } from "./DocumentDetails";
-import { LinkedItems } from "./DocumentLinked";
+import { FirstFew, LinkedItems } from "./DocumentLinked";
 import {
   useOnWorkspaceChange,
   useWorkspaceChange,
@@ -2315,6 +2316,13 @@ function RecoveredDocumentEditor({
           {markdownExport.element}
         </header>
       )}
+      {reader && !writing && (
+        <DocumentFind
+          key={reader.id}
+          scroller={scroller}
+          onUnfold={() => keepPlace(folds.unfoldAll)}
+        />
+      )}
       {reader && historyOpen && (
         <RecordHistory
           kind="document"
@@ -2762,6 +2770,7 @@ function RecoveredDocumentEditor({
               <section aria-label="Linked">
                 <h2>Linked</h2>
                 <LinkedItems
+                  limited
                   plans={linkedPlans}
                   tickets={linkedTickets}
                   onOpenPlan={(id) => navigate(() => onOpenPlan?.(id))}
@@ -2774,6 +2783,7 @@ function RecoveredDocumentEditor({
             {mentions.length > 0 && (
               <section aria-label="Mentions">
                 <Disclosure
+                  iconSize={14}
                   label={mentionedLabel}
                   open={mentionsOpen}
                   onOpenChange={(open) => {
@@ -2786,26 +2796,34 @@ function RecoveredDocumentEditor({
                       {links.some((group) => group.length === 100) && (
                         <p>Showing the first 100 items in each direction.</p>
                       )}
-                      <ul className="document-mentions">
-                        {mentions.map((item) => connectionRow(item))}
-                      </ul>
+                      <FirstFew items={mentions}>
+                        {(shown) => (
+                          <ul className="document-mentions">
+                            {shown.map((item) => connectionRow(item))}
+                          </ul>
+                        )}
+                      </FirstFew>
                       {passages.length > 0 && (
-                        <ul className="document-passages">
-                          {passages.map((passage) => (
-                            <li key={passage}>
-                              <p className="document-passage-source">
-                                From{" "}
-                                {mentions
-                                  .filter((item) =>
-                                    item.passages.includes(passage),
-                                  )
-                                  .map((item) => item.label)
-                                  .join(", ")}
-                              </p>
-                              {passageView(passage)}
-                            </li>
-                          ))}
-                        </ul>
+                        <FirstFew items={passages}>
+                          {(shown) => (
+                            <ul className="document-passages">
+                              {shown.map((passage) => (
+                                <li key={passage}>
+                                  <p className="document-passage-source">
+                                    From{" "}
+                                    {mentions
+                                      .filter((item) =>
+                                        item.passages.includes(passage),
+                                      )
+                                      .map((item) => item.label)
+                                      .join(", ")}
+                                  </p>
+                                  {passageView(passage)}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </FirstFew>
                       )}
                     </>
                   )}
@@ -2909,7 +2927,7 @@ function ConnectedLabel({ item }: { item: Connection }) {
     <>
       {item.kind === "ticket" ? (
         ticket ? (
-          <StatusIcon status={ticket.status} decorative />
+          <StatusIcon status={ticket.status} size={14} decorative />
         ) : loading ? (
           <Skeleton
             aria-hidden="true"
@@ -2917,12 +2935,12 @@ function ConnectedLabel({ item }: { item: Connection }) {
             className="size-4 shrink-0"
           />
         ) : (
-          <DesktopIcon name="CircleDashed" />
+          <DesktopIcon name="CircleDashed" size={14} />
         )
       ) : item.kind === "plan" ? (
-        <DesktopIcon name="Layers" />
+        <DesktopIcon name="Layers" size={14} />
       ) : (
-        <DesktopIcon name="FileText" />
+        <DesktopIcon name="FileText" size={14} />
       )}
       <Tooltip content={shown} overflowOnly>
         <span className="connected-label">{shown}</span>
