@@ -325,8 +325,7 @@
     .settings-page-column
     :not(.settings-page-header)
     + .settings-section:not(.worktree-section, .browser-site),
-  .settings-page .settings-page-column > .settings-list,
-  .settings-page .settings-page-header + .shortcut-filter {
+  .settings-page .settings-page-column > .settings-list {
     margin-top: 24px;
   }
   .settings-page .settings-list-row {
