@@ -183,13 +183,12 @@ export function PreviewStage({
     );
   const statusLine = useStatusLine();
   const notice = file?.quarantined && !preview.gone && (
-    <Alert size="compact">
-      <DesktopIcon name="Info" />
+    <Alert size="compact" data-quarantine="">
+      <DesktopIcon name="Info" size="inherit" />
       <AlertDescription>
         Quarantined. Restore it to use it in new places.
       </AlertDescription>
       <Button
-        variant="outline"
         size="compact"
         disabled={busy}
         onClick={() =>

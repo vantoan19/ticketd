@@ -13,6 +13,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { usageContext } from "./usage-context";
+import "./file-dialog.css";
 
 /**
  * Delete a quarantined file permanently (shell AT-15, P7): DialogShell sm
@@ -74,7 +75,7 @@ export function PurgeAttachment({
   const retained = review !== null && !review.purge_eligible;
   const retainedReason = retained
     ? review.usage.protections.length
-      ? `Still used: ${usageContext(review.usage)}.`
+      ? usageContext(review.usage)
       : review.reason
     : null;
   return (
@@ -86,25 +87,29 @@ export function PurgeAttachment({
       size="sm"
       title={
         retained
-          ? `Can't delete ${file.display_name}`
+          ? `${file.display_name} is still in use`
           : pending
             ? `Finish deleting ${file.display_name}?`
             : `Delete ${file.display_name} permanently?`
       }
       description={
-        retained
-          ? "The file stays in Quarantine."
-          : pending
-            ? "Deleting it didn't finish. This can't be undone."
-            : "Its name stays in ticketd. The file itself can only come back from an older backup. This can't be undone."
+        // The mark gives this dialog the look of a dialog about one file.
+        <span data-file-dialog="">
+          {retained
+            ? review.usage.protections.length
+              ? "You can delete this file once all references are removed."
+              : "The file stays in Quarantine."
+            : pending
+              ? "Deleting it didn't finish. This can't be undone."
+              : "Its name stays in ticketd. The file itself can only come back from an older backup. This can't be undone."}
+        </span>
       }
       primaryLabel={
         retained ? null : pending ? "Finish deleting" : "Delete permanently"
       }
-      primaryIcon={<DesktopIcon name="Trash2" />}
+      primaryIcon={<DesktopIcon name="Trash2" size={14} />}
       primaryVariant="destructive"
       cancelLabel={retained ? "Close" : "Cancel"}
-      showClose={!retained}
       blockedReason={
         busy
           ? "Deleting…"
@@ -140,7 +145,7 @@ export function PurgeAttachment({
       onSubmit={() => void purge()}
     >
       {retainedReason && (
-        <Alert tone="attention" size="compact">
+        <Alert size="compact">
           <AlertDescription>{retainedReason}</AlertDescription>
         </Alert>
       )}

@@ -36,10 +36,13 @@
 }
 .attachment-picture-bar .ui-button-ghost[aria-pressed] {
   padding-inline: 8px;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+}
+.attachment-picture-bar .ui-button-ghost:not([aria-pressed]) {
+  color: var(--icon-foreground);
 }
 .attachment-picture-bar .view-bar-value {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   min-width: 44px;
   color: var(--foreground);
 }
