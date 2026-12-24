@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { ArrowRightLeft } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   Alert,
   AlertActions,

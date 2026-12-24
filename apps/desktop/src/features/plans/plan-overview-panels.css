@@ -25,9 +25,9 @@
   flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px 16px;
-  padding: 16px 18px;
-  border-radius: var(--radius);
+  gap: 8px 16px;
+  padding: 16px;
+  border-radius: var(--radius-card);
 }
 .plan-overview-wrap-up-copy {
   display: grid;
@@ -89,4 +89,16 @@
 }
 .plan-overview-rail-column > .plan-overview-callout {
   margin-top: 32px;
+}
+.plan-overview-wrap-up-copy {
+  gap: 2px;
+}
+.plan-overview-wrap-up-copy [data-slot="alert-title"] {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 500;
+}
+.plan-overview-wrap-up-copy [data-slot="alert-description"] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }

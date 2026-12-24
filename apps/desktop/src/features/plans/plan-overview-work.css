@@ -389,3 +389,7 @@
   .plan-overview-row-time {
   display: none;
 }
+.plan-overview[data-layout="single"] .plan-overview-fold-note {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
