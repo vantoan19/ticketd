@@ -39,7 +39,7 @@
     var(--ticket-prose-measure) + 2 * var(--ticket-document-padding)
   );
 }
-:where(.ticket-detail[data-width~="max-480"]) .detail-scroll {
+:where(.ticket-detail[data-width~="max-519"]) .detail-scroll {
   --ticket-document-gutter: 16px;
 }
 .detail-content[data-rail] {
@@ -585,7 +585,7 @@
   max-width: 100%;
 }
 /* Leave room for status and blockers when the assignment name runs long. */
-:where(.ticket-detail[data-width~="max-480"])
+:where(.ticket-detail[data-width~="max-519"])
   .ticket-context-line:has([data-linked-work-blockers])
   .ticket-context-property:has(.ticket-context-assignment) {
   max-width: 40%;
@@ -983,7 +983,7 @@
   .reference-row[data-density="list"] {
   padding-inline-end: 10px;
 }
-:where(.ticket-detail[data-width~="max-480"])
+:where(.ticket-detail[data-width~="max-519"])
   .detail-document
   .linked-work
   .reference-row
@@ -1215,4 +1215,8 @@
 }
 .take-ownership-effects dd {
   text-wrap: pretty;
+}
+/* A narrow ticket drops the row captions. */
+.ticket-detail[data-width~="max-519"] .linked-work .reference-row-caption {
+  display: none;
 }
