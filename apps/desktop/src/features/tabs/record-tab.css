@@ -361,11 +361,7 @@
   .activity-composer-prompt
   svg,
 .record-tab-plan-body .activity .activity-composer-idle kbd,
-.plan-workspace
-  .record-tab-ticket-body
-  .activity
-  .activity-composer-idle
-  kbd {
+.plan-workspace .record-tab-ticket-body .activity .activity-composer-idle kbd {
   display: none;
 }
 :is(.record-tab-ticket-body, .record-tab-plan-body)
