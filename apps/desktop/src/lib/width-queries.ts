@@ -32,15 +32,17 @@ export const WIDTH_PANES = [
   ".chat-pane",
   ".context-view-wrapper",
   ".cgraph-page",
+  ".cgraph-scroll",
 ].join(", ");
 
 /** The `max-width` breakpoints the stylesheets use, in px (inclusive). */
 const MAX = [
   300, 365, 400, 419, 420, 430, 450, 459, 460, 470, 479, 480, 509, 510, 519,
-  599, 600, 619, 640, 700, 719, 728, 740, 760, 773, 799, 850, 860, 879, 999,
+  529, 599, 600, 619, 640, 700, 719, 728, 740, 760, 773, 799, 850, 860, 879,
+  999,
 ];
 /** The `min-width` breakpoints the stylesheets use, in px (inclusive). */
-const MIN = [760];
+const MIN = [530, 760];
 
 /** The `data-width` tokens for a content-box width; none while it has no size. */
 export function widthTokens(width: number): string {

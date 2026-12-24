@@ -1,3 +1,4 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   useId,
   useLayoutEffect,
@@ -5,7 +6,6 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { ChevronDown, ChevronUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { currentHeading, OUTLINE_MINIMUM } from "@/features/markdown/outline";
 import { revealTicketDescription } from "./description-navigation";
@@ -16,9 +16,10 @@ type Heading = { offset: number; text: string; level: number };
 
 const READING_BAND_OFFSET = 120;
 const JUMP_SETTLE_MS = 700;
+const LATEST_UPDATE_OFFSET = -106;
 const SECTION_LANDMARKS = [
   {
-    offset: -106,
+    offset: LATEST_UPDATE_OFFSET,
     selector: '.ticket-decision-card[data-latest][aria-label="Latest update"]',
     label: "Latest update",
   },
@@ -57,9 +58,13 @@ function headingLabelText(element: HTMLElement): string {
 export function TicketOutline({
   column,
   ticketId,
+  placement,
 }: {
   column: RefObject<HTMLDivElement | null>;
   ticketId: string;
+  /** A description with its own headings leads the rail with them; a short
+      one lists the page's sections at the rail's end. */
+  placement?: "lead" | "trailing";
 }) {
   const [headings, setHeadings] = useState<Heading[]>([]);
   const [current, setCurrent] = useState<number>();
@@ -199,18 +204,27 @@ export function TicketOutline({
     };
   }, [column, ticketId]);
 
+  // Description headings have document offsets; page sections are negative.
+  const long =
+    headings.filter(({ offset }) => offset >= 0).length >= OUTLINE_MINIMUM;
   if (headings.length < OUTLINE_MINIMUM) return null;
+  if (placement && long !== (placement === "lead")) return null;
+  // The newest update sits above the headings it would be listed with.
+  const listed = long
+    ? headings.filter(({ offset }) => offset !== LATEST_UPDATE_OFFSET)
+    : headings;
   const sectionLevel = Math.max(
     2,
-    Math.min(...headings.map(({ level }) => level)),
+    Math.min(...listed.map(({ level }) => level)),
   );
-  const topHeadings = headings.filter(({ level }) => level <= sectionLevel);
-  const subCount = headings.length - topHeadings.length;
+  const topHeadings = listed.filter(({ level }) => level <= sectionLevel);
+  const subCount = listed.length - topHeadings.length;
   const visibleHeadings =
-    subheadingsOpen || subCount === 0 ? headings : topHeadings;
+    subheadingsOpen || subCount === 0 ? listed : topHeadings;
 
   // When subheadings are folded, keep highlighting the enclosing top-level section.
-  let displayedCurrent = current;
+  let displayedCurrent =
+    long && current === LATEST_UPDATE_OFFSET ? listed[0]?.offset : current;
   if (!subheadingsOpen && current !== undefined) {
     const activeIndex = headings.findIndex(({ offset }) => offset === current);
     if (activeIndex >= 0 && headings[activeIndex]!.level > sectionLevel) {
@@ -235,6 +249,7 @@ export function TicketOutline({
             On this page
           </TicketRailToggle>
         </h2>
+        {long && <span className="ticket-outline-count">{listed.length}</span>}
       </div>
       <div id={outlineId} className="ticket-outline-body" hidden={!outlineOpen}>
         <ul>
@@ -291,9 +306,9 @@ export function TicketOutline({
             }
           >
             {subheadingsOpen ? (
-              <ChevronUp aria-hidden="true" />
+              <DesktopIcon name="ChevronUp" />
             ) : (
-              <ChevronDown aria-hidden="true" />
+              <DesktopIcon name="ChevronDown" />
             )}
             <span>
               {subheadingsOpen

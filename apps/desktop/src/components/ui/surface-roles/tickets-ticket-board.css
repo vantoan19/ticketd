@@ -19,8 +19,10 @@
   color: var(--foreground);
 }
 .board-column-fold:focus-visible {
+  background: var(--accent);
+  color: var(--foreground);
   outline: 2px solid var(--ring);
-  outline-offset: -2px;
+  outline-offset: 1px;
 }
 .board-column-fold-label {
   font-size: var(--text-row);
@@ -99,9 +101,13 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.board-card-container:is(:hover, :has(.board-card-look:focus-visible))
+.board-card-container:where(:hover, :has(.board-card-look:focus-visible))
   > [data-board-reference] {
   box-shadow: inset 0 0 0 1px var(--input);
+}
+.board-card-container > [data-board-reference]:hover,
+.board-card-container:has(.board-card-look:hover) > [data-board-reference] {
+  box-shadow: inset 0 0 0 1.5px var(--foreground);
 }
 .board-card-container > [data-board-reference][aria-pressed="true"] {
   box-shadow: inset 0 0 0 1.5px var(--foreground);

@@ -185,3 +185,7 @@
   font-size: inherit;
   line-height: inherit;
 }
+
+.ticket-decision-card .ticket-report-actions .ui-button:has(kbd):hover {
+  background: var(--accent);
+}

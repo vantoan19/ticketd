@@ -985,11 +985,19 @@ export function WorkspaceGraph({
           )
         ) : (
           <div className="cgraph-scroll">
-            {graph && <p className="cgraph-caption">{statusText}</p>}
+            {graph && !shownWhole && (
+              <p className="cgraph-caption">{statusText}</p>
+            )}
             <h2 className="sr-only">Items</h2>
             <ul className="cgraph-rows">
               {graph?.nodes.map((node) => (
-                <li key={node.id}>
+                <li
+                  key={node.id}
+                  data-kind={node.kind}
+                  data-plan-member={
+                    planMembership?.[node.id]?.length ? "" : undefined
+                  }
+                >
                   <GraphItemRow
                     node={node}
                     current={selected === node.id}

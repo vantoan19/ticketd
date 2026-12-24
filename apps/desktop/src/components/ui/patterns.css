@@ -428,6 +428,9 @@
 .ui-return-crumb > .ui-button:not(:last-child) {
   padding-inline-end: 6px;
 }
+.ui-return-crumb .ui-button:hover .ui-return-crumb-origin {
+  color: inherit;
+}
 .ui-return-crumb-origin {
   max-width: 18ch;
   color: var(--muted-foreground);

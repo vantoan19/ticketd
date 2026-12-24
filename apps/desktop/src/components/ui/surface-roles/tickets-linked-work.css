@@ -97,3 +97,11 @@
 .link-ticket-chosen span {
   white-space: nowrap;
 }
+
+.linked-work .reference-row[data-density="rail"]:hover {
+  background: var(--hover);
+}
+.ticket-detail-rail .reference-row .reference-row-title:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
