@@ -389,6 +389,8 @@
 }
 .ticket-decision-card .ticket-report-actions .ui-button {
   height: 28px;
+  border: 1px solid var(--input);
+  box-shadow: none;
   padding-inline: 8px;
   gap: 8px;
   font-size: var(--text-ui);

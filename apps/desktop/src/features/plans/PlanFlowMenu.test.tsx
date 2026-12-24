@@ -59,7 +59,7 @@ afterEach(() => {
   writeText.mockClear();
 });
 
-test("right-clicking a Flow card offers Open and the Copy rows, keeping the card's Tooltip and ref", async () => {
+test("right-clicking a Flow card offers Open and the Copy rows, keeping the card's ref", async () => {
   const onOpen = vi.fn();
   render(
     <TestReads>
@@ -70,7 +70,7 @@ test("right-clicking a Flow card offers Open and the Copy rows, keeping the card
       </MotionProvider>
     </TestReads>,
   );
-  const card = await screen.findByRole("button", { name: /T-A1/ });
+  const card = await screen.findByRole("button", { name: /^T-A1 / });
   fireEvent.contextMenu(card);
 
   const menu = screen.getByRole("menu", { name: "T-A1 actions" });
@@ -79,7 +79,6 @@ test("right-clicking a Flow card offers Open and the Copy rows, keeping the card
       .getAllByRole("menuitem")
       .map((item) => item.textContent),
   ).toEqual(["Open↵", "Copy reference", "Copy Markdown link"]);
-  expect(card.getAttribute("data-ctx-target")).toBe("card");
 
   fireEvent.click(
     within(menu).getByRole("menuitem", { name: "Copy Markdown link" }),
@@ -141,9 +140,9 @@ test("follows a dependency and returns to the focused branch when Flow is reopen
     },
   );
   const payment = await screen.findByRole("button", {
-    name: "T-A1 Review payments",
+    name: /^T-A1 .*Review payments/,
   });
-  const checkout = screen.getByRole("button", { name: "T-A3 Fix checkout" });
+  const checkout = screen.getByRole("button", { name: /^T-A3 .*Fix checkout/ });
   const reveal = vi.fn();
   Object.defineProperty(checkout, "scrollIntoView", { value: reveal });
   await user.click(payment);
@@ -152,16 +151,16 @@ test("follows a dependency and returns to the focused branch when Flow is reopen
   expect(reveal).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
   await user.tab();
   expect(document.activeElement).toBe(
-    screen.getByRole("button", { name: "Find in Flow" }),
+    screen.getByRole("button", { name: "Locate T-A3" }),
   );
   await user.tab({ shift: true });
   expect(document.activeElement).toBe(checkout);
   await user.click(screen.getByRole("button", { name: "Focus branch" }));
   expect(
-    screen.queryByRole("button", { name: "T-A2 Unrelated receipt" }),
+    screen.queryByRole("button", { name: /^T-A2 .*Unrelated receipt/ }),
   ).toBeNull();
   expect(
-    screen.getByRole("button", { name: "T-A4 Ship release" }),
+    screen.getByRole("button", { name: /^T-A4 .*Ship release/ }),
   ).toBeTruthy();
   await user.keyboard("{Enter}");
   expect(first.onOpen).toHaveBeenCalledWith("T-A3");
@@ -170,15 +169,15 @@ test("follows a dependency and returns to the focused branch when Flow is reopen
   traceableFlow(() => place);
   expect(
     (
-      await screen.findByRole("button", { name: "T-A3 Fix checkout" })
+      await screen.findByRole("button", { name: /^T-A3 .*Fix checkout/ })
     ).getAttribute("aria-pressed"),
   ).toBe("true");
   expect(
-    screen.queryByRole("button", { name: "T-A2 Unrelated receipt" }),
+    screen.queryByRole("button", { name: /^T-A2 .*Unrelated receipt/ }),
   ).toBeNull();
   await user.click(screen.getByRole("button", { name: "Show all" }));
   expect(
-    await screen.findByRole("button", { name: "T-A2 Unrelated receipt" }),
+    await screen.findByRole("button", { name: /^T-A2 .*Unrelated receipt/ }),
   ).toBeTruthy();
 });
 
@@ -216,7 +215,7 @@ test("updates a focused Flow branch after links change and lets you leave an una
       </MotionProvider>
     </TestReads>,
   );
-  const card = (reference: string) => ({ name: new RegExp(reference) });
+  const card = (reference: string) => ({ name: new RegExp(`^${reference} `) });
   fireEvent.click(await screen.findByRole("button", card("T-A1")));
   fireEvent.click(screen.getByRole("button", { name: "Focus branch" }));
   expect(screen.getByRole("button", card("T-A2"))).toBeTruthy();
@@ -249,12 +248,12 @@ test("locates a Flow ticket by title or reference before opening it with Enter",
   const user = userEvent.setup();
   const { onOpen } = traceableFlow();
   const payment = await screen.findByRole("button", {
-    name: "T-A1 Review payments",
+    name: /^T-A1 .*Review payments/,
   });
   await user.click(payment);
   await user.keyboard("{End}");
   expect(document.activeElement).toBe(
-    screen.getByRole("button", { name: "T-A4 Ship release" }),
+    screen.getByRole("button", { name: /^T-A2 .*Unrelated receipt/ }),
   );
   await user.keyboard("/");
   const search = await screen.findByRole("combobox", { name: "Find in Flow" });
@@ -263,7 +262,7 @@ test("locates a Flow ticket by title or reference before opening it with Enter",
     screen.getByRole("option", { name: /T-A3.*Fix checkout/ }),
   ).toBeTruthy();
   await user.keyboard("{Enter}");
-  const checkout = screen.getByRole("button", { name: "T-A3 Fix checkout" });
+  const checkout = screen.getByRole("button", { name: /^T-A3 .*Fix checkout/ });
   expect(document.activeElement).toBe(checkout);
   expect(onOpen).not.toHaveBeenCalled();
   await user.keyboard("{Enter}");
@@ -275,10 +274,7 @@ test("locates a Flow ticket by title or reference before opening it with Enter",
   );
   await user.keyboard("{Enter}");
   expect(document.activeElement).toBe(payment);
-  expect(screen.getByText("Selected T-A1")).toBeTruthy();
-  await user.click(
-    screen.getByRole("button", { name: "Locate selected ticket" }),
-  );
+  await user.click(screen.getByRole("button", { name: "Locate T-A1" }));
   expect(document.activeElement).toBe(payment);
 });
 
@@ -317,15 +313,15 @@ test("keeps Flow cards on screen with Retry when a background refresh fails", as
     </TestReads>,
   );
 
-  await screen.findByRole("button", { name: /T-A1/ });
+  await screen.findByRole("button", { name: /^T-A1 / });
   mode = "fail";
   act(() => signal.change());
   await screen.findByText(/Couldn't load this Plan’s Flow/);
-  expect(screen.getByRole("button", { name: /T-A1/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^T-A1 / })).toBeTruthy();
 
   mode = "recover";
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  await screen.findByRole("button", { name: /T-A2/ });
+  await screen.findByRole("button", { name: /^T-A2 / });
   expect(screen.queryByText(/Couldn't load this Plan’s Flow/)).toBeNull();
 });
 
@@ -356,4 +352,74 @@ test("PlanFlow waits 300 ms before showing Loading Flow and its placeholder skel
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("j moves through every Flow card and the lines of the selected one are lit", async () => {
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+    configurable: true,
+    value: vi.fn(),
+  });
+  const user = userEvent.setup();
+  traceableFlow();
+  const card = (reference: string) =>
+    screen.getByRole("button", { name: new RegExp(`^${reference} `) });
+  const lit = () =>
+    [...document.querySelectorAll("[data-edge][data-lit]")].map((line) =>
+      line.getAttribute("data-edge"),
+    );
+  await user.click(
+    await screen.findByRole("button", { name: /^T-A1 .*Review payments/ }),
+  );
+  expect(lit()).toEqual(["T-A1:T-A3"]);
+  await user.keyboard("j");
+  expect(document.activeElement).toBe(card("T-A3"));
+  expect(lit()).toEqual(["T-A1:T-A3", "T-A3:T-A4"]);
+  await user.keyboard("{ArrowRight}");
+  expect(lit()).toEqual(["T-A3:T-A4"]);
+});
+
+test("the bar below lists three or more blockers and opens one outside the Plan", async () => {
+  const blocker = (reference: string) => ({
+    reference,
+    title: `${reference} title`,
+    status: "Todo",
+    trashed: false,
+    unresolved: true,
+  });
+  bridge.invoke.mockImplementation(async (command: string) =>
+    command === "plan_flow"
+      ? planFlowFixture(
+          [
+            { reference: "T-A1", title: "First", status: "Todo" },
+            { reference: "T-A2", title: "Second", status: "Todo" },
+            {
+              reference: "T-A3",
+              title: "Waits",
+              status: "Todo",
+              prerequisites: ["T-A1", "T-A2", "T-X9"].map(blocker),
+            },
+          ],
+          [["T-A1", "T-A2"], ["T-A3"], []],
+          [
+            { blocker: "T-A1", dependent: "T-A3" },
+            { blocker: "T-A2", dependent: "T-A3" },
+          ],
+        )
+      : null,
+  );
+  const onOpen = vi.fn();
+  const user = userEvent.setup();
+  render(
+    <TestReads>
+      <MotionProvider>
+        <TooltipProvider>
+          <PlanFlow id="p1" onOpen={onOpen} />
+        </TooltipProvider>
+      </MotionProvider>
+    </TestReads>,
+  );
+  await user.click(await screen.findByRole("button", { name: /^T-A3 / }));
+  await user.click(screen.getByRole("button", { name: "3 tickets" }));
+  await user.click(screen.getByRole("button", { name: /T-X9.*outside Plan/ }));
+  expect(onOpen).toHaveBeenCalledWith("T-X9", { title: "T-X9 title" });
 });

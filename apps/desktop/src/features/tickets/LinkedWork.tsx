@@ -737,6 +737,7 @@ export function LinkedWork({
               key={kind}
             >
               <Disclosure
+                iconSize={12}
                 label={linkLabel(kind)}
                 count={rows.length}
                 open={isDuplicateOf ? duplicateOfOpen : duplicatesOpen}
@@ -981,6 +982,7 @@ function RelationshipGroup({
         </>
       ) : (
         <Disclosure
+          iconSize={12}
           label={
             triggerLabel ?? (
               <>
@@ -1024,6 +1026,7 @@ function RelationshipFold({
   return (
     <div className="linked-work-fold">
       <Disclosure
+        iconSize={12}
         key={String(restoreOpen)}
         defaultOpen={restoreOpen}
         label={`${name}${preview.length > 0 && count > preview.length ? ` +${count - preview.length}` : ""}`}
