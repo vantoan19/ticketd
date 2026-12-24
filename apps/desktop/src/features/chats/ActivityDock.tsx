@@ -725,7 +725,6 @@ function QueueCard({
                   {queued.attachments?.length === 1
                     ? "1 file"
                     : `${queued.attachments?.length} files`}
-                  : {fileNames}
                 </span>
               </span>
             </Tooltip>

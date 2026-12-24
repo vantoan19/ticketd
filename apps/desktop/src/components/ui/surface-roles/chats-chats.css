@@ -530,10 +530,10 @@ button.chat-steps:hover .chat-step-command {
   color: var(--muted-foreground);
 }
 .chat-send-tip [data-send-mode]:not([data-send-mode="queue"]):disabled {
-  background: var(--primary);
-  color: var(--primary-foreground);
+  background: var(--recessed);
+  color: var(--muted-foreground);
   box-shadow: none;
-  opacity: 0.5;
+  opacity: 1;
 }
 .chat-control-effort {
   color: var(--muted-foreground);
@@ -656,8 +656,46 @@ button.chat-steps:hover .chat-step-command {
 .harness-cmd-box > code {
   color: var(--foreground);
   font-family: var(--font-mono);
+}
+.chat-attachments > li {
+  border-radius: var(--radius);
+  box-shadow: inset 0 0 0 1px var(--input);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chat-attachments > li > svg {
+  color: var(--icon-foreground);
+}
+.chat-attachments > li[data-image] {
+  box-shadow: none;
+}
+.chat-attachments > li > img {
+  border-radius: inherit;
+}
+.chat-attachments > li[data-image] > button {
+  border-radius: calc(var(--radius-segment) - 1px);
+  background: var(--surface);
+  box-shadow: var(--shadow-segmented-thumb);
+}
+.chat-attached small {
+  color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
+}
+.chat-attachments > li[data-failed] small {
+  color: var(--error-foreground);
+}
+.chat-send-wait {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.harness-cmd-box > code,
+.chat-caption {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .chat-control-held {
   color: var(--muted-foreground);
@@ -821,6 +859,10 @@ button.chat-steps:hover .chat-step-command {
 .chat-queue-files {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+.ticket-list.chat-pane > .ui-pane-header {
+  border-bottom: 1px solid var(--header-boundary);
+  box-shadow: none;
 }
 .chat-queue-files {
   color: var(--muted-foreground);

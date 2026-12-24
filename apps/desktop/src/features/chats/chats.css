@@ -1349,6 +1349,80 @@ button.web-source-pill {
 }
 /* The harness controls are on the left. Stop and send stay together at the
    end. At the smallest sizes the leading controls can use their own line. */
+/* Files sit above the words: two rows, then they scroll. A picture is a
+   square; any other file is a card with one line of facts. */
+.chat-composer > .chat-attachments {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: 128px;
+  margin: 0;
+  padding: 12px 12px 4px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.chat-attachments > li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0 8px;
+  width: 208px;
+  height: 48px;
+  padding: 0 8px 0 12px;
+}
+.chat-attachments > li > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.chat-attached {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.chat-attached small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-attachments > li[data-image] {
+  width: 48px;
+  padding: 0;
+}
+.chat-attachments > li > img {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+}
+.chat-attachments > li[data-image] > .chat-attached {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.chat-attachments > li[data-image] > button {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+  opacity: 0;
+}
+.chat-attachments > li[data-image]:is(:hover, :focus-within) > button {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .chat-attachments > li[data-image] > button {
+    opacity: 1;
+  }
+}
+.chat-send-wait {
+  margin-inline-end: 4px;
+  white-space: nowrap;
+}
 .chat-composer-row {
   min-height: 44px;
   padding: 8px;
@@ -2165,6 +2239,9 @@ button.web-source-pill {
   min-width: 0;
   margin: 0;
 }
+.chat-queue-card {
+  position: relative;
+}
 .chat-queue-card > * {
   gap: 8px;
   padding-left: 8px;
@@ -2193,6 +2270,15 @@ button.web-source-pill {
   flex: none;
   align-items: center;
   visibility: hidden;
+}
+/* At rest the actions leave the line to the text and its files. */
+@media (hover: hover) {
+  .chat-queue:not([data-single])
+    .chat-queue-card:not(:hover, :focus-within)
+    .chat-queue-actions {
+    position: absolute;
+    right: 0;
+  }
 }
 @media (hover: none) {
   .chat-queue-actions {
