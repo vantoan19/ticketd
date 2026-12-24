@@ -53,7 +53,7 @@ export function FailureDetails({
   if (!details) return null;
   const chevron = (
     <span className={cn("inline-flex", open && "rotate-90")}>
-      <DesktopIcon name="ChevronRight" size={14} />
+      <DesktopIcon name="ChevronRight" size="inherit" />
     </span>
   );
   const trigger = iconOnly ? (

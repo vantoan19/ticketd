@@ -223,6 +223,7 @@
   color: var(--foreground);
 }
 .inbox-triage-card [data-triage-proof]:hover {
+  background: var(--hover);
   color: var(--foreground);
 }
 .inbox-triage-card [data-triage-proof]:focus-visible {

@@ -187,6 +187,39 @@
   > .ui-card-footer[data-size="wide"] {
   padding: 8px;
   gap: 4px;
+  justify-content: flex-start;
+}
+.ticket-detail[data-width~="max-640"] .inbox-triage-lip .ui-footer-trailing {
+  display: contents;
+}
+.ticket-detail[data-width~="max-640"]
+  .inbox-triage-lip
+  .ui-footer-trailing
+  > :last-child {
+  margin-inline-start: auto;
+}
+/* A review's two decisions take their own line together. */
+.ticket-detail[data-width~="max-640"]
+  .inbox-triage-lip
+  > .ui-card-footer:has([data-triage-send-back])::after {
+  content: "";
+  flex-basis: 100%;
+  order: 1;
+}
+.ticket-detail[data-width~="max-640"]
+  .inbox-triage-lip
+  .ui-footer-trailing
+  > [data-triage-send-back] {
+  order: 2;
+  margin-inline-start: auto;
+}
+.ticket-detail[data-width~="max-640"]
+  .inbox-triage-lip
+  .ui-footer-trailing
+  > [data-triage-send-back]
+  ~ * {
+  order: 2;
+  margin-inline-start: 0;
 }
 /* The Ticket under the triage card starts as close as the card does above. */
 .ticket-detail
@@ -375,4 +408,9 @@
 }
 .ticket-detail[data-expanded] .inbox-triage-document {
   max-width: 760px;
+}
+@media (width < 660px) {
+  .inbox > .ui-pane-header > .ui-pane-header-title {
+    margin-inline-start: 4px;
+  }
 }

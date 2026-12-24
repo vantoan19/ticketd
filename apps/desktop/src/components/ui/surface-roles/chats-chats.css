@@ -57,8 +57,7 @@
 .chat-row:hover {
   background: var(--hover);
 }
-:where([data-theme="dark"])
-  .chat-row:not([aria-current="true"]):is(:hover, :focus-within) {
+:where([data-theme="dark"]) .chat-row:not([aria-current="true"]):hover {
   background: var(--recessed);
 }
 .chat-row[aria-current="true"] {
@@ -294,7 +293,7 @@
   font-variant-numeric: tabular-nums;
 }
 button.chat-steps:hover {
-  background: var(--hover);
+  background: var(--ghost-hover);
   color: var(--foreground);
 }
 .chat-steps:focus-visible,
@@ -2139,6 +2138,24 @@ button.chat-steps:hover .chat-step-command {
 }
 .ui-dialog:has(.chat-dialog-text) .dialog-shell-footer {
   border-color: var(--input);
+}
+.chat-status-count > svg {
+  color: var(--icon-foreground);
+}
+.chat-row-context > .project-icon {
+  border-radius: calc(var(--radius-segment) - 1px);
+}
+/* Search underlines what matched instead of painting it. */
+.chats-workspace .chat-row-title mark.ui-command-match {
+  background: none;
+  color: inherit;
+  font-weight: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--control-boundary);
+  text-underline-offset: 2px;
+}
+.ticket-list.chat-pane .ui-pane-header .ui-search-input .ui-input {
+  font-size: var(--text-row);
 }
 
 [data-chat-rail] .rail-row:not([data-static]):hover {

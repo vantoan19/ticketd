@@ -18,8 +18,7 @@ const COPY = {
   },
   "workspace-first-run": {
     title: "Your workspace is ready",
-    sentence:
-      "Tickets you and your agents create appear here. Everything stays on this computer unless you choose to sync it.",
+    sentence: "Tickets stay on this computer until you turn on sync.",
     action: "New ticket",
   },
   "tickets-first-run": {

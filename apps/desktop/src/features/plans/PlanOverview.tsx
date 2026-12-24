@@ -222,6 +222,7 @@ export function PlanOverview({
                     state={state}
                     head={planShown ? head(titleId) : null}
                     wrapUp={narrow ? wrapUp : null}
+                    start={planShown && !ticketsShown}
                     visible={shown && planShown}
                     shortcutsActive={shown && planShown && selected === null}
                     onUnreadChange={setUnread}

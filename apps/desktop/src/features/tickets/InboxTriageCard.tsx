@@ -807,6 +807,7 @@ function InboxTriage({
                       type="button"
                       variant="outline"
                       size="compact"
+                      data-triage-send-back=""
                       disabled={!reviewDecision.canSend || pending}
                       aria-keyshortcuts={ariaKeyShortcuts(
                         "ticket-review-send-back",
