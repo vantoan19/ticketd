@@ -158,7 +158,11 @@
 .settings-list-row[data-variant="top"] {
   align-items: flex-start;
 }
-.settings-list-row:has([role="switch"], .sync-field) {
+.settings-list-row:has(
+  [role="switch"],
+  .sync-field,
+  .quick-capture-shortcut-controls
+) {
   align-items: center;
 }
 .settings-list-row[data-variant="stacked"] {
@@ -171,6 +175,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
+  gap: 2px;
   overflow-wrap: anywhere;
 }
 .settings-list-row[data-variant="stacked"] .settings-list-row-main {
@@ -280,4 +285,7 @@
   > .settings-page-column
   > * {
   animation-play-state: paused;
+}
+.settings-page .shortcut-keys {
+  flex-wrap: wrap;
 }

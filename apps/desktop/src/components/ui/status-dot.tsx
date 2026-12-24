@@ -46,7 +46,11 @@ export function StatusDot({
         TONE_COLOR[tone],
         className,
       )}
-      style={{ width: size, height: size }}
+      // A page may size its dots with --status-dot-size.
+      style={{
+        width: `var(--status-dot-size, ${size}px)`,
+        height: `var(--status-dot-size, ${size}px)`,
+      }}
     />
   );
 }

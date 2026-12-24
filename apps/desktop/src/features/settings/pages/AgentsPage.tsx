@@ -19,6 +19,7 @@ import {
   SettingsList,
   SettingsListFooter,
   SettingsRow,
+  SettingsRowTile,
 } from "@/features/settings/layout/SettingsList";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
@@ -83,7 +84,7 @@ function AgentTile({
   dim: boolean;
 }) {
   return (
-    <span className="agent-mark-frameless" aria-hidden="true">
+    <SettingsRowTile>
       <HarnessMark
         harness={id}
         markId={markId}
@@ -91,7 +92,7 @@ function AgentTile({
         dim={dim}
         decorative
       />
-    </span>
+    </SettingsRowTile>
   );
 }
 
@@ -122,9 +123,9 @@ function CheckedAgents({
         <WaitingGate when={waiting} label="Checking the agents">
           <SettingsRow
             leading={
-              <span className="agent-mark-frameless" aria-hidden="true">
-                <Skeleton className="size-5" />
-              </span>
+              <SettingsRowTile>
+                <Skeleton className="size-4" />
+              </SettingsRowTile>
             }
           >
             <Skeleton className="h-2.5 w-30" />

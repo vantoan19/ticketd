@@ -8,19 +8,6 @@
   column-gap: 16px;
 }
 
-.agent-mark-frameless {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-}
-.agent-mark-frameless svg {
-  width: 20px;
-  height: 20px;
-}
-
 .codex-account-row {
   flex-wrap: wrap;
   row-gap: 8px;

@@ -74,7 +74,7 @@ export function CommandBlock({
     <div
       data-slot="command-block"
       className={cn(
-        "grid min-h-10 min-w-0 grid-cols-1 items-center gap-x-2 rounded-(--radius) bg-(--recessed) py-1 pr-1 pl-3",
+        "grid min-h-10 min-w-0 grid-cols-1 content-center items-center gap-x-2 rounded-(--radius) bg-(--recessed) py-1 pr-1 pl-3",
         className,
       )}
     >
