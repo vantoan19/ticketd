@@ -66,6 +66,7 @@ import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import type { ChatHistoryRead } from "@/features/chats/use-chats";
 import { BackgroundTaskBadge } from "./BackgroundTaskBadge";
+import { CROWD, TranscriptCrowd } from "./TranscriptCrowd";
 import { BackgroundTasksContext, useStepTask } from "./background-task-context";
 import { KIND_ICONS } from "./background-task-words";
 import { RecordLink } from "@/components/ui/record-link";
@@ -1672,11 +1673,31 @@ function StretchView({
  */
 function KeptRows({
   rows,
+  chatId,
+  searched,
   children,
 }: {
   rows: TurnRow[];
+  chatId: string;
+  searched: boolean;
   children: (row: TurnRow) => ReactNode;
 }) {
+  /** A group, as one line and its exceptions when it is a crowd. */
+  const each = (group: TurnRow[]) => {
+    const kind = group[0]?.kind;
+    if (group.length <= CROWD || (kind !== "sub_agent" && kind !== "step"))
+      return group.map(children);
+    return (
+      <TranscriptCrowd
+        id={`${chatId}:crowd:${group[0]!.key}`}
+        kind={kind === "sub_agent" ? "sub-agents" : "background tasks"}
+        rows={group}
+        searched={searched}
+      >
+        {children}
+      </TranscriptCrowd>
+    );
+  };
   // Sub-agents and background Steps are work, so they sit at the work's indent under
   // the line; receipts and notes stay at the column's edge.
   const indented = (row: TurnRow) =>
@@ -1700,7 +1721,7 @@ function KeptRows({
         role="group"
         aria-label="Sub-agents"
       >
-        {group.map(children)}
+        {each(group)}
       </div>
     ) : (
       <div
@@ -1711,7 +1732,7 @@ function KeptRows({
             : "chat-turn-rows"
         }
       >
-        {group.map(children)}
+        {each(group)}
       </div>
     ),
   );
@@ -1816,7 +1837,7 @@ const TurnView = memo(function TurnView({
       live={rowLive}
     />
   );
-  const blocks = turn.blocks.map((block) =>
+  const blockView = (block: (typeof turn.blocks)[number]) =>
     block.kind === "stretch" ? (
       block.rows.some(rowVisible) ? (
         <StretchView
@@ -1837,8 +1858,41 @@ const TurnView = memo(function TurnView({
       ) : null
     ) : rowVisible(block) ? (
       row(block)
-    ) : null,
-  );
+    ) : null;
+  // Sub-agents, or background tasks, started together are one crowd.
+  const crowdKind = (block: (typeof turn.blocks)[number]) => {
+    if (block.kind === "sub_agent") return "sub-agents";
+    return block.kind === "stretch" && block.rows.every(keeps)
+      ? "background tasks"
+      : null;
+  };
+  const runs: {
+    kind: ReturnType<typeof crowdKind>;
+    blocks: typeof turn.blocks;
+  }[] = [];
+  for (const block of turn.blocks) {
+    const kind = crowdKind(block);
+    const last = runs.at(-1);
+    if (kind && last?.kind === kind) last.blocks.push(block);
+    else runs.push({ kind, blocks: [block] });
+  }
+  const blocks = runs.map((run) => {
+    const rows = run.blocks.flatMap((block) =>
+      block.kind === "stretch" ? block.rows : [block],
+    );
+    if (!run.kind || rows.length <= CROWD) return run.blocks.map(blockView);
+    return (
+      <TranscriptCrowd
+        key={rows[0]!.key}
+        id={`${chatId}:crowd:${rows[0]!.key}`}
+        kind={run.kind}
+        rows={rows}
+        searched={Boolean(searched)}
+      >
+        {row}
+      </TranscriptCrowd>
+    );
+  });
   const stepCount = useMemo(() => visibleStepCount(turn.rows), [turn.rows]);
   const openCommitDiff = useCallback(
     (target: { path: string; title: string; toolId?: string }) => {
@@ -1920,7 +1974,13 @@ const TurnView = memo(function TurnView({
           ) : (
             // Collapsed, receipts and notes sit under the turn row in order.
             hasKeptWork && (
-              <KeptRows rows={turn.rows.filter(keeps)}>{row}</KeptRows>
+              <KeptRows
+                rows={turn.rows.filter(keeps)}
+                chatId={chatId}
+                searched={Boolean(searched)}
+              >
+                {row}
+              </KeptRows>
             )
           )}
         </div>
@@ -2375,15 +2435,27 @@ export function EarlierMessages({
 
 /**
  * "Jump to latest", centred above the dock whenever the reader is not following.
- * From the keyboard it also moves focus to the message box.
+ * It counts the replies that arrived since then. From the keyboard it also moves
+ * focus to the message box.
  */
 export function JumpToLatest({
   shown,
+  items,
   onJump,
 }: {
   shown: boolean;
+  items: TranscriptItem[];
   onJump: (fromKeyboard: boolean) => void;
 }) {
+  // The last reply read is the one that was last while the reader followed.
+  // Earlier history loads above it, so it does not count.
+  const replies = items.filter((item) => item.kind === "response");
+  const last = replies.at(-1)?.id;
+  const [read, setRead] = useState(last);
+  if (!shown && read !== last) setRead(last);
+  const index = replies.findIndex((item) => item.id === read);
+  const unread =
+    index < 0 && read !== undefined ? 0 : replies.length - 1 - index;
   return (
     <div
       className="chat-jump"
@@ -2402,6 +2474,11 @@ export function JumpToLatest({
             >
               <ArrowDown aria-hidden data-icon="inline-start" />
               Jump to latest
+              {unread > 0 && (
+                <span className="chat-jump-count">
+                  {unread} new {unread === 1 ? "reply" : "replies"}
+                </span>
+              )}
             </Button>
           </Appear>
         )}

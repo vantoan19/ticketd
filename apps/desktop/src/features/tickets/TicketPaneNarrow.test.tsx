@@ -81,7 +81,7 @@ afterEach(() => {
   if (clientWidth)
     Object.defineProperty(HTMLElement.prototype, "clientWidth", clientWidth);
   paneWidth = 1000;
-  setPreference("sidebarCollapsed", false);
+  setPreference("sidebar", "open");
   vi.unstubAllGlobals();
   observers.length = 0;
   bridge.invoke.mockReset();
@@ -129,7 +129,7 @@ test("the stacked layout waits for the width to hold still while the sidebar swe
   await setUp();
   // The observer's first report is taken at once; the sweep after it is not.
   act(() => resize(1000));
-  act(() => void setPreference("sidebarCollapsed", true));
+  act(() => void setPreference("sidebar", "folded"));
   act(() => resize(900));
   act(() => resize(700));
   expect(group().hasAttribute("data-narrow")).toBe(false);

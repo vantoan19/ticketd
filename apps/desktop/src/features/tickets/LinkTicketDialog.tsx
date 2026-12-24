@@ -138,7 +138,8 @@ export function LinkTicketDialog({
         <div className="flex flex-col gap-2">
           <TicketPicker
             label="Ticket"
-            rows={3}
+            // The list is as long as its matches, not a fixed height.
+            rows={0}
             query={query}
             onQueryChange={setQuery}
             autoFocus

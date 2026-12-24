@@ -24,3 +24,33 @@
     min-height: 44px;
   }
 }
+
+[data-slot="popover-content"]:has(> .chat-outline-title) {
+  max-width: calc(100vw - 24px);
+  padding: 8px;
+}
+.chat-outline-title {
+  padding: 4px 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chat-outline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: min(60vh, 496px);
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  scrollbar-width: thin;
+}
+.chat-outline-list button {
+  height: 30px;
+  padding-inline: 8px;
+  color: var(--foreground);
+}
+.chat-outline-list button[aria-current] {
+  background: var(--accent);
+}

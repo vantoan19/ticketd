@@ -696,7 +696,11 @@ export function SubAgentView({
               </InSubAgent>
             </div>
           </ReadingContext>
-          <JumpToLatest shown={!following} onJump={() => follow()} />
+          <JumpToLatest
+            shown={!following}
+            items={view.items}
+            onJump={() => follow()}
+          />
         </div>
         <footer
           className="chat-dock"

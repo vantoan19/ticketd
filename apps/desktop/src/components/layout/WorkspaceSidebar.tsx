@@ -54,7 +54,7 @@ import {
   type RefObject,
 } from "react";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
-import { setPreference, usePreferences } from "@/lib/preferences";
+import { setPreference, useSidebarFolded } from "@/lib/preferences";
 import { SidebarSettingsButton } from "@/components/layout/SidebarSettingsButton";
 import { SidebarSyncStatus } from "@/features/sync-status/SidebarSyncStatus";
 import { useChatFeature } from "@/features/chats/use-chats";
@@ -364,9 +364,9 @@ export function WorkspaceSidebar({
   const view: View | null = workspaceGraphOpen ? null : viewName;
   // The close button and its Sheet must switch layouts together.
   const { isMobile } = useSidebar();
-  const { sidebarCollapsed } = usePreferences();
+  const sidebarFolded = useSidebarFolded();
   // The sheet below 768px is never collapsed to icons.
-  const collapsed = !isMobile && sidebarCollapsed;
+  const collapsed = !isMobile && sidebarFolded;
   const openGraph = useContext(ContextGraphNavigation);
   const change = useWorkspaceChange();
   const [planProgress, setPlanProgress] = useState<Record<string, PlanCounts>>(
@@ -552,7 +552,7 @@ export function WorkspaceSidebar({
                 label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
                 onClick={() =>
                   onError(
-                    setPreference("sidebarCollapsed", !collapsed)
+                    setPreference("sidebar", collapsed ? "open" : "folded")
                       ? ""
                       : "Couldn't save the sidebar state. This window can't store preferences right now.",
                   )
