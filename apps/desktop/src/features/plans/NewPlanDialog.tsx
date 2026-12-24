@@ -83,6 +83,7 @@ export function NewPlanDialog({
         <Input
           id="new-plan-name"
           value={name}
+          data-plan-name=""
           autoComplete="off"
           placeholder="e.g. Board polish"
           maxLength={PLAN_NAME_MAX_LENGTH}
