@@ -312,7 +312,7 @@ function ContextMenuSeparator({
   );
 }
 
-/** A registered key: quiet mono, right-aligned in the key column. */
+/** A registered key: quiet, medium weight, right-aligned in the key column. */
 function ContextMenuShortcut({
   className,
   ...props
@@ -322,7 +322,7 @@ function ContextMenuShortcut({
       data-slot="dropdown-menu-shortcut"
       aria-hidden
       className={cn(
-        "ml-auto shrink-0 pl-3 font-mono text-xs tracking-normal tabular-nums text-(--disabled-foreground)",
+        "ml-auto shrink-0 pl-3 text-xs font-medium tracking-normal tabular-nums text-(--disabled-foreground)",
         className,
       )}
       {...props}
