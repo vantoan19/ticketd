@@ -2,11 +2,11 @@
 
 .ticket-notices {
   --ticket-notice-gap: 6px 10px;
-  --ticket-notice-padding: 5px 8px 5px 12px;
+  --ticket-notice-padding: 8px 8px 8px 12px;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-bottom: 18px;
+  margin-bottom: 32px;
 }
 .ticket-notices:empty {
   display: none;
@@ -42,9 +42,10 @@
   white-space: nowrap;
 }
 .ticket-notices .ui-footer-trailing .ui-button {
-  height: 24px;
-  min-height: 24px;
+  height: 28px;
+  min-height: 28px;
   padding-inline: 8px;
+  gap: 8px;
 }
 .ticket-notices .ui-notice > [data-slot="alert-actions"][data-layout="footer"] {
   flex: 0 1 auto;

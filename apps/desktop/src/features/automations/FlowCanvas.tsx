@@ -68,6 +68,7 @@ import {
 import {
   CARD_ICONS,
   cardColor,
+  cardWords,
   cardName,
   openCard,
   PATH_LABEL_SHAPE,
@@ -371,14 +372,15 @@ function CardNode({ data }: NodeProps<Node<CardData>>) {
   const needs = data.needs === card.title ? undefined : data.needs;
   const { onSelect, onDeleteStep } = useActions();
   const Icon = CARD_ICONS[card.icon];
+  const words = cardWords(card);
   const face = (
     <>
       <span className="flow-card-icon">
         <Icon size={16} aria-hidden />
       </span>
       <span className="flow-card-text">
-        <span className="flow-card-kind">{card.kind}</span>
-        <span className="flow-card-title">{card.shown ?? card.title}</span>
+        <span className="flow-card-kind">{words.kind}</span>
+        <span className="flow-card-title">{words.title}</span>
         {needs ? (
           <span className="flow-card-status">
             <StatusDot tone="attention" />

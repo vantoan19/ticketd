@@ -520,7 +520,7 @@ export function TicketContextLine({
     const blockerIcon =
       unresolved.length > 0 ? (
         <span className="ticket-rail-icon-slot" aria-hidden="true">
-          <StatusDot tone="blocked" />
+          <StatusDot tone="blocked" size={8} />
         </span>
       ) : rail ? (
         <span className="ticket-rail-icon-slot" aria-hidden="true">

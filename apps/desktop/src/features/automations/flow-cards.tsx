@@ -279,6 +279,21 @@ export const PATH_LABEL_SHAPE = {
 
 export const cardName = (card: Card) => `${card.kind}: ${card.title}`;
 /**
+ * The two lines a card shows. A status trigger reads on from one to the other:
+ * "Status changes to" / "In review", or "From In progress" / "To In review".
+ */
+export function cardWords(card: Card): { kind: string; title: ReactNode } {
+  const { kind, title } = card;
+  if (kind === TRIGGER_KINDS.status_changed) {
+    const [from, to] = title.split(" to ");
+    if (title.startsWith("From ") && to !== undefined)
+      return { kind: from ?? kind, title: `To ${to}` };
+    if (title.startsWith("To "))
+      return { kind: "Status changes to", title: title.slice(3) };
+  }
+  return { kind, title: card.shown ?? title };
+}
+/**
  * What a click or Enter on a card does: opens its panel, which takes focus as
  * it opens. A panel that is already open is given focus again.
  */
