@@ -512,11 +512,6 @@
   > .ui-section-header:has(small) {
   margin-bottom: 16px;
 }
-.project-skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
 
 /* New project and Register checkout: the folder reads as a field. */
 .folder-picker {
