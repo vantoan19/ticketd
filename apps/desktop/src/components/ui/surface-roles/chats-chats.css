@@ -2140,3 +2140,11 @@ button.chat-steps:hover .chat-step-command {
 .ui-dialog:has(.chat-dialog-text) .dialog-shell-footer {
   border-color: var(--input);
 }
+
+[data-chat-rail] .rail-row:not([data-static]):hover {
+  background: var(--hover);
+  box-shadow: none;
+}
+[data-chat-rail] .rail-row[aria-current="true"]:hover {
+  background: var(--accent);
+}

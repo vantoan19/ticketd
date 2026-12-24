@@ -90,6 +90,7 @@ export function PlanEvidence({
   const inTab = useInRecordTab();
   const evidenceHistory = useEvidenceHistory();
   const [expanded, setExpanded] = useState(false);
+  const [allLinks, setAllLinks] = useState(false);
   const editor = useEvidenceDraft();
   const { draft, editing, setDialogError, composing, setComposing } = editor;
   const [pending, setPending] = useState(false);
@@ -137,6 +138,8 @@ export function PlanEvidence({
     : [];
   const items = [...evidence.items, ...extraItems];
   const links = evidence.pull_requests;
+  // Three pull requests first; a single extra one is shown rather than folded.
+  const foldedLinks = links.length > 4 ? links.length - 3 : 0;
   const total = evidence.total;
 
   function startAdding(opener: HTMLElement | null) {
@@ -436,8 +439,25 @@ export function PlanEvidence({
           )}
           {links.length > 0 && (
             <ul className="pull-request-list linked-pull-requests">
-              {links.map(pullRequestRow)}
+              {(allLinks || !foldedLinks ? links : links.slice(0, 3)).map(
+                pullRequestRow,
+              )}
             </ul>
+          )}
+          {foldedLinks > 0 && (
+            <div className="plan-record-more">
+              <Button
+                type="button"
+                variant="ghost"
+                size="quiet"
+                aria-expanded={allLinks}
+                onClick={() => setAllLinks(!allLinks)}
+              >
+                {allLinks
+                  ? "Show fewer"
+                  : `Show ${foldedLinks.toLocaleString("en-US")} more`}
+              </Button>
+            </div>
           )}
           {items.length > 0 && (
             <ol className="evidence-list">{items.slice(0, shown).map(row)}</ol>
