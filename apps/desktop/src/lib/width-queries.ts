@@ -31,7 +31,6 @@ export const WIDTH_PANES = [
   ".chat-pane",
   ".context-view-wrapper",
   ".cgraph-page",
-  ".plan-dependencies",
 ].join(", ");
 
 /** The `max-width` breakpoints the stylesheets use, in px (inclusive). */
