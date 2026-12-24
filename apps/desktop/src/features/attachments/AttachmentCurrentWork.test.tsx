@@ -347,7 +347,10 @@ test("file rows show the whole file name and tell when and where they were added
     expect(
       screen.getByRole("button", {
         name: pictureName,
-        description: `${today.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} · T-REVIEW`,
+        // A picture says its type and size too.
+        description: new RegExp(
+          `^${today.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} · .+ · T-REVIEW$`,
+        ),
       }),
     ).toBe(picture);
     expect(
