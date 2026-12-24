@@ -423,7 +423,12 @@ it("semantic icon ink tokens meet WCAG contrast across card, surface, popover, a
   expect(themeInline.get("--color-icon-caution")).toBe("var(--icon-caution)");
 
   const surfaces = ["--card", "--surface", "--popover", "--recessed"] as const;
-  const icons = ["--icon-positive", "--icon-caution"] as const;
+  const icons = [
+    "--icon-positive",
+    "--icon-caution",
+    "--icon-progress",
+    "--icon-review",
+  ] as const;
 
   for (const icon of icons) {
     const lightInk = resolveHex(icon, light);

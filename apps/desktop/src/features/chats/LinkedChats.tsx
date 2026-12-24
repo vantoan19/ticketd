@@ -1,11 +1,11 @@
 import {
   ArrowUpRight,
   Bot,
+  ChevronRight,
   LoaderCircle,
   MessageSquare,
   Plus,
-} from "lucide-react";
-import { DesktopIcon } from "@/components/ui/desktop-icon";
+} from "@/features/chats/icons";
 import { ContextMenuItem } from "@/components/ui/context-menu";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { Button } from "@/components/ui/button";
@@ -135,7 +135,7 @@ export function LinkedChats({
                   </>
                 )}
               </span>
-              <DesktopIcon name="ChevronRight" size={12} />
+              <ChevronRight aria-hidden />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" collisionPadding={8}>

@@ -1,5 +1,9 @@
 import { Fragment, useContext } from "react";
-import { ChevronRight, FileText, MessageSquareText } from "lucide-react";
+import {
+  ChevronRight,
+  FileText,
+  MessageSquareText,
+} from "@/features/chats/icons";
 import { RecordLink } from "@/components/ui/record-link";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";

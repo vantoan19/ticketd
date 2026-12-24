@@ -10,7 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { type LucideIcon } from "lucide-react";
+import { type SettingsIcon } from "@/features/settings/icons";
 import { EmptyState } from "@/components/ui/empty-state";
 import {
   SEARCH_INPUT_ID,
@@ -41,7 +41,7 @@ interface PageInfo {
   id: SettingsPageId;
   label: string;
   group: string;
-  icon: LucideIcon;
+  icon: SettingsIcon;
   iconSvg?: string | null | undefined;
 }
 
@@ -218,7 +218,7 @@ export function SettingsSearchResults() {
         <SettingsSection
           className="settings-search"
           title={`${results.length} ${results.length === 1 ? "setting matches" : "settings match"} “${needle}”`}
-          caption="Use arrow keys to choose a result, then press Enter."
+          caption="Enter opens the first one."
         >
           <SettingsList>
             {results.map(({ entry, page }, index) => {

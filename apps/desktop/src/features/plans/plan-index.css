@@ -311,3 +311,23 @@
   gap: 0;
   font-size: 0;
 }
+
+.plan-index-summary .ticket-agent-signal {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 16px;
+  vertical-align: -3px;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.plan-index-summary .ticket-agent-signal svg {
+  color: var(--icon-foreground);
+}
+
+.plan-index-summary .ticket-agent-signal-label {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}

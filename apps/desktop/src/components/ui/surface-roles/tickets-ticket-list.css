@@ -28,10 +28,10 @@
   white-space: nowrap;
 }
 .ticket-group-header > .status-glyph[data-status="In progress"] {
-  color: var(--icon-caution);
+  color: var(--icon-progress);
 }
 .ticket-group-header > .status-glyph[data-status="In review"] {
-  color: var(--violet);
+  color: var(--icon-review);
 }
 .ticket-group-header > .status-glyph[data-status="Done"] {
   color: var(--icon-positive);

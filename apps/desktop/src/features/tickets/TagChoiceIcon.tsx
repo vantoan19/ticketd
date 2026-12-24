@@ -12,11 +12,14 @@ export function TagChoiceIcon({
   color = "neutral",
   icon,
   size = "choice",
+  glyphSize,
 }: {
   empty?: boolean;
   color?: TicketTagColor;
   icon?: TicketTagIcon | null;
   size?: "choice" | "picker" | "pill" | "swatch" | "tile" | "ledger" | "small";
+  /** A surface's own glyph size, when it differs from the marker's. */
+  glyphSize?: 15 | undefined;
 }) {
   if (empty) {
     return (
@@ -43,7 +46,7 @@ export function TagChoiceIcon({
       ) : icon || size === "tile" ? (
         <DesktopIcon
           name={glyph ?? "Tag"}
-          size={size === "pill" || size === "small" ? 14 : 16}
+          size={glyphSize ?? (size === "pill" || size === "small" ? 14 : 16)}
         />
       ) : (
         <span className="ticket-tag-dot" />

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Cloud, ExternalLink, HardDrive } from "lucide-react";
+import { Cloud, ExternalLink, HardDrive } from "@/features/settings/icons";
 import { Button } from "@/components/ui/button";
 import { ChoiceTile, ChoiceTiles } from "@/components/ui/choice-tiles";
 import { FailureAlert } from "@/components/ui/failure-alert";

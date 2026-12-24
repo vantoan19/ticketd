@@ -1,5 +1,11 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { Check, Folder, FolderOpen, FolderPlus, GitBranch } from "lucide-react";
+import {
+  Check,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  GitBranch,
+} from "@/features/chats/icons";
 import {
   DropdownMenuGroup,
   DropdownMenuItem,

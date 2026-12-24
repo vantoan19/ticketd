@@ -15,6 +15,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import { MessageCircleQuestion } from "lucide-react";
 import {
   ArrowDown,
   ArrowUp,
@@ -24,10 +25,9 @@ import {
   CornerDownRight,
   CornerUpRight,
   LoaderCircle,
-  MessageCircleQuestion,
   Pencil,
   X,
-} from "lucide-react";
+} from "@/features/chats/icons";
 import { Presence } from "@/components/ui/motion";
 import { Rise, Space } from "@/features/chats/arrivals";
 import { Button, ButtonKeyHint } from "@/components/ui/button";

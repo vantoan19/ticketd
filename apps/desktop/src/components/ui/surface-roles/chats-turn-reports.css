@@ -37,6 +37,9 @@
 .chat-plan-steps li[data-done] > svg {
   color: var(--icon-positive);
 }
+[data-slot="popover-content"] > .chat-plan-steps li[data-now] {
+  background: var(--recessed);
+}
 .chat-plan-steps li[data-now] > svg {
   color: var(--foreground);
 }

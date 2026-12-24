@@ -157,21 +157,27 @@
   --faint: #8f8f8f;
   /* Workspace ticket tag markers, tinted fills and shared solid fills. */
   --tag-red-mark: #e5484d;
+  --tag-red-glyph: #cd4148;
   --tag-red-tint: #ffe0dd;
   --tag-red-solid: #d1343a;
   --tag-orange-mark: #d45a00;
+  --tag-orange-glyph: #b65714;
   --tag-orange-tint: #ffe3d2;
   --tag-orange-solid: #c2410c;
   --tag-yellow-mark: #a67900;
+  --tag-yellow-glyph: #936306;
   --tag-yellow-tint: #fae9cb;
   --tag-yellow-solid: #946200;
   --tag-green-mark: #2f8a45;
+  --tag-green-glyph: #247b37;
   --tag-green-tint: #d8f4db;
   --tag-green-solid: #2f7d3d;
   --tag-teal-mark: #067a6e;
+  --tag-teal-glyph: #007569;
   --tag-teal-tint: #d5f3ed;
   --tag-teal-solid: #067a6e;
   --tag-purple-mark: #7820bc;
+  --tag-purple-glyph: #7946bd;
   --tag-purple-tint: #f1e4ff;
   --tag-purple-solid: #7820bc;
   --tag-solid-foreground: #fff;
@@ -286,16 +292,14 @@
   --status-neutral: var(--disabled-foreground);
   /* WCAG-safe semantic icon ink roles (Paper & Dot, DESIGN.md section 2).
      Raw --status-blocked stays strictly for StatusDot fills. */
-  --icon-positive: #18794e;
-  --icon-caution: #a15200;
+  --icon-positive: #08765c;
+  --icon-caution: #9b4907;
+  /* Ticket states: In progress and In review. */
+  --icon-progress: #9a5b06;
+  --icon-review: #7450af;
   --caution-surface: #fff6e7;
-  /* Ticket states on a Plan's Flow and Overview. */
   /* The ground behind the mark of a check that passed. */
   --positive-surface: #e8f6ef;
-  --plan-ready: #08765c;
-  --plan-progress: #9a5b06;
-  --plan-review: #7450af;
-  --plan-alert: #9b4907;
   /* Indicator colors beyond the status set: Taken over and If, Change ticket,
      Notify me (DESIGN.md section 2). */
   --violet: #7820bc;
@@ -566,16 +570,22 @@
   --spine: var(--border);
   --chip-well: var(--recessed);
   --tag-red-mark: #ff6166;
+  --tag-red-glyph: #fc8282;
   --tag-red-tint: #472020;
   --tag-orange-mark: #ff7a33;
+  --tag-orange-glyph: #ffb15e;
   --tag-orange-tint: #462312;
   --tag-yellow-mark: #f5c518;
+  --tag-yellow-glyph: #dec064;
   --tag-yellow-tint: #392c01;
   --tag-green-mark: #63c174;
+  --tag-green-glyph: #7ccb88;
   --tag-green-tint: #18351d;
   --tag-teal-mark: #45dec5;
+  --tag-teal-glyph: #5ec8b7;
   --tag-teal-tint: #03362f;
   --tag-purple-mark: #bf89ec;
+  --tag-purple-glyph: #c29af5;
   --tag-purple-tint: #362545;
   --surface: var(--background);
   --popover: #191919;
@@ -625,14 +635,13 @@
   --status-blocked: #ff990a;
   --status-unread: #58b4ff;
   --status-neutral: var(--disabled-foreground);
-  --icon-positive: #5ce09e;
-  --icon-caution: #ffbe55;
+  --icon-positive: #79d4b2;
+  --icon-caution: #ffc078;
+  --icon-progress: #edb158;
+  --icon-review: #c7abfd;
   --caution-surface: #302316;
+  /* The ground behind the mark of a check that passed. */
   --positive-surface: #102f28;
-  --plan-ready: #79d4b2;
-  --plan-progress: #edb158;
-  --plan-review: #c7abfd;
-  --plan-alert: #ffc078;
   --violet: #cf9eff;
   --teal: #45dec5;
   --pink: #ea3e83;
@@ -3647,7 +3656,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .markdown-check svg {
   width: 12px;
   height: 12px;
-  stroke-width: 3;
   opacity: 0;
   transform: scale(0.6);
 }
@@ -5097,22 +5105,38 @@ kbd,
 }
 .document-bar {
   box-shadow: inset 0 -1px 0 0 var(--header-boundary);
+  background: var(--surface);
+  color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.document-bar .document-return,
-.document-bar .document-plan-crumb {
+.document-bar .ui-button {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  color: var(--icon-foreground);
+}
+.document-bar
+  .ui-button:is(:hover, [aria-pressed="true"], [data-state="open"]) {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.document-bar kbd {
+  background: var(--recessed);
+  box-shadow: none;
   color: var(--muted-foreground);
 }
 .document-crumb-sep {
-  color: var(--disabled-foreground);
+  color: var(--muted-foreground);
+}
+.document-crumb-title {
+  color: var(--foreground);
 }
 .document-title,
 .ui-input-title {
-  font-size: var(--text-section);
-  line-height: var(--text-section-line);
-  font-weight: 600;
-  letter-spacing: var(--text-section-tracking);
+  font-size: var(--text-hero);
+  line-height: var(--text-hero-line);
+  font-weight: 400;
+  letter-spacing: var(--text-hero-tracking);
 }
 .ui-input-title {
   background: transparent;
@@ -5125,8 +5149,8 @@ kbd,
 }
 .document-meta {
   color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .document-meta .document-status {
   font-size: inherit;
@@ -5139,90 +5163,178 @@ kbd,
   color: var(--disabled-foreground);
 }
 .document-workspace .document-body {
-  --text-editor: var(--text-reading);
-  --text-editor-line: var(--text-reading-line);
+  --text-editor: var(--text-doc);
+  --text-editor-line: var(--text-doc-line);
 }
 .document-workspace .document-body :is(.markdown-document, .rich-document) {
-  font-size: var(--text-reading);
-  line-height: var(--text-reading-line);
+  color: var(--foreground);
+  font-size: var(--text-doc);
+  line-height: var(--text-doc-line);
 }
-/* Blocks are 12px apart in rich editing as in reading: the editor's own 12px above and below
-   each block would add up to 24px wherever a reading rule gives a block less. */
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  :is(p, li):not(blockquote *) {
+  font-size: inherit;
+  line-height: inherit;
+}
 .document-workspace .document-body .rich-document > * {
   margin-block: 0;
 }
-.document-workspace .document-body .rich-document > * + * {
-  margin-top: 12px;
+/* Blocks are 16px apart, in reading and in rich editing. */
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  > *
+  + * {
+  margin-top: 16px;
 }
-/* The heading ladder: 22/30, 17/26, then the body size in bold, with room
-   above each and a short step below. Reading and rich editing share it. */
+/* The heading ladder: 20/28 for a part, 18/26 for a section, then the body size in medium. */
 .document-workspace
   .document-body
   :is(.markdown-document, .rich-document)
   :is(h1, h2, h3, h4, h5, h6) {
-  font-size: var(--text-reading);
-  line-height: var(--text-reading-line);
-  font-weight: 600;
+  color: var(--foreground);
+  font-size: var(--text-doc);
+  line-height: var(--text-doc-line);
+  font-weight: 500;
   letter-spacing: normal;
 }
-.document-workspace
-  .document-body
-  :is(.markdown-document, .rich-document)
-  :is(h1, h2) {
-  font-size: var(--text-reading-section);
-  line-height: var(--text-reading-section-line);
-  letter-spacing: var(--text-reading-section-tracking);
+.document-workspace .document-body :is(.markdown-document, .rich-document) h2 {
+  font-size: var(--text-reading-heading);
+  line-height: var(--text-reading-heading-line);
 }
-.document-workspace .document-body :is(.markdown-document, .rich-document) h3 {
-  font-size: var(--text-reading-subsection);
-  line-height: var(--text-reading-subsection-line);
-  letter-spacing: var(--text-reading-subsection-tracking);
+.document-workspace .document-body :is(.markdown-document, .rich-document) h1 {
+  font-size: var(--text-ticket-title-compact);
+  line-height: var(--text-ticket-title-compact-line);
 }
 .document-workspace
   .document-body
   :is(.markdown-document, .rich-document)
-  > *
-  + :is(h4, h5, h6) {
-  margin-top: var(--reading-space-minor);
+  :is(h4, h5, h6) {
+  color: var(--muted-foreground);
 }
 .document-workspace
   .document-body
   :is(.markdown-document, .rich-document)
-  > *
-  + h3 {
-  margin-top: var(--reading-space-subsection);
+  > :is(h1, h2):not(:first-child) {
+  margin-top: 32px;
 }
 .document-workspace
   .document-body
   :is(.markdown-document, .rich-document)
-  > *
-  + :is(h1, h2) {
-  margin-top: var(--reading-space-section);
+  > :is(h3, h4, h5, h6):not(:first-child) {
+  margin-top: 24px;
 }
 .document-workspace
   .document-body
   :is(.markdown-document, .rich-document)
   > :is(h1, h2, h3, h4, h5, h6) {
-  margin-bottom: var(--reading-space-after-heading);
+  margin-bottom: 0;
 }
 .document-workspace
   .document-body
   :is(.markdown-document, .rich-document)
   > :is(h1, h2, h3, h4, h5, h6)
-  + * {
-  margin-top: var(--reading-space-after-heading);
+  + :not(:first-child) {
+  margin-top: 8px;
 }
 .document-workspace
   .document-body
   :is(.markdown-document, .rich-document)
   li
-  + li,
+  + li {
+  margin-top: 4px;
+}
 .document-workspace
   .document-body
   :is(.markdown-document, .rich-document)
   li
   > :is(ul, ol) {
   margin-top: var(--reading-space-item);
+}
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  blockquote {
+  padding-left: 16px;
+}
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  :is(code, pre) {
+  font-size: var(--text-code);
+  line-height: var(--text-code-line);
+}
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  .ui-record-link {
+  color: var(--ring);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  .ui-record-link
+  .ui-reference {
+  font: inherit;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+/* Tables: 13/18 in 40px rows, the first column stays while the others scroll. */
+.document-workspace .document-body table {
+  width: 100%;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.document-workspace .document-body :is(th, td) {
+  height: 40px;
+  min-width: 72px;
+  max-width: 320px;
+  padding-block: 8px;
+  overflow-wrap: break-word;
+  color: var(--foreground);
+  font: inherit;
+}
+.document-workspace .document-body table:has(tr > :nth-child(7)) :is(th, td) {
+  min-width: 112px;
+}
+.document-workspace .document-body th {
+  color: var(--muted-foreground);
+}
+.document-workspace .document-body :is(th, td):first-child {
+  position: sticky;
+  z-index: 1;
+  left: 0;
+  background: var(--surface);
+}
+.document-workspace .document-body td {
+  box-shadow: inset 0 -1px 0 var(--hairline);
+}
+.document-workspace .document-body th {
+  box-shadow: inset 0 -1px 0 var(--border);
+}
+/* A soft edge says columns are hidden on the right; the first layer covers it at the end. */
+.document-workspace .document-body .markdown-table-scroll {
+  background:
+    linear-gradient(to left, var(--surface) 50%, transparent) right / 48px 100%
+      no-repeat local,
+    linear-gradient(to left, var(--accent), transparent) right / 16px 100%
+      no-repeat scroll;
+}
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  :is(.markdown-check, [type="checkbox"]) {
+  border-radius: calc(var(--radius-segment) - 1px);
+}
+.document-workspace .document-body .md-callout-head,
+.document-workspace .document-body .md-callout-body {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
 }
 /* The column holds the text; a wide table may use the reader's width inside
    its gutters, centred on the column, and scrolls only beyond that. */
@@ -5254,14 +5366,15 @@ kbd,
   min-height: 0;
 }
 .document-end {
+  color: var(--icon-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
 .document-end section > h2 {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 400;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
 }
 .document-end .connected-label {
   line-height: var(--text-ui-line);

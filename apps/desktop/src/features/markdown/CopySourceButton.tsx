@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 
 /** Copies Markdown or code. `compact` shows only an icon; the label stays as its accessible name and tooltip. */
@@ -35,13 +35,18 @@ export function CopySourceButton({
       >
         {compact ? (
           message === "Copied" ? (
-            <Check />
+            <DesktopIcon name="Check" />
           ) : (
-            <Copy />
+            <DesktopIcon name="Copy" />
           )
         ) : (
           <>
-            {icon && (message === "Copied" ? <Check /> : <Copy />)}
+            {icon &&
+              (message === "Copied" ? (
+                <DesktopIcon name="Check" />
+              ) : (
+                <DesktopIcon name="Copy" />
+              ))}
             {label}
           </>
         )}

@@ -7,12 +7,21 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Time } from "@/components/ui/time";
 import type { GroupedListItemProps } from "@/components/ui/use-grouped-list";
+import { noun } from "@/lib/format";
 import { usePreferences } from "@/lib/preferences";
 import type { Plan } from "@/lib/api/plans";
+import {
+  ticketAgentRequests,
+  type TicketAgent,
+} from "@/features/chats/ticket-agents";
+import { TicketAgentSignal } from "@/features/tickets/TicketAgentSignal";
 import { PlanRing, PlanSplitBar } from "./PlanProgress";
 import type { PlanIndexData } from "./plan-index-data";
 
-function planStateWords(archived: boolean, { counts, details }: PlanIndexData) {
+function planStateWords(
+  archived: boolean,
+  { counts, details, documents }: PlanIndexData,
+) {
   if (!counts) return "Plan details unavailable";
   const open = counts.todo + counts.in_progress + counts.in_review;
   if (archived) return open ? `${open} left open` : "All done";
@@ -33,7 +42,10 @@ function planStateWords(archived: boolean, { counts, details }: PlanIndexData) {
   return (
     words
       .flatMap(([count, word]) => (count > 0 ? [`${count} ${word}`] : []))
-      .join(" · ") || "No tickets yet"
+      .join(" · ") ||
+    (documents
+      ? `No tickets yet · ${documents} ${noun(documents, "Document")}`
+      : "No tickets yet")
   );
 }
 
@@ -42,12 +54,15 @@ export function PlanIndexRow({
   data,
   onOpen,
   focus,
+  agents,
   children,
 }: {
   plan: Plan;
   data: PlanIndexData;
   onOpen: () => void;
   focus: GroupedListItemProps;
+  /** The agents at work on this Plan's tickets. */
+  agents?: readonly TicketAgent[] | undefined;
   children?: ReactNode;
 }) {
   const { planLastLook } = usePreferences();
@@ -69,6 +84,7 @@ export function PlanIndexRow({
   const description = [
     needsAttention && "Needs attention",
     unread && "Changed since you last looked",
+    !!agents?.length && `${agents.length} working`,
     state,
     count && `${count} done`,
   ]
@@ -93,7 +109,19 @@ export function PlanIndexRow({
         <span className="plan-index-purpose">{plan.purpose}</span>
         {counts && <PlanSplitBar name={plan.name} counts={counts} decorative />}
         <div className="plan-index-summary">
-          <span>{state}</span>
+          <span>
+            {agents?.length ? (
+              <>
+                <TicketAgentSignal
+                  agents={agents}
+                  requests={ticketAgentRequests(agents)}
+                />{" "}
+                · {state}
+              </>
+            ) : (
+              state
+            )}
+          </span>
           {count && <span className="whitespace-nowrap">{count} done</span>}
         </div>
       </div>

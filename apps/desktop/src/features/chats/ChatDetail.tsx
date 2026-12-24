@@ -22,7 +22,7 @@ import {
   LoaderCircle,
   Trash2,
   UserRound,
-} from "lucide-react";
+} from "@/features/chats/icons";
 import {
   Alert,
   AlertActions,

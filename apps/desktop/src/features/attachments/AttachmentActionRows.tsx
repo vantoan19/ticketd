@@ -1,14 +1,4 @@
-import {
-  CloudDownload,
-  Download,
-  Eye,
-  Link2,
-  Pencil,
-  RefreshCw,
-  RotateCcw,
-  Trash2,
-  Unlink,
-} from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { menuGroupSeparators, useMenuParts } from "@/components/ui/menu-parts";
 
 /**
@@ -74,7 +64,7 @@ export function AttachmentActionRows({
     <>
       {actions.onOpen && (
         <Item onSelect={actions.onOpen}>
-          <Eye aria-hidden />
+          <DesktopIcon name="Eye" />
           Open
           <Shortcut>↵</Shortcut>
         </Item>
@@ -82,32 +72,32 @@ export function AttachmentActionRows({
       {sep[1] && <Separator />}
       {actions.rename && (
         <Item onSelect={actions.rename}>
-          <Pencil aria-hidden />
+          <DesktopIcon name="Pencil" />
           Rename…
         </Item>
       )}
       {actions.replace && (
         <Item onSelect={actions.replace}>
-          <RefreshCw aria-hidden />
+          <DesktopIcon name="RefreshCw" />
           Replace…
         </Item>
       )}
       {actions.download && (
         <Item onSelect={actions.download}>
-          <CloudDownload aria-hidden />
+          <DesktopIcon name="CloudDownload" />
           Download
         </Item>
       )}
       {actions.restore && (
         <Item onSelect={actions.restore}>
-          <RotateCcw aria-hidden />
+          <DesktopIcon name="RotateCcw" />
           Restore
         </Item>
       )}
       {sep[2] && <Separator />}
       {actions.copyLink && (
         <Item onSelect={actions.copyLink}>
-          <Link2 aria-hidden />
+          <DesktopIcon name="Link2" />
           Copy link
         </Item>
       )}
@@ -121,7 +111,7 @@ export function AttachmentActionRows({
           })}
           onSelect={actions.exportFile.run}
         >
-          <Download aria-hidden />
+          <DesktopIcon name="Download" />
           Export file
         </Item>
       )}
@@ -132,19 +122,19 @@ export function AttachmentActionRows({
           disabled={actions.detach.disabled ?? false}
           onSelect={actions.detach.run}
         >
-          <Unlink aria-hidden />
+          <DesktopIcon name="Unlink" />
           Detach from ticket
         </Item>
       )}
       {actions.removeRemote && (
         <Item variant="destructive" onSelect={actions.removeRemote}>
-          <Unlink aria-hidden />
+          <DesktopIcon name="Unlink" />
           Remove from ticketd…
         </Item>
       )}
       {actions.purge && (
         <Item variant="destructive" onSelect={actions.purge.run}>
-          <Trash2 aria-hidden />
+          <DesktopIcon name="Trash2" />
           {actions.purge.pending ? "Finish deleting…" : "Delete permanently…"}
         </Item>
       )}

@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, Layers } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Count } from "@/components/ui/count";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -191,7 +191,7 @@ function AttachmentStackRow({
                   ) : source.kind === "document" ? (
                     <DesktopIcon name="FileText" size={14} />
                   ) : (
-                    <Layers size={14} aria-hidden="true" />
+                    <DesktopIcon name="Layers" size={14} />
                   )}
                   {reference && (
                     <Reference>

@@ -8,7 +8,7 @@ import {
   type Ref,
   type RefObject,
 } from "react";
-import { Info } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { prepareReport } from "./html-report";
 
 /**
@@ -96,7 +96,7 @@ export function StaticHtmlStage({
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       {(report.scripts || report.external) && (
         <p className="m-0 flex min-h-9 shrink-0 items-center gap-2 px-4">
-          <Info aria-hidden="true" className="size-3.5 shrink-0" />
+          <DesktopIcon name="Info" className="size-3.5 shrink-0" />
           Scripts and online images are off in this preview.
         </p>
       )}

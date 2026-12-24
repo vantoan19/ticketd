@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useState } from "react";
-import { GripVertical, Plus } from "lucide-react";
+import { GripVertical, Plus } from "@/features/settings/icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -112,7 +112,7 @@ export function TagsPage() {
             {...(tag.description && { description: tag.description })}
             detail={
               <div
-                className="settings-tag-usage text-xs tabular-nums text-muted-foreground"
+                className="settings-tag-usage tabular-nums text-muted-foreground"
                 role="group"
                 aria-label="Usage by collection"
               >

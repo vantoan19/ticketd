@@ -1,5 +1,6 @@
 import { useId } from "react";
-import { Layers, MessagesSquare, Plus } from "lucide-react";
+import { Layers } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   Alert,
   AlertActions,
@@ -50,12 +51,18 @@ export function PlanEmptyState({
         onClick={planWithAgent}
       >
         {overview && (
-          <MessagesSquare data-icon="inline-start" aria-hidden="true" />
+          <DesktopIcon
+            name="MessagesSquare"
+            size={14}
+            data-icon="inline-start"
+          />
         )}
         Plan it with an agent
       </Button>
       <Button variant="outline" size="sm" onClick={onAdd}>
-        {overview && <Plus data-icon="inline-start" aria-hidden="true" />}
+        {overview && (
+          <DesktopIcon name="Plus" size={14} data-icon="inline-start" />
+        )}
         {copy.action}
       </Button>
     </>

@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from "react";
-import { Plus, RefreshCw, Unlink } from "lucide-react";
+import { Plus, RefreshCw, Unlink } from "@/features/settings/icons";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";

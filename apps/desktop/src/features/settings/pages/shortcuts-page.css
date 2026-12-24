@@ -9,5 +9,11 @@
 .shortcut-keys {
   display: inline-flex;
   justify-content: flex-end;
-  min-width: 140px;
+  min-width: 0;
+}
+.shortcut-filter .ui-search-input {
+  max-width: 100%;
+}
+.shortcut-filter .ui-search-input > input {
+  padding-left: 36px;
 }

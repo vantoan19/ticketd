@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bookmark, ChevronRight, Circle, History, Minus } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { WaitingGate } from "@/components/ui/waiting";
@@ -170,7 +170,11 @@ function HistoryEntry({
   const label = revision.current
     ? "Current version"
     : (revision.label ?? (original ? "Original upload" : (time ?? "Revision")));
-  const Icon = revision.current ? Circle : revision.label ? Bookmark : History;
+  const icon = revision.current
+    ? "Circle"
+    : revision.label
+      ? "Bookmark"
+      : "History";
   return (
     <div className="attachment-history-entry">
       {heading && (
@@ -186,7 +190,7 @@ function HistoryEntry({
         }
         onClick={() => onSelect(revision)}
       >
-        <Icon aria-hidden="true" data-icon="inline-start" />
+        <DesktopIcon name={icon} data-icon="inline-start" />
         <span>
           <span>{label}</span>
           {!!revision.merged_source?.tags.length && (
@@ -242,7 +246,7 @@ function OlderHistory({
             {revisions.length} revisions
           </span>
         </span>
-        <ChevronRight aria-hidden="true" data-icon="inline-end" />
+        <DesktopIcon name="ChevronRight" data-icon="inline-end" />
       </Button>
       {open && (
         <div className="attachment-history-folded">
@@ -429,7 +433,7 @@ export function AttachmentHistory({
               )}
               {row.kind === "gap" ? (
                 <div className="attachment-history-gap text-muted-foreground">
-                  <Minus aria-hidden="true" size={16} />
+                  <DesktopIcon name="Minus" size={16} />
                   <span>
                     <span>{rangeLabel(row.revisions, false)}</span>
                     <span className="text-xs">

@@ -8,7 +8,7 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
-import { GitBranch, Info, Square, Unplug, X } from "lucide-react";
+import { GitBranch, Info, Square, Unplug, X } from "@/features/chats/icons";
 import { Button } from "@/components/ui/button";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
 import { Reference } from "@/components/ui/reference";

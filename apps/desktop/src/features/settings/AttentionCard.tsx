@@ -159,7 +159,18 @@ export function AttentionCard() {
             variant="top"
             title="Chat notifications"
             titleId="notify-chats-label"
-            description={`Approvals, questions, failures and finished turns. Mute one Chat from its menu.${permission && !allowed ? " Requires system notifications." : ""}`}
+            description={
+              <>
+                Approvals, questions, failures and finished turns. Mute one Chat
+                from its menu.
+                {permission && !allowed && (
+                  <span className="sr-only">
+                    {" "}
+                    Requires system notifications.
+                  </span>
+                )}
+              </>
+            }
             descriptionId="notify-chats-description"
             trailing={
               // Never a switch that promises what the system drops: until

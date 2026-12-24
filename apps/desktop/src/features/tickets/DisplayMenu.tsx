@@ -32,7 +32,7 @@ export function DisplayMenu({
         {rowsOnly ? (
           <PaneHeaderButton
             data-display-options=""
-            icon={<DesktopIcon name="SlidersHorizontal" size={14} />}
+            icon={<DesktopIcon name="SlidersHorizontal" size={15} />}
             label="Display"
           />
         ) : (

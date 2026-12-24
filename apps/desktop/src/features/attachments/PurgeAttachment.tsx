@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Trash2 } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -101,7 +101,7 @@ export function PurgeAttachment({
       primaryLabel={
         retained ? null : pending ? "Finish deleting" : "Delete permanently"
       }
-      primaryIcon={<Trash2 />}
+      primaryIcon={<DesktopIcon name="Trash2" />}
       primaryVariant="destructive"
       cancelLabel={retained ? "Close" : "Cancel"}
       showClose={!retained}

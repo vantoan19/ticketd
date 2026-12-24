@@ -34,18 +34,22 @@ function ago(timestamp: string, now: number) {
   return compactAgo(timestamp, now);
 }
 
-function changeText(event: PlanActivity) {
+/** A change's headline and what it did to which ticket. */
+function changeText(event: PlanActivity): [headline: string, did: string] {
   switch (event.kind) {
     case "update":
-      return firstSentence(event.brief) || "Update";
+      return [firstSentence(event.brief) || event.title, "Updated"];
     case "joined":
-      return "Joined the Plan";
+      return [event.title, "Joined"];
     case "status":
-      return event.to;
+      return [event.title, event.to];
   }
 }
 
+const BLOCKERS_SHOWN = 3;
+// A long list of files folds to its first five.
 const FILES_SHOWN = 5;
+const FILES_FOLD_ABOVE = 9;
 
 /**
  * Plan's own Details panel (Design v4 plan boards): Progress, Spec, Latest
@@ -58,6 +62,7 @@ const FILES_SHOWN = 5;
 export function PlanDetailsSidebar({
   plan,
   view,
+  failed = false,
   showLatestUpdate = true,
   onNavigate,
   onOpenFile,
@@ -65,6 +70,8 @@ export function PlanDetailsSidebar({
 }: {
   plan: Plan;
   view: View | null;
+  /** The Plan could not be read. */
+  failed?: boolean;
   /** False where an Overview can show the Plan's record beside Details. */
   showLatestUpdate?: boolean;
   /** Called after navigating from a docked popover so it closes cleanly. */
@@ -171,14 +178,18 @@ export function PlanDetailsSidebar({
         }
       }
     }
-    return [...byRef.values()];
+    return [...byRef.values()].sort(
+      (a, b) => b.dependents.length - a.dependents.length,
+    );
   }, [work]);
+  const [allBlockers, setAllBlockers] = useState(false);
   const memberFiles = files.groups.flatMap((group) =>
     group.files.map((file) => ({ file, reference: group.reference })),
   );
   const [allFiles, setAllFiles] = useState(false);
   const fileCount = ticketDocuments.length + memberFiles.length;
-  const fileLimit = allFiles ? fileCount : FILES_SHOWN;
+  const folds = fileCount > FILES_FOLD_ABOVE;
+  const fileLimit = allFiles || !folds ? fileCount : FILES_SHOWN;
 
   return (
     <div className="main-details-scroll" data-plan-details-body="">
@@ -230,7 +241,9 @@ export function PlanDetailsSidebar({
             </ul>
           </>
         ) : (
-          <p className="main-details-empty">Loading progress…</p>
+          <p className="main-details-empty">
+            {failed ? "Not available" : "Loading progress…"}
+          </p>
         )}
       </MainObjectDetailsSection>
 
@@ -240,36 +253,56 @@ export function PlanDetailsSidebar({
           actions={<Meta>{blockers.length}</Meta>}
         >
           <ul className="main-details-list" aria-label="Plan blockers">
-            {blockers.map((blocker) => (
-              <li key={blocker.reference}>
-                <button
-                  type="button"
-                  className="main-details-row plan-block"
-                  onClick={() => {
-                    onNavigate?.();
-                    onOpenTicket?.(blocker.reference);
-                  }}
-                >
-                  <span className="main-details-row-icon" aria-hidden="true">
-                    <StatusIcon status={blocker.status} size={14} decorative />
-                  </span>
-                  <span className="main-details-row-label">
-                    <strong>{blocker.title}</strong>
-                    <small>
-                      {blocker.reference}
-                      {" · Blocks "}
-                      {blocker.dependents.join(", ")}
-                    </small>
-                  </span>
-                </button>
-              </li>
-            ))}
+            {blockers
+              .slice(0, allBlockers ? undefined : BLOCKERS_SHOWN)
+              .map((blocker) => (
+                <li key={blocker.reference}>
+                  <button
+                    type="button"
+                    className="main-details-row plan-block"
+                    onClick={() => {
+                      onNavigate?.();
+                      onOpenTicket?.(blocker.reference);
+                    }}
+                  >
+                    <span className="main-details-row-icon" aria-hidden="true">
+                      <StatusIcon
+                        status={blocker.status}
+                        size={14}
+                        decorative
+                      />
+                    </span>
+                    <span className="main-details-row-label">
+                      <strong>{blocker.title}</strong>
+                      <small>
+                        {blocker.reference}
+                        {" · Blocks "}
+                        {blocker.dependents.length === 1
+                          ? blocker.dependents[0]
+                          : `${blocker.dependents.length} tickets`}
+                      </small>
+                    </span>
+                  </button>
+                </li>
+              ))}
           </ul>
+          {blockers.length > BLOCKERS_SHOWN && (
+            <button
+              type="button"
+              className="main-details-row show-blocks"
+              aria-expanded={allBlockers}
+              onClick={() => setAllBlockers(!allBlockers)}
+            >
+              {allBlockers
+                ? "Show fewer"
+                : `Show ${blockers.length - BLOCKERS_SHOWN} more`}
+            </button>
+          )}
         </MainObjectDetailsSection>
       )}
 
-      <MainObjectDetailsSection title="Spec">
-        {spec ? (
+      {spec && (
+        <MainObjectDetailsSection title="Spec">
           <ul className="main-details-list" aria-label="Plan spec">
             <li>
               <button
@@ -286,10 +319,8 @@ export function PlanDetailsSidebar({
               </button>
             </li>
           </ul>
-        ) : (
-          <p className="main-details-empty">No spec linked</p>
-        )}
-      </MainObjectDetailsSection>
+        </MainObjectDetailsSection>
+      )}
 
       {latestHere && latest?.type === "authored" && (
         <MainObjectDetailsSection
@@ -326,9 +357,9 @@ export function PlanDetailsSidebar({
                   </span>
                   <span className="main-details-row-label">
                     <span className="plan-event">
-                      <strong>{event.title}</strong>
+                      <strong>{changeText(event)[0]}</strong>
                       <small>
-                        {event.reference} · {changeText(event)}
+                        {event.reference} · {changeText(event)[1]}
                       </small>
                     </span>
                   </span>
@@ -392,7 +423,7 @@ export function PlanDetailsSidebar({
                   </button>
                 </li>
               ))}
-            {fileCount > FILES_SHOWN && (
+            {folds && (
               <li>
                 <button
                   type="button"
