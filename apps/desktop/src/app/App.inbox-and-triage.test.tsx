@@ -1396,7 +1396,7 @@ test("Linked shows a blocking subticket once and the scrolled title reuses its h
   ).toBeNull();
 });
 
-test("an empty Ticket folds Activity and R opens its existing composer without losing its draft", async () => {
+test("an empty Ticket shows its empty Activity and R opens its composer without losing its draft", async () => {
   const current = bulkTicket(99, { title: "Quiet outcome" });
   bridge.invoke.mockImplementation((command: string) => {
     if (command === "find_tickets") return [current];
@@ -1406,9 +1406,9 @@ test("an empty Ticket folds Activity and R opens its existing composer without l
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: /Quiet outcome/ }));
   await screen.findByRole("button", { name: "Add ticket property" });
-  await vi.waitFor(() =>
-    expect(screen.queryByRole("heading", { name: "Activity" })).toBeNull(),
-  );
+  expect(
+    await screen.findByText("No updates or recorded changes yet."),
+  ).toBeTruthy();
   expect(
     screen.getAllByRole("group", { name: "Ticket properties" }),
   ).toHaveLength(1);
