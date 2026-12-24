@@ -77,6 +77,7 @@ function open(
   prepare?: () => void,
 ) {
   mockGithub(integration);
+  vi.spyOn(sourcesClient, "repositoryRoutes").mockResolvedValue([]);
   prepare?.();
   function Harness({ selected }: { selected: SettingsPageId }) {
     const [opened, setOpened] = useState<{
@@ -741,4 +742,28 @@ test("GitHub and Source Control show saved repositories and Project logins when 
   await userEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("Signed in as sam-lee")).toBeTruthy();
   expect(getGithubReadiness).toHaveBeenLastCalledWith(true);
+});
+
+test("GitHub shows which Project each saved repository's tickets join", async () => {
+  open(connected, "source-github", undefined, () => {
+    vi.mocked(sourcesClient.repositoryRoutes).mockResolvedValue([
+      {
+        repository: "github.com/northwind/payments-api",
+        project_remote: "github.com/northwind/payments-api",
+        project: null,
+        archived_project_name: null,
+      },
+    ]);
+  });
+
+  const routes = await screen.findByRole("table", {
+    name: "Saved repository routes",
+  });
+  expect(sourcesClient.repositoryRoutes).toHaveBeenCalledWith("github");
+  expect(within(routes).getByText("No project")).toBeTruthy();
+  expect(
+    within(routes).getByRole("button", {
+      name: "Link to project for github.com/northwind/payments-api",
+    }),
+  ).toBeTruthy();
 });

@@ -443,7 +443,14 @@ function PlanDocumentCard({
           label="DOC"
           name={doc.heading}
           caption={caption}
-          still={<DocumentPage id={doc.id} title={doc.heading} wanted={near} />}
+          still={
+            <DocumentPage
+              id={doc.id}
+              title={doc.heading}
+              wanted={near}
+              paper={false}
+            />
+          }
           onOpen={onOpen}
           action={menu}
           width={cardWidth}

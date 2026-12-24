@@ -17,7 +17,6 @@
   flex: 1 1 0;
   min-height: 0;
   min-width: 0;
-  padding: 20px 20px 16px;
   overflow: hidden;
   font-family: var(--font-mono);
   font-size: var(--text-ui);
@@ -26,9 +25,17 @@
   tab-size: 4;
 }
 
+/* The space sits on the terminal itself: xterm's fit takes its own padding off the stage, and not
+   the stage's, so padding there would let the last columns run out of the panel. */
 .terminal-stage .xterm {
   height: 100%;
+  padding: 20px 20px 16px;
   font-variant-ligatures: none;
+}
+
+/* The space around the screen is the panel's own colour, not xterm's default. */
+.terminal-stage .xterm .xterm-viewport {
+  background: var(--surface);
 }
 
 .term-foot {
@@ -51,6 +58,8 @@
 }
 
 .term-foot .location {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   white-space: nowrap;
   min-width: 0;
   overflow: hidden;

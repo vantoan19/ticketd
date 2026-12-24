@@ -109,8 +109,8 @@ test("the Runs section lists the ticket's runs with how each ended, and opens on
   const section = await screen.findByRole("region", { name: "Runs" });
   const rows = within(section).getAllByRole("button");
   expect(rows.map((row) => row.textContent)).toEqual([
-    "Triage new ticketsCompleted · now",
-    "Triage new ticketsNeeds attention · now",
+    "Triage new ticketsCompletednow",
+    "Triage new ticketsNeeds attentionnow",
   ]);
   fireEvent.click(rows[0]!);
   expect(openRun).toHaveBeenCalledWith("run-2");
@@ -188,7 +188,7 @@ test.each([
     expect(
       within(screen.getByRole("region", { name: "Runs" })).getByRole("button")
         .textContent,
-    ).toBe(`Triage new ticketsNeeds attention · ${how} · now`);
+    ).toBe(`Triage new ticketsNeeds attention · ${how}now`);
   },
 );
 

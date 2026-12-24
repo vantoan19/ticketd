@@ -119,6 +119,7 @@ export function LinkRepositoryProjectDialog({
         if (closing?.action === "reload") onReloadRoutes();
       }}
       resolveReturnFocus={resolveReturnFocus}
+      size="sm"
       title="Link to project"
       description={`Choose which project receives new issues from ${repository}.`}
       primaryLabel={projects.length ? "Link project" : null}
@@ -181,32 +182,34 @@ export function LinkRepositoryProjectDialog({
         <p>No existing projects are available to link.</p>
       )}
       {projects.length > 0 && (
-        <FieldGroup>
-          <Field data-disabled={busy || undefined}>
-            <FieldLabel htmlFor={id}>Project</FieldLabel>
-            <Select
-              value={projectId}
-              onValueChange={(value) => {
-                setSelected(value);
-                setFailure(null);
-              }}
-              disabled={busy}
-            >
-              <SelectTrigger id={id}>
-                <SelectValue placeholder="Choose a project…" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  {projects.map((project) => (
-                    <SelectItem key={project.id} value={project.id}>
-                      {project.name}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </Field>
-        </FieldGroup>
+        <div className="source-link-fields">
+          <FieldGroup>
+            <Field data-disabled={busy || undefined}>
+              <FieldLabel htmlFor={id}>Project</FieldLabel>
+              <Select
+                value={projectId}
+                onValueChange={(value) => {
+                  setSelected(value);
+                  setFailure(null);
+                }}
+                disabled={busy}
+              >
+                <SelectTrigger id={id}>
+                  <SelectValue placeholder="Choose a project…" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {projects.map((project) => (
+                      <SelectItem key={project.id} value={project.id}>
+                        {project.name}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </Field>
+          </FieldGroup>
+        </div>
       )}
     </DialogShell>
   );
