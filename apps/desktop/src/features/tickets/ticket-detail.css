@@ -966,3 +966,29 @@
   + .detail-connected:not(:empty) {
   margin-block-start: 16px;
 }
+/* A field whose picker is open holds the pressed fill; the rail's tags and a
+   Todo status keep the text ink. */
+.ticket-rail-property .rail-row[data-state="open"],
+.ticket-rail-property
+  .rail-row[data-state="open"]
+  .ui-badge-ticket-tag.ui-badge {
+  background: var(--accent);
+}
+.ticket-rail-property
+  .ticket-tags-row
+  .ui-badge-ticket-tag.ui-badge[data-tag-size] {
+  color: var(--foreground);
+}
+.ticket-rail-property .rail-row .status-glyph[data-status="Todo"] {
+  color: var(--foreground);
+}
+.ui-menu:is([aria-label="Add property"], [aria-label="Add ticket property"]) {
+  min-width: calc(var(--spacing) * 48);
+}
+.activity [data-slot="empty-state"] p {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.activity > [data-slot="empty-state"] {
+  margin-block-start: calc(var(--spacing) * 2);
+}
