@@ -265,7 +265,7 @@ function TicketRecordStage({
                   void copyText("Markdown", ticketExportMarkdown(reference))
                 }
               >
-                <FileText aria-hidden="true" />
+                <FileText size={15} aria-hidden="true" />
                 Copy as Markdown
               </DropdownMenuItem>
             </DropdownMenuGroup>

@@ -82,6 +82,8 @@ export interface BrowserTabViewProps {
   onKeepPreview?: () => void;
   /** Called when an isolated sign-in pop-up window opens or all sign-in windows for this tab close. */
   onSignInWindowChange?: (open: boolean) => void;
+  /** Told when the page starts or stops waiting for an answer from the person. */
+  onAsksChange?: ((asking: boolean) => void) | undefined;
   /** Extra toolbar action after “Open in your browser”; receives the current address. */
   toolbarAction?: (url: string) => ReactNode;
   /** Injectable Browser API client (defaults to `browserClient`). */
@@ -129,6 +131,26 @@ function describeLoadFailure(rawUrl: string, message: string): string {
 }
 
 const POPUP_DEDUP_WINDOW_MS = 500;
+/** After this long, a page that has not answered says how long you have waited. */
+const SLOW_PAGE_SECONDS = 10;
+
+/** Whole seconds the current load has taken; 0 when nothing loads. */
+function useLoadingSeconds(loading: boolean): number {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!loading) return;
+    const started = Date.now();
+    const timer = window.setInterval(
+      () => setSeconds(Math.floor((Date.now() - started) / 1000)),
+      1000,
+    );
+    return () => {
+      window.clearInterval(timer);
+      setSeconds(0);
+    };
+  }, [loading]);
+  return seconds;
+}
 
 function readViewportBounds(element: HTMLElement | null): BrowserBounds {
   if (!element) {
@@ -180,6 +202,7 @@ export function BrowserTabView({
   onTabChange,
   onKeepPreview,
   onSignInWindowChange,
+  onAsksChange,
   toolbarAction,
   client: clientOverride,
   revealDownload,
@@ -213,6 +236,7 @@ export function BrowserTabView({
   const [draftUrl, setDraftUrl] = useState(initialUrl);
   const [editingUrl, setEditingUrl] = useState(!hasInitialUrl);
   const [loading, setLoading] = useState(hasInitialUrl);
+  const waited = useLoadingSeconds(loading);
   const [canGoBack, setCanGoBack] = useState(false);
   const [canGoForward, setCanGoForward] = useState(false);
   const [loadError, setLoadError] = useState<LoadFailure | null>(null);
@@ -229,6 +253,8 @@ export function BrowserTabView({
     [],
   );
   const request = requests[0] ?? null;
+  const asking = request !== null;
+  useEffect(() => onAsksChange?.(asking), [asking, onAsksChange]);
   const loadDetailsId = useId();
   const [placeholder, setPlaceholder] =
     useState<BrowserOverlayPlaceholder | null>(null);
@@ -994,6 +1020,11 @@ export function BrowserTabView({
                 }
               : {})}
           />
+        ) : loading && waited >= SLOW_PAGE_SECONDS ? (
+          <p className="browser-wait" role="status">
+            Waiting for {extractNoticeHost(url)} ·{" "}
+            <span className="browser-wait-time">{waited}s</span>
+          </p>
         ) : (
           activePlaceholder && (
             <div
