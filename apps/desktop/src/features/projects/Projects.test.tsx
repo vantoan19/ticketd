@@ -139,9 +139,8 @@ test("shows the saved repository in the directory and in the expanded project", 
     screen.getByRole("button", { name: new RegExp(`Original.*${remote}`) }),
   ).toBeTruthy();
   expand();
-  expect(
-    screen.getByRole("region", { name: "Project remote" }).textContent,
-  ).toContain(remote);
+  // Once in the row, once in the open project for a narrow window.
+  expect(screen.getAllByText(remote)).toHaveLength(2);
 });
 
 test("the New project hint does not promise dropping or name a macOS app", () => {
@@ -158,8 +157,8 @@ test("copies a checkout path and the project ID, and shows the folder in the fil
   });
   const reveal = vi.spyOn(workspaceClient, "reveal").mockResolvedValue();
   render(<Projects {...props} />);
-  // The command-line hint is said once, in the lede (plans PR-09).
-  expect(screen.getByText(/picks it from the folder you're in/)).toBeTruthy();
+  // The command-line hint is said once, above the list (plans PR-09).
+  expect(screen.getByText(/checkout folder selects the project/)).toBeTruthy();
   await chooseAction("Copy project ID");
   await waitFor(() => expect(writeText).toHaveBeenCalledWith("p1"));
   expand();
