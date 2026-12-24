@@ -1144,3 +1144,25 @@ test("groups 2+ image and PDF sent attachments into .rich-media-grid and opens P
     within(panel).getByRole("tab", { name: "audit.pdf", selected: true }),
   ).toBeTruthy();
 });
+
+test("a message that was never sent offers Send again, and Edit puts it back in the box", async () => {
+  await show([
+    {
+      chat: chatState({ id: "c1", title: "Limiter" }),
+      items: [
+        {
+          id: "u1",
+          at,
+          kind: "user",
+          text: "Which orders used a gift card?",
+          delivery: "not_sent",
+        },
+      ],
+    },
+  ]);
+  expect(button("Send again")).toBeTruthy();
+  fireEvent.click(button("Edit"));
+  expect(
+    screen.getByDisplayValue("Which orders used a gift card?"),
+  ).toBeTruthy();
+});

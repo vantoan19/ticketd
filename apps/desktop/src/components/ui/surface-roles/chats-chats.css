@@ -67,7 +67,8 @@
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
-.chat-row-mark {
+.chat-row-mark,
+.chat-row .chat-row-mark[data-dim] {
   color: var(--icon-foreground);
 }
 .chat-row-title {
@@ -1438,7 +1439,7 @@ button.chat-steps:hover .chat-step-command {
   color: var(--muted-foreground);
 }
 .chat-tray-whisper.chat-running .chat-plan-pill .chat-plan-pill-separator {
-  color: var(--disabled-foreground);
+  color: var(--muted-foreground);
 }
 .chat-tray-whisper.chat-running .chat-task-clock[data-clock] {
   font-family: inherit;
