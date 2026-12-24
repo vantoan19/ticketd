@@ -180,8 +180,8 @@
   border-radius: var(--radius-panel);
   background: var(--recessed);
   color: var(--foreground);
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
   white-space: pre-wrap;
 }
 [data-chat-you-more].ui-button {
@@ -232,12 +232,12 @@
   color: var(--foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
-  font-weight: 600;
+  font-weight: 500;
 }
 .chat-ai [data-chat-file-opener] .file-card {
   border-radius: var(--radius-card);
   background: var(--surface);
-  box-shadow: var(--shadow-border-base);
+  box-shadow: 0 0 0 1px var(--input);
 }
 .chat-ai [data-chat-file-opener] .file-card-open {
   border-radius: inherit;
@@ -264,21 +264,27 @@
   .file-card-badge {
   display: none;
 }
-.chat-ai [data-chat-file-opener] .file-card-name {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+.chat-ai [data-chat-file-opener] .file-card-band {
+  background: var(--surface);
+}
+.chat-ai [data-chat-file-opener] .file-card-name,
+.chat-ai [data-chat-file-opener] .file-card-caption {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
 }
 .turn-actions-bar > .ui-button.ui-button-compact-caption {
   color: var(--muted-foreground);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .turn-actions-bar > .ui-button.ui-button-compact-caption:hover {
   color: var(--foreground);
 }
 .chat-turn-time {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
 }
 .chat-steps,
@@ -356,8 +362,8 @@ button.chat-steps:hover {
 .chat-fold {
   border-radius: var(--radius);
   color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   text-align: left;
   font-variant-numeric: tabular-nums;
 }
@@ -406,13 +412,15 @@ button.chat-steps:hover {
 .chat-steps code {
   color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: var(--text-caption);
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
 }
 .chat-file-name {
   border-radius: var(--radius);
   color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: var(--text-code);
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
   white-space: nowrap;
 }
 button.chat-file-name:hover {
@@ -1068,11 +1076,6 @@ button.chat-steps:hover .chat-step-command {
   to {
     transform: rotate(360deg);
   }
-}
-.chat-pane[data-expanded] .chat-you,
-.chat-pane[data-expanded] .chat-ai {
-  font-size: var(--text-reading);
-  line-height: var(--text-reading-line);
 }
 .chat-suggestions h3 {
   font-weight: 600;

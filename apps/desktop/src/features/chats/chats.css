@@ -27,7 +27,7 @@
 }
 .chat-pane {
   /* The transcript, linked records and composer share one reading measure. */
-  --chat-column: 660px;
+  --chat-column: 736px;
   --chat-gutter: 24px;
   /* Leave room for the transcript scrollbar in the Find and jump strips. */
   --chat-track: 10px;
@@ -465,14 +465,13 @@
   bottom: 40px;
 }
 .chat-scroll {
-  --chat-top-padding: 24px;
+  --chat-top-padding: 0px;
   flex: 1;
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: var(--chat-top-padding) var(--chat-gutter) 28px;
-  scroll-padding-top: 20px;
-  scroll-padding-bottom: 28px;
+  padding: var(--chat-top-padding) var(--chat-gutter) 12px;
+  scroll-padding-block: 16px;
   overflow-y: auto;
   overflow-anchor: none;
 }
@@ -488,7 +487,7 @@
 }
 /* Reserve the loading space as long as earlier history can be read. */
 .chat-scroll:has([data-chat-history-edge]) {
-  --chat-top-padding: 56px;
+  --chat-top-padding: 24px;
 }
 .chat-history-loading {
   position: absolute;
@@ -545,27 +544,30 @@
   align-items: center;
   gap: 6px;
 }
-/* The turn's rhythm (DESIGN.md section 15): 16px under your message, 12px
-   between the parts of a turn (work line, answer, what changed), 40px between
-   turns without an action row. */
+/* The turn's rhythm (DESIGN.md section 15): 32px above a turn's work line,
+   12px between its parts, 40px before your next message, 16px between two of
+   your messages. */
 .chat-col {
   position: relative;
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 40px;
   width: 100%;
   max-width: var(--chat-column);
   margin: 0 auto;
-  padding-bottom: 12px;
+  padding: 32px 0 16px;
 }
-.chat-part[data-kind="user"] + *,
-.chat-part[data-kind="brief"] + *,
-.chat-divider + .chat-turn-unit {
-  margin-top: -24px;
+.chat-part[data-kind="user"] + .chat-part {
+  margin-top: 16px;
+}
+.chat-turn-unit + :is(.chat-part, .chat-turn-unit) {
+  margin-top: 40px;
 }
 .chat-turn-unit + :is(.chat-working, .chat-working-slot) {
-  margin-top: -28px;
+  margin-top: 12px;
+}
+.chat-part + :is(.chat-working, .chat-working-slot) {
+  margin-top: 36px;
 }
 .chat-dock {
   position: relative;
@@ -671,7 +673,7 @@
   max-width: 78%;
 }
 .chat-you {
-  padding: 10px 14px;
+  padding: 12px 16px;
   overflow-wrap: anywhere;
 }
 /* Three lines, then Show more. */
@@ -745,14 +747,27 @@
 }
 .chat-reply-author {
   display: block;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
 .chat-ai [data-chat-file-opener] {
-  width: 300px;
+  width: 320px;
   max-width: 100%;
 }
 .chat-ai [data-chat-file-opener] .file-card {
   width: 100%;
+  margin: 16px 0 4px;
+}
+/* A file card keeps its own space: the text around it adds none. */
+.chat-ai .markdown-document > [data-cards],
+.chat-ai .markdown-document > :has(+ [data-cards]) {
+  margin-block: 0;
+}
+.chat-ai .markdown-document > p + p:has(+ [data-cards]) {
+  margin-top: 16px;
+}
+.chat-ai [data-chat-file-opener] .file-card-frame {
+  height: auto;
+  aspect-ratio: 8 / 5;
 }
 .chat-ai [data-chat-file-opener] .file-card-open {
   padding: 0;
@@ -760,9 +775,9 @@
 .chat-ai [data-chat-file-opener] .file-card-band {
   flex-direction: row;
   align-items: center;
-  min-height: 36px;
-  gap: 6px;
-  padding: 6px 10px;
+  height: 40px;
+  gap: 8px;
+  padding: 0 12px;
 }
 .chat-ai
   [data-chat-file-opener]
@@ -792,6 +807,7 @@
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+  padding-top: 32px;
 }
 .chat-turn-unit > * {
   min-width: 0;
@@ -800,15 +816,10 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
-  margin-top: -4px;
-  margin-inline-start: -6px;
+  margin-inline-start: -8px;
 }
 .turn-actions-bar > .ui-button.ui-button-compact-caption {
-  padding-inline: 6px;
-}
-.chat-turn-unit:has(> .turn-actions-bar) + :is(.chat-part, .chat-turn-unit) {
-  margin-top: -16px;
+  padding-inline: 8px;
 }
 .chat-turn-save-compact,
 :where(.chat-pane[data-width~="max-400"]) .chat-turn-save-label {
@@ -827,7 +838,6 @@
 @media (pointer: fine) {
   .turn-actions-bar > [data-slot="button"] {
     height: 24px;
-    gap: 4px;
     padding-inline: 8px;
   }
   .turn-actions-bar > [data-slot="button"] > svg {
@@ -909,7 +919,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0 6px;
+  gap: 0 8px;
   /* One 20px line box: the 14px verb and the 13px mono name sit on one
      baseline but would make the row 28.4px or 29px high. */
   min-height: 20px;
@@ -960,7 +970,7 @@
 /* A fold row that appears as a turn ends here fades in; history doesn't. */
 /* The working line's place, kept while a step row holds the spinner. */
 .chat-working-slot {
-  min-height: var(--text-ui-line);
+  min-height: var(--text-row-line);
 }
 /* The work line: the fold on the left, the turn's time on the right, 28px,
    the time on the label's baseline. */
@@ -974,7 +984,7 @@
 .chat-fold {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
   max-width: calc(100% + 16px);
   min-height: 28px;
@@ -2600,17 +2610,11 @@ button.web-source-pill {
 .chat-skel-short {
   width: 56%;
 }
-/* Expanded: the column is 680px of content at 16/26 (about 91 characters),
-   with gutters of at least 48px. */
-.chat-pane[data-expanded] {
-  --chat-column: 680px;
-  --chat-gutter: 48px;
-}
 .chat-pane[data-expanded] .chat-you-box {
   max-width: min(82%, 560px);
 }
 /* Keep the compact reading gutter when the pane itself is narrow. */
-.chat-pane[data-width~="max-460"] {
+.chat-pane[data-width~="max-640"] {
   --chat-gutter: 16px;
 }
 /* New Chat's suggestions: up to three 36px rows under "Suggested". */
@@ -2903,15 +2907,15 @@ button.web-source-pill {
   padding: 4px 8px;
 }
 .chat-turn-unit + .chat-run-divider {
-  margin-top: -34px;
+  margin-top: 12px;
 }
 .chat-run-divider + .chat-turn-unit {
-  margin-top: -9px;
+  padding-top: 0;
 }
 
 /* How a sub-agent ended sits 12px under its last words, as the end of a turn's parts do. */
 .chat-turn-unit + .chat-end {
-  margin-top: -28px;
+  margin-top: 8px;
 }
 
 /* The strip: one recessed pill in the tray beside the plan's; both on one line. */
@@ -2968,9 +2972,6 @@ button.web-source-pill {
 
 /* "Started by ticketd: sub-agent finished · Title": where the person's message would be,
    16px above the work line it starts, as a message is. */
-.chat-part[data-kind="started"] + * {
-  margin-top: -24px;
-}
 .chat-started {
   display: flex;
   align-items: center;
