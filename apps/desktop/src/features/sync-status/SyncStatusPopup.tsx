@@ -25,6 +25,7 @@ import {
   PopoverFooter,
   PopoverFooterRow,
 } from "@/components/ui/popover-footer";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { StatusDot } from "@/components/ui/status-dot";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { SyncStatusIndicator } from "./SyncStatusParts";
@@ -315,7 +316,9 @@ export function SyncStatusPopup({
           size="icon-compact"
           label={`Sync status: ${label}`}
         >
-          <RefreshCw aria-hidden="true" data-spinning={busy || undefined} />
+          <span className="sync-status-glyph" data-spinning={busy || undefined}>
+            <DesktopIcon name="RefreshCw" />
+          </span>
           <StatusDot tone={tone} size={6} />
         </IconButton>
       </PopoverTrigger>

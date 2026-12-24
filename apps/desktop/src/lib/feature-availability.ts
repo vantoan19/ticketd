@@ -1,2 +1,2 @@
-// Keep the Workspace graph page hidden until its design is revised.
-export const workspaceGraphEnabled = false;
+// The Workspace graph page. Desktop 73 shows it under Context in the sidebar.
+export const workspaceGraphEnabled = true;
