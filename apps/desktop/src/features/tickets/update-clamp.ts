@@ -26,8 +26,6 @@ export function updateClampLines(brief: string, textLines = 4): number {
 const LONE_PICTURE =
   /^[ \t]*!\[[^\]]*\]\(ticketd:\/\/attachment\/[^)\s]+\)[ \t]*$/gm;
 
-
-
 export function lonePictureCount(brief: string): number {
   return brief.match(LONE_PICTURE)?.length ?? 0;
 }
