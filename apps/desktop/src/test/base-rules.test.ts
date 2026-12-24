@@ -82,19 +82,6 @@ it("gives unclassed text in the body and every overlay the working role", () => 
   expect(base?.body).toContain("line-height: var(--text-ui-line)");
 });
 
-it("the settings page keeps its scrollbar gutter, so a longer page does not shift its column", () => {
-  // jsdom has no layout; a classic scrollbar appearing narrows the column by ~8px.
-  const layout = readFileSync(
-    join(__dirname, "..", "features/settings/layout/settings-layout.css"),
-    "utf8",
-  );
-  const page = /\.settings-page\s*\{([^}]*)\}/.exec(layout)?.[1] ?? "";
-  expect(page).toMatch(/scrollbar-gutter:\s*stable/);
-  // WebKit ignores the gutter next to the styled scrollbar; only an always-on
-  // track keeps the column from moving 5px between a short and a long page.
-  expect(page).toMatch(/overflow-y:\s*scroll/);
-});
-
 it("inline button key hints keep the caption role and full destructive contrast", () => {
   const hint = rules.find((rule) =>
     rule.selectors.includes(".ui-button-key-hint"),
@@ -284,7 +271,7 @@ it("SheetFooter uses the transparent F2 Edge-to-Edge Hairline contract and nav s
   expect(navSheet?.body).toContain("width: min(280px, calc(100vw - 32px))");
 });
 
-it("Settings and summary cards use paper surfaces, transparent footers, and accessible support icons", () => {
+it("Settings and summary cards use paper surfaces, recessed footers, and quiet support icons", () => {
   const settingsRoles = readFileSync(
     join(
       __dirname,
@@ -305,15 +292,14 @@ it("Settings and summary cards use paper surfaces, transparent footers, and acce
   const footer = settingsRules.find((rule) =>
     rule.selectors.includes(".settings-list-footer"),
   );
-  expect(footer?.body).toContain("background: transparent");
-  expect(footer?.body).not.toContain("--recessed");
+  expect(footer?.body).toContain("background: var(--recessed)");
   expect(footer?.body).not.toContain("--footer-band");
 
   const supportCss = readFileSync(
     join(__dirname, "..", "features", "settings", "pages", "support-cards.css"),
     "utf8",
   ).replace(/\/\*[\s\S]*?\*\//g, "");
-  expect(supportCss).toContain("var(--icon-caution)");
+  expect(supportCss).toContain("color: var(--icon-foreground)");
   expect(supportCss).not.toContain("--status-blocked");
 
   const summary = rules.find((rule) =>

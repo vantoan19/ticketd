@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { Check } from "lucide-react";
+import { Check } from "@/features/settings/icons";
 import { client } from "@/lib/api/client";
 import { workspaceClient } from "@/lib/api/workspace";
 import { FailureAlert } from "@/components/ui/failure-alert";

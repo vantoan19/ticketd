@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from "react";
-import { Tag } from "lucide-react";
+import { Tag } from "@/features/settings/icons";
 import { RadioGroup } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

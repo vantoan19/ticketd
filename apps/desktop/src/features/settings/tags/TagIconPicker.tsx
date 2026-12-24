@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState, type KeyboardEvent } from "react";
-import { Ban, Check, ChevronDown, Upload } from "lucide-react";
+import { Ban, Check, ChevronDown, Upload } from "@/features/settings/icons";
 import { Button } from "@/components/ui/button";
 import {
   Command,

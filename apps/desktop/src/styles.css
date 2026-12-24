@@ -157,21 +157,27 @@
   --faint: #8f8f8f;
   /* Workspace ticket tag markers, tinted fills and shared solid fills. */
   --tag-red-mark: #e5484d;
+  --tag-red-glyph: #cd4148;
   --tag-red-tint: #ffe0dd;
   --tag-red-solid: #d1343a;
   --tag-orange-mark: #d45a00;
+  --tag-orange-glyph: #b65714;
   --tag-orange-tint: #ffe3d2;
   --tag-orange-solid: #c2410c;
   --tag-yellow-mark: #a67900;
+  --tag-yellow-glyph: #936306;
   --tag-yellow-tint: #fae9cb;
   --tag-yellow-solid: #946200;
   --tag-green-mark: #2f8a45;
+  --tag-green-glyph: #247b37;
   --tag-green-tint: #d8f4db;
   --tag-green-solid: #2f7d3d;
   --tag-teal-mark: #067a6e;
+  --tag-teal-glyph: #007569;
   --tag-teal-tint: #d5f3ed;
   --tag-teal-solid: #067a6e;
   --tag-purple-mark: #7820bc;
+  --tag-purple-glyph: #7946bd;
   --tag-purple-tint: #f1e4ff;
   --tag-purple-solid: #7820bc;
   --tag-solid-foreground: #fff;
@@ -286,14 +292,12 @@
   --status-neutral: var(--disabled-foreground);
   /* WCAG-safe semantic icon ink roles (Paper & Dot, DESIGN.md section 2).
      Raw --status-blocked stays strictly for StatusDot fills. */
-  --icon-positive: #18794e;
-  --icon-caution: #a15200;
+  --icon-positive: #08765c;
+  --icon-caution: #9b4907;
+  /* Ticket states: In progress and In review. */
+  --icon-progress: #9a5b06;
+  --icon-review: #7450af;
   --caution-surface: #fff6e7;
-  /* Ticket states on a Plan's Flow and Overview. */
-  --plan-ready: #08765c;
-  --plan-progress: #9a5b06;
-  --plan-review: #7450af;
-  --plan-alert: #9b4907;
   /* Indicator colors beyond the status set: Taken over and If, Change ticket,
      Notify me (DESIGN.md section 2). */
   --violet: #7820bc;
@@ -564,16 +568,22 @@
   --spine: var(--border);
   --chip-well: var(--recessed);
   --tag-red-mark: #ff6166;
+  --tag-red-glyph: #fc8282;
   --tag-red-tint: #472020;
   --tag-orange-mark: #ff7a33;
+  --tag-orange-glyph: #ffb15e;
   --tag-orange-tint: #462312;
   --tag-yellow-mark: #f5c518;
+  --tag-yellow-glyph: #dec064;
   --tag-yellow-tint: #392c01;
   --tag-green-mark: #63c174;
+  --tag-green-glyph: #7ccb88;
   --tag-green-tint: #18351d;
   --tag-teal-mark: #45dec5;
+  --tag-teal-glyph: #5ec8b7;
   --tag-teal-tint: #03362f;
   --tag-purple-mark: #bf89ec;
+  --tag-purple-glyph: #c29af5;
   --tag-purple-tint: #362545;
   --surface: var(--background);
   --popover: #191919;
@@ -623,13 +633,11 @@
   --status-blocked: #ff990a;
   --status-unread: #58b4ff;
   --status-neutral: var(--disabled-foreground);
-  --icon-positive: #5ce09e;
-  --icon-caution: #ffbe55;
+  --icon-positive: #79d4b2;
+  --icon-caution: #ffc078;
+  --icon-progress: #edb158;
+  --icon-review: #c7abfd;
   --caution-surface: #302316;
-  --plan-ready: #79d4b2;
-  --plan-progress: #edb158;
-  --plan-review: #c7abfd;
-  --plan-alert: #ffc078;
   --violet: #cf9eff;
   --teal: #45dec5;
   --pink: #ea3e83;

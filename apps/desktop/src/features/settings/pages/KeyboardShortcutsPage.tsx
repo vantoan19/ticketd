@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { SearchX } from "lucide-react";
+import { SearchX } from "@/features/settings/icons";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Button } from "@/components/ui/button";
 import { Kbd, KeyChords } from "@/components/ui/kbd";

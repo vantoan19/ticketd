@@ -57,6 +57,7 @@ import {
   setupAppTestLifecycle,
   viewportState,
 } from "./app-test-harness";
+import { watchPlanHeaderWidth } from "@/test/narrow-plan-header";
 
 setupAppTestLifecycle();
 
@@ -816,7 +817,9 @@ test("Escape closes a menu over a ticket beside a Chat first, and the ticket sta
   );
 });
 
-test("Escape closes a menu over a ticket beside the Flow first, and the ticket stays", async () => {
+test("Escape closes a menu over a ticket beside the Flow first, and the ticket stays", async ({
+  onTestFinished,
+}) => {
   const user = userEvent.setup();
   const plan = { id: "P-layers", name: "Layered flow", archived: false };
   const tickets = [
@@ -840,6 +843,8 @@ test("Escape closes a menu over a ticket beside the Flow first, and the ticket s
       return bridgeDefault(command, args);
     },
   );
+  const planHeader = watchPlanHeaderWidth();
+  onTestFinished(planHeader.restore);
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: /^Layered flow/ }));
   fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
@@ -862,6 +867,7 @@ test("Escape closes a menu over a ticket beside the Flow first, and the ticket s
   ).toBeTruthy();
   // The Plan stays on Flow while the ticket tab remains open beside it; with
   // Tabs open the view switch folds into a menu showing the current view.
+  act(() => planHeader.narrow());
   expect(screen.getByRole("button", { name: "Flow" })).toBeTruthy();
 });
 

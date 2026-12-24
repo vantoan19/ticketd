@@ -33,8 +33,9 @@ export function SectionHeader({
   actions?: ReactNode;
   /** A muted note on its own line under the row, at every width. */
   caption?: ReactNode;
-  /** A reading-column heading with close count spacing and quiet actions. */
-  variant?: "compact" | undefined;
+  /** `compact`: a reading-column heading with close count spacing and quiet
+   *  actions. `settings`: the row name's role over a ui-size caption. */
+  variant?: "compact" | "settings" | undefined;
   /** A fixed 44px band that opens a panel, with a hairline under it. */
   bar?: boolean;
   /** The heading takes focus when the control that held it goes away (a step's heading). */
