@@ -521,10 +521,9 @@ export function AgentSkillsCard({
       >
         {reviewing && (
           <div className="agent-skill-folder">
-            <span className="agent-skill-folder-label">File</span>
+            <span className="agent-skill-folder-label">Folder</span>
             <PathText
               path={`${reviewing.path}${reviewing.path.includes("\\") ? "\\" : "/"}SKILL.md`}
-              layout="inline"
             />
           </div>
         )}

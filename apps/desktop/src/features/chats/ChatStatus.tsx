@@ -3,6 +3,7 @@ import { LoaderCircle } from "@/features/chats/icons";
 import { CrossfadeText } from "@/components/ui/motion";
 import { StatusDot } from "@/components/ui/status-dot";
 import type { Activity, ChatStatus as Status } from "@/features/chats/client";
+import { FittedDetail } from "@/features/chats/FittedDetail";
 import { needsYou } from "@/features/chats/model";
 import { lead } from "@/lib/motion-tokens";
 
@@ -58,10 +59,7 @@ export function ChatStatus({
         </CrossfadeText>
       </span>
       {detail && (
-        <span className="chat-status-detail">
-          {" · "}
-          {detail}
-        </span>
+        <FittedDetail detail={detail} working={working && spinner === true} />
       )}
     </span>
   );
