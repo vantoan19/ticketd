@@ -6,7 +6,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { MessageCircleQuestion } from "lucide-react";
+import { MessageCircleQuestion } from "@/features/chats/icons";
 import {
   CircleAlert,
   CircleCheck,

@@ -831,6 +831,8 @@ button.chat-steps:hover .chat-step-command {
 }
 .chat-option small {
   color: var(--muted-foreground);
+  font-size: inherit;
+  line-height: inherit;
 }
 .chat-request-error {
   color: var(--error-foreground);
@@ -2047,6 +2049,96 @@ button.chat-steps:hover .chat-step-command {
 [data-chat-rail] .rail-row-label > .rail-row-folder {
   margin-inline-start: 8px;
   color: var(--muted-foreground);
+}
+/* The plan pill's words carry no stylistic alternates, and its count is
+   tabular, so it does not move as steps finish. */
+.chat-running .chat-plan-pill {
+  font-feature-settings: normal;
+}
+.chat-running .chat-plan-pill-count {
+  font-variant-numeric: tabular-nums;
+}
+.ui-dialog:has(.chat-save-hint) [data-slot="dialog-title"] {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  font-weight: 500;
+  letter-spacing: normal;
+}
+.ui-dialog:has(.chat-save-hint) [data-slot="label"] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+}
+.ui-dialog:has(.chat-save-hint) .ui-input {
+  border: none;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has(.chat-save-hint, .chat-dialog-text) .dialog-shell-footer {
+  border-color: var(--group-hairline);
+  background: var(--popover);
+}
+.ui-dialog:has(.chat-save-hint, .chat-dialog-text)
+  .dialog-shell-footer
+  .ui-button {
+  border-radius: calc(var(--radius) - 1px);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chat-save-hint {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.chats-workspace .chat-pane .detail-actions .ui-button[data-retention-action] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+}
+.chats-workspace
+  .chat-pane
+  .detail-actions
+  .ui-button[data-retention-action]:hover {
+  background: var(--primary-hover);
+  color: var(--primary-foreground);
+}
+.chats-workspace .chat-trash-notice {
+  border-top: 1px solid var(--group-hairline);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has(.chat-dialog-text) .ui-section-title {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+}
+.ui-dialog:has(.chat-dialog-text) .chat-dialog-text,
+.ui-dialog:has(.chat-dialog-text) .chat-fine {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has(.chat-dialog-text) .chat-radio {
+  border-radius: var(--radius);
+}
+.ui-dialog:has(.chat-dialog-text) .chat-radio:hover {
+  background: var(--accent);
+}
+.ui-dialog:has(.chat-dialog-text) .chat-radio small {
+  margin-top: 2px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has(.chat-dialog-text) .dialog-shell-footer .ui-button {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has(.chat-dialog-text) .dialog-shell-footer {
+  border-color: var(--input);
 }
 
 [data-chat-rail] .rail-row:not([data-static]):hover {

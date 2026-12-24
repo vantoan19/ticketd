@@ -9,22 +9,17 @@ import {
   useState,
 } from "react";
 import {
-  ArrowLeft,
   Bell,
   Bot,
   CircleStop,
   Clock,
   Copy,
-  Ellipsis,
-  Maximize2,
-  Minimize2,
   Pencil,
   Play,
   Split,
   SquarePen,
   Trash2,
   Unlink,
-  X,
 } from "lucide-react";
 import {
   Alert,
@@ -33,6 +28,7 @@ import {
   AlertTitle,
 } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureState } from "@/components/ui/failure-alert";
 import {
@@ -696,7 +692,7 @@ export function AutomationEditor({
         <div className="detail-title-group">
           {single && (
             <IconButton label="Back to Automations" onClick={onReturn}>
-              <ArrowLeft aria-hidden />
+              <DesktopIcon name="ArrowLeft" />
             </IconButton>
           )}
           <h2 id={headingId} className="chat-head-title" tabIndex={-1}>
@@ -757,7 +753,7 @@ export function AutomationEditor({
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <IconButton label="Automation actions">
-                <Ellipsis aria-hidden />
+                <DesktopIcon name="Ellipsis" />
               </IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" aria-label="Automation actions">
@@ -782,17 +778,17 @@ export function AutomationEditor({
           </DropdownMenu>
           {expanded ? (
             <IconButton label="Show beside the list" onClick={onReturn}>
-              <Minimize2 aria-hidden />
+              <DesktopIcon name="Minimize2" />
             </IconButton>
           ) : (
             !single && (
               <IconButton label="Expand Automation" onClick={onExpand}>
-                <Maximize2 aria-hidden />
+                <DesktopIcon name="Maximize2" />
               </IconButton>
             )
           )}
           <IconButton label="Close Automation" onClick={onClose}>
-            <X aria-hidden />
+            <DesktopIcon name="X" />
           </IconButton>
         </div>
       </div>
