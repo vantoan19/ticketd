@@ -321,11 +321,21 @@ async function openNavigation(page) {
 }
 
 async function windowsCaption(page, capture) {
-  const controls = page.locator(".window-controls");
-  const caption = await box(controls);
-  pixels(caption.y, 0, "Caption starts at the top of the window");
+  // Windows has its own 32px title strip; the workspace starts under it.
+  const strip = await box(page.locator(".window-bar"));
+  pixels(strip.x, 0, "The title strip starts at the left edge");
+  pixels(strip.y, 0, "The title strip is at the top of the window");
+  pixels(strip.width, width, "The title strip crosses the window");
+  pixels(strip.height, 32, "The title strip is 32px high");
+  const caption = await box(page.locator(".window-controls"));
+  pixels(caption.y, 0, "Caption buttons start at the top");
+  pixels(caption.height, strip.height, "Caption buttons fill the strip");
   pixels(caption.x + caption.width, width, "Caption reaches the right edge");
-  pixels((await box(page.locator(".workspace"))).y, 0, "No extra title row");
+  pixels(
+    (await box(page.locator(".workspace"))).y,
+    strip.height,
+    "The workspace starts under the strip",
+  );
   await heading(page, "All tickets").waitFor();
   await openNavigation(page);
   await page
@@ -333,36 +343,23 @@ async function windowsCaption(page, capture) {
     .getByRole("button", { name: /^Chats\b/ })
     .click();
   if (narrow) await button(page, "New Chat").click();
-  const header = page.locator("[data-chat-header][data-window-caption]");
+  const header = page.locator("[data-chat-header]");
   const row = await box(header);
-  pixels(row.y, 0, "The Chat header and caption share a row");
-  pixels(row.height, 48, "The shared header stays 48px tall");
-  pixels(caption.height, row.height, "Caption buttons align with Chat");
-  if (!narrow) {
-    const expand = await box(button(header, "Expand Chat"));
-    assert(
-      expand.x + expand.width <= caption.x,
-      "Caption leaves Expand Chat clear",
-    );
-  }
+  pixels(row.height, 48, "The Chat header is 48px tall");
+  assert(row.y >= strip.height, "The strip leaves the Chat header clear");
   await capture("windows-caption");
-  if (narrow) {
-    await button(page, "Back to Chats").click();
-    await openNavigation(page);
-    await page.getByRole("button", { name: /^Files\b/ }).click();
-    const files = page.locator(".attachment-list-pane [data-window-caption]");
-    for (const action of [
-      "Search files",
-      "More library actions",
-      "Add files",
-    ]) {
-      const rect = await box(button(files, action));
-      assert(
-        rect.y >= caption.height || rect.x + rect.width <= caption.x,
-        `Caption leaves ${action} clear`,
-      );
-    }
+  if (narrow) await button(page, "Back to Chats").click();
+  await openNavigation(page);
+  await page.getByRole("button", { name: /^Files\b/ }).click();
+  const files = page.locator(".attachment-list-pane header");
+  const bar = await box(files);
+  pixels(bar.height, 48, "The Files header is 48px tall");
+  assert(bar.y >= strip.height, "The strip leaves the Files header clear");
+  for (const action of ["Search files", "More library actions", "Add files"]) {
+    const rect = await box(button(files, action));
+    assert(rect.y >= strip.height, "Caption leaves " + action + " clear");
   }
+  await capture("windows-caption-files");
 }
 
 async function emptyInstructions(page, capture) {
