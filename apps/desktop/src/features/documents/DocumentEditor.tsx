@@ -12,27 +12,8 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import {
-  CloudCheck,
-  ArrowLeft,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  FileText,
-  Info,
-  Layers,
-  Maximize2,
-  PanelLeftOpen,
-  CircleDashed,
-  Link2,
-  MoreHorizontal,
-  Pencil,
-  Pin,
-  RotateCcw,
-  Tag,
-  X,
-  type LucideIcon,
-} from "lucide-react";
+import { type LucideIcon } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   readCaptureTextDraft,
   keepCaptureTextDraft,
@@ -1408,12 +1389,12 @@ function RecoveredDocumentEditor({
         </>
       ) : sync === "synced" ? (
         <>
-          <CloudCheck aria-hidden="true" />
+          <DesktopIcon name="CloudCheck" size={14} />
           Synced to Drive
         </>
       ) : (
         <>
-          {isSaved && !modalCapture && <Check aria-hidden="true" />}
+          {isSaved && !modalCapture && <DesktopIcon name="Check" size={14} />}
           {capture && isSaved ? "Saved" : status}
         </>
       )}
@@ -1503,6 +1484,23 @@ function RecoveredDocumentEditor({
     .sort((a, b) =>
       a.label.localeCompare(b.label, undefined, { numeric: true }),
     );
+  const detailsButton = useRef<HTMLButtonElement>(null);
+  // Details sits beside a reader of 760px or more; a narrower one opens it in a popover.
+  const [detailsSide, setDetailsSide] = useState(false);
+  useLayoutEffect(() => {
+    if (panel !== "details" || compact || !scroller) return;
+    const article = scroller.closest(".document-workspace") ?? scroller;
+    const measure = () => setDetailsSide(article.clientWidth >= 760);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(article);
+    return () => observer.disconnect();
+  }, [panel, compact, scroller]);
+  const sideDetails = panel === "details" && !compact && detailsSide;
+  const closePanel = () => {
+    setPanel(null);
+    detailsButton.current?.focus();
+  };
   const linkedPlans = row?.plans ?? [];
   const linkedTickets = row?.tickets ?? [];
   // The mentions stay unmounted until first opened: a long Document can have dozens of passages.
@@ -1648,6 +1646,7 @@ function RecoveredDocumentEditor({
           createdAt={createdAt}
           updatedAt={updatedAt}
           plans={row?.plans ?? []}
+          tickets={linkedTickets}
           onOpenTicket={(reference) =>
             navigate(() => onOpenTicket?.(reference))
           }
@@ -1852,7 +1851,7 @@ function RecoveredDocumentEditor({
     capture && (saveError || external || discarded) && editorFeedback;
   const actionsMenu = reader && (
     <Popover
-      open={panel !== null}
+      open={panel !== null && !sideDetails}
       onOpenChange={(open) => {
         if (!open && !creatingTicket.current) setPanel(null);
       }}
@@ -1868,7 +1867,7 @@ function RecoveredDocumentEditor({
                 size={compact ? "icon-compact" : "icon-sm"}
                 disabled={transitioning || ticketCreationPending}
               >
-                <MoreHorizontal />
+                <DesktopIcon name="MoreHorizontal" />
               </IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent
@@ -1888,21 +1887,21 @@ function RecoveredDocumentEditor({
                 </>
               )}
               <DropdownMenuItem onSelect={() => setPanel("details")}>
-                <Info aria-hidden="true" />
+                <DesktopIcon name="Info" />
                 Details
               </DropdownMenuItem>
               <DropdownMenuItem
                 disabled={locked}
                 onSelect={() => setTagPickerOpen(true)}
               >
-                <Tag aria-hidden="true" />
+                <DesktopIcon name="Tag" />
                 Add tags…
               </DropdownMenuItem>
               <DropdownMenuItem
                 disabled={locked}
                 onSelect={() => setPanel("link")}
               >
-                <Link2 aria-hidden="true" />
+                <DesktopIcon name="Link2" />
                 Link a Document…
               </DropdownMenuItem>
               <DropdownMenuSeparator />
@@ -1944,7 +1943,12 @@ function RecoveredDocumentEditor({
           if (creatingTicket.current) event.preventDefault();
         }}
         onInteractOutside={(event) => {
-          if (creatingTicket.current) event.preventDefault();
+          // The Details button closes its own panel: dismissing first would reopen it.
+          if (
+            creatingTicket.current ||
+            detailsButton.current?.contains(event.target as Node)
+          )
+            event.preventDefault();
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -2020,7 +2024,7 @@ function RecoveredDocumentEditor({
       footer={
         suggestion ? (
           <Badge variant="linked">
-            <Link2 aria-hidden="true" />
+            <DesktopIcon name="Link2" />
             Linked to <Reference>{suggestion}</Reference>
             <IconButton
               type="button"
@@ -2032,7 +2036,7 @@ function RecoveredDocumentEditor({
                 refocusEditor();
               }}
             >
-              <X />
+              <DesktopIcon name="X" />
             </IconButton>
           </Badge>
         ) : null
@@ -2120,7 +2124,7 @@ function RecoveredDocumentEditor({
           data-document-reader-bar=""
         >
           <span className="document-reader-bar-identity">
-            <FileText size={15} aria-hidden="true" />
+            <DesktopIcon name="FileText" size={16} />
             <span className="ui-reader-bar-title document-reader-bar-title">
               Document
             </span>
@@ -2159,7 +2163,7 @@ function RecoveredDocumentEditor({
                   disabled={transitioning || trashed}
                   onClick={() => setEditing(true)}
                 >
-                  <Pencil size={13} aria-hidden="true" />
+                  <DesktopIcon name="Pencil" size={13} />
                   Edit
                 </Button>
               ))}
@@ -2179,7 +2183,7 @@ function RecoveredDocumentEditor({
                   reading.onExpandedChange(false);
                 }}
               >
-                <PanelLeftOpen />
+                <DesktopIcon name="PanelLeftOpen" />
               </IconButton>
             </span>
           )}
@@ -2193,7 +2197,7 @@ function RecoveredDocumentEditor({
               aria-label={backLabel}
               onClick={requestClose}
             >
-              <ArrowLeft aria-hidden="true" />
+              <DesktopIcon name="ArrowLeft" />
               <span className="document-crumb-name">
                 {backLabel.replace(/^Back to /, "")}
               </span>
@@ -2207,7 +2211,7 @@ function RecoveredDocumentEditor({
                 aria-label={`Open Plan ${crumbPlan.name}`}
                 onClick={() => navigate(() => onOpenPlan?.(crumbPlan.id))}
               >
-                <Layers aria-hidden="true" />
+                <DesktopIcon name="Layers" size={14} />
                 <span className="document-plan-crumb-name">
                   {crumbPlan.name}
                 </span>
@@ -2232,7 +2236,7 @@ function RecoveredDocumentEditor({
                     reading.onExpandedChange(true);
                   }}
                 >
-                  <Maximize2 />
+                  <DesktopIcon name="Maximize2" />
                 </IconButton>
               </span>
             )}
@@ -2259,7 +2263,7 @@ function RecoveredDocumentEditor({
                     )
                   }
                 >
-                  <ChevronUp />
+                  <DesktopIcon name="ChevronUp" />
                 </IconButton>
                 <IconButton
                   ref={nextButton}
@@ -2270,7 +2274,7 @@ function RecoveredDocumentEditor({
                     navigate(() => reading.onStep(reading.next!, "next"))
                   }
                 >
-                  <ChevronDown />
+                  <DesktopIcon name="ChevronDown" />
                 </IconButton>
               </div>
             )}
@@ -2294,9 +2298,18 @@ function RecoveredDocumentEditor({
                 disabled={pinDisabled || instructionLocked}
                 onClick={onTogglePin}
               >
-                <Pin fill={pinned ? "currentColor" : "none"} />
+                <DesktopIcon name="Pin" />
               </IconButton>
             )}
+            <IconButton
+              ref={detailsButton}
+              label="Document details"
+              aria-pressed={panel === "details"}
+              disabled={transitioning || ticketCreationPending}
+              onClick={() => setPanel(panel === "details" ? null : "details")}
+            >
+              <DesktopIcon name="Info" />
+            </IconButton>
             {actionsMenu}
           </div>
           {markdownExport.element}
@@ -2311,12 +2324,36 @@ function RecoveredDocumentEditor({
           onRestored={refreshStored}
         />
       )}
+      {sideDetails && (
+        <aside
+          aria-label="Details"
+          className="knowledge-document-details"
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.stopPropagation();
+            closePanel();
+          }}
+        >
+          <div className="knowledge-document-details-header">
+            <h2>Details</h2>
+            <IconButton
+              label="Close Details"
+              size="icon-compact"
+              onClick={closePanel}
+            >
+              <DesktopIcon name="X" />
+            </IconButton>
+          </div>
+          {panelContent}
+        </aside>
+      )}
       {/* The ticks come before the text in the tab order (right after the bar); they are positioned, so they stay where they are drawn. */}
       {reader &&
         !compact &&
         !writing &&
         scroller &&
         !railShown &&
+        !sideDetails &&
         showsOutline(outline) && (
           <DocumentOutline
             headings={outline}
@@ -2334,44 +2371,48 @@ function RecoveredDocumentEditor({
             }}
           />
         )}
+      {!compact && railShown && !sideDetails && scroller && (
+        <DocumentRail
+          headings={outline}
+          current={currentAnchor}
+          scroller={scroller}
+          folds={{
+            folded: folds.folded.size + folds.introFolded.size,
+            allFolded: folds.allFolded,
+            foldAll: () => keepPlace(folds.foldAll),
+            unfoldAll: () => keepPlace(folds.unfoldAll),
+          }}
+          onChoose={(heading) => {
+            // A folded section has nothing to scroll to until it is open.
+            flushSync(() => folds.reveal(heading.id));
+            goTo(heading.id);
+          }}
+        >
+          {(linkedPlans.length > 0 || linkedTickets.length > 0) && (
+            <section aria-label="Linked" className="document-rail-linked">
+              <h2>Linked</h2>
+              <LinkedItems
+                limited
+                plans={linkedPlans}
+                tickets={linkedTickets}
+                onOpenPlan={(id) => navigate(() => onOpenPlan?.(id))}
+                onOpenTicket={(reference) =>
+                  navigate(() => onOpenTicket?.(reference))
+                }
+              />
+            </section>
+          )}
+        </DocumentRail>
+      )}
       <div
         className="document-main"
         ref={setScroller}
-        data-rail={(!compact && railRoom && scroller) || undefined}
+        data-rail={
+          (!compact && railRoom && !sideDetails && scroller) || undefined
+        }
+        data-details={sideDetails || undefined}
         data-writing={writing || undefined}
       >
-        {!compact && railShown && scroller && (
-          <DocumentRail
-            headings={outline}
-            current={currentAnchor}
-            scroller={scroller}
-            folds={{
-              folded: folds.folded.size + folds.introFolded.size,
-              allFolded: folds.allFolded,
-              foldAll: () => keepPlace(folds.foldAll),
-              unfoldAll: () => keepPlace(folds.unfoldAll),
-            }}
-            onChoose={(heading) => {
-              // A folded section has nothing to scroll to until it is open.
-              flushSync(() => folds.reveal(heading.id));
-              goTo(heading.id);
-            }}
-          >
-            {(linkedPlans.length > 0 || linkedTickets.length > 0) && (
-              <section aria-label="Linked" className="document-rail-linked">
-                <h2>Linked</h2>
-                <LinkedItems
-                  plans={linkedPlans}
-                  tickets={linkedTickets}
-                  onOpenPlan={(id) => navigate(() => onOpenPlan?.(id))}
-                  onOpenTicket={(reference) =>
-                    navigate(() => onOpenTicket?.(reference))
-                  }
-                />
-              </section>
-            )}
-          </DocumentRail>
-        )}
         {reader && <NeedsReviewNotice kind="document" id={reader.id} />}
         {(readOnlyReason || instructionProject?.archived) && (
           <div className="document-trash-notice">
@@ -2396,7 +2437,7 @@ function RecoveredDocumentEditor({
                       disabled={transitioning}
                       onClick={toggleTrash}
                     >
-                      <RotateCcw aria-hidden="true" />
+                      <DesktopIcon name="RotateCcw" />
                       Restore
                     </Button>
                   }
@@ -2456,7 +2497,11 @@ function RecoveredDocumentEditor({
                         className="h-6"
                         disabled={locked}
                       >
-                        <Tag aria-hidden="true" data-icon="inline-start" />
+                        <DesktopIcon
+                          name="Tag"
+                          size={14}
+                          data-icon="inline-start"
+                        />
                         {row?.tags?.length ? "Edit tags" : "Add tags"}
                       </Button>
                     </SavedItemTagPicker>
@@ -2538,7 +2583,7 @@ function RecoveredDocumentEditor({
                 ) : isSaved ? (
                   fadedStatus === status ? null : (
                     <span role="status" aria-label="Document save status">
-                      <Check className="size-3" aria-hidden="true" />
+                      <DesktopIcon name="Check" size={12} />
                       Saved
                     </span>
                   )
@@ -2872,12 +2917,12 @@ function ConnectedLabel({ item }: { item: Connection }) {
             className="size-4 shrink-0"
           />
         ) : (
-          <CircleDashed aria-hidden="true" />
+          <DesktopIcon name="CircleDashed" />
         )
       ) : item.kind === "plan" ? (
-        <Layers aria-hidden="true" />
+        <DesktopIcon name="Layers" />
       ) : (
-        <FileText aria-hidden="true" />
+        <DesktopIcon name="FileText" />
       )}
       <Tooltip content={shown} overflowOnly>
         <span className="connected-label">{shown}</span>

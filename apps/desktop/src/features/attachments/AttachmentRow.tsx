@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { Ellipsis } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Badge } from "@/components/ui/badge";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import {
@@ -269,7 +269,7 @@ export function AttachmentRow({
                   size="icon-row-action"
                   tabIndex={-1}
                 >
-                  <Ellipsis />
+                  <DesktopIcon name="Ellipsis" />
                 </IconButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent
