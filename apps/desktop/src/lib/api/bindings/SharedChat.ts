@@ -3,8 +3,11 @@
 /**
  * Another Chat that uses the same folder, as the context popover lists it to open.
  */
-export type SharedChat = { id: string, title: string,
-/**
- * "active" or "archived": the list it opens under.
- */
-retention: string, };
+export type SharedChat = {
+  id: string;
+  title: string;
+  /**
+   * "active" or "archived": the list it opens under.
+   */
+  retention: string;
+};

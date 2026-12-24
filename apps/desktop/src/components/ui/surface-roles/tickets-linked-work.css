@@ -42,6 +42,10 @@
 .reference-row[data-density="rail"] .reference-row-title {
   white-space: nowrap;
 }
+.subtickets .reference-row[data-density="list"] .reference-row-title {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
 .reference-row[data-density="rail"] .reference-row-title {
   font-size: var(--text-meta);
   line-height: var(--text-meta-line);

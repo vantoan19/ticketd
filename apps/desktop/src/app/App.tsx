@@ -28,6 +28,10 @@ import {
 } from "@/features/documents/navigation";
 import type { DocumentCommands } from "@/features/documents/Documents";
 import { DOCUMENTS_PLACE_KEY } from "@/features/documents/documents-place";
+import {
+  FILES_PLACE_KEY,
+  freshFilesPlace,
+} from "@/features/attachments/files-place";
 import type { AttachmentCommands } from "@/features/attachments/AttachmentLibrary";
 import {
   initialSettingsPage,
@@ -1612,6 +1616,20 @@ function AppContent() {
                                       }
                                     : null
                                 }
+                                openFile={(file) => {
+                                  nav.places.remember(
+                                    "attachments",
+                                    FILES_PLACE_KEY,
+                                    {
+                                      ...(nav.places.recall(
+                                        "attachments",
+                                        FILES_PLACE_KEY,
+                                      ) ?? freshFilesPlace),
+                                      open: file,
+                                    },
+                                  );
+                                  nav.goTo("attachments");
+                                }}
                                 ticket={(reference, trashed) => {
                                   const from = placeName;
                                   nav.openRecord("tickets", {

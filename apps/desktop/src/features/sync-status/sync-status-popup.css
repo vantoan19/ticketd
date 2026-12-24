@@ -4,10 +4,15 @@
   right: 3px;
 }
 
+.ui-popover[data-variant="status"] {
+  font-variant-numeric: tabular-nums;
+}
+
 .sync-status-panel {
   max-height: calc(100dvh - 24px);
   overflow: auto;
   border-radius: inherit;
+  --status-dot-size: 8px;
 }
 
 .sync-status-header {
@@ -16,10 +21,12 @@
   gap: 8px;
   height: 44px;
   padding-inline: 16px;
-  box-shadow: inset 0 -1px 0 var(--group-hairline);
+  box-shadow: inset 0 -1px 0 var(--border);
+  --status-dot-size: 8px;
 }
 
 .sync-status-header h2 {
+  font-variant-numeric: normal;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   font-weight: 500;
@@ -38,17 +45,17 @@
 }
 
 .sync-status-groups > section + section {
-  margin-top: 6px;
-  padding-top: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
   box-shadow: inset 0 1px 0 var(--group-hairline);
 }
 
 .sync-status-groups h3 {
-  min-height: 28px;
+  min-height: 30px;
   padding: 8px 8px 4px;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 400;
 }
 
@@ -66,15 +73,15 @@
 }
 
 .sync-status-row:is(:hover, :focus-within, [data-active]) {
-  background: var(--accent);
+  background: var(--recessed);
 }
 
 .sync-status-row-button {
   display: flex;
   width: 100%;
-  min-height: 32px;
+  min-height: 30px;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 0 8px;
   border-radius: inherit;
   text-align: start;
@@ -134,6 +141,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+.sync-status-row .sync-status-indicator {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
 .sync-status-indicator[data-tone] {
   color: var(--foreground);
 }
@@ -147,7 +159,7 @@
 .sync-status-row-action {
   display: flex;
   position: absolute;
-  top: 2px;
+  top: 1px;
   right: 2px;
   visibility: hidden;
 }
@@ -171,11 +183,23 @@
   padding-inline-end: 60px;
 }
 
+/* A problem whose button cannot help keeps its words under the pointer. */
+.sync-status-row:has(.sync-status-row-detail [data-tone="attention"]):has(
+    .sync-status-row-action button:disabled
+  ):is(:hover, :focus-within, [data-active]) {
+  & .sync-status-row-detail {
+    opacity: 1;
+  }
+  & .sync-status-row-action {
+    visibility: hidden;
+  }
+}
+
 .sync-status-card {
   position: absolute;
   top: 0;
   left: calc(100% + 8px);
-  width: min(280px, calc(100vw - 24px));
+  width: min(344px, calc(100vw - 24px));
   outline: none;
   animation: sync-status-card-enter var(--dur-lift) var(--ease-out);
   transition: top var(--spring-glide-t) var(--spring-glide);
@@ -227,13 +251,15 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 14px 16px;
+  padding: 16px;
   color: var(--popover-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
 }
 
 .sync-status-card-title {
+  min-height: 20px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -253,8 +279,16 @@
 }
 
 .sync-status-card-status {
-  margin-top: 2px;
+  margin-top: 4px;
   color: var(--muted-foreground);
+  --status-dot-size: 8px;
+}
+.sync-status-card-status .sync-status-indicator {
+  align-items: flex-start;
+  gap: 8px;
+}
+.sync-status-card-status [data-slot="status-dot"] {
+  margin-top: 4px;
 }
 
 .sync-status-card-description {
@@ -263,7 +297,8 @@
 
 .sync-status-card-facts {
   display: grid;
-  gap: 4px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
   margin: 0 -16px;
   padding: 12px 16px 0;
   box-shadow: inset 0 1px 0 var(--group-hairline);
@@ -272,7 +307,7 @@
 .sync-status-card-facts > div {
   display: grid;
   grid-template-columns: 84px minmax(0, 1fr);
-  gap: 12px;
+  gap: 8px;
 }
 
 .sync-status-card-facts dt {
@@ -307,7 +342,7 @@
 }
 
 .sync-status-progress .ui-progress-indicator {
-  background: var(--seg-review);
+  background: var(--primary);
 }
 
 .sync-status-percent {
@@ -353,6 +388,23 @@
   display: grid;
   gap: 4px;
 }
+.sync-status-card-list,
+.sync-status-card-list ul {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 8px;
+}
+.sync-status-card-list p,
+.sync-status-card-list li {
+  font-variant-numeric: normal;
+}
+.sync-status-card-list li.sync-more {
+  display: block;
+  color: var(--muted-foreground);
+}
+.sync-status-card-list[hidden] {
+  display: none;
+}
 
 .workspace-sync-progress-label {
   display: flex;
@@ -362,22 +414,47 @@
 }
 
 .workspace-sync-progress-label,
-.sync-status-card-list p,
 .sync-status-card-list li > span:last-child {
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
 
 .sync-status-card-list li {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
 }
 
 .sync-status-card-list li > span:first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.sync-status-card-list li > span:last-child {
   white-space: nowrap;
+}
+
+.sync-status-card-surface .ui-button:not(.ui-button-popover-row) {
+  height: 28px;
+  min-height: 28px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.sync-status-card-surface .ui-button[data-variant="default"] {
+  padding-inline: 12px;
+  font-weight: 500;
+}
+
+.ui-popover[data-variant="status"] .ui-button.ui-button-popover-row {
+  border-radius: var(--radius);
+}
+
+.ui-popover[data-variant="status"]
+  .ui-button.ui-button-popover-row
+  > svg:last-child {
+  width: 16px;
+  height: 16px;
 }
 
 .sync-status-card-title:has(> [data-slot="badge"]) h3 {

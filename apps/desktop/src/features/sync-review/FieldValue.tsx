@@ -1,11 +1,15 @@
 import { StatusIcon } from "@/features/tickets/StatusIcon";
-import { diffWords } from "./text-diff";
+import { diffLines, diffWords } from "./text-diff";
+import { plural } from "@/lib/format";
 
 /**
  * One field's value as the comparison shows it. With `against`, the words this
  * value has that the other lacks are marked: `ins` underlines them, `del`
  * strikes them through for a value that was since replaced.
  */
+/** A longer text shows only the lines that changed. */
+const foldFrom = 8;
+
 export function FieldValue({
   field,
   value,
@@ -44,6 +48,29 @@ export function FieldValue({
       </span>
     );
   const Mark = mark;
+  if (against !== undefined && value.split("\n").length > foldFrom) {
+    return (
+      <span className="sync-body" data-lines="">
+        {diffLines(value, against).before.map((line, index) =>
+          line.kind === "same" ? (
+            <span key={index} className="sync-same">
+              {plural(line.count, "line")} the same
+            </span>
+          ) : (
+            <span key={index} className="sync-line">
+              {line.parts.map((part, at) =>
+                part.changed && part.text.trim() ? (
+                  <Mark key={at}>{part.text}</Mark>
+                ) : (
+                  part.text
+                ),
+              )}
+            </span>
+          ),
+        )}
+      </span>
+    );
+  }
   const parts =
     against === undefined
       ? [{ text: value, changed: false }]

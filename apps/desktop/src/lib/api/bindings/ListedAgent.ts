@@ -6,20 +6,26 @@ import type { HarnessKey } from "./HarnessKey";
  * An agent as the Agents list shows it: with the Automations that use it, which
  * is why it cannot be deleted while there are any.
  */
-export type ListedAgent = { used_by: Array<string>, id: string, name: string, harness: HarnessKey,
-/**
- * `None` is the harness's own default model.
- */
-model: string | null,
-/**
- * The first message of every run, before the ticket.
- */
-instructions: string, tools: AutomationAgentTools,
-/**
- * How many turns one step may take.
- */
-turn_limit: number,
-/**
- * How long one step may run.
- */
-time_limit_minutes: number, };
+export type ListedAgent = {
+  used_by: Array<string>;
+  id: string;
+  name: string;
+  harness: HarnessKey;
+  /**
+   * `None` is the harness's own default model.
+   */
+  model: string | null;
+  /**
+   * The first message of every run, before the ticket.
+   */
+  instructions: string;
+  tools: AutomationAgentTools;
+  /**
+   * How many turns one step may take.
+   */
+  turn_limit: number;
+  /**
+   * How long one step may run.
+   */
+  time_limit_minutes: number;
+};

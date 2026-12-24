@@ -242,3 +242,145 @@
 .settings-nav-dot {
   --status-dot-size: 8px;
 }
+
+/* Choice tiles of every Settings page: a thin ring, the radio beside the title
+   and the glyph in the top corner. Theme and row tiles refine these. */
+.settings-page [data-slot="choice-tiles"]:not([data-variant="rows"]) {
+  gap: 12px;
+}
+.settings-page [data-slot="choice-tile"]:where(:not([data-variant="rows"] *)) {
+  gap: 8px;
+  min-width: 0;
+  padding: 14px 16px;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+}
+.settings-page
+  [data-slot="choice-tile"]:where(:not([data-variant="rows"] *)):enabled:hover {
+  background: var(--hover);
+}
+.settings-page
+  [data-slot="choice-tile"]:where(
+    :not([data-variant="rows"] *)
+  )[data-state="checked"] {
+  background: var(--recessed);
+  box-shadow: inset 0 0 0 1px var(--foreground);
+}
+.settings-page [data-slot="choice-tile"] .attachments-facts {
+  font-weight: 400;
+}
+.settings-page
+  [data-slot="choice-tiles"]
+  [data-slot="choice-tile"]:disabled
+  [data-slot="choice-tile-radio"] {
+  box-shadow: inset 0 0 0 1px var(--control-boundary);
+}
+.settings-page [data-slot="choice-tile"]:disabled {
+  background: var(--recessed);
+  color: var(--muted-foreground);
+}
+.settings-page [data-slot="choice-tile"]:has(> [data-slot="choice-tile-icon"]) {
+  position: relative;
+  padding-inline-end: 42px;
+}
+.settings-page [data-slot="choice-tile-icon"] {
+  position: absolute;
+  inset: 8px 10px auto auto;
+  inline-size: 28px;
+  block-size: 28px;
+  background: none;
+  box-shadow: none;
+}
+.settings-page [data-slot="choice-tiles"] [data-slot="choice-tile-icon"] svg {
+  inline-size: 18px;
+  block-size: 18px;
+}
+.settings-page
+  [data-slot="choice-tile"]
+  > span:has(> [data-slot="choice-tile-radio"]) {
+  gap: 12px;
+}
+.settings-page [data-slot="choice-tile"] .text-xs {
+  margin-top: 4px;
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.settings-page
+  [data-slot="choice-tiles"]
+  [data-slot="choice-tile"]
+  [data-slot="choice-tile-radio"] {
+  width: 14px;
+  height: 14px;
+  margin-block: 2px 0;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--control-boundary);
+}
+.settings-page
+  [data-slot="choice-tiles"]
+  [data-slot="choice-tile"][data-state="checked"]
+  [data-slot="choice-tile-radio"] {
+  box-shadow: inset 0 0 0 4px var(--primary);
+}
+
+/* Restore points older than a week fold into one line for each month. */
+.settings-page .restore-month {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 44px;
+  padding: 0 16px;
+  border-top: 1px solid var(--group-hairline);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+  text-align: start;
+}
+.settings-page .restore-month:hover {
+  background: var(--hover);
+}
+.settings-page .restore-month:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.settings-page .restore-month svg {
+  inline-size: 16px;
+  block-size: 16px;
+  flex: none;
+  color: var(--icon-foreground);
+}
+.settings-page .restore-month[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.settings-page .restore-month-name {
+  flex: 1;
+  min-width: 0;
+  color: var(--foreground);
+}
+
+/* The rest of a long list, one row under it. */
+.settings-page .settings-more {
+  display: block;
+  width: 100%;
+  height: 40px;
+  padding: 0 16px;
+  border-top: 1px solid var(--group-hairline);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-align: start;
+}
+.settings-page .settings-more:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.settings-page .settings-more:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}

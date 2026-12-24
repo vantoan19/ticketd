@@ -13,7 +13,7 @@ import {
   type WorktreeRemovalPreview,
   type WorktreeRunningTerminal,
 } from "@/lib/api/worktree-storage";
-import { withoutVerbatim } from "@/lib/paths";
+import { homeRelative, withoutVerbatim } from "@/lib/paths";
 import { worktreeName } from "@/lib/worktree-name";
 import { formatBytes } from "../settings-format";
 
@@ -214,7 +214,7 @@ export function WorktreeRemovalDialog({
     state.kind === "preview" || state.kind === "removing"
       ? state.preview
       : null;
-  const path = withoutVerbatim(preview?.path ?? worktree.path);
+  const path = homeRelative(withoutVerbatim(preview?.path ?? worktree.path));
   const pathParts = path.split(/(?<=[\\/])/);
   let blockedReason: string | null = null;
   if (state.kind === "removing") blockedReason = "Removing the checkout…";
@@ -245,7 +245,9 @@ export function WorktreeRemovalDialog({
               ? "Remove worktree"
               : null
       }
-      primaryIcon={partial || retry ? <RefreshCw /> : <Trash2 />}
+      primaryIcon={
+        partial || retry ? <RefreshCw size={14} /> : <Trash2 size={14} />
+      }
       primaryVariant={retry ? "default" : "destructive"}
       blockedReason={blockedReason}
       cancelLabel={blocked ? "Close" : "Cancel"}
@@ -287,9 +289,7 @@ export function WorktreeRemovalDialog({
             </AlertDescription>
           </Alert>
         )}
-      <dl className="worktree-removal-details text-sm">
-        <dt>Project</dt>
-        <dd>{worktree.project_name ?? "—"}</dd>
+      <dl className="worktree-removal-details">
         <dt>Folder</dt>
         <dd>
           <code>
@@ -304,7 +304,7 @@ export function WorktreeRemovalDialog({
         <dt>
           {!preview?.branch
             ? "Recorded branch"
-            : canDelete
+            : canDelete || blocker
               ? "Branch kept"
               : "Branch"}
         </dt>
@@ -342,11 +342,9 @@ export function WorktreeRemovalDialog({
         )}
       </dl>
       {ignored.length > 0 && (
-        <div className="mt-2 grid gap-2 border-t border-border pt-4">
-          <p className="text-sm font-medium">
-            {canDelete ? "Ignored files will be deleted" : "Ignored files"}
-          </p>
-          <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
+        <div className="worktree-removal-ignored">
+          <p>{canDelete ? "Ignored files will be deleted" : "Ignored files"}</p>
+          <ul>
             {ignored.map((path) => (
               <li key={path} className="min-w-0 wrap-anywhere">
                 <code>{path}</code>
@@ -354,7 +352,7 @@ export function WorktreeRemovalDialog({
             ))}
           </ul>
           {canDelete && (
-            <label className="flex items-center gap-2 text-sm">
+            <label>
               <input
                 type="checkbox"
                 checked={acknowledged}

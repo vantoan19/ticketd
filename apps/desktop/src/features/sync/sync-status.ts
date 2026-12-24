@@ -53,5 +53,5 @@ export function pendingCount(
 
 /** "3 changes", "1 change". */
 export function changes(count: number): string {
-  return `${count} ${count === 1 ? "change" : "changes"}`;
+  return `${count.toLocaleString("en-US")} ${count === 1 ? "change" : "changes"}`;
 }

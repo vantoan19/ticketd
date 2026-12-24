@@ -3,4 +3,8 @@
 /**
  * The ticket a run acts on, as it is called now.
  */
-export type AutomationRunTicket = { id: string, reference: string, title: string, };
+export type AutomationRunTicket = {
+  id: string;
+  reference: string;
+  title: string;
+};

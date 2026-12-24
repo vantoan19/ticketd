@@ -3,33 +3,44 @@ import type { HarnessState } from "./HarnessState";
 import type { HarnessWord } from "./HarnessWord";
 import type { Problem } from "./Problem";
 
-export type HarnessStatus = { mark_id: string, sync_status_mark_id: string | null, supports_usage: boolean, usage_generation: number, id: string, name: string, status: HarnessState,
-/**
- * Chats can be started on it.
- */
-usable: boolean,
-/**
- * What New Chat and the header say beside it when it is not ready.
- */
-word: HarnessWord | null,
-/**
- * What New Chat's notice tells when it is not ready.
- */
-problem: Problem | null, message: string | null, command: string | null,
-/**
- * How the harness signs in or switches accounts ("claude /login"), whatever its
- * state; `command` is the same text only while there is a sign-in to do.
- */
-sign_in_command: string,
-/**
- * The oldest version Chats can run on ("1.5.2"), when ticketd knows one.
- */
-minimum_version: string | null, help_url: string | null,
-/**
- * The executable that was found.
- */
-path: string | null,
-/**
- * The version number it reported ("2.1.322"), when it was found and said one.
- */
-version: string | null, };
+export type HarnessStatus = {
+  mark_id: string;
+  sync_status_mark_id: string | null;
+  supports_usage: boolean;
+  usage_generation: number;
+  id: string;
+  name: string;
+  status: HarnessState;
+  /**
+   * Chats can be started on it.
+   */
+  usable: boolean;
+  /**
+   * What New Chat and the header say beside it when it is not ready.
+   */
+  word: HarnessWord | null;
+  /**
+   * What New Chat's notice tells when it is not ready.
+   */
+  problem: Problem | null;
+  message: string | null;
+  command: string | null;
+  /**
+   * How the harness signs in or switches accounts ("claude /login"), whatever its
+   * state; `command` is the same text only while there is a sign-in to do.
+   */
+  sign_in_command: string;
+  /**
+   * The oldest version Chats can run on ("1.5.2"), when ticketd knows one.
+   */
+  minimum_version: string | null;
+  help_url: string | null;
+  /**
+   * The executable that was found.
+   */
+  path: string | null;
+  /**
+   * The version number it reported ("2.1.322"), when it was found and said one.
+   */
+  version: string | null;
+};

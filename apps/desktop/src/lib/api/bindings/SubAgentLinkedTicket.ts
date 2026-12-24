@@ -3,4 +3,10 @@
 /**
  * A Ticket linked to one sub-agent of a Chat.
  */
-export type SubAgentLinkedTicket = { id: string, reference: string, title: string, status: string, trashed: boolean, };
+export type SubAgentLinkedTicket = {
+  id: string;
+  reference: string;
+  title: string;
+  status: string;
+  trashed: boolean;
+};

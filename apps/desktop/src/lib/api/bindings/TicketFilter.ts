@@ -5,12 +5,25 @@ import type { Status } from "./Status";
 import type { TicketOrder } from "./TicketOrder";
 import type { TicketTagGroupFilter } from "./TicketTagGroupFilter";
 
-export type TicketFilter = { query: string, project: string | null, unlinked: boolean, plan: string | null, status: Status | null, tags: Array<string>,
-/**
- * Individual tag identities remain valid across membership and appearance changes.
- */
-tag_ids: Array<string>, tag_groups: Array<TicketTagGroupFilter>, availability: Availability | null, family: string | null,
-/**
- * Only externally owned tickets of one provider, or only local ones.
- */
-source: SourceFilter | null, order: TicketOrder, limit: number, offset: number, };
+export type TicketFilter = {
+  query: string;
+  project: string | null;
+  unlinked: boolean;
+  plan: string | null;
+  status: Status | null;
+  tags: Array<string>;
+  /**
+   * Individual tag identities remain valid across membership and appearance changes.
+   */
+  tag_ids: Array<string>;
+  tag_groups: Array<TicketTagGroupFilter>;
+  availability: Availability | null;
+  family: string | null;
+  /**
+   * Only externally owned tickets of one provider, or only local ones.
+   */
+  source: SourceFilter | null;
+  order: TicketOrder;
+  limit: number;
+  offset: number;
+};

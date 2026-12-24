@@ -102,3 +102,13 @@
   border-radius: var(--radius);
   background: var(--recessed);
 }
+.sync-history .sync-body .sync-same {
+  border-block: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.sync-history .sync-changes .sync-value {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}

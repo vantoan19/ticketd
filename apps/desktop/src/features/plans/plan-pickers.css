@@ -6,12 +6,13 @@
 }
 .ui-dialog:has(.plan-add-tickets) {
   width: min(560px, calc(100vw - 24px));
+  background: var(--popover);
 }
 .ui-dialog:has(.plan-add-tickets) .dialog-shell-note {
   text-align: left;
 }
 .ui-dialog:has(.plan-add-tickets) .dialog-shell-footer {
-  background: var(--card);
+  background: var(--popover);
 }
 
 :is(.plan-link-document, .plan-add-tickets)

@@ -2442,10 +2442,6 @@ button.web-source-pill {
 .chat-new .chat-composer textarea {
   min-height: 76px;
 }
-.chat-new-usage-row > [data-slot="button"][data-size="compact-wrap"] {
-  margin-inline-start: -6px;
-  padding-inline: 6px;
-}
 .chat-new-usage-row
   > [data-slot="button"][data-size="icon-compact"]:first-child {
   margin-inline-start: -7px;
@@ -4572,4 +4568,33 @@ button.web-source-pill {
   .ui-notice-actions {
   margin: 4px -16px 0;
   padding: 10px 16px;
+}
+.chat-new > div:has(> .chat-new-usage-row) {
+  padding-top: 20px;
+}
+@media (max-width: 640px) {
+  .chats-workspace .chat-pane.chat-pane > .detail-header {
+    gap: 4px;
+    padding-inline: 16px 8px;
+  }
+  .chats-workspace .chat-pane .chat-col {
+    padding-block: 16px 8px;
+  }
+  .chats-workspace .chat-pane .chat-dock {
+    padding-bottom: 12px;
+  }
+  .chats-workspace .chat-pane .chat-new .chat-chips {
+    gap: 2px;
+  }
+  .chats-workspace .chat-pane .chat-new .chat-chips button {
+    gap: 4px;
+  }
+}
+@media (max-height: 620px) {
+  .chats-workspace .chat-pane .chat-new {
+    padding-top: 36px;
+  }
+  .chats-workspace .chat-pane .chat-dock {
+    padding-block: 6px 10px;
+  }
 }

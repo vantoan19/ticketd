@@ -227,7 +227,17 @@
 }
 :where([data-width~="max-640"]) .cgraph-body .ui-graph-panel {
   width: auto;
-  height: 40%;
+  height: min(40%, 224px);
+}
+:where([data-width~="max-640"]) .cgraph-body .ui-graph-panel-body {
+  gap: 8px;
+  padding: 12px;
+}
+:where([data-width~="max-640"]) .cgraph-body .ui-graph-panel-head {
+  gap: 4px;
+}
+:where([data-width~="max-640"]) .cgraph-body .ui-graph-panel-section {
+  padding-top: 8px;
 }
 :where([data-width~="max-640"]) .cgraph-search {
   flex: 1 1 160px;
