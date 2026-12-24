@@ -214,7 +214,7 @@
 }
 
 :where(.ticket-detail[data-width~="max-600"])
-  .ticket-decision-lip
+  :is(.ticket-decision-lip, .ticket-latest-actions)
   .ui-button-key-hint {
   display: none;
 }

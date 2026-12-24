@@ -925,6 +925,13 @@
   .reference-row[data-density="list"] {
   padding-inline-end: 10px;
 }
+:where(.ticket-detail[data-width~="max-480"])
+  .detail-document
+  .linked-work
+  .reference-row
+  .reference-row-caption {
+  display: none;
+}
 .ticket-detail .detail-document .linked-work .reference-row-caption {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);

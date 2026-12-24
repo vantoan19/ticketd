@@ -18,7 +18,7 @@
 }
 .custom-source-add:focus-visible {
   outline: 2px solid var(--ring);
-  outline-offset: 4px;
+  outline-offset: 2px;
   border-radius: var(--radius);
 }
 .custom-source-chevron {
@@ -59,4 +59,12 @@
   .settings-list-row:has(.custom-source-add)
   .custom-source-chevron {
   color: var(--disabled-foreground);
+}
+@container cfg-column (width < 485px) {
+  .settings-list-row:has(.custom-source-add) {
+    gap: 8px;
+  }
+  .settings-list-row:has(.custom-source-add) > [data-slot="icon-tile"] {
+    width: 18px;
+  }
 }

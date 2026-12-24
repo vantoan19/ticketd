@@ -17,3 +17,12 @@
   color: var(--primary-foreground);
   font-weight: 500;
 }
+@media (max-width: 520px) {
+  .export-failure .ui-notice-error {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .export-failure .ui-notice-error > .ui-notice-description {
+    flex-basis: 100%;
+  }
+}

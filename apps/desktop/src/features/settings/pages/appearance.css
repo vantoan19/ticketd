@@ -152,9 +152,16 @@
   .settings-page .mgmt-theme-tiles > [data-slot="choice-tiles"] {
     gap: 8px;
   }
-  .mgmt-theme-tiles [data-slot="choice-tile"] {
+  .settings-page
+    .mgmt-theme-tiles
+    [data-slot="choice-tiles"]
+    [data-slot="choice-tile"] {
     gap: 8px;
     padding: 4px 4px 8px;
+  }
+  .settings-page .mgmt-theme-tiles [data-slot="choice-tile"] > span:last-child {
+    gap: 8px;
+    padding-inline: 4px;
   }
   .mgmt-theme-tiles .mgmt-mini-sidebar {
     gap: 3px;
@@ -200,5 +207,15 @@
   .mgmt-ticket-preview {
     inset-inline-end: 12px;
     width: 76px;
+  }
+}
+@container cfg-column (width < 386px) {
+  .mgmt-theme-tiles .mgmt-mini-lane .mgmt-mini-card:nth-of-type(3) {
+    display: none;
+  }
+}
+@container cfg-column (width < 485px) {
+  .mgmt-theme-tiles .mgmt-mini-window {
+    border-radius: calc(var(--tag-radius) - 1px);
   }
 }
