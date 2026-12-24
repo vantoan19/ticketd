@@ -1,4 +1,4 @@
-import { Menu, Search } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { SidebarTrigger } from "@/components/ui/sidebar";
@@ -45,11 +45,11 @@ export function NarrowNav({
             aria-label={name}
             data-responsive-navigation="navigation"
           >
-            <Menu aria-hidden="true" />
+            <DesktopIcon name="Menu" />
           </SidebarTrigger>
         </Tooltip>
         {(waiting || unread) && (
-          <StatusDot tone={waiting ? "attention" : "unread"} />
+          <StatusDot size={8} tone={waiting ? "attention" : "unread"} />
         )}
       </span>
       <IconButton
@@ -59,7 +59,7 @@ export function NarrowNav({
         aria-keyshortcuts={ariaKeyShortcuts("command-palette")}
         onClick={(event) => onOpenPalette(event.currentTarget)}
       >
-        <Search aria-hidden="true" />
+        <DesktopIcon name="Search" />
       </IconButton>
     </span>
   );
