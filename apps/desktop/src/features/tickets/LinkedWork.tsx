@@ -13,7 +13,6 @@ import { createPortal } from "react-dom";
 import { Progress } from "@/components/ui/progress";
 import {
   ArrowUpRight,
-  ChevronRight,
   Copy,
   MoreHorizontal,
   Unlink,
@@ -575,7 +574,7 @@ export function LinkedWork({
           />
         </svg>
         <span aria-hidden="true">{ofTotal(done, total)}</span>
-        <ChevronRight aria-hidden="true" data-icon="inline-end" />
+        <DesktopIcon name="ChevronRight" size={14} data-icon="inline-end" />
       </Button>
     ) : null,
   );
