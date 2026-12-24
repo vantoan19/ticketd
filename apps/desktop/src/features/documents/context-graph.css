@@ -215,6 +215,11 @@
   opacity: 1;
 }
 
+.cgraph-page .ui-pane-header [data-graph-filter] {
+  padding-inline: 12px;
+  color: var(--muted-foreground);
+}
+
 /* Below 640px of pane the panel moves under the canvas or list at a fixed
    share, so neither is squeezed to a sliver. */
 :where([data-width~="max-640"]) .cgraph-body:not([data-state]) {
