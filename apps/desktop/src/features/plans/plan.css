@@ -8,6 +8,7 @@
 }
 .plan-start-chat {
   display: flex;
+  margin-right: 8px;
 }
 /* Desktop 73: the header's actions sit 4px apart, and the view switch sizes
    each choice to its own word. */
@@ -25,7 +26,7 @@
 .plan-header [data-slot="segmented-control"] > [role="radio"] {
   min-width: max-content;
   padding: 0 12px;
-  border-radius: var(--radius);
+  border-radius: calc(var(--radius) - 1px);
   color: var(--muted-foreground);
 }
 .plan-header
@@ -34,7 +35,7 @@
   color: var(--foreground);
 }
 .plan-header [data-slot="segmented-control"] [data-slot="glide"] {
-  border-radius: var(--radius);
+  border-radius: calc(var(--radius) - 1px);
 }
 .plan-header .ui-pane-header-actions .ui-button {
   min-width: 28px;

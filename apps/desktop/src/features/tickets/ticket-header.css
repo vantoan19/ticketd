@@ -124,3 +124,8 @@ html[data-window-bar]
     display: none;
   }
 }
+.detail-title-group .ui-return-crumb .ui-button svg,
+.ticket-header-reference [data-ticket-reference-copy] .ui-button svg {
+  width: 14px;
+  height: 14px;
+}

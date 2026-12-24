@@ -1899,3 +1899,10 @@ button.chat-steps:hover .chat-step-command {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
+.chat-jump-count {
+  color: var(--muted-foreground);
+}
+[data-chat-rail] .rail-row-label > .rail-row-folder {
+  margin-inline-start: 8px;
+  color: var(--muted-foreground);
+}

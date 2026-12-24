@@ -116,6 +116,62 @@
   gap: 8px;
 }
 
+.link-ticket-sentence [data-slot="select-trigger"] {
+  height: 32px;
+  border: 0;
+  background: var(--recessed);
+  box-shadow: none;
+}
+
+.link-ticket-sentence .ui-reference {
+  color: var(--foreground);
+}
+
+/* The search is a field like the others, and the list is as long as its matches. */
+.link-ticket-dialog [data-slot="command"] {
+  gap: 8px;
+}
+
+.link-ticket-dialog [data-slot="command-group"] {
+  padding: 0;
+}
+
+.link-ticket-dialog [data-slot="command-input-wrapper"] {
+  height: 32px;
+  gap: 8px;
+  padding-inline: 8px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: none;
+}
+
+.link-ticket-dialog [data-slot="command-input-wrapper"]:focus-within {
+  outline: 1px solid var(--ring);
+  outline-offset: -1px;
+}
+
+.link-ticket-dialog [data-slot="command-input"] {
+  height: 100%;
+  padding: 0;
+  outline: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.link-ticket-dialog [data-slot="command-item"] {
+  min-height: 32px;
+}
+
+.ui-dialog:has(.link-ticket-dialog) .dialog-shell-note {
+  text-align: left;
+}
+
+.ui-dialog:has(.link-ticket-dialog)
+  .dialog-shell-footer
+  .ui-button-primary:disabled {
+  box-shadow: none;
+}
+
 /* The match list the duplicate review and Plan dependencies still share. */
 .link-ticket-results {
   margin-top: 4px;
