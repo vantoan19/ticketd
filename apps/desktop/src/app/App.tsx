@@ -63,7 +63,12 @@ import {
   ticketScopeOf,
 } from "@/features/tickets/tickets-place";
 import { useReminderNotifications } from "@/features/tickets/useReminderNotifications";
-import { setPreference, usePreferences, useThemeSync } from "@/lib/preferences";
+import {
+  setPreference,
+  usePreferences,
+  useSidebarFolded,
+  useThemeSync,
+} from "@/lib/preferences";
 import { useInputModality } from "@/lib/input-modality";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { ReturnCrumb, ShellSlotProvider } from "@/components/ui/list-header";
@@ -516,7 +521,7 @@ function AppContent() {
     id: string;
     key: number;
   } | null>(null);
-  const { sidebarCollapsed } = usePreferences();
+  const sidebarFolded = useSidebarFolded();
   // The window opening, and a workspace switch, play the launch cascade; coming
   // back to the window does not.
   const workspaceRoot = useRef<HTMLDivElement>(null);
@@ -1380,7 +1385,7 @@ function AppContent() {
                       onOpenPage={setSettingsSection}
                       needsPageRef={needsPageRef}
                     >
-                      <SidebarProvider open={!sidebarCollapsed}>
+                      <SidebarProvider open={!sidebarFolded}>
                         <StatusLineBoundary>
                           <a
                             className="skip-link"

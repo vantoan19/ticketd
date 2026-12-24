@@ -913,6 +913,7 @@ test.each([
 );
 
 test("the newest update stays in the card while an agent works", async () => {
+  ticket = { ...review, status: "In progress" };
   latest = update("Started the Windows smoke check.");
   render(
     ticketView(vi.fn(), [ticket], undefined, {
