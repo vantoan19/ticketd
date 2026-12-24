@@ -366,6 +366,8 @@
   max-width: calc(100% - 28px);
 }
 .board-card-plan > button {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
   gap: 8px;
   height: 24px;
   justify-content: start;

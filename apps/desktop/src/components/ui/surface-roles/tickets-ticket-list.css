@@ -36,10 +36,6 @@
 .ticket-group-header > .status-glyph[data-status="Done"] {
   color: var(--icon-positive);
 }
-.ticket-group-add {
-  opacity: 0.55;
-  transition: opacity var(--dur-1) var(--ease-out);
-}
 @media (hover: hover) and (pointer: fine) {
   .ticket-select input:not(:checked),
   .ticket-row-action {
@@ -49,8 +45,6 @@
   .ticket-rows li:focus-within .ticket-select input,
   .ticket-rows:has(input:checked) .ticket-select input,
   .ticket-rows[data-departing-selection] .ticket-select input,
-  .ticket-group-header:hover .ticket-group-add,
-  .ticket-group-add:focus-within,
   .ticket-rows li:hover .ticket-row-action,
   .ticket-rows li:focus-within .ticket-row-action {
     opacity: 1;
@@ -98,4 +92,8 @@
 }
 .ui-item-navigator .ticket-navigator-caption {
   white-space: nowrap;
+}
+.ticket-list .ui-empty-title {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
 }
