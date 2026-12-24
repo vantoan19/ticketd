@@ -80,12 +80,12 @@
     opacity: 0;
   }
   .inbox-entry:hover .inbox-actions,
-  .inbox-entry:focus-within .inbox-actions,
+  .inbox-entry:has(:focus-visible) .inbox-actions,
   .inbox-actions:has([data-state="open"]) {
     opacity: 1;
   }
   .inbox-entry:hover time,
-  .inbox-entry:focus-within time,
+  .inbox-entry:has(:focus-visible) time,
   .inbox-entry:has(.inbox-actions [data-state="open"]) time {
     opacity: 0;
   }
