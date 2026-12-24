@@ -440,7 +440,10 @@ function TicketDescriptionReading({
       )}
       {editAction &&
         (hasHeading ? (
-          <div className="ticket-description-edit">{editAction}</div>
+          <div className="ticket-description-edit">
+            <h2 className="ticket-description-label">Description</h2>
+            {editAction}
+          </div>
         ) : (
           <SectionHeader
             title="Description"

@@ -214,10 +214,6 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.ticket-detail [data-linked-work-blockers][data-unresolved] {
-  color: var(--icon-caution);
-  font-weight: 500;
-}
 .ticket-outline ul {
   border-inline-start: 1px solid var(--spine);
 }
