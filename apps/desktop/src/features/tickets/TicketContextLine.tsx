@@ -9,19 +9,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import {
-  Ban,
-  Bell,
-  Check,
-  ChevronDown,
-  CornerDownRight,
-  CornerUpLeft,
-  Folder,
-  Layers,
-  Link2,
-  Tag,
-  X,
-} from "lucide-react";
+import { Bell, Check, ChevronDown, X } from "lucide-react";
 import { TicketTagPill, TicketTagsOverflowPopover } from "./TicketTagPill";
 import { useTicketTagDisplay } from "./ticket-tag-display";
 import { tagGlyph } from "@/features/settings/tags/tag-glyphs";
@@ -217,6 +205,7 @@ function PropertyMenu({
           <DropdownMenuContent
             aria-label={label}
             align="start"
+            className="min-w-48"
             onCloseAutoFocus={(event) => {
               if (open) event.preventDefault();
             }}
@@ -707,17 +696,17 @@ export function TicketContextLine({
         const shortcut = ticketCommandActions.find(
           (action) => action.scope === scope,
         )?.shortcut;
-        const Icon =
+        const icon =
           scope === "Project"
-            ? Folder
+            ? "Folder"
             : scope === "Plan"
-              ? Layers
+              ? "Layers"
               : scope === "Tags"
-                ? Tag
-                : Bell;
+                ? "Tag"
+                : "Bell";
         return (
           <DropdownMenuItem key={scope} onSelect={() => setAddProperty(scope)}>
-            <Icon aria-hidden="true" />
+            <DesktopIcon name={icon} size={14} />
             {scope === "Plan" && moveFromLinkedPlan ? "Move to Plan…" : scope}
             {scope !== "Project" && shortcut && (
               <DropdownMenuShortcut aria-hidden="true">
@@ -729,14 +718,14 @@ export function TicketContextLine({
       })}
       {missing.length > 0 && <DropdownMenuSeparator />}
       {linkActions.map(({ kind, label }) => {
-        const Icon =
+        const icon =
           kind === "blocked_by"
-            ? Ban
+            ? "Ban"
             : kind === "parent"
-              ? CornerUpLeft
+              ? "CornerUpLeft"
               : kind === "subticket"
-                ? CornerDownRight
-                : Link2;
+                ? "CornerDownRight"
+                : "Link2";
         return (
           <DropdownMenuItem
             key={kind}
@@ -745,7 +734,7 @@ export function TicketContextLine({
               "aria-keyshortcuts": ariaKeyShortcuts("ticket-add-blocker"),
             })}
           >
-            <Icon aria-hidden="true" />
+            <DesktopIcon name={icon} size={14} />
             {label}
             {kind === "blocked_by" && (
               <DropdownMenuShortcut aria-hidden="true">

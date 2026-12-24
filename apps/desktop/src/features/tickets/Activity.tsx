@@ -221,7 +221,6 @@ const hasDraft = (draft: Draft) =>
   draft.brief !== "" || draft.details !== null || draft.support !== "";
 
 type ActivityProps = {
-  foldEmpty?: boolean;
   /** The view shown until the person picks one: a Tab opens on All. */
   defaultView?: ActivityView;
   composeOnOpen?: boolean;
@@ -264,7 +263,6 @@ function RecoveredActivity({
   latestNoteId,
   representedUpdate,
   seenTime = null,
-  foldEmpty = false,
   composeOnOpen = false,
   defaultView = "updates",
 }: ActivityProps) {
@@ -1537,19 +1535,6 @@ function RecoveredActivity({
       view={view}
       earlierOpen={earlierOpen}
       targetKey={targetKey}
-      hidden={
-        foldEmpty &&
-        !loading &&
-        notes.length === 0 &&
-        history.length === 0 &&
-        !composing &&
-        !edit &&
-        !error &&
-        !editError &&
-        !loadError &&
-        !targetMissing &&
-        !stub
-      }
     >
       <SectionHeader
         level={2}
@@ -1563,16 +1548,18 @@ function RecoveredActivity({
             : undefined
         }
         actions={
-          <SegmentedControl
-            aria-label="Show activity"
-            variant="section"
-            value={view}
-            onValueChange={chooseActivityView}
-            options={[
-              { value: "updates", label: "Updates" },
-              { value: "all", label: "All" },
-            ]}
-          />
+          (loading || notes.length > 0 || history.length > 0) && (
+            <SegmentedControl
+              aria-label="Show activity"
+              variant="section"
+              value={view}
+              onValueChange={chooseActivityView}
+              options={[
+                { value: "updates", label: "Updates" },
+                { value: "all", label: "All" },
+              ]}
+            />
+          )
         }
       />
       {targetMissing === targetId && targetId !== undefined && (
