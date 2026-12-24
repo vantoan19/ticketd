@@ -31,8 +31,7 @@ export function useMainObjectDetailsState({
   minWidth?: number | undefined;
 }) {
   const detailsDocked =
-    remainingMainWidth(canvasWidth, tabsPanelOpen, panelWidth, 0) <
-    minWidth;
+    remainingMainWidth(canvasWidth, tabsPanelOpen, panelWidth, 0) < minWidth;
   const [columnState, setColumnState] = useState<{
     ownerKey: string | null;
     value: boolean | undefined;
