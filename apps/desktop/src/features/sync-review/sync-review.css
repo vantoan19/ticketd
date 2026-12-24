@@ -80,18 +80,27 @@
      scroll the list and never move the footer below. */
   grid-template-rows: minmax(0, 1fr);
   height: clamp(420px, 60vh, 560px);
-  margin: 0 -24px -24px;
+  margin: 0 -16px -16px;
 }
 .sync-history-list {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 12px 8px;
+  padding: 0 8px 12px;
   overflow: auto;
 }
-.sync-history-list h3,
+.sync-history-list h3 {
+  position: sticky;
+  top: 0;
+  margin: 0 -8px;
+  padding: 8px 16px 4px;
+  background: var(--surface);
+}
 .sync-history-list p {
   margin: 8px 8px 4px;
+}
+.sync-history-list > ul:first-child {
+  padding-top: 12px;
 }
 .sync-history-list ul {
   display: flex;
@@ -120,6 +129,9 @@
   display: grid;
   grid-template-columns: 112px minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px 12px;
+}
+.sync-changes > .sync-key {
+  padding-top: 8px;
 }
 .sync-changes > .sync-pane {
   min-width: 0;
@@ -175,4 +187,16 @@
   .sync-compare-device {
     display: block;
   }
+}
+
+/* The history dialog is a little narrower than other large ones, and its note
+   reads from the left edge. */
+.ui-dialog.ui-dialog:has(.sync-history) {
+  max-width: calc(var(--spacing) * 220);
+}
+.ui-dialog:has(.sync-history) .dialog-shell-note {
+  text-align: start;
+}
+.ui-dialog:has(.sync-history) .dialog-shell-footer {
+  border-top-color: var(--header-boundary);
 }

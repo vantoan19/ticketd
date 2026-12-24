@@ -910,7 +910,7 @@ function Library({
               aria-keyshortcuts={ariaKeyShortcuts("attachments-search")}
               onClick={openSearch}
             >
-              <DesktopIcon name="Search" size={20} />
+              <DesktopIcon name="Search" />
             </IconButton>
           )}
           {(!libraryEmpty || searching) && (
