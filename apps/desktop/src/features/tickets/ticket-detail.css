@@ -453,7 +453,9 @@
     padding-inline-start: 0;
   }
 }
-.ticket-detail-rail .linked-work .linked-work-note {
+/* The count beside a group's name shows; the sentences under it are for
+   screen readers. */
+.ticket-detail-rail .linked-work .linked-work-note:not(.mention-count) {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -1101,4 +1103,9 @@
   padding: 0;
   font-family: inherit;
   font-weight: 500;
+}
+.ticket-detail-rail .linked-work .ui-disclosure-trigger .mention-count {
+  margin-inline-start: 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }

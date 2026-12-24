@@ -640,8 +640,12 @@ test("a run whose failed step had a failure path is Completed, with the step Fai
 });
 
 // #387 3B4: it also says what the Chat is allowed once taken over.
-const TAKE_OVER =
-  "A run of Verify on staging. Reply to take it over; it moves to your Chats and Codex uses your own approval settings.";
+const TAKE_OVER_WORDS =
+  "Reply to take over. The run ends and this conversation moves to Chats. Codex uses your own approval settings.";
+/** The line is set in two weights, so it is found by all of its words. */
+const TAKE_OVER = (_: string, element: Element | null) =>
+  !!element?.classList.contains("auto-handoff") &&
+  element.textContent === TAKE_OVER_WORDS;
 const failedRun = (owned: boolean) =>
   run({
     status: owned ? "needs_attention" : "taken_over",

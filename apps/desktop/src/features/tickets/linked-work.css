@@ -116,11 +116,21 @@
   gap: 8px;
 }
 
+.link-ticket-dialog.link-ticket-dialog {
+  gap: 12px;
+}
+
 .link-ticket-sentence [data-slot="select-trigger"] {
   height: 32px;
-  border: 0;
+  padding: 5px 8px;
+  border: 1px solid transparent;
   background: var(--recessed);
   box-shadow: none;
+  line-height: var(--text-ui-line);
+}
+
+.link-ticket-sentence [data-slot="select-trigger"] > svg {
+  opacity: 0.5;
 }
 
 .link-ticket-sentence .ui-reference {
@@ -136,6 +146,19 @@
   padding: 0;
 }
 
+/* Titles line up however short a reference is. */
+.link-ticket-dialog
+  [cmdk-group-items]:has(> :nth-child(2))
+  [data-slot="command-item"]
+  > .ui-reference {
+  min-width: 52px;
+}
+
+/* One line of results still leaves room above the footer's rule. */
+.link-ticket-dialog [data-slot="command-list"] {
+  min-height: 40px;
+}
+
 .link-ticket-dialog [data-slot="command-input-wrapper"] {
   height: 32px;
   gap: 8px;
@@ -148,6 +171,11 @@
 .link-ticket-dialog [data-slot="command-input-wrapper"]:focus-within {
   outline: 1px solid var(--ring);
   outline-offset: -1px;
+}
+
+.link-ticket-dialog [data-slot="command-input-wrapper"] > svg {
+  color: var(--foreground);
+  opacity: 0.5;
 }
 
 .link-ticket-dialog [data-slot="command-input"] {
