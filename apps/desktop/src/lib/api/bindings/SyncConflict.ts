@@ -5,8 +5,15 @@ import type { SyncKind } from "./SyncKind";
 /**
  * A record that needs review, with every field still in conflict.
  */
-export type SyncConflict = { kind: SyncKind, id: string,
-/**
- * The Ticket reference; `None` for other kinds.
- */
-reference: string | null, title: string, detected_at: string, read: boolean, fields: Array<SyncConflictField>, };
+export type SyncConflict = {
+  kind: SyncKind;
+  id: string;
+  /**
+   * The Ticket reference; `None` for other kinds.
+   */
+  reference: string | null;
+  title: string;
+  detected_at: string;
+  read: boolean;
+  fields: Array<SyncConflictField>;
+};

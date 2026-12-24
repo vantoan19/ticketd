@@ -4,4 +4,8 @@ import type { SyncDirection } from "./SyncDirection";
 /**
  * Progress of the first upload or download after setup, counted in files.
  */
-export type FirstSync = { direction: SyncDirection, done: number, total: number, };
+export type FirstSync = {
+  direction: SyncDirection;
+  done: number;
+  total: number;
+};

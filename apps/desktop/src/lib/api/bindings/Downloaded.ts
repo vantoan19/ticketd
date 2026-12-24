@@ -12,30 +12,42 @@ import type { SyncState } from "./SyncState";
 /**
  * The status after a download, and where the replaced Workspace was kept.
  */
-export type Downloaded = { safety_backup: string, sync_warning?: string, connection: SyncConnection,
-/**
- * What the desktop stored at sign-in: its storage connection and the account shown.
- */
-connection_id: string | null,
-/**
- * The account shown for the sign-in: the Drive email, or the AWS identity
- * (ARN) the profile signs in as.
- */
-account: string | null,
-/**
- * The storage this Workspace syncs with; Google Drive until another is connected.
- */
-provider: SyncProvider,
-/**
- * For [`SyncProvider::S3`], the bucket and this desktop's way into it.
- */
-s3: S3Binding | null, folder: SyncFolder | null, state: SyncState, last_synced_at: string | null,
-/**
- * Empty unless connected. A saved change is listed as soon as it commits.
- * Only the oldest few are named; `pending_total` counts all of them.
- */
-pending_uploads: Array<SyncItem>, pending_total: number, attachment_downloads: AttachmentDownloads, needs_review: Array<SyncItem>, recovery: SyncRecovery | null,
-/**
- * What went wrong, while `recovery` is [`SyncRecovery::Error`].
- */
-recovery_message: string | null, first_sync: FirstSync | null, };
+export type Downloaded = {
+  safety_backup: string;
+  sync_warning?: string;
+  connection: SyncConnection;
+  /**
+   * What the desktop stored at sign-in: its storage connection and the account shown.
+   */
+  connection_id: string | null;
+  /**
+   * The account shown for the sign-in: the Drive email, or the AWS identity
+   * (ARN) the profile signs in as.
+   */
+  account: string | null;
+  /**
+   * The storage this Workspace syncs with; Google Drive until another is connected.
+   */
+  provider: SyncProvider;
+  /**
+   * For [`SyncProvider::S3`], the bucket and this desktop's way into it.
+   */
+  s3: S3Binding | null;
+  folder: SyncFolder | null;
+  state: SyncState;
+  last_synced_at: string | null;
+  /**
+   * Empty unless connected. A saved change is listed as soon as it commits.
+   * Only the oldest few are named; `pending_total` counts all of them.
+   */
+  pending_uploads: Array<SyncItem>;
+  pending_total: number;
+  attachment_downloads: AttachmentDownloads;
+  needs_review: Array<SyncItem>;
+  recovery: SyncRecovery | null;
+  /**
+   * What went wrong, while `recovery` is [`SyncRecovery::Error`].
+   */
+  recovery_message: string | null;
+  first_sync: FirstSync | null;
+};

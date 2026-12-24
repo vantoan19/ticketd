@@ -628,3 +628,9 @@
   flex-basis: 100%;
   margin-inline-start: 0;
 }
+.evidence-tray-subheading {
+  padding: 6px 10px 2px;
+}
+.evidence-tray-subheading ~ .evidence-list > li:first-child {
+  border-top: 0;
+}

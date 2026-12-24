@@ -1,5 +1,5 @@
-import { CircleDot } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
 import { repositoryName } from "@/features/settings/sources/github-repositories";
@@ -311,7 +311,7 @@ export function useSourceSyncRows(): SyncStatusRow[] {
     {
       id: "source-add",
       name: "No ticket sources",
-      icon: <CircleDot size={16} />,
+      icon: <DesktopIcon name="CircleDot" />,
       placeholder: true,
       action: {
         label: "Add",

@@ -3,4 +3,4 @@
 /**
  * A connector's public website destination for a saved connection.
  */
-export type ConnectionLink = { label: string, url: string, };
+export type ConnectionLink = { label: string; url: string };

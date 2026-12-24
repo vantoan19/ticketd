@@ -363,3 +363,9 @@
 .evidence-proof-tray .evidence-item:hover {
   background: transparent;
 }
+.evidence-tray-subheading {
+  color: var(--disabled-foreground);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--text-caption-line);
+}

@@ -423,6 +423,10 @@
   gap: 8px;
 }
 
+.ticket-agent-content .ticket-decision-title {
+  min-height: 24px;
+}
+
 .ticket-agent-command {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -454,7 +458,7 @@
 }
 .ticket-decision-card
   :is(.ticket-report-actions, .ticket-decision-lip)
-  .ui-button {
+  .ui-button.ui-button {
   min-height: 28px;
   height: 28px;
   gap: 8px;
@@ -471,11 +475,7 @@
   font-weight: 400;
 }
 .ticket-decision-card
-  :is(
-    .ticket-review-ribbon-actions,
-    .ticket-report-actions,
-    .ticket-decision-lip
-  )
+  :is(.ticket-report-actions, .ticket-decision-lip)
   .ui-button
   kbd {
   height: auto;
@@ -506,6 +506,12 @@
 }
 .ticket-decision-card .ticket-report-actions.ticket-report-actions > button {
   background: var(--surface);
+}
+.ticket-decision-card
+  .ticket-approval-choices
+  .ui-button[data-variant="outline"]
+  kbd {
+  color: inherit;
 }
 .ticket-decision-card
   .ticket-approval-choices

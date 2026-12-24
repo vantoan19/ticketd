@@ -3,4 +3,14 @@ import type { EvidenceKind } from "./EvidenceKind";
 import type { EvidenceVersion } from "./EvidenceVersion";
 import type { RecordOrigin } from "./RecordOrigin";
 
-export type Evidence = { id: string, kind: EvidenceKind, name: string, value: string, created_at: string, updated_at: string, editing_agent: string | null, versions?: Array<EvidenceVersion>, origin?: RecordOrigin, };
+export type Evidence = {
+  id: string;
+  kind: EvidenceKind;
+  name: string;
+  value: string;
+  created_at: string;
+  updated_at: string;
+  editing_agent: string | null;
+  versions?: Array<EvidenceVersion>;
+  origin?: RecordOrigin;
+};

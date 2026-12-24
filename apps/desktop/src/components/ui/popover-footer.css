@@ -62,6 +62,8 @@
 }
 
 .ui-button-popover-row > svg:last-child {
+  width: 14px;
+  height: 14px;
   color: var(--muted-foreground);
 }
 
