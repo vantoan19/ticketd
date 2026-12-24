@@ -170,7 +170,6 @@ function TaskLog({
   const [stopFailure, setStopFailure] = useState<FailureDescription>();
   const Icon = KIND_ICONS[task.kind];
   const command = task.command ?? "";
-  const mono = !task.title || task.title === command;
   const title = task.title || command;
   const spinning = running && !isPersistent(task);
   const ended = task.ended_at ? new Date(task.ended_at) : null;
@@ -196,9 +195,7 @@ function TaskLog({
               <Icon size={16} />
             )}
           </span>
-          <h3 className="task-log-title" data-mono={mono ? "" : undefined}>
-            {title}
-          </h3>
+          <h3 className="task-log-title">{title}</h3>
           {task.stoppable && (
             <Button
               type="button"
