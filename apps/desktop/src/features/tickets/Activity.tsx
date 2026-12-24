@@ -32,6 +32,7 @@ import {
   useSyncExternalStore,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import { LazyMarkdownEditor } from "@/features/markdown/LazyMarkdownEditor";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
@@ -41,6 +42,7 @@ import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Card } from "@/components/ui/card";
 import { Kbd } from "@/components/ui/kbd";
+import { Count } from "@/components/ui/count";
 import { Clamp } from "@/components/ui/disclosure";
 import { Time } from "@/components/ui/time";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -97,7 +99,9 @@ import { ActivityScrollSection } from "./ActivityScrollSection";
 import { z } from "zod";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { editedUpdateFills, useOpenTicket } from "./open-ticket";
-import { updateClampLines } from "./update-clamp";
+import { UpdatePictures } from "./UpdatePictures";
+import { lonePictureCount, updateClampLines } from "./update-clamp";
+import { dayHeadings } from "./update-days";
 import { NewUpdateDot } from "./NewUpdateDot";
 import { LatestUpdateSpineNode } from "./LatestUpdate";
 import { isNewUpdate } from "./ticket-seen-time";
@@ -1290,6 +1294,14 @@ function RecoveredActivity({
       )}
     </Fragment>
   );
+  const days =
+    view === "updates" && earlierOpen
+      ? dayHeadings(
+          entries.flatMap((entry) =>
+            entry.type === "note" ? [entry.note] : [],
+          ),
+        )
+      : undefined;
   const rows = entries.map((item, index) => {
     if (item.type === "report") return stubNode;
     if (item.type === "note") {
@@ -1306,8 +1318,16 @@ function RecoveredActivity({
           ? `edited by ${item.note.editing_agent}`
           : "edited"
         : null;
+      const day = days?.get(item.note.id);
       return (
         <Fragment key={`note-${item.note.id}`}>
+          {day && (
+            <li className="activity-day">
+              <h3>
+                {day.label} <Count>{day.count}</Count>
+              </h3>
+            </li>
+          )}
           {index === firstNewIndex && (
             <li className="activity-new-divider">
               <span>New since you last looked</span>
@@ -1460,21 +1480,14 @@ function RecoveredActivity({
                     },
                   )}
                 >
-                  <div className="markdown-preview activity-note">
-                    <Clamp
-                      lines={updateClampLines(item.note.brief, 4)}
-                      variant="quiet-disclosure"
-                      expandLabel="Show full update"
-                      revealFocused={revealFocusedInDetail}
-                    >
-                      <MarkdownDocument
-                        source={item.note.brief}
-                        select={select}
-                        revision={revision}
-                        attachmentCards
-                      />
-                    </Clamp>
-                  </div>
+                  <UpdateBody brief={item.note.brief}>
+                    <MarkdownDocument
+                      source={item.note.brief}
+                      select={select}
+                      revision={revision}
+                      attachmentCards
+                    />
+                  </UpdateBody>
                 </div>
               )}
               {detailsFor(item.note.supporting_document_id, "strip")}
@@ -1659,6 +1672,31 @@ function RecoveredActivity({
         />
       )}
     </ActivityScrollSection>
+  );
+}
+
+/** An update's text: clamped, or folded by its pictures. */
+function UpdateBody({
+  brief,
+  children,
+}: {
+  brief: string;
+  children: ReactNode;
+}) {
+  const pictures = lonePictureCount(brief);
+  if (pictures >= 3)
+    return <UpdatePictures count={pictures}>{children}</UpdatePictures>;
+  return (
+    <div className="markdown-preview activity-note">
+      <Clamp
+        lines={updateClampLines(brief, 4)}
+        variant="quiet-disclosure"
+        expandLabel="Show full update"
+        revealFocused={revealFocusedInDetail}
+      >
+        {children}
+      </Clamp>
+    </div>
   );
 }
 
