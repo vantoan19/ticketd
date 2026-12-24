@@ -37,16 +37,16 @@
 .filters-menu-value,
 .filters-menu-count {
   min-width: 0;
-  max-width: 120px;
+  max-width: 140px;
   margin-left: auto;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
-.filters-menu-value {
-  padding-left: 16px;
-}
-.filters-menu-count {
-  padding-left: 16px;
+/* The value keeps one right edge beside the arrow. */
+:is(.filters-menu-value, .filters-menu-count) ~ svg {
+  margin-left: 0;
 }
 .filters-menu-dot {
   display: flex;
