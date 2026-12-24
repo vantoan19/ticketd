@@ -92,6 +92,6 @@ test("uses soft DESIGN.md §8 resting tick tokens and keeps gutter clear of stre
 
   const chatsCss = readFileSync(join(__dirname, "chats.css"), "utf8");
   expect(chatsCss).toMatch(
-    /\.chat-reading:has\(\.chat-outline-rail\)\s*\.chat-scroll\s*\{[^}]*padding-inline:\s*max\(var\(--chat-gutter\),\s*32px\)/,
+    /\.chat-reading:has\(\.chat-outline-rail\)\s*\.chat-scroll\s*\{[^}]*padding-inline-end:\s*max\(var\(--chat-gutter\),\s*32px\)/,
   );
 });

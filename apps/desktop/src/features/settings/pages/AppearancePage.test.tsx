@@ -77,7 +77,7 @@ test("Open tickets explains each layout and stores the choice for the next ticke
   });
   expect(
     within(beside).getByText(
-      "The list narrows so you can move with J and K while you read.",
+      "Move between tickets with J and K while you read.",
     ),
   ).toBeTruthy();
   expect(beside.getAttribute("aria-checked")).toBe("true");
@@ -85,9 +85,7 @@ test("Open tickets explains each layout and stores the choice for the next ticke
     name: /^Full width/,
   });
   expect(
-    within(full).getByText(
-      "The ticket takes the whole panel; Esc returns to the list.",
-    ),
+    within(full).getByText("Press Esc to return to the list."),
   ).toBeTruthy();
   fireEvent.click(full);
   expect(loadPreferences().openTickets).toBe("expanded");
@@ -136,6 +134,6 @@ test("the panel bar carries no note: a choice simply takes effect", () => {
   render(<AppearancePage />);
   expect(screen.queryByText("Changes apply right away")).toBeNull();
   expect(document.querySelector(".settings-page-lede")?.textContent).toBe(
-    "How ticketd looks on this computer.",
+    "Choose a theme and how tickets open on this computer.",
   );
 });

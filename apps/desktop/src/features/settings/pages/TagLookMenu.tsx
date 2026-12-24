@@ -1,4 +1,4 @@
-import { Ellipsis, Palette } from "lucide-react";
+import { Ellipsis, Palette } from "@/features/settings/icons";
 import { useState } from "react";
 import { cn } from "cn";
 import {

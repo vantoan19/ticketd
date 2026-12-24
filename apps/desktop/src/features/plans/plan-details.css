@@ -43,6 +43,10 @@
   width: 12px;
   height: 12px;
 }
+[data-plan-details-body] .main-details-empty {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
 .plan-details-meta {
   color: var(--muted-foreground);
   font-size: var(--text-ui);

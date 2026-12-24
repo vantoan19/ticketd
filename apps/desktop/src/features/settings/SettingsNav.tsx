@@ -1,6 +1,13 @@
 import { useEffect, useRef } from "react";
-import { ArrowLeft, ListChecks, X, type LucideIcon } from "lucide-react";
+import {
+  ArrowLeft,
+  ListChecks,
+  X,
+  type SettingsIcon,
+} from "@/features/settings/icons";
 import { IconButton } from "@/components/ui/icon-button";
+import { Kbd } from "@/components/ui/kbd";
+import { modifierKeyLabel } from "@/lib/platform";
 import { SearchInput } from "@/components/ui/search-input";
 import { Glide } from "@/components/ui/motion";
 import {
@@ -38,7 +45,7 @@ interface NavItem {
   id: SettingsPageId;
   label: string;
   group: SettingsGroup;
-  icon?: LucideIcon;
+  icon?: SettingsIcon;
   harness?: { id: string; markId?: string };
 }
 
@@ -137,6 +144,15 @@ export function SettingsNav({
     if (value.trim() && page !== "search") onSelect?.("search");
     else if (!value.trim() && page === "search") onSelect?.(cameFrom.current);
   };
+  // A short window scrolls the list: keep the open page's row in sight.
+  const list = useRef<HTMLElement>(null);
+  useEffect(() => {
+    list.current
+      ?.querySelector('[aria-current="page"]')
+      ?.scrollIntoView?.({ block: "nearest" });
+  }, [selected]);
+  // The chord SettingsView listens for.
+  const shortcutLabel = modifierKeyLabel() === "⌘" ? "⌘F" : "Ctrl+F";
   const sheetSearch = mobile && page === "search" && !!query.trim();
   const content = (
     <>
@@ -174,9 +190,14 @@ export function SettingsNav({
           value={query}
           onValueChange={changeQuery}
         />
+        {!query && !mobile && (
+          <span aria-hidden="true" className="settings-nav-search-key">
+            <Kbd>{shortcutLabel}</Kbd>
+          </span>
+        )}
       </div>
       {sheetSearch && <SettingsSearchResults />}
-      <nav aria-label="Settings sections" hidden={sheetSearch}>
+      <nav ref={list} aria-label="Settings sections" hidden={sheetSearch}>
         {setup && setupRow && (
           <div role="group" aria-label="Setup">
             <ul>

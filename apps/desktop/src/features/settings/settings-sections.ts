@@ -19,8 +19,8 @@ import {
   Terminal,
   Workflow,
   Zap,
-  type LucideIcon,
-} from "lucide-react";
+  type SettingsIcon,
+} from "@/features/settings/icons";
 
 export type SettingsGroup =
   "Settings" | "Preferences" | "Workspace" | "AI" | "Connections" | "Help";
@@ -49,7 +49,7 @@ export const SETTINGS_SECTIONS = [
     label: "Appearance",
     group: "Preferences",
     icon: Contrast,
-    job: "How ticketd looks on this computer.",
+    job: "Choose a theme and how tickets open on this computer.",
   },
   {
     id: "attention",
@@ -181,7 +181,7 @@ export const SETTINGS_SECTIONS = [
   id: string;
   label: string;
   group: SettingsGroup;
-  icon: LucideIcon;
+  icon: SettingsIcon;
   job: string;
 }[];
 
@@ -301,7 +301,7 @@ export function navSectionOf(page: SettingsPageId): SettingsSectionId | null {
 export interface SettingsPageMeta {
   group: string;
   label: string;
-  icon: LucideIcon;
+  icon: SettingsIcon;
   lede: string;
 }
 
@@ -335,7 +335,7 @@ export function sourceSection(
     id: `source-${provider}` as const,
     label: name,
     group: "Connections" as const,
-    icon: CircleDot as LucideIcon,
+    icon: CircleDot as SettingsIcon,
     iconSvg,
   };
 }

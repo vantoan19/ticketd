@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Plug } from "lucide-react";
+import { Plug } from "@/features/settings/icons";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { SettingsList } from "@/features/settings/layout/SettingsList";
 import { ProgramFacts } from "@/features/settings/sources/custom-source";

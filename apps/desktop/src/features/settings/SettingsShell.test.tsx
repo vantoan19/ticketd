@@ -198,7 +198,7 @@ test("every page opens with its title and one job line, and no page says changes
   render(<Settings />);
   await act(async () => {});
   const jobs: [string, string][] = [
-    ["Appearance", "How ticketd looks on this computer."],
+    ["Appearance", "Choose a theme and how tickets open on this computer."],
     ["Attention", "What reaches your Inbox, and when ticketd notifies you."],
     [
       "Terminal",

@@ -45,6 +45,7 @@ export function SettingsSection({
     >
       <SectionHeader
         level={level}
+        variant="settings"
         titleId={titleId}
         title={title}
         caption={caption}

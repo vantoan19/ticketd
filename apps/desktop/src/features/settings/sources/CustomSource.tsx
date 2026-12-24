@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CircleDot, Trash2 } from "lucide-react";
+import { CircleDot, Trash2 } from "@/features/settings/icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";

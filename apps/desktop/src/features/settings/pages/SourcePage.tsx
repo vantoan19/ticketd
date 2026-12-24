@@ -9,7 +9,7 @@ import {
 } from "@/features/settings/sources/CustomSource";
 import { SourceCard } from "@/features/settings/sources/SourceCard";
 import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
-import { CircleDot } from "lucide-react";
+import { CircleDot } from "@/features/settings/icons";
 import "@/features/settings/sources/sources.css";
 
 /**

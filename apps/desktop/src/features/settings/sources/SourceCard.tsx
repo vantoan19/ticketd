@@ -11,7 +11,13 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Field, FieldLabel } from "@/components/ui/field";
-import { AlignLeft, CircleDot, Link, RefreshCw, UserRound } from "lucide-react";
+import {
+  AlignLeft,
+  CircleDot,
+  Link,
+  RefreshCw,
+  UserRound,
+} from "@/features/settings/icons";
 import { CommandBlock } from "@/components/ui/command-block";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureDetails } from "@/components/ui/failure-alert";

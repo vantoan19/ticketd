@@ -288,9 +288,6 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.ticket-header-divider {
-  background: var(--hairline);
-}
 .ticket-header-title {
   border-inline-start: 1px solid var(--hairline);
   color: var(--muted-foreground);

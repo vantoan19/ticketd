@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink } from "@/features/settings/icons";
 import { workspaceClient } from "@/lib/api/workspace";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import {
