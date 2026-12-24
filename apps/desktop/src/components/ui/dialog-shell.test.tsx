@@ -35,8 +35,8 @@ test("a destructive confirm opens on Cancel and takes one of the three sizes", (
   const dialog = screen.getByRole("dialog", { name: "Move T-FV10 to Trash?" });
   expect(dialog.getAttribute("data-size")).toBe("sm");
   const close = within(dialog).getByRole("button", { name: "Close" });
-  expect(close.getAttribute("data-size")).toBe("icon-compact");
-  expect(close.parentElement?.className).toContain("top-4");
+  expect(close.getAttribute("data-size")).toBe("icon-sm");
+  expect(close.parentElement?.className).toContain("top-3");
   expect(document.activeElement).toBe(
     screen.getByRole("button", { name: "Cancel" }),
   );

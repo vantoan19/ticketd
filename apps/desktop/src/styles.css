@@ -131,8 +131,8 @@
   --text-ticket-title-tracking: -0.02em;
   --text-ticket-title-compact: 20px;
   --text-ticket-title-compact-line: 28px;
-  --text-ticket-report: var(--text-doc);
-  --text-ticket-report-line: var(--text-doc-line);
+  --text-ticket-report: var(--text-body);
+  --text-ticket-report-line: var(--text-body-line);
   --text-doc-title: var(--text-hero);
   --text-doc-title-line: var(--text-hero-line);
   --text-doc-title-tracking: var(--text-hero-tracking);
@@ -229,8 +229,8 @@
   --error-foreground: #b52729;
   /* Menus and pickers float over the shared docked surface. */
   --popover: var(--surface);
+  --scrim: rgb(17 19 24 / 19%);
   --scrim-soft: rgb(17 17 17 / 14%);
-  --scrim-blur: 8px;
   --popover-foreground: var(--foreground);
   /* Hover on selectable rows and cards: quieter than the --accent selection. */
   --hover: #f5f5f5;
@@ -571,8 +571,8 @@
   --tag-purple-tint: #362545;
   --surface: var(--background);
   --popover: #191919;
+  --scrim: rgb(0 0 0 / 47%);
   --scrim-soft: rgb(0 0 0 / 43%);
-  --scrim-blur: 8px;
   --hover: #232323;
   --tooltip: #2e2e2e;
   --tooltip-foreground: #f5f5f5;
@@ -805,22 +805,9 @@
   border-radius: var(--radius);
   font-size: var(--text-ui);
   font-weight: 400;
-  line-height: 14px;
-}
-.ui-button:is(
-  [data-size="compact"],
-  [data-size="compact-wrap"],
-  [data-size="compact-responsive"]
-) {
-  font-size: var(--text-meta);
   line-height: var(--text-ui-line);
 }
-.ui-button:where(
-  .ui-button-primary,
-  .ui-button-outline,
-  .ui-button-secondary,
-  .ui-button-ghost-destructive
-) {
+.ui-button:where(.ui-button-primary) {
   font-weight: 500;
 }
 .ui-button:focus-visible {
@@ -832,20 +819,12 @@
      Keep focus inside the row so clipping and selected neighbors cannot hide it. */
   outline-offset: var(--focus-outline-inset);
 }
-.ui-button.ui-button-compact-caption {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 400;
-}
 .ui-button-quiet,
 .ui-button-icon-quiet {
   min-height: 26px;
 }
 .ui-button.ui-button-quiet {
   gap: 5px;
-  font-size: var(--text-caption);
-  line-height: var(--text-preview-line);
-  font-weight: 500;
 }
 .ui-button.ui-button-heading-disclosure {
   min-height: var(--control-height);
@@ -857,9 +836,6 @@
 .ui-button.ui-button-quiet-disclosure {
   min-height: 22px;
   gap: 4px;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 500;
 }
 @media (pointer: coarse) {
   .ui-button.ui-button-heading-disclosure,
@@ -962,11 +938,11 @@
   background: var(--recessed);
   box-shadow: var(--shadow-border-base);
 }
-/* Board H: a blocked dialog primary keeps its #F2F2F2 fill with an inset 1px
-   ring and #8F8F8F text. */
+/* A blocked dialog primary keeps its recessed fill, a 1px ring and quiet
+   text. */
 .dialog-shell-footer .ui-button-primary:disabled,
 .dialog-shell-footer .ui-button-primary[aria-disabled="true"] {
-  color: var(--control-boundary);
+  color: var(--muted-foreground);
   box-shadow: inset 0 0 0 1px var(--border);
 }
 .ui-button-ghost:disabled,
@@ -1088,6 +1064,10 @@
 .ui-segmented :is([role="radio"], [role="tab"]) {
   font-size: var(--text-code);
   line-height: var(--text-ui-line);
+}
+.ui-segmented :is([role="radio"], [role="tab"]),
+.ui-segmented .ui-glide {
+  border-radius: calc(var(--radius) - 1px);
 }
 .ui-segmented .ui-glide {
   background: var(--segmented-thumb);
@@ -1258,7 +1238,7 @@
   box-shadow: inset 0 1px 0 var(--group-hairline);
 }
 .ui-overlay {
-  background: color-mix(in srgb, var(--background) 80%, transparent);
+  background: var(--scrim);
 }
 .ui-overlay[data-state="open"] {
   animation: palette-scrim var(--dur-3) var(--ease-out);
@@ -2178,14 +2158,14 @@ body:has([data-slot="dialog-overlay"])
   gap: 4px;
   max-width: 100%;
   height: 20px;
-  padding: 0 8px;
+  padding: 2px 8px;
   overflow: hidden;
   border-radius: var(--radius-pill);
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--input);
   color: var(--muted-foreground);
   font-size: var(--text-caption);
-  line-height: 20px;
+  line-height: var(--text-caption-line);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2205,8 +2185,7 @@ body:has([data-slot="dialog-overlay"])
 }
 .ui-badge-sm {
   height: 18px;
-  padding: 0 6px;
-  line-height: 18px;
+  padding: 1px 6px;
 }
 .ui-badge-filled {
   background: var(--recessed);
@@ -2221,7 +2200,7 @@ body:has([data-slot="dialog-overlay"])
 .ui-badge-doc {
   gap: 6px;
   height: 28px;
-  line-height: 28px;
+  padding-block: 6px;
   border-radius: var(--radius);
   color: var(--foreground);
 }
@@ -2248,7 +2227,8 @@ body:has([data-slot="dialog-overlay"])
 }
 .ui-reference {
   flex: none;
-  font-family: var(--font-mono);
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-code);
   font-weight: 400;
   line-height: var(--text-ui-line);
@@ -2258,8 +2238,9 @@ body:has([data-slot="dialog-overlay"])
 .ui-count {
   flex: none;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
 }
 .ui-section-header {
@@ -2280,16 +2261,8 @@ body:has([data-slot="dialog-overlay"])
   line-height: 20px;
   letter-spacing: -0.28px;
 }
-.detail-document .ui-section-header > h2 {
-  font-size: var(--text-doc);
-  font-weight: 600;
-  line-height: 22px;
-  letter-spacing: -0.22px;
-}
-:is(
-    .detail-document .ui-section-header > h2,
-    .ui-section-header[data-variant="compact"] > :is(h1, h2, h3, h4)
-  )
+.ui-section-header[data-variant="compact"]
+  > :is(h1, h2, h3, h4)
   > [data-slot="count"] {
   display: inline-flex;
   align-items: center;
@@ -3327,7 +3300,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   flex-shrink: 0;
   position: relative;
   z-index: 2;
-  box-shadow: inset 0 -1px 0 0 var(--header-boundary);
+  border-bottom: 1px solid var(--header-boundary);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -3341,11 +3314,11 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   color: var(--muted-foreground);
 }
 .ui-sheet .detail-header {
-  box-shadow: inset 0 -1px 0 var(--group-hairline);
+  border-bottom-color: var(--group-hairline);
 }
 /* Nothing selected: no band over the empty pane, only the hint below. */
 .detail-header[data-empty] {
-  box-shadow: none;
+  border-bottom-color: transparent;
 }
 .detail-header h1 {
   font-size: var(--text-ui);
@@ -3405,7 +3378,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   box-shadow: none;
   color: var(--foreground);
   font-size: var(--text-ticket-title);
-  font-weight: 600;
+  font-weight: 500;
   line-height: var(--text-ticket-title-line);
   letter-spacing: var(--text-ticket-title-tracking);
   text-wrap: pretty;
@@ -3428,7 +3401,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .detail-document > .detail-title {
   margin: 0;
   font-size: var(--text-ticket-title);
-  font-weight: 600;
+  font-weight: 500;
   line-height: var(--text-ticket-title-line);
   letter-spacing: var(--text-ticket-title-tracking);
   text-wrap: pretty;
@@ -3495,24 +3468,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   justify-content: space-between;
   gap: 12px;
 }
-.create-form {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 16px;
-}
-.create-form .ticket-properties {
-  margin: 0;
-}
-.create-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.create-actions small {
-  color: var(--muted-foreground);
-}
 
 /* Description and note content share a readable document surface. */
 .markdown-document {
@@ -3529,75 +3484,47 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
     min-height: var(--target-coarse);
   }
 }
-/* Chat replies use the same document role as descriptions, including their
-   Markdown root rather than only its parent. */
+/* A reply reads at the body size, Markdown root and progress notes included. */
 .chat-ai,
 .chat-ai .markdown-document {
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
 }
 .chat-ai .markdown-document code.inline-code {
   line-height: inherit;
 }
-/* Reply headings use the conversation's reading measure and gain emphasis
-   through weight. An expanded Chat gives the top heading more room. */
+.chat-ai .markdown-document strong {
+  font-weight: 600;
+}
 .chat-ai .markdown-document :where(h1, h2, h3, h4, h5, h6, p[data-bold-only]) {
   color: var(--foreground);
-  font-size: var(--text-doc);
-  font-weight: 600;
-  line-height: var(--text-doc-line);
+  font-size: var(--text-reading-heading);
+  font-weight: 500;
+  line-height: var(--text-reading-heading-line);
   letter-spacing: -0.01em;
 }
 .chat-ai
   .markdown-document
   > *
   + :is(h1, h2, h3, h4, h5, h6, p[data-bold-only]) {
-  margin-top: 20px;
-}
-.chat-ai .markdown-document > :is(h1, h2, h3) + * {
-  margin-top: 6px;
-}
-.chat-ai .markdown-document > :is(h4, h5, h6, p[data-bold-only]) + * {
-  margin-top: 4px;
+  margin-top: 28px;
 }
 .chat-ai
   .markdown-document
-  > :is(h1, h2, h3, h4, h5, h6)
-  + .markdown-table-scroll {
-  margin-top: 16px;
+  > :is(h1, h2, h3, h4, h5, h6, p[data-bold-only])
+  + * {
+  margin-top: 12px;
 }
-.chat-pane[data-expanded] .chat-ai .markdown-document {
-  font-size: var(--text-reading);
-  line-height: var(--text-reading-line);
+.chat-ai .markdown-document li + li {
+  margin-top: 4px;
 }
-/* Headings scale with the body in expanded Chat. */
-.chat-pane[data-expanded]
-  .chat-ai
-  .markdown-document
-  :is(h2, h3, h4, h5, h6, p[data-bold-only]) {
-  font-size: var(--text-reading);
-  line-height: var(--text-reading-line);
-}
-.chat-pane[data-expanded] .chat-ai .markdown-document h1 {
-  font-size: var(--text-reading-heading);
-  line-height: var(--text-reading-heading-line);
-}
-/* A progress note is the agent talking while it works: the working size, ink,
-   not the answer's. Its headings and expanded-pane sizes follow it. */
-.chat-turn-response .chat-ai,
-.chat-turn-response .chat-ai .markdown-document,
-.chat-pane[data-expanded] .chat-turn-response .chat-ai .markdown-document,
-.chat-turn-response
-  .chat-ai
-  .markdown-document
-  :where(h1, h2, h3, h4, h5, h6, p[data-bold-only]),
-.chat-pane[data-expanded]
-  .chat-turn-response
-  .chat-ai
-  .markdown-document
-  :is(h1, h2, h3, h4, h5, h6, p[data-bold-only]) {
+.chat-ai .markdown-document :is(th, td) {
+  padding-block: 12px;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+.chat-ai .markdown-document th {
+  font-weight: 500;
 }
 .markdown-document > * + * {
   margin-top: 12px;
@@ -4245,6 +4172,9 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   max-height: calc(100dvh - var(--dialog-top) - 16px);
   overflow-y: auto;
 }
+.ui-dialog[data-size="default"] {
+  border-radius: var(--radius-tray);
+}
 .ui-dialog[data-size="sm"] {
   width: min(480px, calc(100vw - 32px));
 }
@@ -4404,31 +4334,70 @@ html[data-input="pointer"] .sidebar-nav button:focus-visible {
   min-height: 0;
   overflow-y: auto;
 }
-.ui-dialog[data-size="sm"] {
-  & [data-slot="dialog-shell-header"] {
-    padding-block-start: 16px;
-    padding-inline-start: 20px;
-  }
-  & [data-slot="dialog-title"] {
-    font-size: var(--text-reading);
-    line-height: var(--text-doc-line);
-    letter-spacing: normal;
-  }
-  & [data-slot="dialog-description"] {
-    font-size: var(--text-meta);
-    line-height: var(--text-meta-line);
-  }
-  & .dialog-shell-body {
-    padding: 12px 20px 16px;
-  }
+/* One inset for every dialog: 16px, a 16/24 title, fields as 32px recessed
+   wells, a hairline above the footer. */
+.dialog-shell-header {
+  padding: 16px 48px 0 16px;
 }
-/* Transparent F2 Edge-to-Edge Hairline footer: one note slot beside Cancel
-   and the primary. */
+.dialog-shell-header:only-child,
+.dialog-shell-header:has(+ .dialog-shell-footer) {
+  padding-block-end: 16px;
+}
+.dialog-shell-header [data-slot="dialog-title"] {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  font-weight: 500;
+  letter-spacing: normal;
+}
+.dialog-shell-header [data-slot="dialog-description"] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.dialog-shell-body {
+  padding: 16px;
+}
+.dialog-shell-body [data-slot="field-label"] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+}
+:where(.dialog-shell-body)
+  :is(input.ui-input, textarea.ui-input, .ui-select):where(
+    :not([data-variant])
+  ) {
+  background: var(--recessed);
+  box-shadow: none;
+}
+:where(.dialog-shell-body)
+  :is(input.ui-input, .ui-select):where(:not([data-variant])) {
+  height: 32px;
+  padding-inline: 8px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+:where(.dialog-shell-body) .ui-select:where(:not([data-variant])) {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+:where(.dialog-shell-body) textarea.ui-input:where(:not([data-variant])) {
+  min-height: 72px;
+  padding: 6px 8px;
+}
+/* Transparent footer under a hairline: one note slot beside Cancel and the
+   primary. */
 .dialog-shell-footer {
   min-height: 56px;
-  padding: 11px 20px;
+  padding: 12px 16px;
   background: transparent;
-  box-shadow: inset 0 1px 0 var(--group-hairline);
+  border-top: 1px solid var(--group-hairline);
+}
+.dialog-shell-footer .ui-button {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.dialog-shell-footer
+  .ui-button:not(.ui-button-primary, .ui-button-destructive) {
+  font-weight: 400;
 }
 .ui-dialog [data-slot="dialog-title"][data-has-lead] {
   display: inline-flex;
@@ -4442,8 +4411,8 @@ html[data-input="pointer"] .sidebar-nav button:focus-visible {
 }
 .dialog-shell-note {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   text-align: right;
   text-wrap: pretty;
 }
@@ -4509,6 +4478,15 @@ kbd,
 [data-slot="kbd"] {
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
+}
+
+:is(.detail-header, .ui-pane-header) .ui-button[data-size="sm"] {
+  padding-inline: 8px;
+}
+
+/* A header's quiet actions use the icon ink; hover and pressed states outrank it. */
+:where(.detail-header, .ui-pane-header) .ui-button-ghost {
+  color: var(--icon-foreground);
 }
 
 /* Compact header controls retain the pane's existing height and position. */
@@ -4599,22 +4577,12 @@ kbd,
   background: var(--popover);
   overflow: hidden;
 }
-/* The palette and modal Capture use the shared dialog motion and soft scrim. */
+/* Search, create and Capture dim less than a confirm does. */
 .ui-overlay:has(+ .ui-dialog[data-size="palette"]),
-.ui-overlay[data-surface="modal-capture"] {
+.ui-overlay:is([data-surface="create"], [data-surface="modal-capture"]) {
   background: var(--scrim-soft);
 }
-/* WebKit can leave a backdrop filter unpainted. Blur the app underneath
-   Capture directly, outside the portalled scrim, dialog, and menus. */
-body:has(> .ui-overlay[data-surface="modal-capture"]) > #root {
-  transition: filter var(--dur-exit) var(--ease-in);
-}
-body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
-  > #root {
-  filter: blur(var(--scrim-blur));
-  transition-duration: var(--dur-3);
-  transition-timing-function: var(--ease-out);
-}
+
 @keyframes palette-scrim {
   from {
     opacity: 0;
@@ -5470,64 +5438,62 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 }
 
 /* S06 and S09 share the shell while retaining their own fixed bands. */
-.ui-dialog[data-surface="create"],
 .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"]) {
   --dialog-top: 96px;
-  box-shadow: var(--shadow-modal);
-}
-.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"]) {
   width: min(560px, calc(100vw - 32px));
   background: var(--popover);
 }
 .ui-dialog[data-surface="modal-capture"] {
   width: min(760px, calc(100vw - 32px));
 }
+/* New ticket stands in the middle of the window. */
+.ui-dialog[data-surface="create"] {
+  --dialog-top: 16px;
+  top: 50%;
+  translate: -50% -50%;
+  transform-origin: 50% 50%;
+  max-height: calc(100dvh - 32px);
+  width: min(640px, calc(100vw - 32px));
+}
 :where(.ui-dialog[data-surface="create"]) {
   /* Excluding size properties cancels the glide; theme colors still win. */
   transition-property: none;
 }
-.ui-dialog[data-surface="create"] {
-  width: min(560px, calc(100vw - 32px));
-}
 .ui-dialog[data-surface="create"][data-resizing] {
   /* Expand and collapse glide, and only then: a window resize must not (the
-     dialog sets data-resizing for the length of the spring). The top anchor
-     stays, so it never re-centres vertically. Height between auto and a length
-     interpolates where the webview supports interpolate-size; elsewhere it
-     snaps, as it did. */
+     dialog sets data-resizing for the length of the spring). Height between
+     auto and a length interpolates where the webview supports
+     interpolate-size; elsewhere it snaps, as it did. */
   interpolate-size: allow-keywords;
   transition:
     width var(--spring-smooth-t) var(--spring-smooth),
     height var(--spring-smooth-t) var(--spring-smooth);
 }
 .ui-dialog[data-surface="create"][data-expanded] {
-  width: min(760px, calc(100vw - 32px));
-  height: calc(100dvh - var(--dialog-top) - 16px);
+  width: min(880px, calc(100vw - 32px));
+  height: min(800px, calc(100dvh - 32px));
 }
 .dialog-shell-compact-header {
   height: 48px;
   flex: none;
   display: flex;
   align-items: center;
-  padding: 0 96px 0 20px;
+  padding: 0 96px 0 16px;
   box-shadow: inset 0 -1px 0 var(--group-hairline);
 }
 .dialog-shell-compact-header [data-slot="dialog-title"] {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
   font-weight: 500;
   letter-spacing: normal;
 }
 .dialog-shell-compact-actions {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  top: 10px;
+  right: 12px;
   display: flex;
   align-items: center;
-  gap: 4px;
-}
-.ui-dialog[data-surface="create"] .dialog-shell-body {
-  padding: 16px 20px;
+  gap: 2px;
 }
 .ui-dialog[data-surface="create"][data-expanded] .dialog-shell-body {
   flex: 1;
@@ -5561,29 +5527,6 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
 .ui-input[data-variant="capture-title"] {
   height: 26px;
 }
-.create-form [data-slot="field-label"] {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 400;
-  color: var(--muted-foreground);
-}
-.create-description {
-  background: transparent;
-  box-shadow: none;
-}
-.create-description:focus-within {
-  outline: none;
-}
-.create-description .markdown-editor {
-  --text-editor: var(--text-meta);
-  --text-editor-line: var(--text-meta-line);
-  background: transparent;
-  box-shadow: none;
-}
-.create-description .rich-document {
-  min-height: 32px;
-  padding: 4px 0 0;
-}
 .ui-dialog[data-surface="capture"] .markdown-editor,
 .ui-dialog[data-surface="modal-capture"] .markdown-editor {
   --text-editor: var(--text-doc);
@@ -5595,15 +5538,6 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   .rich-document {
   padding: 0;
   min-height: 24px;
-}
-.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
-  .dialog-shell-compact-header {
-  height: 40px;
-  padding-left: 16px;
-}
-.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
-  .dialog-shell-compact-actions {
-  top: 4px;
 }
 @media (max-width: 480px) {
   /* Share the first row with the actions while keeping their tab order. */
@@ -5638,15 +5572,6 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
     text-wrap: pretty;
     overflow-wrap: anywhere;
   }
-}
-.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
-  .dialog-shell-body {
-  padding: 12px 20px 18px;
-}
-.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
-  .dialog-shell-footer {
-  min-height: 48px;
-  padding: 10px 16px;
 }
 .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
   .document-main {
@@ -5701,8 +5626,6 @@ body:has(> .ui-overlay[data-surface="modal-capture"][data-state="open"])
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
 }
 .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
   .dialog-shell-note {

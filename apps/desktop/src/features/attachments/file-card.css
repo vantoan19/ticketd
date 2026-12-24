@@ -165,12 +165,6 @@ img.file-card-still[data-paper] {
   overflow-wrap: anywhere;
   white-space: normal;
 }
-.file-card-meta {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .file-card-action {
   position: absolute;
   top: 8px;

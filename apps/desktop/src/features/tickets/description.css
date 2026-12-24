@@ -73,8 +73,8 @@
   }
 }
 .editor-body {
-  --text-editor: var(--text-doc);
-  --text-editor-line: var(--text-doc-line);
+  --text-editor: var(--text-body);
+  --text-editor-line: var(--text-body-line);
   margin-top: 16px;
 }
 /* The rich editor's 12px padding puts its frame outside the reading column. */

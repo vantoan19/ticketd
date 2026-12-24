@@ -483,7 +483,7 @@ function RecoveredCreateTicketDialog({
       busy={pending}
       preventDismiss={!!completedCreation}
     >
-      <div className="create-form flex flex-col gap-4">
+      <div className="create-form">
         <fieldset disabled={fieldsLocked} className="contents">
           <Field data-disabled={fieldsLocked}>
             <FieldLabel htmlFor="create-title" className="sr-only">
@@ -532,7 +532,7 @@ function RecoveredCreateTicketDialog({
                 key={editorGeneration}
                 recoveryOwner="new-ticket"
                 label="Description"
-                placeholder="Markdown works here; type / for blocks."
+                placeholder="Add a description or type / for blocks"
                 readOnly={fieldsLocked}
                 // The quick-composer chrome: its controls are always in
                 // place, so focusing the field never moves the form (C-04).

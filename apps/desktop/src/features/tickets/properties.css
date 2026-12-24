@@ -371,3 +371,18 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Rail disclosure marks are small. */
+.ticket-detail
+  .ticket-detail-rail
+  :is(
+    .ticket-rail-heading button,
+    .ui-section-header h2 button,
+    .rail-row-trailing,
+    .ui-disclosure-trigger,
+    .ticket-rail-chat-row [data-slot="dropdown-menu-trigger"]
+  )
+  > svg:is(svg, :last-child) {
+  width: 12px;
+  height: 12px;
+}

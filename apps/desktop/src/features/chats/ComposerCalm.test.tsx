@@ -224,7 +224,7 @@ test("bottom tray uses pure --surface with a 28px scroll fade on .chat-reading a
     /\.chat-reading:has\(\.chat-jump\[data-shown\]\)::after \{[^}]*bottom: 40px;/,
   );
   expect(chatsCss).toMatch(
-    /\.chat-scroll \{[^}]*padding: var\(--chat-top-padding\) var\(--chat-gutter\) 28px;[^}]*scroll-padding-bottom: 28px;/,
+    /\.chat-scroll \{[^}]*padding: var\(--chat-top-padding\) var\(--chat-gutter\) 12px;[^}]*scroll-padding-block: 16px;/,
   );
   expect(chatsCss).toMatch(/\.chat-jump \{[^}]*z-index: 3;/);
   expect(chatsCss).toMatch(/\.chat-tray \.chat-composer \{[^}]*z-index: auto;/);

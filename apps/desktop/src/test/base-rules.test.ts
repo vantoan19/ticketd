@@ -206,8 +206,8 @@ it("DialogShell uses the transparent F2 Edge-to-Edge Hairline footer and 1px com
     rule.selectors.includes(".dialog-shell-footer"),
   );
   expect(footer?.body).toContain("background: transparent");
-  expect(footer?.body).toContain("inset 0 1px 0 var(--group-hairline)");
-  expect(footer?.body).toContain("padding: 11px 20px");
+  expect(footer?.body).toContain("border-top: 1px solid var(--group-hairline)");
+  expect(footer?.body).toContain("padding: 12px 16px");
 
   const compactHeader = rules.find((rule) =>
     rule.selectors.includes(".dialog-shell-compact-header"),

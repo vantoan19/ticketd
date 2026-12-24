@@ -15,6 +15,8 @@
   line-height: var(--text-ui-line);
 }
 .chat-plan-title {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   font-weight: 500;
 }
 .chat-plan-note {
@@ -23,6 +25,9 @@
 }
 .chat-plan-steps {
   list-style: none;
+}
+.chat-plan-steps li[data-done] {
+  color: var(--muted-foreground);
 }
 .chat-plan-steps li > svg {
   color: var(--muted-foreground);
@@ -65,8 +70,8 @@
 }
 .chat-file-counts {
   font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
   font-weight: 400;
   font-variant-ligatures: none;
   font-variant-numeric: tabular-nums;
@@ -92,6 +97,7 @@ button.chat-file-main:focus-visible {
   color: var(--foreground);
   font-family: var(--font-mono);
   font-size: var(--text-code);
+  line-height: var(--text-code-line);
   font-weight: 400;
   white-space: nowrap;
 }
@@ -140,17 +146,13 @@ div.chat-file-main .chat-file-path {
   box-shadow: inset 0 0 0 1px var(--group-hairline);
 }
 .chat-pane .chat-brief-text {
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
-}
-.chat-pane[data-expanded] .chat-brief-text {
-  font-size: var(--text-reading);
-  line-height: var(--text-reading-line);
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
 }
 .chat-pane .chat-steps,
 .chat-pane .chat-fold {
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 400;
   color: var(--muted-foreground);
 }
@@ -165,15 +167,12 @@ button.chat-files-summary.chat-steps {
   border-radius: var(--radius-card);
   background: var(--surface);
   box-shadow: var(--shadow-border-base);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
 }
 button.chat-files-summary.chat-steps:hover {
   background: var(--hover);
 }
 .chat-files-summary-label {
   color: var(--foreground);
-  font-weight: 500;
 }
 .step-detail-box {
   border-radius: var(--radius-card);
@@ -226,8 +225,8 @@ button.web-source-pill:hover {
   border-radius: var(--radius-card);
   background: var(--error-surface);
   color: var(--error-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .chat-pane .chat-records {
   color: var(--muted-foreground);

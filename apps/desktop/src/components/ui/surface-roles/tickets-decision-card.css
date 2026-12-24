@@ -17,7 +17,7 @@
 .ticket-decision-card.ui-card[data-latest] {
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
-  background: color-mix(in srgb, var(--card), var(--recessed) 32%);
+  background: color-mix(in srgb, var(--card), var(--recessed) 45%);
   box-shadow: none;
 }
 
@@ -42,8 +42,16 @@
 }
 
 .ticket-latest-actions .ticket-report-proof .ui-button {
-  color: var(--muted-foreground);
-  font-weight: 500;
+  color: var(--secondary-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
+.ticket-latest-actions .ticket-report-proof .ui-button > svg:first-child {
+  color: var(--icon-positive);
+}
+.ticket-latest-actions .ticket-report-proof .ui-button .text-muted-foreground {
+  color: inherit;
 }
 
 .ticket-decision-lip {
@@ -69,25 +77,25 @@
 
 .ticket-report-byline {
   color: var(--disabled-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 
 .ticket-report-state {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 8px;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 500;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
   white-space: nowrap;
 }
 
 .ticket-report-review-heading {
   color: var(--foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 500;
 }
 
@@ -95,8 +103,8 @@
 .ticket-report-proof .ui-button:not(.ui-button-quiet-disclosure),
 .ticket-review-ribbon-actions .ui-button,
 .ticket-decision-lip [data-slot="button"] {
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 
 .ticket-report-meta .ui-button:not(.ui-button-attention),
@@ -117,7 +125,7 @@
 }
 .ticket-open-checks {
   color: var(--muted-foreground);
-  font-size: var(--text-meta);
+  font-size: var(--text-ui);
   line-height: var(--text-preview-line);
 }
 
@@ -126,8 +134,8 @@
   box-shadow: inset 0 -1px 0 var(--hairline);
   border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
   color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 
 .ticket-review-ribbon-who {
@@ -159,7 +167,11 @@
 .ticket-decision-report .markdown-document {
   font-size: var(--text-ticket-report);
   line-height: var(--text-ticket-report-line);
-  letter-spacing: -0.008em;
+}
+.ticket-decision-report .ticket-report-lead .markdown-document {
+  font-size: var(--text-reading);
+  font-weight: 500;
+  line-height: var(--text-reading-line);
 }
 
 .ticket-decision-card
