@@ -73,6 +73,8 @@ test("choices persist and unknown stored values fall back to defaults", () => {
     planLastLook: {},
     ticketRows: "simple",
     sidebar: "auto",
+    sidebarGroups: {},
+    sidebarOpened: {},
     followCreated: true,
     notifyChats: true,
     attachmentDetails: false,

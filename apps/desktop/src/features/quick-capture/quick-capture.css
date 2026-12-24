@@ -398,6 +398,10 @@ html.qc-window body {
   font-weight: 500;
 }
 
+.qc-footer-right .ui-button:disabled kbd {
+  opacity: 1;
+}
+
 .qc-permission {
   display: flex;
   flex-wrap: wrap;

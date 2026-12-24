@@ -36,8 +36,8 @@ export const WIDTH_PANES = [
 
 /** The `max-width` breakpoints the stylesheets use, in px (inclusive). */
 const MAX = [
-  300, 365, 400, 419, 420, 450, 459, 460, 470, 479, 480, 509, 510, 519, 599,
-  600, 619, 640, 700, 719, 728, 740, 760, 773, 799, 850, 860, 879, 999,
+  300, 365, 400, 419, 420, 430, 450, 459, 460, 470, 479, 480, 509, 510, 519,
+  599, 600, 619, 640, 700, 719, 728, 740, 760, 773, 799, 850, 860, 879, 999,
 ];
 /** The `min-width` breakpoints the stylesheets use, in px (inclusive). */
 const MIN = [760];

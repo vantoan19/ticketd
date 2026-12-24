@@ -21,6 +21,10 @@ const preferencesSchema = z.object({
   planLastLook: z.record(z.string(), z.iso.datetime()).catch({}),
   /** `auto` follows the window width until the person folds or opens it. */
   sidebar: z.enum(["auto", "folded", "open"]).catch("auto"),
+  /** Which long sidebar groups are open, by group. */
+  sidebarGroups: z.record(z.string(), z.boolean()).catch({}),
+  /** When each Project and Plan was last opened here, by id. */
+  sidebarOpened: z.record(z.string(), z.number()).catch({}),
   ticketRows: z.enum(["detailed", "simple"]).catch("simple"),
   followCreated: z.boolean().catch(true),
   /** Settings > Attention > Chat notifications. On by default; it takes effect once notifications are allowed. */
@@ -62,6 +66,8 @@ const DEFAULTS: Preferences = {
   planListDone: {},
   planLastLook: {},
   sidebar: "auto",
+  sidebarGroups: {},
+  sidebarOpened: {},
   ticketRows: "simple",
   followCreated: true,
   notifyChats: true,
@@ -193,6 +199,12 @@ export function setPreference<K extends keyof Preferences>(
   }
   listeners.forEach((listener) => listener());
   return true;
+}
+
+/** Remembers that a Project or Plan was opened, for the sidebar's order. */
+export function rememberOpened(id: string) {
+  const { sidebarOpened } = getSnapshot();
+  setPreference("sidebarOpened", { ...sidebarOpened, [id]: Date.now() });
 }
 
 /** Keep the Done disclosure usable for this session when storage fails. */
