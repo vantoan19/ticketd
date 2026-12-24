@@ -54,6 +54,8 @@ import type {
   QuestionDrafts,
 } from "@/features/chats/question-drafts";
 import { requestChoices as choices } from "@/features/chats/dock-focus";
+import { QuestionParts } from "@/features/chats/QuestionParts";
+import { answeredCount } from "@/features/chats/question-parts";
 import {
   approvalTitleParts,
   askerOf,
@@ -267,6 +269,10 @@ function Request({
   const exact = command
     ? undefined
     : (request.command ?? (structured ? request.subject : undefined));
+  const parts = question ? request.parts : undefined;
+  const answeredParts = parts
+    ? answeredCount(parts, answerDraft?.parts)
+    : undefined;
   const submit = (answer: RequestAnswer) => {
     if (!questionDrafts.begin(request.id, answer, answerInComposer)) return;
     const origin = document.activeElement;
@@ -482,6 +488,11 @@ function Request({
           />
         </span>
       )}
+      {parts && parts.length > 1 && (
+        <span className="chat-request-age shrink-0">
+          {answeredParts} of {parts.length} answered
+        </span>
+      )}
       {count > 1 && (
         <span className="chat-request-pager">
           <span className="chat-request-count">
@@ -522,6 +533,7 @@ function Request({
     <Rise
       role="group"
       data-request={request.request}
+      data-parts={parts ? "" : undefined}
       data-compact-approval={compactApproval ? "" : undefined}
       aria-labelledby={
         command && request.subject
@@ -540,6 +552,20 @@ function Request({
           return;
         }
         const list = choices(event.currentTarget);
+        // A question in parts moves through its own rows; from its title the
+        // keys still reach the open part.
+        if (parts) {
+          const digit = /^[1-9]$/.test(event.key);
+          const choice =
+            list[
+              digit ? Number(event.key) - 1 : event.key === "ArrowDown" ? 0 : -1
+            ];
+          if (event.target !== title.current || !choice) return;
+          event.preventDefault();
+          choice.focus();
+          if (digit) choice.click();
+          return;
+        }
         const at = list.indexOf(event.target as HTMLButtonElement);
         // Opening an approval from Inbox or a notification focuses its title
         // so the request is announced before the person chooses an answer.
@@ -564,7 +590,25 @@ function Request({
         }
       }}
     >
-      {question ? (
+      {parts ? (
+        <>
+          {header}
+          {request.reason && (
+            <p id={reasonId} className="chat-request-reason chat-parts-reason">
+              <CodeSpans text={request.reason} />
+            </p>
+          )}
+          <QuestionParts
+            parts={parts}
+            draft={answerDraft?.parts}
+            sending={sending !== null}
+            onDraft={(next) => questionDrafts.setParts(request.id, next)}
+            onSend={(answers) => submit({ answers })}
+            onLeave={onLeave}
+          />
+          {error && <FailureAlert size="compact" failure={error} />}
+        </>
+      ) : question ? (
         <>
           {header}
           <div className="chat-request-body">

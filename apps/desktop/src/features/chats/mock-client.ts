@@ -1991,7 +1991,15 @@ export function createMockChatClient(
         // As the host: an approval's decision is told on its step.
         folded: request.request === "approval",
         ...(request.request === "question" && {
-          answer: option?.label ?? ("text" in answer ? answer.text : ""),
+          answer:
+            option?.label ??
+            ("text" in answer
+              ? answer.text
+              : "answers" in answer
+                ? answer.answers
+                    .map((part) => part.values.join(", "))
+                    .join("\n")
+                : ""),
         }),
         resolved_at: now,
       });

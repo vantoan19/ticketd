@@ -1500,7 +1500,9 @@ export function requestLabel(
   /** The sub-agent that asks: an approval's title begins with its name. */
   asker?: string,
 ) {
-  if (request.request === "question") return request.subject || request.title;
+  // Several parts carry their own words; the subject only runs them together.
+  if (request.request === "question")
+    return (!request.parts && request.subject) || request.title;
   const heading = approvalTitleParts(request.title, asker)
     .filter(Boolean)
     .join(" ");
