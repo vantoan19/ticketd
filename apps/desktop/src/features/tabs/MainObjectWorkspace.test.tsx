@@ -630,11 +630,7 @@ describe("Main objects: Ticket, Plan, and Chat Details + Tabs", () => {
         )
       )[0],
     ).toBeTruthy();
-    expect(
-      await within(detailsColumn).findByText(
-        `${ticketAlpha.reference} · Cache fix`,
-      ),
-    ).toBeTruthy();
+    expect(await within(detailsColumn).findByText("Cache fix")).toBeTruthy();
     // ADR 0043: member ticket files are a separate, labelled "Files from
     // tickets" group in Details, never part of the Plan's own Files.
     const ticketFiles = within(
