@@ -190,6 +190,14 @@
   min-height: 32px;
 }
 
+.ui-dialog:has(.link-ticket-dialog) .dialog-shell-footer {
+  border-top-color: var(--border);
+}
+
+.ui-dialog:has(.link-ticket-dialog) .dialog-shell-form > div:has(> button) {
+  top: 14px;
+}
+
 .ui-dialog:has(.link-ticket-dialog) .dialog-shell-note {
   text-align: left;
 }

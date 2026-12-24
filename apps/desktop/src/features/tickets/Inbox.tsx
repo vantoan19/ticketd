@@ -1470,7 +1470,7 @@ function InboxContent({
           <ConflictReview
             conflict={reviewing}
             onClose={() => setReviewing(null)}
-            onResolved={() => refreshReviewedConflict(reviewing)}
+            onResolved={refreshReviewedConflict}
           />
         )}
       </div>

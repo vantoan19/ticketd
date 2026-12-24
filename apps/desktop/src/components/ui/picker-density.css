@@ -122,3 +122,8 @@
     min-height: var(--target-coarse);
   }
 }
+
+/* A choice row reads at the list's own line, also where the row is tall. */
+[data-choice-size] [data-slot="command-item"] {
+  line-height: var(--text-ui-line);
+}

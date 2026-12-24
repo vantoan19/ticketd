@@ -45,24 +45,43 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  container: auto-agent / inline-size;
 }
 .agent-column {
   display: flex;
   flex-direction: column;
-  gap: 28px;
-  max-width: 640px;
+  gap: 16px;
+  max-width: 720px;
   margin: 0 auto;
-  padding: 24px 32px 48px;
+  padding: 40px 24px 64px;
 }
 .agent-field {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
+/* A short value sits beside its name. */
+.agent-field:has(> input.ui-input),
+.agent-field:has(> [role="radiogroup"]) {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 12px;
+}
+.agent-field > .agent-hint {
+  grid-column: 1 / -1;
+}
+/* What is written or listed takes the whole column, further down. */
+.agent-field:has(> textarea),
+.agent-field:has(> .settings-list) {
+  gap: 12px;
+  margin-top: 32px;
+}
 .agent-label {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
+  gap: 4px 8px;
   font-size: var(--text-ui);
   font-weight: 500;
   line-height: var(--text-ui-line);
@@ -71,37 +90,106 @@
 .agent-hint {
   margin: 0;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
+  font-size: var(--text-ui);
   font-weight: 400;
-  line-height: var(--text-caption-line);
+  line-height: var(--text-ui-line);
 }
 .agent-hint-error {
   color: var(--error-foreground);
 }
-/* A tool or a limit: one line, the note giving way before the name does. */
+.agent-column .ui-input {
+  height: 32px;
+  min-height: 28px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: none;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-field > input.ui-input {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.agent-column textarea.ui-input {
+  height: auto;
+  min-height: 96px;
+  max-height: 40vh;
+  padding: 8px 12px;
+  resize: vertical;
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+.agent-column .ui-input::placeholder {
+  color: var(--disabled-foreground);
+}
+.agent-column .ui-input:is(:hover, :focus) {
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.agent-column [role="radiogroup"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.agent-column [data-slot="choice-tile"] {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--background);
+  box-shadow: none;
+}
+.agent-column [data-slot="choice-tile"]:hover {
+  background: var(--hover);
+}
+.agent-column [data-slot="choice-tile"][data-state="checked"] {
+  border-color: var(--foreground);
+}
+.agent-column [data-slot="choice-tile"] > span {
+  align-items: center;
+  width: 100%;
+  gap: 8px;
+}
+.agent-column [data-slot="choice-tile"] > span > span:last-child {
+  flex: 1;
+  flex-flow: row wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.agent-column [data-slot="choice-tile"] > span > span:last-child > span {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-column [data-slot="choice-tile-radio"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+.agent-column .settings-list {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--background);
+  box-shadow: none;
+}
+/* A tool or a limit: one line, the note wrapping before the name does. */
 .agent-tool {
   display: grid;
-  grid-template-columns: 168px minmax(0, 1fr) auto;
+  grid-template-columns: 152px minmax(0, 1fr) auto;
   align-items: center;
-  column-gap: 12px;
-  min-height: 48px;
-  padding: 6px 16px;
+  gap: 4px 12px;
+  min-height: 44px;
+  padding: 6px 12px;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
 .agent-tool + .agent-tool {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--hairline);
 }
 .agent-tool-title {
   font-weight: 500;
 }
 .agent-tool-desc {
-  overflow: hidden;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .agent-tool-control {
   display: inline-flex;
@@ -111,10 +199,109 @@
   grid-column: 1 / -1;
   padding: 2px 0 6px;
 }
+.agent-tool .ui-input {
+  height: 28px;
+}
+.agent-column .settings-list-footer {
+  padding: 8px 12px;
+  border-top: 1px solid var(--hairline);
+  background: var(--recessed);
+}
+.agent-column .settings-list-footer-text {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  white-space: normal;
+}
+.agent-column [data-slot="switch"] {
+  width: 32px;
+  height: 28px;
+}
+.agent-column [data-slot="switch-track"] {
+  width: 30px;
+  height: 18px;
+}
+.agent-column [data-slot="switch-track"] {
+  box-shadow: 0 0 0 1px var(--input);
+}
+.agent-column [data-state="checked"] > [data-slot="switch-track"] {
+  background: var(--primary);
+  box-shadow: none;
+}
+.agent-column [data-slot="switch-thumb"] {
+  width: 14px;
+  height: 14px;
+  background: var(--control-boundary);
+  box-shadow: none;
+}
+.agent-column [data-slot="switch-thumb"][data-state="checked"] {
+  background: var(--primary-foreground);
+}
+.agent-column
+  [data-slot="switch"][data-state="checked"]
+  [data-slot="switch-thumb"] {
+  translate: 12px;
+}
+.agent-column .agent-standing [data-slot="status-dot"] {
+  --status-dot-size: 8px;
+}
 .agent-standing {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+}
+/* Deleting is offered quietly; the dialog that follows is what warns. */
+.chat-pane:has(> .agent-form)
+  > .detail-header
+  button[data-variant="destructive"] {
+  gap: 8px;
+  margin-inline-end: 4px;
+  padding: 0 12px;
+  border: 1px solid var(--input);
+  background: transparent;
+  color: var(--foreground);
+  font-weight: 400;
+}
+.chat-pane:has(> .agent-form)
+  > .detail-header
+  button[data-variant="destructive"]
+  svg {
+  width: 16px;
+  height: 16px;
+}
+@container auto-agent (max-width: 600px) {
+  .agent-column {
+    padding: 16px;
+  }
+  .agent-field:has(> input.ui-input),
+  .agent-field:has(> [role="radiogroup"]) {
+    display: flex;
+    align-items: stretch;
+  }
+  .agent-column [data-slot="choice-tile"] > span {
+    align-items: flex-start;
+  }
+  .agent-column [data-slot="choice-tile-radio"] {
+    margin-top: 3px;
+  }
+  .agent-column [data-slot="choice-tile"] > span > span:last-child {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  .agent-tool {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 8px;
+    padding: 8px 12px;
+  }
+  .agent-tool-desc {
+    grid-row: 2;
+    grid-column: 1;
+  }
+  .agent-tool-control {
+    grid-row: 1 / 3;
+    grid-column: 2;
+  }
 }
 
 /* --- The lists of Automations, agents and runs (Desktop 73). --- */
@@ -1151,7 +1338,7 @@
   [data-state="checked"]
   [data-slot="switch-thumb"] {
   background: var(--primary-foreground);
-  transform: translateX(12px);
+  translate: 12px;
 }
 
 /* The marks of the runs list, and a state that is never cut before its

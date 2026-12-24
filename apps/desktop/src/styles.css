@@ -535,6 +535,9 @@
   --syntax-number: #0550ae;
   --syntax-comment: #656d76;
   --syntax-title: #953800;
+  /* Darker where a line can be green or red, and for null, true and false. */
+  --syntax-keyword-diff: #713bc4;
+  --syntax-comment-diff: #555e68;
 }
 
 /*
@@ -654,6 +657,8 @@
   --syntax-number: #79c0ff;
   --syntax-comment: #9da7b1;
   --syntax-title: #ffa657;
+  --syntax-keyword-diff: #d2a8ff;
+  --syntax-comment-diff: #9da7b1;
 }
 
 @theme inline {
@@ -3755,6 +3760,13 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 }
 :is(.markdown-code-block, .chat-unified-diff) .hljs-comment {
   color: var(--syntax-comment);
+}
+.markdown-code-block .hljs-literal,
+.diff-line-row .diff-line-code :is(.hljs-keyword, .hljs-literal) {
+  color: var(--syntax-keyword-diff);
+}
+.diff-line-row .diff-line-code .hljs-comment {
+  color: var(--syntax-comment-diff);
 }
 .markdown-block-toolbar {
   display: flex;

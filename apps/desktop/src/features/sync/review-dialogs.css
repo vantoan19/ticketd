@@ -1,6 +1,11 @@
 /* The sync reviews and confirms: a fixed head and foot around the only
    scrolling part, split by rules. */
-.ui-dialog:has(.sync-summary, .sync-pending) {
+.ui-dialog:has(
+  .sync-summary,
+  .sync-pending,
+  .sync-compare,
+  .sync-compare-wait
+) {
   top: clamp(16px, 10dvh, 104px);
   width: min(480px, calc(100vw - 32px));
   max-width: none;
@@ -14,24 +19,26 @@
   width: min(520px, calc(100vw - 32px));
   border-radius: var(--radius-panel);
 }
-.ui-dialog:has(.sync-summary, .sync-pending)
+.ui-dialog:has(.sync-summary, .sync-pending, .sync-compare, .sync-compare-wait)
   .dialog-shell-form
   > [data-slot="dialog-shell-header"] {
   flex-shrink: 0;
   gap: 4px;
   padding: 16px 44px 16px 16px;
 }
-.ui-dialog:has(.sync-summary, .sync-pending)
+.ui-dialog:has(.sync-summary, .sync-pending, .sync-compare, .sync-compare-wait)
   .dialog-shell-form
   [data-slot="dialog-title"] {
   font-size: var(--text-reading);
   line-height: var(--text-reading-line);
 }
-.ui-dialog:has(.sync-summary, .sync-pending) .dialog-shell-form > .absolute {
+.ui-dialog:has(.sync-summary, .sync-pending, .sync-compare, .sync-compare-wait)
+  .dialog-shell-form
+  > .absolute {
   top: 14px;
   right: 12px;
 }
-.ui-dialog:has(.sync-summary, .sync-pending)
+.ui-dialog:has(.sync-summary, .sync-pending, .sync-compare, .sync-compare-wait)
   .dialog-shell-form
   > .absolute
   > .ui-button {
@@ -39,7 +46,7 @@
   height: 28px;
   color: var(--muted-foreground);
 }
-.ui-dialog:has(.sync-summary, .sync-pending)
+.ui-dialog:has(.sync-summary, .sync-pending, .sync-compare, .sync-compare-wait)
   .dialog-shell-form
   .dialog-shell-body {
   gap: 12px;
@@ -47,7 +54,7 @@
   padding: 16px;
   box-shadow: inset 0 1px var(--border);
 }
-.ui-dialog:has(.sync-summary, .sync-pending)
+.ui-dialog:has(.sync-summary, .sync-pending, .sync-compare, .sync-compare-wait)
   .dialog-shell-form
   .dialog-shell-footer {
   min-height: 56px;
@@ -57,22 +64,26 @@
   background: var(--background);
   box-shadow: inset 0 1px var(--border);
 }
-.ui-dialog:has(.sync-summary, .sync-pending) .dialog-shell-footer > .ml-auto {
+.ui-dialog:has(.sync-summary, .sync-pending, .sync-compare, .sync-compare-wait)
+  .dialog-shell-footer
+  > .ml-auto {
   gap: 8px;
 }
-.ui-dialog:has(.sync-summary, .sync-pending) .dialog-shell-footer .ui-button {
+.ui-dialog:has(.sync-summary, .sync-pending, .sync-compare, .sync-compare-wait)
+  .dialog-shell-footer
+  .ui-button {
   height: 32px;
   gap: 8px;
   padding-inline: 12px;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.ui-dialog:has(.sync-summary, .sync-pending)
+.ui-dialog:has(.sync-summary, .sync-pending, .sync-compare, .sync-compare-wait)
   .dialog-shell-footer
   .ui-button[data-variant="ghost"] {
   color: var(--foreground);
 }
-.ui-dialog:has(.sync-summary, .sync-pending)
+.ui-dialog:has(.sync-summary, .sync-pending, .sync-compare, .sync-compare-wait)
   .dialog-shell-footer
   .ui-button[data-variant="destructive"] {
   background: var(--error-surface);
@@ -104,7 +115,8 @@
 .ui-dialog .sync-pending svg {
   color: var(--icon-foreground);
 }
-.ui-dialog:has(.sync-summary, .sync-pending) .dialog-shell-note {
+.ui-dialog:has(.sync-summary, .sync-pending, .sync-compare, .sync-compare-wait)
+  .dialog-shell-note {
   text-align: left;
 }
 
@@ -154,4 +166,12 @@
   font-size: var(--text-ui);
   font-weight: 400;
   line-height: var(--text-row-line);
+}
+
+/* Comparing two computers' values: wide, and near the top. */
+.ui-dialog:has(.sync-compare, .sync-compare-wait) {
+  top: clamp(16px, 7dvh, 80px);
+  width: min(920px, calc(100vw - 32px));
+  max-height: calc(100dvh - clamp(16px, 7dvh, 80px) - 16px);
+  border-radius: var(--radius-panel);
 }
