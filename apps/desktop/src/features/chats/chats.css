@@ -755,7 +755,7 @@
 }
 .chat-ai [data-chat-file-opener] .file-card {
   width: 100%;
-  margin: 16px 0 4px;
+  margin-block: 16px 0;
 }
 /* A file card keeps its own space: the text around it adds none. */
 .chat-ai .markdown-document > [data-cards],
@@ -816,6 +816,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  margin-block-start: -4px;
   margin-inline-start: -8px;
 }
 .turn-actions-bar > .ui-button.ui-button-compact-caption {
