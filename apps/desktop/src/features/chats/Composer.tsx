@@ -67,10 +67,10 @@ function isImage<T extends { state: string }>(
 }
 
 /** "PDF · 96 KB": the kind its name says and the size of what will be sent. */
-function fileFacts({ name, dataUrl }: ChatAttachmentInput) {
+function fileFacts({ name, dataUrl }: ChatAttachmentInput, size?: number) {
   const dot = name.lastIndexOf(".");
   const data = dataUrl.slice(dataUrl.indexOf(",") + 1);
-  const bytes = Math.floor((data.replace(/=+$/, "").length * 3) / 4);
+  const bytes = size ?? Math.floor((data.replace(/=+$/, "").length * 3) / 4);
   return [
     ...(dot > 0 ? [name.slice(dot + 1).toUpperCase()] : []),
     formatSize(bytes),
@@ -370,7 +370,7 @@ export function Composer({
                     (item.dropped
                       ? " Drop the file again to retry."
                       : " Paste the screenshot again to retry.")}
-                  {item.state === "ready" && fileFacts(item.content)}
+                  {item.state === "ready" && fileFacts(item.content, item.size)}
                 </small>
               </span>
               {item.state === "failed" && item.source && (
