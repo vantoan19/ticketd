@@ -398,11 +398,17 @@ test("wide ticket relationships open from the rail and Subtickets keep their own
   for (const [name, text] of [
     [/^Parent/, "Parent ticket"],
     [/^Related/, "Related ticket"],
-    [/^1 ticket$/, "Mentioning ticket"],
   ] as const) {
     fireEvent.click(linked.getByRole("button", { name, expanded: false }));
     expect(linked.getByText(text)).toBeTruthy();
   }
+  expect(
+    linked.getByRole("button", {
+      name: "Mentioned in 1 ticket",
+      expanded: true,
+    }),
+  ).toBeTruthy();
+  expect(linked.getByText("Mentioning ticket")).toBeTruthy();
   expect(screen.getAllByRole("heading", { name: "Linked" })).toHaveLength(1);
 
   fireEvent.click(linkTicket);

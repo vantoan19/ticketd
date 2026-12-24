@@ -762,3 +762,6 @@
   border-radius: var(--radius);
   font-weight: 400;
 }
+.ticket-rail-add {
+  display: contents;
+}
