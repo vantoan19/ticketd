@@ -885,6 +885,14 @@
 .chat-ai [data-chat-file-opener] .file-card-open {
   padding: 0;
 }
+.chat-ai [data-chat-file-opener] .file-card:has(button:hover) {
+  box-shadow: 0 0 0 1px var(--control-boundary);
+}
+/* The card clips its own buttons' rings, so it wears the ring itself. */
+.chat-ai [data-chat-file-opener] .file-card:has(button:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
 .chat-ai [data-chat-file-opener] .file-card-band {
   flex-direction: row;
   align-items: center;
