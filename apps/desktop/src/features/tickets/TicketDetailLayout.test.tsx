@@ -1125,7 +1125,7 @@ test("Files shows one preview row before and after crossing the rail breakpoint"
       .getAllByRole("button", { name: /\.txt$/ })
       .map((card) => card.getAttribute("aria-label"));
   await within(filesList).findByRole("button", { name: "report.txt" });
-  expect(names()).toEqual(["report.txt", "logs.txt"]);
+  expect(names()).toEqual(["report.txt", "logs.txt", "results.txt"]);
   fireEvent.click(screen.getByRole("button", { name: "Expand ticket" }));
   resizePane(1100);
   expect(names()).toEqual(["report.txt", "logs.txt", "results.txt"]);
@@ -1148,10 +1148,10 @@ test("Files shows one preview row before and after crossing the rail breakpoint"
   fireEvent.click(section.getByRole("button", { name: "Show less" }));
   expect(names()).toEqual(["report.txt", "logs.txt", "results.txt"]);
   resizePane(480);
-  expect(names()).toEqual(["report.txt", "logs.txt"]);
+  expect(names()).toEqual(["report.txt", "logs.txt", "results.txt"]);
 });
 
-test("tall expanded rail updates smart-sticky top bi-directionally as the single scroller moves", async () => {
+test("the expanded rail takes the column height and stays put while it scrolls", async () => {
   current = {
     id: "sticky-rail",
     reference: "T-110",
@@ -1193,26 +1193,15 @@ test("tall expanded rail updates smart-sticky top bi-directionally as the single
     configurable: true,
     value: 500,
   });
-  Object.defineProperty(rail, "offsetHeight", {
-    configurable: true,
-    value: 900,
-  });
 
-  // Trigger initial ResizeObserver measurement for smart-sticky
   resizePane(1200);
-  expect(rail.style.top).toBe("0px");
-
-  scroller.scrollTop = 200;
-  fireEvent.scroll(scroller);
-  expect(rail.style.top).toBe("-200px");
+  expect(scroller.style.getPropertyValue("--ticket-scroll-height")).toBe(
+    "500px",
+  );
 
   scroller.scrollTop = 600;
   fireEvent.scroll(scroller);
-  expect(rail.style.top).toBe("-420px");
-
-  scroller.scrollTop = 500;
-  fireEvent.scroll(scroller);
-  expect(rail.style.top).toBe("-320px");
+  expect(rail.style.top).toBe("");
 });
 
 test("primary and beside TicketDetails panes use distinct aria-labelledby heading IDs", async () => {

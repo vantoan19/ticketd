@@ -1101,7 +1101,7 @@ async function projectInstructions(page, capture) {
   await page.getByRole("option", { name: /Billing/ }).click();
   await button(page, "Guide: None · Billing").click();
   const popover = named(page, "dialog", "Workflow guide");
-  await text(popover, "Set for Billing (from linked Project)").waitFor();
+  await text(popover, "Billing · Matched by linked Project").waitFor();
   await capture("Project-New-chat");
 }
 

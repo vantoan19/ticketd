@@ -39,7 +39,7 @@ import { useRecordTabsLayout } from "@/features/tabs/use-record-tabs-layout";
 import { TicketHeader } from "@/features/tickets/TicketHeader";
 import "@/features/tabs/record-tab.css";
 import { useBackLayer } from "@/lib/back-layers";
-import { attachQuietScroll, attachSmartStickyRail } from "./detail-scroll";
+import { attachQuietScroll } from "./detail-scroll";
 import {
   ContextGraphNavigation,
   PlanNavigation,
@@ -270,6 +270,13 @@ export function TicketDetails({
         gutter
       )
         scrollerNode.style.setProperty("--ticket-scrollbar-gutter", gutter);
+      // The property rail is as tall as the column and scrolls on its own.
+      const height = `${scrollerNode.clientHeight}px`;
+      if (
+        scrollerNode.clientHeight > 0 &&
+        scrollerNode.style.getPropertyValue("--ticket-scroll-height") !== height
+      )
+        scrollerNode.style.setProperty("--ticket-scroll-height", height);
     };
     measureGutter();
     if (typeof ResizeObserver === "undefined") return;
@@ -277,23 +284,12 @@ export function TicketDetails({
     observer.observe(scrollerNode);
     return () => observer.disconnect();
   }, [scrollerNode]);
-  const smartStickyRef = useRef<{ sync: () => void } | null>(null);
   useEffect(() => {
     if (!scrollerNode) return;
-    const stopQuiet = attachQuietScroll(scrollerNode);
-    const sticky = attachSmartStickyRail(scrollerNode);
-    smartStickyRef.current = sticky;
-    return () => {
-      smartStickyRef.current = null;
-      stopQuiet();
-      sticky.destroy();
-    };
+    return attachQuietScroll(scrollerNode);
   }, [scrollerNode]);
   const place = useContext(ReadingPlaceContext);
   const narrow = useNarrowPane(pane, RECORD_INSPECTOR_MIN_WIDTH, true);
-  useLayoutEffect(() => {
-    smartStickyRef.current?.sync();
-  }, [selected, expanded, narrow, hidden]);
   const [scrolledReference, setScrolledReference] = useState<string | null>(
     null,
   );
