@@ -2213,3 +2213,32 @@
   font-size: var(--text-caption);
   font-weight: 500;
 }
+
+/* What someone else saved while this was open: a line beside each new passage
+ * and one bar that counts them. */
+.document-workspace .document-body [data-changed] {
+  position: relative;
+}
+.document-workspace .document-body [data-changed]::before {
+  content: "";
+  position: absolute;
+  inset: 2px auto 2px -16px;
+  width: 2px;
+  background: var(--ring);
+}
+.document-workspace .floating-edit-bar.document-live {
+  gap: 12px;
+  padding: 4px 4px 4px 12px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.document-workspace .floating-edit-bar.document-live .ui-button {
+  padding-inline: 8px;
+  color: var(--foreground);
+}
+:where([data-width~="max-509"]) .document-live-since {
+  display: none;
+}

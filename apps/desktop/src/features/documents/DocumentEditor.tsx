@@ -50,6 +50,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { Tooltip } from "@/components/ui/tooltip";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
+import { changedBlocks } from "./compare-passages";
+import { showNextChange } from "./reading-scroll";
 import {
   outlineOf,
   showsOutline,
@@ -1014,6 +1016,9 @@ function RecoveredDocumentEditor({
       return false;
     }
     // Nothing unsaved is at risk: refresh silently, keeping any unrelated dirty field.
+    const before = saved.current.body;
+    if (!writing && next.body !== before)
+      setOpenedBody((opened) => opened ?? before);
     draft.current = {
       title: titleDirty ? draft.current.title : next.title,
       body: bodyDirty ? draft.current.body : next.body,
@@ -1201,6 +1206,17 @@ function RecoveredDocumentEditor({
       : "",
   );
   const readSource = withoutOpeningTitle(body, title, savedDocument?.heading);
+  /** The text as this person last had it, once someone else saved over it. */
+  const [openedBody, setOpenedBody] = useState<string | null>(null);
+  if (writing && openedBody !== null) setOpenedBody(null);
+  const since = useMemo(() => {
+    if (openedBody === null) return null;
+    const changed = changedBlocks(
+      withoutOpeningTitle(openedBody, title, savedDocument?.heading),
+      readSource,
+    );
+    return changed.changes ? changed : null;
+  }, [openedBody, readSource, title, savedDocument?.heading]);
   const minutes = useMemo(() => readingMinutes(readSource), [readSource]);
   const outlineSource = writing ? sourceAtEdit : readSource;
   const outline = useMemo(
@@ -2385,6 +2401,23 @@ function RecoveredDocumentEditor({
           )}
         </DocumentRail>
       )}
+      {since && !writing && !external && (
+        <div className="floating-edit-position">
+          <div className="floating-edit-bar document-live" role="status">
+            <span>
+              {since.changes} {since.changes === 1 ? "change" : "changes"}
+              <span className="document-live-since"> since you opened it</span>
+            </span>
+            <Button
+              variant="ghost"
+              size="compact"
+              onClick={() => showNextChange(scroller)}
+            >
+              Next change
+            </Button>
+          </div>
+        </div>
+      )}
       <div
         className="document-main"
         ref={setScroller}
@@ -2691,10 +2724,13 @@ function RecoveredDocumentEditor({
               >
                 <MarkdownDocument
                   revision={workspaceRevision}
+                  changed={since?.offsets}
                   onChange={
                     locked
                       ? undefined
                       : (value) => {
+                          // Their own tick is not news to them.
+                          setOpenedBody(null);
                           const next =
                             body.slice(0, body.length - readSource.length) +
                             value;

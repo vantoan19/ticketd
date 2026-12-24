@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { compareMarkdown } from "./compare-passages";
+import { changedBlocks, compareMarkdown } from "./compare-passages";
 
 const base = `## Payment
 
@@ -45,4 +45,13 @@ test("a blank line inside fenced code does not split it", () => {
   const code = "```\na\n\nb\n```";
   const draft = code.replace("b", "c");
   expect(compareMarkdown(code, draft, code).merged).toBe(draft);
+});
+
+test("counts the places where the saved text says something new", () => {
+  const before = "One\n\n### Two\n\nThree\n";
+  const after = "One, again\n\n### Two\n\nThree more\n\n### Four\n\nFive\n";
+  expect(changedBlocks(before, after)).toEqual({
+    offsets: [0, 21, 33, 43],
+    changes: 3,
+  });
 });
