@@ -150,6 +150,8 @@
   --well: #f5f5f5;
   --well-tray: var(--well);
   --well-ring: #0000000f;
+  /* The ground of a column of cards: Board, Flow and the Workspace graph. */
+  --column: var(--well);
   --sheet: var(--popover);
   --sheet-ring: #00000012;
   --track: #e8e8e8;
@@ -554,6 +556,7 @@
   --well: #232323;
   --well-tray: var(--well);
   --well-ring: #ffffff1d;
+  --column: #181818;
   --sheet: var(--popover);
   --sheet-ring: #ffffff25;
   --track: #343434;
@@ -1284,6 +1287,8 @@
 /* A dialog floats one step above the page, like a menu; a sheet and the file
    viewer stay on the page's own ground. */
 .ui-dialog:not([data-size="viewer"]) {
+  /* What paints the surface inside (footers, outline buttons) follows it. */
+  --surface: var(--popover);
   background: var(--popover);
 }
 .ui-sheet[data-side="left"] {
@@ -4981,7 +4986,7 @@ kbd,
 
 .ui-card-well {
   overflow: visible;
-  background: var(--well);
+  background: var(--column);
   border-radius: var(--radius-panel);
   box-shadow: none;
 }
