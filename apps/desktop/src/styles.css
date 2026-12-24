@@ -4518,14 +4518,15 @@ html[data-input="pointer"] .sidebar-nav button:focus-visible {
   background: var(--recessed);
   box-shadow: none;
 }
-:where(.dialog-shell-body)
-  :is(input.ui-input, .ui-select):where(:not([data-variant])) {
+:where(.dialog-shell-body) input.ui-input:where(:not([data-variant])) {
   height: 32px;
   padding-inline: 8px;
   font-size: var(--text-row);
   line-height: var(--text-row-line);
 }
 :where(.dialog-shell-body) .ui-select:where(:not([data-variant])) {
+  height: 32px;
+  padding-inline: 12px;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }

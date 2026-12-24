@@ -51,7 +51,7 @@ function SelectTrigger({
     <SelectPrimitive.Trigger
       data-slot="select-trigger"
       data-size={size}
-      data-variant={variant}
+      data-variant={variant === "default" ? undefined : variant}
       data-readonly={readOnly || undefined}
       onKeyDown={(event) => {
         onKeyDown?.(event);
@@ -76,7 +76,11 @@ function SelectTrigger({
     >
       {children}
       <SelectPrimitive.Icon asChild>
-        <DesktopIcon name="ChevronDown" size={size === "default" ? 16 : 14} />
+        <DesktopIcon
+          name="ChevronDown"
+          size={size === "default" ? 16 : 14}
+          className="opacity-50"
+        />
       </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
   );
