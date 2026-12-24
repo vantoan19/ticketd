@@ -96,7 +96,7 @@ export function DialogShell({
   title: string;
   titleIcon?: LucideIcon;
   titleDot?: StatusDotTone;
-  description?: string;
+  description?: ReactNode;
   size?: "sm" | "md" | "lg";
   /**
    * The primary's label; null where there is nothing to confirm (an empty

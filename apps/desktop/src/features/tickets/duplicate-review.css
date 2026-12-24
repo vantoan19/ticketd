@@ -15,9 +15,9 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 40px;
   box-sizing: border-box;
-  padding: 0 4px 0 12px;
+  height: 40px;
+  padding: 0 8px 0 12px;
 }
 .duplicate-canonical-title {
   flex: 1;
@@ -35,7 +35,7 @@
   margin: 0;
 }
 .duplicate-change {
-  height: 32px;
+  height: 28px;
   padding: 0 10px;
 }
 .dependencies {
@@ -59,8 +59,8 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 16px;
-  padding: 10px 0;
+  gap: 12px;
+  padding: 12px 0 0;
 }
 .dependency-edges {
   display: flex;
@@ -70,8 +70,7 @@
   min-width: 0;
 }
 .dependency-edge [data-slot="segmented-control"] {
-  flex: none;
-  grid-auto-columns: auto;
+  flex: 1 0 100%;
   max-width: 100%;
 }
 .dependency-reason,
@@ -98,4 +97,17 @@
   overflow-y: auto;
   padding: 2px;
   margin: -2px;
+}
+
+.ui-dialog.ui-dialog:has(.duplicate-review) {
+  max-width: calc(var(--spacing) * 155);
+}
+.ui-dialog:has(.duplicate-review) .dialog-shell-footer {
+  border-top-color: var(--header-boundary);
+}
+.ui-dialog:has(.duplicate-review) .dialog-shell-note {
+  text-align: start;
+}
+.ui-dialog:has(.duplicate-review) .dialog-shell-footer .ui-button:disabled {
+  box-shadow: none;
 }
