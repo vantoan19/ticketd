@@ -52,13 +52,7 @@ export function SourceLink({
         }}
       >
         {children}
-        {icon && (
-          <DesktopIcon
-            name="ExternalLink"
-            size="inherit"
-            className="source-link-icon"
-          />
-        )}
+        {icon && <DesktopIcon name="ExternalLink" size="inherit" />}
       </a>
     </Tooltip>
   );

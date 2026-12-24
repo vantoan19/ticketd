@@ -769,7 +769,7 @@
   margin: 8px 0 0;
 }
 
-.source-link:where(:not([data-slot="button"])) .source-link-icon {
+.source-link:where(:not([data-slot="button"])) > [data-glyph="ExternalLink"] {
   width: 12px;
   height: 12px;
   flex: none;
