@@ -142,7 +142,7 @@ test("downloading an existing Workspace asks once before replacing this one", as
   // one way through is destructive, named for the result.
   const [consequence] = within(dialog).getAllByRole("note");
   expect(consequence?.textContent).toContain(
-    "This replaces everything in this Workspace on this computer",
+    "This replaces everything in the local Workspace",
   );
   expect(dialog.textContent).toContain("A safety backup is saved first.");
   expect(

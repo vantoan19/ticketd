@@ -4,6 +4,7 @@ import { FileCheck, RefreshCw } from "@/features/settings/icons";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureState } from "@/components/ui/failure-alert";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { PathText } from "@/components/ui/path-text";
 import { Skeleton } from "@/components/ui/skeleton";
 import { WaitingGate } from "@/components/ui/waiting";
@@ -25,6 +26,7 @@ import {
 } from "@/features/settings/layout/SettingsList";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { useSettingsState } from "@/features/settings/use-settings-state";
+import "@/features/sync/review-dialogs.css";
 
 type Status = { label: string; tone: StatusDotTone };
 
@@ -514,7 +516,7 @@ export function AgentSkillsCard({
         description="ticketd will install its own skill in this folder. The current SKILL.md is saved beside it first, so nothing is lost."
         size="sm"
         primaryLabel="Replace"
-        primaryIcon={<RefreshCw />}
+        primaryIcon={<DesktopIcon name="RefreshCw" size={14} />}
         blockedReason={busy ? "Replacing…" : null}
         busy={busy}
         onSubmit={() => reviewing && void run([reviewing], true)}
