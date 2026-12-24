@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Cloud, Download, Upload } from "lucide-react";
+import { Cloud } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -706,7 +706,7 @@ export function FirstSync({
   progress: NonNullable<SyncStatus["first_sync"]>;
 }) {
   const upload = progress.direction === "upload";
-  const Icon = upload ? Upload : Download;
+
   const s3 = status.provider === "s3";
   // Where the files are, named with the Workspace's own folder.
   const where =
@@ -723,7 +723,7 @@ export function FirstSync({
         <SettingsRow
           leading={
             <SettingsRowTile>
-              <Icon />
+              <DesktopIcon name={upload ? "Upload" : "Download"} size={18} />
             </SettingsRowTile>
           }
           title={
