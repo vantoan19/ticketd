@@ -761,8 +761,18 @@ function Conversation({
     );
   const quietly = (action: Promise<unknown>, name: string) =>
     void run(action, name).catch(() => {});
+  // Filled in once the composer's draft is at hand, further down.
+  const messageAgain = useRef({
+    send: (_text: string) => {},
+    edit: (_text: string) => {},
+  });
+  const takesMessages = chat.has_composer && chat.retention !== "trashed";
   const actions = useMemo<TranscriptActions>(
     () => ({
+      ...(takesMessages && {
+        sendAgain: (text: string) => messageAgain.current.send(text),
+        editAgain: (text: string) => messageAgain.current.edit(text),
+      }),
       saveAsDocument: setSaving,
       savePlan: setSaving,
       openFile: (path) => client.openFile(id, path),
@@ -771,7 +781,7 @@ function Conversation({
       openSubAgent,
       showSubAgent,
     }),
-    [client, id, openPreview, openSubAgent, showSubAgent],
+    [client, id, openPreview, openSubAgent, showSubAgent, takesMessages],
   );
   const problem = visibleChatProblem(chat.problem, parts);
   /** Running only in this view so far: Stop waits for the host to know of the turn. */
@@ -1206,6 +1216,26 @@ function Conversation({
     if (acknowledgedQuotes.length) clearQuotes(id, acknowledgedQuotes);
     return sameDraft;
   };
+  useLayoutEffect(() => {
+    messageAgain.current = {
+      send: (text) =>
+        void run(
+          sent(client[isLive(chat) ? "queue" : "send"](id, text)),
+          "send the message",
+        ).catch(() => {}),
+      // Words already in the message box stay above the older ones.
+      edit: (text) => {
+        const current = draft.snapshot();
+        if (
+          draft.setText(
+            current.text.trim() ? `${current.text}\n\n${text}` : text,
+            current.tokens,
+          )
+        )
+          requestAnimationFrame(focusEdit);
+      },
+    };
+  });
   const edit = (queuedId: string) => {
     if (draft.snapshot().transfer) return;
     focusEdit();
@@ -2709,6 +2739,7 @@ export function ChatDetail({
     chat &&
     (approvalCount > 0 ||
       chat.activity === "waiting" ||
+      chat.problem?.kind === "uncertain_delivery" ||
       items?.some(
         (item) => item.kind === "request" && item.state === "pending",
       )),
