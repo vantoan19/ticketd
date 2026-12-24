@@ -68,8 +68,20 @@
   --text-meta-line: var(--text-caption-line);
   --text-ui: 13px;
   --text-ui-line: 18px;
+  /* Rows, record titles in lists, pane titles and default interface text. */
+  --text-row: 14px;
+  --text-row-line: 20px;
+  /* Text people read in a Chat, a report or a comment. */
+  --text-body: 14px;
+  --text-body-line: 23px;
+  /* The quiet opening line of a Document, a new Chat and the welcome pages. */
+  --text-hero: 28px;
+  --text-hero-line: 36px;
+  --text-hero-tracking: -0.02em;
   --text-code: 13px;
   --text-code-line: 20px;
+  --text-diff: 12px;
+  --text-diff-line: 21px;
   --text-preview: var(--text-code);
   --text-preview-line: 18px;
   --text-reading: 16px;
@@ -113,17 +125,17 @@
     transparent
   );
   --text-doc: 15px;
-  --text-doc-line: 24px;
+  --text-doc-line: 25px;
   --text-ticket-title: var(--text-title);
   --text-ticket-title-line: var(--text-title-line);
-  --text-ticket-title-tracking: -0.032em;
+  --text-ticket-title-tracking: -0.02em;
   --text-ticket-title-compact: 20px;
   --text-ticket-title-compact-line: 28px;
   --text-ticket-report: var(--text-doc);
   --text-ticket-report-line: var(--text-doc-line);
-  --text-doc-title: var(--text-title);
-  --text-doc-title-line: var(--text-title-line);
-  --text-doc-title-tracking: -0.03em;
+  --text-doc-title: var(--text-hero);
+  --text-doc-title-line: var(--text-hero-line);
+  --text-doc-title-tracking: var(--text-hero-tracking);
   --text-section-line: 40px;
   --text-section-tracking: -1.1px;
   --text-title: 24px;
@@ -228,13 +240,14 @@
   --radius-card: 9px;
   --tag-radius: 4px;
   --control-height: 28px;
-  --sidebar-row-height: 32px;
-  --text-sidebar: 14px;
-  --text-sidebar-line: 20px;
+  --sidebar-row-height: 30px;
+  --sidebar-row-gap: 1px;
+  --text-sidebar: var(--text-row);
+  --text-sidebar-line: var(--text-row-line);
   --pane-header-height: 48px;
-  --workspace-navigation-width: 248px;
+  --workspace-navigation-width: 260px;
   --workspace-navigation-rail-width: 48px;
-  --record-inspector-width: 280px;
+  --record-inspector-width: 300px;
   --ticket-prose-measure: 712px;
   --target-coarse: 44px;
   --focus-outline-width: 2px;
