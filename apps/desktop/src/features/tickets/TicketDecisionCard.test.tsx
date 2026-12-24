@@ -518,7 +518,19 @@ test.each([false, true])(
   },
 );
 
-test.each(["Todo", "Done", "Canceled", "Duplicate", "Trash"])(
+test("a duplicate leaves its latest update to Activity", async () => {
+  ticket = { ...review, status: "Duplicate" };
+  open();
+  await waitFor(() =>
+    expect(bridge.invoke).toHaveBeenCalledWith(
+      "latest_update",
+      expect.anything(),
+    ),
+  );
+  expect(screen.queryByRole("region", { name: "Latest update" })).toBeNull();
+});
+
+test.each(["Todo", "Done", "Canceled", "Trash"])(
   "the latest report in %s does not expose review decisions",
   async (status) => {
     ticket = {

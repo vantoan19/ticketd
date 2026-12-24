@@ -14,6 +14,7 @@ import {
 } from "@/features/sync-status/AgentUsageSummary";
 import { UsageDialog, UsageButton } from "@/features/sync-status/UsageDialog";
 import { useAgentUsage } from "@/features/sync-status/agent-usage";
+import { PickerUsageLeft } from "./PickerUsageLeft";
 import { agentPageId } from "@/features/settings/settings-sections";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import {
@@ -852,6 +853,21 @@ export function NewChat({
                     options={offered}
                     pick={pick}
                     onPick={choosePick}
+                    footer={
+                      codex &&
+                      accountAgent?.status === "ready" &&
+                      accountAgent.supports_usage && (
+                        <PickerUsageLeft
+                          reading={usage.reading(accountAgent)}
+                          now={usage.now}
+                          model={usageModel}
+                          onView={(button) => {
+                            detailsOpener.current = button;
+                            setUsageView(accountId ?? "system");
+                          }}
+                        />
+                      )
+                    }
                     notice={(id, selectHarness) => {
                       const other = pickerHarnesses.find(
                         (item) => item.id === id,

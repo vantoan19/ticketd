@@ -427,7 +427,9 @@ test("changing the status of a duplicate asks before removing its link", async (
   );
   fireEvent.click(await screen.findByRole("option", { name: "Todo" }));
   expect(
-    await screen.findByText(/removes the duplicate link to T-KQ8/),
+    await screen.findByText("T-KQ8", {
+      selector: ".duplicate-leave-reference",
+    }),
   ).toBeTruthy();
   expect(bridge.invoke).not.toHaveBeenCalledWith(
     "change_ticket",

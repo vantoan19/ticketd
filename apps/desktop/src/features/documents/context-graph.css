@@ -20,19 +20,50 @@
   align-items: center;
   gap: 8px;
   min-height: 44px;
-  padding: 6px 16px;
+  padding: 8px 12px;
 }
 /* The switch keeps the row's end; at a narrow pane the filters wrap to a
    second row instead of clipping it. */
 .cgraph-filters[data-wrap] {
   flex-wrap: wrap;
 }
+/* The return crumb already names the centred item. */
+.cgraph-subject[data-same] {
+  display: none;
+}
 .cgraph-switch {
   display: inline-flex;
   flex: none;
   align-items: center;
   gap: 8px;
+  min-height: 28px;
   margin-left: auto;
+}
+/* A smaller switch than a settings row's: 30 by 18 on the filter row. */
+.cgraph-switch [data-slot="switch"] {
+  width: 30px;
+  height: 28px;
+}
+.cgraph-switch [data-slot="switch-track"] {
+  width: 30px;
+  height: 18px;
+  padding: 2px;
+}
+.cgraph-switch [data-slot="switch-thumb"] {
+  width: 14px;
+  height: 14px;
+}
+.cgraph-switch [data-state="unchecked"] [data-slot="switch-track"] {
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.cgraph-switch [data-state="unchecked"] [data-slot="switch-thumb"] {
+  background: var(--background);
+  box-shadow: var(--shadow-segmented-thumb);
+}
+.cgraph-switch [data-state="checked"] [data-slot="switch-thumb"] {
+  translate: 12px 0;
+  transform: none;
 }
 .cgraph-search {
   width: 240px;
@@ -57,8 +88,9 @@
 .cgraph-scroll {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 8px 16px 24px;
-  overflow-y: auto;
+  padding: 8px 8px 24px;
+  overflow: clip scroll;
+  scroll-padding-block: 8px;
 }
 .cgraph-caption {
   margin: 0 0 8px;
@@ -72,13 +104,23 @@
   padding-top: 48px;
 }
 .cgraph-group {
-  margin-top: 12px;
+  margin-top: 8px;
+}
+.cgraph-group:not(:first-child) {
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
 }
 .cgraph-group > h3 {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 0 0 2px;
+  min-height: 20px;
+  margin: 0;
+  padding-inline: 8px;
+}
+.cgraph-group > h3 .ui-count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
 }
 .cgraph-rows {
   margin: 0;
@@ -92,7 +134,10 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
-  margin-left: -8px;
+}
+.cgraph-expand [data-slot="button"] {
+  height: 28px;
+  padding: 0 8px;
 }
 .cgraph-expand > p {
   margin: 0 0 0 8px;
@@ -113,9 +158,61 @@
   z-index: 2000;
   display: flex;
   align-items: center;
-  height: 18px;
-  padding: 0 6px;
+  height: 16px;
+  padding: 0 4px;
   pointer-events: none;
+}
+
+/* The graphs' zoom control floats: taller, rounder, with Fit set apart. */
+.cgraph-page .ui-graph-zoom {
+  gap: 2px;
+  height: 36px;
+  padding: 4px;
+  border-radius: var(--radius-panel);
+  background: var(--popover);
+  box-shadow: var(--shadow-menu);
+  color: var(--icon-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+}
+.cgraph-page .ui-graph-zoom-percent {
+  width: 46px;
+  color: var(--foreground);
+  font-weight: 400;
+}
+.cgraph-page .ui-graph-zoom [data-slot="button"]:last-of-type {
+  position: relative;
+  margin-left: 8px;
+}
+.cgraph-page .ui-graph-zoom [data-slot="button"]:last-of-type::before {
+  position: absolute;
+  inset: 4px auto 4px -5px;
+  width: 1px;
+  background: var(--hairline);
+  content: "";
+}
+
+.cgraph-page .ui-graph-zoom [data-slot="button"] {
+  color: var(--icon-foreground);
+}
+
+/* The header: the same 16px start as other panes, and quiet unchosen views. */
+.cgraph-page .ui-pane-header {
+  padding-left: 16px;
+}
+.cgraph-page .ui-pane-header .ui-pane-header-actions {
+  gap: 8px;
+}
+.cgraph-page .ui-return-crumb > .ui-button {
+  padding-inline: 8px;
+  color: var(--muted-foreground);
+}
+.cgraph-page .ui-segmented [role="radio"][aria-checked="false"] {
+  color: var(--muted-foreground);
+}
+.cgraph-page .ui-segmented [role="radio"]:disabled {
+  opacity: 1;
 }
 
 /* Below 640px of pane the panel moves under the canvas or list at a fixed

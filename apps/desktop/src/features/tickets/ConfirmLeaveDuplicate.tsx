@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import { Unlink } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
 
 /** Leaving Duplicate removes its canonical relationship in the same core write. */
@@ -24,9 +24,15 @@ export function ConfirmLeaveDuplicate({
       }}
       size="sm"
       title={`Change the status to ${status ?? ""}?`}
-      description={`This removes the duplicate link to ${canonical}.`}
+      description={
+        <>
+          This removes the duplicate link to{" "}
+          <span className="duplicate-leave-reference">{canonical}</span>. Other
+          links stay in place.
+        </>
+      }
       primaryLabel="Change status"
-      primaryIcon={<Unlink />}
+      primaryIcon={<DesktopIcon name="Unlink" size={14} />}
       // Removing the link is destructive: focus starts on Keep duplicate.
       primaryVariant="destructive"
       cancelLabel="Keep duplicate"

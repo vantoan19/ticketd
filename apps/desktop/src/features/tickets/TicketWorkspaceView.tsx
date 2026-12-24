@@ -1358,9 +1358,8 @@ export function TicketWorkspaceView({
                               // Kept mounted under the Flow: Board scroll and drafts survive it.
                               hidden={Boolean(dependenciesOpen)}
                               navigator={
-                                besideList ||
-                                (activePlanTicketRef !== null &&
-                                  !planTabsExpanded)
+                                activePlanTicketRef !== null &&
+                                !planTabsExpanded
                               }
                               visible={
                                 !hidden &&

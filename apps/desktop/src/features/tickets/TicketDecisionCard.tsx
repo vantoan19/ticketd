@@ -284,6 +284,8 @@ export function TicketDecisionCard({
   const latest =
     !ticket.trashed &&
     !review &&
+    // A duplicate's updates are read in Activity; the work moved elsewhere.
+    ticket.status !== "Duplicate" &&
     !alreadyPreviewed &&
     (!peeking || ticket.status === "In progress" || agent?.dismissedWork) &&
     (agent?.reference !== reference || agent.ready) &&
