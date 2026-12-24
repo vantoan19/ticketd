@@ -4420,9 +4420,13 @@ kbd,
   padding-inline: 8px;
 }
 
-/* A header's quiet actions use the icon ink; hover and pressed states outrank it. */
-:where(.detail-header, .ui-pane-header) .ui-button-ghost {
+/* A list header's quiet actions use the icon ink; a record header's and a
+   title control's use the text ink. Hover and pressed states outrank both. */
+:where(.ui-pane-header) .ui-button-ghost {
   color: var(--icon-foreground);
+}
+:where(.detail-header, .ui-pane-header-title) .ui-button-ghost {
+  color: var(--foreground);
 }
 /* The narrow window's navigation buttons stay quieter than the pane's own. */
 .shell-nav .ui-button-ghost {

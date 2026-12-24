@@ -30,6 +30,9 @@ export function PlanLatestCard({
   const Icon = update.editing_agent ? Bot : User;
   const text = `${progressBrief(update.brief.text)}${update.brief.truncated ? "…" : ""}`;
   const inTab = useInRecordTab();
+  // The first sentence reads as the card's headline.
+  const lead = /^.*?[.!?](?=\s|$)/.exec(text)?.[0] ?? text;
+  const rest = text.slice(lead.length).trim();
   if (inTab)
     // Design v4 `.sectionline` + paragraph: "Latest update 12m", then the text.
     return (
@@ -79,7 +82,9 @@ export function PlanLatestCard({
           {count > 1 ? `All ${plural(count, "update")}` : "Activity"} ↓
         </span>
       </span>
-      <span className="plan-latest-brief">{text}</span>
+      <span className="plan-latest-brief">
+        <strong>{lead}</strong> {rest}
+      </span>
     </button>
   );
 }
