@@ -762,16 +762,16 @@ function Conversation({
   const quietly = (action: Promise<unknown>, name: string) =>
     void run(action, name).catch(() => {});
   // Filled in once the composer's draft is at hand, further down.
-  const messageAgain = useRef({
-    send: (_text: string) => {},
-    edit: (_text: string) => {},
-  });
+  const messageAgain = useRef<{
+    send: (text: string) => void;
+    edit: (text: string) => void;
+  } | null>(null);
   const takesMessages = chat.has_composer && chat.retention !== "trashed";
   const actions = useMemo<TranscriptActions>(
     () => ({
       ...(takesMessages && {
-        sendAgain: (text: string) => messageAgain.current.send(text),
-        editAgain: (text: string) => messageAgain.current.edit(text),
+        sendAgain: (text: string) => messageAgain.current?.send(text),
+        editAgain: (text: string) => messageAgain.current?.edit(text),
       }),
       saveAsDocument: setSaving,
       savePlan: setSaving,
@@ -1216,26 +1216,6 @@ function Conversation({
     if (acknowledgedQuotes.length) clearQuotes(id, acknowledgedQuotes);
     return sameDraft;
   };
-  useLayoutEffect(() => {
-    messageAgain.current = {
-      send: (text) =>
-        void run(
-          sent(client[isLive(chat) ? "queue" : "send"](id, text)),
-          "send the message",
-        ).catch(() => {}),
-      // Words already in the message box stay above the older ones.
-      edit: (text) => {
-        const current = draft.snapshot();
-        if (
-          draft.setText(
-            current.text.trim() ? `${current.text}\n\n${text}` : text,
-            current.tokens,
-          )
-        )
-          requestAnimationFrame(focusEdit);
-      },
-    };
-  });
   const edit = (queuedId: string) => {
     if (draft.snapshot().transfer) return;
     focusEdit();
@@ -1351,6 +1331,26 @@ function Conversation({
     setAsked(null);
     return action;
   };
+  useLayoutEffect(() => {
+    messageAgain.current = {
+      send: (text) =>
+        void run(
+          sent(client[isLive(chat) ? "queue" : "send"](id, text)),
+          "send the message",
+        ).catch(() => {}),
+      // Words already in the message box stay above the older ones.
+      edit: (text) => {
+        const current = draft.snapshot();
+        if (
+          draft.setText(
+            current.text.trim() ? `${current.text}\n\n${text}` : text,
+            current.tokens,
+          )
+        )
+          requestAnimationFrame(focusEdit);
+      },
+    };
+  });
   const submitMessage = async (
     action: "send" | "queue",
     text: string,
