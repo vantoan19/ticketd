@@ -634,10 +634,16 @@ export function TicketHeader({
                   <Button
                     type="button"
                     size="compact"
-                    variant="outline"
+                    variant="secondary"
+                    data-open-ticket=""
                     onClick={onOpenTicket}
                   >
                     Open ticket
+                    <DesktopIcon
+                      name="Maximize2"
+                      size={14}
+                      data-icon="inline-end"
+                    />
                   </Button>
                 )}
                 {ticket && !compact && (
@@ -647,7 +653,7 @@ export function TicketHeader({
                   <IconButton label="Show beside the list" onClick={onReturn}>
                     <DesktopIcon name="Minimize2" />
                   </IconButton>
-                ) : (
+                ) : onOpenTicket ? null : (
                   <span className="expand-ticket">
                     <IconButton label="Expand ticket" onClick={onExpand}>
                       <DesktopIcon name="Maximize2" />

@@ -540,7 +540,7 @@ test("in a tray, the mention menu anchors above the full tray without clipping o
     /\.chat-tray \.chat-composer,\s*\.chat-tray \.chat-composer-field\s*\{\s*position:\s*static;/,
   );
   expect(chatsCss).toMatch(
-    /\.chat-tray \.chat-menu\s*\{[^}]*bottom:\s*calc\(100% \+ 8px\);[^}]*left:\s*0;[^}]*z-index:\s*35;/,
+    /\.chat-tray \.chat-menu\s*\{[^}]*overflow-y:\s*auto;[^}]*z-index:\s*35;/,
   );
 });
 

@@ -1,6 +1,4 @@
 import type { ReactNode } from "react";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { TicketDescription } from "./TicketDescription";
 import { withoutBom } from "./mention-passage";
 import { useOpenTicket } from "./open-ticket";
@@ -30,6 +28,7 @@ export function TicketPeek({
       {properties}
       {children}
       <div className="editor-body" role="group" aria-label="Description">
+        <h2 className="ticket-peek-heading">Description</h2>
         <div className="markdown-preview description-document">
           {ticket.body.trim() ? (
             <TicketDescription
@@ -44,49 +43,6 @@ export function TicketPeek({
           )}
         </div>
       </div>
-      <TicketPeekFooter />
     </>
-  );
-}
-
-function TicketPeekFooter() {
-  const counts = useOpenTicket("peekCounts");
-  const evidence = useOpenTicket("evidence");
-  const updates = useOpenTicket("activityUpdateCount", true);
-  const { value: linkedFiles } = counts;
-  const evidenceCount = evidence.value?.total;
-  const updateCount = updates.value;
-  const loaded =
-    linkedFiles !== undefined &&
-    evidenceCount !== undefined &&
-    updateCount !== undefined;
-  const reads = [counts, evidence, updates];
-  const failed = reads.some((read) => read.failure);
-  return (
-    <div className="ticket-peek-footer">
-      {loaded ? (
-        <p className="text-xs text-muted-foreground">
-          {[
-            `Linked ${linkedFiles.linked}`,
-            `Evidence ${evidenceCount}`,
-            `Files ${linkedFiles.files}`,
-            `Updates ${updateCount}`,
-          ].join(" · ")}
-        </p>
-      ) : failed ? (
-        <Button
-          type="button"
-          size="compact"
-          variant="ghost"
-          onClick={() => {
-            for (const read of reads) if (read.failure) read.retry();
-          }}
-        >
-          Retry counts
-        </Button>
-      ) : (
-        <Skeleton className="h-4 w-48" />
-      )}
-    </div>
   );
 }

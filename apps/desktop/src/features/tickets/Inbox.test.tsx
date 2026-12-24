@@ -326,7 +326,7 @@ test("an empty Inbox offers a way back to All tickets", async () => {
   store = [];
   const browse = vi.fn();
   render(<Inbox revision={0} select={vi.fn()} onBrowse={browse} />);
-  expect(await screen.findByText("Your Inbox is empty")).toBeTruthy();
+  expect(await screen.findByText("You're all caught up")).toBeTruthy();
   expect(
     screen.queryByRole("button", { name: "Show read entries" }),
   ).toBeNull();

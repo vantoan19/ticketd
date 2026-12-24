@@ -508,7 +508,17 @@
 }
 .ticket-workspace[data-peek] {
   position: relative;
-  --ticket-peek-width: min(728px, calc(100% - 300px));
+  --ticket-peek-width: clamp(460px, 39vw, 620px);
+}
+@media (width < 1110px) {
+  .ticket-workspace[data-peek] {
+    --ticket-peek-width: clamp(420px, 46vw, 480px);
+  }
+}
+@media (width < 836px) {
+  .ticket-workspace[data-peek] {
+    --ticket-peek-width: 100%;
+  }
 }
 /* The columns hold their width behind the peek, while the controls stay reachable. */
 .ticket-workspace[data-peek] header:has(#tickets-heading),
@@ -542,16 +552,6 @@
   z-index: 20;
   width: var(--ticket-peek-width) !important;
   flex: none !important;
-}
-.ticket-peek-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  margin-top: 24px;
-}
-.ticket-peek-footer > [data-slot="button"]:last-child {
-  margin-inline-start: auto;
 }
 /* Card status glyphs keep the 14px specimen size inside shared buttons. */
 .board-card-status .status-glyph {
@@ -704,6 +704,30 @@
   :is(.board-card-title, .board-card-primary-icon, .board-card-primary-icon *) {
   color: var(--muted-foreground);
 }
+.ticket-board[data-relations]
+  .board-card-container[data-emphasis]
+  [data-board-reference] {
+  box-shadow: inset 0 0 0 1.5px var(--foreground);
+}
+/* The ticket that clears the blocker has its corner turned. */
+.ticket-board[data-relations] .board-card-container[data-prerequisite]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 2;
+  width: 12px;
+  height: 12px;
+  clip-path: polygon(0 0, 100% 100%, 0 100%);
+  border-bottom-left-radius: var(--tag-radius);
+  background: var(--foreground);
+  pointer-events: none;
+}
+.ticket-board[data-relations]
+  .board-card-container[data-prerequisite]
+  [data-board-reference] {
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%);
+}
 .ui-card-well.board-column[data-folded]:has([data-prerequisite]) {
   box-shadow: inset 0 0 0 1.5px var(--foreground);
 }
@@ -711,6 +735,20 @@
   padding: 6px 1px;
   border-radius: var(--tag-radius);
   background: var(--foreground);
-  font-family: var(--font-mono);
   color: var(--background);
+}
+
+.board-card-meta .ticket-agent-signal {
+  gap: 6px;
+}
+/* Several tags take their own row below the context, so the caption sits higher. */
+.board-card-container:has(.board-card-tags[data-multi]) > .board-card-look {
+  inset-block-end: 64px;
+}
+.ui-menu[data-board-status-menu] {
+  min-width: 184px;
+  padding: 4px;
+}
+.ui-menu[data-board-status-menu] [data-slot="dropdown-menu-label"] {
+  padding-block: 4px;
 }

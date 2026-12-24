@@ -19,7 +19,6 @@ import {
   Folder,
   Layers,
   Link2,
-  Plus,
   Tag,
   X,
 } from "lucide-react";
@@ -695,7 +694,7 @@ export function TicketContextLine({
             label="Add ticket property"
             size="icon-compact"
           >
-            <Plus />
+            <DesktopIcon name="Plus" />
           </IconButton>
         )
       }
