@@ -72,8 +72,14 @@ export function DocumentPage({
     };
   }, [wanted, id, title, change]);
   if (page?.id !== id) return null;
+  // Paper stays white in the dark theme.
   return (
-    <span className="file-card-page" data-paper="" aria-hidden="true">
+    <span
+      className="file-card-page"
+      data-paper=""
+      data-theme-preview="light"
+      aria-hidden="true"
+    >
       <strong>{title}</strong>
       {page.lines.map((line, index) => (
         <span key={index}>{line}</span>
