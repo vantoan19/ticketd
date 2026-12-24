@@ -246,7 +246,6 @@ body:has(.workspace.settings-open) {
 .ui-dialog:has(.restore-compare, .restore-file) .dialog-shell-form .ui-notice {
   border: 0;
   border-radius: var(--radius-card);
-  box-shadow: none;
 }
 .ui-dialog:has(.restore-compare, .restore-file) .restore-compare :is(th, td) {
   font-size: var(--text-ui);
