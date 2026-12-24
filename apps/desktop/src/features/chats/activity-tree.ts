@@ -42,7 +42,7 @@ export type OwnerLeaves = {
   foldable: boolean;
 };
 
-/** Running first (newest first), then the latest finished ones, capped. */
+/** Running first (in the order they started), then the latest finished ones. */
 export function leavesOf(
   tasks: readonly BackgroundTask[] | undefined,
   options: { liveOnly: boolean; expanded: boolean },
@@ -50,9 +50,7 @@ export function leavesOf(
   const own = tasks ?? [];
   const running = own
     .filter((task) => task.state === "running")
-    // Newest first, as the finished ones are: the design's lists run newest to oldest and
-    // keep a monitor where it started, not after the finite tasks.
-    .sort((a, b) => b.started_at.localeCompare(a.started_at));
+    .sort((a, b) => a.started_at.localeCompare(b.started_at));
   if (options.liveOnly) return { shown: running, hidden: 0, foldable: false };
   const finished = own
     .filter((task) => task.state !== "running")

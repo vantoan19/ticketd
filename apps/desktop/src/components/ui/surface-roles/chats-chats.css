@@ -10,10 +10,9 @@
 .chat-pane [data-chat-list-scope],
 .detail-header h2.chat-head-title {
   color: var(--foreground);
-  font-size: var(--text-ui);
-  font-weight: 600;
-  line-height: var(--text-ui-line);
-  letter-spacing: -0.012em;
+  font-size: var(--text-row);
+  font-weight: 500;
+  line-height: var(--text-row-line);
 }
 .chat-list-filters [data-slot="segmented-control"] > [role="radio"] {
   color: var(--muted-foreground);
@@ -180,8 +179,8 @@
   border-radius: var(--radius-panel);
   background: var(--recessed);
   color: var(--foreground);
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
   white-space: pre-wrap;
 }
 [data-chat-you-more].ui-button {
@@ -232,12 +231,12 @@
   color: var(--foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
-  font-weight: 600;
+  font-weight: 500;
 }
 .chat-ai [data-chat-file-opener] .file-card {
   border-radius: var(--radius-card);
   background: var(--surface);
-  box-shadow: var(--shadow-border-base);
+  box-shadow: 0 0 0 1px var(--input);
 }
 .chat-ai [data-chat-file-opener] .file-card-open {
   border-radius: inherit;
@@ -264,21 +263,27 @@
   .file-card-badge {
   display: none;
 }
-.chat-ai [data-chat-file-opener] .file-card-name {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+.chat-ai [data-chat-file-opener] .file-card-band {
+  background: var(--surface);
+}
+.chat-ai [data-chat-file-opener] .file-card-name,
+.chat-ai [data-chat-file-opener] .file-card-caption {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
 }
 .turn-actions-bar > .ui-button.ui-button-compact-caption {
   color: var(--muted-foreground);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .turn-actions-bar > .ui-button.ui-button-compact-caption:hover {
   color: var(--foreground);
 }
 .chat-turn-time {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
 }
 .chat-steps,
@@ -356,8 +361,8 @@ button.chat-steps:hover {
 .chat-fold {
   border-radius: var(--radius);
   color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   text-align: left;
   font-variant-numeric: tabular-nums;
 }
@@ -378,7 +383,7 @@ button.chat-steps:hover {
   font-family: var(--font-mono);
   font-size: var(--text-code);
   font-variant-ligatures: none;
-  line-height: var(--text-ui-line);
+  line-height: var(--text-code-line);
   white-space: pre;
 }
 .chat-output-prompt {
@@ -406,13 +411,15 @@ button.chat-steps:hover {
 .chat-steps code {
   color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: var(--text-caption);
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
 }
 .chat-file-name {
   border-radius: var(--radius);
   color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: var(--text-code);
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
   white-space: nowrap;
 }
 button.chat-file-name:hover {
@@ -1069,11 +1076,6 @@ button.chat-steps:hover .chat-step-command {
     transform: rotate(360deg);
   }
 }
-.chat-pane[data-expanded] .chat-you,
-.chat-pane[data-expanded] .chat-ai {
-  font-size: var(--text-reading);
-  line-height: var(--text-reading-line);
-}
 .chat-suggestions h3 {
   font-weight: 600;
 }
@@ -1402,8 +1404,8 @@ button.chat-steps:hover .chat-step-command {
 
 [data-chat-sidebar] .detail-header :is(h2, [data-slot="sheet-title"]) {
   color: var(--foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   font-weight: 500;
 }
 
@@ -1508,9 +1510,9 @@ button.chat-steps:hover .chat-step-command {
 
 [data-chat-rail] .rail-section-title,
 [data-chat-rail] .rail-section-toggle {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 500;
 }
 
@@ -1522,8 +1524,10 @@ button.chat-steps:hover .chat-step-command {
     color var(--dur-lift) var(--ease-out);
 }
 
-[data-chat-rail] .rail-section-toggle:hover {
-  color: var(--foreground);
+[data-chat-rail] .rail-section-toggle:hover,
+[data-chat-rail] .rail-section-head:has(.rail-section-toggle:hover) {
+  border-radius: var(--radius);
+  background: var(--hover);
 }
 
 [data-chat-rail] .rail-section-toggle:focus-visible {
@@ -1534,8 +1538,8 @@ button.chat-steps:hover .chat-step-command {
 
 [data-chat-rail] .rail-section-meta {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1574,7 +1578,7 @@ button.chat-steps:hover .chat-step-command {
 }
 
 [data-chat-rail] .rail-row:not([data-static]):hover {
-  background: var(--well);
+  background: var(--hover);
   color: var(--foreground);
 }
 
@@ -1598,14 +1602,14 @@ button.chat-steps:hover .chat-step-command {
 
 [data-chat-rail] .rail-row-label {
   color: var(--foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 
 [data-chat-rail] .rail-row-label[data-command] {
   font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
 }
 
 [data-chat-rail] .rail-row[data-rail-settled] .rail-row-label {
@@ -1619,8 +1623,8 @@ button.chat-steps:hover .chat-step-command {
 
 [data-chat-rail] .rail-row-meta {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1634,29 +1638,13 @@ button.chat-steps:hover .chat-step-command {
 }
 
 [data-chat-rail] .rail-diff-del {
-  color: var(--destructive);
-}
-
-:root[data-theme="dark"] [data-chat-rail] .rail-diff-del,
-[data-theme-preview="dark"] [data-chat-rail] .rail-diff-del {
   color: var(--error-foreground);
-}
-
-[data-chat-rail] .rail-row-meta[data-mono],
-[data-chat-rail] .rail-row-meta[data-clock] {
-  font-family: var(--font-mono);
-}
-
-[data-chat-rail] .rail-row-meta[data-outcome] {
-  color: var(--foreground);
-  font-weight: 500;
 }
 
 [data-chat-rail] .rail-row-review {
   color: var(--icon-caution);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 500;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 
 [data-chat-rail] .rail-owner-row .rail-row-label {
@@ -1667,12 +1655,14 @@ button.chat-steps:hover .chat-step-command {
   border-radius: var(--radius);
   background: transparent;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-align: start;
   cursor: pointer;
 }
 
 [data-chat-rail] .rail-row-more:hover {
+  background: var(--hover);
   color: var(--foreground);
 }
 

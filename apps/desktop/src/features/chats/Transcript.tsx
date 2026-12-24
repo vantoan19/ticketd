@@ -73,6 +73,7 @@ import { RecordChipMenu } from "@/components/ui/record-link-menu";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import { CopyButton } from "@/components/ui/copy-button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   ChatSendToChatProvider,
   TranscriptMarkdown,
@@ -522,12 +523,10 @@ function UserMessage({
 const Response = memo(function Response({
   item,
   harness,
-  showAuthor = false,
   save,
 }: {
   item: ItemOf<"response">;
   harness: string;
-  showAuthor?: boolean;
   /** Set on a turn's final response: its menu offers Save as Document. */
   save?: () => void;
 }) {
@@ -542,11 +541,7 @@ const Response = memo(function Response({
     <div className="chat-turn">
       <Arrives id={item.id} className="flex flex-col">
         <ResponseMenu item={item} save={save}>
-          {showAuthor ? (
-            <span className="chat-reply-author">{harness}</span>
-          ) : (
-            <span className="sr-only">{harness}: </span>
-          )}
+          <span className="chat-reply-author">{harness}</span>
           <TranscriptMarkdown source={item.text} chunkStarts={chunkStarts} />
         </ResponseMenu>
         {item.state === "partial" && (
@@ -660,7 +655,12 @@ function ReplyActions({
   if (item.state !== "complete") return null;
   return (
     <div className="turn-actions-bar">
-      <CopyButton text={item.text} label="Copy response" caption="Copy" />
+      <CopyButton
+        text={item.text}
+        label="Copy response"
+        caption="Copy"
+        icon={<DesktopIcon name="Copy" size={12} />}
+      />
       {!readOnly && (
         <Button
           variant="ghost"
@@ -1951,7 +1951,6 @@ const TurnView = memo(function TurnView({
           <Response
             item={turn.final}
             harness={harness}
-            showAuthor
             {...(!readOnly && {
               save: () => actions.saveAsDocument(turn.final!),
             })}
