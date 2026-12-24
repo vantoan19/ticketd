@@ -4832,15 +4832,16 @@ kbd,
     center / contain no-repeat;
 }
 .ui-palette-passage {
-  display: block;
   margin-top: 2px;
   overflow: hidden;
   padding-top: 1px;
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
 }
 [data-variant="palette"] [data-slot="command-item"]:has(.ui-palette-passage) {
   align-items: flex-start;
