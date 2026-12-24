@@ -148,7 +148,7 @@
 }
 
 .tabs-tab.on {
-  background: var(--segmented-thumb);
+  background: var(--popover);
   box-shadow: var(--shadow-segmented-thumb);
   color: var(--foreground);
 }

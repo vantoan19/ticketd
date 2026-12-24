@@ -1355,6 +1355,18 @@
   max-height: calc((1.2 - var(--flow-label-scale, 1)) * 999px);
 }
 
+[data-management-pane] .flow-canvas[data-slim] .flow-card-main {
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 8px;
+  padding: 4px 8px;
+}
+
+[data-management-pane] .flow-canvas[data-slim] .flow-card-icon {
+  width: 16px;
+  height: 16px;
+  background: none;
+}
+
 .flow-card-text {
   gap: 2px;
 }
@@ -1495,6 +1507,9 @@
   font-size: var(--text-reading);
   line-height: var(--text-reading-line);
   font-weight: 500;
+}
+.ticket-notices .ui-notice > .run-notice-message {
+  flex-basis: 330px;
 }
 .ticket-notices .ui-notice:has(> .run-notice-message) {
   border: 1px solid var(--hairline);

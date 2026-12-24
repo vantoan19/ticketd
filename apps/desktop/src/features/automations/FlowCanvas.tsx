@@ -77,6 +77,7 @@ import {
   triggerCard,
   type Card,
 } from "@/features/automations/flow-cards";
+import { useCardSize } from "./use-card-size";
 import { FlowView } from "@/features/automations/FlowView";
 import {
   everyStep,
@@ -640,6 +641,10 @@ export function FlowCanvas({
   const { trigger, steps } = definition;
   // Every step and every path, so that a path added with nothing on it counts.
   const shape = JSON.stringify(flowSteps(steps));
+  const canvas = useRef<HTMLDivElement>(null);
+  const size = useCardSize(canvas, steps);
+  // Cards narrow with a narrow canvas; full width until it is measured.
+  const across = size.measured ? size.across : 1;
   // The steps present when the flow opened do not animate; each one added
   // after that arrives (and keeps its entrance mounted, so it never replays).
   const [tracker, setTracker] = useState(() => ({
@@ -676,13 +681,15 @@ export function FlowCanvas({
     const layout = layoutFlow(flowSteps(steps));
     const places = stepPlaces(steps);
     const nodes: Node[] = layout.items.map((item) => {
-      const position = { x: item.x, y: item.y };
+      // The + at a path's end keeps its size, so its middle moves with the cards.
+      const half = item.kind === "end" ? END_SIZE / 2 : 0;
+      const position = { x: (item.x + half) * across - half, y: item.y };
       if (item.kind === "card")
         return {
           id: item.id,
           type: "card",
           position,
-          width: CARD_WIDTH,
+          width: CARD_WIDTH * across,
           height: CARD_HEIGHT,
           data: {
             card: cardOf(item.id),
@@ -701,7 +708,7 @@ export function FlowCanvas({
         id: item.id,
         type: "add",
         position,
-        width: end ? END_SIZE : CARD_WIDTH,
+        width: end ? END_SIZE : CARD_WIDTH * across,
         height: end ? END_SIZE : GAP,
         data: {
           index: item.index,
@@ -745,6 +752,7 @@ export function FlowCanvas({
     selected,
     arrived,
     catalog,
+    across,
   ]);
   const {
     onSelect,
@@ -773,7 +781,11 @@ export function FlowCanvas({
     ],
   );
   return (
-    <div className="flow-canvas">
+    <div
+      className="flow-canvas"
+      ref={canvas}
+      data-slim={(size.measured && size.slim) || undefined}
+    >
       {notice && <div className="flow-notice">{notice}</div>}
       <ActionsContext value={context}>
         <ReactFlowProvider>
