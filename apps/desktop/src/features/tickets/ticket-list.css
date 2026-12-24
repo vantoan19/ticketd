@@ -595,7 +595,7 @@
   .ticket-row-work
   .ticket-agent-signal[data-waiting]
   .ticket-agent-signal-label {
-  color: var(--plan-alert);
+  color: var(--icon-caution);
 }
 .ticket-rows .ticket-row-state-content {
   gap: 8px;

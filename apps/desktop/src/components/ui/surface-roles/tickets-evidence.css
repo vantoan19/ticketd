@@ -62,8 +62,8 @@
   background: var(--recessed);
 }
 .evidence-proof-tray .evidence-kind-icon[aria-label="Verification"] {
-  background: color-mix(in srgb, var(--status-ready) 10%, var(--surface));
-  color: var(--icon-positive);
+  background: var(--positive-surface);
+  color: var(--status-ready);
 }
 .evidence-item-name {
   font-size: var(--text-ui);

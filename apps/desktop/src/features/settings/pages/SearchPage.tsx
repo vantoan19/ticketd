@@ -218,7 +218,7 @@ export function SettingsSearchResults() {
         <SettingsSection
           className="settings-search"
           title={`${results.length} ${results.length === 1 ? "setting matches" : "settings match"} “${needle}”`}
-          caption="Use arrow keys to choose a result, then press Enter."
+          caption="Enter opens the first one."
         >
           <SettingsList>
             {results.map(({ entry, page }, index) => {

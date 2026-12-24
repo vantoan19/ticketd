@@ -6,7 +6,7 @@ import {
   GitBranch,
   LoaderCircle,
   X,
-} from "lucide-react";
+} from "@/features/chats/icons";
 import { Button } from "@/components/ui/button";
 import {
   Popover,

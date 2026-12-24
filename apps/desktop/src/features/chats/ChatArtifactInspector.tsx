@@ -19,7 +19,7 @@ import {
   Terminal,
   Ticket,
   X,
-} from "lucide-react";
+} from "@/features/chats/icons";
 import { Tabs } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";

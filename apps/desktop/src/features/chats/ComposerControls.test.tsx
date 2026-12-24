@@ -61,14 +61,13 @@ function picker(
   return screen.getByRole("button", { name: /^Claude Code/ });
 }
 
-test("with no model reported, the trigger is the mark and the effort, and never says Default", () => {
+test("with no model reported, the trigger names the harness and the effort, and never says Default", () => {
   const trigger = picker(
     [{ id: "default", label: "Default (recommended)" }],
     "default",
   );
   expect(trigger.getAttribute("aria-label")).toBe("Claude Code, effort Medium");
-  expect(trigger.textContent).toBe("Medium");
-  expect(trigger.querySelector(".chat-control-label")).toBeNull();
+  expect(trigger.textContent).toBe("Claude CodeMedium");
 });
 
 test("a model the harness says it runs is named before the effort", () => {
@@ -93,7 +92,7 @@ test("a model picked by name is named, and a harness with no models names none",
     picker([{ id: "sonnet", label: "Sonnet 5" }], "sonnet").textContent,
   ).toBe("Sonnet 5Medium");
   cleanup();
-  expect(picker([], null).textContent).toBe("Medium");
+  expect(picker([], null).textContent).toBe("Claude CodeMedium");
 });
 
 test("the effort's bars are in the trigger beside its word, for the narrow composer to swap in", () => {
@@ -318,8 +317,8 @@ test.each([false, true])(
     ) as HTMLElement | null;
     expect(dot).not.toBeNull();
     expect(dot?.getAttribute("aria-hidden")).toBe("true");
-    expect(dot?.style.width).toBe("6px");
-    expect(dot?.style.height).toBe("6px");
+    expect(dot?.style.width).toBe("var(--status-dot-size, 6px)");
+    expect(dot?.style.height).toBe("var(--status-dot-size, 6px)");
 
     expect(
       claudeTab.querySelector(

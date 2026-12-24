@@ -284,7 +284,7 @@ export function ReturnCrumb({
             aria-label={label}
             onClick={onReturn}
           >
-            {arrow && <DesktopIcon name="ArrowLeft" />}
+            {arrow && <DesktopIcon name="ArrowLeft" size={14} />}
             <span className="ui-return-crumb-origin">{origin}</span>
           </Button>
           {separator && <span aria-hidden="true">/</span>}

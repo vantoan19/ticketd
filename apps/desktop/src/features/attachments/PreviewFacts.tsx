@@ -1,5 +1,5 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useContext, type ReactNode } from "react";
-import { FileText, Ticket } from "lucide-react";
 import { RecordLink } from "@/components/ui/record-link";
 import { Time } from "@/components/ui/time";
 import { DocumentNavigation } from "@/features/documents/navigation";
@@ -108,10 +108,11 @@ export function PreviewFacts({
       ) : (
         <ul className="attachment-uses" aria-label="Attachment usage">
           {usage.entries.map((entry) => {
-            const Icon = entry.target?.kind === "ticket" ? Ticket : FileText;
+            const icon =
+              entry.target?.kind === "ticket" ? "Ticket" : "FileText";
             return (
               <li key={`${entry.kind}:${entry.owner}`}>
-                <Icon aria-hidden="true" />
+                <DesktopIcon name={icon} />
                 <div>
                   {(entry.target?.kind === "ticket" && openTicket) ||
                   (entry.target?.kind === "document" && openDocument) ? (

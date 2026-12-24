@@ -4,7 +4,8 @@
 
 .settings-tag-usage {
   display: grid;
-  grid-template-columns: 4rem 6rem 3.5rem;
+  grid-template-columns: 88px 104px 64px;
+  white-space: nowrap;
   align-items: baseline;
   gap: 0.5rem;
 }
@@ -44,4 +45,55 @@
 .dialog-shell-form:has(.tag-scope-fields) .dialog-shell-note {
   min-width: 0;
   text-align: left;
+}
+
+/* The tag scope dialog, as Desktop 73 draws it. */
+.ui-dialog:has(.tag-scope-fields) .dialog-shell-body {
+  padding: 16px;
+}
+.ui-dialog:has(.tag-scope-fields) [data-slot="dialog-shell-header"] {
+  gap: 4px;
+  padding: 16px 48px 0 16px;
+}
+.ui-dialog:has(.tag-scope-fields) .dialog-shell-footer {
+  gap: 8px;
+  padding: 12px 16px;
+}
+.ui-dialog:has(.tag-scope-fields)
+  .dialog-shell-form
+  > .absolute:has(.ui-button) {
+  top: 14px;
+  right: 12px;
+}
+.tag-scope-fields legend {
+  margin-bottom: 8px;
+}
+.tag-scope-fields fieldset {
+  gap: 8px;
+}
+.tag-scope-fields label {
+  gap: 8px;
+  min-height: 28px;
+  padding-inline: 8px;
+}
+.tag-scope-fields label input {
+  width: 14px;
+  height: 14px;
+}
+.tag-scope-fields .ticket-tag-review-row {
+  grid-template-columns: 72px minmax(0, 1fr);
+  padding: 8px 12px;
+}
+@media (min-width: 640px) {
+  .tag-scope-fields .ticket-tag-review-row {
+    grid-template-columns: 72px minmax(0, 1fr) 240px;
+  }
+}
+.settings-tag-usage {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has(.tag-scope-fields) .dialog-shell-form > .absolute > .ui-button {
+  width: 32px;
+  height: 32px;
 }

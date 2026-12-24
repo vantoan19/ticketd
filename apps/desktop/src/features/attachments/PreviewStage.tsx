@@ -6,7 +6,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { CloudDownload, Info } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
@@ -184,7 +184,7 @@ export function PreviewStage({
   const statusLine = useStatusLine();
   const notice = file?.quarantined && !preview.gone && (
     <Alert size="compact">
-      <Info aria-hidden="true" />
+      <DesktopIcon name="Info" />
       <AlertDescription>
         Quarantined. Restore it to use it in new places.
       </AlertDescription>
@@ -359,7 +359,7 @@ export function PreviewStage({
               ) : null
             ) : preview.stored?.state === "not_downloaded" ? (
               <Button size="sm" disabled={busy} onClick={download}>
-                <CloudDownload aria-hidden="true" />
+                <DesktopIcon name="CloudDownload" />
                 Download{size !== null && ` · ${formatSize(size)}`}
               </Button>
             ) : null

@@ -6,16 +6,16 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { MessageCircleQuestion } from "lucide-react";
 import {
   CircleAlert,
   CircleCheck,
   CirclePause,
   CornerUpRight,
   LoaderCircle,
-  MessageCircleQuestion,
   Square,
   Unplug,
-} from "lucide-react";
+} from "@/features/chats/icons";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { StatusDot } from "@/components/ui/status-dot";

@@ -62,6 +62,7 @@ const FILES_FOLD_ABOVE = 9;
 export function PlanDetailsSidebar({
   plan,
   view,
+  failed = false,
   showLatestUpdate = true,
   onNavigate,
   onOpenFile,
@@ -69,6 +70,8 @@ export function PlanDetailsSidebar({
 }: {
   plan: Plan;
   view: View | null;
+  /** The Plan could not be read. */
+  failed?: boolean;
   /** False where an Overview can show the Plan's record beside Details. */
   showLatestUpdate?: boolean;
   /** Called after navigating from a docked popover so it closes cleanly. */
@@ -238,7 +241,9 @@ export function PlanDetailsSidebar({
             </ul>
           </>
         ) : (
-          <p className="main-details-empty">Loading progress…</p>
+          <p className="main-details-empty">
+            {failed ? "Not available" : "Loading progress…"}
+          </p>
         )}
       </MainObjectDetailsSection>
 

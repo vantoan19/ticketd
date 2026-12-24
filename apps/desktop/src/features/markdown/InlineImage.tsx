@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { ImageIcon } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureCaption } from "@/components/ui/failure-alert";
 import { AttachmentLink } from "@/features/attachments/AttachmentLink";
 import { attachmentVersionPreviewRead } from "@/features/attachments/file-reads";
@@ -262,7 +262,7 @@ export function EditorImage({ url, alt }: { url: string; alt: string }) {
     return <AttachmentImage uri={url} alt={alt} />;
   return (
     <span className="editor-image-label">
-      <ImageIcon aria-hidden="true" />
+      <DesktopIcon name="Image" />
       {alt || url}
     </span>
   );

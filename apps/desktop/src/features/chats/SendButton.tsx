@@ -1,4 +1,9 @@
-import { ArrowUp, ChevronDown, CornerUpRight, ListPlus } from "lucide-react";
+import {
+  ArrowUp,
+  ChevronDown,
+  CornerUpRight,
+  ListPlus,
+} from "@/features/chats/icons";
 import { useRef } from "react";
 import { Button } from "@/components/ui/button";
 import {

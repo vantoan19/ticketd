@@ -235,3 +235,10 @@
     opacity var(--dur-exit) var(--ease-in),
     filter var(--dur-exit) var(--ease-in);
 }
+/* The nav's field sits flush with its column, so its focus ring stays inside. */
+.settings-nav-search > .ui-search-input > input:focus-visible {
+  outline-offset: -2px;
+}
+.settings-nav-dot {
+  --status-dot-size: 8px;
+}

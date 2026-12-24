@@ -16,7 +16,8 @@ export function DesktopIcon({
   "data-icon": dataIcon,
 }: {
   name: DesktopIconName;
-  size?: 12 | 13 | 14 | 15 | 16 | 18 | 20 | 24;
+  /** "inherit" leaves the size to the surrounding stylesheet. */
+  size?: 12 | 13 | 14 | 15 | 16 | 18 | 20 | 24 | "inherit";
   label?: string;
   className?: string;
   "data-icon"?: "inline-start" | "inline-end";
@@ -30,7 +31,13 @@ export function DesktopIcon({
     <svg
       className={className}
       data-icon={dataIcon}
-      style={{ width: size, height: size, flexShrink: 0 }}
+      data-glyph={name}
+      width={size === "inherit" ? 16 : undefined}
+      height={size === "inherit" ? 16 : undefined}
+      style={{
+        ...(size !== "inherit" && { width: size, height: size }),
+        flexShrink: 0,
+      }}
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"

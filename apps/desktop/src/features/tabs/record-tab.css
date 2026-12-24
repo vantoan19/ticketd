@@ -387,6 +387,10 @@
 .record-tab-ticket-body .ticket-files-list-caption {
   display: none;
 }
+.record-tab-ticket-body .ticket-files-list-icon svg {
+  width: 15px;
+  height: 15px;
+}
 .record-tab-ticket-body .ticket-files-list-icon {
   display: block;
   width: 15px;

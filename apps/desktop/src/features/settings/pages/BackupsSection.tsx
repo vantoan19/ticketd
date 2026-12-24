@@ -72,7 +72,7 @@ function PointRow({
       tight={!point.problem}
       title={
         label ? (
-          <span className="inline-flex flex-wrap items-center gap-x-2">
+          <span className="restore-kind inline-flex flex-wrap items-center gap-x-2">
             {time}
             <Badge size="sm">{label}</Badge>
           </span>
