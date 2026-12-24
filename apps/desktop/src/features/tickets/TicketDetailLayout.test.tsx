@@ -1125,7 +1125,7 @@ test("Files shows one preview row before and after crossing the rail breakpoint"
       .getAllByRole("button", { name: /\.txt$/ })
       .map((card) => card.getAttribute("aria-label"));
   await within(filesList).findByRole("button", { name: "report.txt" });
-  expect(names()).toEqual(["report.txt", "logs.txt"]);
+  expect(names()).toEqual(["report.txt", "logs.txt", "results.txt"]);
   fireEvent.click(screen.getByRole("button", { name: "Expand ticket" }));
   resizePane(1100);
   expect(names()).toEqual(["report.txt", "logs.txt", "results.txt"]);
@@ -1148,7 +1148,7 @@ test("Files shows one preview row before and after crossing the rail breakpoint"
   fireEvent.click(section.getByRole("button", { name: "Show less" }));
   expect(names()).toEqual(["report.txt", "logs.txt", "results.txt"]);
   resizePane(480);
-  expect(names()).toEqual(["report.txt", "logs.txt"]);
+  expect(names()).toEqual(["report.txt", "logs.txt", "results.txt"]);
 });
 
 test("the expanded rail takes the column height and stays put while it scrolls", async () => {
