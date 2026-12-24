@@ -487,7 +487,7 @@
   width: 100%;
   height: 100%;
   border-radius: var(--radius-card);
-  background: var(--surface);
+  background: var(--popover);
   color: var(--foreground);
   box-shadow: 0 0 0 1px var(--input);
 }
@@ -1096,4 +1096,60 @@
 [data-management-pane] .flow-panel-section textarea {
   padding: 8px;
   line-height: var(--text-row-line);
+}
+.flow-card-text {
+  gap: 2px;
+}
+.flow-zoom .ui-graph-zoom button {
+  position: relative;
+  width: 28px;
+}
+.flow-zoom .ui-graph-zoom .ui-graph-zoom-percent {
+  width: 44px;
+}
+.flow-zoom .ui-graph-zoom button:last-child {
+  margin-inline-start: 8px;
+}
+.flow-zoom .ui-graph-zoom button:last-child::before {
+  content: "";
+  position: absolute;
+  inset: 5px auto 5px -6px;
+  width: 1px;
+  background: var(--border);
+}
+[data-management-pane] > .detail-header [role="radio"] {
+  gap: 8px;
+}
+[data-management-pane] > .detail-header [data-slot="switch"] {
+  width: 32px;
+  min-width: 32px;
+  height: 28px;
+}
+[data-management-pane] > .detail-header [data-slot="switch-track"] {
+  width: 30px;
+  height: 18px;
+  padding: 2px;
+  background: var(--well);
+  box-shadow: 0 0 0 1px var(--input);
+}
+[data-management-pane] > .detail-header [data-slot="switch-thumb"] {
+  width: 14px;
+  height: 14px;
+  translate: none;
+  transform: translateX(0);
+  box-shadow: none;
+}
+[data-management-pane]
+  > .detail-header
+  [data-state="checked"]
+  [data-slot="switch-track"] {
+  background: var(--primary);
+  box-shadow: none;
+}
+[data-management-pane]
+  > .detail-header
+  [data-state="checked"]
+  [data-slot="switch-thumb"] {
+  background: var(--primary-foreground);
+  transform: translateX(12px);
 }

@@ -8,7 +8,7 @@ export const GAP = 56;
 /** The + that ends a path. */
 export const END_SIZE = 32;
 /** Between two paths side by side. */
-const PATH_GAP = 48;
+const PATH_GAP = 56;
 /** Added below an If, so its lines have room to part and say Yes and No. */
 const BRANCH_DROP = 20;
 
