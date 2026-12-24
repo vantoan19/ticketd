@@ -60,11 +60,18 @@ const STOPPED_BY = {
   main_agent: "By the main agent",
 } as const;
 
+/** What the Chat can still do about a sub-agent that ended badly. */
+const WAY_ON: Partial<Record<SubAgentViewData["agent"]["status"], string>> = {
+  failed: "Main Chat can try it again.",
+  lost: "Main Chat can carry on from here.",
+};
+
 /** The selected sub-agent's status and actions share the Chat composer tray. */
 export function SubAgentTray({
   view,
   items,
   onReview,
+  onBack,
   focusConversation,
   target,
 }: {
@@ -74,6 +81,8 @@ export function SubAgentTray({
   /** Goes to the agent that needs the person: a sub-agent's id, or null for the main agent (the Chat). */
   onReview: (agent: string | null, requestId: string) => void;
   focusConversation: () => void;
+  /** Goes to the Chat. */
+  onBack: () => void;
   target?: { id: string; n: number } | undefined;
 }) {
   const client = useChatClient();
@@ -235,6 +244,8 @@ export function SubAgentTray({
       <FailureAlert size="compact" failure={sendError} />
     </div>
   );
+  const wayOn =
+    !actions && chat.retention !== "trashed" ? WAY_ON[agent.status] : undefined;
   const statusFoot = !approval && (
     <div className="chat-subagent-foot">
       <span className="chat-subagent-foot-words">
@@ -247,8 +258,16 @@ export function SubAgentTray({
           {status}
         </span>
         {detail && <span className="text-muted-foreground">{detail}</span>}
+        {wayOn && <span className="text-muted-foreground">{wayOn}</span>}
       </span>
       {actions}
+      {wayOn && (
+        <span className="chat-subagent-actions">
+          <Button type="button" variant="ghost" size="compact" onClick={onBack}>
+            Back to Main Chat
+          </Button>
+        </span>
+      )}
     </div>
   );
   return (

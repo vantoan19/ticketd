@@ -245,7 +245,7 @@ test("a failed protection check requires a successful review before deleting", a
   expect(deletions).toBe(0);
 
   fireEvent.click(within(dialog).getByRole("button", { name: "Retry" }));
-  await within(dialog).findByText("In a Document · in Trash");
+  await within(dialog).findByText("In a Document in Trash");
   expect(
     within(dialog).getByRole("heading", {
       name: "High tide crop.jpg is still in use",

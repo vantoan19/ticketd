@@ -11,11 +11,10 @@ const places: Record<string, string> = {
   undo: "Kept for Undo",
 };
 
-/** Where a file is used, in plain words: "In a Document · in Trash; Kept for Undo". */
+/** Where a file is used, in plain words: "In a Document in Trash; Kept for Undo". */
 export function usageContext(usage: AttachmentProtectionSummary) {
   const reasons = usage.protections.map(
-    (use) =>
-      `${places[use.kind] ?? use.kind}${use.trashed ? " · in Trash" : ""}`,
+    (use) => `${places[use.kind] ?? use.kind}${use.trashed ? " in Trash" : ""}`,
   );
   return [...new Set(reasons)].join("; ") || "Unused";
 }

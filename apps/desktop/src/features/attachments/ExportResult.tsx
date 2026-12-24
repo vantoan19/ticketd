@@ -3,6 +3,7 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import "./file-dialog.css";
 import type { MarkdownExport } from "@/lib/api/portable-export";
 import type { FailureDescription } from "@/lib/api/describe-failure";
 
@@ -20,6 +21,7 @@ export function ExportResult({
   onClose: () => void;
   returnFocus?: RefObject<HTMLElement | null>;
 }) {
+  const omitted = result.attachments.filter((file) => file.omission).length;
   return (
     <DialogShell
       open
@@ -32,7 +34,12 @@ export function ExportResult({
           ? "Export partially complete"
           : "Export complete"
       }
-      description="Markdown uses relative paths, and each local file is copied once. Drive references remain links. Uploaded copies are downloaded only when their bytes match the recorded upload; changed, unknown or unavailable copies are omitted. Your content in ticketd is unchanged."
+      description={
+        <span data-file-dialog="export">
+          Markdown links to local copies and keeps Google Drive links. Each
+          local file appears once.
+        </span>
+      }
       primaryLabel="Show Markdown"
       cancelLabel="Done"
       showClose={false}
@@ -53,7 +60,8 @@ export function ExportResult({
       {result.status === "partial" && (
         <p role="status" className="portable-export-warning">
           <DesktopIcon name="TriangleAlert" size={16} />
-          Some file bytes were omitted. Review the manifest before sharing.
+          {omitted === 1 ? "One file was" : `${omitted} files were`} omitted.
+          Review the manifest before sharing.
         </p>
       )}
       <dl className="portable-export-summary" aria-label="Export summary">
@@ -75,10 +83,7 @@ export function ExportResult({
                 ),
               ).size,
             ],
-            [
-              "Omissions",
-              result.attachments.filter((file) => file.omission).length,
-            ],
+            ["Omissions", omitted],
           ] as const
         ).map(([label, count]) => (
           <div key={label}>
@@ -88,18 +93,17 @@ export function ExportResult({
         ))}
       </dl>
       {result.attachments.some((file) => file.external_url) && (
-        <p className="text-sm">
-          Drive files remain online. Recipients need access in Google Drive;
-          this export does not include their bytes.
+        <p className="portable-export-note">
+          Recipients need Google Drive access to open the linked files.
         </p>
       )}
-      <p className="break-all text-sm">{result.directory}</p>
+      <p className="portable-export-location">{result.directory}</p>
       <ul
         className="portable-export-files"
         aria-label="Exported files and omissions"
       >
         {result.attachments.map((file) => (
-          <li key={file.uri}>
+          <li key={file.uri} data-omitted={file.omission ? "" : undefined}>
             {file.omission ? (
               <DesktopIcon name="TriangleAlert" size={16} />
             ) : file.path ? (
@@ -113,7 +117,7 @@ export function ExportResult({
                 {file.omission ??
                   (file.path
                     ? `${file.kind === "uploaded_copy" ? "Verified uploaded copy" : "Copied"} · ${file.path}`
-                    : "External link · current provider content; no local bytes")}
+                    : "Linked to the current version in Google Drive")}
               </p>
               {file.external_url && (
                 <p className="break-all">{file.external_url}</p>
@@ -123,9 +127,8 @@ export function ExportResult({
         ))}
       </ul>
       {result.status === "partial" && (
-        <p role="status">
-          Omitted files keep their readable references. Review the manifest
-          before sharing.
+        <p role="status" className="portable-export-note">
+          Omitted files keep their references in Markdown.
         </p>
       )}
     </DialogShell>

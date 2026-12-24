@@ -103,7 +103,7 @@ function timeline(
   yesterday: Date,
 ): TimelineRow[] {
   const rows: TimelineRow[] = [];
-  const long = revisions.length > 12;
+  const long = revisions.length > 8;
   for (const revision of revisions) {
     const date = savedDate(revision);
     const month = date && [date.getFullYear(), date.getMonth()].join("-");
@@ -136,11 +136,7 @@ function rangeLabel(revisions: AttachmentRevision[], wholeMonth: boolean) {
   const end = dates.at(-1);
   if (!start || !end) return "Earlier";
   const now = new Date();
-  if (
-    wholeMonth &&
-    end.getFullYear() === now.getFullYear() &&
-    end.getMonth() !== now.getMonth()
-  )
+  if (wholeMonth && end.getFullYear() === now.getFullYear())
     return monthName.format(end);
   const dateFormat =
     start.getFullYear() === now.getFullYear() &&
@@ -234,7 +230,7 @@ function OlderHistory({
     revisions.some((revision) => revision.id === selected),
   );
   return (
-    <div className="attachment-history-entry">
+    <div className="attachment-history-entry attachment-history-month">
       <Button
         variant="ghost"
         aria-expanded={open}
@@ -243,7 +239,9 @@ function OlderHistory({
         <span className="grow">
           <span>{rangeLabel(revisions, true)}</span>
           <span className="text-xs text-muted-foreground">
-            {revisions.length} revisions
+            {revisions.length === 1
+              ? "1 version"
+              : `${revisions.length} versions`}
           </span>
         </span>
         <DesktopIcon name="ChevronRight" data-icon="inline-end" />
@@ -426,7 +424,7 @@ export function AttachmentHistory({
           }
           return (
             <div key={row.revisions[0].id}>
-              {day !== previousDay && (
+              {row.kind === "gap" && day !== previousDay && (
                 <h3 className="attachment-history-day text-xs text-muted-foreground">
                   {day}
                 </h3>
@@ -470,7 +468,7 @@ export function AttachmentHistory({
                 ]
                   .filter(Boolean)
                   .join(" ")
-              : "Revisions expire 30 days after they’re replaced."}
+              : "Unmarked revisions expire 30 days after replacement."}
           </p>
           {(keep || restore) && (
             <div>

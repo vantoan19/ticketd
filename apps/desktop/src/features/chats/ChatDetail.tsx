@@ -3314,6 +3314,7 @@ export function ChatDetail({
               tray={{
                 items: snapshot.items,
                 target: requestTarget,
+                onBack: () => goToAncestor(null),
                 onReview: (agent, requestId) => {
                   if (agent)
                     openers.current.set(agent, { from, row: "needs-you" });
