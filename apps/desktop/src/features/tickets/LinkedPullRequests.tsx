@@ -181,7 +181,7 @@ export function LinkedPullRequests({
             <ArrowUpRight data-icon="inline-end" />
           </Button>
           <Tooltip content={identity} overflowOnly>
-            <span className="pull-request-identity font-mono text-xs text-muted-foreground evidence-hide-on-hover">
+            <span className="pull-request-identity text-muted-foreground evidence-hide-on-hover">
               {identity}
             </span>
           </Tooltip>

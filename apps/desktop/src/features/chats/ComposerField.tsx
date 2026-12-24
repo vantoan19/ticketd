@@ -623,7 +623,11 @@ export function ComposerField({
               <li key={group.name} role="presentation">
                 <div className="chat-menu-group" aria-hidden="true">
                   {group.name}
-                  <span className="chat-menu-count">{group.items.length}</span>
+                  {group.items.length > 0 && (
+                    <span className="chat-menu-count">
+                      {group.items.length}
+                    </span>
+                  )}
                 </div>
                 <ul role="group" aria-label={group.name}>
                   {group.items.map(({ option, index }) => (

@@ -1063,10 +1063,10 @@ export function ChatsView({
               aria-controls={listId}
               onClick={toggleList}
             >
-              <DesktopIcon name="PanelLeftOpen" />
+              <DesktopIcon name="MessageSquareText" />
             </IconButton>
             <IconButton size="icon-compact" label="New Chat" onClick={startNew}>
-              <DesktopIcon name="SquarePen" />
+              <DesktopIcon name="MessageSquarePlus" />
             </IconButton>
           </div>
         )}

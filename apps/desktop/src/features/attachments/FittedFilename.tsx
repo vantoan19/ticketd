@@ -45,12 +45,15 @@ export function FittedFilename({
   className,
   query = "",
   single = false,
+  wrap = false,
 }: {
   name: string;
   className: string;
   query?: string;
   /** One line, cut in the middle so the ending stays. */
   single?: boolean;
+  /** With `single`: a name that fits two lines whole is shown on both (the open row). */
+  wrap?: boolean;
 }) {
   const element = useRef<HTMLSpanElement>(null);
   const { width, measure } = useFilenameMeasure(element, false);
@@ -63,14 +66,25 @@ export function FittedFilename({
   );
   const highlight = (text: string) =>
     query ? <SearchHighlight text={text} terms={[query]} /> : breakable(text);
-  if (single)
+  if (single) {
+    const whole =
+      wrap &&
+      !query &&
+      measure !== null &&
+      width > 2 &&
+      measure(name) > width - 2 &&
+      !fitName(name, measure, width - 2).cut;
     return (
       <Tooltip content={name}>
-        <span className={`${className} attachment-name-line`}>
-          {oneLine(name, query)}
+        <span
+          ref={element}
+          className={whole ? className : `${className} attachment-name-line`}
+        >
+          {whole ? name : oneLine(name, query)}
         </span>
       </Tooltip>
     );
+  }
   return (
     <Tooltip content={name} disabled={!lines}>
       <span ref={element} className={className}>

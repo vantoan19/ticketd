@@ -123,6 +123,9 @@
 .task-log-state[data-outcome] {
   font-weight: 500;
 }
+.tabs-panel .task-log-state[data-outcome] {
+  font-weight: inherit;
+}
 .task-log-terminal {
   display: flex;
   flex: 0 1 auto;

@@ -507,9 +507,22 @@
 .attachment-workspace
   .attachment-stack-header:not([data-expanded])
   .attachment-mrow-name {
-  overflow: hidden;
   font-size: var(--text-row);
   line-height: var(--text-row-line);
+}
+.attachment-workspace .attachment-stack-header .attachment-mrow-caption {
+  height: var(--text-caption-line);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+/* The open row shows its whole name, over two lines; the others keep to one. */
+.attachment-workspace
+  .attachment-stack-header:not([data-expanded], [data-open])
+  .attachment-mrow-name,
+.attachment-workspace
+  .attachment-stack-header:not([data-expanded])
+  .attachment-mrow-name[data-long] {
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

@@ -206,6 +206,7 @@ export function AttachmentRow({
             <span className="attachment-mrow-text">
               <FittedFilename
                 single
+                wrap={open}
                 className="attachment-mrow-name"
                 name={file.display_name}
                 query={query}

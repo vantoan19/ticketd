@@ -131,6 +131,18 @@
   text-wrap: balance;
 }
 
+/* A Document that fills a tab keeps its page title, as on the Documents page. */
+.document-tab-stage .document-workspace[data-compact] .document-title {
+  font-size: var(--text-doc-title);
+  line-height: var(--text-doc-title-line);
+  letter-spacing: var(--text-doc-title-tracking);
+}
+
+/* The rule under the text stays when nothing follows it. */
+.document-tab-stage .document-workspace[data-compact] .document-end:empty {
+  display: block;
+}
+
 .document-workspace[data-compact]
   .document-body
   :is(.markdown-document, .rich-document)
