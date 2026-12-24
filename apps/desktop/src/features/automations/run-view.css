@@ -480,3 +480,28 @@
     padding-block: 0;
   }
 }
+
+/* Who has the Chat, in one line beside the composer. */
+.chat-dock .chat-line.chat-note:has(.auto-handoff) {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 auto;
+  padding: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.auto-handoff strong {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.chat-line.chat-note:has(.auto-handoff) .settings-link {
+  flex: none;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  white-space: nowrap;
+}
