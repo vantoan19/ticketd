@@ -311,9 +311,28 @@
   .evidence-kind-icon[aria-label="Verification"] {
   color: var(--status-ready);
 }
-.plan-record-column .activity-composer-prompt,
+.plan-record-column .activity-composer-idle {
+  padding-inline: 14px;
+  color: var(--disabled-foreground);
+}
+.plan-record-column .activity-composer-prompt svg {
+  color: inherit;
+}
 .plan-record-column .activity-composer-idle [data-slot="kbd"] {
-  color: var(--muted-foreground);
+  height: 16px;
+  min-width: 20px;
+  border: 0;
+  box-shadow: var(--shadow-border-base);
+  color: var(--foreground);
+}
+/* The record names a pull request's number one step under its title. */
+.plan-record-column .pull-request-identity {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+/* An agent's mark takes the 20px place a portrait would. */
+.plan-record-column .plan-latest-author > svg {
+  margin-inline: 3px;
 }
 
 /* A narrow main pane, such as beside Tabs: tighter sections and Latest card. */
