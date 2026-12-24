@@ -3964,9 +3964,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
     width: min(280px, calc(100vw - 32px));
     padding: 0 12px 12px;
   }
-  .content-panel {
-    margin: 8px;
-  }
   .ticket-personal-actions {
     margin-left: auto;
   }
@@ -4421,6 +4418,10 @@ kbd,
 /* A header's quiet actions use the icon ink; hover and pressed states outrank it. */
 :where(.detail-header, .ui-pane-header) .ui-button-ghost {
   color: var(--icon-foreground);
+}
+/* The narrow window's navigation buttons stay quieter than the pane's own. */
+.shell-nav .ui-button-ghost {
+  color: var(--muted-foreground);
 }
 
 /* Compact header controls retain the pane's existing height and position. */
