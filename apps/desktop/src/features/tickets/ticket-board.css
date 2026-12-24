@@ -758,5 +758,5 @@
   .ui-button:is(:hover, :focus-visible, [data-state="open"]) {
   background: var(--hover);
   color: var(--foreground);
-  border-radius: 6px;
+  border-radius: var(--radius-segment);
 }
