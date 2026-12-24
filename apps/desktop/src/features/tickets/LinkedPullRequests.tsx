@@ -7,18 +7,10 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import {
-  ArrowUpRight,
-  ChevronDown,
-  ChevronUp,
-  GitMerge,
-  GitPullRequest,
-  GitPullRequestClosed,
-  GitPullRequestDraft,
-} from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Time } from "@/components/ui/time";
@@ -44,10 +36,10 @@ function pullRequestTitleButton(anchor: HTMLElement) {
 }
 
 const states = {
-  open: { label: "Open", icon: GitPullRequest },
-  draft: { label: "Draft", icon: GitPullRequestDraft },
-  merged: { label: "Merged", icon: GitMerge },
-  closed: { label: "Closed", icon: GitPullRequestClosed },
+  open: { label: "Open", icon: "GitPullRequest" },
+  draft: { label: "Draft", icon: "GitPullRequestDraft" },
+  merged: { label: "Merged", icon: "GitMerge" },
+  closed: { label: "Closed", icon: "GitPullRequestClosed" },
 } as const;
 
 export function LinkedPullRequests({
@@ -117,7 +109,7 @@ export function LinkedPullRequests({
     const observation = watch?.observation;
     const title = observation?.title || item.name;
     const prState = observation ? states[observation.state] : null;
-    const Icon = prState?.icon ?? GitPullRequest;
+    const icon = prState?.icon ?? "GitPullRequest";
     const problem = watch?.problem;
     const deadline = watch?.fresh_until;
     const stale = Boolean(
@@ -160,7 +152,7 @@ export function LinkedPullRequests({
             data-pr-state={stateKey}
             data-stale={stale ? "" : undefined}
           >
-            <Icon aria-hidden="true" />
+            <DesktopIcon name={icon} size="inherit" />
           </span>
           <Button
             data-pull-request-title
@@ -178,7 +170,7 @@ export function LinkedPullRequests({
             >
               <span className="truncate">{title}</span>
             </Tooltip>
-            <ArrowUpRight data-icon="inline-end" />
+            <DesktopIcon name="ArrowUpRight" size={12} data-icon="inline-end" />
           </Button>
           <Tooltip content={identity} overflowOnly>
             <span className="pull-request-identity text-muted-foreground evidence-hide-on-hover">
@@ -279,9 +271,9 @@ export function LinkedPullRequests({
         >
           <span className="evidence-tray-fold-label">
             {showFolded ? (
-              <ChevronUp aria-hidden="true" />
+              <DesktopIcon name="ChevronUp" />
             ) : (
-              <ChevronDown aria-hidden="true" />
+              <DesktopIcon name="ChevronDown" />
             )}
             <span>{showFolded ? hideLabel : foldLabel}</span>
           </span>
@@ -336,7 +328,8 @@ function PullRequestNotice({
           size="compact"
           onClick={onOpenGithub}
         >
-          Open on GitHub <ArrowUpRight data-icon="inline-end" />
+          Open on GitHub{" "}
+          <DesktopIcon name="ArrowUpRight" size={12} data-icon="inline-end" />
         </Button>
       )}
       {onOpenSettings &&
@@ -350,7 +343,7 @@ function PullRequestNotice({
             {recovery === "change_login"
               ? "Change login"
               : "Open Source Control"}
-            <ArrowUpRight data-icon="inline-end" />
+            <DesktopIcon name="ArrowUpRight" size={12} data-icon="inline-end" />
           </Button>
         )}
     </Alert>

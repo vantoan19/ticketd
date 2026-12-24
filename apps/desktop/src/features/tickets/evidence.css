@@ -665,3 +665,41 @@
 .ui-dialog:has(.evidence-fields) .dialog-shell-note {
   text-align: start;
 }
+
+/* The pull request row: a 24px icon column with a bare 16px mark. */
+.ticket-detail .evidence-proof-tray .pull-request-row {
+  --pull-request-icon-size: 24px;
+}
+.ticket-detail .evidence-proof-tray .pull-request-kind-icon {
+  justify-self: center;
+  min-height: 0;
+  border-radius: 0;
+  background: none;
+}
+.ticket-detail .evidence-proof-tray .pull-request-kind-icon > svg {
+  width: 16px;
+  height: 16px;
+}
+.ticket-detail .evidence-proof-tray [data-pull-request-title] {
+  line-height: var(--text-ui-line);
+}
+.ticket-detail .evidence-proof-tray .pull-request-meta {
+  gap: 0 8px;
+  margin: 4px 0 0 32px;
+}
+.ticket-detail .evidence-proof-tray .pull-request-state {
+  border-radius: calc(var(--radius) - 3px);
+  box-shadow: none;
+  background: var(--recessed);
+}
+.ticket-detail .evidence-freshness {
+  color: var(--disabled-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.evidence-refresh,
+.evidence-refresh-spinning {
+  display: inline-flex;
+}
+.ticket-detail .evidence-proof-tray .pull-request-identity {
+  font-variant-numeric: tabular-nums;
+}
