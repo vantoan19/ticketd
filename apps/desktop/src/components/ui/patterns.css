@@ -145,12 +145,16 @@
   justify-content: center;
   padding-top: 24px;
 }
+.ui-empty > .ui-icon-tile {
+  background: none;
+  box-shadow: none;
+}
 .ui-empty-title {
   margin-top: 12px;
   color: var(--foreground);
-  font-size: var(--text-ui);
+  font-size: var(--text-reading);
   font-weight: 500;
-  line-height: var(--text-ui-line);
+  line-height: var(--text-reading-line);
   text-wrap: balance;
 }
 .ui-empty-sentence {
@@ -167,6 +171,14 @@
   justify-content: center;
   gap: 8px;
   margin-top: 16px;
+}
+.ui-empty-actions > .ui-button {
+  height: 28px;
+}
+/* In a dialog or a Settings page the block sits under its own heading. */
+:where(.ui-dialog, .settings-page) .ui-empty-title {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .ui-empty-footnote {
   display: flex;

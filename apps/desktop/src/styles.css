@@ -1727,14 +1727,15 @@ body:has([data-slot="dialog-overlay"])
 }
 .ui-failure-state-title {
   color: var(--foreground);
-  font-size: var(--text-ui);
+  font-size: var(--text-row);
   font-weight: 500;
-  line-height: var(--text-ui-line);
+  line-height: var(--text-row-line);
 }
 .ui-failure-state-sentence {
   color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  text-wrap: balance;
 }
 .ui-failure-state-actions {
   display: flex;
