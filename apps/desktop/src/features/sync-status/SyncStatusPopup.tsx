@@ -7,13 +7,7 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
-import {
-  ArrowLeft,
-  ExternalLink,
-  LoaderCircle,
-  RefreshCw,
-  Settings,
-} from "lucide-react";
+import { ArrowLeft, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import {
@@ -366,7 +360,7 @@ export function SyncStatusPopup({
                     onClick={group.action.onClick}
                     disabled={group.action.disabled}
                   >
-                    <RefreshCw aria-hidden="true" />
+                    <DesktopIcon name="RefreshCw" size="inherit" />
                     {group.action.label}
                   </Button>
                 )}
@@ -515,7 +509,10 @@ export function SyncStatusPopup({
                             {isTextAction
                               ? action.label
                               : (action.icon ?? (
-                                  <RefreshCw aria-hidden="true" />
+                                  <DesktopIcon
+                                    name="RefreshCw"
+                                    size="inherit"
+                                  />
                                 ))}
                           </Button>
                         </span>
@@ -670,7 +667,7 @@ function CardActionFooter({
               </Button>
             );
           }
-          const Icon = link.external ? ExternalLink : Settings;
+          const glyph = link.external ? "ExternalLink" : "Settings";
           return (
             <IconButton
               key={label}
@@ -681,7 +678,7 @@ function CardActionFooter({
               busy={busy ?? false}
               {...props}
             >
-              {icon ?? <Icon aria-hidden="true" />}
+              {icon ?? <DesktopIcon name={glyph} size="inherit" />}
             </IconButton>
           );
         })

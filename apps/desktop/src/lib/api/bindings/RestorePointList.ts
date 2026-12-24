@@ -4,8 +4,10 @@ import type { RestorePoint } from "./RestorePoint";
 /**
  * Every copy to go back to, newest first.
  */
-export type RestorePointList = { points: Array<RestorePoint>,
-/**
- * Disk used by all of them, shared files counted once.
- */
-total_bytes: number, };
+export type RestorePointList = {
+  points: Array<RestorePoint>;
+  /**
+   * Disk used by all of them, shared files counted once.
+   */
+  total_bytes: number;
+};

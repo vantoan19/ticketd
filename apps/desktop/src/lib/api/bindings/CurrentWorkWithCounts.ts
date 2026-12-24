@@ -3,4 +3,11 @@ import type { AttachmentBrowseCounts } from "./AttachmentBrowseCounts";
 import type { AttachmentNavigatorGroup } from "./AttachmentNavigatorGroup";
 import type { BridgeFailure } from "./BridgeFailure";
 
-export type CurrentWorkWithCounts = { counts: { Ok : AttachmentBrowseCounts } | { Err : BridgeFailure }, groups: Array<AttachmentNavigatorGroup>, current: number, finished: number, unused: number, unused_size_bytes: number, };
+export type CurrentWorkWithCounts = {
+  counts: { Ok: AttachmentBrowseCounts } | { Err: BridgeFailure };
+  groups: Array<AttachmentNavigatorGroup>;
+  current: number;
+  finished: number;
+  unused: number;
+  unused_size_bytes: number;
+};

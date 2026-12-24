@@ -3,4 +3,4 @@
 /**
  * `branch` (with its name), `detached` (with the short commit) or `unreadable`.
  */
-export type BranchView = { kind: string, name: string | null, };
+export type BranchView = { kind: string; name: string | null };

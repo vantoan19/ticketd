@@ -6,24 +6,31 @@ import type { TargetProblem } from "./TargetProblem";
  * The canonical issue of an externally closed duplicate. It is information, not
  * a local relationship: nothing here points at a local ticket.
  */
-export type DuplicateTarget = { "kind": "unknown" } | { "kind": "external", identity: ExternalIdentity, locator: string, display: string,
-/**
- * The local ticket this reference resolves to once discovery has imported
- * the canonical issue, followed through duplicate designations to the final
- * canonical ticket. Resolution is by identity at read time and never imports.
- */
-ticket: string | null,
-/**
- * Set when following the reference would loop back to this ticket; the
- * reference is then shown but never resolved.
- */
-problem: TargetProblem | null,
-/**
- * Where the canonical issue can be opened, when the source said.
- */
-url: string | null,
-/**
- * The source no longer supplied this target (a failed lookup or lost
- * access), so it is the last one it named, not a confirmed one.
- */
-last_known: boolean, };
+export type DuplicateTarget =
+  | { kind: "unknown" }
+  | {
+      kind: "external";
+      identity: ExternalIdentity;
+      locator: string;
+      display: string;
+      /**
+       * The local ticket this reference resolves to once discovery has imported
+       * the canonical issue, followed through duplicate designations to the final
+       * canonical ticket. Resolution is by identity at read time and never imports.
+       */
+      ticket: string | null;
+      /**
+       * Set when following the reference would loop back to this ticket; the
+       * reference is then shown but never resolved.
+       */
+      problem: TargetProblem | null;
+      /**
+       * Where the canonical issue can be opened, when the source said.
+       */
+      url: string | null;
+      /**
+       * The source no longer supplied this target (a failed lookup or lost
+       * access), so it is the last one it named, not a confirmed one.
+       */
+      last_known: boolean;
+    };

@@ -4,4 +4,6 @@ import type { ChoiceOption } from "./ChoiceOption";
 /**
  * Where a selector gets its options.
  */
-export type OptionSource = { "source": "static", options: Array<ChoiceOption>, } | { "source": "dynamic", depends_on: Array<string>, };
+export type OptionSource =
+  | { source: "static"; options: Array<ChoiceOption> }
+  | { source: "dynamic"; depends_on: Array<string> };

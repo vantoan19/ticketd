@@ -1241,7 +1241,7 @@
   box-shadow: var(--shadow-large);
 }
 .ui-popover[data-variant="status"] {
-  width: min(300px, calc(100vw - 24px));
+  width: min(318px, calc(100vw - 24px));
   min-width: 0;
   max-width: none;
   max-height: none;

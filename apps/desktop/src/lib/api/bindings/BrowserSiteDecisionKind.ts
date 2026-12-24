@@ -3,4 +3,5 @@
 /**
  * What a remembered answer is about: a permission, or opening another app.
  */
-export type BrowserSiteDecisionKind = "camera" | "microphone" | "location" | "clipboard-read" | "external-app";
+export type BrowserSiteDecisionKind =
+  "camera" | "microphone" | "location" | "clipboard-read" | "external-app";

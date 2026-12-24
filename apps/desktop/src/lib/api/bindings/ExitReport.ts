@@ -2,7 +2,9 @@
 import type { SyncItem } from "./SyncItem";
 
 export type ExitReport = {
-/**
- * The first of what is left; `pending_total` counts all of it.
- */
-pending: Array<SyncItem>, pending_total: number, };
+  /**
+   * The first of what is left; `pending_total` counts all of it.
+   */
+  pending: Array<SyncItem>;
+  pending_total: number;
+};

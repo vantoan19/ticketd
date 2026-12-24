@@ -4,4 +4,11 @@ import type { EvidenceKind } from "./EvidenceKind";
 /**
  * An earlier state of an evidence item, with the attribution of that save.
  */
-export type EvidenceVersion = { id: string, kind: EvidenceKind, name: string, value: string, updated_at: string, editing_agent: string | null, };
+export type EvidenceVersion = {
+  id: string;
+  kind: EvidenceKind;
+  name: string;
+  value: string;
+  updated_at: string;
+  editing_agent: string | null;
+};

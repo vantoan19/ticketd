@@ -4,4 +4,8 @@
  * The supporting Document as the chip shows it. `attached`: an existing Document was
  * linked, not created by this update.
  */
-export type UpdateDetails = { heading: string, trashed: boolean, attached: boolean, };
+export type UpdateDetails = {
+  heading: string;
+  trashed: boolean;
+  attached: boolean;
+};
