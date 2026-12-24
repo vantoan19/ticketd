@@ -58,7 +58,8 @@
   box-shadow: none;
   color: var(--primary-foreground);
 }
-.sync-track li[data-state="now"] {
+.sync-track li[data-state="now"],
+.sync-track li[data-state="done"] {
   color: var(--foreground);
 }
 .sync-track-label {
@@ -96,6 +97,40 @@
   [data-slot="choice-tiles"][aria-label]
   [data-slot="choice-tile"]:last-child {
   border-radius: 0 0 var(--radius-panel) var(--radius-panel);
+}
+.settings-sync [data-slot="choice-tiles"]:not([data-variant="rows"]) {
+  gap: 12px;
+}
+.settings-sync
+  [data-slot="choice-tiles"]:not([data-variant="rows"])
+  [data-slot="choice-tile"] {
+  min-width: 0;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: var(--radius-card);
+  background: var(--background);
+  box-shadow: inset 0 0 0 1px var(--border);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.settings-sync
+  [data-slot="choice-tiles"]:not([data-variant="rows"])
+  [data-slot="choice-tile"]
+  :is(.font-medium, .text-xs) {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.settings-sync
+  [data-slot="choice-tiles"]:not([data-variant="rows"])
+  [data-slot="choice-tile"]
+  .text-xs {
+  margin-top: 4px;
+}
+.settings-sync
+  [data-slot="choice-tiles"]:not([data-variant="rows"])
+  [data-slot="choice-tile"][data-state="checked"] {
+  background: var(--recessed);
+  box-shadow: inset 0 0 0 1px var(--foreground);
 }
 .settings-sync [data-slot="choice-tile"] .attachments-facts {
   font-weight: 400;
@@ -152,6 +187,13 @@
   align-items: flex-end;
   gap: 4px;
 }
+.sync-field-control input {
+  width: 72px;
+}
+.settings-sync .sync-field-control .ui-button {
+  height: 32px;
+  min-height: 32px;
+}
 .sync-field-control {
   display: flex;
   align-items: center;
@@ -164,9 +206,12 @@
   line-height: var(--text-caption-line);
   color: var(--muted-foreground);
 }
+.sync-field-note:empty {
+  display: none;
+}
 .sync-field-unit {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   color: var(--muted-foreground);
 }
 .sync-safety-path {

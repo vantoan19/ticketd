@@ -17,7 +17,9 @@ export function FittedDetail({
 }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [width, setWidth] = useState(0);
-  const key = `${detail}|${width}`;
+  // Words measured before the font arrives are measured again.
+  const [fonts, setFonts] = useState(false);
+  const key = `${detail}|${width}|${fonts}`;
   const [fit, setFit] = useState({ key, level: 0 });
   const level = fit.key === key ? fit.level : 0;
   const first = detail.split(" · ")[0] ?? detail;
@@ -27,14 +29,19 @@ export function FittedDetail({
     if (!row || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => setWidth(row.clientWidth));
     observer.observe(row);
-    return () => observer.disconnect();
+    let mounted = true;
+    void document.fonts?.ready.then(() => mounted && setFonts(true));
+    return () => {
+      mounted = false;
+      observer.disconnect();
+    };
   }, []);
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element || element.scrollWidth <= element.clientWidth + 1) return;
     let next: number | null = null;
     if (agents) next = level < 2 ? level + 1 : null;
-    else if (level === 0 && (working || element.clientWidth < 32)) next = 3;
+    else if (level === 0 && (working || element.clientWidth < 48)) next = 3;
     if (next === null) return;
     const frame = requestAnimationFrame(() => setFit({ key, level: next }));
     return () => cancelAnimationFrame(frame);
