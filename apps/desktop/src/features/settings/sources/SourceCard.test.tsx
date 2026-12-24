@@ -512,7 +512,7 @@ test("preview lists matches, then Save turns discovery on without importing at o
   const panel = await screen.findByRole("region", { name: "Preview" });
   expect(panel.textContent).toContain("1 issue matches");
   expect(panel.textContent).toContain("First issue");
-  expect(panel.textContent).toContain("nothing has been imported");
+  expect(panel.textContent).toContain("Nothing imported yet");
   expect(sourcesClient.preview).toHaveBeenCalledWith(
     "github",
     { repositories: ["o/r"] },

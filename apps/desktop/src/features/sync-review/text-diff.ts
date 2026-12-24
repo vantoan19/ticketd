@@ -66,3 +66,116 @@ export function diffWords(
   }
   return { before: parts(a, changedA), after: parts(b, changedB) };
 }
+
+export type DiffLine =
+  { kind: "same"; count: number } | { kind: "line"; parts: DiffPart[] };
+
+/** The marks that open a list item, heading, quote or table row, and the ones
+ *  that only set text bold or as code. A changed line is read as words. */
+function plainLine(line: string): string {
+  return line
+    .replace(/^[-#>| ]+|\*\*|`/g, "")
+    .replace(/ {2,}/g, " ")
+    .replace(/ \| /g, " · ")
+    .replace(/ \|$/, "");
+}
+
+/** What two lines share at both ends, and the one passage between that differs. */
+function passage(line: string, other: string): DiffPart[] {
+  const a = line.split(" ");
+  const b = other.split(" ");
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let end = 0;
+  while (
+    end < a.length - start &&
+    end < b.length - start &&
+    a[a.length - 1 - end] === b[b.length - 1 - end]
+  )
+    end++;
+  const head = a.slice(0, start).join(" ");
+  const tail = a.slice(a.length - end).join(" ");
+  return [
+    { text: head && `${head} `, changed: false },
+    { text: a.slice(start, a.length - end).join(" "), changed: true },
+    { text: end ? ` ${tail}` : "", changed: false },
+  ];
+}
+
+/**
+ * Line-by-line comparison of two long texts: unchanged runs become a count,
+ * and a changed line marks the passage that differs from the line replacing it.
+ */
+export function diffLines(
+  before: string,
+  after: string,
+): { before: DiffLine[]; after: DiffLine[] } {
+  const a = before.split("\n").filter(Boolean);
+  const b = after.split("\n").filter(Boolean);
+  const width = b.length + 1;
+  // ponytail: quadratic in lines; a Description is a few hundred at most.
+  const table = new Uint32Array((a.length + 1) * width);
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--)
+      table[i * width + j] =
+        a[i] === b[j]
+          ? (table[(i + 1) * width + j + 1] ?? 0) + 1
+          : Math.max(
+              table[(i + 1) * width + j] ?? 0,
+              table[i * width + j + 1] ?? 0,
+            );
+  const sides: { before: DiffLine[]; after: DiffLine[] } = {
+    before: [],
+    after: [],
+  };
+  let removed: string[] = [];
+  let added: string[] = [];
+  let same = 0;
+  const changed = (parts: DiffPart[]): DiffLine => ({
+    kind: "line",
+    parts: parts.filter((part) => part.text),
+  });
+  const read = (lines: string[], others: string[]) =>
+    lines.map((line, index) => {
+      const other = others[index];
+      return changed(
+        other === undefined
+          ? [{ text: plainLine(line), changed: true }]
+          : passage(plainLine(line), plainLine(other)),
+      );
+    });
+  const flushChanged = () => {
+    sides.before.push(...read(removed, added));
+    sides.after.push(...read(added, removed));
+    removed = [];
+    added = [];
+  };
+  const flushSame = () => {
+    if (!same) return;
+    sides.before.push({ kind: "same", count: same });
+    sides.after.push({ kind: "same", count: same });
+    same = 0;
+  };
+  let i = 0;
+  let j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) {
+      flushChanged();
+      same++;
+      i++;
+      j++;
+    } else {
+      flushSame();
+      if (
+        j >= b.length ||
+        (i < a.length &&
+          (table[(i + 1) * width + j] ?? 0) >= (table[i * width + j + 1] ?? 0))
+      )
+        removed.push(a[i++] ?? "");
+      else added.push(b[j++] ?? "");
+    }
+  }
+  flushChanged();
+  flushSame();
+  return sides;
+}

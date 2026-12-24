@@ -4790,12 +4790,38 @@ kbd,
 [data-variant="palette"] [data-slot="command-item"] > svg {
   width: 16px;
   height: 16px;
+  color: var(--icon-foreground);
 }
 [data-variant="palette"] [data-slot="command-item"] [data-slot="reference"] {
   font-family: inherit;
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   font-variant-numeric: tabular-nums;
+  margin-right: 4px;
+}
+[data-variant="palette"] [data-slot="command-input-wrapper"] button {
+  width: 28px;
+  height: 28px;
+}
+[data-variant="palette"] .search-wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--icon-caution);
+}
+[data-variant="palette"] .search-slow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+[data-variant="palette"] .search-slow svg {
+  width: 16px;
+  height: 16px;
 }
 [data-variant="palette"] [data-slot="glide"] {
   display: none;
@@ -4821,15 +4847,15 @@ kbd,
   display: block;
   margin-top: 2px;
   overflow: hidden;
+  padding-top: 1px;
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
-[data-variant="palette"]
-  [data-slot="command-item"]:has(.ui-palette-passage)
-  > :is(svg, [data-slot="reference"], [data-slot="command-shortcut"]) {
-  align-self: flex-start;
+[data-variant="palette"] [data-slot="command-item"]:has(.ui-palette-passage) {
+  align-items: flex-start;
 }
 [data-variant="palette"]
   [data-slot="command-item"]:has(.ui-palette-passage)
@@ -4878,7 +4904,7 @@ kbd,
   height: 20px;
   padding: 0 4px;
   border: 0;
-  border-radius: var(--radius-segment);
+  border-radius: calc(var(--radius-segment) - 1px);
   background: var(--recessed);
   box-shadow: none;
   color: var(--muted-foreground);
@@ -4886,6 +4912,10 @@ kbd,
   font-size: var(--text-caption);
   font-weight: 500;
   line-height: var(--text-caption-line);
+}
+[data-variant="palette"] [data-slot="command-input-wrapper"] kbd {
+  min-width: 28px;
+  text-transform: capitalize;
 }
 @media (pointer: coarse) {
   [data-variant="palette"] [data-slot="command-item"] {
