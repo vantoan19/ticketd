@@ -6,10 +6,6 @@
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
-:is(:root[data-theme="dark"], [data-theme-preview="dark"])
-  .board-column.ui-card-well {
-  background: var(--sheet);
-}
 .board-column-fold {
   border-radius: inherit;
   color: var(--muted-foreground);

@@ -402,6 +402,18 @@ export function useOwnerTabsRuntime({
     [apiOwner, setHiddenOnTab, terminalClient],
   );
 
+  /** The Document tabs whose text failed to save. */
+  const [unsaved, setUnsaved] = useState<Record<string, boolean>>({});
+  const setTabUnsaved = useCallback(
+    (key: string, next: boolean) =>
+      setUnsaved((previous) =>
+        Boolean(previous[key]) === next
+          ? previous
+          : { ...previous, [key]: next },
+      ),
+    [],
+  );
+
   /** The Browser tabs whose page waits for an answer. */
   const [browserAsks, setBrowserAsks] = useState<Record<string, boolean>>({});
 
@@ -578,6 +590,8 @@ export function useOwnerTabsRuntime({
   );
 
   return {
+    unsaved,
+    setTabUnsaved,
     tabItem,
     renderStage,
     newTabControl,

@@ -2959,6 +2959,7 @@ html[data-window-bar] {
 }
 .sidebar-footer-actions [aria-current="page"] {
   background: var(--accent);
+  color: var(--foreground);
 }
 .sidebar[data-collapsed] .sidebar-top {
   --top-step: 0px;

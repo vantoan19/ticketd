@@ -388,7 +388,7 @@
 }
 
 .ticket-detail-rail .ticket-rail-property svg:not(.status-glyph) {
-  color: color-mix(in srgb, var(--foreground) 76.3%, var(--surface));
+  color: var(--icon-foreground);
 }
 
 /* A row's chevron is quieter than the icon of its value. */

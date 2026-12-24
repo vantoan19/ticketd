@@ -227,7 +227,7 @@ export function TicketFiles({
                     >
                       <DesktopIcon
                         name="Plus"
-                        size={14}
+                        size={compact ? 16 : 14}
                         data-icon="inline-start"
                       />
                       {!compact && "Add"}
@@ -301,7 +301,6 @@ export function TicketFiles({
                   ))}
                   <AttachmentListRows
                     files={visibleAttachments}
-                    compact={compact}
                     onOpen={(file) => openFile(file)}
                     actionsOf={attachmentActions}
                   />

@@ -10,10 +10,7 @@ import {
 } from "@/features/attachments/AttachmentActionRows";
 import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
 import { AttachmentPicker } from "@/features/attachments/AttachmentPicker";
-import {
-  AttachmentThumbnail,
-  FileIcon,
-} from "@/features/attachments/AttachmentThumbnail";
+import { AttachmentThumbnail } from "@/features/attachments/AttachmentThumbnail";
 import { useMissing } from "@/features/attachments/attachment-missing";
 import {
   useDriveType,
@@ -59,14 +56,12 @@ function attachmentSummary(
 
 function AttachmentListRow({
   file,
-  compact,
   storage,
   thumbnailStorage,
   onOpen,
   actionsOf,
 }: {
   file: Attachment;
-  compact: boolean;
   storage: Availability | undefined;
   thumbnailStorage: ThumbnailAvailability;
   onOpen: (file: Attachment) => void;
@@ -90,18 +85,11 @@ function AttachmentListRow({
         aria-describedby={summaryId}
         onClick={() => onOpen(file)}
       >
-        {compact ? (
-          <FileIcon
-            family={fileType(file.original_filename).family}
-            className="ticket-files-list-icon"
-          />
-        ) : (
-          <AttachmentThumbnail
-            file={file}
-            size="row"
-            storage={thumbnailStorage}
-          />
-        )}
+        <AttachmentThumbnail
+          file={file}
+          size="row"
+          storage={thumbnailStorage}
+        />
         <Tooltip content={file.display_name} overflowOnly>
           <span className="ticket-files-list-name">{file.display_name}</span>
         </Tooltip>
@@ -127,12 +115,10 @@ function AttachmentListRow({
 /** Compact list rows for TicketFiles when switched to List mode. */
 export function AttachmentListRows({
   files,
-  compact,
   onOpen,
   actionsOf,
 }: {
   files: Attachment[];
-  compact: boolean;
   onOpen: (file: Attachment) => void;
   actionsOf?: ((file: Attachment) => AttachmentActions) | undefined;
 }) {
@@ -147,7 +133,6 @@ export function AttachmentListRows({
         <AttachmentListRow
           key={file.id}
           file={file}
-          compact={compact}
           storage={availability.of(file.id)}
           thumbnailStorage={availability.thumbnailFor(file.id)}
           onOpen={onOpen}
