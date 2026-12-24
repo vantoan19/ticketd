@@ -136,7 +136,7 @@
     :hover,
     [data-state="open"]
   ) {
-  background: var(--hover);
+  background: var(--accent);
   box-shadow: none;
 }
 .ticket-rail-field .rail-row-trailing {
@@ -157,6 +157,15 @@
     box-shadow var(--dur-1) var(--ease-out);
 }
 
+.ticket-rail-property
+  .rail-row:has(.ticket-context-tags):is(:hover, [data-state="open"])
+  .ui-badge,
+.ticket-context-line
+  .rail-row:has(.ticket-context-tags):is(:hover, [data-state="open"])
+  .ui-badge {
+  background: var(--accent);
+}
+
 .ticket-context-line .rail-row:has(.ticket-context-tags),
 .ticket-context-line
   .rail-row:has(.ticket-context-tags):is(:hover, [data-state="open"]) {
@@ -170,7 +179,7 @@
 .ticket-context-line
   .ticket-rail-chat-row
   [data-slot="dropdown-menu-trigger"]:is(:hover, [data-state="open"]) {
-  background: var(--hover);
+  background: var(--accent);
 }
 .ticket-rail-heading,
 .ticket-detail-rail .linked-work .ui-section-header > h2 {
@@ -355,4 +364,9 @@
 
 .ticket-header-title {
   white-space: nowrap;
+}
+
+.ticket-detail .ticket-outline .ui-button:hover {
+  background: var(--hover);
+  color: var(--foreground);
 }

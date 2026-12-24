@@ -56,7 +56,7 @@ export function TicketRowsSkeleton({
   return (
     <div role="status" aria-label="Loading tickets">
       <span className="sr-only">Loading tickets…</span>
-      <ul className="ticket-rows" aria-hidden="true">
+      <ul className="ticket-rows" data-loading="" aria-hidden="true">
         {continuous ? (
           Array.from({ length: count }, (_, index) => (
             <li key={index}>

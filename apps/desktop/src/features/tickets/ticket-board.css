@@ -752,3 +752,11 @@
 .ui-menu[data-board-status-menu] [data-slot="dropdown-menu-label"] {
   padding-block: 4px;
 }
+
+.ticket-board
+  .board-card-status
+  .ui-button:is(:hover, :focus-visible, [data-state="open"]) {
+  background: var(--hover);
+  color: var(--foreground);
+  border-radius: var(--radius-segment);
+}
