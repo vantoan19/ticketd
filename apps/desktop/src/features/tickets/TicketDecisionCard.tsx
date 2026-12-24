@@ -37,7 +37,6 @@ import { TicketReply } from "./TicketReply";
 import { TicketSendBackForm } from "./TicketSendBackForm";
 import { DraftRecoveryGate } from "@/lib/draft-recovery-context";
 import {
-  unresolvedPrerequisiteBlockers,
   type NextReview,
   type TicketReviewDecision,
 } from "./use-ticket-review-decision";
@@ -83,7 +82,6 @@ export function TicketDecisionCard({
   onEvidence,
   onOpenUpdate,
   onRepresentedUpdate,
-  blockerCount,
   blockers,
   doneFallback,
   select,
@@ -97,7 +95,6 @@ export function TicketDecisionCard({
   onEvidence: () => void;
   onOpenUpdate: (id: string) => void;
   onRepresentedUpdate: (update: LatestUpdate | null) => void;
-  blockerCount: number;
   blockers: ReactNode;
   doneFallback?: ReactNode;
   select: (reference: string) => void;
@@ -143,10 +140,6 @@ export function TicketDecisionCard({
   const acceptance = useMemo(
     () => (review ? acceptanceSection(withoutBom(ticket.body)) : null),
     [review, ticket.body],
-  );
-  const effectiveBlockerCount = Math.max(
-    blockerCount,
-    review ? unresolvedPrerequisiteBlockers(ticket).length : 0,
   );
   const criteria = ((acceptance?.total ?? 0) > 0 || blockers) && (
     <div className="ticket-decision-row ticket-report-meta">

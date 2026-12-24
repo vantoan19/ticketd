@@ -425,7 +425,6 @@ export function TicketPage({
         onRepresentedUpdate={setRepresentedUpdate}
         reviewDecision={reviewDecision}
         decisionFocusRef={decisionFocusRef}
-        blockerCount={blockerCount}
         blockers={
           blockerCount > 0 ? (
             <TicketBlockersPopover
