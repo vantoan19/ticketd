@@ -449,3 +449,6 @@
   font-weight: 500;
   min-width: 0;
 }
+.ticket-decision-card .ticket-report-actions.ticket-report-actions > button {
+  background: var(--surface);
+}
