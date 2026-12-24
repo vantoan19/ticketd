@@ -205,7 +205,7 @@
   font-weight: 400;
 
   &:hover {
-    background: var(--hover);
+    background: var(--ghost-hover);
     color: var(--foreground);
   }
   & > [data-slot="count"] {
