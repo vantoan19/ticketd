@@ -88,10 +88,12 @@ function Elapsed({ since }: { since: string }) {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
+  const ran = now - new Date(since).getTime();
   return (
     <span aria-hidden="true">
       {" "}
-      · {duration(now - new Date(since).getTime())}
+      {/* Past its first minute, the card counts minutes only. */}·{" "}
+      {duration(ran < 60_000 ? ran : ran - (ran % 60_000))}
     </span>
   );
 }

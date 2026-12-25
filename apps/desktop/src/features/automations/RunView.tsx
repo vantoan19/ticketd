@@ -147,13 +147,13 @@ export function RunView({
       if (said) setEnded(said);
       last.current = loaded;
       setRun(loaded);
-      // A run that is working opens on its running step, a run that failed on
-      // why. Later changes leave the choice alone.
+      // A run that failed opens on why. A working one opens with no step
+      // chosen: only the person picks one. Later changes leave the choice alone.
       setSelected((current) =>
         current === undefined
-          ? ((
-              loaded.steps.find((step) => step.status === "running") ??
-              loaded.steps.find((step) => step.status === "failed")
+          ? ((loaded.status === "running"
+              ? undefined
+              : loaded.steps.find((step) => step.status === "failed")
             )?.step_id ?? null)
           : current,
       );
