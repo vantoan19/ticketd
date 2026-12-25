@@ -526,7 +526,8 @@
   place-items: center;
   width: 28px;
   height: 28px;
-  border-radius: 50% 50% 50% var(--radius-sm);
+  border-radius: var(--radius-pill);
+  border-bottom-left-radius: var(--radius-sm);
   background: var(--tag-purple-solid);
   box-shadow:
     0 0 0 2px white,

@@ -636,7 +636,8 @@ fn a_location_is_carried_without_being_read() {
         .start_file_discussion(&file, None, &FileLocator::Whole, None, "Here", None)
         .unwrap()
         .id;
-    let later = r#"{"filename":"clip.mp4","locator":{"kind":"video_moment","at":12,"words":"The bell"}}"#;
+    let later =
+        r#"{"filename":"clip.mp4","locator":{"kind":"video_moment","at":12,"words":"The bell"}}"#;
     let database = devices.desks.directory.path().join(&devices.names[0]);
     rusqlite::Connection::open(database)
         .unwrap()
