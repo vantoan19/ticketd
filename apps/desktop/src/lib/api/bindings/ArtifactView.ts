@@ -19,4 +19,4 @@ updated_at: string, current_version_id: string, current_number: number, version_
 /**
  * Offline saves compete for current.
  */
-unresolved: boolean, files: Array<ArtifactViewFile>, links: Array<ArtifactViewLink>, };
+unresolved: boolean, favorite: boolean, archived: boolean, files: Array<ArtifactViewFile>, links: Array<ArtifactViewLink>, };
