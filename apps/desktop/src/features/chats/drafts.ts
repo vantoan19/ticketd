@@ -21,7 +21,8 @@ import { discardSubAgentDrafts } from "@/features/chats/sub-agent-drafts";
 import { discardSubAgentLinkWrites } from "@/features/chats/sub-agent-link-writes";
 
 type Action = "send" | "queue";
-export type SaveResult = void | "keep_draft";
+/** "continued": sent to a new Chat, so this one stops asking that Agent. */
+export type SaveResult = void | "keep_draft" | "continued";
 type Snapshot = {
   text: string;
   tokens: Token[];
@@ -217,6 +218,7 @@ export class ComposerDraft {
           failedAction: null,
           queueEdits: [],
           skipped: [],
+          ...(result === "continued" && { recipient: null }),
         };
         this.removeAttachmentCards(this.state.items);
       } catch {

@@ -1,0 +1,36 @@
+import { createContext, useContext } from "react";
+import type { Agent } from "@/features/agents/client";
+import type { Advice } from "@/lib/api/advice";
+import type { MessageReferences } from "@/lib/api/agent-work";
+
+/** What the parts of an Agent's Chat read about its Agents. Empty elsewhere. */
+export type AgentChat = {
+  agents?: ReadonlyMap<string, Agent> | undefined;
+  /** Set in an Agent's Home Chat, whose words need no "To". */
+  homeAgentId?: string | undefined;
+  /** What each addressed message supplied, by message ID. */
+  references?: ReadonlyMap<string, MessageReferences> | undefined;
+  /** What was asked of other Agents, by the first item of the answer. */
+  adviceByAnswer?: ReadonlyMap<string, Advice[]> | undefined;
+  /** The answer was cut off, not stopped by the person. */
+  cutOff?: boolean | undefined;
+  /** Reads the advice again after the person acted on it. */
+  onAdviceChange?: (() => void) | undefined;
+};
+
+export const AgentChatContext = createContext<AgentChat>({});
+
+export function useAgentChat() {
+  return useContext(AgentChatContext);
+}
+
+/** The saved profile of an Agent a Chat names, with what stands in until it is read. */
+export function useAgentProfile(agent: { id: string; name: string }) {
+  const saved = useAgentChat().agents?.get(agent.id);
+  return {
+    id: agent.id,
+    name: saved?.name ?? agent.name,
+    handle: saved?.handle,
+    avatar: saved?.avatar ?? "",
+  };
+}

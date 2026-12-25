@@ -67,8 +67,11 @@ function setup({
   };
 }
 
+/** The composer's choice of who the next message is for. */
 const chip = (name: string) =>
-  screen.queryByRole("button", { name: `Stop asking ${name}` });
+  screen.queryByRole("button", {
+    name: `Sending to ${name}. Choose an Agent`,
+  });
 
 test("offers a same-named Agent and file in separate groups and picks the Agent without sending", async () => {
   const { box, user, onSend } = setup();
@@ -111,20 +114,24 @@ test("sends to the chosen Agent and keeps them for the follow-up until removed",
   await waitFor(() => expect(box.value).toBe(""));
   expect(chip("Payments")).toBeTruthy();
   await user.click(chip("Payments")!);
+  await user.click(
+    screen.getByRole("menuitem", { name: "Stop asking Payments" }),
+  );
   await user.type(box, "Thanks{Enter}");
   expect(onSend).toHaveBeenLastCalledWith("Thanks", []);
 });
 
-test("asks an Agent on an existing draft, and Escape leaves it alone", async () => {
+test("changes who is asked from the composer, and Escape leaves it alone", async () => {
   const { box, user, onSend } = setup();
+  await user.type(box, "@review");
+  await user.keyboard("{Enter}");
   await user.type(box, "Look at the retry");
-  await user.click(screen.getByRole("button", { name: "Ask an Agent" }));
+  await user.click(chip("Reviewer")!);
   await user.keyboard("{Escape}");
-  expect(chip("Reviewer")).toBeNull();
-  expect(box.value).toBe("Look at the retry");
-  await user.click(screen.getByRole("button", { name: "Ask an Agent" }));
-  await user.click(screen.getByRole("menuitem", { name: /Reviewer/ }));
   expect(chip("Reviewer")).toBeTruthy();
+  await user.click(chip("Reviewer")!);
+  await user.click(screen.getByRole("menuitem", { name: /Payments/ }));
+  expect(chip("Payments")).toBeTruthy();
   expect(box.value).toBe("Look at the retry");
   expect(onSend).not.toHaveBeenCalled();
 });
@@ -168,7 +175,7 @@ test("cannot steer a turn that answers someone else", async () => {
 
 test("offers no Agent controls without saved Agents", async () => {
   const { box, user } = setup({ agents: [] });
-  expect(screen.queryByRole("button", { name: "Ask an Agent" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Choose an Agent/ })).toBeNull();
   await user.type(box, "@review");
   await screen.findByRole("option", { name: /reviewer\.md/ });
   expect(screen.queryByRole("group", { name: "Agents" })).toBeNull();

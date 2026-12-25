@@ -9,12 +9,22 @@ export type AgentChoice = { id: string; name: string; handle: string };
 export type ChatAgents = {
   choices: AgentChoice[];
   inputs: { message_id: string; agent_id: string; agent_name: string }[];
-  /** Agents that cannot be asked here, with why. */
+  /** Agents on another Chat app, asked in a new Chat that continues this one. */
   elsewhere?: (AgentChoice & { reason: string })[] | undefined;
   /** Who answers words with no recipient; null in an ordinary Chat. */
   answering?: AgentChoice | null | undefined;
   /** Saved inputs that leave context out. */
   skipped?: { message_id: string; excluded: string[] }[] | undefined;
+  /** The Chat this one continues. */
+  follows?: FollowedChat | null | undefined;
+  /** Chats that continue this one. */
+  followed_by?: FollowedChat[] | undefined;
+};
+
+export type FollowedChat = {
+  chat_id: string;
+  title: string;
+  agent_name: string;
 };
 
 /** What a composer shows of the context its next message would be given. */
@@ -25,6 +35,8 @@ export type ComposerContext = {
     recipient: string | undefined,
     text: string,
     links: LinkRef[],
+    /** The message would start a new Chat that continues this one. */
+    continues?: boolean,
   ) => Promise<ContextSection[]>;
 };
 
@@ -38,6 +50,8 @@ export type ContextAsk = {
     worktree_id?: string;
   };
   recipient?: string;
+  /** Send would start a new Chat that continues `chatId`. */
+  continues?: boolean;
   text: string;
   links: LinkRef[];
 };

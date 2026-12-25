@@ -1656,8 +1656,9 @@ export function composerPlaceholder(
   answering: boolean,
   afterDeny = false,
   hasImages = false,
+  /** Who will read it: a saved Agent's name in its Chat, else the harness. */
+  harness = chat.harness.name,
 ) {
-  const harness = chat.harness.name;
   if (!turnRuns(chat) || chat.stopping) return `Message ${harness}`;
   if (answering) return "Answer, or pick above";
   if (afterDeny && canSteer(chat, hasImages))

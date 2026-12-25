@@ -146,12 +146,7 @@ test("a directory row opens the Home Chat, and its first message starts it", asy
   show();
   await openScout();
 
-  expect(
-    await screen.findByRole("heading", { name: "Message Scout" }),
-  ).toBeTruthy();
-  const box = screen.getByRole("textbox", {
-    name: "Describe a task or ask a question",
-  });
+  const box = await screen.findByRole("textbox", { name: "Message Scout…" });
   fireEvent.change(box, { target: { value: "Where is the limiter?" } });
   const send = screen.getByRole("button", { name: "Start Chat" });
   await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
@@ -163,6 +158,19 @@ test("a directory row opens the Home Chat, and its first message starts it", asy
     message: "Where is the limiter?",
     home: { agent_id: "a1", replaces: null },
   });
+});
+
+test("a new Home Chat introduces the Agent, and a starter waits unsent in the box", async () => {
+  show();
+  await openScout();
+  expect(await screen.findByText("Finds things")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Find a decision" }));
+
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message Scout…",
+  });
+  await waitFor(() => expect(box.value).toBe("Find the decision about "));
+  expect(client.created).toHaveLength(0);
 });
 
 test("the first words of a Home Chat show saved memory and leave out what is unticked", async () => {
@@ -177,10 +185,9 @@ test("the first words of a Home Chat show saved memory and leave out what is unt
   await openScout();
   fireEvent.click(await screen.findByRole("button", { name: "Context" }));
   fireEvent.click(await screen.findByRole("checkbox", { name: memory.body }));
-  fireEvent.change(
-    screen.getByRole("textbox", { name: "Describe a task or ask a question" }),
-    { target: { value: "Where is the limiter?" } },
-  );
+  fireEvent.change(screen.getByRole("textbox", { name: "Message Scout…" }), {
+    target: { value: "Where is the limiter?" },
+  });
   const send = screen.getByRole("button", { name: "Start Chat", hidden: true });
   await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
   fireEvent.click(send);
@@ -243,7 +250,7 @@ test("a Home Chat on another Chat app is kept until the person reviews its succe
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 
   expect(
-    await screen.findByRole("heading", { name: "Message Scout" }),
+    await screen.findByRole("textbox", { name: "Message Scout…" }),
   ).toBeTruthy();
 });
 
@@ -347,9 +354,7 @@ test("an idea on the Overview waits unsent in the Agent's composer", async () =>
     await screen.findByRole("button", { name: "Find a decision" }),
   );
 
-  const box = await screen.findByRole("textbox", {
-    name: "Describe a task or ask a question",
-  });
+  const box = await screen.findByRole("textbox", { name: "Message Scout…" });
   await waitFor(() =>
     expect(box.textContent || (box as HTMLTextAreaElement).value).toContain(
       "Find the decision about",

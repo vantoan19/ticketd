@@ -33,6 +33,7 @@ import {
   TicketNavigation,
 } from "@/features/tickets/navigation";
 import { DiscussionCrumb } from "@/features/discussions/DiscussionCrumb";
+import { AgentSourceQuote } from "@/features/chats/AgentSourceQuote";
 import { useDiscussionSource } from "@/features/discussions/use-discussion-source";
 import { ChatTicketPane } from "@/features/chats/ChatTicketPane";
 import type { Plan } from "@/lib/api/plans";
@@ -1063,6 +1064,12 @@ export function ChatsView({
           crumb: (
             <DiscussionCrumb
               source={discussionSource}
+              openTicket={openInShell}
+            />
+          ),
+          quote: (
+            <AgentSourceQuote
+              discussionId={discussionSource.discussion_id}
               openTicket={openInShell}
             />
           ),

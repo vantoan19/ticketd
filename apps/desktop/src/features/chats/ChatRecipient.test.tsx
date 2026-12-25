@@ -9,7 +9,11 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import { ChatsView } from "@/features/chats/ChatsView";
 import { ChatProvider } from "@/features/chats/ChatProvider";
-import { ChatClientContext } from "@/features/chats/client";
+import {
+  ChatClientContext,
+  ChatError,
+  type ChatClient,
+} from "@/features/chats/client";
 import {
   chatState,
   createMockChatClient,
@@ -20,9 +24,11 @@ import { StatusLineRegion } from "@/components/ui/status-line";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 
+/** What the reads beside a transcript answer, by command; nothing otherwise. */
+const reads = vi.hoisted(() => new Map<string, unknown>());
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: async (command: string) =>
-    command === "workspace_change_token" ? 1 : [],
+    command === "workspace_change_token" ? 1 : (reads.get(command) ?? []),
 }));
 Element.prototype.scrollIntoView = () => {};
 window.ResizeObserver = class {
@@ -40,6 +46,7 @@ Object.defineProperty(window, "matchMedia", {
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  reads.clear();
 });
 
 const reviewer = {
@@ -60,8 +67,12 @@ async function open(
   chat: MockChat,
   inputs: ChatAgents["inputs"] = [],
   more: Partial<ChatAgents> = {},
+  {
+    others = [],
+    continueChat,
+  }: { others?: MockChat[]; continueChat?: ChatClient["continueChat"] } = {},
 ) {
-  const mock = createMockChatClient({ chats: [chat] });
+  const mock = createMockChatClient({ chats: [chat, ...others] });
   const send = vi.fn(async () => {});
   const queue = vi.fn(async () => {});
   const removeQueued = vi.fn(async () => {});
@@ -75,6 +86,7 @@ async function open(
           queue,
           removeQueued,
           previewContext,
+          ...(continueChat && { continueChat }),
           agents: async () => ({ choices: [reviewer], inputs, ...more }),
         }}
       >
@@ -101,18 +113,25 @@ const input = (message_id: string) => ({
   agent_name: reviewer.name,
 });
 
+/** Chooses Reviewer by their handle, the way an ordinary Chat asks an Agent. */
+async function ask() {
+  const box = screen.getByRole("textbox", { name: /^Message / });
+  fireEvent.change(box, { target: { value: "@rev", selectionStart: 4 } });
+  fireEvent.mouseDown(await screen.findByRole("option", { name: /Reviewer/ }));
+}
+
+function sendWords(text: string) {
+  const box = screen.getByRole("textbox", { name: /^Message / });
+  fireEvent.change(box, { target: { value: text } });
+  fireEvent.keyDown(box, { key: "Enter" });
+}
+
 test("sends to the Agent chosen in the composer", async () => {
   const { send } = await open({
     chat: chatState({ id: "c1", title: "Checkout" }),
   });
-  fireEvent.keyDown(
-    await screen.findByRole("button", { name: "Ask an Agent" }),
-    { key: "Enter" },
-  );
-  fireEvent.click(screen.getByRole("menuitem", { name: /Reviewer/ }));
-  const box = screen.getByLabelText("Message Codex");
-  fireEvent.change(box, { target: { value: "Is it safe?" } });
-  fireEvent.keyDown(box, { key: "Enter" });
+  await ask();
+  sendWords("Is it safe?");
   await waitFor(() =>
     expect(send).toHaveBeenCalledWith(
       "c1",
@@ -155,7 +174,7 @@ test("says who was asked and who answered, and who a queued message is for", asy
     [input("u1"), input("q1")],
   );
   expect(await screen.findAllByText("To Reviewer")).toHaveLength(2);
-  expect(screen.getByText("Reviewer", { selector: "p" })).toBeTruthy();
+  expect(screen.getByText("Reviewer", { selector: "strong" })).toBeTruthy();
 });
 
 test("editing a queued message keeps who it was for", async () => {
@@ -174,36 +193,24 @@ test("editing a queued message keeps who it was for", async () => {
     screen.getByRole("button", { name: "Edit in the message box" }),
   );
   expect(
-    await screen.findByRole("button", { name: "Stop asking Reviewer" }),
+    await screen.findByRole("button", {
+      name: "Sending to Reviewer. Choose an Agent",
+    }),
   ).toBeTruthy();
 });
-
-function ask() {
-  fireEvent.keyDown(screen.getByRole("button", { name: "Ask an Agent" }), {
-    key: "Enter",
-  });
-  fireEvent.click(screen.getByRole("menuitem", { name: /Reviewer/ }));
-}
 
 async function skipMemory() {
   fireEvent.click(await screen.findByRole("button", { name: "Context" }));
   fireEvent.click(await screen.findByRole("checkbox", { name: memory.body }));
 }
 
-function sendWords(text: string) {
-  const box = screen.getByLabelText("Message Codex");
-  fireEvent.change(box, { target: { value: text } });
-  fireEvent.keyDown(box, { key: "Enter" });
-}
-
 test("shows the chosen Agent's saved memory and leaves out what is unticked", async () => {
   const { send, previewContext } = await open({
     chat: chatState({ id: "c1", title: "Checkout" }),
   });
-  await screen.findByRole("button", { name: "Ask an Agent" });
   expect(screen.queryByRole("button", { name: "Context" })).toBeNull();
   expect(previewContext).not.toHaveBeenCalled();
-  ask();
+  await ask();
   await skipMemory();
   sendWords("Is it safe?");
   await waitFor(() =>
@@ -299,7 +306,9 @@ test("editing a queued message keeps what it left out", async () => {
   fireEvent.click(
     screen.getByRole("button", { name: "Edit in the message box" }),
   );
-  await screen.findByRole("button", { name: "Stop asking Reviewer" });
+  await screen.findByRole("button", {
+    name: "Sending to Reviewer. Choose an Agent",
+  });
   fireEvent.click(screen.getByRole("button", { name: "Context" }));
   expect(
     await screen.findByRole("checkbox", { name: memory.body }),
@@ -307,25 +316,130 @@ test("editing a queued message keeps what it left out", async () => {
   expect(send).not.toHaveBeenCalled();
 });
 
-test("lists an Agent on another app with why, and never chooses them", async () => {
-  await open({ chat: chatState({ id: "c1", title: "Checkout" }) }, [], {
-    elsewhere: [
-      {
-        id: "agent-writer",
-        name: "Writer",
-        handle: "writer",
-        reason: "Writer runs with claude",
-      },
-    ],
-  });
+test("asks an Agent on another app in a new Chat, and a retry asks the same one", async () => {
+  const continueChat = vi
+    .fn<NonNullable<ChatClient["continueChat"]>>()
+    .mockRejectedValueOnce(new ChatError("failed", "Claude is not ready."))
+    .mockResolvedValue({ chat_id: "c2" });
+  const writer = {
+    id: "agent-writer",
+    name: "Writer",
+    handle: "writer",
+    reason: "this Chat runs on codex, and Writer runs with claude-code",
+  };
+  const { send } = await open(
+    { chat: chatState({ id: "c1", title: "Checkout" }) },
+    [],
+    { elsewhere: [writer] },
+    {
+      others: [{ chat: chatState({ id: "c2", title: "Release notes" }) }],
+      continueChat,
+    },
+  );
   const box = await screen.findByLabelText("Message Codex");
-  await screen.findByRole("button", { name: "Ask an Agent" });
   fireEvent.change(box, { target: { value: "@wri", selectionStart: 4 } });
-  const option = await screen.findByRole("option", { name: /Writer/ });
-  expect(option.textContent).toContain("Writer runs with claude");
-  expect(option.getAttribute("aria-disabled")).toBe("true");
-  fireEvent.mouseDown(option);
+  fireEvent.mouseDown(await screen.findByRole("option", { name: /Writer/ }));
   expect(
-    screen.queryByRole("button", { name: "Stop asking Writer" }),
-  ).toBeNull();
+    screen.getByText(/Sending starts a new Chat that continues this one/),
+  ).toBeTruthy();
+
+  sendWords("Write it up");
+  await waitFor(() => expect(continueChat).toHaveBeenCalledTimes(1));
+  // The failed send keeps the words; pressing again repeats the same request.
+  await waitFor(() => expect(box).toHaveProperty("readOnly", false));
+  sendWords("Write it up");
+  await screen.findByRole("heading", { name: "Release notes" });
+
+  expect(continueChat).toHaveBeenCalledTimes(2);
+  const [first, second] = continueChat.mock.calls.map(([input]) => input);
+  expect(second).toEqual(first);
+  expect(first).toMatchObject({
+    chat_id: "c1",
+    agent_id: writer.id,
+    message: "Write it up",
+  });
+  expect(send).not.toHaveBeenCalled();
+});
+
+const exchange: MockChat = {
+  chat: chatState({ id: "c1", title: "Checkout" }),
+  items: [
+    {
+      id: "u1",
+      at,
+      kind: "user",
+      text: "Is it safe?",
+      delivery: "delivered",
+      turn_id: "t1",
+    },
+    {
+      id: "r1",
+      at,
+      kind: "response",
+      text: "It can charge twice.",
+      state: "complete",
+      turn_id: "t1",
+    },
+  ],
+};
+
+test("names in the header the Agent the message box is set to", async () => {
+  const payments = {
+    id: "agent-payments",
+    name: "Payments",
+    handle: "payments",
+  };
+  await open(
+    exchange,
+    [{ message_id: "u1", agent_id: payments.id, agent_name: payments.name }],
+    { choices: [reviewer, payments], answering: reviewer },
+  );
+  expect(
+    await screen.findByRole("button", {
+      name: "Sending to Reviewer. Choose an Agent",
+    }),
+  ).toBeTruthy();
+  expect(
+    screen.getByText("@reviewer", { selector: ".chat-recipient" }),
+  ).toBeTruthy();
+});
+
+test("counts the Agents asked at once by how they stand", async () => {
+  const advice = (id: string, state: string, answer: string | null) => ({
+    id,
+    lead_chat_id: "c1",
+    lead_message_id: "u1",
+    discussion_request_id: null,
+    lead_agent_id: reviewer.id,
+    adviser_id: `agent-${id}`,
+    adviser_name: id,
+    question: "Is the key kept?",
+    chat_id: null,
+    attempt: 1,
+    state,
+    answer,
+    stop_unconfirmed: false,
+    with_next_message: false,
+  });
+  reads.set("chat_advice", [
+    advice("Payments", "answered", "Yes."),
+    advice("Tax", "timed_out", null),
+    advice("Docs", "asking", null),
+  ]);
+  await open(exchange, [input("u1")], { answering: reviewer });
+  expect(await screen.findByText("Reviewer asked 3 Agents")).toBeTruthy();
+  expect(screen.getByText("1 no reply · 1 working · 1 replied")).toBeTruthy();
+});
+
+test("lists under a message what it supplied to the Agent", async () => {
+  reads.set("chat_message_references", [
+    {
+      message_id: "u1",
+      agent_id: reviewer.id,
+      items: [{ section_id: memory.id, kind: "memory", memory: memory.body }],
+    },
+  ]);
+  await open(exchange, [input("u1")]);
+  const summary = await screen.findByText("Message references");
+  expect(summary.closest("details")?.textContent).toContain(memory.body);
 });
