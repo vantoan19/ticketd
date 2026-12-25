@@ -5863,6 +5863,10 @@ kbd,
   transform-origin: 50% 50%;
   max-height: calc(100dvh - 32px);
 }
+.ui-dialog[data-surface="centered"] .dialog-shell-compact-header {
+  border-bottom: 1px solid var(--border);
+  box-shadow: none;
+}
 /* New ticket stands in the middle of the window. */
 .ui-dialog[data-surface="create"] {
   --dialog-top: 16px;
