@@ -191,6 +191,58 @@ impl HarnessAdapter for ClaudeAdapter {
         attachment_refusal(attachments)
     }
 
+    async fn probe_target(&self, target: crate::HarnessTarget) -> crate::TargetProbe {
+        if let Err(reason) = self.validate_target(target) {
+            return crate::TargetProbe {
+                inspection: Inspection::ProbeFailed { reason },
+                usage: None,
+                options: None,
+            };
+        }
+        let Some(executable) = self.executable().await else {
+            self.clear_offered();
+            return crate::TargetProbe {
+                inspection: Inspection::NotInstalled,
+                usage: None,
+                options: None,
+            };
+        };
+        // This combined probe reads account/usage info; discard stderr per ADR 0017.
+        match spawn_configured(
+            &self.bridge,
+            &[],
+            Serving::Nothing,
+            self.harness(),
+            None,
+            |command| {
+                command.stderr(Stdio::null());
+            },
+        ) {
+            Ok(io) => {
+                let (inspection, usage, offered) =
+                    runtime::probe_combined(io, &executable, self.options.clone()).await;
+                match offered.as_ref().and_then(|res| res.as_ref().ok()) {
+                    Some(options) => {
+                        self.store_offered(executable, options.clone(), Instant::now())
+                    }
+                    None => self.clear_offered(),
+                }
+                crate::TargetProbe {
+                    inspection,
+                    usage,
+                    options: offered,
+                }
+            }
+            Err(error) => crate::TargetProbe {
+                inspection: Inspection::ProbeFailed {
+                    reason: self.bridge_problem(&error).message,
+                },
+                usage: None,
+                options: None,
+            },
+        }
+    }
+
     async fn inspect(&self) -> Inspection {
         let Some(executable) = self.executable().await else {
             self.clear_offered();

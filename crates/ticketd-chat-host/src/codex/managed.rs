@@ -253,7 +253,37 @@ impl ManagedCodex {
             .persist(self.root.join("current"))
             .map_err(|error| error.error)?;
         let _ = package.keep();
+        let releases_dir = self.root.join("releases");
+        let active_id = id;
+        let _ = tokio::task::spawn_blocking(move || {
+            prune_superseded_releases(&releases_dir, &active_id);
+        })
+        .await;
         Ok(())
+    }
+}
+
+/// Best-effort cleanup of superseded `releases/<uuid>` directories after activation.
+/// Failures (e.g., Windows file locks held by running sessions) are ignored safely.
+fn prune_superseded_releases(releases: &Path, active_id: &str) {
+    let Ok(entries) = fs::read_dir(releases) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if name == active_id || Uuid::parse_str(name).is_err() {
+            continue;
+        }
+        let path = entry.path();
+        if path
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.file_type().is_dir())
+        {
+            let _ = fs::remove_dir_all(path);
+        }
     }
 }
 

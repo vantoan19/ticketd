@@ -4773,6 +4773,8 @@ impl Supervisor {
                     });
                 }
             }
+            // Wired into HarnessMonitor in S5.
+            EventKind::RateLimitsUpdated(_) => {}
             EventKind::Compacted => {
                 if let Some(runtime) = &mut self.runtime {
                     let at = Some(now_millis());

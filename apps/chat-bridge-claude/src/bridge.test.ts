@@ -520,6 +520,80 @@ describe("usage", () => {
     expect(h.queries[0]?.closed).toBe(true);
   });
 
+  it("reports signed_out when accountInfo indicates no token or subscription", async () => {
+    const usage = vi.fn(async () => ({
+      rate_limits_available: false,
+      rate_limits: null,
+    }));
+    const h = harness(undefined, (fake) =>
+      Object.assign(fake, {
+        accountInfo: async () => ({
+          apiProvider: "firstParty",
+          apiKeySource: "none",
+          tokenSource: "none",
+        }),
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: usage,
+      }),
+    );
+    await h.send({ cmd: "usage", claude_executable: CLAUDE });
+    expect(h.named("usage")).toEqual([
+      {
+        v: 1,
+        event: "usage",
+        id: "c1",
+        state: "signed_out",
+        account: null,
+        plan: null,
+        windows: [],
+      },
+    ]);
+  });
+
+  it("preserves signed_out when usage throws", async () => {
+    const h = harness(undefined, (fake) =>
+      Object.assign(fake, {
+        accountInfo: async () => ({
+          apiProvider: "firstParty",
+          apiKeySource: "none",
+          tokenSource: "none",
+        }),
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => {
+          throw new Error("unauthorized");
+        },
+      }),
+    );
+    await h.send({ cmd: "usage", claude_executable: CLAUDE });
+    expect(h.named("usage")).toMatchObject([
+      { state: "signed_out", account: null, plan: null, windows: [] },
+    ]);
+  });
+
+  it("matches plan keys across spaces, underscores, and hyphens", async () => {
+    const h = harness(undefined, (fake) =>
+      Object.assign(fake, {
+        accountInfo: async () => ({
+          email: "sample@example.com",
+          subscriptionType: "Claude Pro_Max",
+        }),
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET:
+          async () => ({
+            subscription_type: "claude-pro-max",
+            rate_limits_available: true,
+            rate_limits: {
+              five_hour: { utilization: 25, resets_at: "2026-11-29T09:00:00Z" },
+            },
+          }),
+      }),
+    );
+    await h.send({ cmd: "usage", claude_executable: CLAUDE });
+    expect(h.named("usage")).toMatchObject([
+      {
+        state: "reported",
+        windows: [{ label: "Session", used_percent: 25 }],
+      },
+    ]);
+  });
+
   it("matches display subscription labels from accountInfo against short usage plan names", async () => {
     const h = harness(undefined, (fake) =>
       Object.assign(fake, {
@@ -590,6 +664,129 @@ describe("usage", () => {
         windows: [],
       },
     ]);
+  });
+});
+
+describe("probe", () => {
+  it("reads models, account, and usage in one SDK query", async () => {
+    initModels = [
+      {
+        value: "default",
+        displayName: "Default",
+        description: "Opus",
+        supportedEffortLevels: ["medium", "high"],
+      },
+    ];
+    const usage = vi.fn(async () => ({
+      subscription_type: "claude_max",
+      rate_limits_available: true,
+      rate_limits: {
+        five_hour: { utilization: 40, resets_at: "2026-11-29T09:00:00Z" },
+      },
+    }));
+    const h = harness(undefined, (fake) =>
+      Object.assign(fake, {
+        accountInfo: async () => ({
+          email: "sample@example.com",
+          subscriptionType: "Claude Max",
+          tokenSource: "oauth",
+          apiKeySource: "none",
+          apiProvider: "firstParty",
+        }),
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: usage,
+      }),
+    );
+    await h.send({
+      cmd: "probe",
+      claude_executable: CLAUDE,
+      include_usage: true,
+    });
+    initModels = [];
+    expect(h.queries).toHaveLength(1);
+    expect(h.queries[0]?.closed).toBe(true);
+    h.queries[0]?.options.stderr?.("sensitive-email@example.com");
+    expect(h.diagnostics).toHaveLength(0);
+    expect(h.named("probe")).toMatchObject([
+      {
+        event: "probe",
+        error: null,
+        models: [
+          expect.objectContaining({
+            value: "default",
+            effort_levels: ["medium", "high"],
+          }),
+        ],
+        account: {
+          subscription_type: "Claude Max",
+          token_source: "oauth",
+          api_key_source: "none",
+          api_provider: "firstParty",
+        },
+        usage: {
+          state: "reported",
+          account: "sample@example.com",
+          windows: [{ label: "Session", used_percent: 40 }],
+        },
+      },
+    ]);
+  });
+
+  it("skips usage RPC when probe sees a signed_out account", async () => {
+    const usage = vi.fn(async () => ({ rate_limits_available: false }));
+    const h = harness(undefined, (fake) =>
+      Object.assign(fake, {
+        accountInfo: async () => ({
+          tokenSource: "none",
+          apiKeySource: "none",
+          apiProvider: "firstParty",
+        }),
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: usage,
+      }),
+    );
+    await h.send({ cmd: "probe", claude_executable: CLAUDE });
+    expect(usage).not.toHaveBeenCalled();
+    expect(h.named("probe")).toMatchObject([
+      {
+        usage: { state: "signed_out", account: null, plan: null, windows: [] },
+      },
+    ]);
+  });
+});
+
+describe("rate_limit_event", () => {
+  it("emits a structured rate_limit event instead of sdk_message_unmapped", async () => {
+    const h = harness();
+    await h.send({
+      cmd: "open",
+      generation: 1,
+      cwd: CWD,
+      claude_executable: CLAUDE,
+    });
+    h.queries[0]?.push({
+      type: "rate_limit_event",
+      rate_limit_info: {
+        status: "allowed_warning",
+        rateLimitType: "five_hour",
+        utilization: 0.82,
+        resetsAt: 1795942800,
+        isUsingOverage: false,
+      },
+    });
+    await vi.waitFor(() => expect(h.named("rate_limit")).toHaveLength(1));
+    expect(h.named("rate_limit")).toEqual([
+      {
+        v: 1,
+        event: "rate_limit",
+        generation: 1,
+        status: "allowed_warning",
+        rate_limit_type: "five_hour",
+        utilization: 0.82,
+        resets_at: 1795942800,
+        is_using_overage: false,
+      },
+    ]);
+    expect(h.named("sdk_message_unmapped")).toHaveLength(0);
+    await h.send({ cmd: "close", generation: 1 });
   });
 });
 

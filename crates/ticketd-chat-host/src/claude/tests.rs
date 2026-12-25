@@ -4196,3 +4196,124 @@ mod background_tasks {
         assert!(peer.try_written().await.unwrap().is_none());
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn probe_combined_reads_readiness_usage_and_options_in_one_pass() {
+    let (mut peer, io) = pipes();
+    peer.load(concat!(
+        r#"{"client":{"id":"c1","cmd":"hello","protocol":1}}"#, "\n",
+        r#"{"server":{"v":1,"id":"c1","event":"hello","protocol":1,"managed_process_markers":2,"sdk_version":"0.3.322","sdk_claude_code_version":"2.1.322"}}"#, "\n",
+        r#"{"client":{"id":"c2","cmd":"inspect","claude_executable":"/fake/claude"}}"#, "\n",
+        r#"{"server":{"v":1,"id":"c2","event":"inspection","claude_executable":"/fake/claude","claude_version":"2.1.322","sdk_version":"0.3.322","sdk_claude_code_version":"2.1.322","pairing":"matched","error":null}}"#, "\n",
+        r#"{"client":{"id":"c3","cmd":"probe","claude_executable":"/fake/claude","include_usage":true}}"#, "\n",
+        r#"{"server":{"v":1,"id":"c3","event":"probe","models":[{"value":"default","resolved_model":null,"display_name":"Default","description":"Opus","effort_levels":["high"]}],"account":{"subscription_type":"max","token_source":"oauth","api_key_source":"none","api_provider":"firstParty"},"usage":{"state":"reported","account":"sample@example.com","plan":"Max","windows":[{"label":"Session","used_percent":35,"resets_at":1795942800,"scope":"account"}]},"error":null}}"#, "\n",
+    ));
+
+    let ((inspection, usage, offered), ()) = tokio::join!(
+        super::runtime::probe_combined(io, Path::new("/fake/claude"), Options::default()),
+        async {
+            peer.play().await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        }
+    );
+    assert!(matches!(
+        inspection,
+        Inspection::Installed {
+            login: LoginState::SignedIn,
+            ..
+        }
+    ));
+    let usage = usage.expect("combined probe should include usage");
+    assert_eq!(usage.state, UsageState::Reported);
+    assert_eq!(usage.windows[0].used_percent, 35.0);
+    assert_eq!(offered.unwrap().unwrap().models.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn probe_combined_maps_signed_out_usage_state() {
+    let (mut peer, io) = pipes();
+    peer.load(concat!(
+        r#"{"client":{"id":"c1","cmd":"hello","protocol":1}}"#, "\n",
+        r#"{"server":{"v":1,"id":"c1","event":"hello","protocol":1,"managed_process_markers":2,"sdk_version":"0.3.322","sdk_claude_code_version":"2.1.322"}}"#, "\n",
+        r#"{"client":{"id":"c2","cmd":"inspect","claude_executable":"/fake/claude"}}"#, "\n",
+        r#"{"server":{"v":1,"id":"c2","event":"inspection","claude_executable":"/fake/claude","claude_version":"2.1.322","sdk_version":"0.3.322","sdk_claude_code_version":"2.1.322","pairing":"matched","error":null}}"#, "\n",
+        r#"{"client":{"id":"c3","cmd":"probe","claude_executable":"/fake/claude","include_usage":true}}"#, "\n",
+        r#"{"server":{"v":1,"id":"c3","event":"probe","models":[],"account":null,"usage":{"state":"signed_out","account":null,"plan":null,"windows":[]},"error":null}}"#, "\n",
+    ));
+    let ((inspection, usage, _), ()) = tokio::join!(
+        super::runtime::probe_combined(io, Path::new("/fake/claude"), Options::default()),
+        async {
+            peer.play().await;
+            assert!(peer.stdin_closed().await);
+            peer.exit(0);
+        }
+    );
+    assert!(matches!(
+        inspection,
+        Inspection::Installed {
+            login: LoginState::SignedOut,
+            ..
+        }
+    ));
+    assert_eq!(usage.unwrap().state, UsageState::SignedOut);
+}
+
+#[test]
+fn rate_limit_event_emits_live_update_and_keeps_rejected_reset() {
+    let mut session = super::session::Session::default();
+    let (events, _) = session
+        .event(
+            "rate_limit",
+            &json!({
+                "event": "rate_limit",
+                "status": "rejected",
+                "rate_limit_type": "five_hour",
+                "utilization": 0.91,
+                "resets_at": 1795942800,
+                "is_using_overage": false
+            }),
+        )
+        .expect("rate_limit should be handled");
+    match events.as_slice() {
+        [EventKind::RateLimitsUpdated(update)] => {
+            assert_eq!(update.status, Some(crate::RateLimitStatus::Rejected));
+            assert!(!update.replaces_all);
+            assert_eq!(update.windows[0].label, "Session");
+            assert_eq!(update.windows[0].used_percent_x100, Some(9100));
+            assert_eq!(update.windows[0].resets_at, Some(1795942800));
+            assert_eq!(update.windows[0].scope, Some(crate::UsageScope::Account));
+        }
+        other => panic!("expected RateLimitsUpdated, got {other:?}"),
+    }
+    let _ = session.event("input_processing", &json!({"submission_ids": ["sub-1"]}));
+    let _ = session.event(
+        "assistant_content",
+        &json!({"error": "rate_limit", "blocks": [], "aborted": false}),
+    );
+    let (ended, _) = session
+        .event(
+            "turn_result",
+            &json!({
+                "correlation": "uuid",
+                "submission_ids": ["sub-1"],
+                "unmatched_uuids": [],
+                "pending_submission_ids": [],
+                "pending_steer_submission_ids": [],
+                "subtype": "error_during_execution",
+                "is_error": true,
+                "result_text": "Rate limit reached",
+                "errors": ["rate limited"],
+                "denials": []
+            }),
+        )
+        .expect("turn_result should be handled");
+    let resets_at = ended.iter().find_map(|event| match event {
+        EventKind::TurnEnded {
+            outcome: crate::TurnOutcome::Failed(problem),
+            ..
+        } => problem.resets_at,
+        _ => None,
+    });
+    assert_eq!(resets_at, Some(1795942800));
+}

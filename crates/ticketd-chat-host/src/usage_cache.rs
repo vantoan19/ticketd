@@ -48,6 +48,24 @@ impl UsageTarget {
     }
 }
 
+impl From<UsageTarget> for crate::HarnessTarget {
+    fn from(target: UsageTarget) -> Self {
+        Self {
+            harness_id: target.harness_id,
+            profile_id: target.account_id,
+        }
+    }
+}
+
+impl From<crate::HarnessTarget> for UsageTarget {
+    fn from(target: crate::HarnessTarget) -> Self {
+        Self {
+            harness_id: target.harness_id,
+            account_id: target.profile_id,
+        }
+    }
+}
+
 /// A settled usage reading published by the host cache.
 #[derive(Clone, serde::Serialize)]
 pub struct HarnessUsageUpdate {

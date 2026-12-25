@@ -298,6 +298,72 @@ impl HarnessAdapter for Antigravity {
         None
     }
 
+    async fn probe_target(&self, target: crate::HarnessTarget) -> crate::TargetProbe {
+        if let Err(reason) = self.validate_target(target) {
+            return crate::TargetProbe {
+                inspection: Inspection::ProbeFailed { reason },
+                usage: None,
+                options: None,
+            };
+        }
+        let (executable, version) = match self.inspect_installation().await {
+            Installation::Compatible {
+                executable,
+                version,
+            } => (executable, version),
+            Installation::NotInstalled => {
+                self.clear_models();
+                return crate::TargetProbe {
+                    inspection: Inspection::NotInstalled,
+                    usage: None,
+                    options: None,
+                };
+            }
+            Installation::Incompatible {
+                executable,
+                version,
+                requirement,
+            } => {
+                self.clear_models();
+                return crate::TargetProbe {
+                    inspection: Inspection::Incompatible {
+                        executable,
+                        version: Some(version),
+                        requirement,
+                    },
+                    usage: None,
+                    options: None,
+                };
+            }
+            Installation::ProbeFailed { reason } => {
+                return crate::TargetProbe {
+                    inspection: Inspection::ProbeFailed { reason },
+                    usage: None,
+                    options: None,
+                };
+            }
+        };
+        let login = usage::probe_login_status(&executable).await;
+        let usage = match login {
+            crate::LoginState::SignedIn => Some(usage::probe_usage(&executable, &version).await),
+            crate::LoginState::SignedOut => Some(HarnessUsage::empty(UsageState::SignedOut)),
+            crate::LoginState::NonSubscription => {
+                Some(HarnessUsage::empty(UsageState::NotReported))
+            }
+            crate::LoginState::Unknown => None,
+        };
+        crate::TargetProbe {
+            inspection: Inspection::Installed {
+                executable,
+                version: Some(version),
+                login,
+                capabilities: capabilities(),
+            },
+            usage,
+            options: None,
+        }
+    }
+
     async fn inspect(&self) -> Inspection {
         let (executable, version) = match self.inspect_installation().await {
             Installation::Compatible {
@@ -433,6 +499,11 @@ pub(crate) fn scripted() -> crate::host_script::Runtime {
             })
         },
     }
+}
+
+#[cfg(test)]
+pub(crate) fn adapter_for_conformance() -> Arc<dyn HarnessAdapter> {
+    Arc::new(Antigravity::default())
 }
 
 #[cfg(test)]
