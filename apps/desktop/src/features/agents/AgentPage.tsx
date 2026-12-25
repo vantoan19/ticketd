@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { ShellLeading } from "@/components/ui/list-header";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
@@ -31,6 +32,7 @@ export function AgentPage({
     <div className="agent-page-frame">
       <section className="agent-page" aria-label={label}>
         <header className="agent-bar">
+          <ShellLeading navOnly />
           <span className="agent-crumb">
             <Button
               variant="ghost"

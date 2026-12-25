@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { ShellLeading } from "@/components/ui/list-header";
 import { IconButton } from "@/components/ui/icon-button";
 import { SearchInput } from "@/components/ui/search-input";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -108,6 +109,7 @@ export function Directory({
   return (
     <section className="agent-page" aria-label="Agents">
       <header className="agent-bar">
+        <ShellLeading navOnly />
         <DesktopIcon name="Bot" />
         <strong>Agents</strong>
         <div className="agent-bar-actions">

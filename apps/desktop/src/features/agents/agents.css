@@ -895,6 +895,9 @@
 :where([data-width~="max-760"]) .agent-page .agent-column {
   padding: 24px 16px 32px;
 }
+:where([data-width~="max-760"]) .agent-column .agent-recent time {
+  display: none;
+}
 :where([data-width~="max-760"]) .agent-tools h1 {
   font-size: var(--text-agent-name);
   line-height: var(--text-agent-name-line);
