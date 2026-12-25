@@ -58,8 +58,7 @@
   box-shadow: none;
   color: var(--primary-foreground);
 }
-.sync-track li[data-state="now"],
-.sync-track li[data-state="done"] {
+.sync-track li[data-state="now"] {
   color: var(--foreground);
 }
 .sync-track-label {
