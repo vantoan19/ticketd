@@ -17,6 +17,10 @@
   grid-area: 1 / 2 / -1 / -1;
   border-left: 1px solid var(--border);
 }
+/* The bar squares a pressed button; this one carries its name. */
+.document-bar .ui-button[aria-pressed][aria-label^="Discussion"] {
+  width: auto;
+}
 ::where([data-width~="max-599"]) .document-workspace > .document-discussions {
   grid-column: 1 / -1;
   z-index: 2;
@@ -85,7 +89,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 18px;
+  margin-bottom: 24px;
   padding: 6px 0;
   background: var(--background);
 }
@@ -188,6 +192,7 @@
 }
 .discussion-mention {
   padding: 1px 4px;
+  line-height: var(--text-row-line);
   border-radius: var(--radius-segment);
   background: var(--hover);
 }
@@ -205,6 +210,9 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
+}
+.document-discussion-advice li .ui-button {
+  color: var(--muted-foreground);
 }
 
 /* Where a request stands */
@@ -331,6 +339,7 @@
   border: 0;
   border-radius: var(--radius);
   background: none;
+  color: var(--foreground);
   text-align: start;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
@@ -360,6 +369,7 @@
   margin-top: 2px;
   color: var(--muted-foreground);
   font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .discussion-group {
   display: flex;
@@ -405,7 +415,11 @@
   border-radius: var(--radius-panel);
 }
 .discussion-sheet:focus-within {
-  border-color: var(--ring);
+  outline: var(--focus-field-outline-width) solid var(--input-focus);
+  outline-offset: 0;
+}
+.discussion-sheet textarea.ui-input:focus-visible {
+  outline: 0;
 }
 .discussion-sheet textarea.ui-input {
   min-height: 56px;
@@ -433,6 +447,7 @@
 .discussion-recipient .ui-button {
   min-width: 0;
   max-width: 100%;
+  color: var(--foreground);
 }
 .discussion-recipient span:not(.agent-face),
 .discussion-change {
