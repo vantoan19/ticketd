@@ -28,22 +28,35 @@
   font-weight: 500;
 }
 /* Editable fields are filled (docs/design: --recessed marks them). */
-.agent-profile-field :is(.ui-input, .ui-textarea, .ui-select) {
+.agent-page .ui-input:is(input, textarea):not(.ui-search-input > *),
+.agent-profile-field .ui-select {
   width: 100%;
   border: 0;
   border-radius: var(--radius);
   background: var(--recessed);
   box-shadow: none;
 }
-.agent-profile-field :is(.ui-input, .ui-select) {
+.agent-profile-field :is(input.ui-input, .ui-select) {
   height: 32px;
   min-height: 32px;
   padding: 0 12px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
-.agent-profile-field .ui-textarea {
+.agent-page textarea.ui-input {
+  height: auto;
+  min-height: 96px;
+  max-height: 40vh;
   padding: 8px 12px;
+  resize: vertical;
   font-size: var(--text-body);
   line-height: var(--text-body-line);
+}
+.agent-page .ui-input:is(input, textarea):is(:hover, :focus) {
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.agent-page .ui-input::placeholder {
+  color: var(--disabled-foreground);
 }
 .agent-profile-field .agent-instructions textarea {
   max-height: calc(var(--text-body-line) * 18 + 32px);
@@ -70,7 +83,7 @@
 .agent-avatars {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 8px;
 }
 .agent-avatar-choice {
   display: grid;
@@ -327,10 +340,6 @@
 }
 .agent-memory-tools > [data-slot="search-input"] {
   width: 232px;
-}
-/* Room for the glass, which the field's own padding would cover. */
-.agent-memory-tools .ui-search-input > input {
-  padding-inline: 32px 36px;
 }
 .agent-memory .agent-memory-group > h3 {
   color: var(--muted-foreground);

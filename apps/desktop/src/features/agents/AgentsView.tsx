@@ -15,7 +15,6 @@ import { Suggestions } from "@/features/agents/Suggestions";
 import type { Project } from "@/lib/api/client";
 import { useRead } from "@/lib/workspace-reads";
 import "@/features/chats/chats.css";
-import "@/features/automations/automations.css";
 import "@/features/agents/agents.css";
 
 /** Saved Agents: the directory, and one page for each thing an Agent has. */

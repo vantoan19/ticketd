@@ -174,8 +174,8 @@ export function HomePane({
           </div>
           <div className="detail-actions">{actions}</div>
         </div>
-        <div className="agent-form">
-          <div className="agent-column">
+        <div className="agent-scroll">
+          <div className="agent-home-review">
             <h2>Start a new Home Chat?</h2>
             <p>
               It runs with {harnessName(agent.runs_with.harness)} and carries

@@ -181,6 +181,7 @@ export function MemoryList({
       {many ? (
         <div className="agent-memory-tools">
           <SearchInput
+            variant="filled"
             aria-label="Find a memory"
             placeholder="Find a memory…"
             value={query}

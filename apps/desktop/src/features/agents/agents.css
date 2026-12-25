@@ -96,6 +96,17 @@
   min-height: 0;
   overflow-y: auto;
 }
+.agent-page .agent-column,
+.agent-home-review {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.agent-home-review {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 40px 24px 64px;
+}
 .agent-page .agent-column {
   max-width: 784px;
   margin: 0 auto;
