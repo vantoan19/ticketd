@@ -345,7 +345,7 @@ export function VersionHistory({
               onClick={() => onDialog({ kind: "restore", version: shown })}
             >
               <DesktopIcon name="RotateCcw" />
-              Restore v{shown.number} as v{view.current_number + 1}…
+              Restore v{shown.number} as v{view.next_number}…
             </Button>
           )}
         </div>

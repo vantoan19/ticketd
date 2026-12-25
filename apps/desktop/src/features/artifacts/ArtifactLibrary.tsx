@@ -26,6 +26,7 @@ import {
 } from "./artifact-reads";
 import { everything } from "./artifacts-place";
 import { kindLabel, typeNames } from "./artifact-words";
+import { OlderFooter } from "./grouping/OlderFooter";
 import { ArtifactThumb } from "./ArtifactThumb";
 
 const views: [ArtifactLibraryView | "projects", string][] = [
@@ -445,6 +446,7 @@ export function ArtifactLibrary({
           </div>
         )}
       </div>
+      <OlderFooter onOpen={onOpen} />
     </section>
   );
 }

@@ -14,6 +14,7 @@ use ticketd_core::{
 };
 
 mod artifact;
+mod artifact_attempt;
 mod artifact_choice;
 mod artifact_cleanup;
 mod artifact_links;
@@ -1845,6 +1846,9 @@ fn parse_batch(bytes: &[u8]) -> Result<Vec<BatchOperation>, Box<dyn std::error::
 fn argument_help(parents: &[String], id: &str) -> Option<&'static str> {
     let group = parents.get(1).map(String::as_str).unwrap_or("");
     Some(match id {
+        "id" if parents.iter().any(|parent| parent == "attempt") => {
+            "The attempt ID (see `artifact attempt status`)"
+        }
         "id" => match group {
             "artifact" => "The Artifact ID (see `artifact list`)",
             "attachment" => "The File ID (see `attachment list`)",

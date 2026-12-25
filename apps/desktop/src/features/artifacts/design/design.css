@@ -279,6 +279,7 @@
   color: var(--foreground);
 }
 .design-number {
+  color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
 .design-name-title {
@@ -437,11 +438,17 @@
     display: none;
   }
 }
-@container (width < 480px) {
+@container (width <= 590px) {
   .design-toolbar {
     gap: 4px;
     padding: 0 8px;
   }
+  .design-picker > .ui-select {
+    gap: 4px;
+    padding-inline: 4px;
+  }
+}
+@container (width < 480px) {
   .design-modes {
     flex: none;
   }

@@ -22,7 +22,7 @@ export function useArtifactArrival({
   record: string | null;
   target: ArtifactTarget | null;
   open: Open | null;
-  onOpen: (open: Open) => void;
+  onOpen: (open: Open, choose: boolean) => void;
   onRecord: ((record: string | null) => void) | undefined;
 }) {
   const [seen, setSeen] = useState<string | null>(null);
@@ -30,7 +30,9 @@ export function useArtifactArrival({
   const openRecord = open ? artifactRecord(open) : null;
   if (seen !== arrival) {
     setSeen(arrival);
-    if (record && record !== openRecord) onOpen(parseArtifactRecord(record));
+    const choose = target?.choose === true && record === artifactRecord(target);
+    if (record && (choose || record !== openRecord))
+      onOpen(parseArtifactRecord(record), choose);
   }
   // After an arrival is applied the two agree, so this writes only choices made here.
   const report = useEffectEvent((next: string | null) => onRecord?.(next));

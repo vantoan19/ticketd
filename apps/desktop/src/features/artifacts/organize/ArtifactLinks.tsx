@@ -19,6 +19,8 @@ export interface ArtifactDestination {
   version: string | null;
   /** The slide or range the link names. */
   entry?: ViewerPlace | undefined;
+  /** Saves compete to be current: the version history asks which one to continue. */
+  choose?: boolean;
 }
 
 type Stopped =
@@ -36,7 +38,6 @@ function LinkStop({
   onRetry: (uri: string) => void;
   onClose: () => void;
 }) {
-  const [chosen, setChosen] = useState<string | null>(null);
   const shell = {
     open: true,
     size: "sm",
@@ -65,7 +66,7 @@ function LinkStop({
     return (
       <DialogShell
         {...shell}
-        title="Version cleaned up"
+        title="Version removed"
         primaryLabel={
           current_version_id === target.version_id
             ? "Close"
@@ -78,39 +79,8 @@ function LinkStop({
         }}
       >
         <p className="artifact-dialog-text">
-          The contents of v{target.number} of {name} were cleaned up. The
-          version keeps its number.
+          The contents of v{target.number} of {name} were removed to free space.
         </p>
-      </DialogShell>
-    );
-  if (target.state === "unresolved")
-    return (
-      <DialogShell
-        {...shell}
-        title="Choose a version"
-        primaryLabel="Open version"
-        blockedReason={chosen ? null : ""}
-        onSubmit={() => {
-          onOpen({ id, version: chosen });
-          onClose();
-        }}
-      >
-        <fieldset className="artifact-choices">
-          <legend className="artifact-dialog-text">
-            Saves made apart compete for the current version of {name}.
-          </legend>
-          {target.candidates.map((candidate, index) => (
-            <label key={candidate.version_id}>
-              <input
-                type="radio"
-                name="artifact-candidate"
-                checked={chosen === candidate.version_id}
-                onChange={() => setChosen(candidate.version_id)}
-              />
-              v{candidate.number} · save {index + 1}
-            </label>
-          ))}
-        </fieldset>
       </DialogShell>
     );
   return (
@@ -142,6 +112,12 @@ export function ArtifactLinks({
     try {
       const target = await artifactOrganize.resolve(uri);
       const { resolution } = target;
+      if (resolution.target.state === "unresolved")
+        return onOpen({
+          id: resolution.artifact_id,
+          version: null,
+          choose: true,
+        });
       if (resolution.target.state !== "version")
         return setStopped({ kind: "target", target });
       onOpen({

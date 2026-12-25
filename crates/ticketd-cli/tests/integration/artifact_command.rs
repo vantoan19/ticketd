@@ -890,3 +890,62 @@ fn archive_favorite_note_and_list_filters_work_from_the_command_line() {
     assert_eq!(titles(&["--view", "unassigned"]), ["Winter cover"]);
     assert!(titles(&["--view", "favorites"]).is_empty());
 }
+
+#[test]
+fn a_design_is_handed_over_screen_by_screen_and_a_stopped_writer_is_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let manifest = r#"{"screens":[
+        {"id":"bag","title":"Bag","size":{"width":390,"height":844},"file":"bag.html"},
+        {"id":"pay","title":"Pay","size":{"width":390,"height":844},"file":"pay.html"}]}"#;
+    std::fs::write(root.join("ticketd-design.json"), manifest).unwrap();
+    std::fs::write(root.join("bag.html"), "<p>bag</p>").unwrap();
+    std::fs::write(root.join("pay.html"), "<p>pay</p>").unwrap();
+    let started = run(
+        root,
+        &[
+            "artifact",
+            "attempt",
+            "start",
+            "--title",
+            "Checkout",
+            "--type",
+            "design",
+            "--design",
+            "ticketd-design.json",
+            "--agent",
+            "designer",
+        ],
+    );
+    let id = started["id"].as_str().unwrap();
+    let add = |screen: &str| {
+        let member = format!("page={screen}.html");
+        output(
+            root,
+            &[
+                "artifact", "attempt", "add", id, "--screen", screen, "--member", &member,
+            ],
+        )
+    };
+    assert!(add("bag").status.success());
+
+    run(root, &["artifact", "attempt", "stop", id]);
+    let refused = add("pay");
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("was stopped"));
+    let open = run(root, &["artifact", "attempt", "status"]);
+    assert_eq!(
+        (open[0]["done"].as_u64(), open[0]["planned"].as_u64()),
+        (Some(1), Some(2))
+    );
+
+    run(root, &["artifact", "attempt", "continue", id]);
+    assert!(add("pay").status.success());
+    let finished = run(root, &["artifact", "attempt", "finish", id]);
+    assert_eq!(finished["status"], "saved");
+    assert_eq!(finished["version"]["number"], 1);
+    assert_eq!(
+        run(root, &["artifact", "attempt", "status"]),
+        serde_json::json!([])
+    );
+}

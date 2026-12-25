@@ -662,3 +662,10 @@
   --text-gutter: 68px;
   min-height: var(--text-diff-line);
 }
+
+/* The Files, versions and pins a dialog lets you tick. */
+:is(.artifact-older-row, .artifact-link-pin, .version-cleanup) input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}

@@ -16,7 +16,11 @@ created_by: string | null,
 /**
  * When the current version was saved.
  */
-updated_at: string, current_version_id: string, current_number: number, version_id: string, number: number, approved: ArtifactViewApproval | null,
+updated_at: string, current_version_id: string, current_number: number,
+/**
+ * The number the next saved version gets; attempts hold theirs.
+ */
+next_number: number, version_id: string, number: number, approved: ArtifactViewApproval | null,
 /**
  * Offline saves compete for current.
  */

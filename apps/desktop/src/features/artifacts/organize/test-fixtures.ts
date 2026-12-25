@@ -10,6 +10,7 @@ export const artifactView: ArtifactView = {
   updated_at: "2026-12-18T10:00:00Z",
   current_version_id: "version-1",
   current_number: 1,
+  next_number: 2,
   version_id: "version-1",
   number: 1,
   approved: null,

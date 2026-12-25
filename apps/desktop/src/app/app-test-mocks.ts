@@ -48,8 +48,6 @@ export const tauriCoreMock = {
       }));
     }
     if (command === "workspace_change_token") return bridge.token.next();
-    if (command === "linked_artifacts")
-      return (await bridge.invoke(command, args)) ?? [];
     return bridge.invoke(command, args);
   }),
 };
