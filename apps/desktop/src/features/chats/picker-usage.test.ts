@@ -201,5 +201,8 @@ test("pickerUsageSummary does not leak another model's warning or limit onto the
   expect(fallback?.tone).toBe("healthy");
   expect(fallback?.stripText).toContain("15% left");
   expect(fallback?.stripText).toContain("Shared pool");
+  expect(fallback?.stripText).not.toContain("Other model");
+  expect(fallback?.stripText).not.toContain("0% left");
+  expect(fallback?.srText).not.toContain("Other model");
   expect(fallback?.triggerBadge).toBeUndefined();
 });

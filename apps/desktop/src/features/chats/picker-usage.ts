@@ -58,10 +58,13 @@ export function pickerUsageSummary({
   const unscoped = windows.filter(
     ({ scope }) => !scope || (scope !== "account" && scope.model === null),
   );
-  const selected =
+  const poolWindows =
     model === undefined
-      ? tightestUsage(windows)
-      : (tightestUsage(applicable) ?? tightestUsage(unscoped));
+      ? windows
+      : applicable.length > 0
+        ? applicable
+        : unscoped;
+  const selected = tightestUsage(poolWindows);
   const readAt = reading?.observation?.read_at;
 
   if (!selected || readAt == null) {
@@ -126,7 +129,7 @@ export function pickerUsageSummary({
 
   const distinctPools: typeof windows = [];
   const seenLabels = new Set<string>();
-  for (const window of windows) {
+  for (const window of poolWindows) {
     if (seenLabels.has(window.label)) continue;
     seenLabels.add(window.label);
     distinctPools.push(window);
