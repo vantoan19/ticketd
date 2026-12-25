@@ -133,6 +133,8 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         artifact_commands::ArtifactEditInput,
         artifact_commands::ArtifactVersionSave,
         ticketd_core::ArtifactCard,
+        ticketd_core::ArtifactFeedback,
+        ticketd_core::ArtifactFeedbackComment,
         ticketd_core::ChatArtifact,
         ticketd_core::ChatArtifactFile,
         ticketd_core::ArtifactOriginChat,

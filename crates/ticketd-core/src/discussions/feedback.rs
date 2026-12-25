@@ -1,0 +1,135 @@
+//! What a person can put into a Chat draft from Artifact discussions: exact references
+//! and the comments on them. Reading it starts nothing and sends nothing. What a
+//! reference shows of its File is decided here, so a File that cannot be opened on this
+//! computer gives the draft its comments and no part of its contents.
+
+use serde::Serialize;
+
+use super::{AnchorState, Discussion, DiscussionSourceKind, FileLocator};
+use crate::artifacts::{read_artifact, read_version};
+use crate::{ArtifactPin, ArtifactType, Error, Workspace};
+
+/// The most discussions offered beside the one the person is on.
+const RELATED: usize = 19;
+/// The comments of one reference; the newest are kept.
+const COMMENTS: u32 = 30;
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ArtifactFeedbackComment {
+    /// The Agent that wrote it; none means the person.
+    pub agent: Option<String>,
+    pub body: String,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+/// One discussion as a draft refers to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ArtifactFeedback {
+    pub discussion_id: String,
+    pub artifact_id: String,
+    pub version_id: String,
+    pub title: String,
+    pub artifact_type: ArtifactType,
+    pub number: u32,
+    /// Who saved this version, or the computer it was saved on: set only where another
+    /// version carries the same number, so the two cannot be mistaken.
+    pub saved_by: Option<String>,
+    /// The File in the version, by name.
+    pub member: String,
+    pub primary: bool,
+    /// Where in the File; none where the File cannot be opened here.
+    pub locator: Option<FileLocator>,
+    pub available: bool,
+    pub comments: Vec<ArtifactFeedbackComment>,
+    /// The pinned link to the version.
+    pub link: String,
+}
+
+impl Workspace {
+    /// The discussion the person is on, followed by the other open Artifact discussions:
+    /// those of the same Artifact first, then the rest, newest first. A discussion whose
+    /// Artifact or version is not here is left out.
+    pub fn artifact_feedback(&self, discussion_id: &str) -> Result<Vec<ArtifactFeedback>, Error> {
+        self.read(|workspace| {
+            let chosen = workspace.discussion(discussion_id, 1, 0)?.discussion;
+            if chosen.source.kind != DiscussionSourceKind::Artifact {
+                return Err(Error::FileLocation("this discussion is not on an Artifact"));
+            }
+            let mut statement = workspace.connection.prepare(
+                "SELECT id FROM discussions
+                 WHERE source_kind = 'artifact' AND resolved_at IS NULL AND id != ?1
+                 ORDER BY source_id != ?2, updated_at DESC, id",
+            )?;
+            let others: Vec<String> = statement
+                .query_map([discussion_id, &chosen.source.id], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            let mut found: Vec<ArtifactFeedback> = Vec::new();
+            found.extend(workspace.feedback_of(&chosen)?);
+            let mut related = 0;
+            for id in others {
+                if related == RELATED {
+                    break;
+                }
+                let discussion = workspace.discussion(&id, 1, 0)?.discussion;
+                if let Some(feedback) = workspace.feedback_of(&discussion)? {
+                    found.push(feedback);
+                    related += 1;
+                }
+            }
+            Ok(found)
+        })
+    }
+
+    fn feedback_of(&self, discussion: &Discussion) -> Result<Option<ArtifactFeedback>, Error> {
+        let Some(file) = &discussion.file else {
+            return Ok(None);
+        };
+        let Some(spot) = &file.pinned.artifact else {
+            return Ok(None);
+        };
+        if file.version_number.is_none() {
+            return Ok(None);
+        }
+        let artifact_id = &discussion.source.id;
+        let artifact = read_artifact(&self.connection, artifact_id, None)?;
+        let version = read_version(&self.connection, artifact_id, &spot.version_id)?;
+        let shared: bool = self.connection.query_row(
+            "SELECT COUNT(*) > 1 FROM artifact_versions WHERE artifact_id = ?1 AND number = ?2",
+            rusqlite::params![artifact_id, version.number],
+            |row| row.get(0),
+        )?;
+        let saved_by = shared.then(|| {
+            version
+                .origin
+                .agent()
+                .or_else(|| version.origin.device_label.clone())
+                .unwrap_or_else(|| "You".to_owned())
+        });
+        let available = discussion.anchor_state != AnchorState::Unavailable;
+        let count = discussion.entry_count;
+        let thread = self.discussion(&discussion.id, COMMENTS, count.saturating_sub(COMMENTS))?;
+        Ok(Some(ArtifactFeedback {
+            discussion_id: discussion.id.clone(),
+            artifact_id: artifact_id.clone(),
+            version_id: spot.version_id.clone(),
+            title: artifact.title,
+            artifact_type: artifact.artifact_type,
+            number: version.number,
+            saved_by,
+            primary: version.primary == spot.member,
+            member: spot.member.clone(),
+            locator: available.then(|| file.pinned.locator.clone()),
+            available,
+            comments: thread
+                .entries
+                .into_iter()
+                .map(|entry| ArtifactFeedbackComment {
+                    agent: entry.editing_agent,
+                    body: entry.body,
+                })
+                .collect(),
+            link: self.artifact_uri(artifact_id, &ArtifactPin::Version(spot.version_id.clone()))?,
+        }))
+    }
+}

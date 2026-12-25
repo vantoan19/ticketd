@@ -225,3 +225,63 @@ fn a_discussion_reaches_another_desktop_with_its_version_and_place() {
     assert_eq!(file.pinned, started.file.as_ref().unwrap().pinned);
     assert_eq!(other.sync_notices().unwrap(), []);
 }
+
+#[test]
+fn feedback_on_two_versions_and_a_second_artifact_keeps_each_pin() {
+    let (dir, mut workspace) = desk();
+    let v1 = save(&mut workspace, dir.path());
+    let first = workspace
+        .start_artifact_discussion(&v1.id, &v1.version.id, "pay.png", &REGION, "Old", None)
+        .unwrap();
+    let v2 = revise(&mut workspace, dir.path(), &v1);
+    let second = workspace
+        .start_artifact_discussion(&v1.id, &v2.version.id, "pay.png", &REGION, "New", None)
+        .unwrap();
+    let other = workspace
+        .save_artifact("other", new_artifact(written(dir.path(), "coast")))
+        .unwrap();
+    let third = workspace
+        .start_artifact_discussion(
+            &other.id,
+            &other.version.id,
+            "pay.png",
+            &FileLocator::Whole,
+            "Print",
+            Some("Designer"),
+        )
+        .unwrap();
+
+    let found = workspace.artifact_feedback(&first.id).unwrap();
+
+    let pins: Vec<_> = found
+        .iter()
+        .map(|each| (each.discussion_id.as_str(), each.version_id.as_str()))
+        .collect();
+    assert_eq!(
+        pins,
+        [
+            (first.id.as_str(), v1.version.id.as_str()),
+            (second.id.as_str(), v2.version.id.as_str()),
+            (third.id.as_str(), other.version.id.as_str()),
+        ]
+    );
+    assert!(found[0].link.ends_with(&format!("{}~{}", v1.id, v1.version.id)));
+    assert_eq!(found[2].comments[0].agent.as_deref(), Some("Designer"));
+    assert_eq!(found[2].comments[0].body, "Print");
+}
+
+#[test]
+fn a_file_that_cannot_be_opened_gives_its_comments_and_no_place_in_it() {
+    let (dir, mut workspace) = desk();
+    let v1 = save(&mut workspace, dir.path());
+    let started = workspace
+        .start_artifact_discussion(&v1.id, &v1.version.id, "pay.png", &REGION, "Here", None)
+        .unwrap();
+    fs::remove_dir_all(dir.path().join("workspace.sqlite3.attachments")).unwrap();
+
+    let found = workspace.artifact_feedback(&started.id).unwrap();
+
+    assert!(!found[0].available);
+    assert_eq!(found[0].locator, None);
+    assert_eq!(found[0].comments[0].body, "Here");
+}

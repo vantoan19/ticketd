@@ -45,7 +45,7 @@ export const discussionSourceSchema = lazySchema(() =>
   }),
 );
 
-const fileLocatorSchema = lazySchema(() =>
+export const fileLocatorSchema = lazySchema(() =>
   z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("whole") }),
     z.object({

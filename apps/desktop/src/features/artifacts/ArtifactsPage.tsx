@@ -164,6 +164,9 @@ export function ArtifactsPage({
   const discussion = useArtifactDiscussions({
     view: view.value ?? null,
     member,
+    cover:
+      list.value?.entries.find((entry) => entry.id === view.value?.id)
+        ?.thumbnail ?? null,
     open: Boolean(place.discussion),
     onOpenChange: (open) =>
       change({

@@ -4,7 +4,7 @@ use crate::artifact_organize_commands::ArtifactOwnerInput;
 use crate::{BridgeFailure, open_workspace};
 use serde::{Deserialize, Serialize};
 use ticketd_core::{
-    ArtifactCard, ArtifactCleanup, ArtifactEdit, ArtifactLibraryFilters, ArtifactLibraryPage,
+    ArtifactCard, ArtifactCleanup, ArtifactEdit, ArtifactFeedback, ArtifactLibraryFilters, ArtifactLibraryPage,
     ArtifactLibraryQuery, ArtifactPin, ArtifactReleaseOutcome, ArtifactSaveOptions,
     ArtifactSaveStatus, ArtifactSource, ArtifactType, ArtifactView, ArtifactViewVersion,
     ChatArtifact, ChatArtifactFile, ChatFileCopy, NewArtifact, NewArtifactMember, Workspace,
@@ -97,6 +97,13 @@ fn artifact_library_filters() -> Result<ArtifactLibraryFilters, BridgeFailure> {
 fn artifact_open(id: String, version_id: Option<String>) -> Result<ArtifactView, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.artifact_view(&id, version_id.as_deref()))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn artifact_feedback(discussion_id: String) -> Result<Vec<ArtifactFeedback>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.artifact_feedback(&discussion_id))
         .map_err(BridgeFailure::from)
 }
 
@@ -331,6 +338,7 @@ command_family![
     artifact_library: blocking,
     artifact_library_filters: blocking,
     artifact_open: blocking,
+    artifact_feedback: blocking,
     chat_artifacts: blocking,
     artifact_card: blocking,
     artifact_versions: blocking,
