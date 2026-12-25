@@ -256,7 +256,7 @@
   line-height: 24px;
 }
 .agent-section-head h2 span {
-  margin-left: 8px;
+  margin-left: 4px;
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   font-weight: 400;
@@ -781,6 +781,18 @@
 }
 
 /* Narrow panes (measured, see lib/width-queries). */
+:where([data-width~="max-760"]) .agent-page .agent-column {
+  padding: 24px 16px 32px;
+}
+:where([data-width~="max-760"]) .agent-tools h1 {
+  font-size: var(--text-agent-name);
+  line-height: var(--text-agent-name-line);
+}
+:where([data-width~="max-760"]) .agent-request-list > .agent-scroll {
+  width: 100%;
+  max-width: 640px;
+  margin-inline: auto;
+}
 :where([data-width~="max-760"]) .agent-row-identity {
   width: 172px;
 }
