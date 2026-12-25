@@ -44,7 +44,8 @@ pub enum Rank {
 }
 
 impl Rank {
-    /// Waits for the person: counted on the sidebar and the app icon, notified at once.
+    /// Waits for the person: counted on the sidebar and the app icon, and notified at
+    /// once, except where [`Notifier::update`] says otherwise.
     pub fn needs_you(self) -> bool {
         matches!(
             self,
@@ -557,8 +558,18 @@ impl Notifier {
         let mut current = HashMap::new();
         for row in rows {
             let key = (row.status.rank, row.status.line());
-            let announces =
-                row.status.rank.needs_you() || (row.status.rank == Rank::Done && row.status.unseen);
+            let announces = match row.status.rank {
+                Rank::Done => row.status.unseen,
+                // Work that could not go on interrupts. A folder removed under a Chat
+                // that was resting is counted, and says nothing.
+                Rank::Blocked => {
+                    self.shown.contains(row.id)
+                        || previous
+                            .get(row.id)
+                            .is_some_and(|(rank, _)| *rank == Rank::Working)
+                }
+                rank => rank.needs_you(),
+            };
             let quiet = !announces || in_view.contains(row.id) || row.muted || !enabled;
             if quiet && self.shown.remove(row.id) {
                 alerts.push(Alert::Withdraw {

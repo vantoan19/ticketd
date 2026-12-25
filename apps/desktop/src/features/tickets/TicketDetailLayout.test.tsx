@@ -281,7 +281,8 @@ test.each([true, false])(
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(property.isConnected).toBe(true);
     fail = false;
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    // The picker stays open on a failure, so the same choice is one press away.
+    fireEvent.click(screen.getByRole("option", { name: "No Plan" }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(property.isConnected).toBe(false));
   },

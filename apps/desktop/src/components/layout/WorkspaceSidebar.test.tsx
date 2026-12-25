@@ -38,7 +38,7 @@ function mount(over: {
   requestChat?: (request: unknown) => void;
   unread?: number;
   reload?: () => void;
-  projects?: { id: string; name: string }[];
+  projects?: { id: string; name: string; paths: string[] }[];
 }) {
   const attention = {
     entries: Array.from({ length: over.unread ?? 0 }, (_, id) => ({
@@ -132,6 +132,7 @@ test("Show more keeps a narrow window's navigation open", () => {
     projects: ["Shop", "Studio", "Press", "Office", "Home"].map((name) => ({
       id: name,
       name,
+      paths: [],
     })),
   });
   const more = screen.getByRole("button", { name: /^Show \d+ more$/ });

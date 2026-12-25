@@ -445,6 +445,53 @@ fn row<'a>(status: &'a Status) -> Row<'a> {
 }
 
 #[test]
+fn a_blocked_chat_interrupts_only_when_it_stops_work() {
+    let live = idle();
+    let chat = chat(0);
+    let resting = status(&facts(&chat, &live, None));
+    let blocked = status(&Facts {
+        problem: Some((ChatProblemKind::FolderMissing, false)),
+        ..facts(&chat, &live, None)
+    });
+    assert_eq!(blocked.rank, Rank::Blocked);
+    let working = Status {
+        rank: Rank::Working,
+        ..resting.clone()
+    };
+    let nobody = HashSet::new();
+    let now = Instant::now();
+
+    let mut notifier = Notifier::default();
+    notifier.update(&[row(&resting)], &nobody, true, now);
+    assert!(
+        notifier
+            .update(&[row(&blocked)], &nobody, true, now)
+            .is_empty()
+    );
+
+    let mut notifier = Notifier::default();
+    notifier.update(&[row(&working)], &nobody, true, now);
+    assert!(matches!(
+        notifier
+            .update(&[row(&blocked)], &nobody, true, now)
+            .as_slice(),
+        [Alert::Show { .. }]
+    ));
+    // It stays until the Chat can go on again.
+    assert!(
+        notifier
+            .update(&[row(&blocked)], &nobody, true, now)
+            .is_empty()
+    );
+    assert!(matches!(
+        notifier
+            .update(&[row(&resting)], &nobody, true, now)
+            .as_slice(),
+        [Alert::Withdraw { .. }]
+    ));
+}
+
+#[test]
 fn done_waits_out_the_quiet_window_and_a_new_turn_cancels_it() {
     let start = Instant::now();
     let nobody = HashSet::new();

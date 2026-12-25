@@ -13,7 +13,8 @@ it.each([
   const text = (kept: string, other: string) => ({
     title: "Title",
     summary: "",
-    body: `${other}\n\n${kept}`,
+    // A block nobody changed keeps the two changes apart.
+    body: `${other}\n\nMiddle.\n\n${kept}`,
   });
   for (const mine of [true, false]) {
     const base = text(block("one"), "Text.");
