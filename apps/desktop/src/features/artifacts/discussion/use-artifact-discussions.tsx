@@ -332,6 +332,7 @@ export function useArtifactDiscussions({
       variant="ghost"
       size="control"
       aria-pressed={open}
+      data-artifact-discussion
       onClick={found.toggleOpen}
     >
       <DesktopIcon name="MessagesSquare" />

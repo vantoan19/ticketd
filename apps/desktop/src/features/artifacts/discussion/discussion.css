@@ -1,4 +1,7 @@
 /* The Discussion panel beside an open Artifact, and its list of every discussion. */
+.artifacts-page [data-artifact-discussion] {
+  color: var(--foreground);
+}
 .artifacts-page > .artifact-discussions {
   flex: none;
   width: clamp(356px, 34%, 444px);
@@ -125,6 +128,10 @@
   padding: 4px 8px;
   border-radius: var(--radius);
   color: var(--muted-foreground);
+}
+/* What can be done at the pinned place stands under its words. */
+.artifact-discussions .discussion-quote-row + .document-discussions-target {
+  margin-block: -16px 16px;
 }
 /* Why a pin is not on screen. */
 .artifact-discussions .discussion-issue {
