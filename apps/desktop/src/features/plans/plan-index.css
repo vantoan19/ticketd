@@ -98,7 +98,6 @@
   padding: 28px 24px 64px;
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
 }
 .plan-index-list > li {
   position: relative;
