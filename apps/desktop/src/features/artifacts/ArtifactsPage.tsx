@@ -173,6 +173,9 @@ export function ArtifactsPage({
         discussion: open,
         ...(open && { details: false, history: false }),
       }),
+    onOpenVersion: (id, version) => show(id, version),
+    onReviewDraft: (draftId) =>
+      setDialog({ kind: "newer", draftId, reopened: true }),
     onShowPlace: (spot) => {
       const shown = view.value;
       if (!shown) return;
