@@ -226,6 +226,18 @@ pub(super) fn tool_output(text: &str, truncated: bool) -> String {
     }
 }
 
+fn failure_detail(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|detail| !detail.is_empty())
+        .map(|detail| {
+            detail
+                .chars()
+                .take(ticketd_core::CHAT_NOTICE_LIMIT)
+                .collect()
+        })
+}
+
 fn sub_agent_usage(event: &Value) -> Option<Value> {
     let total = event.pointer("/usage/total_tokens")?.as_u64()?;
     Some(json!({"total_tokens": total}))
@@ -889,7 +901,7 @@ impl Session {
             Some("killed") => Some(SubAgentOutcome::Stopped(self.stopper(task))),
             _ => None,
         };
-        let error = text(event, "error").map(str::to_owned);
+        let error = failure_detail(text(event, "error"));
         let Some(agent) = self.sub_agents.known.get_mut(task) else {
             return;
         };
@@ -980,11 +992,17 @@ impl Session {
         self.reports.sub_agent_ended(task);
         // What it asked and nobody answered goes with it.
         events.extend(self.runtime.withdraw_owned(&NativeSubAgentId::new(task)));
+        let detail = (outcome == SubAgentOutcome::Failed)
+            .then(|| {
+                failure_detail(text(event, "summary"))
+                    .or_else(|| failure_detail(text(event, "reason")))
+            })
+            .flatten();
         events.push(EventKind::SubAgentEnded {
             sub_agent: NativeSubAgentId::new(task),
             run,
             outcome,
-            detail: None,
+            detail,
         });
     }
 
@@ -996,6 +1014,7 @@ impl Session {
         tool_use: &str,
         failed: bool,
         after_interrupt: bool,
+        error: Option<&str>,
         events: &mut Vec<EventKind>,
     ) {
         let Some(launch) = self.sub_agents.by_tool_use.get(tool_use) else {
@@ -1011,18 +1030,22 @@ impl Session {
         let (task, run) = (launch.task.clone(), agent.run.clone());
         self.reports.sub_agent_ended(&task);
         events.extend(self.runtime.withdraw_owned(&NativeSubAgentId::new(&task)));
+        let outcome = if failed && after_interrupt {
+            SubAgentOutcome::Stopped(SubAgentStopper::Person)
+        } else if failed {
+            SubAgentOutcome::Failed
+        } else {
+            SubAgentOutcome::Completed
+        };
+        let detail = (outcome == SubAgentOutcome::Failed)
+            .then(|| failure_detail(error))
+            .flatten();
         events.push(EventKind::SubAgentEnded {
             sub_agent: NativeSubAgentId::new(task),
             run,
             // The error a Stop gives the tool is the person's Stop, not a failure.
-            outcome: if failed && after_interrupt {
-                SubAgentOutcome::Stopped(SubAgentStopper::Person)
-            } else if failed {
-                SubAgentOutcome::Failed
-            } else {
-                SubAgentOutcome::Completed
-            },
-            detail: None,
+            outcome,
+            detail,
         });
     }
 
@@ -1120,6 +1143,7 @@ impl Session {
             (true, false) => ToolStatus::Failed,
             (false, _) => ToolStatus::Succeeded,
         };
+        let error = (failed && !after_interrupt).then(|| output.clone());
         events.push(tool_event(
             who,
             id,
@@ -1143,7 +1167,7 @@ impl Session {
             }
             (None, None) => {}
         }
-        self.foreground_agent_returned(tool_use, failed, after_interrupt, events);
+        self.foreground_agent_returned(tool_use, failed, after_interrupt, error.as_deref(), events);
     }
 
     fn permission_request(&mut self, event: &Value, events: &mut Vec<EventKind>) {

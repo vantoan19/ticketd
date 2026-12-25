@@ -24,7 +24,8 @@ import {
   stretchesOf,
   type TurnBlock,
 } from "@/features/chats/stretch";
-import { formatTime } from "@/lib/format";
+import { formatTime, plural } from "@/lib/format";
+import { firstSentence } from "@/lib/plain-text";
 
 /**
  * Applies one change-log entry to the snapshot it follows. Returns "resync"
@@ -2124,6 +2125,63 @@ export function subAgentLabel(
       ? subAgentClock(run, now)
       : undefined;
   return `Sub-agent ${title}, ${word}${clock && !ended ? `, ${clock}` : ""}`;
+}
+
+export type SubAgentSecondLine = {
+  text: string | undefined;
+  tone?: "error";
+};
+
+/**
+ * The single second line shown on a sub-agent's row: waiting state, current
+ * step (or "Starting…"), first sentence of its last complete answer (or steps
+ * and files fallback), failure reason in red (or "Failed"), or existing
+ * stopped/contact-lost work totals.
+ */
+export function subAgentSecondLine(
+  run: Pick<ItemOf<"sub_agent">, "status" | "run" | "detail">,
+  record:
+    | Pick<
+        SubAgent,
+        | "runs"
+        | "steps_count"
+        | "files_changed"
+        | "current_step"
+        | "result"
+        | "detail"
+      >
+    | undefined,
+  waiting: { needsApproval?: boolean; needsReply?: boolean },
+): SubAgentSecondLine {
+  const latest = record?.runs === run.run;
+  if (latest && waiting.needsApproval) return { text: "Needs your approval" };
+  if (latest && waiting.needsReply) return { text: "Needs your answer" };
+  if (run.status === "running") {
+    return { text: (latest && record?.current_step) || "Starting…" };
+  }
+  if (run.status === "failed") {
+    const reason =
+      run.detail?.trim() || (latest ? record?.detail?.trim() : undefined);
+    return { text: reason || "Failed", tone: "error" };
+  }
+  const stepsAndFiles =
+    record && latest
+      ? [
+          record.steps_count > 0 && plural(record.steps_count, "step"),
+          record.files_changed > 0 &&
+            `${plural(record.files_changed, "file")} changed`,
+          record.runs > 1 &&
+            (record.steps_count > 0 || record.files_changed > 0) &&
+            `across ${plural(record.runs, "run")}`,
+        ]
+          .filter(Boolean)
+          .join(" · ") || undefined
+      : undefined;
+  if (run.status === "completed") {
+    const answer = latest && record?.result ? firstSentence(record.result) : "";
+    return { text: answer || stepsAndFiles };
+  }
+  return { text: stepsAndFiles };
 }
 
 /** What a marker says: why a turn stopped or failed, or a note from ticketd. */

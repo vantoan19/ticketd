@@ -539,6 +539,10 @@ export const subAgentSchema = z.object({
    * `explicit_resume` or `storage_failed`. Absent: no reason is said.
    */
   stop_reason: z.string().nullish(),
+  /** Why the latest run failed, when `status` is `failed` and the harness reported a reason. */
+  detail: z.string().nullish(),
+  /** The finished sub-agent's last complete answer, when reported. */
+  result: z.string().nullish(),
   started_at: z.string(),
   ended_at: z.string().nullish(),
   /** How many runs it has had: 2 or more once it was resumed. */
@@ -945,6 +949,8 @@ export const transcriptItemSchema = z.discriminatedUnion("kind", [
     status: subAgentStatusSchema,
     stopped_by: subAgentStopperSchema.nullish(),
     stop_reason: z.string().nullish(),
+    /** Why this run failed, when `status` is `failed` and the harness reported a reason. */
+    detail: z.string().nullish(),
     started_at: z.string(),
     ended_at: z.string().nullish(),
   }),
