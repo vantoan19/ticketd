@@ -34,11 +34,12 @@ pub use artifacts::{
 };
 pub use artifacts::{
     Artifact, ArtifactAcceptance, ArtifactAvailability, ArtifactCleanup, ArtifactCleanupStatus,
-    ArtifactConflict, ArtifactEdit, ArtifactHistoryEntry, ArtifactKeptMember, ArtifactListing,
-    ArtifactMember, ArtifactProtection, ArtifactProtectionCode, ArtifactRelease,
+    ArtifactConflict, ArtifactContinuation, ArtifactEdit, ArtifactHistoryEntry, ArtifactKeptMember,
+    ArtifactListing, ArtifactMember, ArtifactProtection, ArtifactProtectionCode, ArtifactRelease,
     ArtifactReleaseOutcome, ArtifactReleaseStatus, ArtifactReview, ArtifactRevision, ArtifactSave,
-    ArtifactSaveStatus, ArtifactSource, ArtifactStart, ArtifactType, ArtifactVersion,
-    ArtifactVersionCleanup, MissingArtifactMember, NewArtifact, NewArtifactMember,
+    ArtifactSaveOptions, ArtifactSaveStatus, ArtifactSource, ArtifactStart, ArtifactType,
+    ArtifactVersion, ArtifactVersionCleanup, ArtifactView, ArtifactViewApproval, ArtifactViewFile,
+    ArtifactViewLink, ArtifactViewVersion, MissingArtifactMember, NewArtifact, NewArtifactMember,
 };
 pub use office::{
     Deck, DeckCrop, DeckFill, DeckLine, DeckParagraph, DeckPicture, DeckRun, DeckShape, DeckSlide,

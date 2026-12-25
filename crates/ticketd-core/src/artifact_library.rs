@@ -128,6 +128,8 @@ pub struct ArtifactTicketLink {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ArtifactThumbnail {
     pub attachment_id: String,
+    /// `file~revision`: the preview target showing exactly these bytes.
+    pub target: Option<String>,
     /// The exact stored bytes, inside the Files folder.
     pub locator: String,
 }
@@ -279,7 +281,8 @@ fn entries(tx: &Connection, files: &Path) -> Result<Vec<ArtifactLibraryEntry>, E
         let attachment_id: String = row.get(2)?;
         let filename: String = row.get(4)?;
         let size: u64 = row.get(5)?;
-        let locator = artifacts::locator(&attachment_id, &row.get::<_, String>(3)?, &filename);
+        let payload_id: String = row.get(3)?;
+        let locator = artifacts::locator(&attachment_id, &payload_id, &filename);
         let here = fs::metadata(files.join(&locator))
             .is_ok_and(|metadata| metadata.is_file() && metadata.len() == size);
         entry.member_count += 1;
@@ -290,6 +293,7 @@ fn entries(tx: &Connection, files: &Path) -> Result<Vec<ArtifactLibraryEntry>, E
         }
         if here && pictures(&filename) && (primary || entry.thumbnail.is_none()) {
             entry.thumbnail = Some(ArtifactThumbnail {
+                target: artifacts::view::member_target(&tx, &attachment_id, &payload_id, "")?,
                 attachment_id,
                 locator,
             });

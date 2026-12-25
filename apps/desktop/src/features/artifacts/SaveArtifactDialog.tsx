@@ -1,0 +1,198 @@
+import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { DialogShell } from "@/components/ui/dialog-shell";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import { Input } from "@/components/ui/input";
+import {
+  artifacts,
+  artifactTypes,
+  type ArtifactSaveOptions,
+  type ArtifactSource,
+  type ArtifactType,
+  type ArtifactView,
+} from "@/lib/api/artifacts";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
+import { useWrote } from "@/lib/workspace-reads";
+import { fileIcon, kindLabel, typeNames } from "./artifact-words";
+
+/** Save one File as a new Artifact, or as the next version of a related one. */
+export function SaveArtifactDialog({
+  source,
+  onClose,
+  onSaved,
+}: {
+  source: ArtifactSource;
+  onClose: () => void;
+  onSaved: (view: ArtifactView) => void;
+}) {
+  const wrote = useWrote();
+  const [options, setOptions] = useState<ArtifactSaveOptions>();
+  const [type, setType] = useState<ArtifactType>();
+  const [title, setTitle] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  // A retry of the same action is the same request.
+  const requests = useRef(new Map<string, string>());
+  const requestFor = (action: string) => {
+    const known = requests.current.get(action);
+    if (known) return known;
+    const made = crypto.randomUUID();
+    requests.current.set(action, made);
+    return made;
+  };
+  useEffect(() => {
+    let active = true;
+    void artifacts.saveOptions(source).then(
+      (value) => active && setOptions(value),
+      (reason: unknown) =>
+        active && setFailure(describeFailure(reason, "read this File")),
+    );
+    return () => {
+      active = false;
+    };
+  }, [source, attempt]);
+  async function run(action: () => Promise<ArtifactView>) {
+    setBusy(true);
+    setFailure(null);
+    try {
+      const view = await action();
+      await wrote();
+      onSaved(view);
+    } catch (reason) {
+      setFailure(describeFailure(reason, "save this Artifact"));
+      setBusy(false);
+    }
+  }
+  const chosen = type ?? options?.suggested_type ?? "file";
+  return (
+    <DialogShell
+      open
+      onOpenChange={(open) => !open && onClose()}
+      size="sm"
+      title="Save as Artifact"
+      bodyBoundary="divider"
+      primaryLabel="Save new"
+      blockedReason={options && title.trim() ? null : ""}
+      busy={busy}
+      footerLeading={
+        source.kind === "file" ? (
+          <Button type="button" variant="ghost" size="sm" onClick={onClose}>
+            <DesktopIcon name="Paperclip" />
+            Keep as File
+          </Button>
+        ) : undefined
+      }
+      error={
+        failure && (
+          <FailureAlert
+            size="compact"
+            failure={failure}
+            {...(!options && {
+              onRetry: () => {
+                setFailure(null);
+                setAttempt((value) => value + 1);
+              },
+            })}
+          />
+        )
+      }
+      onSubmit={() =>
+        void run(() =>
+          artifacts.save(requestFor(`new ${chosen} ${title}`), {
+            title: title.trim(),
+            artifact_type: chosen,
+            source,
+          }),
+        )
+      }
+    >
+      <div className="artifact-save">
+        {options && (
+          <div className="artifact-save-source">
+            <span className="artifact-thumb" aria-hidden="true">
+              <DesktopIcon name={fileIcon(options.filename)} size={20} />
+            </span>
+            <b>
+              {options.filename} · {kindLabel("file", options.filename)}
+            </b>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" className="artifact-pick is-fact">
+                  <span className="sr-only">Artifact type: </span>
+                  {typeNames[chosen]}
+                  <DesktopIcon name="ChevronDown" size={12} />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuRadioGroup
+                  value={chosen}
+                  onValueChange={(value) => setType(value as ArtifactType)}
+                >
+                  {artifactTypes.map((each) => (
+                    <DropdownMenuRadioItem key={each} value={each}>
+                      {typeNames[each]}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        )}
+        {options?.owner && (
+          <p className="artifact-save-note">
+            This File is on {options.owner}.{" "}
+            {options.continuations.length > 0
+              ? `Continue a related ${typeNames[options.continuations[0]!.artifact_type]} or save it as a separate Artifact.`
+              : "Save it as an Artifact."}
+          </p>
+        )}
+        {options?.continuations.map((related) => (
+          <Button
+            key={related.artifact_id}
+            type="button"
+            variant="outline"
+            size="sm"
+            busy={busy}
+            onClick={() =>
+              void run(async () => {
+                const saved = await artifacts.addVersion(
+                  requestFor(`next ${related.artifact_id}`),
+                  related.artifact_id,
+                  related.current_version_id,
+                  source,
+                );
+                if (saved.status === "conflict")
+                  throw new Error(
+                    `${related.title} has a newer version. Open it and try again.`,
+                  );
+                return saved.view;
+              })
+            }
+          >
+            <DesktopIcon name="History" />
+            New version of {related.title}
+          </Button>
+        ))}
+        <label className="artifact-field">
+          Artifact title
+          <Input
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+          />
+        </label>
+      </div>
+    </DialogShell>
+  );
+}

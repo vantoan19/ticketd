@@ -18,6 +18,7 @@ mod artifact_office;
 mod artifact_review;
 mod artifact_revisions;
 mod artifact_sync;
+mod artifact_view;
 mod artifacts;
 mod attachment_backups;
 mod attachment_browse;
