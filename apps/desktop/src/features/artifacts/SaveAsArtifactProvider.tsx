@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState, type ReactNode } from "react";
-import type { ArtifactView } from "@/lib/api/artifacts";
-import { SaveAsArtifactContext } from "./save-as-artifact";
+import type { ArtifactSource, ArtifactView } from "@/lib/api/artifacts";
+import { SaveAsArtifactContext, SaveChatFileContext } from "./save-as-artifact";
 
 const SaveArtifactDialog = lazy(() =>
   import("./SaveArtifactDialog").then((module) => ({
@@ -19,21 +19,30 @@ export function SaveAsArtifactProvider({
   ) => void;
   children: ReactNode;
 }) {
-  const [fileId, setFileId] = useState<string | null>(null);
+  const [saving, setSaving] = useState<{
+    source: ArtifactSource;
+    onSaved?: (view: ArtifactView) => void;
+  } | null>(null);
   return (
-    <SaveAsArtifactContext value={setFileId}>
-      {children}
-      {fileId && (
+    <SaveAsArtifactContext
+      value={(id) => setSaving({ source: { kind: "file", id } })}
+    >
+      <SaveChatFileContext
+        value={(source, shown) => setSaving({ source, onSaved: shown })}
+      >
+        {children}
+      </SaveChatFileContext>
+      {saving && (
         <Suspense fallback={null}>
           <SaveArtifactDialog
-            source={{ kind: "file", id: fileId }}
-            onClose={() => setFileId(null)}
+            source={saving.source}
+            onClose={() => setSaving(null)}
             onSaved={(view) => {
-              setFileId(null);
-              onSaved(view);
+              setSaving(null);
+              (saving.onSaved ?? onSaved)(view);
             }}
             onConflict={(view, draftId, baseId) => {
-              setFileId(null);
+              setSaving(null);
               onSaved(view, { draftId, baseId });
             }}
           />

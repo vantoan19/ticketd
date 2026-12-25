@@ -27,3 +27,6 @@ export function useOpenArtifact() {
     else page?.({ id: request.id, version: request.version });
   };
 }
+
+/** The Chat in view, for actions on its files. */
+export const ArtifactChat = createContext<string | null>(null);

@@ -15,6 +15,7 @@ import type { ArtifactLibraryPage as WireArtifactLibraryPage } from "./bindings/
 import type { ArtifactLibraryQuery as WireArtifactLibraryQuery } from "./bindings/ArtifactLibraryQuery";
 import type { ArtifactCard as WireArtifactCard } from "./bindings/ArtifactCard";
 import type { ChatArtifact as WireChatArtifact } from "./bindings/ChatArtifact";
+import type { ChatArtifactFile as WireChatArtifactFile } from "./bindings/ChatArtifactFile";
 import type { ValidatedWire } from "./validated-wire";
 
 export const artifactTypes = [
@@ -229,6 +230,7 @@ export type ChatArtifact = ValidatedWire<
 >;
 
 export type ArtifactSource = WireArtifactSourceInput;
+export type ChatArtifactFile = WireChatArtifactFile;
 export type ArtifactSaveInput = WireArtifactSaveInput;
 export type ArtifactEditInput = WireArtifactEditInput;
 

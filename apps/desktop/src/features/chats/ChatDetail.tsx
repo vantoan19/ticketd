@@ -3569,6 +3569,7 @@ export function ChatDetail({
             >
               <ArtifactTabLinks
                 onOpen={chatRecordTabsEnabled ? openArtifactFromChat : null}
+                chatId={id}
               >
                 {body}
               </ArtifactTabLinks>

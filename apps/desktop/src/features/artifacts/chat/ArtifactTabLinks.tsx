@@ -1,7 +1,11 @@
 import { useContext, type ReactNode } from "react";
 import { ArtifactNavigation } from "@/features/documents/navigation";
 import { artifactOrganize } from "@/lib/api/artifact-organize";
-import { ArtifactTabOpener, type ArtifactTabRequest } from "./artifact-open";
+import {
+  ArtifactChat,
+  ArtifactTabOpener,
+  type ArtifactTabRequest,
+} from "./artifact-open";
 
 /**
  * Sends Artifacts opened below it to a tab: cards, lists and links. A link that
@@ -9,10 +13,13 @@ import { ArtifactTabOpener, type ArtifactTabRequest } from "./artifact-open";
  */
 export function ArtifactTabLinks({
   onOpen,
+  chatId = null,
   children,
 }: {
   /** Absent where there are no tabs. */
   onOpen: ((request: ArtifactTabRequest) => void) | null;
+  /** The Chat below, when this is one. */
+  chatId?: string | null;
   children: ReactNode;
 }) {
   const outer = useContext(ArtifactNavigation);
@@ -35,9 +42,11 @@ export function ArtifactTabLinks({
   // The same tree with and without tabs, so what is below keeps its state.
   return (
     <ArtifactTabOpener value={onOpen}>
-      <ArtifactNavigation value={onOpen ? (uri) => void follow(uri) : outer}>
-        {children}
-      </ArtifactNavigation>
+      <ArtifactChat value={chatId}>
+        <ArtifactNavigation value={onOpen ? (uri) => void follow(uri) : outer}>
+          {children}
+        </ArtifactNavigation>
+      </ArtifactChat>
     </ArtifactTabOpener>
   );
 }

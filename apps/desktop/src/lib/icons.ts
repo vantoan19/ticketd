@@ -15,6 +15,7 @@ export const ArrowUpRight = desktopGlyph("ArrowUpRight");
 export const Bell = desktopGlyph("Bell");
 export const BellOff = desktopGlyph("BellOff");
 export const BookOpenText = desktopGlyph("BookOpenText");
+export const Box = desktopGlyph("Box");
 export const Bot = desktopGlyph("Bot");
 export const Braces = desktopGlyph("Braces");
 export const Brain = desktopGlyph("Brain");

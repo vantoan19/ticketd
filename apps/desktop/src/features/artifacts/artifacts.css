@@ -686,3 +686,10 @@
   height: 16px;
   margin: 0;
 }
+
+.artifact-save-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: var(--type-small);
+}
