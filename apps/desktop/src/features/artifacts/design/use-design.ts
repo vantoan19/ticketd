@@ -1,0 +1,105 @@
+import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
+import type { HtmlPreviewSession } from "@/lib/api/attachments";
+import {
+  artifactDesign,
+  type ArtifactDesignStatus,
+} from "@/lib/api/artifact-design";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
+
+export type DesignPreview =
+  | { state: "loading" }
+  | { state: "failed"; failure: FailureDescription }
+  | {
+      state: "open";
+      status: ArtifactDesignStatus;
+      session: HtmlPreviewSession;
+    };
+
+/** The list of screens and the preview session of exactly one version. */
+export function useDesignPreview(artifactId: string, versionId: string) {
+  const [attempt, setAttempt] = useState(0);
+  const key = `${artifactId}/${versionId}/${attempt}`;
+  const [loaded, setLoaded] = useState<{ key: string; value: DesignPreview }>();
+  useEffect(() => {
+    let cancelled = false;
+    let token: string | undefined;
+    const close = (opened: string) =>
+      void artifactDesign.closePreview(opened).catch(() => {});
+    void (async () => {
+      try {
+        const status = await artifactDesign.status(artifactId, versionId);
+        if (cancelled) return;
+        const session = await artifactDesign.openPreview(artifactId, versionId);
+        if (cancelled) return close(session.token);
+        token = session.token;
+        setLoaded({ key, value: { state: "open", status, session } });
+      } catch (error) {
+        if (cancelled) return;
+        setLoaded({
+          key,
+          value: {
+            state: "failed",
+            failure: describeFailure(error, "Couldn’t open this Design"),
+          },
+        });
+      }
+    })();
+    return () => {
+      cancelled = true;
+      if (token) close(token);
+    };
+  }, [artifactId, versionId, key]);
+  const preview: DesignPreview =
+    loaded?.key === key ? loaded.value : { state: "loading" };
+  return { preview, retry: () => setAttempt((count) => count + 1) };
+}
+
+/** The measured size of an element, zero until the first measure. */
+export function useElementSize(element: HTMLElement | null) {
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    if (!element) return;
+    const measure = () =>
+      setSize((current) =>
+        current.width === element.clientWidth &&
+        current.height === element.clientHeight
+          ? current
+          : { width: element.clientWidth, height: element.clientHeight },
+      );
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element]);
+  return size;
+}
+
+/**
+ * Whether a frame is within one screen of its scrolling mat. A large Design
+ * keeps only those frames loaded.
+ */
+export function useNearMat(
+  mat: HTMLElement | null,
+  element: RefObject<HTMLElement | null>,
+) {
+  const supported = typeof IntersectionObserver !== "undefined";
+  const [near, setNear] = useState(!supported);
+  useEffect(() => {
+    const target = element.current;
+    if (!supported || !mat || !target) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const last = entries.at(-1);
+        if (last) setNear(last.isIntersecting);
+      },
+      { root: mat, rootMargin: "100%" },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [mat, element, supported]);
+  return near;
+}

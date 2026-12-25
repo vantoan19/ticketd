@@ -42,6 +42,15 @@ export type HtmlPreviewBridgeCallbacks = {
     ((path: string | undefined, documentId: string) => void) | undefined;
   onNavigate?: ((path: string) => void) | undefined;
   onPageFailure?: ((path: string) => void) | undefined;
+  /** Only a Design's preview reports the page, query and fragment it is on. */
+  onDestination?: ((destination: HtmlPreviewDestination) => void) | undefined;
+};
+
+/** A place in a preview: a page with its query and fragment, without ? and #. */
+export type HtmlPreviewDestination = {
+  path: string;
+  query: string;
+  hash: string;
 };
 
 const MAX_EXTERNAL_URL_LENGTH = 8192;
@@ -118,6 +127,14 @@ const previewMessage = z.discriminatedUnion("type", [
     path: pagePath.optional(),
     documentId,
     requestId: z.int().positive(),
+  }),
+  z.strictObject({
+    type: z.literal("destination-reached"),
+    nonce,
+    path: pagePath,
+    query: z.string().max(8192),
+    hash: z.string().max(8192),
+    documentId,
   }),
   z.strictObject({
     type: z.literal("navigate"),
@@ -297,6 +314,14 @@ export function useHtmlPreviewBridge(
           data.documentId,
         );
         break;
+      case "destination-reached":
+        if (knownPage(session, data.path))
+          callbacks.onDestination?.({
+            path: data.path,
+            query: data.query,
+            hash: data.hash,
+          });
+        break;
       case "navigate":
         if (session.pages.includes(data.path))
           callbacks.onNavigate?.(data.path);
@@ -340,6 +365,14 @@ export function useHtmlPreviewBridge(
   }
   return {
     measureLayout,
+    /** Moves a Design's preview without adding to the window's history. */
+    goTo: ({ path, query, hash }: HtmlPreviewDestination) => {
+      if (!session) return;
+      iframe.current?.contentWindow?.postMessage(
+        { type: "go-to", path, query, hash, nonce: session.nonce },
+        session.origin,
+      );
+    },
     captureReadingPosition: () => {
       const target = iframe.current?.contentWindow;
       if (!session || !target) return;
