@@ -10527,3 +10527,58 @@ fn choice(label: &str, description: Option<&str>) -> ticketd_chat_host::Question
         description: description.map(str::to_owned),
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_on_another_app_answers_in_one_new_chat_that_continues_this_one() {
+    let claude = FakeAdapter::claude();
+    let f = Fixture::with_adapters(FakeAdapter::codex(), Some(claude.clone())).await;
+    let earlier = f.chat().await;
+    let written = f.fake.written().len();
+    let writer = f
+        .core()
+        .create_agent(ticketd_core::AgentChanges {
+            name: Some("Writer".into()),
+            instructions: Some("Write plainly.".into()),
+            runs_with: Some(ticketd_core::RunsWith {
+                harness: ticketd_core::AgentHarness::ClaudeCode,
+                model: None,
+            }),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent;
+    let send = ContinueChatInput {
+        command_id: uuid::Uuid::new_v4().to_string(),
+        chat_id: earlier.clone(),
+        agent_id: writer.id,
+        message: "Word it for me".into(),
+        links: Vec::new(),
+        attachments: Vec::new(),
+        excluded: Vec::new(),
+    };
+
+    let created = f.chats.continue_with(send.clone()).await.unwrap();
+    settle().await;
+    let again = f.chats.continue_with(send).await.unwrap();
+    settle().await;
+
+    assert_eq!(created.send_error, None);
+    assert_eq!(again.chat_id, created.chat_id);
+    assert_ne!(created.chat_id, earlier);
+    let core = f.core();
+    let (new, old) = (
+        core.chat(&created.chat_id).unwrap(),
+        core.chat(&earlier).unwrap(),
+    );
+    assert_eq!(new.harness, "claude-code");
+    assert_eq!(new.execution_folder, old.execution_folder);
+    let sent = format!("{:?}", claude.written());
+    assert_eq!(sent.matches("Word it for me").count(), 1, "{sent}");
+    assert!(sent.contains("Write plainly."), "{sent}");
+    assert!(sent.contains("The person:"), "{sent}");
+    assert_eq!(
+        f.fake.written().len(),
+        written,
+        "the earlier Chat is only read"
+    );
+}

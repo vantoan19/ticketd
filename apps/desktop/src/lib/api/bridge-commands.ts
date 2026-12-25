@@ -125,6 +125,7 @@ export type BridgeCommand =
   | "chat_close"
   | "chat_confirm_queue_edit"
   | "chat_context_preview"
+  | "chat_continue"
   | "chat_create"
   | "chat_dismiss_ticket_work"
   | "chat_earlier"

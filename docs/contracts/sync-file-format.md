@@ -445,15 +445,15 @@ Deleting an Automation or an agent sets `trashed`; the file stays, as sync delet
 
 One file per saved memory, in format 14. The text after the header is what the Agent remembers.
 
-| Field          | Value                                                                         |
-| -------------- | ----------------------------------------------------------------------------- |
-| `agent`        | Required. The Agent's GUID.                                                   |
-| `project`      | GUID of the Project the memory applies to.                                    |
-| `all_projects` | Whether it applies to all of this Agent's Projects. Never set with `project`. |
-| `source`       | A `ticketd://` link to where it was taught. It may not open elsewhere.        |
-| `created_at`   | Required.                                                                     |
-| `forgotten`    | The person forgot it. The file then has no text, scope or source.             |
-| `alternatives` | The competing versions of a memory changed differently on two desktops.       |
+| Field          | Value                                                                                  |
+| -------------- | -------------------------------------------------------------------------------------- |
+| `agent`        | Required. The Agent's GUID.                                                            |
+| `project`      | GUID of the Project the memory applies to.                                             |
+| `all_projects` | Whether it applies to all of this Agent's Projects. Never set with `project`.          |
+| `source`       | A `ticketd://` link to where it was taught. It may not open elsewhere.                 |
+| `created_at`   | Required.                                                                              |
+| `forgotten`    | The person forgot it or deleted its Agent. The file then has no text, scope or source. |
+| `alternatives` | The competing versions of a memory changed differently on two desktops.                |
 
 A memory with neither `project` nor `all_projects`, or whose Agent or Project is not on the desktop, is kept and never recalled. Forgetting wins over every other change to the same GUID, and an older copy of the file is replaced again. A change to the text or scope on two desktops is not sent to Needs review: both versions are kept in `alternatives`, every desktop holds the memory back from recall, and editing it on any desktop settles it.
 

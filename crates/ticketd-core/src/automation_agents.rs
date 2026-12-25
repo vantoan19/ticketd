@@ -362,23 +362,27 @@ impl Workspace {
         })
     }
 
-    /// Refused while a step of any Automation runs this agent.
+    /// Deletes the agent and everything it remembers. Refused while a step of any
+    /// Automation runs it.
     pub fn delete_automation_agent(&mut self, id: &str) -> Result<(), Error> {
-        if let Some(name) = crate::automations::using_agent(&self.connection, id)?.first() {
-            return Err(Error::AutomationAgentInUse(if name.is_empty() {
-                "an Automation without a name".to_owned()
-            } else {
-                name.clone()
-            }));
-        }
-        let changed = self.connection.execute(
-            "UPDATE automation_agents SET trashed = 1 WHERE id = ?1 AND trashed = 0",
-            [id],
-        )?;
-        if changed == 0 {
-            return Err(Error::AutomationAgentNotFound(id.to_owned()));
-        }
-        Ok(())
+        self.in_write_scope(|workspace| {
+            let connection = &workspace.connection;
+            if let Some(name) = crate::automations::using_agent(connection, id)?.first() {
+                return Err(Error::AutomationAgentInUse(if name.is_empty() {
+                    "an Automation without a name".to_owned()
+                } else {
+                    name.clone()
+                }));
+            }
+            let changed = connection.execute(
+                "UPDATE automation_agents SET trashed = 1 WHERE id = ?1 AND trashed = 0",
+                [id],
+            )?;
+            if changed == 0 {
+                return Err(Error::AutomationAgentNotFound(id.to_owned()));
+            }
+            crate::agent_memory::forget_deleted_agents(connection)
+        })
     }
 
     pub fn automation_agent(&self, id: &str) -> Result<AutomationAgent, Error> {

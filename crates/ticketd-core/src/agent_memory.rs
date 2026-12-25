@@ -444,12 +444,7 @@ impl Workspace {
             let was = saved(&workspace.connection, "id", id)?
                 .pop()
                 .ok_or_else(|| not_found(id))?;
-            forget(&workspace.connection, id)?;
-            // The last-synced copy holds the text too.
-            workspace.connection.execute(
-                "UPDATE sync_files SET content = NULL, wanted = NULL, applied = NULL WHERE kind = 'agent_memory' AND id = ?1",
-                [id],
-            )?;
+            forget_everywhere(&workspace.connection, id)?;
             Ok(was)
         })
     }
@@ -540,6 +535,37 @@ fn forget(connection: &Connection, id: &str) -> Result<(), Error> {
     connection.execute(
         "UPDATE agent_memories SET forgotten = 1, text = '', project_id = NULL, all_projects = 0, source = NULL, alternatives = '[]' WHERE id = ?1",
         [id],
+    )?;
+    Ok(())
+}
+
+/// Also clears the last-synced copy, which holds the text too.
+fn forget_everywhere(connection: &Connection, id: &str) -> Result<(), Error> {
+    forget(connection, id)?;
+    connection.execute(
+        "UPDATE sync_files SET content = NULL, wanted = NULL, applied = NULL WHERE kind = 'agent_memory' AND id = ?1",
+        [id],
+    )?;
+    Ok(())
+}
+
+/// Forget what every deleted Agent remembered or offered to. An Agent can be deleted on
+/// one desktop while another still teaches it, so sync repeats this once files arrived:
+/// it is an ordinary local change that then travels to the other desktops.
+pub(crate) fn forget_deleted_agents(connection: &Connection) -> Result<(), Error> {
+    const GONE: &str = "agent_id IN (SELECT id FROM automation_agents WHERE trashed = 1)";
+    let memories = connection
+        .prepare(&format!(
+            "SELECT id FROM agent_memories WHERE forgotten = 0 AND {GONE}"
+        ))?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    for id in memories {
+        forget_everywhere(connection, &id)?;
+    }
+    connection.execute(
+        &format!("DELETE FROM agent_memory_suggestions WHERE {GONE}"),
+        [],
     )?;
     Ok(())
 }

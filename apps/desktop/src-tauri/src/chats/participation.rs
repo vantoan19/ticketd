@@ -9,7 +9,10 @@ use ticketd_core::{
     FileLocator, NewAgentRequest, NewChat, NewSelection,
 };
 
-use super::{Chats, Outcome, blocking, failed, managed_chat_folders};
+use super::{
+    AttachmentInput, Chats, Created, LinkRef, NewChatInput, Outcome, blocking, failed,
+    managed_chat_folders,
+};
 
 /// The location in a File a first question is about.
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -44,6 +47,31 @@ pub struct AgentSend {
     pub change: Option<ChangeTarget>,
 }
 
+/// A message to an Agent that cannot answer in the Chat it is written in, because the
+/// Agent runs with another Chat app. It starts a Chat that continues this one.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContinueChatInput {
+    /// A UUID made once per send and repeated on a retry.
+    pub command_id: String,
+    pub chat_id: String,
+    pub agent_id: String,
+    pub message: String,
+    /// Records the message mentions, linked besides those of the earlier Chat.
+    pub links: Vec<LinkRef>,
+    pub attachments: Vec<AttachmentInput>,
+    /// Context sections the message leaves out.
+    pub excluded: Vec<String>,
+}
+
+/// The Chat a new one continues, and the Agent it is started for.
+pub(super) struct Follows {
+    pub(super) chat_id: String,
+    pub(super) agent_id: String,
+    pub(super) excluded: Vec<String>,
+}
+
 /// The record a new discussion is on.
 pub fn asked_on(document_id: Option<&str>, source: Option<&DiscussionSource>) -> DiscussionSource {
     source
@@ -52,6 +80,51 @@ pub fn asked_on(document_id: Option<&str>, source: Option<&DiscussionSource>) ->
 }
 
 impl Chats {
+    /// Continues a Chat with an Agent on another Chat app: a new Chat in the same
+    /// folder with the same linked records, whose first message is this one. The
+    /// earlier Chat is only read.
+    pub async fn continue_with(self: &Arc<Self>, input: ContinueChatInput) -> Outcome<Created> {
+        let chats = Arc::clone(self);
+        let (new, follows) = blocking(move || -> Outcome<_> {
+            let workspace = chats.workspace()?;
+            let earlier = workspace.chat(&input.chat_id)?;
+            if earlier.trashed {
+                return Err(ticketd_core::Error::ChatTrashed(earlier.id).into());
+            }
+            let agent = workspace.agent(&input.agent_id)?;
+            let mut links: Vec<LinkRef> = earlier.links.into_iter().map(LinkRef::from).collect();
+            for link in input.links {
+                if !links.contains(&link) {
+                    links.push(link);
+                }
+            }
+            let new = NewChatInput {
+                home: None,
+                command_id: input.command_id,
+                harness_id: agent.runs_with.harness.as_str().to_owned(),
+                codex_account_id: None,
+                folder: Some(earlier.execution_folder),
+                new_worktree: None,
+                worktree_id: workspace.chat_worktree_id(&earlier.id)?,
+                links,
+                message: input.message,
+                attachments: input.attachments,
+                model: agent.runs_with.model,
+                effort: None,
+                permission: None,
+            };
+            let follows = Follows {
+                chat_id: earlier.id,
+                agent_id: agent.id,
+                excluded: input.excluded,
+            };
+            Ok((new, follows))
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))??;
+        self.create_following(new, Some(follows)).await
+    }
+
     /// The person's explicit send to a saved Agent. Records the request with the
     /// discussion's Chat, then gives the Chat the question like any other input.
     /// Repeating `request_id` cannot send it twice.
@@ -200,7 +273,7 @@ impl Chats {
             let workspace = chats.workspace()?;
             let mut shown = Vec::new();
             for id in &discussion_ids {
-                shown.extend(workspace.chat_shown_by_discussion(id)?);
+                shown.extend(workspace.chats_shown_by_discussion(id)?);
             }
             Ok(shown)
         })

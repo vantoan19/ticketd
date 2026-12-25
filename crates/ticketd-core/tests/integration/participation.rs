@@ -1620,8 +1620,9 @@ fn a_published_answer_is_readable_at_the_source_until_the_chat_moves_on() {
 impl Fixture {
     fn shown(&self) -> Option<String> {
         self.workspace
-            .chat_shown_by_discussion(&self.discussion)
+            .chats_shown_by_discussion(&self.discussion)
             .unwrap()
+            .pop()
     }
 }
 
@@ -1848,4 +1849,77 @@ fn a_message_lists_what_it_supplied_and_a_changed_memory_loses_its_words() {
     let after = f.workspace.chat_message_references(&chat).unwrap();
     assert_eq!(ids(&after[0].items), expected);
     assert_eq!(words(&after[0].items), None);
+}
+
+#[test]
+fn an_agent_on_another_app_answers_in_the_discussions_own_chat_there() {
+    let mut f = fixture();
+    let first = f.ask("request-1", "Can it charge twice?");
+    f.send(&first, "Can it charge twice?");
+    f.answer(&first, "turn-1", "Yes, after a timeout.");
+    f.workspace.publish_agent_answers().unwrap();
+    let writer = f
+        .workspace
+        .create_agent(ticketd_core::AgentChanges {
+            name: Some("Writer".into()),
+            runs_with: Some(ticketd_core::RunsWith {
+                harness: ticketd_core::AgentHarness::ClaudeCode,
+                model: None,
+            }),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent
+        .id;
+    let to_writer = |f: &Fixture, id: &str, question: &str| {
+        let mut draft = f.draft(id, question);
+        draft.agent_id = writer.clone();
+        draft
+    };
+
+    let preview = f
+        .workspace
+        .preview_agent_context(&f.discussion, &writer, "Word it for me?", &[])
+        .unwrap();
+    let draft = to_writer(&f, "request-2", "Word it for me?");
+    let second = f.workspace.request_agent(draft).unwrap();
+
+    assert_ne!(second.chat_id, first.chat_id);
+    assert_eq!(
+        f.workspace.chat(&second.chat_id).unwrap().harness,
+        "claude-code"
+    );
+    for chat in [&first.chat_id, &second.chat_id] {
+        assert_eq!(
+            f.workspace.chat_discussion(chat).unwrap(),
+            Some(f.discussion.clone())
+        );
+    }
+    // The new Chat is told what the discussion already says.
+    let message = f
+        .workspace
+        .save_chat_input(Some(&second.id), &second.chat_id, "Word it for me?")
+        .unwrap();
+    let Addressing::Addressed(input) = f
+        .workspace
+        .address_chat_input(&second.chat_id, &message.id)
+        .unwrap()
+    else {
+        panic!("addressed");
+    };
+    assert_eq!(input.sections, preview);
+    assert!(
+        preview
+            .iter()
+            .any(|section| section.body.contains("> Yes, after a timeout."))
+    );
+
+    // Each Agent goes on in the Chat on their own app.
+    assert_eq!(f.ask("request-3", "How often?").chat_id, first.chat_id);
+    let draft = to_writer(&f, "request-4", "Shorter?");
+    assert_eq!(
+        f.workspace.request_agent(draft).unwrap().chat_id,
+        second.chat_id
+    );
+    assert_eq!(f.chats(), 2);
 }
