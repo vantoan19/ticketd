@@ -504,6 +504,7 @@ export function useDiscussions({
     <PassageChips
       root={root}
       chips={chips}
+      inline={surface.inlineCounts ?? false}
       onOpen={(id) => {
         const item = items.find((candidate) => candidate.id === id);
         if (item) openItem(item);

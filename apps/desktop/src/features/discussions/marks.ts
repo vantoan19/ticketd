@@ -76,7 +76,8 @@ export function useChips(
 ) {
   const [chips, setChips] = useState<Chip[]>([]);
   useEffect(() => {
-    const parent = root?.parentElement;
+    // Inline counts live in the column, so they move when the column does.
+    const parent = inline ? root : root?.parentElement;
     if (!root || !parent) return;
     let blocks: HTMLElement[] = [];
     const clear = () => {

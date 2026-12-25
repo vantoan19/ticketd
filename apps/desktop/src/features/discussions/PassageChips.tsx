@@ -7,13 +7,16 @@ import "./hosts.css";
 export function PassageChips({
   root,
   chips,
+  inline = false,
   onOpen,
 }: {
+  /** The counts follow their words, so they sit inside `root`. */
+  inline?: boolean;
   root: HTMLElement | null;
   chips: Chip[];
   onOpen: (id: string) => void;
 }) {
-  const parent = root?.parentElement;
+  const parent = inline ? root : root?.parentElement;
   if (!parent || !chips.length) return null;
   return createPortal(
     <div className="discussion-chips">
