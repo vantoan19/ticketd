@@ -981,6 +981,31 @@ test("a usage limit ends a turn as a stop, and a quit says how to go on", () => 
         }),
       ),
     )[0]!;
+  // The marker says it was the limit, whatever the provider's words are.
+  const worded = turnsOf(
+    turns(
+      [
+        you("u1", at),
+        timing("failed", "2026-11-10T10:00:40Z"),
+        did("s1", ran("npm test", "done")),
+        {
+          id: "t1",
+          at: "",
+          kind: "marker",
+          reason: "failed",
+          turn_id: "t1",
+          message: "Try again later.",
+          usage_limit: true,
+        },
+      ],
+      chatState({
+        id: "c1",
+        title: "Limiter",
+        problem: { kind: "usage_limit" },
+      }),
+    ),
+  )[0]!;
+  expect(worded.label).toBe("Stopped after 40s");
   const limit = ended("failed");
   expect(limit.label).toBe("Stopped after 40s");
   expect(markerText(limit.marker!, "Codex", false)).toBe(

@@ -422,6 +422,10 @@ pub enum Item {
         /// For `sub_agents_stopped`: how many.
         #[serde(skip_serializing_if = "Option::is_none")]
         count: Option<i64>,
+        #[cfg_attr(test, ts(optional))]
+        /// A turn that failed at the provider's usage limit: a stop, not a failure.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        usage_limit: Option<bool>,
     },
     Session {
         id: String,
@@ -2350,6 +2354,7 @@ pub fn item(
                     turn_id: None,
                     owner: None,
                     count: None,
+                    usage_limit: None,
                 },
             }
         }
@@ -2435,7 +2440,16 @@ pub fn item(
             }
         }
         ChatItem::Turn(turn) => {
-            let (reason, message) = match TurnEnding::of(turn)? {
+            let ending = TurnEnding::of(turn)?;
+            let usage_limit = matches!(
+                ending,
+                TurnEnding::Failed {
+                    kind: ProblemKind::QuotaExhausted,
+                    ..
+                }
+            )
+            .then_some(true);
+            let (reason, message) = match ending {
                 TurnEnding::Completed => return None,
                 // ticketd stopped it, whether or not the harness reported the turn.
                 TurnEnding::StoppedByTicketd(stop) => (stop.marker(), None),
@@ -2460,6 +2474,7 @@ pub fn item(
                 turn_id: Some(turn.id.clone()),
                 owner: None,
                 count: None,
+                usage_limit,
             }
         }
         // The call that started a sub-agent is told by the sub-agent's own row.
@@ -2567,6 +2582,7 @@ pub fn item(
             turn_id: None,
             owner: None,
             count: notice.sub_agents_stopped,
+            usage_limit: None,
         },
         ChatItem::Notice(notice) => Item::Marker {
             id: notice.id.clone(),
@@ -2581,6 +2597,7 @@ pub fn item(
             turn_id: None,
             owner: None,
             count: None,
+            usage_limit: None,
         },
     })
 }
@@ -2797,6 +2814,7 @@ fn sub_agent_run_items(run: &ChatSubAgentRun, chat: &Chat, tracker: &Tracker) ->
             turn_id: Some(this_run),
             owner: Some(native.to_owned()),
             count: None,
+            usage_limit: None,
         });
     }
     items
@@ -3804,7 +3822,9 @@ mod tests {
     use serde_json::json;
     use ticketd_chat_host::Activity;
     use ticketd_chat_host::attention;
-    use ticketd_chat_host::{ApprovalDecision, STOPPED_BY_TICKETD, StopReason, TurnEnding};
+    use ticketd_chat_host::{
+        ApprovalDecision, ProblemKind, STOPPED_BY_TICKETD, StopReason, TurnEnding,
+    };
     use ticketd_core::{BackgroundTaskKind, ChatSessionOrigin};
     use ticketd_core::{ChatItem, ChatOwner, ChatTurnStarter};
 
@@ -5091,6 +5111,33 @@ mod tests {
             assert_eq!(marker(&record), expected);
             assert_eq!(outcome(&record), ("quit", 1));
         }
+
+        // The stored failure kind, not the wording, says a turn ran into a usage limit.
+        let mut limited = ended(&TurnEnding::Failed {
+            kind: ProblemKind::QuotaExhausted,
+            message: Some("Try again later.".to_owned()),
+            resets_at: None,
+        });
+        if let ChatItem::Turn(turn) = &mut limited {
+            turn.problem = Some("quota_exhausted".to_owned());
+        }
+        assert!(matches!(
+            items(
+                &limited,
+                &chat(None),
+                &ChatLive::idle(),
+                None,
+                &Tracker::default()
+            )
+            .as_slice(),
+            [
+                _,
+                Item::Marker {
+                    usage_limit: Some(true),
+                    ..
+                }
+            ]
+        ));
     }
 
     /// The marker names are a closed set shared with the frontend, which keeps its own

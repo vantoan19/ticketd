@@ -123,7 +123,11 @@ owner?: string,
 /**
  * For `sub_agents_stopped`: how many.
  */
-count?: number, } | { "kind": "session", id: string, at: string, history: string, count: number, } | { "kind": "sub_agent", id: string, at: string, turn_id: string | null, owner?: string,
+count?: number,
+/**
+ * A turn that failed at the provider's usage limit: a stop, not a failure.
+ */
+usage_limit?: boolean, } | { "kind": "session", id: string, at: string, history: string, count: number, } | { "kind": "sub_agent", id: string, at: string, turn_id: string | null, owner?: string,
 /**
  * The sub-agent this is a run of; its record is in `ChatState.sub_agents`.
  */

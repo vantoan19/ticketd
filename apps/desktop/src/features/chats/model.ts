@@ -1175,7 +1175,7 @@ function sayHowItEnded(
     chat.problem?.kind === "usage_limit" &&
     (!marker.message ||
       marker.message === chat.problem.message ||
-      /usage limit/i.test(marker.message));
+      marker.usage_limit);
   const goOn =
     marker?.reason === "quit" &&
     chat.has_composer !== false &&
