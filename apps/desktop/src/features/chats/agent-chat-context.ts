@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import type { Agent } from "@/features/agents/client";
 import type { Advice } from "@/lib/api/advice";
 import type { MessageReferences } from "@/lib/api/agent-work";
@@ -8,6 +8,11 @@ export type AgentChat = {
   agents?: ReadonlyMap<string, Agent> | undefined;
   /** Set in an Agent's Home Chat, whose words need no "To". */
   homeAgentId?: string | undefined;
+  /**
+   * What the plus of a new Home Chat offers beside files. `handoff` is called
+   * before a choice that opens its own popover, which then keeps the focus.
+   */
+  homeMenu?: ((handoff: () => void) => ReactNode) | undefined;
   /** What each addressed message supplied, by message ID. */
   references?: ReadonlyMap<string, MessageReferences> | undefined;
   /** What was asked of other Agents, by the first item of the answer. */

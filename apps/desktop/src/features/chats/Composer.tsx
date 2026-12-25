@@ -20,6 +20,7 @@ import {
 } from "@/lib/icons";
 import { formatSize } from "@/features/attachments/format-size";
 import { IconButton } from "@/components/ui/icon-button";
+import { HomeSourceMenu } from "@/features/chats/HomeSourceMenu";
 import { Spinner } from "@/components/ui/spinner";
 import type { LinkRef } from "@/features/chats/client";
 import { linksOf, type Token } from "@/features/chats/composer-mentions";
@@ -179,7 +180,8 @@ export function Composer({
   inputRef?: Ref<HTMLTextAreaElement>;
   autoFocus?: boolean;
 }) {
-  const { homeAgentId, discussion, contextSlot } = useAgentChat();
+  const { homeAgentId, homeMenu, discussion, contextSlot } = useAgentChat();
+  const [contextOpen, setContextOpen] = useState(false);
   const [localDraft] = useState(
     () =>
       sharedDraft ??
@@ -560,17 +562,35 @@ export function Composer({
               })}
           />
         )}
-        {homeAgentId && attachments !== NO_ATTACHMENTS && (
-          <IconButton
-            type="button"
-            variant="ghost"
-            size="icon-compact"
-            label="Attach files"
+        {homeAgentId && homeMenu ? (
+          <HomeSourceMenu
             disabled={busy}
-            onClick={() => filePicker.current?.click()}
-          >
-            <Plus aria-hidden />
-          </IconButton>
+            onAttach={
+              attachments === NO_ATTACHMENTS
+                ? undefined
+                : () => filePicker.current?.click()
+            }
+            onContext={
+              answeredBy && !unavailable
+                ? () => setContextOpen(true)
+                : undefined
+            }
+            items={homeMenu}
+          />
+        ) : (
+          homeAgentId &&
+          attachments !== NO_ATTACHMENTS && (
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="icon-compact"
+              label="Attach a source"
+              disabled={busy}
+              onClick={() => filePicker.current?.click()}
+            >
+              <Plus aria-hidden />
+            </IconButton>
+          )
         )}
         {leading}
         <div className="chat-composer-end">
@@ -592,6 +612,11 @@ export function Composer({
                 fixedInstructions
                 excluded={skipped}
                 onExclude={(ids) => draft.setSkipped(ids)}
+                {...(homeAgentId &&
+                  homeMenu && {
+                    open: contextOpen,
+                    onOpenChange: setContextOpen,
+                  })}
               />,
             )}
           {attachments !== NO_ATTACHMENTS && (

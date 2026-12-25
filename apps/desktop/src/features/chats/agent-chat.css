@@ -535,7 +535,19 @@
 }
 .agent-intro .agent-starts {
   justify-content: center;
+  gap: 8px;
   margin-top: 16px;
+}
+.agent-starts > button {
+  gap: 8px;
+  padding: 4px 8px;
+  background: var(--hover);
+}
+.agent-starts > button svg {
+  color: var(--icon-foreground);
+}
+.chat-composer[data-home] .chat-composer-end button[type="submit"] {
+  border-radius: calc(var(--radius) + 1px);
 }
 
 .agent-asked-state {

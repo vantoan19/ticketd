@@ -558,7 +558,15 @@ export function ContextList({
   fixedInstructions = false,
   excluded,
   onExclude,
+  open: openFromOutside,
+  onOpenChange,
 }: {
+  /**
+   * Opened from a menu elsewhere: no button of its own unless something is
+   * left out, which a person has to be able to see.
+   */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   /** Who would be sent to: another recipient's context is never shown as theirs. */
   owner: string;
   /** Heads the list with who it is for, where that is not said beside it. */
@@ -571,7 +579,11 @@ export function ContextList({
   excluded: string[];
   onExclude: (ids: string[]) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [ownOpen, setOwnOpen] = useState(false);
+  const controlled = openFromOutside !== undefined;
+  const open = openFromOutside ?? ownOpen;
+  const setOpen = (next: boolean) =>
+    controlled ? onOpenChange?.(next) : setOwnOpen(next);
   const { sections: all, failure } = useContextSections(open, owner, load);
   const withheld = all.some((section) => section.id === WITHHELD_MEMORY);
 
@@ -615,12 +627,20 @@ export function ContextList({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" size="control">
-          <DesktopIcon name="Paperclip" />
-          {excluded.length ? `Context · ${excluded.length} skipped` : "Context"}
-        </Button>
-      </PopoverTrigger>
+      {controlled && !excluded.length ? (
+        <PopoverAnchor asChild>
+          <span />
+        </PopoverAnchor>
+      ) : (
+        <PopoverTrigger asChild>
+          <Button type="button" variant="ghost" size="control">
+            <DesktopIcon name="Paperclip" />
+            {excluded.length
+              ? `Context · ${excluded.length} skipped`
+              : "Context"}
+          </Button>
+        </PopoverTrigger>
+      )}
       <PopoverContent
         align="end"
         {...(name && { "aria-label": "Message context" })}
