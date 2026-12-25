@@ -1555,6 +1555,7 @@ export function TicketWorkspaceView({
             <PlanDetailsSidebar
               plan={scopedPlan}
               view={planState.view}
+              failed={Boolean(planState.loadError)}
               showLatestUpdate={!overviewPlan}
               onOpenFile={openPlanAttachmentInTabs}
               onOpenTicket={openTicketFromPlan}

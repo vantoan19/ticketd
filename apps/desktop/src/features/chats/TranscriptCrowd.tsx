@@ -1,5 +1,5 @@
 import { useContext, useState, type ReactNode } from "react";
-import { Bot, ChevronDown, ChevronRight, SquareTerminal } from "@/lib/icons";
+import { Bot, ChevronDown, ChevronRight, Terminal } from "@/lib/icons";
 import { BackgroundTasksContext } from "@/features/chats/background-task-context";
 import type { TurnRow } from "@/features/chats/model";
 import { SubAgentsContext } from "@/features/chats/sub-agent-context";
@@ -68,7 +68,7 @@ export function TranscriptCrowd({
       return count ? [`${count} ${word}`] : [];
     }),
   ].join(" · ");
-  const Icon = kind === "sub-agents" ? Bot : SquareTerminal;
+  const Icon = kind === "sub-agents" ? Bot : Terminal;
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <>

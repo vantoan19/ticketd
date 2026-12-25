@@ -43,6 +43,7 @@ import {
   ariaKeyShortcuts,
 } from "@/lib/shortcuts";
 import { reviewCheckSummary } from "./acceptance-section";
+import { BlockerList } from "./BlockerList";
 import { Snooze } from "./Inbox";
 import { useInboxTriage } from "./inbox-triage-context";
 import { useInboxAttention, type Attention } from "./use-inbox-attention";
@@ -889,25 +890,23 @@ function InboxBlockersPopover({
       </PopoverTrigger>
       <PopoverContent align="start" aria-label="Blockers" variant="form-footer">
         <PopoverBody>
-          <ul className="ticket-blockers-list">
-            {blockers.map((row) => (
-              <li key={row.reference} className="ticket-blocker-row">
-                <RailRow
-                  icon={<StatusIcon status={row.status} decorative />}
-                  disabled={!onOpenTicket}
-                  onClick={() => {
-                    setOpen(false);
-                    onOpenTicket?.(row.reference);
-                  }}
-                >
-                  <span>
-                    {row.reference} {row.title}
-                  </span>
-                  <span className="text-muted-foreground"> · {row.status}</span>
-                </RailRow>
-              </li>
-            ))}
-          </ul>
+          <BlockerList rows={blockers}>
+            {(row) => (
+              <RailRow
+                icon={<StatusIcon status={row.status} decorative />}
+                disabled={!onOpenTicket}
+                onClick={() => {
+                  setOpen(false);
+                  onOpenTicket?.(row.reference);
+                }}
+              >
+                <span>
+                  {row.reference} {row.title}
+                </span>
+                <span className="text-muted-foreground"> · {row.status}</span>
+              </RailRow>
+            )}
+          </BlockerList>
           <p className="text-muted-foreground">
             {ofTotal(openCount, blockers.length)} still open
           </p>

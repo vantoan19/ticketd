@@ -49,6 +49,7 @@ import {
 } from "@/lib/ticket-command-actions";
 import type { Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
+import { BlockerList } from "./BlockerList";
 import { RailRow, TicketRailToggle } from "./RailSection";
 import { StatusIcon } from "./StatusIcon";
 import { TicketCommandPicker } from "./TicketCommandPicker";
@@ -109,9 +110,9 @@ export function TicketBlockersPopover({
         }}
       >
         <PopoverBody>
-          <ul className="ticket-blockers-list">
-            {rows.map((row) => (
-              <li key={row.reference} className="ticket-blocker-row">
+          <BlockerList rows={rows}>
+            {(row) => (
+              <>
                 <RailRow
                   icon={<StatusIcon status={row.status} decorative />}
                   onClick={(event) => {
@@ -144,9 +145,9 @@ export function TicketBlockersPopover({
                     <X aria-hidden="true" />
                   </IconButton>
                 )}
-              </li>
-            ))}
-          </ul>
+              </>
+            )}
+          </BlockerList>
           <p className="text-muted-foreground">
             {ofTotal(unresolved, rows.length)} still open
           </p>
@@ -516,7 +517,9 @@ export function TicketContextLine({
     );
   if (rail && chatsRow) addRow("Chats", chatsRow, "muted");
   if (firstBlocker) {
-    const more = (rail ? blockers.length : unresolved.length) - 1;
+    // While something is open only that is worth a number; the rail still names
+    // finished blockers once nothing is.
+    const more = (unresolved.length || blockers.length) - 1;
     const blockerIcon =
       unresolved.length > 0 ? (
         <span className="ticket-rail-icon-slot" aria-hidden="true">

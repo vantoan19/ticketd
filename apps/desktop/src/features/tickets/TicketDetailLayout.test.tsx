@@ -938,6 +938,39 @@ test("the context line reads Status, Project / Plan, blockers, subtickets, tags,
   ]);
 });
 
+test("finished blockers fold into one row while others are open", async () => {
+  const blocker = (reference: string, status: string) => ({
+    reference,
+    title: { text: `Work on ${reference}` },
+    status,
+    trashed: false,
+    unresolved: status !== "Done",
+  });
+  prerequisites = [
+    blocker("T-KQ3", "Done"),
+    blocker("T-KQ4", "Todo"),
+    blocker("T-KQ5", "Done"),
+  ];
+  renderDetails();
+  const context = screen.getByRole("group", { name: "Ticket properties" });
+  fireEvent.click(
+    await within(context).findByRole("button", { name: "Blocked by T-KQ4" }),
+  );
+  const dialog = await screen.findByRole("dialog", { name: "Blockers" });
+  const items = () =>
+    within(dialog)
+      .getAllByRole("listitem")
+      .map((item) => item.textContent);
+  expect(items()).toEqual(["T-KQ4 Work on T-KQ4 · Todo", "2 done"]);
+  fireEvent.click(within(dialog).getByRole("button", { name: "2 done" }));
+  expect(items()).toEqual([
+    "T-KQ4 Work on T-KQ4 · Todo",
+    "2 done",
+    "T-KQ3 Work on T-KQ3 · Done",
+    "T-KQ5 Work on T-KQ5 · Done",
+  ]);
+});
+
 test.each(["blockers", "add menu"])(
   "B in the %s opens and submits the blocker workflow",
   async (surface) => {
