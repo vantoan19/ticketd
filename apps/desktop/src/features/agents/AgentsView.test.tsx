@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { AgentsView } from "@/features/agents/AgentsView";
+import { LONG_LIST } from "@/features/agents/Requests";
 import type { Agent, AgentHome } from "@/features/agents/client";
 import { ChatClientContext } from "@/features/chats/client";
 import { ChatProvider } from "@/features/chats/ChatProvider";
@@ -391,34 +392,34 @@ test("an idea on the Overview waits unsent in the Agent's composer", async () =>
   expect(client.created).toHaveLength(0);
 });
 
-test("a waiting approval is answered where Requests shows it", async () => {
+/** `count` Chats of Scout that each wait for the same kind of approval. */
+async function waiting(count: number) {
+  const ids = Array.from({ length: count }, (_, index) => `c${index + 1}`);
   client = createMockChatClient({
-    chats: [
-      {
-        chat: chatState({ id: "c1", title: "Limits" }),
-        items: [
-          {
-            id: "r1",
-            at: "2026-12-20T10:00:00Z",
-            kind: "request",
-            request: "approval",
-            title: "Scout wants to run a command",
-            command: "one\ntwo\nthree\nfour\nfive\nsix",
-            options: [
-              { id: "allow", label: "Allow once" },
-              { id: "deny", label: "Deny" },
-            ],
-            free_text: false,
-            state: "pending",
-          },
-        ],
-      },
-    ],
+    chats: ids.map((id) => ({
+      chat: chatState({ id, title: `Limits ${id}` }),
+      items: [
+        {
+          id: `r-${id}`,
+          at: "2026-12-20T10:00:00Z",
+          kind: "request",
+          request: "approval",
+          title: "Scout wants to run a command",
+          command: "one\ntwo\nthree\nfour\nfive\nsix",
+          options: [
+            { id: "allow", label: "Allow once" },
+            { id: "deny", label: "Deny" },
+          ],
+          free_text: false,
+          state: "pending",
+        },
+      ],
+    })),
   });
-  const [summary] = await client.listChats("active");
-  client.listChats = async () => [
-    {
-      ...summary!,
+  const summaries = await client.listChats("active");
+  client.listChats = async () =>
+    summaries.map((summary) => ({
+      ...summary,
       needs_you: true,
       status: {
         rank: "approval",
@@ -427,14 +428,26 @@ test("a waiting approval is answered where Requests shows it", async () => {
         detail: null,
         unseen: false,
       },
-    },
-  ];
-  const answer = vi.spyOn(client, "answer");
+    }));
   bridge.agentChats = [
-    { agent_id: "a1", name: "Scout", harness: "claude-code", chat_ids: ["c1"] },
+    { agent_id: "a1", name: "Scout", harness: "claude-code", chat_ids: ids },
   ];
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Requests" }));
+}
+
+test("a short list of requests is answered in the Chat", async () => {
+  await waiting(LONG_LIST);
+
+  expect(
+    await screen.findByRole("button", { name: "Review in Chat" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+});
+
+test("a long list answers a plain approval where it is shown", async () => {
+  await waiting(LONG_LIST + 1);
+  const answer = vi.spyOn(client, "answer");
 
   fireEvent.click(
     await screen.findByRole("button", { name: "Show 1 more line" }),
@@ -442,8 +455,10 @@ test("a waiting approval is answered where Requests shows it", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
 
   await waitFor(() =>
-    expect(answer).toHaveBeenCalledExactlyOnceWith("c1", "r1", {
-      option_id: "allow",
-    }),
+    expect(answer).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String),
+      expect.any(String),
+      { option_id: "allow" },
+    ),
   );
 });
