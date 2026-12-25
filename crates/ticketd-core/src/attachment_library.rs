@@ -78,6 +78,7 @@ pub(crate) const USED_ATTACHMENTS: &str = concat!(
     UNION SELECT attachment_id FROM artifact_members WHERE version_id NOT IN (",
     crate::artifacts::release::released_versions!(),
     ")
+    UNION SELECT attachment_id FROM artifact_attempt_files
     UNION SELECT attachment_id FROM embedded_attachments WHERE attachment_id IS NOT NULL
     UNION SELECT attachment_id FROM attachment_draft_references WHERE attachment_id IS NOT NULL
 )"

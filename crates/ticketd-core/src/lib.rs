@@ -33,8 +33,10 @@ pub use artifacts::older::{
     ArtifactOlderGroup, ArtifactOlderStep,
 };
 pub use artifacts::{
-    ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, DesignDestination, DesignFlow,
-    DesignScreen, DesignState,
+    ARTIFACT_DESIGN_MEMBER, ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptDetail,
+    ArtifactAttemptFinish, ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState,
+    ArtifactAttemptTarget, ArtifactDesign, ArtifactDesignStatus, DesignDestination, DesignFlow,
+    DesignScreen, DesignState, NewArtifactAttempt,
 };
 pub use artifacts::{
     Artifact, ArtifactAcceptance, ArtifactAvailability, ArtifactCleanup, ArtifactCleanupStatus,
@@ -246,10 +248,10 @@ mod attachments;
 mod upload_destination;
 mod versions;
 pub use attachment_previews::{
-    ArtifactHtmlSession, AttachmentHtmlBundle, AttachmentHtmlEntry, AttachmentHtmlPreview,
-    AttachmentHtmlSession, AttachmentMedia, AttachmentPreview, HTML_PREVIEW_BYTES,
-    HTML_PREVIEW_ENTRY, PDF_PREVIEW_BYTES, PreviewStatus, PreviewUsage, PreviewUse,
-    TEXT_EXCERPT_BYTES, TEXT_TAIL_BYTES, TEXT_WHOLE_BYTES, TextExcerpt, TextScope,
+    ArtifactAttemptHtmlSession, ArtifactHtmlSession, AttachmentHtmlBundle, AttachmentHtmlEntry,
+    AttachmentHtmlPreview, AttachmentHtmlSession, AttachmentMedia, AttachmentPreview,
+    HTML_PREVIEW_BYTES, HTML_PREVIEW_ENTRY, PDF_PREVIEW_BYTES, PreviewStatus, PreviewUsage,
+    PreviewUse, TEXT_EXCERPT_BYTES, TEXT_TAIL_BYTES, TEXT_WHOLE_BYTES, TextExcerpt, TextScope,
 };
 pub use upload_destination::{AttachmentUploadDestination, GoogleSignIn};
 pub use versions::{RecordKind, Version, VersionSummary};

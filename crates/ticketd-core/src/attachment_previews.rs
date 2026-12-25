@@ -15,7 +15,7 @@ pub(crate) mod authorization;
 mod snapshot_stamp;
 mod standalone;
 mod zip_bundle;
-pub use artifact_preview::ArtifactHtmlSession;
+pub use artifact_preview::{ArtifactAttemptHtmlSession, ArtifactHtmlSession};
 use standalone::StandaloneHtml;
 use zip_bundle::{BAD_ZIP, CHANGED_ZIP, LiveZipBundle, ZipBundle};
 
@@ -853,7 +853,7 @@ impl Workspace {
                             coalesce(t.reference || ' · ' || substr(t.title, 1, 200), 'Ticket context')
                         WHEN p.kind = 'document_body' THEN
                             coalesce({document_heading}, 'Document context')
-                        WHEN p.kind = 'artifact_member' THEN 'Artifact'
+                        WHEN p.kind IN ('artifact_member', 'artifact_attempt') THEN 'Artifact'
                         WHEN p.kind = 'undo' THEN 'Undo history'
                         ELSE 'Recoverable draft' END AS label
                  FROM attachment_protections p
