@@ -634,6 +634,8 @@ impl Locator {
                 let changed = tokio::task::spawn_blocking(move || worker.refresh_path())
                     .await
                     .unwrap_or(false);
+                // Clear the in-flight slot before waking waiters so an immediate retry starts fresh.
+                drop(_guard);
                 let _ = tx.send(Some(changed));
             });
         }
@@ -724,6 +726,7 @@ impl Locator {
 
     /// Reads the last-known non-sensitive picker metadata snapshot for `harness_id`.
     /// Entries loaded from disk are marked `stale: true` until confirmed live.
+    // Cold-paint hydration in HarnessMonitor consumes this in the next slice.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn picker_metadata(&self, harness_id: &str) -> Option<LoadedPickerMetadata> {
         lock(&self.state).picker_metadata.get(harness_id).cloned()
@@ -921,18 +924,22 @@ fn extract_cmd_tokens(text: &str) -> Vec<&str> {
     let mut tokens = Vec::new();
     let mut chars = text.char_indices().peekable();
     while let Some((start, ch)) = chars.next() {
-        if ch.is_whitespace() {
+        if ch.is_whitespace() || matches!(ch, '(' | ')' | ';') {
             continue;
         }
-        if ch == '"' || ch == '\'' {
-            let quote = ch;
+        // Windows cmd.exe quotes only with `"`; apostrophes occur in REM/echo prose and paths.
+        if ch == '"' {
             let content_start = start + ch.len_utf8();
             let mut content_end = text.len();
-            for (idx, next) in chars.by_ref() {
-                if next == quote {
+            while let Some(&(idx, next)) = chars.peek() {
+                if next == '"' || next == '\r' || next == '\n' {
                     content_end = idx;
+                    if next == '"' {
+                        let _ = chars.next();
+                    }
                     break;
                 }
+                let _ = chars.next();
             }
             if content_start < content_end {
                 tokens.push(&text[content_start..content_end]);
@@ -940,13 +947,13 @@ fn extract_cmd_tokens(text: &str) -> Vec<&str> {
         } else {
             let mut end = text.len();
             while let Some(&(idx, next)) = chars.peek() {
-                if next.is_whitespace() || matches!(next, '"' | '\'' | '(' | ')' | ';') {
+                if next.is_whitespace() || matches!(next, '"' | '(' | ')' | ';') {
                     end = idx;
                     break;
                 }
                 let _ = chars.next();
             }
-            if !matches!(ch, '(' | ')' | ';') && start < end {
+            if start < end {
                 tokens.push(&text[start..end]);
             }
         }
@@ -1535,6 +1542,12 @@ mod tests {
             br#"@node "%~dp0node_modules\@example\agy\bin\agy.js" %*"#,
         );
 
+        let launcher_paren_prose = root.path().join("agy-prose.cmd");
+        write_file(
+            &launcher_paren_prose,
+            b"REM don't swallow the next line\r\nif exist (%~dp0\\node_modules\\@example\\agy\\bin\\agy.js) echo ok\r\n",
+        );
+
         let (runner, _) = counting_runner(|_, _| Ok("1.0.0".into()));
         let locator = fake_locator(
             Os::Windows,
@@ -1544,6 +1557,19 @@ mod tests {
             Arc::new(|| None),
             runner,
             None,
+        );
+        let paren_key = locator.executable_key(&launcher_paren_prose).unwrap();
+        assert!(
+            paren_key
+                .targets
+                .iter()
+                .any(|t| t.real_path.contains("agy.js"))
+        );
+        assert!(
+            paren_key
+                .targets
+                .iter()
+                .any(|t| t.real_path.contains("package.json"))
         );
         let space_key = locator.executable_key(&launcher_space).unwrap();
         assert!(
