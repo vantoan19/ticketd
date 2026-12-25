@@ -48,6 +48,7 @@ import type { SidebarCounts } from "@/lib/api/counts";
 import {
   cloneElement,
   isValidElement,
+  memo,
   useContext,
   useEffect,
   useId,
@@ -328,7 +329,7 @@ export type View =
   | "attachments"
   | "chats"
   | "automations";
-export function WorkspaceSidebar({
+export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   view: viewName,
   workspaceGraphOpen = false,
   onOpenPalette,
@@ -1058,4 +1059,4 @@ export function WorkspaceSidebar({
       </Sidebar>
     </StatusLineRegion>
   );
-}
+});

@@ -2,6 +2,7 @@ import * as React from "react";
 import { cn } from "cn";
 import { Tooltip as TooltipPrimitive } from "radix-ui";
 import { Kbd } from "@/components/ui/kbd";
+import { useVisited } from "@/hooks/use-visited";
 
 type Side = "top" | "right" | "bottom" | "left";
 
@@ -187,6 +188,8 @@ function Tooltip({
   const hasProvider = React.useContext(ProviderMounted);
   const [open, setOpen] = React.useState(false);
   const [cut, setCut] = React.useState(false);
+  // A list holds hundreds of labels nobody opens: one is built the first time it opens.
+  const opened = useVisited(open);
   const measure = React.useCallback(
     (node: HTMLElement) => {
       if (overflowOnly)
@@ -324,14 +327,16 @@ function Tooltip({
       >
         {children}
       </TooltipPrimitive.Trigger>
-      <TooltipContent side={side ?? regionSide ?? fallbackSide} align={align}>
-        {content}
-        {keys.map((key) => (
-          <Kbd key={key} tone="inverted">
-            {key}
-          </Kbd>
-        ))}
-      </TooltipContent>
+      {opened && (
+        <TooltipContent side={side ?? regionSide ?? fallbackSide} align={align}>
+          {content}
+          {keys.map((key) => (
+            <Kbd key={key} tone="inverted">
+              {key}
+            </Kbd>
+          ))}
+        </TooltipContent>
+      )}
     </TooltipPrimitive.Root>
   );
   return hasProvider ? root : <TooltipProvider>{root}</TooltipProvider>;

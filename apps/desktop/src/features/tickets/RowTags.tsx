@@ -6,7 +6,7 @@ import {
 } from "@/components/ui/popover";
 import { TagChoiceIcon } from "./TagChoiceIcon";
 import { TicketTagPill, type TagIconSurface } from "./TicketTagPill";
-import { observeTagLine } from "./tag-line-observer";
+import { observeTagLine, skipped } from "./tag-line-observer";
 import { fittingTags } from "./ticket-row";
 import { ticketTagLabel, type TicketTagDisplay } from "./ticket-tag-display";
 
@@ -64,7 +64,7 @@ export function RowTags({
           : { shown, compact },
       );
     };
-    refit();
+    if (!skipped(lane)) refit();
     if (typeof ResizeObserver === "undefined") return;
     // Sample dimensions also change when the application font first loads.
     const releaseLane = observeTagLine(lane, refit);

@@ -23,8 +23,10 @@ vi.mock("@/lib/api/plans", () => ({
   plansClient: { show: vi.fn(async () => ({ counts: null })) },
 }));
 
+// It is drawn whenever the sidebar itself is, so it counts those draws.
+const drawn = vi.hoisted(() => vi.fn(() => null));
 vi.mock("@/features/sync-status/SidebarSyncStatus", () => ({
-  SidebarSyncStatus: () => null,
+  SidebarSyncStatus: drawn,
 }));
 vi.mock("@/components/layout/SidebarSettingsButton", () => ({
   SidebarSettingsButton: () => null,
@@ -51,32 +53,47 @@ function mount(over: {
     overview: NO_CHAT_OVERVIEW,
     requestChat: over.requestChat ?? vi.fn(),
   };
-  return render(
+  const setView = (over.setView ?? vi.fn()) as never;
+  const setCreating = over.setCreating ?? vi.fn();
+  const onOpenPalette = vi.fn();
+  const scope = vi.fn();
+  const onError = vi.fn();
+  const onProjectChange = async () => {};
+  const createTriggerRef = { current: null };
+  const navigation = {
+    kind: "all" as const,
+    project: "all",
+    plan: "",
+  };
+  const projects: [] = [];
+  const plans: [] = [];
+  const renderUi = () => (
     <StatusLineRegion>
       <SidebarProvider>
         <ChatFeatureContext value={feature as never}>
           <InboxAttentionContext value={attention}>
             <WorkspaceSidebar
               view="tickets"
-              onOpenPalette={vi.fn()}
+              onOpenPalette={onOpenPalette}
               createDisabledReason={null}
               counts={null}
               hasTickets
-              setView={(over.setView ?? vi.fn()) as never}
-              projects={[]}
-              plans={[]}
-              scope={vi.fn()}
-              setCreating={over.setCreating ?? vi.fn()}
-              createTriggerRef={{ current: null }}
-              navigation={{ kind: "all", project: "all", plan: "" }}
-              onError={vi.fn()}
-              onProjectChange={async () => {}}
+              setView={setView}
+              projects={projects}
+              plans={plans}
+              scope={scope}
+              setCreating={setCreating}
+              createTriggerRef={createTriggerRef}
+              navigation={navigation}
+              onError={onError}
+              onProjectChange={onProjectChange}
             />
           </InboxAttentionContext>
         </ChatFeatureContext>
       </SidebarProvider>
-    </StatusLineRegion>,
+    </StatusLineRegion>
   );
+  return { ...render(renderUi()), renderUi };
 }
 
 test("All tickets offers Open and New ticket", () => {
@@ -124,4 +141,12 @@ test("renders the Desktop 70 wordmark, search jump hint, and section hierarchy",
   expect(screen.getByRole("button", { name: "Projects" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Plans" })).toBeTruthy();
   expect(screen.getByText("Context").className).toContain("sidebar-heading");
+});
+
+test("stays still when its parent re-renders with unchanged props", () => {
+  const { rerender, renderUi } = mount({});
+  expect(drawn).toHaveBeenCalled();
+  drawn.mockClear();
+  rerender(renderUi());
+  expect(drawn).not.toHaveBeenCalled();
 });

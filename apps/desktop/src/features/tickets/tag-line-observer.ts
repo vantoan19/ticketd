@@ -1,9 +1,17 @@
+import { flushSync } from "react-dom";
+
 // A single observer serves the measured lanes of a list or board.
 let lines: ResizeObserver | null = null;
 const refits = new Map<Element, () => void>();
 export function observeTagLine(line: Element, fit: () => void) {
   lines ??= new ResizeObserver((entries) => {
-    for (const entry of entries) refits.get(entry.target)?.();
+    // A line hidden with its page keeps its fit for the next visit.
+    const shown = entries.filter(({ target }) => !skipped(target));
+    if (shown.length === 0) return;
+    // Before the paint, so a row that comes into view already has its tags.
+    flushSync(() => {
+      for (const { target } of shown) refits.get(target)?.();
+    });
   });
   refits.set(line, fit);
   lines.observe(line);
@@ -11,4 +19,10 @@ export function observeTagLine(line: Element, fit: () => void) {
     refits.delete(line);
     lines?.unobserve(line);
   };
+}
+
+/** Whether the browser skips this row (`content-visibility: auto`). Measuring one lays it
+    out alone, row after row; the observer reports it when it comes near the view. */
+export function skipped(line: Element) {
+  return !(line.checkVisibility?.({ contentVisibilityAuto: true }) ?? true);
 }
