@@ -1,5 +1,6 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import {
+  ChatError,
   chatSnapshotSchema,
   type ChatClient,
   type LinkedRecord,
@@ -17,6 +18,7 @@ declare global {
   interface Window {
     clearerChats: {
       openSourceChatTitle: string;
+      failNextBranch?: boolean;
     };
     unknownCommands: string[];
   }
@@ -674,10 +676,23 @@ for (const seed of seedChats) {
   }
 }
 
-export const chatClient: ChatClient = createMockChatClient({
+const baseClient = createMockChatClient({
   chats: seedChats,
   records: [ticketPrimary, ticketSecondary],
 });
+export const chatClient: ChatClient = {
+  ...baseClient,
+  async branchFromMessage(...args) {
+    if (window.clearerChats.failNextBranch) {
+      window.clearerChats.failNextBranch = false;
+      throw new ChatError("failed", "The folder is locked by another process.");
+    }
+    if (!baseClient.branchFromMessage) {
+      throw new Error("Mock chat client does not implement branchFromMessage");
+    }
+    return baseClient.branchFromMessage(...args);
+  },
+};
 
 window.clearerChats = {
   openSourceChatTitle: branchSourceChat.chat.title,

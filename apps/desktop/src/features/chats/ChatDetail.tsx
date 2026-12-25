@@ -2126,7 +2126,7 @@ function Conversation({
                         <Button
                           type="button"
                           variant="ghost"
-                          size="sm"
+                          size="compact"
                           onClick={() => setArrivalFailure(null)}
                         >
                           Dismiss
@@ -2149,7 +2149,7 @@ function Conversation({
                         <Button
                           type="button"
                           variant="ghost"
-                          size="sm"
+                          size="compact"
                           onClick={() =>
                             setEditingBranch((current) =>
                               current ? { ...current, error: null } : current,
@@ -2175,7 +2175,7 @@ function Conversation({
                     <Button
                       type="button"
                       variant="ghost"
-                      size="sm"
+                      size="compact"
                       onClick={() =>
                         quietly(
                           client.cancelContinue(id),

@@ -508,7 +508,9 @@ test("approval card command well wraps on a recessed tray and F2 footer", async 
   expect(chatsCss).toMatch(
     /\.chat-approval-content\s*\{[^}]*padding:\s*12px 16px;/,
   );
-  expect(chatsCss).toMatch(/\.chat-request-footer\s*\{[^}]*padding:\s*8px;/);
+  expect(chatsCss).toMatch(
+    /\.chat-request-footer\s*\{[^}]*padding:\s*10px 16px;/,
+  );
   expect(chatsCss).toMatch(/\.chat-approval-command\s*\{[^}]*display:\s*flex;/);
   expect(chatsCss).toMatch(/\.chat-approval-copy\s*\{[^}]*position:\s*static;/);
 });

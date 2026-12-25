@@ -1457,3 +1457,76 @@ test("consecutive sub-agents share one white-paper bordered card split by main-a
     /^\.chat-subagent-row \.chat-subagent-model\s*\{[^}]*display:\s*none/m,
   );
 });
+
+test("UI polish contracts: branch banner corners, F2 wait-card footers, on-grid sub-agent cards, rail metadata weight, and direct-message icons", async () => {
+  expect(chatsRoles).toMatch(
+    /\.chat-branch-banner\s*\{[^}]*border-top-left-radius:\s*var\(--radius-panel\)[^}]*border-top-right-radius:\s*var\(--radius-panel\)[^}]*background:\s*transparent/,
+  );
+  expect(chatsCss).toMatch(
+    /\.chat-wait-card:has\(> \.chat-request-footer\)\s*\{\s*padding-bottom:\s*0;\s*\}/,
+  );
+  expect(chatsCss).toMatch(
+    /\.chat-wait-card > \.chat-request-footer\s*\{[^}]*margin-inline:\s*-16px;[^}]*padding:\s*10px 16px;/,
+  );
+  expect(chatsCss).toMatch(
+    /\.chat-subagent-brief\s*\{\s*padding:\s*12px 16px;/,
+  );
+  expect(chatsCss).toMatch(
+    /\.chat-subagent-card\s*\{[^}]*padding:\s*12px 16px;/,
+  );
+  expect(chatsCss).toMatch(
+    /\.chat-brief-text\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/,
+  );
+  expect(chatsCss).toMatch(
+    /\.chat-subagent-card-body\s*\{[^}]*overflow-wrap:\s*anywhere;/,
+  );
+  expect(chatsRoles).toMatch(
+    /\[data-chat-rail\] \.rail-kv-value\s*\{[^}]*font-weight:\s*400;/,
+  );
+  expect(chatsRoles).not.toMatch(
+    /:is\(\.chat-request-footer, \.chat-option\) \.ui-button-key-hint/,
+  );
+
+  // SubAgentTray direct-message submit button shows ArrowUp when finished and CornerUpRight when running.
+  const base = fixtures().reply;
+  const withDirect = {
+    ...base,
+    chat: {
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent) =>
+        agent.id === "sa-bypass" || agent.id === "sa-docs"
+          ? {
+              ...agent,
+              capabilities: { ...agent.capabilities, direct_message: true },
+            }
+          : agent,
+      ),
+    },
+  };
+  await open(withDirect);
+  fireEvent.click(
+    screen.getByRole("button", { name: /^Sub-agent Find limiter bypasses/ }),
+  );
+  const runningSubmit = await screen.findByRole("button", {
+    name: "Steer Find limiter bypasses",
+  });
+  expect(
+    runningSubmit.querySelector("svg.lucide-corner-up-right"),
+  ).toBeTruthy();
+
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  await screen.findByRole("heading", { name: base.chat.title });
+  const foldBtn = screen.getByRole("button", {
+    name: /Worked for .* · 3 sub-agents/,
+  });
+  if (foldBtn.getAttribute("aria-expanded") !== "true") {
+    fireEvent.click(foldBtn);
+  }
+  fireEvent.click(
+    screen.getByRole("button", { name: /^Sub-agent Proofread the API docs/ }),
+  );
+  const idleSubmit = await screen.findByRole("button", {
+    name: "Send Proofread the API docs",
+  });
+  expect(idleSubmit.querySelector("svg.lucide-arrow-up")).toBeTruthy();
+});

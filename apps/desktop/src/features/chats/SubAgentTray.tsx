@@ -6,6 +6,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  ArrowUp,
   Check,
   CirclePause,
   CornerUpRight,
@@ -242,7 +243,7 @@ export function SubAgentTray({
           busy={sending}
           aria-label={`${verb} ${agent.title}`}
         >
-          {running && <CornerUpRight aria-hidden />}
+          {running ? <CornerUpRight aria-hidden /> : <ArrowUp aria-hidden />}
           {verb}
         </Button>
       )}

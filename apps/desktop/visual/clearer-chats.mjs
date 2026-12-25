@@ -144,6 +144,20 @@ async function runViewport(page, capture, width) {
   await assertNoOverflow(page, `${prefix} main`);
   await capture(`${prefix}-01-main-subagents-and-approval`);
 
+  // Sub-agent strip popover check at 1440 px and 480 px.
+  if (width === 1440 || width === 480) {
+    const stripPill = page.getByRole("button", {
+      name: /sub-agents? (?:needs you|working)/,
+    });
+    await stripPill.click();
+    const popover = page.getByRole("dialog", { name: "Running sub-agents" });
+    await popover.waitFor();
+    await assertNoOverflow(page, `${prefix} sub-agent strip popover`);
+    await capture(`${prefix}-01b-subagent-strip-popover`);
+    await page.keyboard.press("Escape");
+    await popover.waitFor({ state: "hidden" });
+  }
+
   // Folded earlier turn summary assertion.
   const foldedTurn = page
     .locator("button.chat-worked, .chat-turn-fold")
@@ -277,12 +291,34 @@ async function runViewport(page, capture, width) {
     !descText.includes("Resets "),
     `${prefix}: usage limit description must not duplicate Resets …`,
   );
+  const footerPad = await limitCard.evaluate((el) => {
+    const actions = el.querySelector(
+      '[data-slot="alert-actions"][data-layout="footer"]',
+    );
+    if (!actions) return null;
+    const style = getComputedStyle(actions);
+    return { left: style.paddingLeft, right: style.paddingRight };
+  });
+  assert.deepEqual(
+    footerPad,
+    { left: "16px", right: "16px" },
+    `${prefix}: usage limit F2 footer padding must align at 16px`,
+  );
   await assertNoOverflow(page, `${prefix} usage limit`);
   await capture(`${prefix}-02b-usage-limit-card`);
   await limitCard.getByRole("button", { name: /^Continue / }).click();
   const scheduled = page.locator("[data-continue-scheduled]");
   await scheduled.waitFor();
   await scheduled.getByRole("button", { name: "Cancel" }).waitFor();
+  const scheduledGap = await scheduled.evaluate((el) => {
+    const trayTop = el.closest(".chat-tray-top");
+    return trayTop ? getComputedStyle(trayTop).marginBottom : "";
+  });
+  assert.equal(
+    scheduledGap,
+    "8px",
+    `${prefix}: scheduled continuation row must reserve 8px above composer`,
+  );
   await assertNoOverflow(page, `${prefix} scheduled continue`);
   await capture(`${prefix}-02c-scheduled-continue`);
   await scheduled.getByRole("button", { name: "Cancel" }).click();
@@ -296,8 +332,70 @@ async function runViewport(page, capture, width) {
       "Sending starts a new Chat from here. This Chat and your files stay as they are.",
     )
     .waitFor();
+  const bannerStyle = await page.evaluate(() => {
+    const banner = document.querySelector(".chat-branch-banner");
+    const composer = document.querySelector(".chat-composer");
+    if (!banner || !composer) return null;
+    const b = getComputedStyle(banner);
+    const c = getComputedStyle(composer);
+    return {
+      bg: b.backgroundColor,
+      bTL: b.borderTopLeftRadius,
+      bTR: b.borderTopRightRadius,
+      cTL: c.borderTopLeftRadius,
+      cTR: c.borderTopRightRadius,
+    };
+  });
+  assert(bannerStyle, `${prefix}: branch banner and composer must exist`);
+  assert.equal(
+    bannerStyle.bg,
+    "rgba(0, 0, 0, 0)",
+    `${prefix}: branch banner must stay transparent so composer ring isn't clipped`,
+  );
+  assert.equal(
+    bannerStyle.bTL,
+    bannerStyle.cTL,
+    `${prefix}: branch banner top-left radius must match composer`,
+  );
+  assert.equal(
+    bannerStyle.bTR,
+    bannerStyle.cTR,
+    `${prefix}: branch banner top-right radius must match composer`,
+  );
   await assertNoOverflow(page, `${prefix} edit branch banner`);
   await capture(`${prefix}-05a-edit-branch-banner`);
+  // Trigger WaitingCard footer (editingBranch.error) to verify F2 edge-to-edge hairline.
+  await page.evaluate(() => {
+    window.clearerChats.failNextBranch = true;
+  });
+  await page.getByRole("button", { name: "Send in new Chat" }).click();
+  const waitCard = page.locator('[data-wait-card="notice"]');
+  await waitCard.waitFor();
+  const waitFooter = await waitCard.evaluate((el) => {
+    const footer = el.querySelector(".chat-request-footer");
+    if (!footer) return null;
+    const cardRect = el.getBoundingClientRect();
+    const footRect = footer.getBoundingClientRect();
+    const f = getComputedStyle(footer);
+    return {
+      edgeDeltaLeft: Math.abs(footRect.left - cardRect.left),
+      edgeDeltaRight: Math.abs(footRect.right - cardRect.right),
+      padLeft: f.paddingLeft,
+      padRight: f.paddingRight,
+    };
+  });
+  assert(waitFooter, `${prefix}: WaitingCard footer must render`);
+  assert(
+    waitFooter.edgeDeltaLeft <= 1 && waitFooter.edgeDeltaRight <= 1,
+    `${prefix}: WaitingCard footer must span edge-to-edge, got ${JSON.stringify(waitFooter)}`,
+  );
+  assert.equal(
+    waitFooter.padLeft,
+    "16px",
+    `${prefix}: WaitingCard footer paddingLeft must be 16px`,
+  );
+  await capture(`${prefix}-05c-wait-card-footer`);
+  await waitCard.getByRole("button", { name: "Dismiss" }).click();
   await page.getByRole("button", { name: "Cancel editing" }).click();
 
   await openChat(page, "Payment retries (jitter)", width);
@@ -307,19 +405,44 @@ async function runViewport(page, capture, width) {
   await assertNoOverflow(page, `${prefix} continues from`);
   await capture(`${prefix}-05b-continues-from`);
 
-  // On 480 px, also verify sub-agent model suffix hides cleanly.
+  // On 480 px, also verify sub-agent model suffix hides cleanly and right slot stays on line 1.
   if (width === 480) {
     await openChat(page, "Rate limit middleware", width);
-    const hiddenModel = await page.evaluate(() => {
+    const check480 = await page.evaluate(() => {
       const el = document.querySelector(
         ".chat-subagent-row .chat-subagent-model",
       );
-      return el ? getComputedStyle(el).display : "none";
+      const wrapped = [];
+      for (const row of document.querySelectorAll(".chat-subagent-row")) {
+        const sub = row
+          .querySelector(".chat-subagent")
+          ?.getBoundingClientRect();
+        const right = row
+          .querySelector(".chat-subagent-right")
+          ?.getBoundingClientRect();
+        if (sub && right && Math.abs(right.top - sub.top) >= sub.height) {
+          wrapped.push({
+            text: row.textContent?.slice(0, 40),
+            subTop: sub.top,
+            subHeight: sub.height,
+            rightTop: right.top,
+          });
+        }
+      }
+      return {
+        modelDisplay: el ? getComputedStyle(el).display : "none",
+        wrapped,
+      };
     });
     assert.equal(
-      hiddenModel,
+      check480.modelDisplay,
       "none",
       "480px: sub-agent model metadata hides cleanly",
+    );
+    assert.deepEqual(
+      check480.wrapped,
+      [],
+      `480px: .chat-subagent-right must stay on line 1, got ${JSON.stringify(check480.wrapped)}`,
     );
   }
 }
