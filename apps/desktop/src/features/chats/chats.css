@@ -1114,6 +1114,9 @@
   margin-left: -8px;
   padding: 4px 8px;
 }
+.chat-fold-summary {
+  cursor: default;
+}
 .chat-turn-steps {
   white-space: nowrap;
 }

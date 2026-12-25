@@ -83,6 +83,14 @@ async function open(
 const row = (name: RegExp | string) =>
   screen.getByRole("button", { name: name });
 
+const expandFoldedTurn = () => {
+  const fold = screen.queryByRole("button", {
+    name: /Worked for|Stopped after|Failed after|Contact lost after/,
+    expanded: false,
+  });
+  if (fold) fireEvent.click(fold);
+};
+
 test("a sub-agent row keeps its bot icon when the run finishes", async () => {
   const fixtures = subAgentFixtures();
   const client = await open(fixtures.running);
@@ -119,12 +127,23 @@ test("a sub-agent row keeps its bot icon when the run finishes", async () => {
 
 test("a Chat shows one row per direct sub-agent, with its state, and none of its work", async () => {
   await open(subAgentFixtures().finished);
+  // Finished sub-agents start folded inside the finished turn summary line (T-UB956).
+  expect(
+    screen.queryByRole("button", {
+      name: "Sub-agent Find limiter bypasses, finished, 2m 40s",
+    }),
+  ).toBeNull();
+  const fold = screen.getByRole("button", {
+    name: /Claude Code · Worked for .* · 3 sub-agents/,
+  });
+  expect(fold.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(fold);
   expect(row("Sub-agent Find limiter bypasses, finished, 2m 40s")).toBeTruthy();
   expect(
     row("Sub-agent Check limiter test coverage, finished, 4m"),
   ).toBeTruthy();
   expect(row("Sub-agent Proofread the API docs, finished, 1m 4s")).toBeTruthy();
-  // Rows stay under the folded turn, and the sub-agents' own steps are not in the Chat.
+  // The sub-agents' own steps are not in the Chat.
   expect(screen.queryByText(/x-api-key/)).toBeNull();
   expect(screen.queryByText(/The key lookup returns early/)).toBeNull();
 });
@@ -140,16 +159,19 @@ test("running, failed, stopped, lost and resumed rows say so in their suffix", a
   );
   cleanup();
   await open(subAgentFixtures().stopped);
+  expandFoldedTurn();
   expect(rowText(/^Sub-agent Find limiter bypasses, stopped/)).toMatch(
     /Find limiter bypasses.* · Stopped/,
   );
   cleanup();
   await open(subAgentFixtures().lost);
+  expandFoldedTurn();
   expect(rowText(/^Sub-agent Find limiter bypasses, contact lost/)).toMatch(
     /Find limiter bypasses.* · Contact lost/,
   );
   cleanup();
   await open(subAgentFixtures().resumed);
+  expandFoldedTurn();
   expect(
     screen
       .getAllByRole("button", { name: /^Sub-agent Find limiter bypasses/ })
@@ -160,6 +182,7 @@ test("running, failed, stopped, lost and resumed rows say so in their suffix", a
   ]);
   cleanup();
   await open(failedChat());
+  expandFoldedTurn();
   expect(rowText(/^Sub-agent Review the retry backoff, failed/)).toMatch(
     /Review the retry backoff.* · Failed/,
   );
@@ -167,6 +190,7 @@ test("running, failed, stopped, lost and resumed rows say so in their suffix", a
 
 test("Antigravity's sub-agent shows its duration when it finishes", async () => {
   await open(antigravityChat());
+  expandFoldedTurn();
   expect(
     row(/^Sub-agent Scan the session routes, finished, 2m/).closest(
       ".chat-subagent-row",
@@ -205,6 +229,7 @@ test("only direct sub-agents are rows in Main Chat and their count includes ever
 
 test("Enter opens a sub-agent's view: the path back, the brief, its own work and no composer", async () => {
   await open(subAgentFixtures().finished);
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
   const heading = await screen.findByRole("heading", {
     name: "Find limiter bypasses",
@@ -237,6 +262,7 @@ test("Enter opens a sub-agent's view: the path back, the brief, its own work and
 
 test("a brief that the pane later narrows past four lines offers Show more", async () => {
   await open(subAgentFixtures().finished);
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
   await screen.findByRole("heading", { name: "Find limiter bypasses" });
   expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
@@ -284,27 +310,32 @@ test("Back, Esc and Cmd+[ return to the Chat with the row focused, and Esc stops
 test("how a sub-agent ended is said under its last words", async () => {
   const states = subAgentFixtures();
   await open(states.stopped);
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
   await screen.findByRole("heading", { name: "Find limiter bypasses" });
   expect(screen.getByText("You stopped it.")).toBeTruthy();
   expect(screen.getByRole("button", { name: /^Stopped after/ })).toBeTruthy();
   cleanup();
   await open(states.stopped);
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Check limiter test coverage/));
   await screen.findByRole("heading", { name: "Check limiter test coverage" });
   expect(screen.getByText("The main agent stopped it.")).toBeTruthy();
   cleanup();
   await open(states.stoppedByTicketd);
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
   await screen.findByRole("heading", { name: "Find limiter bypasses" });
   expect(screen.getByText("Stopped when Chat was turned off.")).toBeTruthy();
   cleanup();
   await open(states.stoppedByTicketd);
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Check limiter test coverage/));
   await screen.findByRole("heading", { name: "Check limiter test coverage" });
   expect(screen.getByText("ticketd stopped it.")).toBeTruthy();
   cleanup();
   await open(states.lost);
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
   await screen.findByRole("heading", { name: "Find limiter bypasses" });
   expect(
@@ -317,6 +348,7 @@ test("how a sub-agent ended is said under its last words", async () => {
   ).toBeTruthy();
   cleanup();
   await open(failedChat());
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Review the retry backoff/));
   await screen.findByRole("heading", { name: "Review the retry backoff" });
   expect(screen.getByRole("button", { name: /^Failed after/ })).toBeTruthy();
@@ -380,6 +412,7 @@ test("a nested sub-agent opens from its parent's view with the whole path back, 
 
 test("Antigravity's view shows its reply with no limits banner", async () => {
   await open(antigravityChat());
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Scan the session routes/));
   await screen.findByRole("heading", { name: "Scan the session routes" });
   expect(
@@ -409,6 +442,7 @@ test("a harness declaring no sub-agent text or end shows its limits banner and t
     },
   };
   await open(limited);
+  expandFoldedTurn();
   expect(
     row(/^Sub-agent Scan the session routes, ended with the turn/).closest(
       ".chat-subagent-row",
@@ -493,6 +527,7 @@ test("a sub-agent row renders up to 2 sibling Ticket anchors and a +N overflow p
   };
   const opened: string[] = [];
   await open(chat, (reference) => opened.push(reference));
+  expandFoldedTurn();
 
   const rowButton = row(/^Sub-agent Find limiter bypasses/);
   const rowContainer = rowButton.closest(".chat-subagent-row") as HTMLElement;
@@ -580,6 +615,7 @@ test("SubAgentView displays linked Ticket chips with trashed state, × unlink, a
   const setLinkSpy = vi.spyOn(client, "setSubAgentTicketLink");
 
   // Agent with 0 linked tickets omits the header strip cleanly.
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Check limiter test coverage/));
   await screen.findByRole("heading", { name: "Check limiter test coverage" });
   expect(screen.queryByRole("group", { name: "Linked tickets" })).toBeNull();
@@ -587,6 +623,7 @@ test("SubAgentView displays linked Ticket chips with trashed state, × unlink, a
   await screen.findByRole("heading", { name: "Review the rate limiter" });
 
   // Agent with linked tickets shows all clickable chips + sibling × unlink buttons.
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
   await screen.findByRole("heading", { name: "Find limiter bypasses" });
 
@@ -677,6 +714,7 @@ test("SubAgentView immediately displays an unlinked Ticket again if re-added via
   };
   const client = await open(chat);
 
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
   await screen.findByRole("heading", { name: "Find limiter bypasses" });
 
@@ -813,6 +851,7 @@ test("SubAgentView serializes Undo behind an in-flight unlink so backend order s
     },
   );
 
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
   await screen.findByRole("heading", { name: "Find limiter bypasses" });
   const group = screen.getByRole("group", { name: "Linked tickets" });
@@ -897,6 +936,7 @@ test("SubAgentView restores focus to the reappearing control when unlink or Undo
     },
   );
 
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
   await screen.findByRole("heading", { name: "Find limiter bypasses" });
   const initialGroup = screen.getByRole("group", { name: "Linked tickets" });
@@ -975,6 +1015,7 @@ test("SubAgentView keeps Ticket chip visible and free of suppression notice when
     return undoPromise;
   });
 
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
   await screen.findByRole("heading", { name: "Find limiter bypasses" });
   const group = screen.getByRole("group", { name: "Linked tickets" });
@@ -1059,6 +1100,7 @@ test("SubAgentView marks the Ticket chip open beside the Chat with aria-current"
     }),
   );
   await screen.findByRole("heading", { name: chat.chat.title });
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
   await screen.findByRole("heading", { name: "Find limiter bypasses" });
 
@@ -1117,6 +1159,7 @@ test("SubAgentView does not resurrect a failed-unlink chip after the Chat remove
     },
   );
 
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
   await screen.findByRole("heading", { name: "Find limiter bypasses" });
 
@@ -1192,6 +1235,7 @@ test("SubAgentView keeps a newer Ticket's Undo action intact when an older Undo 
     },
   );
 
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
   await screen.findByRole("heading", { name: "Find limiter bypasses" });
 
@@ -1290,6 +1334,7 @@ test("SubAgentView shows pending wording until confirmed and keeps an undone chi
       }),
   );
 
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
   await screen.findByRole("heading", { name: "Find limiter bypasses" });
 
@@ -1415,6 +1460,7 @@ test("SubAgentView does not steal focus from another Ticket when a background un
     },
   );
 
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
   await screen.findByRole("heading", { name: "Find limiter bypasses" });
 
@@ -1519,6 +1565,7 @@ test("SubAgentView serializes link writes across view unmount and remount for th
   );
 
   // Mount 1 clicks unlink, then navigates away before it finishes.
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
   await screen.findByRole("heading", { name: "Find limiter bypasses" });
   fireEvent.click(
@@ -1533,6 +1580,7 @@ test("SubAgentView serializes link writes across view unmount and remount for th
 
   // Mount 2 re-opens while the first unlink is still pending, clicks unlink then Undo:
   // new writes must wait for Mount 1's unlink rather than committing out of order.
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
   await screen.findByRole("heading", { name: "Find limiter bypasses" });
   fireEvent.click(
@@ -1615,6 +1663,7 @@ test("SubAgentView retains pending Undo overlay when another Ticket changes befo
       }),
   );
 
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
   await screen.findByRole("heading", { name: "Find limiter bypasses" });
 
@@ -1716,6 +1765,7 @@ test("SubAgentView keeps pending Undo banner across an external re-link until un
     await unlinkDone;
   });
 
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
   await screen.findByRole("heading", { name: "Find limiter bypasses" });
 
@@ -1826,6 +1876,7 @@ test("SubAgentView skips queued sub-agent link writes after Workspace replacemen
     }),
   );
   await screen.findByRole("heading", { name: chat.chat.title });
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
   await screen.findByRole("heading", { name: "Find limiter bypasses" });
 
@@ -1919,6 +1970,7 @@ test("SubAgentView moves focus to surviving Undo control when rollback removes a
     }),
   );
   await screen.findByRole("heading", { name: chat.chat.title });
+  expandFoldedTurn();
   fireEvent.click(row(/^Sub-agent Find limiter bypasses/));
   await screen.findByRole("heading", { name: "Find limiter bypasses" });
 
