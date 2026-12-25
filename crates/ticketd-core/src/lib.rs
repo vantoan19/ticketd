@@ -7,10 +7,15 @@ pub use search::{
 };
 mod artifact_discovery;
 mod artifact_heads;
+mod artifact_library;
 mod artifact_links;
 mod artifacts;
 pub use artifact_discovery::{
     ArtifactDiscovery, ArtifactLookup, ArtifactLookupOutcome, ArtifactMatch, ArtifactMatchKind,
+};
+pub use artifact_library::{
+    ArtifactLibraryEntry, ArtifactLibraryFilters, ArtifactLibraryPage, ArtifactLibraryQuery,
+    ArtifactLibraryView, ArtifactPlanLink, ArtifactProject, ArtifactThumbnail, ArtifactTicketLink,
 };
 pub use artifact_links::{
     ArtifactCandidate, ArtifactOwner, ArtifactPin, ArtifactReference, ArtifactReferenceOwner,

@@ -89,6 +89,13 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::PlanTicketMove,
     );
 
+    // The Artifact library.
+    export!(
+        core::ArtifactLibraryQuery,
+        core::ArtifactLibraryPage,
+        core::ArtifactLibraryFilters,
+    );
+
     // Sources, GitHub, and refresh events.
     export!(
         BridgeFailure,

@@ -3,6 +3,7 @@
 mod command_dispatch;
 
 mod agent_skills;
+mod artifact_commands;
 mod attachment_commands;
 mod attachment_media;
 mod automation_commands;
