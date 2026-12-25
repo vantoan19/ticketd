@@ -1,3 +1,4 @@
+import { useSaveAsArtifact } from "@/features/artifacts/save-as-artifact";
 import { useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -151,7 +152,9 @@ export function AttachmentRow({
       run();
     } else setTimeout(run, 0);
   };
+  const saveAsArtifact = useSaveAsArtifact()(file);
   const rows: AttachmentActions = {
+    saveAsArtifact,
     onOpen: fromMenu(onOpen),
     rename: fromMenu(onRename),
     ...libraryFileActions(file, false, {
