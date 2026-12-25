@@ -173,6 +173,7 @@ import { useChatAgents } from "@/features/chats/use-chat-agents";
 import { AgentChatContext } from "@/features/chats/agent-chat-context";
 import { agentIssue, type AgentIssue } from "@/features/chats/agent-issue";
 import { AgentSettingsMenu } from "@/features/chats/AgentSettingsMenu";
+import { AgentWorking } from "@/features/chats/AgentWorking";
 import { ContinuedLink } from "@/features/chats/ContinuedLink";
 import { useAgentChatParts } from "@/features/chats/agent-chat-parts";
 import type { ComposerMentions } from "@/features/chats/ComposerField";
@@ -2046,6 +2047,15 @@ function Conversation({
                   // sections split by hairlines on one 16px inner edge. The top part
                   // glides as one block when something arrives or leaves.
                   <div className="chat-tray" ref={setTray}>
+                    {discussion &&
+                      chatAgents?.answering &&
+                      turnRuns(chat) &&
+                      pending.length === 0 && (
+                        <AgentWorking
+                          agent={chatAgents.answering}
+                          onStop={canStopFromComposer ? stop : undefined}
+                        />
+                      )}
                     {(() => {
                       // T-UB837 (variant B): what still runs floats as one pill per
                       // kind just above the composer, so the composer never moves.
@@ -2184,6 +2194,8 @@ function Conversation({
                           words === `Message ${name}` ||
                           words === `Queue for ${name}`;
                         if (!plain) return words;
+                        if (discussion && chat.activity === "failed")
+                          return `Write to ${name}…`;
                         return lastInput
                           ? `Reply to ${name}…`
                           : `Message ${name}…`;
@@ -3470,7 +3482,7 @@ export function ChatDetail({
               {!heading && headerHandle && (
                 <span className="chat-recipient">@{headerHandle}</span>
               )}
-              {headerWorking && (
+              {headerWorking && !onDiscussion && (
                 <span
                   className="chat-head-status"
                   role="status"

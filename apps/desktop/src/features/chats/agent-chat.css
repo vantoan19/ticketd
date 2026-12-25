@@ -583,3 +583,55 @@
 .chat-turn-unit[data-cut] .chat-line {
   display: none;
 }
+
+/* An answer that broke: its card sits under the words it got to. */
+.chat-col > .agent-issue[data-tone="failed"] {
+  margin-inline-start: 32px;
+}
+.chat-col:has(> .agent-issue[data-tone="failed"]) .step-error-box {
+  display: none;
+}
+.chat-you-box:has(.chat-asked) {
+  max-width: 82%;
+}
+
+/* While the Agent answers: one line says so and stops it, so the box drops its
+   own stop and the reading its shimmer. */
+.agent-working {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-working > span[role="status"] {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.agent-working button {
+  color: var(--foreground);
+}
+.agent-working-spin {
+  display: inline-flex;
+  animation: agent-working-turn 1s linear infinite;
+}
+@keyframes agent-working-turn {
+  to {
+    rotate: 1turn;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-working-spin {
+    animation: none;
+  }
+}
+.chat-composer[data-discussion] button:has(> .chat-stop-mark) {
+  display: none;
+}
+.chat-pane:has(.chat-composer[data-discussion]) .chat-working {
+  display: none;
+}
