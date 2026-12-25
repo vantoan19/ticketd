@@ -23,9 +23,9 @@ use crate::unattended::ObservedEnd;
 const ADMISSION_RETRY: Duration = Duration::from_millis(125);
 
 /// Bounded busy wait for saving a person's Chat input so brief same-process writes
-/// (such as another Chat's `synchronous = FULL` journal commit on Windows) settle
+/// (such as another Chat's `synchronous = FULL` journal commit on loaded disks) settle
 /// cleanly while prolonged external Workspace locks still fail promptly.
-const SEND_INPUT_BUSY_TIMEOUT: Duration = Duration::from_millis(150);
+const SEND_INPUT_BUSY_TIMEOUT: Duration = Duration::from_millis(400);
 const INPUT_CHECKOUT_TIMEOUT: Duration = Duration::from_millis(700);
 /// How long a write that no person waits on may wait for its checkout to start: the
 /// Workspace's own busy wait, so a loaded computer does not fail what nobody retries.

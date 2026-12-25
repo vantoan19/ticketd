@@ -843,11 +843,21 @@ export function TicketWorkspaceView({
         : null,
     [mainTabs.registry, scopedPlan],
   );
-  const planTabsPanelOpen = planMainObjectActive && sharedPanel.open;
   const planPanelWidth = clampTabsPanelWidth(
     sharedPanel.width,
     planLayoutWidth,
   );
+  const planTabsLayout = useRecordTabsLayout({
+    store: planMainObjectActive ? planTabStore : null,
+    open: planMainObjectActive && sharedPanel.open,
+    canvasWidth: planLayoutWidth,
+    panelWidth: planPanelWidth,
+    mainRef: planMainRef,
+    setPanelOpen: mainTabs.registry.setPanelOpen,
+    preserveOpenerOnReopen: true,
+  });
+  const planTabsPanelOpen = planTabsLayout.open;
+  const planTabsExpanded = planTabsLayout.expanded;
   const planOwnerKey = scopedPlan ? mainObjectKey("plan", scopedPlan.id) : null;
   const {
     detailsDocked: planDetailsDocked,
@@ -974,16 +984,6 @@ export function TicketWorkspaceView({
       openTicketFromPlan(reference, options);
     },
   );
-  const planTabsLayout = useRecordTabsLayout({
-    store: planTabStore,
-    open: planTabsPanelOpen,
-    canvasWidth: planLayoutWidth,
-    panelWidth: planPanelWidth,
-    mainRef: planMainRef,
-    closePanel: () => mainTabs.registry.setPanelOpen(false),
-    preserveOpenerOnReopen: true,
-  });
-  const planTabsExpanded = planTabsLayout.expanded;
   useBackLayer(
     planMainObjectActive &&
       (planTabsExpanded || (planDetailsOpen && planDetailsDocked)),
@@ -1124,7 +1124,7 @@ export function TicketWorkspaceView({
         onToggleDetails: togglePlanDetails,
         tabsOpen: planTabsPanelOpen,
         tabsRunningTerminal: planTabsRunningTerminal,
-        onToggleTabs: () => mainTabs.registry.togglePanel(),
+        onToggleTabs: planTabsLayout.togglePanel,
       })}
     />
   );
@@ -1603,7 +1603,7 @@ export function TicketWorkspaceView({
           returnTo={planTabsLayout.singlePane ? "Plan" : undefined}
           onToggleExpand={planTabsLayout.toggle}
           onRestoreExpanded={planTabsLayout.restore}
-          onOpenPanel={() => mainTabs.registry.setPanelOpen(true)}
+          onOpenPanel={planTabsLayout.openPanel}
         />
       )}
     </div>

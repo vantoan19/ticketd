@@ -170,6 +170,19 @@ impl Fixture {
         panic!("the context record was never written");
     }
 
+    /// Waits for background journal saves to finish without advancing a paused Tokio clock.
+    async fn wait_for_saved(&self) {
+        let mut changed = self.host.changed();
+        while self
+            .host
+            .live()
+            .get(&self.chat.id)
+            .is_some_and(|live| live.saving)
+        {
+            changed.changed().await.unwrap();
+        }
+    }
+
     fn message(&self, id: &str) -> ChatMessage {
         self.items()
             .into_iter()
@@ -979,7 +992,9 @@ async fn workspace_contention_rejects_queue_input_promptly_and_the_same_request_
         f.host
             .send(&f.chat.id, Some("queue-command"), "second", SendMode::Queue)
     };
-    let failure = tokio::time::timeout(Duration::from_secs(1), queue())
+    // Well below WORKSPACE_BUSY_TIMEOUT (10s), with headroom above
+    // INPUT_CHECKOUT_TIMEOUT (700ms) + SEND_INPUT_BUSY_TIMEOUT (400ms) on loaded CI VMs.
+    let failure = tokio::time::timeout(Duration::from_secs(3), queue())
         .await
         .expect("a busy Workspace does not hold the Chat actor")
         .unwrap_err();
@@ -4350,6 +4365,7 @@ async fn a_discarded_message_is_never_sent_even_when_its_rejection_arrives_late(
         },
     })
     .await;
+    f.wait_for_saved().await;
     f.host.resume_queue(&f.chat.id).await.unwrap();
     tokio::time::sleep(Duration::from_secs(3_600)).await;
 
@@ -7882,6 +7898,7 @@ async fn a_permission_restart_without_a_native_session_retires_the_old_runtime()
 
     answer.send(SettingOutcome::ReopenSession).unwrap();
     settle().await;
+    f.wait_for_saved().await;
 
     f.send("second").await;
     assert_eq!(f.submits().len(), 1);
