@@ -7,7 +7,7 @@ use serde::Serialize;
 use crate::{
     Artifact, ArtifactLookup, ArtifactMatchKind, ArtifactRevision, ArtifactSave, ArtifactSource,
     ArtifactType, AttachmentHome, Error, NewArtifactMember, Workspace,
-    artifact_links::ArtifactReference,
+    artifact_links::{ArtifactReference, ArtifactTarget},
 };
 
 use super::suggest;
@@ -46,6 +46,19 @@ pub struct ArtifactViewLink {
     pub record: String,
     /// The ticket reference, Plan name or Document title.
     pub label: String,
+    /// The version the link pins; absent when it follows current.
+    pub pinned: Option<ArtifactViewPin>,
+    /// Added as a link, so it can be removed here. A link written in the record's text
+    /// is removed by editing the text.
+    pub removable: bool,
+}
+
+/// The version a link pins.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ArtifactViewPin {
+    pub version_id: String,
+    pub number: u32,
 }
 
 /// The most recently approved version.
@@ -207,15 +220,30 @@ impl Workspace {
             })
             .collect::<Result<Vec<_>, Error>>()?;
         let mut links: Vec<ArtifactViewLink> = Vec::new();
-        for ArtifactReference { owner, .. } in self.artifact_references(&id)? {
+        for ArtifactReference {
+            owner,
+            via,
+            pinned_version_id,
+            target,
+            ..
+        } in self.artifact_references(&id)?
+        {
             let kind = match owner.kind.as_str() {
                 "ticket" | "plan" | "document" => owner.kind.as_str(),
                 _ => continue,
             };
-            if links
-                .iter()
-                .any(|link| link.kind == kind && link.record == owner.record)
-            {
+            let pinned = pinned_version_id.and_then(|version_id| match target {
+                ArtifactTarget::Version { number, .. }
+                | ArtifactTarget::Released { number, .. } => {
+                    Some(ArtifactViewPin { version_id, number })
+                }
+                ArtifactTarget::Unresolved { .. } | ArtifactTarget::Missing => None,
+            });
+            let removable = via == "link";
+            if let Some(link) = links.iter_mut().find(|link| {
+                link.kind == kind && link.record == owner.record && link.pinned == pinned
+            }) {
+                link.removable |= removable;
                 continue;
             }
             if let Some(label) = link_label(&self.connection, kind, &owner.record)? {
@@ -223,6 +251,8 @@ impl Workspace {
                     kind: kind.to_owned(),
                     record: owner.record,
                     label,
+                    pinned,
+                    removable,
                 });
             }
         }

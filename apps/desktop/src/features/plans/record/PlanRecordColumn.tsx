@@ -1,3 +1,4 @@
+import { LinkedArtifacts } from "@/features/artifacts/organize/LinkedArtifacts";
 import {
   useEffect,
   useEffectEvent,
@@ -233,6 +234,7 @@ export function PlanRecordColumn({
             fileRequest={fileRequest}
             onChanged={refresh}
           />
+          <LinkedArtifacts owner={{ kind: "plan", record: planId }} />
           <PlanActivity
             planId={planId}
             archived={view.plan.archived}

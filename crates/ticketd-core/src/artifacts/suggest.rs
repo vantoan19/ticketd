@@ -267,7 +267,9 @@ fn proposal(
 }
 
 /// Managed Files that are intact and in no Artifact, oldest first.
-fn candidates(tx: &Connection) -> Result<Vec<FileCandidate>, Error> {
+/// `read_contents` compares the bytes of look-alike revisions. Without it they are taken
+/// for copies, so that counting never reads a File.
+fn candidates(tx: &Connection, read_contents: bool) -> Result<Vec<FileCandidate>, Error> {
     let mut statement = tx.prepare(&format!(
         "SELECT {} FROM attachments a
          WHERE a.kind='local_snapshot' AND a.quarantined=0 AND a.purge_state='retained'
@@ -285,7 +287,7 @@ fn candidates(tx: &Connection) -> Result<Vec<FileCandidate>, Error> {
     for file in files {
         let mut history = attachment_revisions::history(tx, &file)?;
         history.retain(|revision| revision.ensure_available().is_ok());
-        drop_copies(tx, &file, &mut history);
+        drop_copies(tx, &file, &mut history, read_contents);
         history.sort_by(|a, b| {
             (&a.entry.saved_at, a.entry.current).cmp(&(&b.entry.saved_at, b.entry.current))
         });
@@ -313,7 +315,12 @@ fn candidates(tx: &Connection) -> Result<Vec<FileCandidate>, Error> {
 
 /// Keeping a version copies its bytes into a second revision. That is not another step of
 /// the File's history, so only the current or first of identical revisions stays.
-fn drop_copies(tx: &Connection, file: &Attachment, history: &mut Vec<FileRevision>) {
+fn drop_copies(
+    tx: &Connection,
+    file: &Attachment,
+    history: &mut Vec<FileRevision>,
+    read_contents: bool,
+) {
     history.sort_by_key(|revision| !revision.entry.current);
     let alike = |a: &FileRevision, b: &FileRevision| {
         a.entry.size_bytes == b.entry.size_bytes && a.entry.filename == b.entry.filename
@@ -329,7 +336,10 @@ fn drop_copies(tx: &Connection, file: &Attachment, history: &mut Vec<FileRevisio
         let copy = history[..index]
             .iter()
             .filter(|earlier| alike(earlier, revision))
-            .any(|earlier| digest(earlier).is_some_and(|sha256| digest(revision) == Some(sha256)));
+            .any(|earlier| {
+                !read_contents
+                    || digest(earlier).is_some_and(|sha256| digest(revision) == Some(sha256))
+            });
         if copy {
             history.remove(index);
         } else {
@@ -402,7 +412,8 @@ fn owners(tx: &Connection, files: &[FileCandidate]) -> Result<Ownership, Error> 
 }
 
 /// Keeps the owners the caller asked about. `None` keeps every File, owned or not.
-type Filter = Option<Box<dyn Fn(&OwnerKey, &Owner) -> bool>>;
+type Keep = dyn Fn(&OwnerKey, &Owner) -> bool;
+type Filter = Option<Box<Keep>>;
 
 impl Workspace {
     fn owner_filter(&self, scope: &ArtifactSuggestionScope) -> Result<Filter, Error> {
@@ -450,124 +461,197 @@ impl Workspace {
     ) -> Result<ArtifactSuggestions, Error> {
         let filter = self.owner_filter(scope)?;
         crate::read_scope::run(&self.connection, |tx| {
-            let files = candidates(tx)?;
-            let (by_file, known) = owners(tx, &files)?;
             let mut suggestions = ArtifactSuggestions {
                 proposals: Vec::new(),
                 uncertain: Vec::new(),
             };
-            let alone = |file| [Slot { files: vec![file] }];
-            let mut owned = BTreeMap::<&OwnerKey, Vec<&FileCandidate>>::new();
-            for file in &files {
-                let owners = by_file.get(&file.id).map_or(&[][..], Vec::as_slice);
-                if filter.as_ref().is_some_and(|keep| {
-                    !owners
-                        .iter()
-                        .any(|key| known.get(key).is_some_and(|owner| keep(key, owner)))
-                }) {
-                    continue;
+            walk(tx, filter.as_deref(), true, &mut |group| {
+                let found = proposal(
+                    tx,
+                    group.owner,
+                    group.slots,
+                    group.name,
+                    group.reason.into(),
+                )?;
+                if group.certain {
+                    suggestions.proposals.push(found);
+                } else {
+                    suggestions.uncertain.push(found);
                 }
-                match owners {
-                    [owner] => owned.entry(owner).or_default().push(file),
-                    [] => suggestions.uncertain.push(proposal(
-                        tx,
-                        None,
-                        &alone(file),
-                        None,
-                        "no ticket, Plan or Document gives it context".into(),
-                    )?),
-                    _ => suggestions.uncertain.push(proposal(
-                        tx,
-                        None,
-                        &alone(file),
-                        None,
-                        "linked to more than one ticket or Plan".into(),
-                    )?),
-                }
-            }
-            for (key, files) in owned {
-                let Some(owner) = known.get(key) else {
-                    continue;
-                };
-                let context = Some((key, owner));
-                // Deliverable name -> format -> that member's Files.
-                let mut named = BTreeMap::<String, BTreeMap<String, Vec<&FileCandidate>>>::new();
-                for file in files {
-                    let base = base_name(&file.filename).to_lowercase();
-                    let name = if is_generic(&base) {
-                        format!("\u{0}{}", file.id)
-                    } else {
-                        base
-                    };
-                    named
-                        .entry(name)
-                        .or_default()
-                        .entry(split_name(&file.filename).1.to_lowercase())
-                        .or_default()
-                        .push(file);
-                }
-                let mut lone = Vec::new();
-                for formats in named.into_values() {
-                    let slots: Vec<_> = formats.into_values().map(|files| Slot { files }).collect();
-                    let revisions: usize = slots
-                        .iter()
-                        .flat_map(|slot| &slot.files)
-                        .map(|file| file.revisions.len())
-                        .sum();
-                    if let [slot] = slots.as_slice()
-                        && revisions == 1
-                    {
-                        lone.extend(slot.files.iter().copied());
-                        continue;
-                    }
-                    let reason = if slots.len() > 1 {
-                        "Files with the same name in different formats"
-                    } else if slots[0].files.len() > 1 {
-                        "similar names on the same owner"
-                    } else {
-                        "saved revisions of one File"
-                    };
-                    suggestions
-                        .proposals
-                        .push(proposal(tx, context, &slots, None, reason.into())?);
-                }
-                let shared: BTreeSet<&String> = lone
-                    .iter()
-                    .flat_map(|file| &file.tags)
-                    .filter(|tag| !STATUS_TAGS.contains(&tag.to_lowercase().as_str()))
-                    .collect();
-                for tag in shared {
-                    if lone.iter().filter(|file| file.tags.contains(tag)).count() < 2 {
-                        continue;
-                    }
-                    let (tagged, rest): (Vec<_>, Vec<_>) =
-                        lone.into_iter().partition(|file| file.tags.contains(tag));
-                    lone = rest;
-                    let slots: Vec<_> = tagged
-                        .into_iter()
-                        .map(|file| Slot { files: vec![file] })
-                        .collect();
-                    suggestions.uncertain.push(proposal(
-                        tx,
-                        context,
-                        &slots,
-                        Some(title(tag)),
-                        format!("only the tag '{tag}' connects these Files"),
-                    )?);
-                }
-                for file in lone {
-                    suggestions.uncertain.push(proposal(
-                        tx,
-                        context,
-                        &alone(file),
-                        None,
-                        "a single saved File".into(),
-                    )?);
-                }
-            }
+                Ok(())
+            })?;
             Ok(suggestions)
         })
     }
+}
+
+/// How many Files the proposals of the whole Workspace would group. Reads no contents.
+pub(super) fn proposed_files(tx: &Connection) -> Result<usize, Error> {
+    let mut files = BTreeSet::new();
+    walk(tx, None, false, &mut |group| {
+        if group.certain {
+            files.extend(
+                group
+                    .slots
+                    .iter()
+                    .flat_map(|slot| &slot.files)
+                    .map(|file| file.id.clone()),
+            );
+        }
+        Ok(())
+    })?;
+    Ok(files.len())
+}
+
+/// Files that belong together, before they are written as a proposal.
+struct Group<'a, 'b> {
+    owner: Option<(&'b OwnerKey, &'b Owner)>,
+    slots: &'b [Slot<'a>],
+    name: Option<String>,
+    reason: &'b str,
+    /// Proposed for grouping; otherwise the Files stay out unless a person adds them.
+    certain: bool,
+}
+
+type Sink<'s> = dyn FnMut(Group<'_, '_>) -> Result<(), Error> + 's;
+
+fn uncertain(
+    sink: &mut Sink<'_>,
+    owner: Option<(&OwnerKey, &Owner)>,
+    slots: &[Slot<'_>],
+    name: Option<String>,
+    reason: &str,
+) -> Result<(), Error> {
+    sink(Group {
+        owner,
+        slots,
+        name,
+        reason,
+        certain: false,
+    })
+}
+
+/// Sort every File that is in no Artifact into groups.
+fn walk(
+    tx: &Connection,
+    filter: Option<&Keep>,
+    read_contents: bool,
+    sink: &mut Sink<'_>,
+) -> Result<(), Error> {
+    let files = candidates(tx, read_contents)?;
+    let (by_file, known) = owners(tx, &files)?;
+    let alone = |file| [Slot { files: vec![file] }];
+    let mut certain = Vec::new();
+    let mut owned = BTreeMap::<&OwnerKey, Vec<&FileCandidate>>::new();
+    for file in &files {
+        let owners = by_file.get(&file.id).map_or(&[][..], Vec::as_slice);
+        if filter.is_some_and(|keep| {
+            !owners
+                .iter()
+                .any(|key| known.get(key).is_some_and(|owner| keep(key, owner)))
+        }) {
+            continue;
+        }
+        match owners {
+            [owner] => owned.entry(owner).or_default().push(file),
+            [] => uncertain(
+                sink,
+                None,
+                &alone(file),
+                None,
+                "no ticket, Plan or Document gives it context",
+            )?,
+            _ => uncertain(
+                sink,
+                None,
+                &alone(file),
+                None,
+                "linked to more than one ticket or Plan",
+            )?,
+        }
+    }
+    for (key, files) in owned {
+        let Some(owner) = known.get(key) else {
+            continue;
+        };
+        let context = Some((key, owner));
+        // Deliverable name -> format -> that member's Files.
+        let mut named = BTreeMap::<String, BTreeMap<String, Vec<&FileCandidate>>>::new();
+        for file in files {
+            let base = base_name(&file.filename).to_lowercase();
+            let name = if is_generic(&base) {
+                format!("\u{0}{}", file.id)
+            } else {
+                base
+            };
+            named
+                .entry(name)
+                .or_default()
+                .entry(split_name(&file.filename).1.to_lowercase())
+                .or_default()
+                .push(file);
+        }
+        let mut lone = Vec::new();
+        for formats in named.into_values() {
+            let slots: Vec<_> = formats.into_values().map(|files| Slot { files }).collect();
+            let revisions: usize = slots
+                .iter()
+                .flat_map(|slot| &slot.files)
+                .map(|file| file.revisions.len())
+                .sum();
+            if let [slot] = slots.as_slice()
+                && revisions == 1
+            {
+                lone.extend(slot.files.iter().copied());
+                continue;
+            }
+            let reason = if slots.len() > 1 {
+                "Files with the same name in different formats"
+            } else if slots[0].files.len() > 1 {
+                "similar names on the same owner"
+            } else {
+                "saved revisions of one File"
+            };
+            certain.push((key, owner, slots, reason));
+        }
+        let shared: BTreeSet<&String> = lone
+            .iter()
+            .flat_map(|file| &file.tags)
+            .filter(|tag| !STATUS_TAGS.contains(&tag.to_lowercase().as_str()))
+            .collect();
+        for tag in shared {
+            if lone.iter().filter(|file| file.tags.contains(tag)).count() < 2 {
+                continue;
+            }
+            let (tagged, rest): (Vec<_>, Vec<_>) =
+                lone.into_iter().partition(|file| file.tags.contains(tag));
+            lone = rest;
+            let slots: Vec<_> = tagged
+                .into_iter()
+                .map(|file| Slot { files: vec![file] })
+                .collect();
+            uncertain(
+                sink,
+                context,
+                &slots,
+                Some(title(tag)),
+                &format!("only the tag '{tag}' connects these Files"),
+            )?;
+        }
+        for file in lone {
+            uncertain(sink, context, &alone(file), None, "a single saved File")?;
+        }
+    }
+    for (key, owner, slots, reason) in certain {
+        sink(Group {
+            owner: Some((key, owner)),
+            slots: &slots,
+            name: None,
+            reason,
+            certain: true,
+        })?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@ use std::{
 };
 
 pub(crate) mod grouping;
+pub(crate) mod older;
 mod suggest;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -41,7 +42,7 @@ pub use release::{
 pub use review::{ArtifactAcceptance, ArtifactAvailability, ArtifactReview, MissingArtifactMember};
 pub use view::{
     ArtifactContinuation, ArtifactSaveOptions, ArtifactView, ArtifactViewApproval,
-    ArtifactViewFile, ArtifactViewLink, ArtifactViewVersion,
+    ArtifactViewFile, ArtifactViewLink, ArtifactViewPin, ArtifactViewVersion,
 };
 
 pub(crate) const STORAGE: Storage = Storage {

@@ -32,6 +32,7 @@ import {
   type MarkdownBlockRange,
 } from "./block-ranges";
 import {
+  ArtifactNavigation,
   DocumentNavigation,
   PlanNavigation,
 } from "@/features/documents/navigation";
@@ -761,6 +762,7 @@ function MarkdownLink({ href, children, node }: DocumentLinkProps) {
   const { select, revision } = useContext(TicketNavigation);
   const openDocument = useContext(DocumentNavigation);
   const openPlan = useContext(PlanNavigation);
+  const openArtifact = useContext(ArtifactNavigation);
   const { requestChat } = useChatFeature();
   const replacement = useContext(AttachmentReplacement);
   const glyph = useContext(AttachmentCards);
@@ -831,6 +833,18 @@ function MarkdownLink({ href, children, node }: DocumentLinkProps) {
       <>{children}</>
     );
   }
+  if (href?.startsWith("ticketd://artifact/"))
+    return openArtifact ? (
+      <RecordChipMenu
+        label="Artifact link actions"
+        markdown={`[${nodeText(children)}](${href})`}
+        onOpen={() => openArtifact(href)}
+      >
+        <RecordLink onClick={() => openArtifact(href)}>{children}</RecordLink>
+      </RecordChipMenu>
+    ) : (
+      <>{children}</>
+    );
   if (href?.startsWith("ticketd://ticket/"))
     return select ? (
       <TicketReference

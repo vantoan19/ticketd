@@ -1,3 +1,4 @@
+import { LinkedArtifacts } from "@/features/artifacts/organize/LinkedArtifacts";
 import { instructionModeCopy } from "@/features/instructions/mode-copy";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
 import { useDialogPresence } from "@/components/ui/use-dialog-presence";
@@ -2415,6 +2416,9 @@ function RecoveredDocumentEditor({
               />
             </section>
           )}
+          {row && (
+            <LinkedArtifacts owner={{ kind: "document", record: row.id }} />
+          )}
         </DocumentRail>
       )}
       {since && !writing && !external && (
@@ -2809,6 +2813,9 @@ function RecoveredDocumentEditor({
                   }
                 />
               </section>
+            )}
+            {row && (
+              <LinkedArtifacts owner={{ kind: "document", record: row.id }} />
             )}
             {mentions.length > 0 && (
               <section aria-label="Mentions">

@@ -14,6 +14,8 @@ import {
   type ArtifactsPlace,
 } from "./artifacts-place";
 import { ArtifactViewer } from "./ArtifactViewer";
+import type { ArtifactTarget } from "./organize/artifact-record";
+import { useArtifactArrival } from "./organize/use-artifact-arrival";
 import { RefreshFailed } from "./RefreshFailed";
 import { SaveArtifactDialog } from "./SaveArtifactDialog";
 import { useArtifactWrite } from "./use-artifact-write";
@@ -37,9 +39,17 @@ export interface ArtifactsStore {
 export function ArtifactsPage({
   places,
   links,
+  record = null,
+  target = null,
+  onRecord,
 }: {
   places: ArtifactsStore;
   links: ArtifactLinkTargets;
+  /** The Artifact that Back, Forward or a link names for this step. */
+  record?: string | null;
+  target?: ArtifactTarget | null;
+  /** The open Artifact changed here; the step of the history takes it. */
+  onRecord?: (record: string | null) => void;
 }) {
   const [place, setPlace] = useState(
     () =>
@@ -50,6 +60,14 @@ export function ArtifactsPage({
   }, [places, place]);
   const change = (next: Partial<ArtifactsPlace>) =>
     setPlace((current) => ({ ...current, ...next }));
+
+  const entry = useArtifactArrival({
+    record,
+    target,
+    open: place.open,
+    onOpen: (open) => change({ open }),
+    onRecord,
+  });
 
   const { connect, width } = useContainerWidth();
   const narrow = width > 0 && width < ONE_PANE;
@@ -121,6 +139,7 @@ export function ArtifactsPage({
             <ArtifactViewer
               view={view.value}
               member={member}
+              entry={entry}
               details={place.details}
               expanded={place.expanded}
               narrow={narrow}

@@ -17,6 +17,7 @@ import { artifactVersionsRead } from "./artifact-reads";
 import { fileIcon, typeIcons } from "./artifact-words";
 import { ArtifactFilePreview } from "./ArtifactFilePreview";
 import { ArtifactStage } from "./ArtifactStage";
+import type { ViewerPlace } from "./viewer-place";
 
 function VersionPicker({
   view,
@@ -67,6 +68,7 @@ function VersionPicker({
 export function ArtifactViewer({
   view,
   member,
+  entry,
   details,
   expanded,
   narrow,
@@ -83,6 +85,8 @@ export function ArtifactViewer({
   view: ArtifactView;
   /** The File shown instead of the viewer, by name. */
   member: string | null;
+  /** The slide or range to open at, from a link. */
+  entry?: ViewerPlace | undefined;
   details: boolean;
   expanded: boolean;
   narrow: boolean;
@@ -167,7 +171,7 @@ export function ArtifactViewer({
         </div>
       ) : (
         <div className="artifact-stage">
-          <ArtifactStage view={view} />
+          <ArtifactStage view={view} entry={entry} />
         </div>
       )}
     </section>

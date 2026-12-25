@@ -4,9 +4,10 @@ use std::fs;
 
 use rusqlite::Connection;
 use ticketd_core::{
-    ArtifactEdit, ArtifactGroupingPlan, ArtifactOwner, ArtifactPin, ArtifactProposal,
-    ArtifactRevision, ArtifactSource, ArtifactSuggestionScope, ArtifactSuggestions, ArtifactType,
-    Attachment, GroupStatus, NewArtifactMember, UndoStatus, Workspace,
+    ArtifactEdit, ArtifactGroupingPlan, ArtifactOlderChoice, ArtifactOwner, ArtifactPin,
+    ArtifactProposal, ArtifactRevision, ArtifactSource, ArtifactSuggestionScope,
+    ArtifactSuggestions, ArtifactType, Attachment, GroupStatus, NewArtifactMember, UndoStatus,
+    Workspace,
 };
 
 struct Desk {
@@ -573,4 +574,51 @@ fn suggestions_can_be_limited_to_a_ticket_plan_or_project() {
             .suggest_artifact_groups(&ArtifactSuggestionScope::Project("missing".into()))
             .is_err()
     );
+}
+
+#[test]
+fn a_reviewed_group_takes_the_persons_files_and_order() {
+    let mut desk = Desk::new();
+    let ticket = desk.ticket();
+    desk.attached(&ticket, "checkout-v1.html", "one");
+    desk.attached(&ticket, "checkout-v2.html", "two");
+    desk.attached(&ticket, "checkout-v3.html", "three");
+    desk.attached(&ticket, "receipt.html", "receipt");
+
+    let count = desk.workspace.artifact_older_count().unwrap();
+    assert_eq!((count.files, count.grouped), (3, 0));
+    let review = desk.workspace.artifact_older_files().unwrap();
+    let group = &review.groups[0];
+    let extra = &group.uncertain[0];
+    assert_eq!(group.steps.len(), 3);
+    assert_eq!(extra.steps[0].filename, "receipt.html");
+
+    // Drop v2, keep v3 before v1, and add the uncertain File last.
+    let choice = ArtifactOlderChoice {
+        proposal: group.proposal.clone(),
+        title: "Checkout study".into(),
+        artifact_type: group.proposal.artifact_type,
+        steps: vec![
+            group.steps[2].clone(),
+            group.steps[0].clone(),
+            extra.steps[0].clone(),
+        ],
+        added: vec![extra.proposal.clone()],
+    };
+    let plan = ArtifactGroupingPlan::reviewed(vec![choice]).unwrap();
+    let result = desk.confirm(plan.proposals);
+
+    let group = &result.groups[0];
+    assert_eq!(group.status, GroupStatus::Created, "{:?}", group.reason);
+    let artifact = desk
+        .workspace
+        .artifact(group.artifact_id.as_deref().unwrap(), None)
+        .unwrap();
+    assert_eq!(artifact.title, "Checkout study");
+    assert_eq!(artifact.version.number, 3);
+    // The added File continues the member of its format.
+    assert_eq!(artifact.version.members.len(), 1);
+    assert_eq!(artifact.version.members[0].filename, "receipt.html");
+    let count = desk.workspace.artifact_older_count().unwrap();
+    assert_eq!((count.files, count.grouped), (0, 1));
 }
