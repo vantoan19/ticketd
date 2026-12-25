@@ -428,7 +428,7 @@ function Request({
     </div>
   );
   const titleContent = question ? (
-    request.owner && asker ? (
+    request.owner && asker?.open ? (
       <ApprovalTitle request={request} asker={asker} />
     ) : (
       requestLabel(request)
