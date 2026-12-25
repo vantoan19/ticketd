@@ -259,7 +259,7 @@ export function SettingsSearchResults() {
         <section className="settings-section">
           {/* Unboxed, like every view's no-match block. */}
           <EmptyState
-            icon={<DesktopIcon name="SearchX" />}
+            icon={<DesktopIcon name="SearchX" size="inherit" />}
             title={emptyCopy("settings-search", { query: needle }).title}
             description={emptyCopy("settings-search").sentence}
           />

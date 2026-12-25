@@ -1276,7 +1276,7 @@ export function Documents({
                 )
               : workWait.empty && (
                   <EmptyState
-                    icon={<DesktopIcon name="FileText" />}
+                    icon={<DesktopIcon name="FileText" size="inherit" />}
                     title={
                       filter
                         ? "No matching Documents"
@@ -1392,7 +1392,7 @@ export function Documents({
       </p>
       {tagSections.total === 0 && !tagTotalPartial && (
         <EmptyState
-          icon={<DesktopIcon name="SearchX" />}
+          icon={<DesktopIcon name="SearchX" size="inherit" />}
           title="No matching Documents"
           {...(searching &&
             !includeSupport &&
@@ -1557,7 +1557,7 @@ export function Documents({
           ) : (
             wait.empty && (
               <EmptyState
-                icon={<DesktopIcon name="FileText" />}
+                icon={<DesktopIcon name="FileText" size="inherit" />}
                 title={
                   filter ? "No matching Documents" : emptyCopy(emptyKey).title
                 }
@@ -1805,7 +1805,7 @@ export function Documents({
                   ) : (
                     trashWait.empty && (
                       <EmptyState
-                        icon={<DesktopIcon name="Trash2" />}
+                        icon={<DesktopIcon name="Trash2" size="inherit" />}
                         title={emptyCopy("documents-trash").title}
                         description={emptyCopy("documents-trash").sentence}
                         action={
@@ -1856,7 +1856,7 @@ export function Documents({
                     </p>
                   ) : searchWait.empty ? (
                     <EmptyState
-                      icon={<DesktopIcon name="SearchX" />}
+                      icon={<DesktopIcon name="SearchX" size="inherit" />}
                       title={`No Documents match “${query.trim()}”`}
                       description={
                         !includeSupport && hiddenMatches

@@ -63,7 +63,7 @@ export function ExistingAttachments({
         ) : loading ? null : !files.length ? (
           query ? (
             <EmptyState
-              icon={<DesktopIcon name="SearchX" />}
+              icon={<DesktopIcon name="SearchX" size="inherit" />}
               title={`No files match “${query}”`}
             />
           ) : (

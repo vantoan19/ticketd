@@ -885,7 +885,11 @@ function Library({
       hideTitle={false}
       leading={
         quarantined ? (
-          <ReturnCrumb origin="Files" onReturn={leaveQuarantine} />
+          <ReturnCrumb
+            origin="Files"
+            arrowSize={16}
+            onReturn={leaveQuarantine}
+          />
         ) : undefined
       }
       titleEditor={
@@ -1059,7 +1063,7 @@ function Library({
   };
   const empty = (
     <EmptyState
-      icon={<DesktopIcon name="Paperclip" />}
+      icon={<DesktopIcon name="Paperclip" size="inherit" />}
       title={emptyCopy("attachments").title}
       description={emptyCopy("attachments").sentence}
     />
@@ -1067,21 +1071,21 @@ function Library({
   const quarantineCopy = emptyCopy("attachments-quarantine");
   const emptyQuarantine = (
     <EmptyState
-      icon={<DesktopIcon name="Archive" />}
+      icon={<DesktopIcon name="Archive" size="inherit" />}
       title={quarantineCopy.title}
       description={quarantineCopy.sentence}
     />
   );
   const emptyFiltered = (
     <EmptyState
-      icon={<DesktopIcon name="SearchX" size={20} />}
+      icon={<DesktopIcon name="SearchX" size="inherit" />}
       title="No matching files"
       description="Change or clear a filter."
     />
   );
   const emptyType = (
     <EmptyState
-      icon={<DesktopIcon name="SearchX" size={20} />}
+      icon={<DesktopIcon name="SearchX" size="inherit" />}
       title="No files of this type"
       action={
         <Button variant="outline" size="sm" onClick={() => chooseType("all")}>

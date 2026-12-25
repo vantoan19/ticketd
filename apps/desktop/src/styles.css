@@ -3539,10 +3539,9 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   border-radius: calc(var(--radius-segment) - 1px);
 }
 .editor-save-state {
-  margin-top: 12px;
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: 16px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 /* Empty announcements collapse; visual loading placeholders retain their geometry. */
 .detail-content [role="status"]:empty:not([data-slot="skeleton"]) {

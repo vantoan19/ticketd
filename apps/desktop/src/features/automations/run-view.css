@@ -265,8 +265,8 @@
 
 .mgmt-timeline-unreached p {
   margin: 0;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
 }
 
 .run-view .flow-body {

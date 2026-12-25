@@ -49,16 +49,13 @@
 }
 .sync-track li[data-state="done"]::before {
   content: "✓";
-  background: var(--accent);
-  box-shadow: none;
-  color: var(--foreground);
 }
 .sync-track li[data-state="now"]::before {
   background: var(--primary);
   box-shadow: none;
   color: var(--primary-foreground);
 }
-.sync-track li[data-state="now"] {
+.sync-track li:is([data-state="done"], [data-state="now"]) {
   color: var(--foreground);
 }
 .sync-track-label {

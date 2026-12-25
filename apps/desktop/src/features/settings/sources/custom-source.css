@@ -73,4 +73,13 @@
   :is(.ui-dialog, .settings-page) .cli-details.program-facts {
     grid-template-columns: 104px minmax(0, 1fr);
   }
+  .ui-dialog .cli-details.program-facts > dt {
+    padding-inline: 12px 4px;
+  }
+  .ui-dialog:has(.program-facts) .dialog-shell-footer {
+    row-gap: 12px;
+  }
+  .ui-dialog:has(.program-facts) .dialog-shell-note {
+    flex: 1 1 100%;
+  }
 }

@@ -1607,7 +1607,6 @@
   height: 24px;
   min-width: 24px;
   border-radius: var(--radius);
-  background: var(--background);
   color: var(--icon-foreground);
 }
 .chats-workspace[data-management-pane] .flow-canvas[data-slim] .flow-card-menu,

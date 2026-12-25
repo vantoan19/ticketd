@@ -513,12 +513,12 @@ function TicketListBody({
   // What an empty list or board says (P9): one state for the whole view.
   const emptyView = trash ? (
     <EmptyState
-      icon={<DesktopIcon name="Trash2" />}
+      icon={<DesktopIcon name="Trash2" size="inherit" />}
       {...copyProps(emptyCopy("tickets-trash"))}
     />
   ) : filtered ? (
     <EmptyState
-      icon={<DesktopIcon name="SearchX" />}
+      icon={<DesktopIcon name="SearchX" size="inherit" />}
       role="status"
       {...copyProps(
         emptyCopy(
