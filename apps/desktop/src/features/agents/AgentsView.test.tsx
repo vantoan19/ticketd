@@ -24,6 +24,7 @@ const bridge = vi.hoisted(() => ({
   agents: [] as unknown[],
   home: {} as Record<string, unknown>,
   proposals: [] as unknown[],
+  agentChats: [] as unknown[],
   calls: [] as [string, unknown][],
 }));
 
@@ -35,6 +36,7 @@ vi.mock("@tauri-apps/api/core", () => {
       if (command === "agent_memory_list") return [];
       if (command === "agent_home") return bridge.home;
       if (command === "proposal_list") return bridge.proposals;
+      if (command === "agent_chats") return bridge.agentChats;
       if (command === "agent_update") {
         const agent = bridge.agents[0] as Agent;
         return {
@@ -109,6 +111,7 @@ beforeEach(() => {
   bridge.agents = [scout];
   bridge.home = noHome;
   bridge.proposals = [];
+  bridge.agentChats = [];
   bridge.calls = [];
 });
 afterEach(() => {
@@ -129,10 +132,15 @@ const show = () =>
 
 const openScout = async () =>
   fireEvent.click(
-    await within(
-      await screen.findByRole("list", { name: "Saved Agents" }),
-    ).findByRole("button", { name: /Scout/ }),
+    await screen.findByRole("button", { name: "Chat with Scout @scout" }),
   );
+
+const editScout = async () => {
+  fireEvent.click(
+    await screen.findByRole("button", { name: "View profile for @scout" }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Edit profile" }));
+};
 
 test("a directory row opens the Home Chat, and its first message starts it", async () => {
   show();
@@ -183,8 +191,7 @@ test("the first words of a Home Chat show saved memory and leave out what is unt
 
 test("the profile control shows Runs with and names the Automations a save reaches", async () => {
   show();
-  await openScout();
-  fireEvent.click(await screen.findByRole("button", { name: "Scout profile" }));
+  await editScout();
 
   expect(await screen.findByLabelText("Runs with")).toBeTruthy();
   expect(screen.queryByText(/Also changes/)).toBeNull();
@@ -239,8 +246,7 @@ test("a Home Chat on another Chat app is kept until the person reviews its succe
 test("the profile saves which Agents it may ask for advice", async () => {
   bridge.agents = [scout, { ...scout, id: "a2", name: "Payments" }];
   show();
-  await openScout();
-  fireEvent.click(await screen.findByRole("button", { name: "Scout profile" }));
+  await editScout();
 
   const advisers = await screen.findByRole("group", {
     name: "Can ask for advice",
@@ -281,4 +287,71 @@ test("a waiting suggestion is offered above the Agents and opens for review", as
   expect(
     await screen.findByRole("heading", { name: "Change Scout" }),
   ).toBeTruthy();
+});
+
+test("an Agent whose Chat waits on the person is listed under Needs you", async () => {
+  client = createMockChatClient({
+    chats: [{ chat: chatState({ id: "c1", title: "Limits" }) }],
+  });
+  const [summary] = await client.listChats("active");
+  client.listChats = async () => [
+    {
+      ...summary!,
+      needs_you: true,
+      status: {
+        rank: "question",
+        word: "Question",
+        label: "Question",
+        detail: "Which limit?",
+        unseen: false,
+      },
+    },
+  ];
+  bridge.agentChats = [
+    { agent_id: "a1", name: "Scout", harness: "claude-code", chat_ids: ["c1"] },
+  ];
+  show();
+
+  const waiting = await screen.findByRole("list", { name: "Needs you" });
+  expect(within(waiting).getByText("Which limit?")).toBeTruthy();
+  expect(
+    within(waiting).getByRole("button", { name: "Open Scout @scout" }),
+  ).toBeTruthy();
+});
+
+test("finding an Agent filters by name, handle and job", async () => {
+  bridge.agents = [
+    scout,
+    { ...scout, id: "a2", name: "Payments", handle: "pay", description: "" },
+  ];
+  show();
+  const find = await screen.findByRole("searchbox", { name: "Find an Agent" });
+
+  fireEvent.change(find, { target: { value: "@pay" } });
+  expect(screen.queryByText("Finds things")).toBeNull();
+
+  fireEvent.change(find, { target: { value: "nobody" } });
+  expect(screen.getByText("No matching Agents")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+  expect(screen.getByText("Finds things")).toBeTruthy();
+});
+
+test("an idea on the Overview waits unsent in the Agent's composer", async () => {
+  show();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "View profile for @scout" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Find a decision" }),
+  );
+
+  const box = await screen.findByRole("textbox", {
+    name: "Describe a task or ask a question",
+  });
+  await waitFor(() =>
+    expect(box.textContent || (box as HTMLTextAreaElement).value).toContain(
+      "Find the decision about",
+    ),
+  );
+  expect(client.created).toHaveLength(0);
 });
