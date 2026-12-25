@@ -379,6 +379,8 @@ export type BridgeCommand =
   | "select_drive_upload_folder"
   | "send_back"
   | "set_active_project_context"
+  | "set_artifact_archived"
+  | "set_artifact_favorite"
   | "set_attachment_tag"
   | "set_attachment_tag_group_value"
   | "set_attachment_upload_destination"
