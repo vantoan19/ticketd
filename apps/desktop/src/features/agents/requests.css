@@ -318,8 +318,20 @@
 }
 :where([data-width~="max-760"]) .agent-request-list > .agent-request-scroll {
   width: 100%;
-  max-width: 640px;
+  max-width: 650px;
   margin-inline: auto;
+}
+/* With the list alone on screen no row is the open one. */
+:where([data-width~="max-760"])
+  .agent-requests:not([data-chosen])
+  .agent-request[aria-current]:not(:hover) {
+  background: transparent;
+}
+:where([data-width~="max-760"])
+  .agent-requests:not([data-chosen])
+  .agent-request[aria-current]:not(:hover, :focus-visible)
+  .agent-request-mark {
+  opacity: 0;
 }
 :where([data-width~="max-760"]) .agent-request-detail {
   display: none;
