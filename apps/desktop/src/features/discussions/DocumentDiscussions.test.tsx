@@ -185,7 +185,7 @@ describe("Document discussions", () => {
     render(<Harness />);
     await open();
     selectText("retried");
-    expect(screen.getByText("retried", { selector: "q" })).toBeTruthy();
+    expect(screen.getByText("“retried”")).toBeTruthy();
     fireEvent.change(screen.getByRole("textbox", { name: "New comment" }), {
       target: { value: "Always?" },
     });
@@ -223,7 +223,7 @@ describe("Document discussions", () => {
     render(<Harness />);
     await open();
     expect(await screen.findByText("Passage changed")).toBeTruthy();
-    expect(screen.getByText("retried", { selector: "q" })).toBeTruthy();
+    expect(screen.getByText("“retried”")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Move discussion" }));
     const attach = await screen.findByRole<HTMLButtonElement>("button", {
       name: "Attach here",
@@ -304,7 +304,16 @@ describe("Document discussions", () => {
     act(() => {
       document.dispatchEvent(new Event("selectionchange"));
     });
-    fireEvent.click(screen.getByRole("button", { name: "All discussions" }));
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: "More actions" }),
+      {
+        button: 0,
+        ctrlKey: false,
+      },
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "All discussions" }),
+    );
     fireEvent.click(screen.getByRole("button", { name: "New comment" }));
     fireEvent.click(screen.getByRole("button", { name: "Comment" }));
     await waitFor(() =>

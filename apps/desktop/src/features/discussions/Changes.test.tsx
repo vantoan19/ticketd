@@ -49,6 +49,9 @@ const show = (found: ChangeRequest, readOnly = false) => {
   return onRecorded;
 };
 
+const openRow = async (name: string) =>
+  fireEvent.click(await screen.findByRole("button", { name }));
+
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
@@ -66,6 +69,7 @@ describe("a change requested from a discussion", () => {
   it("shows what the folder gained and records the person's judgement", async () => {
     vi.mocked(changes.record).mockResolvedValue();
     const onRecorded = show(change(folderChanged));
+    await openRow("Review code change");
     expect(
       await screen.findByText("1 commit, 1 uncommitted file in checkout"),
     ).toBeTruthy();
@@ -81,17 +85,19 @@ describe("a change requested from a discussion", () => {
 
   it("offers nothing to record when the target reads as before", async () => {
     show(change({ state: "unchanged" }));
+    await openRow("Requested change");
     expect(await screen.findByText(/reads as it did before/)).toBeTruthy();
     expect(screen.getByText(/ask again/)).toBeTruthy();
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Record/ })).toBeNull();
   });
 
   it("says why a result cannot be confirmed", async () => {
     show(
       change({ state: "unverifiable", reason: "not a Git folder" }, "stopped"),
     );
+    await openRow("Requested change");
     expect(await screen.findByText(/not a Git folder/)).toBeTruthy();
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Record/ })).toBeNull();
   });
 
   it("keeps a refused record visible", async () => {
@@ -100,6 +106,7 @@ describe("a change requested from a discussion", () => {
       message: "the target changed since you looked at it",
     });
     show(change(folderChanged));
+    await openRow("Review code change");
     fireEvent.click(
       await screen.findByRole("button", { name: "Record as done" }),
     );

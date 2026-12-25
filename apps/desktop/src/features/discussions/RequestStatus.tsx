@@ -65,7 +65,7 @@ export function RequestStatus({
                 </span>
                 <Button
                   type="button"
-                  variant="paper"
+                  variant="edge"
                   size="control"
                   onClick={() => onReview(request.chat_id)}
                 >
@@ -109,7 +109,7 @@ function Running({
         </span>
         <Button
           type="button"
-          variant="paper"
+          variant="edge"
           size="control"
           onClick={() => onReview(request.chat_id)}
         >

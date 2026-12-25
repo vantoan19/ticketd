@@ -20,44 +20,40 @@ export function Outcomes({
   outcomes: DiscussionOutcome[];
   onOpenTicket?: ((reference: string) => void) | undefined;
 }) {
-  if (!outcomes.length) return null;
-  return (
-    <ul className="document-discussion-outcomes">
-      {outcomes.map(({ id, kind, partial, target }) => (
-        <li key={id}>
-          {kind !== "ticket" ? (
-            <span className="discussion-done">
-              <DesktopIcon name="CircleCheck" />
-              {kind === "document" ? "Document updated" : "Implemented in "}
-              {kind === "implementation" && target?.reference}
-              {partial ? " (partly)" : ""}
-            </span>
-          ) : target ? (
-            <button
-              type="button"
-              className="discussion-row"
-              aria-label={`${target.reference} · ${target.title}${target.trashed ? " (in Trash)" : ""}`}
-              disabled={!onOpenTicket}
-              onClick={() => onOpenTicket?.(target.reference)}
-            >
-              <DesktopIcon name="CircleDashed" />
-              <span className="discussion-row-words">
-                <Tooltip content={target.title} overflowOnly>
-                  <strong>{target.title}</strong>
-                </Tooltip>
-                <small>
-                  {target.reference}
-                  {target.trashed ? " · In Trash" : ""}
-                </small>
-              </span>
-              <DesktopIcon name="ChevronRight" size={14} />
-            </button>
-          ) : (
-            <span>Linked ticket is not in this Workspace</span>
-          )}
-        </li>
-      ))}
-    </ul>
+  return outcomes.map(({ id, kind, partial, target }) =>
+    kind !== "ticket" ? (
+      <p key={id} className="discussion-result discussion-done">
+        <DesktopIcon name="CircleCheck" />
+        {kind === "document" ? "Document updated" : "Implemented in "}
+        {kind === "implementation" && target?.reference}
+        {partial ? " (partly)" : ""}
+      </p>
+    ) : target ? (
+      <button
+        key={id}
+        type="button"
+        className="discussion-result discussion-row"
+        aria-label={`${target.reference} · ${target.title}${target.trashed ? " (in Trash)" : ""}`}
+        disabled={!onOpenTicket}
+        onClick={() => onOpenTicket?.(target.reference)}
+      >
+        <DesktopIcon name="CircleDashed" />
+        <span className="discussion-row-words">
+          <Tooltip content={target.title} overflowOnly>
+            <strong>{target.title}</strong>
+          </Tooltip>
+          <small>
+            {target.reference}
+            {target.trashed ? " · In Trash" : ""}
+          </small>
+        </span>
+        <DesktopIcon name="ChevronRight" size={14} />
+      </button>
+    ) : (
+      <p key={id} className="discussion-result discussion-done">
+        Linked ticket is not in this Workspace
+      </p>
+    ),
   );
 }
 

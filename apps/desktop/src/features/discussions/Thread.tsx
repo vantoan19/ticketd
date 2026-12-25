@@ -13,7 +13,7 @@ import { FailureAlert } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { AgentFace } from "@/features/agents/AgentFace";
 import type { Agent } from "@/features/agents/client";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { agentRequests, type AgentRequest } from "@/lib/api/agent-requests";
 import {
   describeFailure,
@@ -65,6 +65,7 @@ export function Thread({
   canSelect = true,
   whole = "Document",
   quote,
+  title,
   reloadKey,
   write,
   location,
@@ -84,6 +85,8 @@ export function Thread({
   /** What a discussion on no passage is on. */
   whole?: string;
   quote: Quote;
+  /** The source's own name, where the quote is headed by a part of it. */
+  title?: string;
   reloadKey: string;
   write: Write;
   /** What the source shows under the quote, such as a place in a File. */
@@ -109,7 +112,7 @@ export function Thread({
   const [reply, setReply] = useKept(`reply:${id}`, "");
   // The person chose to answer a discussion whose Chat is not on this computer.
   const [continued, setContinued] = useKept(`continue:${id}`, "");
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const agents = useAgents() ?? [];
   const changed = state.state === "ambiguous" || state.state === "missing";
 
@@ -271,6 +274,7 @@ export function Thread({
       onComment={send}
       onAsk={ask}
       contextSlot={slot}
+      about={{ title: title ?? quote.label, text: quote.text }}
       {...(kind === "attachment" && { quotedFrom: "About this File" })}
       {...(kind === "plan" && { quotedFrom: "About this Plan" })}
     />
@@ -281,20 +285,6 @@ export function Thread({
       chrome={chrome}
       actions={
         <>
-          {!readOnly && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <IconButton label="More actions" size="icon-control">
-                  <DesktopIcon name="Ellipsis" />
-                </IconButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => setCreating(true)}>
-                  Create ticket
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
           {!readOnly && !resolved && (
             <IconButton
               label="Resolve discussion"
@@ -307,7 +297,7 @@ export function Thread({
           {last && !elsewhere && (
             <Button
               type="button"
-              variant="paper"
+              variant="edge"
               size="control"
               aria-label="Open Chat"
               onClick={() => openChat(last.chat_id)}
@@ -327,7 +317,7 @@ export function Thread({
             Resolved
             <Button
               type="button"
-              variant="paper"
+              variant="edge"
               size="control"
               onClick={() => void setResolved(false)}
             >
@@ -339,7 +329,7 @@ export function Thread({
             <span className="discussion-muted">Synced</span>
             <Button
               type="button"
-              variant="paper"
+              variant="edge"
               size="control"
               onClick={() => setContinued(history)}
             >
@@ -374,7 +364,7 @@ export function Thread({
           {canSelect ? (
             <Button
               type="button"
-              variant="paper"
+              variant="edge"
               size="control"
               onClick={() => setMoving(true)}
             >
@@ -383,7 +373,7 @@ export function Thread({
           ) : (
             <Button
               type="button"
-              variant="paper"
+              variant="edge"
               size="control"
               onClick={() => void relocate(null)}
             >
@@ -433,12 +423,12 @@ export function Thread({
               ? "Restored from a backup"
               : "Synced discussion"
           }
-          text="You can read replies here. Start a new Chat to continue on this computer."
+          text="You can read replies here. Start a new Chat to continue on this desktop."
         >
           {!readOnly && !resolved && (
             <Button
               type="button"
-              variant="paper"
+              variant="edge"
               size="control"
               onClick={() => setContinued(history)}
             >
@@ -447,14 +437,35 @@ export function Thread({
           )}
         </Issue>
       )}
-      <Changes
-        discussionId={id}
-        outcomes={discussion.outcomes}
-        reloadKey={reloadKey}
-        readOnly={readOnly}
-        onRecorded={onSaved}
-      />
-      <Outcomes outcomes={discussion.outcomes} onOpenTicket={onOpenTicket} />
+      <div className="discussion-results">
+        <Changes
+          discussionId={id}
+          outcomes={discussion.outcomes}
+          reloadKey={reloadKey}
+          readOnly={readOnly}
+          onRecorded={onSaved}
+        />
+        <Outcomes outcomes={discussion.outcomes} onOpenTicket={onOpenTicket} />
+        {!readOnly && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <IconButton label="More actions" size="icon-control">
+                <DesktopIcon name="Ellipsis" />
+              </IconButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => setCreating(true)}>
+                Create ticket
+              </DropdownMenuItem>
+              {chrome.all && (
+                <DropdownMenuItem onSelect={chrome.all}>
+                  All discussions
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </div>
       {creating && !readOnly && (
         <CreateTicketForm
           discussionId={id}
@@ -487,6 +498,20 @@ function when(value: string) {
   return at.toDateString() === new Date().toDateString()
     ? formatTime(at)
     : at.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+/** The words with each saved Agent's handle set apart. */
+function mentioned(words: string, agents: Agent[]): ReactNode {
+  const handles = new Set(agents.map((agent) => agent.handle));
+  return words.split(/(?<=^|\s)(@[\p{L}\p{N}_-]+)/u).map((part, index) =>
+    index % 2 && handles.has(part.slice(1).toLowerCase()) ? (
+      <span className="discussion-mention" key={index}>
+        {part}
+      </span>
+    ) : (
+      part
+    ),
+  );
 }
 
 function Message({
@@ -523,14 +548,14 @@ function Message({
           avatar: "",
         })
       : null;
-  const asked =
-    question &&
-    (agents.find((agent) => agent.id === question.agent_id)?.handle ?? null);
-  const handle = asked ?? null;
+  const handle =
+    (question &&
+      agents.find((agent) => agent.id === question.agent_id)?.handle) ??
+    null;
   // The chip says who was asked, so a typed handle is not said twice.
-  const body = handle
-    ? entry.body.replace(new RegExp(`^\\s*@${handle}\\s+`, "iu"), "")
-    : entry.body;
+  const typed =
+    handle !== null &&
+    new RegExp(`(^|\\s)@${handle}(?![\\p{L}\\p{N}_-])`, "iu").test(entry.body);
   // A question put to an Agent right after one's own words continues them.
   const continues =
     question !== undefined &&
@@ -560,14 +585,14 @@ function Message({
       </div>
       <div className="discussion-words">
         <p>
-          {question && (
+          {question && !typed && (
             <>
               <span className="discussion-mention">
                 @{handle ?? question.agent_name}
               </span>{" "}
             </>
           )}
-          {body}
+          {mentioned(entry.body, agents)}
         </p>
         {children}
       </div>

@@ -413,6 +413,7 @@ export function useDiscussions({
           onComment={start}
           onAsk={ask}
           contextSlot={contextSlot}
+          about={{ title, text: target?.selection?.quote }}
         />
       )}
     />
@@ -446,6 +447,7 @@ export function useDiscussions({
           }
           whole={whole}
           quote={quoteOf(item)}
+          title={title}
           reloadKey={`${threadKey}:${revision}`}
           write={write}
           onResolved={() => {

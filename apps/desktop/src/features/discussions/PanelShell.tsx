@@ -5,6 +5,8 @@ import { IconButton } from "@/components/ui/icon-button";
 
 export type PanelChrome = {
   back: ReactNode;
+  /** Goes to the list from a menu, where the header draws no way back. */
+  all?: (() => void) | undefined;
   onClose: () => void;
   /** What went wrong with the source's list or the last write. */
   failure: ReactNode;
@@ -62,34 +64,43 @@ export type Quote = {
 export function QuoteHeader({
   quote,
   aside,
+  jump,
 }: {
   quote: Quote;
   /** Beside the quote: what goes with the next message. */
   aside?: ReactNode;
+  /** Drawn where the quote's arrow stands, for a quote that leads elsewhere. */
+  jump?: { label: string; run: () => void } | null | undefined;
 }) {
   const words = (
-    <>
+    <span className="discussion-quote-words">
       <span className="discussion-muted">{quote.label}</span>
-      {quote.text && <q>{quote.text}</q>}
-    </>
+      {quote.text && <span className="discussion-quoted">“{quote.text}”</span>}
+    </span>
   );
+  const arrow = <DesktopIcon name="ArrowLeft" size={15} />;
   return (
     <div className="discussion-quote-row">
-      {quote.onShow ? (
-        <button
-          type="button"
-          className="discussion-quote"
-          data-lost={quote.lost || undefined}
-          aria-label="Show passage"
-          onClick={quote.onShow}
-        >
-          {words}
-        </button>
-      ) : (
-        <div className="discussion-quote" data-lost={quote.lost || undefined}>
-          {words}
-        </div>
-      )}
+      <div className="discussion-quote-box" data-lost={quote.lost || undefined}>
+        {quote.onShow ? (
+          <button
+            type="button"
+            className="discussion-quote"
+            aria-label="Show passage"
+            onClick={quote.onShow}
+          >
+            {words}
+            {!jump && <span className="discussion-jump">{arrow}</span>}
+          </button>
+        ) : (
+          <div className="discussion-quote">{words}</div>
+        )}
+        {jump && (
+          <IconButton label={jump.label} size="icon-control" onClick={jump.run}>
+            {arrow}
+          </IconButton>
+        )}
+      </div>
       {aside}
     </div>
   );
