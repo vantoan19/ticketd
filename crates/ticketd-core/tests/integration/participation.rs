@@ -1863,7 +1863,7 @@ fn an_agent_on_another_app_answers_in_the_discussions_own_chat_there() {
         .create_agent(ticketd_core::AgentChanges {
             name: Some("Writer".into()),
             runs_with: Some(ticketd_core::RunsWith {
-                harness: ticketd_core::AgentHarness::ClaudeCode,
+                harness: ticketd_core::AgentHarness::Codex,
                 model: None,
             }),
             ..Default::default()
@@ -1886,9 +1886,10 @@ fn an_agent_on_another_app_answers_in_the_discussions_own_chat_there() {
 
     assert_ne!(second.chat_id, first.chat_id);
     assert_eq!(
-        f.workspace.chat(&second.chat_id).unwrap().harness,
+        f.workspace.chat(&first.chat_id).unwrap().harness,
         "claude-code"
     );
+    assert_eq!(f.workspace.chat(&second.chat_id).unwrap().harness, "codex");
     for chat in [&first.chat_id, &second.chat_id] {
         assert_eq!(
             f.workspace.chat_discussion(chat).unwrap(),
