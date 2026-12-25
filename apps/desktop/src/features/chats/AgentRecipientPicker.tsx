@@ -55,11 +55,13 @@ export function AgentRecipientPicker({
           <DesktopIcon name="ChevronDown" size={14} data-icon="inline-end" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
+      <DropdownMenuContent align="start" className="max-w-80">
         {choices?.map((agent) => (
           <DropdownMenuItem key={agent.id} onSelect={() => onPick(agent)}>
-            {agent.name}
-            <span className="text-muted-foreground">@{agent.handle}</span>
+            <span className="truncate">{agent.name}</span>
+            <span className="truncate text-muted-foreground">
+              @{agent.handle}
+            </span>
           </DropdownMenuItem>
         ))}
         {elsewhere?.map((agent) => (
@@ -68,8 +70,8 @@ export function AgentRecipientPicker({
             disabled={elsewhereRefused}
             onSelect={() => onPick(agent)}
           >
-            {agent.name}
-            <span className="text-muted-foreground">
+            <span className="truncate">{agent.name}</span>
+            <span className="truncate text-muted-foreground">
               {elsewhereRefused ? agent.reason : "New Chat"}
             </span>
           </DropdownMenuItem>

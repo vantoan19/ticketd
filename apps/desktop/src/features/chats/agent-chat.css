@@ -535,6 +535,8 @@
   line-height: var(--text-body-line);
 }
 .agent-intro .agent-starts {
+  display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   gap: 8px;
   margin-top: 16px;
@@ -833,4 +835,12 @@ form.chat-composer[data-home] .chat-composer-field textarea {
   + div
   ~ * {
   margin-top: 8px;
+}
+/* With nothing to review, the row's first words stand on the answer's text. */
+.agent-results-row > button[data-variant="ghost"]:first-child {
+  padding-inline-start: 0;
+}
+/* Opened from the plus, the record picker starts where the box does. */
+.agent-link-anchor {
+  width: 20rem;
 }

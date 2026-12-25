@@ -1391,7 +1391,11 @@ export function NewChat({
               ))}
               <LinkPicker
                 withLabel
-                {...(home && { open: linking, onOpenChange: setLinking })}
+                {...(home && {
+                  open: linking,
+                  onOpenChange: setLinking,
+                  anchorClassName: "agent-link-anchor",
+                })}
                 linked={currentLinks}
                 onPick={(record) => {
                   setLinks([...links, record]);
