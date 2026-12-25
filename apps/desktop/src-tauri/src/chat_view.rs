@@ -9,9 +9,9 @@ use ticketd_chat_host::attention::{self, Asking, Facts, Rank, Status};
 use ticketd_chat_host::conditions::ChatProblemKind;
 use ticketd_chat_host::{
     AGENT_CHANGES_RECORD_NAME, Activity, ApprovalDecision, CONTEXT_RECORD_NAME, ChatLive,
-    ChatProblem, FileTargets, InteractionKind, OmittedFiles, ProblemKind, ReadAction, RunAction,
-    SearchScope, StepAction, StepOutcomeOverride, StopState, ToolEvidence, ToolStep, TurnEnding,
-    WebAction, read_tool_steps,
+    ChatProblem, FileTargets, InteractionKind, OmittedFiles, ProblemKind, QuestionOption,
+    ReadAction, RunAction, SearchScope, StepAction, StepOutcomeOverride, StopState, ToolEvidence,
+    ToolStep, TurnEnding, WebAction, read_tool_steps,
 };
 pub use ticketd_core::SubAgentLinkedTicket;
 use ticketd_core::harnesses::{ResumePolicy, descriptor};
@@ -260,6 +260,9 @@ fn output_tail(output: &str) -> &str {
 pub struct RequestOption {
     pub id: String,
     pub label: String,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
@@ -1752,15 +1755,17 @@ fn approval_option(decision: ApprovalDecision) -> RequestOption {
     RequestOption {
         id: id.to_owned(),
         label: label.to_owned(),
+        description: None,
         warning: None,
     }
 }
 
 /// A question's choice: its words are its id.
-fn written_option(option: &String) -> RequestOption {
+fn written_option(option: &QuestionOption) -> RequestOption {
     RequestOption {
-        id: option.clone(),
-        label: option.clone(),
+        id: option.label.clone(),
+        label: option.label.clone(),
+        description: option.description.clone(),
         warning: None,
     }
 }
@@ -1945,6 +1950,7 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
                 .map(|option| RequestOption {
                     id: option.id.clone(),
                     label: option.label.clone(),
+                    description: None,
                     warning: option.warning.clone(),
                 })
                 .collect(),

@@ -1323,8 +1323,16 @@ pub struct Question {
     pub id: String,
     pub prompt: String,
     /// Empty when the answer is free text.
-    pub options: Vec<String>,
+    pub options: Vec<QuestionOption>,
     pub multi_select: bool,
+}
+
+/// One choice of a question. Its label is what is shown and what is answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestionOption {
+    pub label: String,
+    /// What the harness says about the choice, when it says anything.
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
