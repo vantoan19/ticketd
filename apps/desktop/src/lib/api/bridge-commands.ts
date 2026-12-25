@@ -17,6 +17,8 @@ export type BridgeCommand =
   | "artifact_design"
   | "artifact_library"
   | "artifact_library_filters"
+  | "artifact_presentation"
+  | "artifact_spreadsheet"
   | "attachment_availability"
   | "attachment_browse_counts"
   | "attachment_cleanup_review"

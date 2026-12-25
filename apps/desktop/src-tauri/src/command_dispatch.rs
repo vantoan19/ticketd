@@ -20,7 +20,7 @@ macro_rules! command_family {
 
 use crate::browser::manager::is_scratch_window_label;
 use crate::{
-    agent_skills, artifact_commands, attachment_commands, automation_commands, browser_commands,
+    agent_skills, artifact_commands, artifact_view_commands, attachment_commands, automation_commands, browser_commands,
     chat_commands, chat_drop, cli_status, codex_install_commands, codex_sign_in_commands,
     diagnostics_commands, document_commands, drive_commands, github_commands, graph_commands,
     html_preview, inbox_commands, instruction_commands, notification_permission, plan_commands,
@@ -34,6 +34,7 @@ use crate::{
 const COMMAND_FAMILIES: &[CommandFamily] = &[
     agent_skills::COMMAND_FAMILY,
     artifact_commands::COMMAND_FAMILY,
+    artifact_view_commands::COMMAND_FAMILY,
     attachment_commands::COMMAND_FAMILY,
     automation_commands::COMMAND_FAMILY,
     browser_commands::COMMAND_FAMILY,
