@@ -64,12 +64,19 @@ function separatorOf(text: string) {
   );
 }
 
-/** A column lines up on the right when its first cells are all numbers. */
+/**
+ * A column lines up on the right when its first values are all numbers, with or
+ * without a currency sign or percent. Empty cells say nothing either way.
+ */
 export function numericColumns({ head, rows }: CsvTable) {
   const sample = rows.slice(0, 20);
-  return head.map(
-    (_, column) =>
-      sample.length > 0 &&
-      sample.every((row) => /^[+−-]?[\d.,]+%?$/.test(row[column] ?? "")),
-  );
+  return head.map((_, column) => {
+    const values = sample.map((row) => row[column] ?? "").filter(Boolean);
+    return (
+      values.length > 0 &&
+      values.every((value) =>
+        /^\(?[+−-]?\p{Sc}?[+−-]?[\d.,]+%?( ?\p{Sc})?\)?$/u.test(value),
+      )
+    );
+  });
 }

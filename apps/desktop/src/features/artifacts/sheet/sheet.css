@@ -6,7 +6,6 @@
   min-height: 0;
   container-type: inline-size;
   background: var(--background);
-  font-variant-numeric: tabular-nums;
 }
 .sheet-bar {
   display: flex;
@@ -16,6 +15,7 @@
   height: 48px;
   padding: 0 12px 0 16px;
   border-bottom: 1px solid var(--border);
+  background: var(--background);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
@@ -49,20 +49,16 @@
   min-height: 0;
   overflow: auto;
 }
-/* Borders are each cell's own, so the sticky ones keep theirs. */
 .sheet-scroll table {
   width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  border-top: 1px solid var(--hairline);
-  border-left: 1px solid var(--hairline);
+  border-collapse: collapse;
+  /* Proportional figures, as the design draws them. */
+  font-variant-numeric: normal;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
 .sheet-scroll :is(th, td) {
-  border-right: 1px solid var(--hairline);
-  border-bottom: 1px solid var(--hairline);
-  background: var(--background);
+  border: 1px solid var(--hairline);
 }
 .sheet-scroll th {
   height: 28px;
@@ -88,6 +84,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The first column holds the names of the rows. */
+.sheet-scroll td:nth-child(2) {
+  min-width: 135px;
+}
+.sheet-scroll td > div {
+  width: 100%;
+}
 .sheet-scroll td[data-num] {
   text-align: right;
 }
@@ -112,28 +115,31 @@
   position: sticky;
   left: 0;
   z-index: 2;
-  width: 56px;
 }
 .sheet-scroll thead th:first-child {
   left: 0;
   z-index: 4;
 }
-.sheet-scroll tbody tr[aria-rowindex="2"] > * {
+.sheet-scroll tbody tr[aria-rowindex="2"] > td {
   position: sticky;
-  top: 29px;
+  top: 28px;
   z-index: 2;
 }
 .sheet-scroll tbody td:nth-child(2) {
   position: sticky;
   left: var(--sheet-row-header);
   z-index: 1;
-  min-width: 135px;
 }
 .sheet-scroll tbody tr[aria-rowindex="2"] > td:nth-child(2) {
   z-index: 3;
 }
-.sheet-scroll tbody tr[aria-rowindex="2"] > th {
-  z-index: 3;
+/* A collapsed border stays behind when its cell sticks, so a scrolled grid draws its own. */
+.sheet-scroll[data-scrolled]
+  :is(th, tr[aria-rowindex="2"] > td, td:nth-child(2)) {
+  box-shadow: 0 0 0 1px var(--hairline);
+}
+.sheet-scroll[data-scrolled] :is(tr[aria-rowindex="2"] > td, td:nth-child(2)) {
+  background: var(--background);
 }
 /* A long sheet draws the rows near the view, so its columns cannot size to them. */
 .sheet-scroll table[data-long] {
@@ -151,9 +157,14 @@
   border: 0;
   padding: 0;
 }
-@container (max-width: 375px) {
+@container (max-width: 590px) {
   .sheet-bar {
     gap: 4px;
-    padding-inline: 12px;
+    padding: 0 8px 0 12px;
+  }
+}
+@container (max-width: 375px) {
+  .sheet-bar {
+    gap: 2px;
   }
 }
