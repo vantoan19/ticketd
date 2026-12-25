@@ -55,6 +55,7 @@ const RECORDS: &[Storage] = &[
     crate::discussions::OUTCOME_STORAGE,
     crate::participation::STORAGE,
     crate::participation::chat::STORAGE,
+    crate::participation::follow_up::STORAGE,
     crate::change_requests::STORAGE,
     crate::document_links::STORAGE,
     crate::documents::STORAGE,

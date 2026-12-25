@@ -7,7 +7,8 @@
   width: 24px;
   height: 24px;
   padding: 2px;
-  border-radius: var(--radius-card);
+  --agent-face-radius: var(--radius-card);
+  border-radius: var(--agent-face-radius);
   background: var(--muted);
   color: var(--foreground);
   font-size: 12px;
@@ -27,7 +28,7 @@
 .agent-face[data-size="20"] {
   width: 20px;
   height: 20px;
-  border-radius: 6px;
+  --agent-face-radius: 6px;
 }
 .agent-face[data-size="28"] {
   width: 28px;
@@ -114,10 +115,10 @@
   gap: 12px;
 }
 .agent-identity h1 {
-  font-size: 20px;
+  font-size: var(--text-agent-name);
   font-weight: 500;
-  line-height: 28px;
-  letter-spacing: -0.02em;
+  line-height: var(--text-agent-name-line);
+  letter-spacing: var(--text-agent-name-tracking);
 }
 .agent-job {
   margin: 16px 0;

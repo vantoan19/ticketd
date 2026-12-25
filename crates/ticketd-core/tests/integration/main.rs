@@ -43,6 +43,7 @@ mod change_checks;
 mod change_token;
 mod chat_addressing;
 mod chat_credit;
+mod chat_follow_ups;
 mod chat_guests;
 mod chats;
 mod context_graph;

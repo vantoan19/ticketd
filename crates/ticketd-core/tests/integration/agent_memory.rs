@@ -281,6 +281,31 @@ fn a_deleted_agent_recalls_nothing() {
 }
 
 #[test]
+fn deleting_an_agent_forgets_what_it_remembered_and_offered_and_nothing_else() {
+    let (_directory, mut workspace) = workspace();
+    let reviewer = agent(&mut workspace, "Reviewer");
+    let payments = agent(&mut workspace, "Payments");
+    let everywhere = || MemoryScope::AllProjects;
+    let saved = workspace
+        .save_agent_memory(&reviewer, memory("Use USD.", everywhere()))
+        .unwrap();
+    let offered = workspace
+        .suggest_agent_memory(&reviewer, memory("Prices end in .99.", everywhere()))
+        .unwrap();
+    let other = workspace
+        .save_agent_memory(&payments, memory("Use EUR.", everywhere()))
+        .unwrap();
+
+    workspace.delete_automation_agent(&reviewer).unwrap();
+
+    assert!(workspace.agent_memories(&reviewer).unwrap().is_empty());
+    for gone in [&saved.id, &offered.id] {
+        assert!(workspace.agent_memory(gone).is_err());
+    }
+    assert_eq!(workspace.agent_memories(&payments).unwrap(), [other]);
+}
+
+#[test]
 fn general_search_does_not_find_memory_text() {
     let (_directory, mut workspace) = workspace();
     let reviewer = agent(&mut workspace, "Reviewer");

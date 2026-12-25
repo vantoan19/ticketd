@@ -18,8 +18,10 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
 pub(crate) mod chat;
+pub(crate) mod follow_up;
 mod work;
 pub use chat::{ChatAgentChoice, ChatAgentElsewhere, ChatAgentInput, ChatAgents, ChatInputSkips};
+pub use follow_up::ChatFollowUp;
 pub use work::{AgentWork, MessageReference, MessageReferences};
 
 use crate::format::{
@@ -41,7 +43,8 @@ pub(crate) const STORAGE: Storage = Storage {
             apply: |tx| {
                 tx.execute_batch(
                     "CREATE TABLE IF NOT EXISTS discussion_chats (
-                   discussion_id TEXT NOT NULL PRIMARY KEY, chat_id TEXT NOT NULL UNIQUE);
+                   discussion_id TEXT NOT NULL, harness TEXT NOT NULL,
+                   chat_id TEXT NOT NULL UNIQUE, PRIMARY KEY (discussion_id, harness));
                  CREATE TABLE IF NOT EXISTS agent_requests (
                    id TEXT NOT NULL PRIMARY KEY, discussion_id TEXT NOT NULL,
                    agent_id TEXT NOT NULL, agent_name TEXT NOT NULL, chat_id TEXT NOT NULL,
@@ -58,7 +61,7 @@ pub(crate) const STORAGE: Storage = Storage {
             tables: &[
                 Table::omitted(
                     "discussion_chats",
-                    "device-local Chat for a discussion",
+                    "device-local Chats for a discussion, one for each Chat app",
                     Unchanged,
                 ),
                 Table::omitted(
@@ -308,9 +311,10 @@ impl Workspace {
         excluded: &[String],
     ) -> Result<Vec<ContextSection>, Error> {
         self.read(|workspace| {
-            let thread = match workspace.discussion_history(discussion_id)? {
-                DiscussionHistory::Here => None,
-                _ => workspace.visible_thread(discussion_id, None)?,
+            let harness = workspace.agent(agent_id)?.runs_with.harness;
+            let thread = match workspace.usable_discussion_chat(discussion_id, harness.as_str())? {
+                Some(_) => None,
+                None => workspace.visible_thread(discussion_id, None)?,
             };
             let asked = Asked {
                 question,
@@ -323,18 +327,33 @@ impl Workspace {
         })
     }
 
+    /// The discussion's Chat on one Chat app, unless it came back from a backup: what
+    /// its session holds then is unknown, so the discussion moves to a fresh one.
+    fn usable_discussion_chat(
+        &self,
+        discussion_id: &str,
+        harness: &str,
+    ) -> Result<Option<String>, Error> {
+        let Some(chat_id) = self.discussion_chat_on(discussion_id, harness)? else {
+            return Ok(None);
+        };
+        Ok(self.asked_since_restore(&chat_id)?.then_some(chat_id))
+    }
+
+    fn asked_since_restore(&self, chat_id: &str) -> Result<bool, Error> {
+        let generation = crate::chats::journal::workspace_generation(&self.connection)?;
+        Ok(self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_requests
+             WHERE chat_id = ?1 AND generation = ?2)",
+            [chat_id, &generation],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn discussion_history(&self, discussion_id: &str) -> Result<DiscussionHistory, Error> {
         self.read(|workspace| {
             if let Some(chat_id) = workspace.discussion_chat(discussion_id)? {
-                let generation =
-                    crate::chats::journal::workspace_generation(&workspace.connection)?;
-                let current: bool = workspace.connection.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM agent_requests
-                     WHERE chat_id = ?1 AND generation = ?2)",
-                    [&chat_id, &generation],
-                    |row| row.get(0),
-                )?;
-                return Ok(if current {
+                return Ok(if workspace.asked_since_restore(&chat_id)? {
                     DiscussionHistory::Here
                 } else {
                     DiscussionHistory::Restored
@@ -397,8 +416,8 @@ impl Workspace {
         }
         kept.reverse();
         Ok(Some(format!(
-            "Earlier comments and replies in this discussion. The Chat behind the replies is \
-             not available here{}:\n\n{}",
+            "Earlier comments and replies in this discussion. You were not in the Chat behind \
+             the replies{}:\n\n{}",
             if room == 0 {
                 ", and older text is left out"
             } else {
@@ -558,7 +577,10 @@ impl Workspace {
         }
         // A Chat not created yet has no ID to name.
         let chat = match discussion_id {
-            Some(discussion_id) => self.discussion_chat(discussion_id)?,
+            Some(discussion_id) => {
+                let harness = self.agent(agent_id)?.runs_with.harness;
+                self.discussion_chat_on(discussion_id, harness.as_str())?
+            }
             None => None,
         };
         let chat = chat.as_deref().unwrap_or(NEW_DISCUSSION);
@@ -940,9 +962,11 @@ impl Workspace {
         question_entry_id: String,
     ) -> Result<AgentRequest, Error> {
         let change = self.change_instruction(&request.request_id)?;
-        let thread = match self.discussion_history(&request.discussion_id)? {
-            DiscussionHistory::Here => None,
-            _ => self.visible_thread(&request.discussion_id, Some(&question_entry_id))?,
+        let agent = self.agent(&request.agent_id)?;
+        let harness = agent.runs_with.harness.as_str();
+        let thread = match self.usable_discussion_chat(&request.discussion_id, harness)? {
+            Some(_) => None,
+            None => self.visible_thread(&request.discussion_id, Some(&question_entry_id))?,
         };
         let sections = self.agent_context(
             &request.discussion_id,
@@ -955,8 +979,7 @@ impl Workspace {
                 thread: thread.as_deref(),
             },
         )?;
-        let agent = self.agent(&request.agent_id)?;
-        let chat_id = self.bind_discussion_chat(request, &agent)?;
+        let chat_id = self.bind_discussion_chat(request, harness)?;
         let generation = crate::chats::journal::workspace_generation(&self.connection)?;
         self.connection.execute(
             "INSERT INTO agent_requests (id, discussion_id, agent_id, agent_name, chat_id,
@@ -980,27 +1003,16 @@ impl Workspace {
         self.view(known)
     }
 
+    /// The discussion's Chat on the Agent's own Chat app, made when there is none: an
+    /// Agent is never answered by a different app than the one it is set to.
     fn bind_discussion_chat(
         &mut self,
         request: &NewAgentRequest,
-        agent: &Agent,
+        harness: &str,
     ) -> Result<String, Error> {
-        let harness = agent.runs_with.harness.as_str();
-        // A restored Chat is left as it is; the discussion moves to a fresh one.
-        if self.discussion_history(&request.discussion_id)? == DiscussionHistory::Here
-            && let Some(chat_id) = self.discussion_chat(&request.discussion_id)?
-        {
-            let chat = self.chat(&chat_id)?;
-            if chat.trashed {
+        if let Some(chat_id) = self.usable_discussion_chat(&request.discussion_id, harness)? {
+            if self.chat(&chat_id)?.trashed {
                 return Err(Error::ChatTrashed(chat_id));
-            }
-            // A second Agent shares the Chat only while it runs on the same app; it
-            // is never answered by a different one than it is set to.
-            if chat.harness != harness {
-                return Err(Error::Chat(format!(
-                    "this discussion's Chat runs on {}, and {} runs with {harness}",
-                    chat.harness, agent.name
-                )));
             }
             return Ok(chat_id);
         }
@@ -1032,19 +1044,38 @@ impl Workspace {
         }
         let chat = crate::chats::create_chat_in(&self.connection, None, chat)?;
         self.connection.execute(
-            "INSERT OR REPLACE INTO discussion_chats (discussion_id, chat_id) VALUES (?1, ?2)",
-            params![request.discussion_id, chat.id],
+            "INSERT OR REPLACE INTO discussion_chats (discussion_id, harness, chat_id)
+             VALUES (?1, ?2, ?3)",
+            params![request.discussion_id, harness, chat.id],
         )?;
         Ok(chat.id)
     }
 
-    /// The Chat this desktop uses for a discussion, if a request ever made one.
+    /// The discussion's Chat that was asked last on this desktop, if a request ever
+    /// made one. There is one for each Chat app its Agents run with.
     pub fn discussion_chat(&self, discussion_id: &str) -> Result<Option<String>, Error> {
         Ok(self
             .connection
             .query_row(
-                "SELECT chat_id FROM discussion_chats WHERE discussion_id = ?1",
+                "SELECT d.chat_id FROM discussion_chats d
+                 LEFT JOIN agent_requests r ON r.chat_id = d.chat_id
+                 WHERE d.discussion_id = ?1 ORDER BY r.rowid DESC LIMIT 1",
                 [discussion_id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    fn discussion_chat_on(
+        &self,
+        discussion_id: &str,
+        harness: &str,
+    ) -> Result<Option<String>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT chat_id FROM discussion_chats WHERE discussion_id = ?1 AND harness = ?2",
+                [discussion_id, harness],
                 |row| row.get(0),
             )
             .optional()?)
@@ -1062,12 +1093,12 @@ impl Workspace {
             .optional()?)
     }
 
-    /// The discussion's Chat when the latest ended Turn is published in it: reading the
+    /// The discussion's Chats whose latest ended Turn is published in it: reading the
     /// discussion then reads that outcome. A Turn it never received stays for the Chat.
-    pub fn chat_shown_by_discussion(&self, discussion_id: &str) -> Result<Option<String>, Error> {
+    pub fn chats_shown_by_discussion(&self, discussion_id: &str) -> Result<Vec<String>, Error> {
         Ok(self
             .connection
-            .query_row(
+            .prepare(
                 "SELECT d.chat_id FROM discussion_chats d
                  JOIN agent_requests r
                    ON r.discussion_id = d.discussion_id AND r.chat_id = d.chat_id
@@ -1075,10 +1106,9 @@ impl Workspace {
                    AND r.turn_id = (SELECT id FROM chat_turns
                                     WHERE chat_id = d.chat_id AND state <> 'active'
                                     ORDER BY position DESC LIMIT 1)",
-                [discussion_id],
-                |row| row.get(0),
-            )
-            .optional()?)
+            )?
+            .query_map([discussion_id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?)
     }
 
     /// Every request made from a discussion on this desktop, oldest first.
@@ -1233,8 +1263,8 @@ impl Workspace {
     }
 
     /// The host's question about a saved input just before sending it. An input with no
-    /// recipient, in a Chat that is neither a discussion's nor an Agent's Home, is
-    /// [`Addressing::Ordinary`] and reads no Agent.
+    /// recipient, in a Chat that is no discussion's, no Agent's Home and continues no
+    /// other with an Agent, is [`Addressing::Ordinary`] and reads no Agent.
     /// Approved source material is checked again: if it changed or went away, the
     /// input is held for the person to review.
     pub fn address_chat_input(&self, chat_id: &str, message_id: &str) -> Result<Addressing, Error> {
@@ -1243,7 +1273,12 @@ impl Workspace {
                 return Ok(addressing);
             }
             let Some(discussion_id) = workspace.chat_discussion(chat_id)? else {
-                return workspace.address_home_input(chat_id, message_id);
+                return match workspace.chat_followed(chat_id)? {
+                    Some(followed) => {
+                        workspace.guest_addressing(chat_id, message_id, followed.to, None)
+                    }
+                    None => workspace.address_home_input(chat_id, message_id),
+                };
             };
             let requests = stored(&workspace.connection, "chat_id = ?1", chat_id)?;
             let mut own = None;
