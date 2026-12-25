@@ -647,7 +647,7 @@ button.discussion-quote:hover {
   white-space: nowrap;
 }
 /* The narrowest panel keeps the words and drops the drawings beside them. */
-@container discussion (max-width: 400px) {
+@container discussion (max-width: 410px) {
   .discussion-recipient .agent-face,
   .discussion-submit .ui-button > svg {
     display: none;
