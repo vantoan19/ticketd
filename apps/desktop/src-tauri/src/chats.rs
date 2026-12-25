@@ -3954,7 +3954,11 @@ impl Chats {
                 let [question] = questions.as_slice() else {
                     return Err(failed("that choice was not offered for this request"));
                 };
-                if !question.options.contains(&option_id) {
+                if !question
+                    .options
+                    .iter()
+                    .any(|option| option.label == option_id)
+                {
                     return Err(failed("that choice was not offered for this request"));
                 }
                 InteractionAnswer::Answers(vec![QuestionAnswer {
