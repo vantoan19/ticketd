@@ -10,6 +10,7 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { Spinner } from "@/components/ui/spinner";
 import { useCardSize } from "./use-card-size";
 import "@xyflow/react/dist/style.css";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -63,8 +64,8 @@ export function StepMark({
   switch (state) {
     case "running":
       return (
-        <span className="chat-spin inline-flex text-status-unread">
-          <DesktopIcon name="LoaderCircle" size={size} />
+        <span className="contents text-status-unread">
+          <Spinner size={size} />
         </span>
       );
     case "completed":

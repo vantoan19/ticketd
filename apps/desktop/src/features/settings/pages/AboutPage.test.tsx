@@ -347,7 +347,7 @@ test("About always shows download percentage for automatic and manual downloads,
     await screen.findByText("Downloading and checking ticketd 0.3.0…")
   ).closest('[role="status"]');
   expect(status).toBeTruthy();
-  expect(status?.querySelector(".animate-spin")).toBeTruthy();
+  expect(status?.querySelector(".ui-spin")).toBeTruthy();
   expect(screen.queryByRole("progressbar")).toBeNull();
 });
 

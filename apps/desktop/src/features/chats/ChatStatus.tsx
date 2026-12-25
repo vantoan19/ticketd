@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { LoaderCircle } from "@/lib/icons";
 import { CrossfadeText } from "@/components/ui/motion";
+import { Spinner } from "@/components/ui/spinner";
 import { StatusDot } from "@/components/ui/status-dot";
 import type { Activity, ChatStatus as Status } from "@/features/chats/client";
 import { FittedDetail } from "@/features/chats/FittedDetail";
@@ -50,9 +50,7 @@ export function ChatStatus({
       data-arrived={arrived ? "" : undefined}
     >
       {dot && <StatusDot key={dot} tone={dot} size={6} />}
-      {spinner && working && (
-        <LoaderCircle size={12} className="chat-spin" aria-hidden="true" />
-      )}
+      {spinner && working && <Spinner size={12} aria-hidden="true" />}
       <span className="chat-status-word">
         <CrossfadeText delay={arrived ? lead() : 0}>
           {status.word}

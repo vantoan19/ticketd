@@ -136,7 +136,7 @@
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
-.ticket-tab-chat-line > svg,
+.ticket-tab-chat-line > :is(svg, .ui-spin),
 .ticket-tab-chat-status > svg {
   width: 14px;
   height: 14px;

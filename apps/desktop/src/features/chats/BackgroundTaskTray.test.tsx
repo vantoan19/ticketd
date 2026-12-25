@@ -134,7 +134,7 @@ test("a task that only watches reads Monitoring with a still icon", async () => 
     name: /Watch the deploy log/,
   });
   expect(pill.textContent).toBe("Watch the deploy log·Monitoring");
-  expect(pill.querySelector(".chat-spin")).toBeNull();
+  expect(pill.querySelector(".ui-spin")).toBeNull();
 });
 
 test("several tasks count by kind and list per row with Open and Stop", async () => {

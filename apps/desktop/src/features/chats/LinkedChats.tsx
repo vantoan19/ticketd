@@ -2,7 +2,6 @@ import {
   ArrowUpRight,
   Bot,
   ChevronRight,
-  LoaderCircle,
   MessageSquare,
   Plus,
 } from "@/lib/icons";
@@ -10,6 +9,7 @@ import { ContextMenuItem } from "@/components/ui/context-menu";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
+import { Spinner } from "@/components/ui/spinner";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -182,11 +182,7 @@ export function LinkedChats({
                         ) : (
                           <>
                             {info.spinning && (
-                              <LoaderCircle
-                                size={12}
-                                className="chat-spin"
-                                aria-hidden="true"
-                              />
+                              <Spinner size={12} aria-hidden="true" />
                             )}
                             <span>{info.label}</span>
                           </>

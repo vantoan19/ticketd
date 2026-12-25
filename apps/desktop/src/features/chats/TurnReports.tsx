@@ -12,10 +12,10 @@ import {
   FileDiff,
   FilePlus2,
   ListTodo,
-  LoaderCircle,
 } from "@/lib/icons";
 import "@/features/chats/turn-reports.css";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { Card, CardFooter } from "@/components/ui/card";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
@@ -87,11 +87,7 @@ export function ReasoningRow({ item }: { item: ItemOf<"reasoning"> }) {
   const line = (
     <>
       <span className="chat-row-icon" aria-hidden="true">
-        {running ? (
-          <LoaderCircle size={12} className="chat-spin" />
-        ) : (
-          <Brain size={16} />
-        )}
+        {running ? <Spinner size={12} /> : <Brain size={16} />}
       </span>
       <span className="chat-step-words">
         {words.text}

@@ -16,7 +16,8 @@ import {
   type ReactNode,
 } from "react";
 import { m, useIsPresent, type MotionStyle } from "motion/react";
-import { ChevronRight, Cloud, LoaderCircle } from "@/lib/icons";
+import { ChevronRight, Cloud } from "@/lib/icons";
+import { Spinner } from "@/components/ui/spinner";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { Item } from "@/components/ui/item";
@@ -1280,11 +1281,7 @@ function RowDetails({
                     )}
                     <span className="ticket-row-state-label">{label}</span>
                     {label === "Working" && (
-                      <LoaderCircle
-                        size={12}
-                        className="chat-spin"
-                        aria-hidden="true"
-                      />
+                      <Spinner size={12} aria-hidden="true" />
                     )}
                   </span>
                 </Tooltip>
