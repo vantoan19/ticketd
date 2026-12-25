@@ -73,7 +73,7 @@ it("offers comments beside the saved Document, read-only while it is in Trash", 
       <DocumentEditor initial={document} onClose={vi.fn()} onSaved={vi.fn()} />
     </TickingChanges>,
   );
-  fireEvent.click(await screen.findByRole("button", { name: "Comments" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Discussion" }));
   expect(screen.getByRole("textbox", { name: "New comment" })).toBeTruthy();
   expect(discussions.list).toHaveBeenCalledWith(
     { kind: "document", id: "d1" },

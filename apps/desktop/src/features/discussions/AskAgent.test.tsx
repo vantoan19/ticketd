@@ -145,8 +145,16 @@ const page = (...items: Discussion[]) => ({
   next_offset: null,
 });
 
+// The recipient list measures itself.
+Element.prototype.scrollIntoView = () => {};
+window.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
 const openPanel = async () => {
-  fireEvent.click(await screen.findByRole("button", { name: /^Comments/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Discussion/ }));
 };
 
 const type = (name: string, value: string) =>
@@ -155,11 +163,16 @@ const type = (name: string, value: string) =>
   });
 
 const choose = async (name: string) => {
-  fireEvent.pointerDown(
-    await screen.findByRole("button", { name: "Ask an Agent" }),
-    { button: 0, ctrlKey: false },
+  fireEvent.click(await screen.findByRole("button", { name: /^Recipient/ }));
+  fireEvent.click(
+    await screen.findByRole("option", { name: new RegExp(name) }),
   );
-  fireEvent.click(await screen.findByRole("menuitemradio", { name }));
+};
+
+/** The words stay a comment: nothing is asked. */
+const keepAsComment = async () => {
+  await choose("Comment only");
+  fireEvent.click(screen.getByRole("button", { name: "Comment" }));
 };
 
 beforeEach(() => {
@@ -208,7 +221,7 @@ describe("asking a saved Agent from a discussion", () => {
     await screen.findByRole("button", { name: "Ask an Agent" });
     type("New comment", "@payment-reviewer run it");
     expect(agentRequests.send).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Comment only" }));
+    await keepAsComment();
     await waitFor(() => expect(discussions.start).toHaveBeenCalled());
     expect(agentRequests.send).not.toHaveBeenCalled();
   });
@@ -264,22 +277,28 @@ describe("asking a saved Agent from a discussion", () => {
       fireEvent.keyDown(box, { key: "Enter", metaKey: true });
       expect(discussions.reply).not.toHaveBeenCalled();
       expect((box as HTMLTextAreaElement).value).toBe("And refunds?");
-      fireEvent.click(screen.getByRole("button", { name: "Comment only" }));
+      await keepAsComment();
       await waitFor(() => expect(discussions.reply).toHaveBeenCalled());
       expect(agentRequests.send).not.toHaveBeenCalled();
     },
   );
 
-  it("picks a mentioned Agent and sends the words as written", async () => {
+  it('opens the list at a typed "@", which is not part of the words', async () => {
     render(<Wrapped />);
     await openPanel();
     await screen.findByRole("button", { name: "Ask an Agent" });
-    type("New comment", "Can it charge twice? @pay");
+    const box = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "New comment",
+    });
+    fireEvent.input(box, {
+      target: { value: "Can it charge twice? @" },
+      data: "@",
+      inputType: "insertText",
+    });
     fireEvent.click(
-      screen.getByRole("button", {
-        name: "Payment Reviewer @payment-reviewer",
-      }),
+      await screen.findByRole("option", { name: /Payment Reviewer/ }),
     );
+    expect(box.value).toBe("Can it charge twice? ");
     expect(agentRequests.send).not.toHaveBeenCalled();
     fireEvent.click(
       screen.getByRole("button", { name: "Send to Payment Reviewer" }),
@@ -294,7 +313,7 @@ describe("asking a saved Agent from a discussion", () => {
         {
           requestId: expect.any(String) as string,
           agentId: "a1",
-          question: "Can it charge twice? @payment-reviewer",
+          question: "Can it charge twice?",
           excluded: [],
         },
       ),
@@ -330,7 +349,7 @@ describe("asking a saved Agent from a discussion", () => {
     vi.mocked(agentRequests.list).mockResolvedValue([request()]);
     render(<Wrapped />);
     await openPanel();
-    expect(await screen.findByText("Payment Reviewer · Working")).toBeTruthy();
+    expect(await screen.findByText("Payment Reviewer is working")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Open Chat" }));
     fireEvent.click(screen.getByRole("button", { name: "Open Chat" }));
     expect(requestChat).toHaveBeenCalledTimes(2);
@@ -368,7 +387,7 @@ describe("asking a saved Agent from a discussion", () => {
       ),
     );
     type("Your reply", "Noted");
-    fireEvent.click(screen.getByRole("button", { name: "Comment only" }));
+    await keepAsComment();
     await waitFor(() => expect(discussions.reply).toHaveBeenCalled());
     expect(agentRequests.send).toHaveBeenCalledTimes(1);
   });
@@ -377,11 +396,12 @@ describe("asking a saved Agent from a discussion", () => {
     vi.mocked(discussions.list).mockResolvedValue(page(discussion));
     const first = render(<Wrapped />);
     await openPanel();
-    type("New comment", "Half written");
+    await screen.findByRole("textbox", { name: "Your reply" });
+    type("Your reply", "Half written");
     first.unmount();
     act(() => returnToDiscussion({ sourceId: "doc", discussionId: "d1" }));
     render(<Wrapped />);
-    const box = await screen.findByRole("textbox", { name: "New comment" });
+    const box = await screen.findByRole("textbox", { name: "Your reply" });
     expect((box as HTMLTextAreaElement).value).toBe("Half written");
   });
 
@@ -451,13 +471,12 @@ describe("asking a saved Agent from a discussion", () => {
         name: "Change this Document",
       }),
     );
-    // The reply's Context, below the new comment's own composer.
     fireEvent.click(screen.getByRole("button", { name: "Context" }));
     const quoted = await screen.findByRole("region", {
       name: "Quoted from the Document",
     });
     fireEvent.click(quoted.querySelector("input")!);
-    fireEvent.click(screen.getByRole("button", { name: "Close comments" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close discussion" }));
     await openPanel();
     fireEvent.click(
       await screen.findByRole("button", { name: "Send to Payment Reviewer" }),

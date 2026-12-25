@@ -2531,7 +2531,7 @@ test("Tab reads the reason for unavailable preview controls without opening a to
   );
   await user.tab();
   expect(document.activeElement).toBe(
-    viewer.getByRole("button", { name: "Comments" }),
+    viewer.getByRole("button", { name: "Discussion" }),
   );
   await user.tab();
   expect(document.activeElement).toBe(

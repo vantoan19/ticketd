@@ -610,16 +610,6 @@
   width: min(380px, 100%);
   z-index: 2;
 }
-.document-discussions-excerpt {
-  flex-basis: 100%;
-  display: -webkit-box;
-  overflow: hidden;
-  margin: 0;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
-}
-
 .plan-discussions {
   display: flex;
   flex-direction: column;

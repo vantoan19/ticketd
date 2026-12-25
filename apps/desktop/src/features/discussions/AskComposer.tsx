@@ -224,16 +224,18 @@ export function AskComposer({
           onKeyDown={keys}
         />
         <div className="discussion-controls">
-          {agents.length > 0 && (
+          {/* "Comment only" is chosen here, so it shows even with no Agent to list. */}
+          {(agents.length > 0 || unavailable) && (
             <>
               <RecipientPicker
                 open={picking}
                 onOpenChange={setPicking}
                 agents={agents}
                 agent={agent}
+                unavailable={unavailable}
                 onPick={pick}
               />
-              {!agent && (
+              {!agent && agents.length > 0 && (
                 <IconButton
                   type="button"
                   label="Ask an Agent"
@@ -279,14 +281,18 @@ function RecipientPicker({
   onOpenChange,
   agents,
   agent,
+  unavailable,
   onPick,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   agents: Agent[];
   agent: Agent | undefined;
+  /** The words name an Agent that cannot be asked, so nothing is chosen yet. */
+  unavailable: boolean;
   onPick: (agentId: string) => void;
 }) {
+  const nobody = unavailable ? "Choose" : "Comment only";
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <span className="discussion-recipient">
@@ -295,16 +301,14 @@ function RecipientPicker({
             type="button"
             variant="ghost"
             size="compact"
-            aria-label={
-              agent ? `Recipient: ${agent.name}` : "Recipient: Comment only"
-            }
+            aria-label={`Recipient: ${agent ? agent.name : nobody}`}
           >
             {agent ? (
               <AgentFace agent={agent} size={20} />
             ) : (
               <DesktopIcon name="MessageSquare" />
             )}
-            <span>{agent ? `@${agent.handle}` : "Comment only"}</span>
+            <span>{agent ? `@${agent.handle}` : nobody}</span>
             <DesktopIcon name="ChevronDown" size={14} />
           </Button>
         </PopoverTrigger>
@@ -331,7 +335,9 @@ function RecipientPicker({
                 >
                   <DesktopIcon name="MessageSquare" />
                   Comment only
-                  {!agent && <DesktopIcon name="Check" className="ml-auto" />}
+                  {!agent && !unavailable && (
+                    <DesktopIcon name="Check" className="ml-auto" />
+                  )}
                 </CommandItem>
               </CommandGroup>
               <CommandSeparator />

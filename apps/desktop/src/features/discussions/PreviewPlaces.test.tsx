@@ -108,7 +108,7 @@ function listed(...items: Discussion[]) {
   });
 }
 const open = async (user: ReturnType<typeof userEvent.setup>) =>
-  user.click(await screen.findByRole("button", { name: /^Comments/ }));
+  user.click(await screen.findByRole("button", { name: /^Discussion/ }));
 const sent = () => vi.mocked(discussions.startFile).mock.calls[0]?.[1].locator;
 
 beforeEach(() => {
@@ -199,7 +199,7 @@ test("a changed or unpreviewable File keeps the reference and offers relocation"
 
   expect(screen.getByText("Delivery")).toBeTruthy();
   expect(screen.getByText("Retry automatically")).toBeTruthy();
-  expect(screen.getByText("File changed")).toBeTruthy();
+  expect(screen.getByText("File replaced")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Show place" })).toBeNull();
   expect(
     screen.getByRole("button", { name: "Move to picked place" }),
@@ -221,7 +221,9 @@ test("coming back from the Chat opens the thread and shows its place", async () 
       quote: "Retry automatically",
     }),
   );
-  expect(screen.getByRole("complementary", { name: "Comments" })).toBeTruthy();
+  expect(
+    screen.getByRole("complementary", { name: "Discussion" }),
+  ).toBeTruthy();
 });
 
 test.each([
@@ -233,7 +235,7 @@ test.each([
     listed(discussion(place, { anchor_state: { state: "changed" } }));
     render(<Harness places={places} />);
     act(() => returnToDiscussion({ sourceId: "f1", discussionId: "d1" }));
-    expect(await screen.findByText("File changed")).toBeTruthy();
+    expect(await screen.findByText("File replaced")).toBeTruthy();
     expect((places === "html" ? html : pdf)!.show).toBeNull();
   },
 );

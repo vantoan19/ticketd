@@ -135,8 +135,16 @@ function listed(...items: Discussion[]) {
   });
 }
 
+// The recipient list measures itself.
+Element.prototype.scrollIntoView = () => {};
+window.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
 async function openPanel(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole("button", { name: /^Comments/ }));
+  await user.click(await screen.findByRole("button", { name: /^Discussion/ }));
 }
 
 beforeEach(() => {
@@ -228,7 +236,7 @@ describe("File discussions", () => {
     render(<Harness />);
     await openPanel(user);
 
-    expect(screen.getByText("File changed")).toBeTruthy();
+    expect(screen.getByText("File replaced")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Pin 1" })).toBeNull();
     expect(
       screen.getByRole("button", { name: "Move to picked region" }),
@@ -295,10 +303,9 @@ describe("File discussions", () => {
     await openPanel(user);
     await user.click(screen.getByRole("button", { name: "Pick a region" }));
     await user.keyboard("{Enter}");
-    await user.type(screen.getByLabelText("New comment"), "@des");
-    await user.click(
-      screen.getByRole("button", { name: "Designer @designer" }),
-    );
+    await user.click(await screen.findByRole("button", { name: /^Recipient/ }));
+    await user.click(await screen.findByRole("option", { name: /Designer/ }));
+    await user.type(screen.getByLabelText("New comment"), "Why?");
     await user.click(screen.getByRole("button", { name: "Send to Designer" }));
 
     expect(agentRequests.send).toHaveBeenCalledWith(
@@ -313,7 +320,7 @@ describe("File discussions", () => {
           expectedLocator: "f1/bytes/screen.png",
         },
       },
-      expect.objectContaining({ agentId: "a1", question: "@designer" }),
+      expect.objectContaining({ agentId: "a1", question: "Why?" }),
     );
     expect(discussions.startFile).not.toHaveBeenCalled();
   });

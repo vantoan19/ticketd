@@ -111,8 +111,16 @@ function listed(...items: Discussion[]) {
 
 const player = () => screen.getByLabelText<HTMLAudioElement>("player");
 
+// The recipient list measures itself.
+Element.prototype.scrollIntoView = () => {};
+window.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
 async function openPanel(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole("button", { name: /^Comments/ }));
+  await user.click(await screen.findByRole("button", { name: /^Discussion/ }));
 }
 
 beforeEach(() => {
@@ -205,7 +213,7 @@ describe("Audio and video discussions", () => {
     render(<Harness />);
     await openPanel(user);
 
-    expect(await screen.findByText("File changed")).toBeDefined();
+    expect(await screen.findByText("File replaced")).toBeDefined();
     expect(screen.getByText("1:23–1:35")).toBeDefined();
     expect(screen.queryByRole("button", { name: /^Play / })).toBeNull();
     player().currentTime = 10;
@@ -239,10 +247,9 @@ describe("Audio and video discussions", () => {
     await openPanel(user);
     player().currentTime = 83;
     await user.click(screen.getByRole("button", { name: "Use current time" }));
-    await user.type(screen.getByLabelText("New comment"), "@des");
-    await user.click(
-      screen.getByRole("button", { name: "Designer @designer" }),
-    );
+    await user.click(await screen.findByRole("button", { name: /^Recipient/ }));
+    await user.click(await screen.findByRole("option", { name: /Designer/ }));
+    await user.type(screen.getByLabelText("New comment"), "Why?");
     await user.click(screen.getByRole("button", { name: "Send to Designer" }));
 
     expect(agentRequests.send).toHaveBeenCalledWith(
@@ -265,7 +272,7 @@ describe("Audio and video discussions", () => {
 
     await waitFor(() => expect(player().currentTime).toBe(83));
     expect(
-      screen.getByRole("complementary", { name: "Comments" }),
+      screen.getByRole("complementary", { name: "Discussion" }),
     ).toBeDefined();
   });
 
@@ -274,7 +281,7 @@ describe("Audio and video discussions", () => {
     returnToDiscussion({ sourceId: "f1", discussionId: "d1" });
     render(<Harness />);
 
-    expect(await screen.findByText("File changed")).toBeDefined();
+    expect(await screen.findByText("File replaced")).toBeDefined();
     expect(player().currentTime).toBe(0);
   });
 });

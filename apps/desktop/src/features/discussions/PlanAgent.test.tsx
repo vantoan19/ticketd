@@ -102,19 +102,16 @@ afterEach(() => {
 });
 
 describe("Agents on a Plan", () => {
-  it("asks a mentioned Agent with the first words of a Plan discussion", async () => {
+  it("asks the Agent named by its handle with the first words of a Plan discussion", async () => {
     show();
-    fireEvent.click(await screen.findByRole("button", { name: /^Comments/ }));
-    const box = screen.getByRole("textbox", { name: "New comment" });
-    fireEvent.change(box, { target: { value: "@rev" } });
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Reviewer @reviewer" }),
-    );
-    fireEvent.change(box, {
+    fireEvent.click(await screen.findByRole("button", { name: /^Discussion/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: "New comment" }), {
       target: { value: "@reviewer what is missing?" },
     });
     expect(agentRequests.send).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Send to Reviewer" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Send to Reviewer" }),
+    );
 
     await waitFor(() =>
       expect(agentRequests.send).toHaveBeenCalledWith(
@@ -139,16 +136,11 @@ describe("Agents on a Plan", () => {
       discussions: [onPlan],
       next_offset: null,
     });
-    const scrolled = vi.fn();
-    Element.prototype.scrollIntoView = function () {
-      scrolled(this.getAttribute("data-discussion"));
-    };
     returnToDiscussion({ sourceId: "plan-1", discussionId: "d1" });
 
     show();
 
-    await waitFor(() => expect(scrolled).toHaveBeenCalledWith("d1"));
-    screen.getByRole("textbox", { name: "New comment" });
+    await screen.findByRole("textbox", { name: "Your reply" });
   });
 
   it("leads from the Chat back to the Plan", () => {
