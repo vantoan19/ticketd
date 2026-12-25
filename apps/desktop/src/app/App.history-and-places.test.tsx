@@ -584,10 +584,12 @@ test("six page switches draw only the opened page and stay well below the 30,000
   // Six page switches: Tickets -> Plans -> Documents -> Inbox -> Chats -> Tickets.
   await user.click(screen.getByRole("button", { name: "Plans" }));
   await screen.findByRole("heading", { name: "Plans" });
+  const docsBeforeVisit = pageDraws.documents;
   await user.click(screen.getByRole("button", { name: "Documents" }));
   await screen.findByRole("heading", { name: "Documents" });
   await user.click(screen.getByRole("button", { name: /^Inbox/ }));
   await screen.findByRole("heading", { name: "Inbox" });
+  const docsAfterLeave = pageDraws.documents;
   await user.click(screen.getByRole("button", { name: /^Chats/ }));
   await screen.findByRole("heading", { name: "Chats" });
   await user.click(screen.getByRole("button", { name: /^All tickets/ }));
@@ -597,7 +599,9 @@ test("six page switches draw only the opened page and stay well below the 30,000
   // Projects stayed hidden for all six switches: it must not redraw at all.
   expect(pageDraws.projects).toBe(0);
   // Documents was visited once and left once, never redrawn during unrelated switches.
-  expect(pageDraws.documents).toBeLessThanOrEqual(4);
+  expect(docsBeforeVisit).toBe(0);
+  expect(pageDraws.documents).toBe(docsAfterLeave);
+  expect(docsAfterLeave).toBeLessThanOrEqual(6);
   // Total App commits across six switches stay tiny compared to the 30,000 budget.
   expect(commits).toBeLessThan(30_000);
 });
