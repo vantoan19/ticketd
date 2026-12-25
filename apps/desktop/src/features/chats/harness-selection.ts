@@ -326,11 +326,18 @@ let shortcutListenerAttached = false;
 
 function isVisibleElement(element: Element | null): boolean {
   if (!element || !element.isConnected) return false;
-  return !element.closest("[hidden], [inert]");
+  if (element.closest('[hidden], [inert], [data-single="list"]')) return false;
+  return getComputedStyle(element).visibility !== "hidden";
 }
 
 function handleShortcutKeyDown(event: globalThis.KeyboardEvent) {
-  if (event.defaultPrevented || event.isComposing || event.altKey) return;
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.altKey ||
+    event.repeat
+  )
+    return;
   if (
     !(event.metaKey || event.ctrlKey) ||
     !event.shiftKey ||

@@ -109,7 +109,8 @@ test("applies monotonic per-target snapshots and preserves live pushes ahead of 
       : undefined;
     return (
       <div data-testid="probe">
-        {checks.phase}:{agent?.status ?? "none"}:{window?.used_percent ?? "none"}
+        {checks.phase}:{agent?.status ?? "none"}:
+        {window?.used_percent ?? "none"}
       </div>
     );
   }
@@ -326,9 +327,7 @@ test("persists options across unmounts, confirms stale cold-paint catalogs, inva
     );
   });
   await waitFor(() =>
-    expect(screen.getByTestId("opts").textContent).toBe(
-      "done:v2-model:fresh",
-    ),
+    expect(screen.getByTestId("opts").textContent).toBe("done:v2-model:fresh"),
   );
   expect(optionsSpy).toHaveBeenCalledTimes(2);
 
@@ -486,10 +485,14 @@ test("UsageDialog surfaces refresh failure and clears it on retry with updated a
     </ChatClientContext>,
   );
   const dialog = screen.getByRole("dialog", { name: "System login usage" });
-  fireEvent.click(within(dialog).getByRole("button", { name: "Force refresh" }));
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Force refresh" }),
+  );
   expect(await within(dialog).findByRole("alert")).toBeTruthy();
 
-  fireEvent.click(within(dialog).getByRole("button", { name: "Force refresh" }));
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Force refresh" }),
+  );
   await waitFor(() => expect(within(dialog).queryByRole("alert")).toBeNull());
   expect(refreshTarget).toHaveBeenCalledTimes(2);
   expect(within(dialog).getByRole("status").textContent).toContain(
@@ -506,7 +509,10 @@ test("minimal fake client without refreshHarnessTarget falls back cleanly via ha
   delete client.refreshHarnessTarget;
   const harnessesSpy = vi.spyOn(client, "harnesses");
   const store = harnessStore(client);
-  await store.refreshTarget("codex", undefined, { force: true, withUsage: true });
+  await store.refreshTarget("codex", undefined, {
+    force: true,
+    withUsage: true,
+  });
   expect(harnessesSpy).toHaveBeenCalledWith(true);
 });
 
@@ -530,7 +536,9 @@ test("catalog error snapshot arriving before ensureOptions settles populates una
     return () => {};
   };
   const pendingOptions = deferred<HarnessOptions>();
-  vi.spyOn(client, "harnessOptions").mockReturnValueOnce(pendingOptions.promise);
+  vi.spyOn(client, "harnessOptions").mockReturnValueOnce(
+    pendingOptions.promise,
+  );
 
   const store = harnessStore(client);
   const stop = store.subscribe(() => {});

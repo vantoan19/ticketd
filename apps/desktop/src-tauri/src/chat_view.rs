@@ -6025,10 +6025,13 @@ mod tests {
             );
             assert_eq!(state.harness.mark_id, expected_mark);
             let encoded = serde_json::to_value(&state.harness).unwrap();
-            assert_eq!(
-                encoded.get("mark_id").and_then(|value| value.as_str()),
-                expected_mark
-            );
+            match expected_mark {
+                Some(mark) => assert_eq!(
+                    encoded.get("mark_id").and_then(|value| value.as_str()),
+                    Some(mark)
+                ),
+                None => assert!(encoded.get("mark_id").is_none()),
+            }
         }
     }
 

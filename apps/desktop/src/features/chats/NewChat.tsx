@@ -479,7 +479,7 @@ export function NewChat({
   const accountId = codex
     ? accountPick === undefined
       ? pendingCreate
-        ? pendingCreate.request.codex_account_id
+        ? (pendingCreate.request.codex_account_id ?? null)
         : defaultAccount
       : accountPick
     : null;

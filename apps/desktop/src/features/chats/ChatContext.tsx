@@ -191,15 +191,14 @@ function HarnessGroup({ chat }: { chat: ChatState }) {
   const ready = status != null && !word;
   const version = status?.version;
   const executable = status?.path;
+  const markId = chat.harness.mark_id ?? status?.mark_id;
   return (
     <section aria-label="Harness">
       <div className="chat-pop-harness">
         <span className="chat-pop-line">
           <HarnessMark
             harness={id}
-            {...((chat.harness.mark_id ?? status?.mark_id) && {
-              markId: chat.harness.mark_id ?? status?.mark_id,
-            })}
+            {...(markId && { markId })}
             name={chat.harness.name}
             decorative
           />

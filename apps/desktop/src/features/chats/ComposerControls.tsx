@@ -58,7 +58,6 @@ import {
   type PickerOpeners,
   type Setting,
 } from "@/features/chats/composer-settings";
-import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useHarnessTarget } from "@/features/chats/harness-store";
 import { useCompactChatPicker } from "@/features/chats/compact-picker";
@@ -239,7 +238,7 @@ export function HarnessPicker({
   shortcutActive = true,
 }: {
   /** Whether Cmd/Ctrl+Shift+M may open this picker. */
-  shortcutActive?: boolean;
+  shortcutActive?: boolean | undefined;
   /**
    * A model or effort change waits for the turn to end: a small clock in the
    * trigger, with what applies next in its tooltip (CH-19).
@@ -325,9 +324,14 @@ export function HarnessPicker({
   });
   const harness = harnesses.find((item) => item.id === harnessId);
   const shown =
-    models.find((option) => option.id === model) ??
-    models.find((option) => option.is_default);
-  const defaultEffort = efforts.find((option) => option.is_default);
+    models.find(
+      (option) => option.id === model && (locked || option.allowed),
+    ) ??
+    models.find((option) => option.is_default && option.allowed) ??
+    models.find((option) => option.allowed);
+  const defaultEffort = efforts.find(
+    (option) => option.is_default && option.allowed,
+  );
   const effortId = effort ?? defaultEffort?.id ?? null;
   const bars = effortBars(efforts, effortId);
   // The trigger names a model only when the harness says which one runs: an
@@ -805,21 +809,22 @@ function PermissionPicker({
  * the next message; while it is pending the chevron is a spinner and the value
  * shown is the one in effect.
  */
-export function ComposerControls({
+type ComposerControlsProps = {
+  chat: ChatState;
+  onChange: (setting: Setting, value: string) => void;
+  inputRef: RefObject<HTMLTextAreaElement | null>;
+  openers: PickerOpeners;
+  shortcutActive?: boolean | undefined;
+};
+
+function ComposerControlsBody({
   chat,
   onChange,
   inputRef,
   openers,
   shortcutActive = true,
-}: {
-  chat: ChatState;
-  onChange: (setting: Setting, value: string) => void;
-  inputRef: RefObject<HTMLTextAreaElement | null>;
-  openers: PickerOpeners;
-  shortcutActive?: boolean;
-}) {
-  const storeTarget = useHarnessTarget(chat.harness.id);
-  const catalog = useHarnessCatalog();
+  markId,
+}: ComposerControlsProps & { markId?: string | undefined }) {
   const model = chat.settings?.model;
   const effort = chat.settings?.effort;
   const reported = chat.settings?.permission;
@@ -834,10 +839,6 @@ export function ComposerControls({
           reason: `From ${chat.harness.name}'s first message`,
         }
       : null);
-  const markId =
-    chat.harness.mark_id ??
-    storeTarget?.status?.mark_id ??
-    catalog.find((item) => item.id === chat.harness.id)?.mark_id;
   const tabs = [
     {
       id: chat.harness.id,
@@ -896,6 +897,23 @@ export function ComposerControls({
       )}
     </div>
   );
+}
+
+function ComposerControlsWithFallbackMark(props: ComposerControlsProps) {
+  // mark_id is harness-level rather than account-specific.
+  const storeTarget = useHarnessTarget(props.chat.harness.id);
+  return (
+    <ComposerControlsBody {...props} markId={storeTarget?.status?.mark_id} />
+  );
+}
+
+export function ComposerControls(props: ComposerControlsProps) {
+  if (props.chat.harness.mark_id) {
+    return (
+      <ComposerControlsBody {...props} markId={props.chat.harness.mark_id} />
+    );
+  }
+  return <ComposerControlsWithFallbackMark {...props} />;
 }
 
 /**
@@ -967,7 +985,7 @@ export function NewChatControls({
   onOpenChange?: (open: boolean) => void;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   openers: PickerOpeners;
-  shortcutActive?: boolean;
+  shortcutActive?: boolean | undefined;
 }) {
   if (!harnessId) return <CheckingHarnesses />;
   const harness = harnesses.find((item) => item.id === harnessId);

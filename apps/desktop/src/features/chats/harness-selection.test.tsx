@@ -1,17 +1,15 @@
 // @vitest-environment jsdom
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createRef, useRef } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   ChatClientContext,
   type HarnessOptions,
 } from "@/features/chats/client";
-import { ComposerControls } from "@/features/chats/ComposerControls";
+import {
+  ComposerControls,
+  NewChatControls,
+} from "@/features/chats/ComposerControls";
 import {
   NO_PICK,
   effortsOf,
@@ -42,9 +40,7 @@ const antigravityOptions: HarnessOptions = {
       label: "Blocked Model",
       is_default: true,
       allowed: false,
-      efforts: [
-        { id: "low", label: "Low", is_default: true, allowed: true },
-      ],
+      efforts: [{ id: "low", label: "Low", is_default: true, allowed: true }],
     },
     {
       id: "gemini-3-pro",
@@ -360,7 +356,7 @@ test("useHarnessPickerShortcut registers one document keydown listener and targe
   expect(first).toHaveBeenCalledTimes(1);
   expect(second).toHaveBeenCalledTimes(1);
 
-  // Alt, composing, and defaultPrevented events are ignored.
+  // Alt, composing, repeat, and defaultPrevented events are ignored.
   fireEvent.keyDown(screen.getByLabelText("first input"), {
     key: "m",
     shiftKey: true,
@@ -372,6 +368,12 @@ test("useHarnessPickerShortcut registers one document keydown listener and targe
     shiftKey: true,
     ctrlKey: true,
     isComposing: true,
+  });
+  fireEvent.keyDown(screen.getByLabelText("first input"), {
+    key: "m",
+    shiftKey: true,
+    ctrlKey: true,
+    repeat: true,
   });
   const prevented = new KeyboardEvent("keydown", {
     key: "m",
@@ -385,14 +387,120 @@ test("useHarnessPickerShortcut registers one document keydown listener and targe
   expect(first).toHaveBeenCalledTimes(1);
   expect(second).toHaveBeenCalledTimes(1);
 
+  // Focus on triggerRef routes to that picker over a later-mounted picker.
+  screen.getByLabelText("first trigger").focus();
+  fireEvent.keyDown(screen.getByLabelText("first trigger"), {
+    key: "m",
+    shiftKey: true,
+    ctrlKey: true,
+  });
+  expect(first).toHaveBeenCalledTimes(2);
+  expect(second).toHaveBeenCalledTimes(1);
+
   // Unmounting some pickers keeps the single listener attached until the last leaves.
   rerender(<ShortcutHarness id="first" active inert onOpen={first} />);
   expect(countKeydown(removeSpy)).toBe(0);
   fireEvent.keyDown(document, { key: "m", shiftKey: true, ctrlKey: true });
-  expect(first).toHaveBeenCalledTimes(1);
+  expect(first).toHaveBeenCalledTimes(2);
 
   unmount();
   expect(countKeydown(removeSpy)).toBe(1);
+});
+
+test("useHarnessPickerShortcut skips visibility: hidden, data-single=list, and detached elements", () => {
+  const hiddenByCss = vi.fn();
+  const hiddenByList = vi.fn();
+  const visible = vi.fn();
+
+  function CssHidden() {
+    const inputRef = useRef<HTMLTextAreaElement>(null);
+    const triggerRef = useRef<HTMLButtonElement>(null);
+    useHarnessPickerShortcut({
+      active: true,
+      inputRef,
+      triggerRef,
+      onOpen: hiddenByCss,
+    });
+    return (
+      <form>
+        <textarea ref={inputRef} style={{ visibility: "hidden" }} />
+        <button ref={triggerRef} type="button" style={{ visibility: "hidden" }}>
+          css-hidden
+        </button>
+      </form>
+    );
+  }
+
+  function Detached() {
+    const detachedInput = document.createElement("textarea");
+    const detachedTrigger = document.createElement("button");
+    const inputRef = useRef<HTMLTextAreaElement | null>(detachedInput);
+    const triggerRef = useRef<HTMLButtonElement | null>(detachedTrigger);
+    useHarnessPickerShortcut({
+      active: true,
+      inputRef,
+      triggerRef,
+      onOpen: visible,
+    });
+    return null;
+  }
+
+  render(
+    <>
+      <div data-single="list">
+        <ShortcutHarness id="list-hidden" active onOpen={hiddenByList} />
+      </div>
+      <CssHidden />
+      <Detached />
+    </>,
+  );
+
+  fireEvent.keyDown(document, { key: "m", shiftKey: true, ctrlKey: true });
+  expect(hiddenByCss).not.toHaveBeenCalled();
+  expect(hiddenByList).not.toHaveBeenCalled();
+  expect(visible).not.toHaveBeenCalled();
+});
+
+test("NewChatControls skips disallowed default effort and exposes Antigravity efforts immediately", () => {
+  const pick = startPick(antigravityOptions, NO_PICK);
+  render(
+    <NewChatControls
+      harnesses={[
+        {
+          id: "antigravity",
+          name: "Antigravity",
+          mark_id: "antigravity",
+          status: "ready",
+          usable: true,
+        },
+      ]}
+      harnessId="antigravity"
+      onHarness={vi.fn()}
+      options={antigravityOptions}
+      pick={pick}
+      onPick={vi.fn()}
+      notice={() => null}
+      inputRef={createRef<HTMLTextAreaElement>()}
+      openers={{
+        model: createRef<(() => void) | null>(),
+        permission: createRef<(() => void) | null>(),
+      }}
+    />,
+  );
+
+  const trigger = screen.getByRole("button", { name: /^Antigravity/ });
+  expect(trigger.textContent).toContain("Gemini 3 Pro");
+  expect(trigger.textContent).not.toContain("High");
+
+  fireEvent.click(trigger);
+  const defaultTab = screen.getByRole("radio", { name: "Default" });
+  const lowTab = screen.getByRole("radio", { name: "Low" });
+  const mediumTab = screen.getByRole("radio", { name: "Medium" });
+  const highTab = screen.getByRole("radio", { name: "High" });
+  expect(defaultTab.getAttribute("aria-checked")).toBe("true");
+  expect(lowTab.hasAttribute("disabled")).toBe(false);
+  expect(mediumTab.hasAttribute("disabled")).toBe(false);
+  expect(highTab.hasAttribute("disabled")).toBe(true);
 });
 
 test("ComposerControls renders the official HarnessMark from chat.harness.mark_id before the catalog resolves", () => {

@@ -88,7 +88,7 @@ export function FloatingComposerPill({
 }: {
   snapshot: ChatSnapshot;
   bridgeStore?: InspectorComposerBridgeStore | undefined;
-  shortcutActive?: boolean;
+  shortcutActive?: boolean | undefined;
 }) {
   const client = useChatClient();
   const { items } = snapshot;
