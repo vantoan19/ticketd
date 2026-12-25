@@ -448,10 +448,7 @@ const PLAN_ATTACHMENTS: &[Field] = &[("attachments", Type::Ids, false)];
 /// Format 10: a Document whose Details belong to a Plan update.
 const DOCUMENT_PLAN_UPDATE: &[Field] = &[("origin_plan_update", Type::Id, false)];
 const PROJECT: &[Field] = &[("name", Type::Name, true)];
-const BOARD: &[Field] = &[
-    ("name", Type::Name, true),
-    ("created_at", Type::Time, true),
-];
+const BOARD: &[Field] = &[("name", Type::Name, true), ("created_at", Type::Time, true)];
 /// The text after the header is the note's Markdown. `board`, `x` and `y` place it.
 const NOTE: &[Field] = &[
     ("board", Type::Id, true),
@@ -2728,7 +2725,13 @@ impl Apply<'_> {
             }
             (SyncKind::Note, "board") => put(c, table, "board_id", id, &value)?,
             (SyncKind::Note, "x" | "y" | "width") => {
-                put(c, table, field, id, &value.and_then(|value| value.parse::<i64>().ok()))?;
+                put(
+                    c,
+                    table,
+                    field,
+                    id,
+                    &value.and_then(|value| value.parse::<i64>().ok()),
+                )?;
             }
             (SyncKind::Note, "color") => put(c, table, field, id, &value)?,
             (SyncKind::AutomationAgent, "body") => {

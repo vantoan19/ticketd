@@ -2662,7 +2662,9 @@ impl Workspace {
                 SyncKind::WorkspaceInstructions => {
                     "AND (active_guide_id IS NOT NULL OR trashed_guide_id IS NOT NULL)"
                 }
-                SyncKind::Board => concat!("AND id != '", "6b0b1d5e-93a4-4b5f-9a0e-2f4f3f0c7a11", "'"),
+                SyncKind::Board => {
+                    concat!("AND id != '", "6b0b1d5e-93a4-4b5f-9a0e-2f4f3f0c7a11", "'")
+                }
                 _ => "",
             };
             let mut statement = self.connection.prepare(&format!(

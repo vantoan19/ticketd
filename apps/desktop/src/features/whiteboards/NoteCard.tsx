@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 import { cn } from "cn";
-import { useInlineImage } from "@/features/markdown/InlineImage";
+import { useInlineImage } from "@/features/markdown/use-inline-image";
 import type { Note } from "./api";
 import { noteBlocks, type Picture, type Run } from "./note-blocks";
 

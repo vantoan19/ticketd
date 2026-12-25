@@ -15,11 +15,31 @@ const note = (x: number, y: number): Note => ({
 
 it.each([
   ["an empty desk", [], "wide", { x: 208, y: -4, z: 1 }],
-  ["the topmost row shows", [note(84, 64), note(348, -48)], "wide", { x: 208, y: 108, z: 1 }],
-  ["a note dragged away does not move the card", [note(84, 64), note(900, -500)], "wide", { x: 208, y: -4, z: 1 }],
+  [
+    "the topmost row shows",
+    [note(84, 64), note(348, -48)],
+    "wide",
+    { x: 208, y: 108, z: 1 },
+  ],
+  [
+    "a note dragged away does not move the card",
+    [note(84, 64), note(900, -500)],
+    "wide",
+    { x: 208, y: -4, z: 1 },
+  ],
   ["85% at 1024", [note(84, 64)], "mid", { x: 183, y: 6, z: 0.85 }],
-  ["480 shows the first two columns", [note(84, 64)], "slim", { x: -64, y: 126, z: 456 / 504 }],
-  ["480 moves to the last two for a newest third", [note(84, 64), note(612, 64)], "slim", { x: -303, y: 126, z: 456 / 504 }],
+  [
+    "480 shows the first two columns",
+    [note(84, 64)],
+    "slim",
+    { x: -64, y: 126, z: 456 / 504 },
+  ],
+  [
+    "480 moves to the last two for a newest third",
+    [note(84, 64), note(612, 64)],
+    "slim",
+    { x: -303, y: 126, z: 456 / 504 },
+  ],
 ] as const)("%s", (_, notes, size, seat) => {
   expect(padSeat(notes, size)).toEqual(seat);
 });

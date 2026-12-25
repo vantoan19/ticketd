@@ -368,13 +368,13 @@ A board file has no Markdown body. Scratchpad has no file: every desktop creates
 
 ### Note
 
-| Field        | Value                                                                      |
-| ------------ | -------------------------------------------------------------------------- |
-| `board`      | The GUID of the note's board                                               |
-| `x`, `y`     | Whole canvas pixels; either can be negative                                |
-| `width`      | Whole canvas pixels                                                        |
+| Field        | Value                                                                        |
+| ------------ | ---------------------------------------------------------------------------- |
+| `board`      | The GUID of the note's board                                                 |
+| `x`, `y`     | Whole canvas pixels; either can be negative                                  |
+| `width`      | Whole canvas pixels                                                          |
 | `color`      | `red`, `orange`, `yellow`, `green`, `teal` or `purple`; omitted for no color |
-| `created_at` | Time                                                                       |
+| `created_at` | Time                                                                         |
 
 The body is the note's Markdown. When two desktops change `board`, `x`, `y`, `width` or `color` differently, the greater value wins on both and nothing goes to Needs review. `board`, `y` and `x` are taken together, from one side.
 

@@ -41,11 +41,11 @@ mod current_work;
 pub use current_work::{CurrentWork, CurrentWorkGroup, CurrentWorkPlan};
 mod documents;
 mod whiteboards;
-pub use whiteboards::{Board, NOTE_WIDTH, Note, SCRATCHPAD_BOARD_ID};
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,
     DocumentSummary, DocumentTicketContext,
 };
+pub use whiteboards::{Board, NOTE_WIDTH, Note, SCRATCHPAD_BOARD_ID};
 mod duplicates;
 pub use duplicates::{
     DependencyChoice, DependencyDecision, DependencyEdge, DuplicateDependencyPreview,

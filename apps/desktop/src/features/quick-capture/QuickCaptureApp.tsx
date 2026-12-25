@@ -510,7 +510,8 @@ export function QuickCaptureApp({
       return;
     }
     const mod = macos ? event.metaKey : event.ctrlKey;
-    const numbered = mod && (["note", "ticket", "document"] as const)[Number(event.key) - 1];
+    const numbered =
+      mod && (["note", "ticket", "document"] as const)[Number(event.key) - 1];
     if (numbered) {
       event.preventDefault();
       switchMode(numbered);
@@ -689,9 +690,7 @@ export function QuickCaptureApp({
           <textarea
             ref={bodyRef}
             className={
-              mode === "note"
-                ? "qc-body-input qc-note-input"
-                : "qc-body-input"
+              mode === "note" ? "qc-body-input qc-note-input" : "qc-body-input"
             }
             aria-label={mode === "note" ? "Note" : "Notes"}
             placeholder={

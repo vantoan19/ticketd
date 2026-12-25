@@ -10,14 +10,14 @@
 .wb-pane .ui-pane-header .ui-count {
   margin-left: 2px;
 }
-.wb-pane .ui-pane-header .wb-new {
+.wb-pane .ui-pane-header .wb-new > button {
   gap: 8px;
   margin-left: 6px;
   padding: 0 12px;
 }
 /* A narrow header keeps "New board" as a plus beside the other icons. */
 @media (max-width: 600px) {
-  .wb-pane .ui-pane-header .wb-new {
+  .wb-pane .ui-pane-header .wb-new > button {
     width: 28px;
     height: 28px;
     margin-left: 0;
@@ -27,10 +27,10 @@
     color: var(--icon-foreground);
     font-size: 0;
   }
-  .wb-pane .ui-pane-header .wb-new:hover {
+  .wb-pane .ui-pane-header .wb-new > button:hover {
     background: var(--hover);
   }
-  .wb-pane .ui-pane-header .wb-new svg {
+  .wb-pane .ui-pane-header .wb-new > button svg {
     width: 16px;
     height: 16px;
   }

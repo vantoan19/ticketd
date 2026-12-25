@@ -196,9 +196,9 @@ fn on_top(taken: &[Bounds], height: i64) -> (i64, i64) {
 impl Workspace {
     /// Every board, Scratchpad first, then by age.
     pub fn boards(&self) -> Result<Vec<Board>, Error> {
-        let mut statement = self.connection.prepare(
-            "SELECT id, name, created_at FROM boards ORDER BY id != ?1, created_at, id",
-        )?;
+        let mut statement = self
+            .connection
+            .prepare("SELECT id, name, created_at FROM boards ORDER BY id != ?1, created_at, id")?;
         Ok(statement
             .query_map([SCRATCHPAD_BOARD_ID], |row| {
                 Ok(Board {
@@ -269,7 +269,12 @@ mod tests {
             ("the second column", row[..1].to_vec(), 44, (348, 64)),
             ("the third column", row[..2].to_vec(), 44, (612, 64)),
             ("a full row", row.to_vec(), 44, (84, -48)),
-            ("a tall note rises by its own height", row.to_vec(), 214, (84, -168)),
+            (
+                "a tall note rises by its own height",
+                row.to_vec(),
+                214,
+                (84, -168),
+            ),
             (
                 "a gap in the top row is used first",
                 vec![row[0], row[2]],
@@ -319,9 +324,15 @@ mod tests {
             ("Gift note at checkout?", 44),
             ("Print the edition number on the back, not the front.", 64),
             ("Ask Kozo Mill for a sample of the 80\u{a0}g sheet", 64),
-            ("**For the studio sale**\n- Seconds in one box\n- Cash and card\n- Wrap them there", 104),
+            (
+                "**For the studio sale**\n- Seconds in one box\n- Cash and card\n- Wrap them there",
+                104,
+            ),
             ("![High tide](ticketd://attachment/w/a)", 150),
-            ("Only the two boats on the postcard?\n\n![b](ticketd://attachment/w/a)", 214),
+            (
+                "Only the two boats on the postcard?\n\n![b](ticketd://attachment/w/a)",
+                214,
+            ),
         ] {
             assert_eq!(estimated_height(body, NOTE_WIDTH), height, "{body}");
         }

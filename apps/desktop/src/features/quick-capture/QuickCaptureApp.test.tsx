@@ -102,7 +102,9 @@ describe("QuickCaptureApp", () => {
     const user = userEvent.setup();
     const client = makeClient();
     render(<QuickCaptureApp client={client} />);
-    await userEvent.setup().click(screen.getByRole("radio", { name: "Ticket" }));
+    await userEvent
+      .setup()
+      .click(screen.getByRole("radio", { name: "Ticket" }));
 
     await waitFor(() => {
       expect(
@@ -143,7 +145,9 @@ describe("QuickCaptureApp", () => {
       const client = makeClient();
       const user = userEvent.setup();
       const { container } = render(<QuickCaptureApp client={client} />);
-    await userEvent.setup().click(screen.getByRole("radio", { name: "Ticket" }));
+      await userEvent
+        .setup()
+        .click(screen.getByRole("radio", { name: "Ticket" }));
       expect(client.resize).toHaveBeenLastCalledWith(248);
 
       await user.click(
@@ -175,7 +179,9 @@ describe("QuickCaptureApp", () => {
       }),
     });
     render(<QuickCaptureApp client={client} />);
-    await userEvent.setup().click(screen.getByRole("radio", { name: "Ticket" }));
+    await userEvent
+      .setup()
+      .click(screen.getByRole("radio", { name: "Ticket" }));
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Screenshot" })).toBeTruthy();
@@ -257,7 +263,9 @@ describe("QuickCaptureApp", () => {
       }),
     });
     render(<QuickCaptureApp client={client} />);
-    await userEvent.setup().click(screen.getByRole("radio", { name: "Ticket" }));
+    await userEvent
+      .setup()
+      .click(screen.getByRole("radio", { name: "Ticket" }));
 
     const title = screen.getByLabelText("Ticket title");
     await user.type(title, "Keep draft on error");
@@ -295,7 +303,9 @@ describe("QuickCaptureApp", () => {
       })),
     });
     render(<QuickCaptureApp client={client} />);
-    await userEvent.setup().click(screen.getByRole("radio", { name: "Ticket" }));
+    await userEvent
+      .setup()
+      .click(screen.getByRole("radio", { name: "Ticket" }));
     const notes = screen.getByRole("textbox", { name: "Notes" });
     await user.type(notes, "Keep this note");
 
@@ -328,7 +338,9 @@ describe("QuickCaptureApp", () => {
       status: "cancelled",
     });
     render(<QuickCaptureApp client={client} />);
-    await userEvent.setup().click(screen.getByRole("radio", { name: "Ticket" }));
+    await userEvent
+      .setup()
+      .click(screen.getByRole("radio", { name: "Ticket" }));
     const notes = screen.getByRole("textbox", { name: "Notes" });
     await user.type(notes, "Keep these notes");
     await user.click(await screen.findByRole("button", { name: "Screenshot" }));
@@ -345,7 +357,9 @@ describe("QuickCaptureApp", () => {
     const user = userEvent.setup();
     const client = makeClient();
     render(<QuickCaptureApp client={client} />);
-    await userEvent.setup().click(screen.getByRole("radio", { name: "Ticket" }));
+    await userEvent
+      .setup()
+      .click(screen.getByRole("radio", { name: "Ticket" }));
     await user.click(await screen.findByRole("button", { name: "Screenshot" }));
     const preview = await screen.findByRole("button", {
       name: "Preview screenshot-1.png",
@@ -364,7 +378,9 @@ describe("QuickCaptureApp", () => {
     const user = userEvent.setup();
     const client = makeClient();
     render(<QuickCaptureApp client={client} />);
-    await userEvent.setup().click(screen.getByRole("radio", { name: "Ticket" }));
+    await userEvent
+      .setup()
+      .click(screen.getByRole("radio", { name: "Ticket" }));
 
     await user.type(screen.getByLabelText("Ticket title"), "Temporary note");
     expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();

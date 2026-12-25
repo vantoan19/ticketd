@@ -60,10 +60,12 @@ export function Whiteboards({ target }: { target?: NoteTarget | undefined }) {
             <IconButton label="More">
               <DesktopIcon name="MoreHorizontal" />
             </IconButton>
-            <Button className="wb-new" variant="default" size="sm">
-              <DesktopIcon name="Plus" size={14} />
-              New board
-            </Button>
+            <span className="wb-new">
+              <Button variant="default" size="sm">
+                <DesktopIcon name="Plus" size={14} />
+                New board
+              </Button>
+            </span>
           </>
         }
       />
@@ -106,10 +108,7 @@ export function Whiteboards({ target }: { target?: NoteTarget | undefined }) {
                 {notes.value && <Count>{list.length}</Count>}
                 <span className="wb-fill" />
                 {/* Opening the board arrives with its ticket. */}
-                <IconButton
-                  label="Open Scratchpad"
-                  size="icon-compact"
-                >
+                <IconButton label="Open Scratchpad" size="icon-compact">
                   <DesktopIcon name="Maximize2" />
                 </IconButton>
               </div>

@@ -9,7 +9,10 @@ it("draws pictures on top and one block for each written line", () => {
   ).toEqual({
     pictures: [{ alt: "two [boats]", uri: "ticketd://attachment/w/a" }],
     blocks: [
-      { kind: "heading", runs: [{ kind: "text", text: "For the studio sale" }] },
+      {
+        kind: "heading",
+        runs: [{ kind: "text", text: "For the studio sale" }],
+      },
       {
         kind: "item",
         runs: [

@@ -8,7 +8,8 @@ export type Block = { kind: "heading" | "item" | "line"; runs: Run[] };
 export type Picture = { uri: string; alt: string };
 
 const PICTURE = /!\[((?:\\.|[^\]\\])*)\]\(([^)\s]+)\)/g;
-const INLINE = /\*\*([^*]+)\*\*|\[([^\]]+)\]\([^)]+\)|`([^`]+)`|(https?:\/\/\S+)/g;
+const INLINE =
+  /\*\*([^*]+)\*\*|\[([^\]]+)\]\([^)]+\)|`([^`]+)`|(https?:\/\/\S+)/g;
 
 function runsOf(line: string): Run[] {
   const runs: Run[] = [];

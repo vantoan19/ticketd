@@ -70,7 +70,12 @@ fn a_picture_in_a_note_is_in_use_and_survives_a_backup_restore() {
     let directory = tempfile::tempdir().unwrap();
     let mut workspace = workspace(&directory);
     let file = workspace
-        .import_attachment_bytes("image", "tide.png", b"\x89PNG\r\n\x1a\nnot really", |_, _| true)
+        .import_attachment_bytes(
+            "image",
+            "tide.png",
+            b"\x89PNG\r\n\x1a\nnot really",
+            |_, _| true,
+        )
         .unwrap();
     let body = format!(
         "Only the two boats?\n\n![tide.png]({})",
@@ -132,7 +137,12 @@ fn files(workspace: &Workspace) -> Vec<String> {
 fn two_desktops_share_one_scratchpad_and_review_only_text() {
     let mut devices = Devices::new(&["Desk A", "Desk B"]);
     let file = devices.workspaces[0]
-        .import_attachment_bytes("image", "tide.png", b"\x89PNG\r\n\x1a\nnot really", |_, _| true)
+        .import_attachment_bytes(
+            "image",
+            "tide.png",
+            b"\x89PNG\r\n\x1a\nnot really",
+            |_, _| true,
+        )
         .unwrap();
     let body = format!(
         "![tide.png]({})",
@@ -156,8 +166,16 @@ fn two_desktops_share_one_scratchpad_and_review_only_text() {
 
     // Both move the same note differently, and recolor it: no review.
     let id = &picture.id;
-    edit(&devices, 0, &format!("UPDATE notes SET x = 900, y = 40, color = 'teal' WHERE id = '{id}'"));
-    edit(&devices, 1, &format!("UPDATE notes SET x = 100, y = 400, width = 288, color = 'red' WHERE id = '{id}'"));
+    edit(
+        &devices,
+        0,
+        &format!("UPDATE notes SET x = 900, y = 40, color = 'teal' WHERE id = '{id}'"),
+    );
+    edit(
+        &devices,
+        1,
+        &format!("UPDATE notes SET x = 100, y = 400, width = 288, color = 'red' WHERE id = '{id}'"),
+    );
     settle(&mut devices);
     for workspace in &devices.workspaces {
         assert!(workspace.sync_conflicts().unwrap().is_empty());
@@ -169,13 +187,33 @@ fn two_desktops_share_one_scratchpad_and_review_only_text() {
 
     // Both change the same text: the first stays on its desktop and waits for a decision.
     let id = &text.id;
-    edit(&devices, 0, &format!("UPDATE notes SET body = 'Edited on A' WHERE id = '{id}'"));
-    edit(&devices, 1, &format!("UPDATE notes SET body = 'Edited on B' WHERE id = '{id}'"));
+    edit(
+        &devices,
+        0,
+        &format!("UPDATE notes SET body = 'Edited on A' WHERE id = '{id}'"),
+    );
+    edit(
+        &devices,
+        1,
+        &format!("UPDATE notes SET body = 'Edited on B' WHERE id = '{id}'"),
+    );
     devices.sync(0);
     assert_eq!(devices.sync(1).conflicts, 1);
     let conflict = devices.workspaces[1].sync_conflicts().unwrap().remove(0);
-    assert_eq!((conflict.kind, conflict.title.as_str()), (SyncKind::Note, "Edited on B"));
-    assert_eq!(conflict.fields[0].local, Some(SyncValue::Text("Edited on B".into())));
-    assert_eq!(conflict.fields[0].remote, Some(SyncValue::Text("Edited on A".into())));
-    assert_eq!(devices.workspaces[1].show_note(id).unwrap().body, "Edited on B");
+    assert_eq!(
+        (conflict.kind, conflict.title.as_str()),
+        (SyncKind::Note, "Edited on B")
+    );
+    assert_eq!(
+        conflict.fields[0].local,
+        Some(SyncValue::Text("Edited on B".into()))
+    );
+    assert_eq!(
+        conflict.fields[0].remote,
+        Some(SyncValue::Text("Edited on A".into()))
+    );
+    assert_eq!(
+        devices.workspaces[1].show_note(id).unwrap().body,
+        "Edited on B"
+    );
 }
