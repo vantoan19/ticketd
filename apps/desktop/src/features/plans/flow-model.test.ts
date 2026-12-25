@@ -157,7 +157,9 @@ test("a card says what it waits for, or what it unlocks", () => {
   const why = (reference: string) => flowWhy(whole.byReference.get(reference)!);
 
   expect(why("T-A1")).toBe("Unlocks 2 tickets");
-  expect(why("T-A2")).toBe("Can start now");
+  expect(flowWhy({ ...whole.byReference.get("T-A2")!, group: "Ready" })).toBe(
+    "Can start now",
+  );
   const blocker = {
     reference: "T-X1",
     title: "Outside",

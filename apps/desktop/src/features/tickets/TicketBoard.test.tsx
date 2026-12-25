@@ -3401,7 +3401,9 @@ test("a card that waits for a person comes first in its column", async () => {
             ["3", [{ ...agent, question: { id: "q", summary: "Skip?" } }]],
           ],
         })
-      : defaultInvoke(command, args),
+      : command === "chat_harness_catalog"
+        ? Promise.resolve([])
+        : defaultInvoke(command, args),
   );
   const client = createHostChatClient({
     ...tauriBridge(),

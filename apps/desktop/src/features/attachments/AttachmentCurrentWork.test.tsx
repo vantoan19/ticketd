@@ -1184,9 +1184,11 @@ test.each(["current", "recent"] as const)(
 );
 
 test("a row folded away is not the keyboard's stop, and closing its file brings it back", async () => {
-  const files = Array.from({ length: 12 }, (_, index) =>
-    row(`Trace ${index + 1}`),
-  );
+  // A ticket each, so the files do not stack into one row.
+  const files = Array.from({ length: 12 }, (_, index) => ({
+    ...row(`Trace ${index + 1}`),
+    home: { ...home, id: `ticket-${index}`, reference: `T-TR${index}` },
+  }));
   mockFileViewReads(async (command, args) => {
     if (command === "current_work_attachments")
       return {
@@ -1196,18 +1198,27 @@ test("a row folded away is not the keyboard's stop, and closing its file brings 
         unused: 0,
         unused_size_bytes: 0,
       };
+    if (command === "attachment_availability") return [];
+    if (command === "attachment_preview")
+      return {
+        attachment: files.at(-1)!.attachment,
+        status: "unsupported",
+        message: null,
+        media_type: null,
+        can_open: false,
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
     return bridgeDefault(command, args);
   });
   render(<AttachmentLibrary />, { wrapper: TestReads });
   fireEvent.click(await screen.findByRole("button", { name: "Show 4 more" }));
   fireEvent.click(screen.getByRole("button", { name: "Trace 12" }));
+  const opened = await screen.findByRole("heading", { name: "Trace 12" });
   const fewer = screen.getByRole("button", { name: "Show fewer" });
   fireEvent.click(fewer);
   const list = screen.getByRole("region", { name: "Files" });
   expect(list.querySelector("[tabindex='0']")).toBeTruthy();
-  fireEvent.keyDown(screen.getByRole("heading", { name: "Trace 12" }), {
-    key: "Escape",
-  });
+  fireEvent.keyDown(opened, { key: "Escape" });
   await waitFor(() =>
     expect(document.activeElement).toBe(
       screen.getByRole("button", { name: "Trace 12" }),
