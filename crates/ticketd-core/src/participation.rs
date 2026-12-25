@@ -1826,6 +1826,49 @@ fn file_passage(attachment_id: &str, pinned: &FileRevisionRef) -> String {
                 None => format!("\nThe question is about the recording at {}.", time(start_ms)),
             });
         }
+        FileLocator::Design {
+            screen,
+            state,
+            flow,
+            step,
+            title,
+            selector,
+            words,
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => {
+            location.push_str(&format!("\nDesign screen {title:?} (ID {screen:?}"));
+            if let Some(state) = state {
+                location.push_str(&format!(", state {state:?}"));
+            }
+            if let Some(flow) = flow {
+                location.push_str(&format!(", flow {flow:?}"));
+                if let Some(step) = step {
+                    location.push_str(&format!(" step {step}"));
+                }
+            }
+            location.push(')');
+            match selector {
+                Some(selector) => location.push_str(&format!(
+                    ", element {selector:?} reading {words:?}."
+                )),
+                None => location.push_str(&format!(
+                    ", region in parts of {REGION_SCALE} from the top left: x {x}, y {y}, width {width}, height {height}."
+                )),
+            }
+        }
+        FileLocator::Slide { number, id, title } => location.push_str(&format!(
+            "\nSlide {number} (slide ID {id}) titled {title:?}."
+        )),
+        FileLocator::Cells { sheet, range, .. } => {
+            location.push_str(&format!("\nSheet {sheet:?}, cells {range}."))
+        }
+        FileLocator::Unread { words } => location.push_str(&format!(
+            "\nA kind of place this ticketd cannot read: {words:?}."
+        )),
     }
     location
 }
@@ -1850,9 +1893,12 @@ fn clock(ms: u32) -> String {
 fn file_words(pinned: &FileRevisionRef) -> (Option<String>, Option<String>) {
     let kept = |words: &str| (!words.is_empty()).then(|| words.to_owned());
     match &pinned.locator {
-        FileLocator::Whole | FileLocator::ImageRegion { .. } | FileLocator::Time { .. } => {
-            (None, None)
-        }
+        FileLocator::Whole
+        | FileLocator::ImageRegion { .. }
+        | FileLocator::Time { .. }
+        | FileLocator::Cells { .. } => (None, None),
+        FileLocator::Design { words, .. } | FileLocator::Unread { words } => (kept(words), None),
+        FileLocator::Slide { title, .. } => (kept(title), None),
         FileLocator::PdfRegion { excerpt, .. } => (kept(excerpt), None),
         FileLocator::HtmlPassage { quote, excerpt, .. } => (kept(quote), kept(excerpt)),
     }

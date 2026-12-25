@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type Ref,
+} from "react";
 import { useHtmlPreviewBridge } from "@/features/attachments/html-preview-bridge";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import { frameSource, type Destination } from "./design-model";
@@ -16,18 +22,26 @@ export function StillFrame({
   destination,
   scale,
   loaded,
+  frame,
 }: {
   session: HtmlPreviewSession;
   destination: Destination;
   scale: number;
   /** Off for a frame far from view, which keeps only its place. */
   loaded: boolean;
+  /** For asking the page what stands where. */
+  frame?: Ref<HTMLIFrameElement> | undefined;
 }) {
   const { page, box } = sized({ ...destination.screen, scale });
   return (
     <span className="design-frame" style={box}>
       {loaded && (
-        <StillPage session={session} destination={destination} style={page} />
+        <StillPage
+          session={session}
+          destination={destination}
+          style={page}
+          frame={frame}
+        />
       )}
     </span>
   );
@@ -37,16 +51,19 @@ function StillPage({
   session,
   destination,
   style,
+  frame,
 }: {
   session: HtmlPreviewSession;
   destination: Destination;
   style: CSSProperties;
+  frame: Ref<HTMLIFrameElement> | undefined;
 }) {
   // A later session of the same contents must not load the page again, but a
   // page that comes back into view needs the session that is open then.
   const [source] = useState(() => frameSource(session, destination.location));
   return (
     <iframe
+      ref={frame}
       className="design-page"
       style={style}
       src={source}

@@ -22,6 +22,7 @@ import { useArtifactArrival } from "./organize/use-artifact-arrival";
 import { HistoryDialogs, type HistoryDialog } from "./history/HistoryDialogs";
 import { VersionHistory } from "./history/VersionHistory";
 import { RefreshFailed } from "./RefreshFailed";
+import type { ViewerPlace } from "./viewer-place";
 import { SaveArtifactDialog } from "./SaveArtifactDialog";
 import { useArtifactWrite } from "./use-artifact-write";
 import { AttemptStage, type AttemptActions } from "./writing/AttemptStage";
@@ -89,6 +90,17 @@ export function ArtifactsPage({
       }),
     onRecord,
   });
+  // A place a comment led to; `turn` opens it again after the person moved on.
+  const [shownPlace, setShownPlace] = useState<
+    ViewerPlace & { turn: number }
+  >();
+  // A link that arrives says where to go instead.
+  const [linked, setLinked] = useState(target?.key);
+  if (linked !== target?.key) {
+    setLinked(target?.key);
+    setShownPlace(undefined);
+  }
+  const at = shownPlace ?? entry;
 
   const { connect, width } = useContainerWidth();
   const narrow = width > 0 && width < ONE_PANE;
@@ -151,6 +163,7 @@ export function ArtifactsPage({
     attempt?: string,
   ) => {
     setMember(null);
+    setShownPlace(undefined);
     change({
       open: id !== null ? { id, version, ...(attempt && { attempt }) } : null,
       ...(id === null && {
@@ -188,6 +201,10 @@ export function ArtifactsPage({
         },
       });
       setMember(spot.member === primary ? null : spot.member);
+      const { place } = spot;
+      setShownPlace(
+        place && ((last) => ({ ...place, turn: (last?.turn ?? 0) + 1 })),
+      );
     },
   });
   const showLibrary = narrow ? !place.open : !place.expanded;
@@ -284,7 +301,7 @@ export function ArtifactsPage({
                         <ArtifactStage
                           view={view.value}
                           expanded={place.expanded}
-                          entry={entry}
+                          entry={at}
                         />
                       </AttemptStage>
                     ),
@@ -292,7 +309,7 @@ export function ArtifactsPage({
                 }
                 view={view.value}
                 member={member}
-                entry={entry}
+                entry={at}
                 details={place.details}
                 expanded={place.expanded}
                 narrow={narrow}

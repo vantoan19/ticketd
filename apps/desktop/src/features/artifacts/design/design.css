@@ -404,10 +404,16 @@
 }
 .design-bar > span + span::before {
   width: 1px;
-  height: 15px;
-  margin: 0 6px;
-  background: var(--input);
+  height: 28px;
+  margin: 0 6px 0 8px;
+  background: var(--border);
   content: "";
+}
+/* Fit stands closer to the zoom than the tools do. */
+.design-bar > span + span + span::before {
+  height: 15px;
+  margin: 0 2px 0 4px;
+  background: var(--input);
 }
 .design-bar .ui-button {
   color: var(--icon-foreground);
@@ -516,4 +522,63 @@
 /* The view not shown is quiet. */
 .design-modes [role="radio"][aria-checked="false"]:not(:hover) {
   color: var(--muted-foreground);
+}
+
+/* Comments: the pin's point is its square corner. */
+.design-anchor {
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-pill);
+  border-bottom-left-radius: var(--radius-sm);
+  background: var(--tag-purple-solid);
+  box-shadow:
+    0 0 0 2px white,
+    var(--shadow-large);
+  color: white;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+  translate: -2px -95%;
+}
+/* Several comments on one spot stand as a stack. */
+.design-anchor[data-many] {
+  box-shadow:
+    0 0 0 2px white,
+    5px -3px 0 1px color-mix(in srgb, var(--tag-purple-solid) 57%, white),
+    5px -3px 0 2.5px white,
+    var(--shadow-large);
+}
+.design-anchor[aria-current] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.design-anchor:focus-visible,
+.design-comment:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.design-comment {
+  position: absolute;
+  inset: 0;
+  cursor: crosshair;
+  touch-action: none;
+}
+.design-comment-target {
+  position: absolute;
+  outline: 1px solid var(--foreground);
+  pointer-events: none;
+}
+.design-hint {
+  flex: none;
+  padding: 4px 12px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.design-row-comment {
+  display: flex;
 }
