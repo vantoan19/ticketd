@@ -265,7 +265,11 @@ fn feedback_on_two_versions_and_a_second_artifact_keeps_each_pin() {
             (third.id.as_str(), other.version.id.as_str()),
         ]
     );
-    assert!(found[0].link.ends_with(&format!("{}~{}", v1.id, v1.version.id)));
+    assert!(
+        found[0]
+            .link
+            .ends_with(&format!("{}~{}", v1.id, v1.version.id))
+    );
     assert_eq!(found[2].comments[0].agent.as_deref(), Some("Designer"));
     assert_eq!(found[2].comments[0].body, "Print");
 }

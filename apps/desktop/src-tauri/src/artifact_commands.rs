@@ -4,10 +4,11 @@ use crate::artifact_organize_commands::ArtifactOwnerInput;
 use crate::{BridgeFailure, open_workspace};
 use serde::{Deserialize, Serialize};
 use ticketd_core::{
-    ArtifactCard, ArtifactCleanup, ArtifactEdit, ArtifactFeedback, ArtifactLibraryFilters, ArtifactLibraryPage,
-    ArtifactLibraryQuery, ArtifactPin, ArtifactReleaseOutcome, ArtifactSaveOptions,
-    ArtifactSaveStatus, ArtifactSource, ArtifactType, ArtifactView, ArtifactViewVersion,
-    ChatArtifact, ChatArtifactFile, ChatFileCopy, NewArtifact, NewArtifactMember, Workspace,
+    ArtifactCard, ArtifactCleanup, ArtifactEdit, ArtifactFeedback, ArtifactLibraryFilters,
+    ArtifactLibraryPage, ArtifactLibraryQuery, ArtifactPin, ArtifactReleaseOutcome,
+    ArtifactSaveOptions, ArtifactSaveStatus, ArtifactSource, ArtifactType, ArtifactView,
+    ArtifactViewVersion, ChatArtifact, ChatArtifactFile, ChatFileCopy, NewArtifact,
+    NewArtifactMember, Workspace,
 };
 
 /// Where a saved File comes from: one the Workspace already manages, one chosen on disk,
