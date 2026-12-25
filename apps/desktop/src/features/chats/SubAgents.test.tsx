@@ -29,10 +29,14 @@ import {
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const watching = new Map<Element, ResizeObserverCallback>();
+const watchingAll = new Map<Element, ResizeObserverCallback[]>();
 window.ResizeObserver = class {
   constructor(private callback: ResizeObserverCallback) {}
   observe(element: Element) {
     watching.set(element, this.callback);
+    const list = watchingAll.get(element) ?? [];
+    list.push(this.callback);
+    watchingAll.set(element, list);
   }
   unobserve() {}
   disconnect() {}
@@ -41,6 +45,7 @@ window.ResizeObserver = class {
 afterEach(() => {
   cleanup();
   watching.clear();
+  watchingAll.clear();
 });
 
 async function open(
@@ -1984,4 +1989,233 @@ test("SubAgentView moves focus to surviving Undo control when rollback removes a
   });
   expect(document.activeElement).toBe(outside);
   expect(await screen.findByText("Undo B failed")).toBeTruthy();
+});
+
+test("Details follows the selected row: main Chat shows Files/Plan/Context, sub-agent shows About this sub-agent, its own Files, and its own Tickets with Remove and Undo", async () => {
+  const base = subAgentFixtures().running;
+  const subA = base.chat.sub_agents[0]!;
+  const subB = base.chat.sub_agents[1]!;
+  const chat: MockChat = {
+    ...base,
+    chat: {
+      ...base.chat,
+      context: {
+        used: 18_000,
+        window: 200_000,
+        categories: [],
+        at: 1_700_000_000_000,
+      },
+      sub_agents: [
+        {
+          ...subA,
+          type: "Explore",
+          model: "Claude Haiku 4.5",
+          steps_count: 7,
+          usage: { total_tokens: 14_200 },
+          folder: "/work/wt-sub-a",
+          files: [
+            {
+              path: "src/sub-a.ts",
+              open_path: "/work/limiter/src/sub-a.ts",
+              kind: "modified",
+              added_lines: 4,
+              removed_lines: 1,
+              confirmed: true,
+            },
+          ],
+          linked_tickets: [
+            {
+              id: "t-sa-1",
+              reference: "T-UB601",
+              title: "Retry payment receipt check",
+              status: "In progress",
+              trashed: false,
+            },
+          ],
+        },
+        {
+          ...subB,
+          type: undefined,
+          model: undefined,
+          steps_count: 0,
+          usage: undefined,
+          folder: base.chat.folder.path,
+          files: [],
+          linked_tickets: [],
+        },
+        ...base.chat.sub_agents.slice(2),
+      ],
+    },
+    items: [
+      ...(base.items ?? []),
+      {
+        id: "main-files",
+        at: "2026-12-01T10:00:00Z",
+        kind: "files",
+        turn_id: "t1",
+        state: "ended",
+        files: [
+          {
+            path: "src/main-only.ts",
+            open_path: "/work/limiter/src/main-only.ts",
+            kind: "modified",
+            added_lines: 9,
+            removed_lines: 2,
+            confirmed: true,
+          },
+        ],
+      },
+      {
+        id: "main-plan",
+        at: "2026-12-01T10:00:05Z",
+        kind: "plan",
+        turn_id: "t1",
+        state: "running",
+        steps: [
+          {
+            text: "Confirm the original receipt",
+            status: "in_progress",
+          },
+        ],
+      },
+    ],
+  };
+  const client = await open(chat);
+  const setLink = vi.spyOn(client, "setSubAgentTicketLink");
+  const layout = document.querySelector(".chat-layout") as HTMLElement;
+  Object.defineProperty(layout, "clientWidth", {
+    configurable: true,
+    value: 1400,
+  });
+  Object.defineProperty(layout, "getBoundingClientRect", {
+    configurable: true,
+    value: () =>
+      ({
+        width: 1400,
+        height: 900,
+        top: 0,
+        left: 0,
+        right: 1400,
+        bottom: 900,
+        x: 0,
+        y: 0,
+        toJSON() {},
+      }) as DOMRect,
+  });
+  act(() => {
+    for (const cb of watchingAll.get(layout) ?? []) {
+      cb(
+        [
+          {
+            target: layout,
+            contentRect: { width: 1400, height: 900 },
+          } as unknown as ResizeObserverEntry,
+        ],
+        {} as ResizeObserver,
+      );
+    }
+  });
+
+  const header = document.querySelector("[data-chat-header]") as HTMLElement;
+  const detailsBtn = await within(header).findByRole("button", {
+    name: /^Details/,
+  });
+  expect(detailsBtn.getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(detailsBtn);
+  const details = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+
+  // Main Chat selected: Files, Plan, and Context are shown.
+  expect(
+    within(details).getByRole("region", { name: "Activity" }),
+  ).toBeTruthy();
+  expect(within(details).getByRole("region", { name: "Files" })).toBeTruthy();
+  expect(within(details).getByText("main-only.ts")).toBeTruthy();
+  expect(within(details).getByRole("region", { name: "Plan" })).toBeTruthy();
+  expect(within(details).getByRole("region", { name: "Context" })).toBeTruthy();
+
+  // Select sub-agent A from Activity tree.
+  fireEvent.click(
+    within(details).getByRole("button", {
+      name: new RegExp(`^${subA.title}`),
+    }),
+  );
+
+  // Activity stays on top; main Chat sections and old L1 context row are gone.
+  expect(
+    within(details).getByRole("region", { name: "Activity" }),
+  ).toBeTruthy();
+  expect(within(details).queryByRole("region", { name: "Plan" })).toBeNull();
+  expect(within(details).queryByRole("region", { name: "Context" })).toBeNull();
+  expect(within(details).queryByText("main-only.ts")).toBeNull();
+
+  // "About this sub-agent" shows non-empty rows including differing Folder.
+  const about = within(details).getByRole("region", {
+    name: "About this sub-agent",
+  });
+  expect(within(about).getByText("Type")).toBeTruthy();
+  expect(within(about).getByText("Explore")).toBeTruthy();
+  expect(within(about).getByText("Model")).toBeTruthy();
+  expect(within(about).getByText("Claude Haiku 4.5")).toBeTruthy();
+  expect(within(about).getByText("Started")).toBeTruthy();
+  expect(within(about).getByText("Steps")).toBeTruthy();
+  expect(within(about).getByText("7")).toBeTruthy();
+  expect(within(about).getByText("Tokens")).toBeTruthy();
+  expect(within(about).getByText("14k")).toBeTruthy();
+  expect(within(about).getByText("Folder")).toBeTruthy();
+  expect(within(about).getByText("/work/wt-sub-a")).toBeTruthy();
+
+  // Sub-agent A's own Files only.
+  const files = within(details).getByRole("region", { name: "Files" });
+  expect(within(files).getByText("sub-a.ts")).toBeTruthy();
+
+  // Sub-agent A's own Tickets with same row + context menu + Remove and Undo.
+  const tickets = within(details).getByRole("region", { name: "Tickets" });
+  const row = within(tickets).getByRole("button", {
+    name: "Open T-UB601 Retry payment receipt check",
+  });
+  fireEvent.contextMenu(row);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove link" }));
+  const agentKey = subA.native_id ?? subA.id;
+  expect(setLink).toHaveBeenCalledWith(chat.chat.id, agentKey, "t-sa-1", false);
+  const undo = await within(tickets).findByRole("button", {
+    name: "Undo removing link to T-UB601",
+  });
+  fireEvent.click(undo);
+  expect(setLink).toHaveBeenLastCalledWith(
+    chat.chat.id,
+    agentKey,
+    "t-sa-1",
+    true,
+  );
+  expect(
+    await within(tickets).findByRole("button", {
+      name: "Open T-UB601 Retry payment receipt check",
+    }),
+  ).toBeTruthy();
+
+  // Select sub-agent B: empty rows and matching Folder are omitted; no Files/Tickets sections.
+  fireEvent.click(
+    within(details).getByRole("button", {
+      name: new RegExp(`^${subB.title}`),
+    }),
+  );
+  const aboutB = within(details).getByRole("region", {
+    name: "About this sub-agent",
+  });
+  expect(within(aboutB).queryByText("Type")).toBeNull();
+  expect(within(aboutB).queryByText("Model")).toBeNull();
+  expect(within(aboutB).queryByText("Steps")).toBeNull();
+  expect(within(aboutB).queryByText("Tokens")).toBeNull();
+  expect(within(aboutB).queryByText("Folder")).toBeNull();
+  expect(within(aboutB).getByText("Started")).toBeTruthy();
+  expect(within(details).queryByRole("region", { name: "Files" })).toBeNull();
+  expect(within(details).queryByRole("region", { name: "Tickets" })).toBeNull();
+
+  // Switching back to Main Chat restores main Chat sections.
+  fireEvent.click(within(details).getByRole("button", { name: /^Main Chat/ }));
+  expect(within(details).getByRole("region", { name: "Plan" })).toBeTruthy();
+  expect(within(details).getByRole("region", { name: "Context" })).toBeTruthy();
+  expect(within(details).getByText("main-only.ts")).toBeTruthy();
 });

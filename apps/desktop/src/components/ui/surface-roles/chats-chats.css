@@ -1899,6 +1899,41 @@ button.chat-steps:hover .chat-step-command {
   line-height: var(--text-caption-line);
 }
 
+[data-chat-rail] .rail-kv-key {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+[data-chat-rail] .rail-kv-value {
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-chat-rail] .rail-row-remove {
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-lift) var(--ease-out),
+    color var(--dur-lift) var(--ease-out),
+    opacity var(--dur-lift) var(--ease-out);
+}
+
+[data-chat-rail] .rail-row-remove:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+
+[data-chat-rail] .rail-row-remove:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
 [data-chat-tree-stop] {
   color: var(--muted-foreground);
 }
