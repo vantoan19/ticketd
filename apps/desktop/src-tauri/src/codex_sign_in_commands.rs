@@ -15,8 +15,14 @@ use crate::chats::{Chats, HarnessReadiness};
 type ActiveAttempt = (Uuid, Option<oneshot::Sender<()>>);
 
 #[derive(Default)]
+struct SignInGate {
+    active: Option<ActiveAttempt>,
+    removing: bool,
+}
+
+#[derive(Default)]
 pub struct CodexSignInState {
-    active: Mutex<Option<ActiveAttempt>>,
+    gate: Mutex<SignInGate>,
 }
 
 struct SignInLease<'a>(&'a CodexSignInState);
@@ -24,10 +30,23 @@ struct SignInLease<'a>(&'a CodexSignInState);
 impl Drop for SignInLease<'_> {
     fn drop(&mut self) {
         self.0
-            .active
+            .gate
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .active
             .take();
+    }
+}
+
+struct RemovingLease<'a>(&'a CodexSignInState);
+
+impl Drop for RemovingLease<'_> {
+    fn drop(&mut self) {
+        self.0
+            .gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .removing = false;
     }
 }
 
@@ -74,11 +93,11 @@ pub async fn codex_sign_in(
     }
     let (send, cancel) = oneshot::channel();
     {
-        let mut active = state.active.lock().unwrap_or_else(PoisonError::into_inner);
-        if active.is_some() {
-            return Err("A Codex sign-in is already in progress.".to_owned());
+        let mut gate = state.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        if gate.active.is_some() || gate.removing {
+            return Err("A Codex sign-in or account removal is already in progress.".to_owned());
         }
-        *active = Some((attempt, Some(send)));
+        gate.active = Some((attempt, Some(send)));
     }
     let _lease = SignInLease(&state);
     progress
@@ -197,14 +216,19 @@ pub async fn codex_remove_account(
     account_id: Uuid,
 ) -> Result<(), &'static str> {
     {
-        let active = state.active.lock().unwrap_or_else(PoisonError::into_inner);
-        if active.is_some() {
+        let mut gate = state.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        if gate.active.is_some() {
             return Err("Finish or cancel Codex sign-in before removing an account.");
         }
+        if gate.removing {
+            return Err("Another Codex account removal is already in progress.");
+        }
+        gate.removing = true;
     }
+    let _removing = RemovingLease(&state);
     let accounts = local_accounts()?;
     let chats = bridge.chats();
-    chats.invalidate_codex_login(Some(account_id), true, false);
+    let mut check = LoginCheck::pause(chats.clone(), Some(account_id));
     chats
         .evict_target(ticketd_chat_host::HarnessTarget::profile(
             "codex", account_id,
@@ -220,7 +244,8 @@ pub async fn codex_remove_account(
     })
     .await
     .map_err(|_| "Could not remove the Codex account. Wait for any account checks or sends to finish and try again.")?;
-    chats.invalidate_codex_login(Some(account_id), false, removed);
+    check.removed = removed;
+    drop(check);
     result.map_err(|_| {
         if removed {
             "The Codex account was removed. Some local files remain. Close other Codex sessions using this profile and retry cleanup."
@@ -251,8 +276,8 @@ pub async fn codex_account_ready(
 
 #[tauri::command]
 pub fn codex_cancel_sign_in(state: State<'_, CodexSignInState>, attempt: Uuid) {
-    let mut active = state.active.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((id, send)) = active.as_mut()
+    let mut gate = state.gate.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((id, send)) = gate.active.as_mut()
         && *id == attempt
         && let Some(send) = send.take()
     {

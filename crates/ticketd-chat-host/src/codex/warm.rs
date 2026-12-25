@@ -222,13 +222,14 @@ impl WarmPool {
                 })
             }
             Ok(Err(problem)) => {
-                let _ = drop_guard.0.take();
+                // Keep drop_guard armed across close().await so cancellation still closes stdin.
                 server.close().await;
+                let _ = drop_guard.0.take();
                 Err(problem.message)
             }
             Err(_) => {
-                let _ = drop_guard.0.take();
                 server.close().await;
+                let _ = drop_guard.0.take();
                 Err("Codex did not answer initialize in time".to_owned())
             }
         }
