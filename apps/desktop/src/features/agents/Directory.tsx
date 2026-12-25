@@ -30,10 +30,12 @@ import { compactAgo, plural } from "@/lib/format";
 import { useRead } from "@/lib/workspace-reads";
 
 const RECENT = 3;
+/** A list this short is read whole; sorting it by what each does only moves rows. */
+const FLAT_AT_MOST = 8;
 
 type Group = { label: string; agents: Agent[] };
 
-/** Agents by what they are doing; one unlabelled group while all are free. */
+/** Agents by what they are doing now. */
 function grouped(
   agents: readonly Agent[],
   activity: ReadonlyMap<string, AgentActivity>,
@@ -42,15 +44,27 @@ function grouped(
     agents.filter(
       (agent) => (activity.get(agent.id)?.now.kind ?? "available") === kind,
     );
-  const groups = [
+  return [
     { label: "Needs you", agents: of("needs") },
     { label: "Working", agents: of("working") },
     { label: "Available", agents: of("available") },
     { label: "Unavailable", agents: of("unavailable") },
   ].filter((group) => group.agents.length > 0);
-  return groups.length === 1 && groups[0]?.label === "Available"
-    ? [{ label: "", agents: groups[0].agents }]
-    : groups;
+}
+
+/**
+ * The newest work. A flat directory says nothing on its rows, so everything
+ * that waits on the person stays here whatever its age.
+ */
+function recentWork(items: AgentItem[], flat: boolean) {
+  items.sort((left, right) => right.at.localeCompare(left.at));
+  if (!flat)
+    return items.filter((item) => item.group !== "waiting").slice(0, RECENT);
+  const needs = items.filter((item) => item.group === "needs");
+  const rest = items
+    .filter((item) => item.group !== "needs")
+    .slice(0, Math.max(0, RECENT - needs.length));
+  return items.filter((item) => needs.includes(item) || rest.includes(item));
 }
 
 /** Every saved Agent with what it is doing, each a press away from its Chat. */
@@ -94,17 +108,29 @@ export function Directory({
         .toLowerCase()
         .includes(words),
   );
-  const groups = known
+  // Chosen once, when the page first knows what the Agents do, so that rows
+  // do not move between layouts while the person reads them.
+  const [layout, setLayout] = useState<"flat" | "grouped" | null>(null);
+  if (layout === null && known)
+    setLayout(
+      agents.length > FLAT_AT_MOST &&
+        agents.some(
+          (agent) =>
+            (activity.get(agent.id)?.now.kind ?? "available") !== "available",
+        )
+        ? "grouped"
+        : "flat",
+    );
+  const busy = layout === "grouped";
+  const groups = busy
     ? grouped(shown, activity)
     : [{ label: "", agents: shown }];
-  const busy = groups.some((group) => group.label !== "");
   const now = useNow(busy);
   const byName = new Map(agents.map((agent) => [agent.id, agent]));
-  const recent = [...activity.values()]
-    .flatMap((entry) => entry.items)
-    .filter((item) => item.group !== "waiting")
-    .sort((left, right) => right.at.localeCompare(left.at))
-    .slice(0, RECENT);
+  const recent = recentWork(
+    [...activity.values()].flatMap((entry) => entry.items),
+    !busy,
+  );
 
   return (
     <section className="agent-page" aria-label="Agents">
@@ -222,7 +248,7 @@ export function Directory({
                       <DirectoryRow
                         key={agent.id}
                         agent={agent}
-                        now={known ? activity.get(agent.id)?.now : undefined}
+                        now={rowNow(activity.get(agent.id)?.now, known, busy)}
                         clock={now}
                         grouped={busy}
                         drafted={drafted.has(agent.id)}
@@ -273,7 +299,7 @@ export function Directory({
                     return (
                       agent && (
                         <RecentRow
-                          key={`${item.agentId}/${item.chatId}`}
+                          key={`${item.agentId}/${item.chatId}/${item.work?.request.id}`}
                           lead={<AgentFace agent={agent} />}
                           title={item.title}
                           line={recentLine(agent, item)}
@@ -291,6 +317,11 @@ export function Directory({
       </div>
     </section>
   );
+}
+
+/** A flat row shows the Agent's job, unless it cannot start work at all. */
+function rowNow(now: AgentNow | undefined, known: boolean, grouped: boolean) {
+  return known && (grouped || now?.kind === "unavailable") ? now : undefined;
 }
 
 /** Ages for today ("6m", "2h"); an older row names its day. */
