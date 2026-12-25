@@ -144,6 +144,13 @@ export function SheetGrid({
     <div
       ref={scroller}
       className="sheet-scroll q-scroll"
+      onScroll={(event) => {
+        const box = event.currentTarget;
+        box.toggleAttribute(
+          "data-scrolled",
+          box.scrollTop > 0 || box.scrollLeft > 0,
+        );
+      }}
       style={{ "--sheet-row-header": `${rowHeader}px` } as CSSProperties}
     >
       <table
