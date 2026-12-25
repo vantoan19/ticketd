@@ -9,7 +9,9 @@ import { useWrote } from "@/lib/workspace-reads";
 export function useArtifactWrite() {
   const wrote = useWrote();
   const [failure, setFailure] = useState<FailureDescription | null>(null);
-  async function write(change: () => Promise<unknown>) {
+  const [last, setLast] = useState<() => Promise<unknown>>();
+  async function write(change: () => Promise<unknown>): Promise<boolean> {
+    setLast(() => change);
     setFailure(null);
     try {
       await change();
@@ -20,5 +22,7 @@ export function useArtifactWrite() {
       return false;
     }
   }
-  return { write, failure };
+  /** Run the change that failed once more. */
+  const retry = () => (last ? write(last) : Promise.resolve(false));
+  return { write, failure, retry };
 }

@@ -39,6 +39,7 @@ export function VersionHistory({
   onVersion,
   onDialog,
   onRetry,
+  narrow,
   onClose,
 }: {
   view: ArtifactView;
@@ -46,6 +47,8 @@ export function VersionHistory({
   onVersion: (version: string | null) => void;
   onDialog: (dialog: HistoryDialog) => void;
   onRetry: () => void;
+  /** The panel covers the whole page, so it takes focus. */
+  narrow: boolean;
   onClose: () => void;
 }) {
   const now = useNow();
@@ -192,7 +195,11 @@ export function VersionHistory({
                 <DesktopIcon name="Broom" />
               </IconButton>
             )}
-            <IconButton label="Close Version history" onClick={onClose}>
+            <IconButton
+              label="Close Version history"
+              autoFocus={narrow}
+              onClick={onClose}
+            >
               <DesktopIcon name="X" />
             </IconButton>
           </>

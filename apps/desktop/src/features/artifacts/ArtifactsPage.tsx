@@ -1,5 +1,5 @@
 import { open as chooseFile } from "@tauri-apps/plugin-dialog";
-import { useDeferredValue, useEffect, useState } from "react";
+import { useDeferredValue, useEffect, useRef, useState } from "react";
 import type { Places } from "@/app/navigation";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { useContainerWidth } from "@/features/tabs/use-container-width";
@@ -55,13 +55,14 @@ export function ArtifactsPage({
 
   const { connect, width } = useContainerWidth();
   const narrow = width > 0 && width < ONE_PANE;
-  const [byProject, setByProject] = useState(false);
+  const byProject = place.byProject ?? false;
   const [member, setMember] = useState<string | null>(null);
   const [dialog, setDialog] = useState<HistoryDialog | null>(null);
   const [saving, setSaving] = useState<ArtifactSource | null>(null);
   const [retrying, setRetrying] = useState(false);
 
   const { write, failure } = useArtifactWrite();
+  const main = useRef<HTMLDivElement>(null);
   const filters = useDeferredValue(place.filters);
   const list = usePagedRead(artifactLibraryRead, filters, {
     keepPreviousData: true,
@@ -110,14 +111,18 @@ export function ArtifactsPage({
           gallery={place.gallery}
           selected={narrow ? null : (openId ?? null)}
           onFilters={(next) => change({ filters: next })}
-          onByProject={setByProject}
+          onByProject={(grouped) => change({ byProject: grouped })}
           onGallery={() => change({ gallery: !place.gallery })}
           onAdd={() => void add()}
           onOpen={(id) => show(id)}
         />
       )}
       {showViewer && (
-        <div className="artifacts-main">
+        <div
+          ref={main}
+          className="artifacts-main"
+          inert={narrow && (place.details || place.history)}
+        >
           {failure && <FailureAlert size="compact" failure={failure} />}
           {view.value ? (
             <ArtifactViewer
@@ -138,6 +143,12 @@ export function ArtifactsPage({
                 void write(() =>
                   artifacts.setFavorite(view.value!.id, !view.value!.favorite),
                 )
+              }
+              onRestored={() =>
+                change({
+                  filters: { ...place.filters, view: "all" },
+                  open: { id: view.value!.id, version: null },
+                })
               }
               onDetails={() =>
                 change({ details: !place.details, history: false })
@@ -168,6 +179,14 @@ export function ArtifactsPage({
           ]}
           retrying={retrying}
           links={links}
+          onKeepOpen={() =>
+            change({
+              open: {
+                id: view.value!.id,
+                version: place.open?.version ?? null,
+              },
+            })
+          }
           onMember={setMember}
           onVersion={(version) => show(view.value!.id, version)}
           onHistory={() => change({ history: true, details: false })}
@@ -175,7 +194,16 @@ export function ArtifactsPage({
             setRetrying(true);
             void view.retry().finally(() => setRetrying(false));
           }}
-          onClose={() => change({ details: false })}
+          narrow={narrow}
+          onClose={() => {
+            change({ details: false });
+            // The panel covered its own button when the page is one pane wide.
+            requestAnimationFrame(() =>
+              main.current
+                ?.querySelector<HTMLElement>('[aria-label="Artifact details"]')
+                ?.focus(),
+            );
+          }}
         />
       )}
       {place.history && view.value && showViewer && (
@@ -188,7 +216,15 @@ export function ArtifactsPage({
             setRetrying(true);
             void view.retry().finally(() => setRetrying(false));
           }}
-          onClose={() => change({ history: false })}
+          narrow={narrow}
+          onClose={() => {
+            change({ history: false });
+            requestAnimationFrame(() =>
+              main.current
+                ?.querySelector<HTMLElement>(".artifact-bar-button.is-version")
+                ?.focus(),
+            );
+          }}
         />
       )}
       {dialog && view.value && (

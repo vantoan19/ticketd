@@ -2,6 +2,7 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader } from "@/components/ui/list-header";
 import type { ArtifactView } from "@/lib/api/artifacts";
+import { ArchivedStrip } from "./organize/ArchivedStrip";
 import { fileIcon, typeIcons } from "./artifact-words";
 import { ArtifactFilePreview } from "./ArtifactFilePreview";
 import { ArtifactStage } from "./ArtifactStage";
@@ -24,6 +25,7 @@ export function ArtifactViewer({
   onDetails,
   onExpanded,
   onFavorite,
+  onRestored,
 }: {
   view: ArtifactView;
   /** The File shown instead of the viewer, by name. */
@@ -40,6 +42,7 @@ export function ArtifactViewer({
   onDetails: () => void;
   onExpanded: () => void;
   onFavorite: () => void;
+  onRestored: () => void;
 }) {
   const file = view.files.find((each) => each.name === member && !each.primary);
   return (
@@ -85,6 +88,7 @@ export function ArtifactViewer({
       >
         <VersionButton view={view} open={history} onToggle={onHistory} />
       </PaneHeader>
+      {view.archived && <ArchivedStrip view={view} onRestored={onRestored} />}
       <EarlierVersion
         view={view}
         narrow={narrow}

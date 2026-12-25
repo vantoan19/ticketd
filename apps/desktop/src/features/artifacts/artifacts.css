@@ -6,7 +6,6 @@
   min-width: 0;
   min-height: 0;
   height: 100%;
-  font-variant-numeric: tabular-nums;
 }
 .artifacts-library {
   display: flex;
@@ -48,11 +47,10 @@
 }
 .artifacts-page[data-narrow] .artifacts-details {
   position: absolute;
-  inset-block: 0;
-  inset-inline-end: 0;
-  width: min(300px, 100%);
-  background: var(--popover);
-  box-shadow: var(--shadow-menu);
+  inset: 0;
+  width: 100%;
+  border: 0;
+  background: var(--background);
   z-index: 20;
 }
 .artifacts-count {
@@ -144,6 +142,9 @@
   min-width: 0;
   background: var(--recessed);
 }
+.artifacts-filter > button {
+  color: var(--icon-foreground);
+}
 .artifacts-filter > button:not([aria-expanded="true"]) {
   background: var(--recessed);
 }
@@ -193,14 +194,9 @@
 .artifacts-group + .artifacts-group > .artifacts-day {
   margin-top: 32px;
 }
-.artifacts-ledger[data-gallery]
-  .artifacts-group
-  + .artifacts-group
-  > .artifacts-day {
-  margin-top: 24px;
-}
 .artifact-entry {
   display: flex;
+  align-items: center;
   gap: 12px;
   width: 100%;
   min-height: 68px;
@@ -230,7 +226,6 @@
   flex-direction: column;
   align-items: stretch;
   gap: 8px;
-  margin: 0;
   padding: 8px;
   contain-intrinsic-size: auto 160px;
 }
@@ -263,6 +258,7 @@
 }
 .artifact-entry-head > svg {
   flex: none;
+  color: var(--muted-foreground);
 }
 .artifact-entry-age {
   flex: none;
@@ -296,12 +292,87 @@
   box-shadow: 0 0 0 1px var(--hairline);
 }
 .artifact-thumb .file-thumb {
+  grid-template: 100% / 100%;
   width: 100%;
   height: 100%;
+}
+/* A PDF shows as a page with room around it. */
+.artifact-thumb[data-page] .file-thumb {
+  background: var(--recessed);
+}
+.artifact-thumb[data-page] .file-thumb img {
+  width: 25px;
+  height: 32px;
+  object-fit: cover;
+  box-shadow: var(--shadow-border-base);
+}
+.artifacts-ledger[data-gallery] .artifact-thumb[data-page] .file-thumb img {
+  width: 50px;
+  height: 64px;
 }
 .artifacts-ledger[data-gallery] .artifact-thumb {
   width: 100%;
   height: 92px;
+  border-radius: calc(var(--radius) - 1px);
+}
+.artifact-cover {
+  width: 100%;
+  height: 100%;
+}
+.artifact-cover.is-video,
+.artifact-cover.is-slide {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: var(--tooltip);
+  color: var(--tooltip-foreground);
+}
+.artifact-cover.is-slide {
+  align-items: flex-start;
+  gap: 8%;
+  padding-inline: 12%;
+  background: color-mix(in srgb, var(--violet) 25%, var(--tooltip));
+}
+.artifact-cover.is-slide > i {
+  width: 70%;
+  height: 9%;
+  background: var(--tooltip-foreground);
+}
+.artifact-cover.is-slide > i + i {
+  width: 45%;
+  opacity: 0.6;
+}
+.artifact-cover.is-wave {
+  display: grid;
+  grid-template-columns: repeat(44, 1fr);
+  gap: 0.4px;
+  align-items: center;
+  width: 90%;
+  height: 64%;
+}
+.artifact-cover.is-wave > i {
+  height: 100%;
+  border-radius: calc(var(--radius-segment) - 2px);
+  background: var(--violet);
+}
+.artifact-cover.is-sheet {
+  /* A sheet is paper in both themes, as the pictures beside it are. */
+  --sheet-rule: color-mix(
+    in srgb,
+    var(--tooltip) 14%,
+    var(--tooltip-foreground)
+  );
+  width: 90%;
+  height: 86%;
+  border-top: 5px solid var(--icon-positive);
+  background:
+    repeating-linear-gradient(var(--sheet-rule) 0 1px, transparent 1px 5px),
+    repeating-linear-gradient(
+      90deg,
+      var(--sheet-rule) 0 1px,
+      var(--tooltip-foreground) 1px 11px
+    );
 }
 .artifacts-empty,
 .artifact-unavailable {
