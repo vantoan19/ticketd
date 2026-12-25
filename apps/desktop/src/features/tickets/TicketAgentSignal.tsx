@@ -1,4 +1,5 @@
-import { ArrowUpRight, LoaderCircle } from "@/lib/icons";
+import { ArrowUpRight } from "@/lib/icons";
+import { Spinner } from "@/components/ui/spinner";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -50,7 +51,7 @@ export function TicketAgentSignal({
       {first ? (
         <StatusDot tone="attention" size={6} />
       ) : (
-        <LoaderCircle size={12} className="chat-spin" aria-hidden />
+        <Spinner size={12} aria-hidden />
       )}
       <span className="ticket-agent-signal-label">
         {requests.length > 1

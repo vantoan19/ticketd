@@ -1,6 +1,6 @@
 /** The palette's other kinds of result: Plans, Chats and Files, three rows each. */
 import { useContext, useEffect, useState } from "react";
-import { LoaderCircle } from "@/lib/icons";
+import { Spinner } from "@/components/ui/spinner";
 import {
   CommandGroup,
   CommandItem,
@@ -204,7 +204,7 @@ export function FileResults({
         ))
       ) : (
         <div className="search-slow" role="status">
-          <LoaderCircle className="animate-spin" aria-hidden="true" />
+          <Spinner size={16} aria-hidden="true" />
           Searching files…
         </div>
       )}

@@ -1,4 +1,5 @@
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { Spinner } from "@/components/ui/spinner";
 import { ChatStatus } from "@/features/chats/ChatStatus";
 import { statusLabel } from "@/features/chats/model";
 import { useChatFeature, useLinkedChats } from "@/features/chats/use-chats";
@@ -41,11 +42,7 @@ export function TicketTabChatLine({
       }
     >
       {working ? (
-        <span className="contents">
-          <span className="inline-flex chat-spin">
-            <DesktopIcon name="LoaderCircle" size="inherit" />
-          </span>
-        </span>
+        <Spinner size={14} aria-hidden="true" />
       ) : (
         <DesktopIcon name="MessageSquare" size="inherit" />
       )}

@@ -218,6 +218,97 @@ it("every stylesheet motion duration and delay comes from a motion token", () =>
   expect(offenders).toEqual([]);
 });
 
+function endlessAnimationFindings(css: string): string[] {
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const changes = new Map(
+    [
+      ...clean.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)/g),
+    ].map(([, name = "", steps = ""]) => [
+      name,
+      [...steps.matchAll(/([\w-]+)\s*:/g)].map((m) => m[1] ?? ""),
+    ]),
+  );
+  const findingsList: string[] = [];
+  for (const [, selector = "", body = ""] of clean.matchAll(
+    /([^{}@]+)\{([^{}]*)\}/g,
+  )) {
+    const trimmedSelector = selector.trim();
+    const isEndless =
+      /animation(?:-iteration-count)?\s*:[^;{}]*\binfinite\b/.test(body) ||
+      /animation\s*:[^;{}]*var\(--animate-spin\)/.test(body);
+    if (!isEndless) continue;
+    // An endless animation must never target an SVG element directly.
+    for (const part of trimmedSelector.split(",")) {
+      const leaf = part.trim();
+      if (
+        /(?:^|[\s>+~])svg(?![\w-])/.test(leaf) ||
+        leaf === ".chat-spin" ||
+        /\.pull-request-check-icon\b/.test(leaf)
+      ) {
+        findingsList.push(`svg-target: ${leaf}`);
+      }
+    }
+    for (const [, value = ""] of body.matchAll(
+      /animation\s*:\s*([^;{}]*\binfinite\b)/g,
+    )) {
+      for (const part of value
+        .split(/,(?![^(]*\))/)
+        .filter((item) => item.includes("infinite"))) {
+        for (const token of part.trim().split(/\s+/)) {
+          for (const property of changes.get(token) ?? []) {
+            if (
+              !/^(transform|translate|rotate|scale|opacity)$/.test(property)
+            ) {
+              findingsList.push(`${token}: ${property}`);
+            }
+          }
+        }
+      }
+    }
+  }
+  return [...new Set(findingsList)];
+}
+
+it("an endless animation only moves, turns or fades a box, never an SVG or a background", () => {
+  // Anything else repaints the window at the screen's full rate for as long as it runs.
+  const css = stylesheets.map((file) => readFileSync(file, "utf8")).join("\n");
+  // The sheen shows only while a page loads.
+  expect(endlessAnimationFindings(css)).toEqual([
+    "skeleton-sheen: background-position",
+  ]);
+  expect(
+    endlessAnimationFindings(
+      "@keyframes glow { from { background-position: 0 0; } to { background-position: 100% 0; } } .box { animation: glow var(--dur-shimmer) linear infinite; }",
+    ),
+  ).toContain("glow: background-position");
+  expect(
+    endlessAnimationFindings(
+      "@keyframes spin { to { transform: rotate(360deg); } } .icon > svg { animation: spin var(--dur-spin) steps(36) infinite; }",
+    ),
+  ).toContain("svg-target: .icon > svg");
+});
+
+it("every turning icon uses Spinner or a turning box, with no raw animate-spin or chat-spin", () => {
+  const offenders: string[] = [];
+  for (const file of [
+    ...filesUnder(srcDir, ".tsx"),
+    ...filesUnder(catalogDir, ".tsx"),
+  ]) {
+    const key = relative(srcDir, file).replaceAll("\\", "/");
+    const source = readFileSync(file, "utf8");
+    if (/\b(?:motion-safe:)?animate-spin\b/.test(source))
+      offenders.push(`${key}: animate-spin`);
+    if (/\bchat-spin\b/.test(source)) offenders.push(`${key}: chat-spin`);
+    if (
+      /<(?:LoaderCircle|RefreshCw|DesktopIcon)\b[^>]*\bdata-spinning\b/.test(
+        source,
+      )
+    )
+      offenders.push(`${key}: data-spinning on SVG`);
+  }
+  expect(offenders).toEqual([]);
+});
+
 it("rejects raw times and unrelated tokens in motion declarations", () => {
   expect(motionFindings("a { transition: color 120ms ease-out; }")).not.toEqual(
     [],

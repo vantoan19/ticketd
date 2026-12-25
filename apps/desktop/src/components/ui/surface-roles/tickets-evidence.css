@@ -8,6 +8,7 @@
 }
 
 .evidence-refresh-spinning {
+  will-change: transform;
   animation: var(--animate-spin);
 }
 
@@ -355,10 +356,6 @@
 .pull-request-check-icon[data-check-group="failure"]:not([data-stale]),
 .pull-request-check-status[data-check-group="failure"]:not([data-stale]) {
   color: var(--destructive);
-}
-
-.pull-request-check-icon[data-check-group="running"]:not([data-stale]) {
-  animation: var(--animate-spin);
 }
 
 .evidence-proof-tray .evidence-item:hover {

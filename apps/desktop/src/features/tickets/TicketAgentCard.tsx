@@ -8,7 +8,8 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
-import { ArrowUpRight, History, LoaderCircle, X } from "@/lib/icons";
+import { ArrowUpRight, History, X } from "@/lib/icons";
+import { Spinner } from "@/components/ui/spinner";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";
@@ -260,10 +261,7 @@ function CompactReviewRibbon({
               {interrupted ? (
                 <StatusDot tone="attention" size={6} />
               ) : (
-                <LoaderCircle
-                  className="size-3 shrink-0 motion-safe:animate-spin"
-                  aria-hidden="true"
-                />
+                <Spinner size={12} aria-hidden="true" />
               )}
               <span className="ticket-review-ribbon-who">
                 {agentName(tracked)}
@@ -360,10 +358,7 @@ function CompactReviewRibbon({
           aria-atomic="true"
           className="ticket-review-ribbon-main"
         >
-          <LoaderCircle
-            className="size-3 shrink-0 motion-safe:animate-spin"
-            aria-hidden="true"
-          />
+          <Spinner size={12} aria-hidden="true" />
           {first ? (
             <TicketAgentsLabel
               agents={state.agents}
@@ -442,12 +437,7 @@ function TrackedWork({
               <Time value={agent.started_at} />
             </span>
             <span className="ticket-decision-line ticket-work-trailing">
-              {!interrupted && (
-                <LoaderCircle
-                  className="size-3 motion-safe:animate-spin"
-                  aria-hidden="true"
-                />
-              )}
+              {!interrupted && <Spinner size={12} aria-hidden="true" />}
               {interrupted ? "Interrupted" : "Working"}
             </span>
           </div>

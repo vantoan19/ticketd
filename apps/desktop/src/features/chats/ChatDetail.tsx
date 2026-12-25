@@ -19,10 +19,10 @@ import {
   Check,
   ChevronDown,
   Copy,
-  LoaderCircle,
   Trash2,
   UserRound,
 } from "@/lib/icons";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Alert,
   AlertActions,
@@ -3065,11 +3065,7 @@ export function ChatDetail({
                   role="status"
                   data-working=""
                 >
-                  <LoaderCircle
-                    size={12}
-                    className="chat-spin"
-                    aria-hidden="true"
-                  />
+                  <Spinner size={12} aria-hidden="true" />
                   <span>
                     {chat?.problem?.kind === "stop_unconfirmed" &&
                     !chat.problem.past
@@ -3087,11 +3083,7 @@ export function ChatDetail({
                   <Appear key="saving" className="flex flex-none">
                     <Tooltip content="Kept on this computer. ticketd adds the latest replies to the Workspace as soon as it can.">
                       <span className="chat-fine chat-save-status" tabIndex={0}>
-                        <LoaderCircle
-                          size={12}
-                          className="chat-spin"
-                          aria-hidden
-                        />
+                        <Spinner size={12} aria-hidden />
                         <span className="chat-save-label">Saving history</span>
                       </span>
                     </Tooltip>
@@ -3304,17 +3296,13 @@ export function ChatDetail({
       {error && snapshot && <FailureAlert failure={error} onRetry={retry} />}
       {!snapshot && !error && (
         <div
-          className="chat-opening"
+          className="chat-opening text-muted-foreground"
           role="status"
           aria-label="Opening the Chat"
           aria-busy="true"
         >
           <span className="sr-only">Opening the Chat…</span>
-          <LoaderCircle
-            size={18}
-            className="chat-spin text-muted-foreground"
-            aria-hidden="true"
-          />
+          <Spinner size={18} aria-hidden="true" />
         </div>
       )}
       {snapshot && (

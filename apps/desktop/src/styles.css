@@ -667,7 +667,7 @@
 @theme inline {
   --default-transition-duration: var(--dur-2);
   --default-transition-timing-function: var(--ease-out);
-  --animate-spin: spin var(--dur-spin) linear infinite;
+  --animate-spin: spin var(--dur-spin) steps(36) infinite;
   --color-background: var(--background);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);

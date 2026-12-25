@@ -23,12 +23,12 @@ import {
   GitBranch,
   Image,
   Layers,
-  LoaderCircle,
   X,
 } from "@/lib/icons";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useCopy } from "@/components/ui/use-copy";
 import { useStatusLine } from "@/components/ui/use-status-line";
@@ -1090,7 +1090,7 @@ export function RightChatSidebar({
                     <div className="rail-row" data-static="">
                       <span className="rail-row-icon" aria-hidden="true">
                         {currentStep.status === "in_progress" ? (
-                          <LoaderCircle className="chat-spin" aria-hidden />
+                          <Spinner aria-hidden />
                         ) : (
                           <Circle aria-hidden />
                         )}

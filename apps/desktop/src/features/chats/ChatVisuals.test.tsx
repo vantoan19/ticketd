@@ -314,7 +314,7 @@ test("each step kind has its own icon; a running step shows the spinner instead"
     row?.querySelector(".chat-row-icon svg")?.getAttribute("class");
   expect(icon(rows[0])).toContain("lucide-eye");
   expect(icon(rows[1])).toContain("lucide-search");
-  expect(icon(rows[2])).toContain("chat-spin");
+  expect(icon(rows[2])).toContain("lucide-loader-circle");
 });
 
 const roles = readFileSync(
@@ -361,7 +361,7 @@ test("the working line's spinner is in the step rows' icon box", async () => {
   ]);
   await waitFor(() =>
     expect(
-      document.querySelector(".chat-working > .chat-row-icon > .chat-spin"),
+      document.querySelector(".chat-working > .chat-row-icon > .ui-spin"),
     ).toBeTruthy(),
   );
 });
@@ -415,7 +415,7 @@ test("a long work-line label stays on one line and ends in an ellipsis", () => {
 
 test("the working spinner in a Chat status line never shrinks when detail text overflows", () => {
   expect(css).toMatch(
-    /\.chat-status > \[data-slot="status-dot"\],\s*\.chat-status > svg \{[^}]*flex: none;/,
+    /\.chat-status > \[data-slot="status-dot"\],\s*\.chat-status > :is\(svg, \.ui-spin\) \{[^}]*flex: none;/,
   );
 });
 

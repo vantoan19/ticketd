@@ -7,7 +7,7 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
-import { ArrowLeft, LoaderCircle } from "@/lib/icons";
+import { ArrowLeft } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import {
@@ -20,6 +20,7 @@ import {
   PopoverFooterRow,
 } from "@/components/ui/popover-footer";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { Spinner } from "@/components/ui/spinner";
 import { StatusDot } from "@/components/ui/status-dot";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { SyncStatusIndicator } from "./SyncStatusParts";
@@ -345,11 +346,7 @@ export function SyncStatusPopup({
           inert={narrow && !!active}
         >
           <header className="sync-status-header">
-            {label === "Syncing…" ? (
-              <LoaderCircle size={14} aria-hidden="true" data-spinning="" />
-            ) : (
-              <StatusDot tone={tone} />
-            )}
+            {label === "Syncing…" ? <Spinner /> : <StatusDot tone={tone} />}
             <h2 id={headingId} aria-live="polite">
               {label}
             </h2>

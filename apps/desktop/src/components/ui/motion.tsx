@@ -1,4 +1,10 @@
-import { useEffect, type ComponentProps, type ReactNode } from "react";
+import {
+  Children,
+  isValidElement,
+  useEffect,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import {
   AnimatePresence,
   domMax,
@@ -221,13 +227,35 @@ export function DrawnPath({ className, ...props }: ComponentProps<"path">) {
   );
 }
 
+/** The words of what is shown, without its elements. */
+const wordsOf = (shown: ReactNode): string =>
+  Children.toArray(shown)
+    .map((part) =>
+      isValidElement<{ children?: ReactNode }>(part)
+        ? wordsOf(part.props.children)
+        : String(part),
+    )
+    .join("");
+
 /** A soft light passing over words, for the step that is live: "Working". */
-export function Shimmer({ className, ...props }: ComponentProps<"span">) {
+export function Shimmer({
+  className,
+  children,
+  ...props
+}: ComponentProps<"span">) {
   return (
     <span
       data-slot="shimmer"
       className={cn("ui-shimmer", className)}
       {...props}
-    />
+    >
+      {children}
+      {/* The lit words are drawn from an attribute: in the page they are read, found and copied once. */}
+      <span
+        className="ui-shimmer-window"
+        data-words={wordsOf(children)}
+        aria-hidden="true"
+      />
+    </span>
   );
 }

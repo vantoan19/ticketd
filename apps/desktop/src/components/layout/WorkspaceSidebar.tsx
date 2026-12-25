@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { m } from "motion/react";
 import { arrival, departure, rowTokens } from "@/components/ui/row-motion";
 import { ArrivingGroup } from "./ArrivingGroup";
@@ -766,8 +767,8 @@ export function WorkspaceSidebar({
                     {(working > 0 || unreadChats > 0) && (
                       <span className="sidebar-count" aria-hidden="true">
                         {working > 0 && (
-                          <span className="sidebar-working animate-spin">
-                            <DesktopIcon name="LoaderCircle" />
+                          <span className="sidebar-working">
+                            <Spinner size={16} />
                           </span>
                         )}
                         {working > 0 && <span>{working}</span>}

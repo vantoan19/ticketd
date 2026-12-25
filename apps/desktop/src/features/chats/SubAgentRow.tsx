@@ -1,5 +1,6 @@
 import { Fragment, memo, useContext, useId, useState } from "react";
-import { Bot, ChevronRight, LoaderCircle } from "@/lib/icons";
+import { Bot, ChevronRight } from "@/lib/icons";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Popover,
   PopoverContent,
@@ -251,7 +252,7 @@ export const SubAgentRow = memo(function SubAgentRow({
               {branch?.approval ? (
                 <StatusDot tone="attention" size={6} />
               ) : (
-                <LoaderCircle size={12} className="chat-spin" />
+                <Spinner size={12} />
               )}
             </span>
           )}

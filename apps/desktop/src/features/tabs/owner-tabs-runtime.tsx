@@ -1,4 +1,5 @@
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { Spinner } from "@/components/ui/spinner";
 import {
   useCallback,
   useEffect,
@@ -493,11 +494,7 @@ export function useOwnerTabsRuntime({
           ...(browserAsks[tab.key] && { mark: "asks" as const }),
           ...(browserLoading[tab.key] && { listState: "Loading" }),
           icon: browserLoading[tab.key] ? (
-            <span className="contents">
-              <span className="inline-flex animate-spin">
-                <DesktopIcon name="LoaderCircle" size={15} />
-              </span>
-            </span>
+            <Spinner size={15} aria-hidden="true" />
           ) : (
             <DesktopIcon name="Globe" size={15} />
           ),
