@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { discussions, type Discussion } from "@/lib/api/discussions";
 import { forgetKept } from "./kept";
 import { PlanDiscussions } from "./PlanDiscussions";
+import { PlanSideContext } from "./plan-side";
 
 vi.mock("@/lib/api/discussions", () => ({
   discussions: {
@@ -226,4 +227,37 @@ describe("Plan discussions", () => {
       screen.queryByRole("button", { name: "Resolve discussion" }),
     ).toBeNull();
   });
+});
+
+it("the panel takes the Plan's side column until it is closed", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const release = vi.fn();
+  const claim = vi.fn(() => release);
+  render(
+    <PlanSideContext value={{ host, claim }}>
+      <PlanDiscussions
+        planId="plan-1"
+        name="Safer checkout"
+        spec={null}
+        readOnly={false}
+        onOpenSpec={() => {}}
+      />
+    </PlanSideContext>,
+  );
+  const button = await screen.findByRole("button", { name: /^Discussion/ });
+  fireEvent.click(button);
+
+  const panel = await screen.findByRole("complementary", {
+    name: "Discussion",
+  });
+  expect(host.contains(panel)).toBe(true);
+  expect(document.activeElement).toBe(panel);
+  expect(claim).toHaveBeenCalledTimes(1);
+
+  fireEvent.keyDown(panel, { key: "Escape" });
+
+  expect(host.childElementCount).toBe(0);
+  expect(release).toHaveBeenCalledTimes(1);
+  expect(document.activeElement).toBe(button);
+  host.remove();
 });
