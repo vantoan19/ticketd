@@ -493,7 +493,6 @@ function RecoveredCreateTicketDialog({
             <Textarea
               id="create-title"
               data-variant="ticket-title"
-              className="q-scroll"
               rows={1}
               ref={titleRef}
               autoFocus
