@@ -1,5 +1,6 @@
 /* Artifacts (Desktop 73): library, viewer and details side by side. */
 .artifacts-page {
+  position: relative;
   display: flex;
   flex: 1;
   min-width: 0;
@@ -53,9 +54,6 @@
   background: var(--popover);
   box-shadow: var(--shadow-menu);
   z-index: 20;
-}
-.artifacts-page[data-narrow] {
-  position: relative;
 }
 .artifacts-count {
   color: var(--muted-foreground);

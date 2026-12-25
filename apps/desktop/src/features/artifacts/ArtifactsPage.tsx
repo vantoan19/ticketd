@@ -99,6 +99,7 @@ export function ArtifactsPage({
       className="artifacts-page"
       data-narrow={narrow || undefined}
     >
+      {stale && <RefreshFailed onRetry={stale} />}
       {showLibrary && (
         <ArtifactLibrary
           list={list}
@@ -115,7 +116,6 @@ export function ArtifactsPage({
       )}
       {showViewer && (
         <div className="artifacts-main">
-          {stale && <RefreshFailed onRetry={stale} />}
           {failure && <FailureAlert size="compact" failure={failure} />}
           {view.value ? (
             <ArtifactViewer
