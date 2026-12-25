@@ -66,7 +66,10 @@ export function RunMark({
       );
     case "needs_attention":
       return (
-        <StatusDot tone={run.answer ? "neutral" : "attention"} size={dot} />
+        <StatusDot
+          tone={run.answer ? "neutral" : "attention"}
+          size={dot ?? 6}
+        />
       );
     case "taken_over":
       return (
