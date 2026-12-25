@@ -804,13 +804,17 @@ function QueueCard({
               </span>
             )}
           </span>
+          {fileCount > 0 && (
+            <span id={filesId} hidden>
+              {`${fileCount === 1 ? "1 file" : `${fileCount} files`}: ${fileNames}`}
+            </span>
+          )}
           {Boolean(queued.attachments?.length) && (
             <Tooltip content={fileNames}>
               <span
-                id={filesId}
                 className="chat-queue-files"
                 role="img"
-                aria-label={`${fileCount === 1 ? "1 file" : `${fileCount} files`}: ${fileNames}`}
+                aria-label={fileCount === 1 ? "1 file" : `${fileCount} files`}
               >
                 <Paperclip size={14} aria-hidden />
                 <span aria-hidden>{queued.attachments?.length}</span>
