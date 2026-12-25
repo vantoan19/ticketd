@@ -147,16 +147,17 @@ export function RunView({
       if (said) setEnded(said);
       last.current = loaded;
       setRun(loaded);
-      // A run that failed opens on why. A working one opens with no step
-      // chosen: only the person picks one. Later changes leave the choice alone.
-      setSelected((current) =>
-        current === undefined
-          ? ((loaded.status === "running"
-              ? undefined
-              : loaded.steps.find((step) => step.status === "failed")
-            )?.step_id ?? null)
-          : current,
-      );
+      // A working run opens on its running step, one that failed on why. Until a
+      // run has either, there is no choice yet; later changes leave it alone.
+      setSelected((current) => {
+        if (current !== undefined) return current;
+        const going =
+          loaded.status === "queued" || loaded.status === "running";
+        const opens = loaded.steps.find(
+          (step) => step.status === (going ? "running" : "failed"),
+        );
+        return opens?.step_id ?? (going ? undefined : null);
+      });
     },
     [agents],
   );
