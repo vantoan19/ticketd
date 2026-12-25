@@ -102,7 +102,7 @@ pub use discussions::{
     AnchorState, ArtifactFeedback, ArtifactFeedbackComment, ArtifactSpot, Discussion,
     DiscussionAnchor, DiscussionEntry, DiscussionOutcome, DiscussionOutcomeKind, DiscussionPage,
     DiscussionSource, DiscussionSourceKind, DiscussionThread, FileAnchor, FileLocator,
-    FileRevisionRef, NewSelection, OutcomeTarget, OutcomeTicket, REGION_SCALE,
+    FileRevisionRef, HtmlStep, NewSelection, OutcomeTarget, OutcomeTicket, REGION_SCALE,
     TicketDiscussionOrigin,
 };
 pub use participation::{

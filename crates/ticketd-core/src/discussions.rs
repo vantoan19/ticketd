@@ -19,7 +19,7 @@ use uuid::Uuid;
 mod files;
 pub use feedback::{ArtifactFeedback, ArtifactFeedbackComment};
 pub(crate) use files::pin as pin_file;
-pub use files::{ArtifactSpot, FileAnchor, FileLocator, FileRevisionRef, REGION_SCALE};
+pub use files::{ArtifactSpot, FileAnchor, FileLocator, FileRevisionRef, HtmlStep, REGION_SCALE};
 
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 use crate::{Error, Workspace, read_scope};

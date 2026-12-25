@@ -1040,6 +1040,7 @@ fn an_agent_invited_from_a_pdf_region_or_a_passage_is_given_the_words_kept_with_
                 quote: "three failures".into(),
                 heading: "Delivery".into(),
                 excerpt: "Retry after three failures.".into(),
+                steps: Vec::new(),
             },
             vec![
                 "Delivery",

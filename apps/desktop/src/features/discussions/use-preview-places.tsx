@@ -97,8 +97,10 @@ export function usePreviewPlaces({
   const lost = () => setNote("Couldn’t find this place in the preview.");
 
   // Handed to the preview, so each stays the same function between renders.
-  const onShown = useSteady((found: boolean) => {
-    if (!found) lost();
+  const onShown = useSteady((found: boolean, restored?: boolean) => {
+    if (restored === false)
+      setNote("Couldn’t restore the selection this comment was made on.");
+    else if (!found) lost();
   });
   const cancel = useSteady(() => {
     setPicking(false);
@@ -195,8 +197,8 @@ export function usePreviewPlaces({
         y: Math.round(locator.y + locator.height / 2),
       });
     } else if (locator.kind === "html_passage" && kind === "html") {
-      const { page, selector, quote } = locator;
-      setHtmlShow({ page, selector, quote });
+      const { page, selector, quote, steps } = locator;
+      setHtmlShow({ page, selector, quote, ...(steps && { steps }) });
     } else if (locator.kind === "time" && kind === "media") {
       setSeek({ start_ms: locator.start_ms, end_ms: locator.end_ms });
     }

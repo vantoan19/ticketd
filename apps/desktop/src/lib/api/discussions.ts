@@ -76,6 +76,15 @@ export const fileLocatorSchema = lazySchema(() =>
       quote: z.string(),
       heading: z.string(),
       excerpt: z.string(),
+      steps: z
+        .array(
+          z.object({
+            selector: z.string(),
+            value: z.string().exactOptional(),
+            checked: z.boolean().exactOptional(),
+          }),
+        )
+        .exactOptional(),
     }),
     z.object({
       kind: z.literal("design"),

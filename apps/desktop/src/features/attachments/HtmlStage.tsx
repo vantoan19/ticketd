@@ -104,10 +104,16 @@ export type HtmlPagePlace = HtmlPlace & { page: string };
 export type HtmlPlacing = {
   picking: boolean;
   /** A new object outlines it again. */
-  show: { page: string; selector: string; quote: string } | null;
+  show: {
+    page: string;
+    selector: string;
+    quote: string;
+    steps?: HtmlPagePlace["steps"];
+  } | null;
   onPicked: (place: HtmlPagePlace) => void;
   onPickEnded: (reason: "cancelled" | "unavailable") => void;
-  onShown: (found: boolean) => void;
+  /** `restored` is false when the earlier state of the page could not be put back. */
+  onShown: (found: boolean, restored?: boolean) => void;
 };
 
 type ReportProps = {
@@ -489,7 +495,7 @@ function HtmlReport({
     onPlacePicked: (place) => placing?.onPicked({ page: activePath, ...place }),
     onPlaceCancelled: () => placing?.onPickEnded("cancelled"),
     onPlaceUnavailable: () => placing?.onPickEnded("unavailable"),
-    onPlaceShown: (found) => placing?.onShown(found),
+    onPlaceShown: (found, restored) => placing?.onShown(found, restored),
     onPageFailure: (path) => {
       dismissExternalLink();
       setMatches(null);
@@ -622,6 +628,8 @@ function HtmlReport({
 
   const wanted = placing?.show ?? null;
   const outlined = useRef<typeof wanted>(null);
+  // The request whose page was loaded anew, so its steps are repeated from the start.
+  const reloaded = useRef<typeof wanted>(null);
   const outline = useEffectEvent(() => {
     if (!wanted || outlined.current === wanted || !session) return;
     if (failed) {
@@ -629,6 +637,13 @@ function HtmlReport({
       placing?.onShown(false);
     } else if (!readyDocument) {
       return;
+    } else if (
+      wanted.steps?.length &&
+      reloaded.current !== wanted &&
+      session.pages.includes(wanted.page)
+    ) {
+      reloaded.current = wanted;
+      selectPage(wanted.page);
     } else if (wanted.page === activePath) {
       outlined.current = wanted;
       bridge.showPlace(wanted);
