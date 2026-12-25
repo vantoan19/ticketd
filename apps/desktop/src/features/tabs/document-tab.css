@@ -273,6 +273,16 @@
 .document-tab-stage .document-workspace[data-compact] > .document-main {
   padding-inline: 28px;
 }
+/* A Chat's Tabs are narrower: the Document sits on the transcript's 24px inset. */
+.chat-layout
+  .document-tab-stage
+  .document-workspace[data-compact]
+  > .document-main {
+  padding-inline: 24px;
+}
+.chat-layout .document-reader-bar.ui-reader-bar {
+  padding-inline-start: 16px;
+}
 .document-tab-stage .document-main > p {
   margin-bottom: 8px;
 }
