@@ -52,6 +52,8 @@ export function useRead<A, V>(
       queryKey,
       queryFn: () => spec.call(args as A),
       enabled: (entry) => enabled && reads.mayRead(entry),
+      // Do not notify hidden views of shared cache updates; keep discardWhenUnused entries from gcTime: 0 eviction.
+      subscribed: visible || discardWhenUnused,
       placeholderData,
       ...(discardWhenUnused && { gcTime: 0 }),
       meta: { visible: enabled, defer },

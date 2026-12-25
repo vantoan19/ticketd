@@ -11,7 +11,8 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
-import { useWorkspaceChange } from "@/lib/workspace-change";
+import { useLatchedWorkspaceChange } from "@/lib/workspace-change";
+import { useVisible } from "@/lib/workspace-reads";
 
 /** Typing settles this long before the search is sent. */
 const SEARCH_DELAY_MS = 150;
@@ -47,12 +48,11 @@ export function useAttachmentSearch(
   fileType: AttachmentBrowseType = "all",
   tagFilter?: LibraryTagFilter,
 ) {
-  const incomingRevision = useWorkspaceChange();
-  const [revision, setRevision] = useState(incomingRevision);
+  const visible = useVisible();
+  const follow = enabled && visible;
   // Explicit search/filter/retry still answers immediately. Only unrelated live
   // refreshes wait until the person leaves the navigator and its focused rows.
-  if (!holdLiveChanges && revision !== incomingRevision)
-    setRevision(incomingRevision);
+  const revision = useLatchedWorkspaceChange(follow && !holdLiveChanges);
   const [query, setQuery] = useState(search);
   useEffect(() => {
     if (query === search) return;

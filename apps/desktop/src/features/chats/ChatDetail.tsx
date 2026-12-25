@@ -1,7 +1,9 @@
 import {
   Fragment,
+  memo,
   useCallback,
   useContext,
+  useDeferredValue,
   useEffect,
   useEffectEvent,
   useId,
@@ -14,15 +16,17 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import { useSteady } from "@/lib/steady";
+import { useWaitingDelay } from "@/lib/waiting";
 import {
   ArrowUpRight,
   Check,
   ChevronDown,
   Copy,
-  LoaderCircle,
   Trash2,
   UserRound,
 } from "@/lib/icons";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Alert,
   AlertActions,
@@ -70,7 +74,6 @@ import { WebLinkNavigationProvider } from "@/features/tabs/web-link-routing";
 import type { MainObjectOwner } from "@/lib/api/terminal";
 import { ChatOutlineRail } from "@/features/chats/ChatOutlineRail";
 import { ChatSearchBar } from "@/features/chats/ChatSearchBar";
-import { useWaitingDelay } from "@/lib/waiting";
 import {
   codexSignInFeedback,
   useCodexSignIn,
@@ -237,7 +240,7 @@ import {
   ReadingContext,
   useTranscriptScroll,
 } from "@/features/chats/use-transcript-scroll";
-import { useChat, useChatFeature } from "@/features/chats/use-chats";
+import { useChat, useChatRequests } from "@/features/chats/use-chats";
 import { SubAgentView } from "@/features/chats/SubAgentView";
 import { RestartNotice } from "@/features/chats/SubAgentNotices";
 import { SubAgentStrip, type StripFocus } from "@/features/chats/SubAgentStrip";
@@ -792,7 +795,7 @@ function Conversation({
   const { chat: reported, items: all } = snapshot;
   const id = reported.id;
   const harness = reported.harness.name;
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   // Why text was carried into this Chat: a written sentence, said once.
   const [arrival, setArrival] = useState(() => arrivals.get(id) ?? "");
   const [failure, setFailure] = useState<ChatFailureNotice | null>(null);
@@ -2478,7 +2481,7 @@ export type ViewTarget = {
 };
 
 /** One open Chat: its header, linked records, conversation and composer. */
-export function ChatDetail({
+export const ChatDetail = memo(function ChatDetail({
   id,
   expanded,
   single,
@@ -2542,7 +2545,7 @@ export function ChatDetail({
   onDiscussion?: (() => void) | undefined;
 }) {
   const client = useChatClient();
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const { registry: tabsRegistry } = useMainObjectTabs();
   const tabs = useMemo(
     () => tabsRegistry.forOwner({ kind: "chat", id }),
@@ -2610,7 +2613,7 @@ export function ChatDetail({
   );
 
   const [composerBridge] = useState(createInspectorComposerBridge);
-  const { snapshot, error, retry, history, loadEarlier } = useChat(id);
+  const { snapshot, error, retry, history, loadEarlier } = useChat(id, visible);
 
   const historyControl = snapshot?.earlier && history && (
     <EarlierMessages history={history} loadEarlier={loadEarlier} />
@@ -2620,7 +2623,8 @@ export function ChatDetail({
   const chat = snapshot?.chat;
   const chatNotice =
     typeof notice === "function" ? snapshot && notice(snapshot) : notice;
-  const savingSlowly = useWaitingDelay(Boolean(chat?.saving_history), id);
+  // Wait the standard UI delay on top of the host's threshold before showing "Saving history".
+  const savingSlowly = useWaitingDelay(Boolean(chat?.saving_history));
   const agents = chat?.sub_agents;
   const items = snapshot?.items;
   const chatAgents = useChatAgents(
@@ -3494,11 +3498,7 @@ export function ChatDetail({
                   role="status"
                   data-working=""
                 >
-                  <LoaderCircle
-                    size={12}
-                    className="chat-spin"
-                    aria-hidden="true"
-                  />
+                  <Spinner size={12} aria-hidden="true" />
                   <span>
                     {chat?.problem?.kind === "stop_unconfirmed" &&
                     !chat.problem.past
@@ -3516,11 +3516,7 @@ export function ChatDetail({
                   <Appear key="saving" className="flex flex-none">
                     <Tooltip content="Kept on this computer. ticketd adds the latest replies to the Workspace as soon as it can.">
                       <span className="chat-fine chat-save-status" tabIndex={0}>
-                        <LoaderCircle
-                          size={12}
-                          className="chat-spin"
-                          aria-hidden
-                        />
+                        <Spinner size={12} aria-hidden />
                         <span className="chat-save-label">Saving history</span>
                       </span>
                     </Tooltip>
@@ -3756,17 +3752,13 @@ export function ChatDetail({
       {error && snapshot && <FailureAlert failure={error} onRetry={retry} />}
       {!snapshot && !error && (
         <div
-          className="chat-opening"
+          className="chat-opening text-muted-foreground"
           role="status"
           aria-label="Opening the Chat"
           aria-busy="true"
         >
           <span className="sr-only">Opening the Chat…</span>
-          <LoaderCircle
-            size={18}
-            className="chat-spin text-muted-foreground"
-            aria-hidden="true"
-          />
+          <Spinner size={18} aria-hidden="true" />
         </div>
       )}
       {snapshot && (
@@ -3874,15 +3866,19 @@ export function ChatDetail({
       )}
     </section>
   );
+  const openTicketSteady = useSteady(openTicketFromChat);
+  const openPlanSteady = useSteady(openPlanFromChat);
   const presentationRegionVisible = useContext(ChatPresentationVisible);
   const presentationVisible = visible && presentationRegionVisible;
+  // Back on show, the first draw holds all that was missed: only what follows it arrives.
+  const following = useDeferredValue(presentationVisible);
   const body = (
     <MainObjectDocumentNavigationProvider
       openDocument={!beside ? openDocumentInChatTabs : null}
       activeDocumentId={activeChatDocumentId}
     >
       <ChatSearchContext value={canFind ? find.search : null}>
-        <ChatPresentationVisible value={presentationVisible}>
+        <ChatPresentationVisible value={presentationVisible && following}>
           {pane}
         </ChatPresentationVisible>
       </ChatSearchContext>
@@ -3998,10 +3994,10 @@ export function ChatDetail({
       }
     >
       <TicketNavigation.Provider
-        value={chatRecordTabsEnabled ? openTicketFromChat : outerOpenTicket}
+        value={chatRecordTabsEnabled ? openTicketSteady : outerOpenTicket}
       >
         <PlanNavigation.Provider
-          value={chatRecordTabsEnabled ? openPlanFromChat : outerOpenPlan}
+          value={chatRecordTabsEnabled ? openPlanSteady : outerOpenPlan}
         >
           <BackgroundTasksContext value={taskContext}>
             <WebLinkNavigationProvider
@@ -4014,4 +4010,4 @@ export function ChatDetail({
       </TicketNavigation.Provider>
     </div>
   );
-}
+});

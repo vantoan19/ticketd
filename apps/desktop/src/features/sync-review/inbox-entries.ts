@@ -10,7 +10,8 @@ import {
 } from "@/lib/sync-review-api";
 import type { SyncProvider } from "@/lib/sync-api";
 import { useSyncStatus } from "@/features/sync/sync-status";
-import { useWorkspaceChange } from "@/lib/workspace-change";
+import { useLatchedWorkspaceChange } from "@/lib/workspace-change";
+import { useVisible } from "@/lib/workspace-reads";
 import { fieldList } from "./labels";
 
 /** What sync puts in the Inbox: a conflict to review, or a notice needing no decision. */
@@ -176,9 +177,11 @@ export function useSyncEntries(revision: number): {
     failure: FailureDescription | null;
   }>({ entries: [], settled: false, failure: null });
   const [tick, setTick] = useState(0);
-  const change = useWorkspaceChange();
+  const visible = useVisible();
+  const change = useLatchedWorkspaceChange(visible);
   const provider = useSyncStatus().status?.provider;
   useEffect(() => {
+    if (!visible) return;
     let active = true;
     Promise.all([syncReview.conflicts(), syncReview.notices()]).then(
       ([conflicts, notices]) => {
@@ -205,7 +208,7 @@ export function useSyncEntries(revision: number): {
     return () => {
       active = false;
     };
-  }, [change, tick, revision, provider]);
+  }, [visible, change, tick, revision, provider]);
   const reload = useCallback(() => setTick((value) => value + 1), []);
   return {
     entries: state.entries,

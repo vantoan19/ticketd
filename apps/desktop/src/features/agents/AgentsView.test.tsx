@@ -136,7 +136,7 @@ const show = () =>
 
 const openScout = async () =>
   fireEvent.click(
-    await screen.findByRole("button", { name: "Chat with Scout @scout" }),
+    await screen.findByRole("button", { name: "Start Chat with Scout @scout" }),
   );
 
 const editScout = async () => {
@@ -247,7 +247,7 @@ test("a deleted Agent leaves the directory without waiting for the change poll",
   await screen.findByRole("button", { name: "New Agent" });
   await waitFor(() =>
     expect(
-      screen.queryByRole("button", { name: "Chat with Scout @scout" }),
+      screen.queryByRole("button", { name: "Start Chat with Scout @scout" }),
     ).toBeNull(),
   );
 });

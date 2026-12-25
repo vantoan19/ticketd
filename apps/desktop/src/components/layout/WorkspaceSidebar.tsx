@@ -1,20 +1,21 @@
+import { Spinner } from "@/components/ui/spinner";
 import { m } from "motion/react";
 import { arrival, departure, rowTokens } from "@/components/ui/row-motion";
 import { ArrivingGroup } from "./ArrivingGroup";
 import { FoldingGroup } from "./FoldingGroup";
 import { useFoldedRows, useMoreBelow, useRecentFirst } from "./use-folded-rows";
-import { useInboxAttention } from "@/features/tickets/use-inbox-attention";
+import { useInboxBadge } from "@/features/tickets/use-inbox-attention";
 import { GROUPED_CONFLICTS, useSyncStatus } from "@/features/sync/sync-status";
 import {
   DesktopIcon,
   type DesktopIconName,
 } from "@/components/ui/desktop-icon";
-import { plansClient, type PlanCounts } from "@/lib/api/plans";
+import { plansClient } from "@/lib/api/plans";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { PlanRing } from "@/features/plans/PlanProgress";
 import { PlanRowMenu } from "@/features/plans/PlanRowMenu";
 import { ProjectSidebarMenu } from "@/features/projects/ProjectSidebarMenu";
-import { useWorkspaceChange } from "@/lib/workspace-change";
+import { read, useReadMany } from "@/lib/workspace-reads";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {
   Sidebar,
@@ -48,10 +49,9 @@ import type { SidebarCounts } from "@/lib/api/counts";
 import {
   cloneElement,
   isValidElement,
+  memo,
   useContext,
-  useEffect,
   useId,
-  useState,
   type ReactElement,
   type ReactNode,
   type RefObject,
@@ -60,7 +60,7 @@ import { ContextGraphNavigation } from "@/features/documents/navigation";
 import { setPreference, useSidebarFolded } from "@/lib/preferences";
 import { SidebarSettingsButton } from "@/components/layout/SidebarSettingsButton";
 import { SidebarSyncStatus } from "@/features/sync-status/SidebarSyncStatus";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatOverview, useChatRequests } from "@/features/chats/use-chats";
 import { SidebarAgents } from "@/features/agents/SidebarAgents";
 import type { AgentRoute } from "@/features/agents/route";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
@@ -72,6 +72,12 @@ import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 
 const ProjectSidebarItem = m.create(SidebarMenuItem);
+
+const planCountsRead = read({
+  key: "plan-counts",
+  call: async (id: string) => (await plansClient.show(id, 0, 0, false)).counts,
+  failure: "load Plan progress",
+});
 
 /** The content pane, where the status line posts for the whole window. */
 const mainPane = {
@@ -335,7 +341,7 @@ export type View =
   | "chats"
   | "agents"
   | "automations";
-export function WorkspaceSidebar({
+export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   view: viewName,
   workspaceGraphOpen = false,
   onOpenPalette,
@@ -395,41 +401,11 @@ export function WorkspaceSidebar({
   // The sheet below 768px is never collapsed to icons.
   const collapsed = !isMobile && sidebarFolded;
   const openGraph = useContext(ContextGraphNavigation);
-  const change = useWorkspaceChange();
-  const [planProgress, setPlanProgress] = useState<Record<string, PlanCounts>>(
-    {},
+  const planProgress = useReadMany(
+    planCountsRead,
+    plans.filter((plan) => !plan.archived).map((plan) => plan.id),
   );
-  useEffect(() => {
-    let live = true;
-    void Promise.all(
-      plans
-        .filter((plan) => !plan.archived)
-        .map(async (plan) => {
-          try {
-            return [
-              plan.id,
-              (await plansClient.show(plan.id, 0, 0, false)).counts,
-            ] as const;
-          } catch {
-            return [plan.id, null] as const;
-          }
-        }),
-    ).then((results) => {
-      if (live)
-        setPlanProgress((previous) =>
-          Object.fromEntries(
-            results.flatMap(([id, result]) => {
-              const counts = result ?? previous[id];
-              return counts ? [[id, counts]] : [];
-            }),
-          ),
-        );
-    });
-    return () => {
-      live = false;
-    };
-  }, [plans, change]);
-  const attention = useInboxAttention();
+  const attention = useInboxBadge();
   const { perform: performInbox } = useInboxAction(
     () => attention?.reload(),
     undefined,
@@ -463,15 +439,16 @@ export function WorkspaceSidebar({
     : unread
       ? `Inbox, ${counts?.unread_inbox} unread`
       : "Inbox";
-  const chat = useChatFeature();
+  const chatOverview = useChatOverview();
+  const { requestChat } = useChatRequests();
   // Chats shows what runs and what finished unseen. Chats waiting on the person
   // are counted once, in the Inbox.
-  const unreadChats = chat.overview.unread;
+  const unreadChats = chatOverview.unread;
   // Said politely whatever the view. The Chats count the host keeps (an
   // approval, a question or a failure) is the source, not the Inbox badge: the
   // badge also counts reminders and agent reviews, so it is not "Chats waiting".
-  const waitingChats = chat.overview.needs_you;
-  const working = chat.overview.working;
+  const waitingChats = chatOverview.needs_you;
+  const working = chatOverview.working;
   const chatCounts = [
     working > 0 && `${working} working`,
     unreadChats > 0 && `${unreadChats} unread`,
@@ -519,7 +496,7 @@ export function WorkspaceSidebar({
   const planEntries: GroupEntry[] = recentFirst(plans)
     .filter((plan) => !plan.archived)
     .map((plan) => {
-      const progress = planProgress[plan.id];
+      const progress = planProgress.value(plan.id);
       return {
         key: plan.id,
         label: plan.name,
@@ -766,7 +743,7 @@ export function WorkspaceSidebar({
                   action={{
                     label: "New Chat",
                     icon: <DesktopIcon name="MessageSquarePlus" />,
-                    run: () => chat.requestChat({ kind: "new" }),
+                    run: () => requestChat({ kind: "new" }),
                   }}
                 >
                   <SidebarMenuButton
@@ -780,8 +757,8 @@ export function WorkspaceSidebar({
                     {(working > 0 || unreadChats > 0) && (
                       <span className="sidebar-count" aria-hidden="true">
                         {working > 0 && (
-                          <span className="sidebar-working animate-spin">
-                            <DesktopIcon name="LoaderCircle" />
+                          <span className="sidebar-working">
+                            <Spinner size={16} />
                           </span>
                         )}
                         {working > 0 && <span>{working}</span>}
@@ -1089,4 +1066,4 @@ export function WorkspaceSidebar({
       </Sidebar>
     </StatusLineRegion>
   );
-}
+});

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { Spinner } from "@/components/ui/spinner";
 import { StatusDot } from "@/components/ui/status-dot";
 import { AgentFace } from "@/features/agents/AgentFace";
 import { IssueButton, IssueCard } from "@/features/chats/AgentIssueCard";
@@ -11,7 +12,7 @@ import {
   useAgentChat,
   useAgentProfile,
 } from "@/features/chats/agent-chat-context";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { adviceClient, type Advice } from "@/lib/api/advice";
 import { agentRequests } from "@/lib/api/agent-requests";
 import {
@@ -29,14 +30,6 @@ const STATE: Partial<Record<Advice["state"], string>> = {
   interrupted: "Interrupted",
   cancelled: "Stopped",
 };
-
-function Spinner() {
-  return (
-    <span className="inline-flex animate-spin">
-      <DesktopIcon name="LoaderCircle" size={14} />
-    </span>
-  );
-}
 
 function useAdviceAction(onChange: () => void) {
   const [failure, setFailure] = useState<FailureDescription | null>(null);
@@ -89,7 +82,7 @@ function Line({
 }
 
 function useOpenAdvice() {
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   return (chatId: string) =>
     requestChat({ kind: "open", chatId, retention: "active" });
 }

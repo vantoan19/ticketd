@@ -69,7 +69,7 @@ test("a lone sub-agent that waits shows the amber dot, not work", () => {
   );
   const pill = screen.getByRole("button", { name: /, Needs reply/ });
   expect(pill.querySelector('[data-tone="attention"]')).toBeTruthy();
-  expect(pill.querySelector(".chat-spin")).toBeNull();
+  expect(pill.querySelector('[data-slot="spinner"]')).toBeNull();
 });
 
 function Tree({
@@ -163,9 +163,9 @@ test("the section header is quiet without count pills, uses borderless radio lin
   );
   // A persistent monitor reads Monitoring and does not spin; a finite task spins.
   expect(leaf(/^Monitor Watch/).textContent).toContain("Monitoring");
-  expect(leaf(/^Monitor Watch/).querySelector(".chat-spin")).toBeNull();
+  expect(leaf(/^Monitor Watch/).querySelector(".ui-spin")).toBeNull();
   expect(
-    leaf(/^Shell Run the API tests/).querySelector(".chat-spin"),
+    leaf(/^Shell Run the API tests/).querySelector(".ui-spin"),
   ).toBeTruthy();
 });
 

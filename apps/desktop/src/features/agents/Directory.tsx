@@ -1,14 +1,15 @@
 import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
-import { EmptyState } from "@/components/ui/empty-state";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { ShellLeading } from "@/components/ui/list-header";
 import { IconButton } from "@/components/ui/icon-button";
 import { SearchInput } from "@/components/ui/search-input";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import {
   askedPlace,
+  dayTime,
   elapsed,
   type AgentActivity,
   type AgentItem,
@@ -108,6 +109,7 @@ export function Directory({
   return (
     <section className="agent-page" aria-label="Agents">
       <header className="agent-bar">
+        <ShellLeading navOnly />
         <DesktopIcon name="Bot" />
         <strong>Agents</strong>
         <div className="agent-bar-actions">
@@ -143,7 +145,7 @@ export function Directory({
           </Button>
         </div>
       </header>
-      <div className="agent-scroll">
+      <div className="agent-scroll q-scroll">
         <div className="agent-ledger">
           <div className="agent-tools">
             <h1>Personal Agents</h1>
@@ -177,36 +179,38 @@ export function Directory({
             <FailureAlert size="compact" failure={failure} onRetry={retry} />
           )}
           {agents.length === 0 ? (
-            <EmptyState
-              icon={<DesktopIcon name="Bot" />}
-              title="No Agents yet"
-              description="An Agent keeps a name, instructions and memory for the Chats you give it."
-            />
+            <div className="agent-none">
+              <DesktopIcon name="Bot" size="inherit" />
+              <strong>No Agents yet</strong>
+              <p>
+                An Agent keeps a name, instructions and memory for the Chats you
+                give it.
+              </p>
+            </div>
           ) : shown.length === 0 ? (
-            <EmptyState
-              icon={<DesktopIcon name="SearchX" />}
-              title="No matching Agents"
-              description="Try a name, handle or part of the Agent’s job."
-              action={
-                <Button
-                  variant="outline"
-                  size="control"
-                  onClick={() => {
-                    setQuery("");
-                    setOnlyDrafts(false);
-                  }}
-                >
-                  Show all
-                </Button>
-              }
-            />
+            <div className="agent-none">
+              <DesktopIcon name="Search" size="inherit" />
+              <strong>No matching Agents</strong>
+              <p>Try a name, handle or part of the Agent’s job.</p>
+              <Button
+                variant="edge"
+                size="control"
+                onClick={() => {
+                  setQuery("");
+                  setOnlyDrafts(false);
+                }}
+              >
+                Show all
+              </Button>
+            </div>
           ) : (
             <div className="agent-groups">
               {groups.map((group) => (
                 <section key={group.label || "all"}>
                   {group.label && (
                     <h2 className="agent-group-head">
-                      {group.label} <span>{group.agents.length}</span>
+                      {group.label}
+                      <span>{group.agents.length}</span>
                     </h2>
                   )}
                   <ul
@@ -247,16 +251,18 @@ export function Directory({
                     aria-expanded={recentOpen}
                     onClick={() => setRecentOpen(!recentOpen)}
                   >
-                    <DesktopIcon
-                      name={recentOpen ? "ChevronDown" : "ChevronRight"}
-                    />
+                    <DesktopIcon name="ChevronRight" size={14} />
                     Recent work
                   </Button>
                 </h2>
                 {onOpenChats && (
                   <Button variant="ghost" size="control" onClick={onOpenChats}>
                     All Chats
-                    <DesktopIcon name="ArrowRight" data-icon="inline-end" />
+                    <DesktopIcon
+                      name="ArrowRight"
+                      size={13}
+                      data-icon="inline-end"
+                    />
                   </Button>
                 )}
               </div>
@@ -287,12 +293,32 @@ export function Directory({
   );
 }
 
+/** Ages for today ("6m", "2h"); an older row names its day. */
+function rowTime(at: string) {
+  const short = compactAgo(at);
+  return Date.now() - Date.parse(at) < 24 * 60 * 60 * 1000
+    ? short
+    : dayTime(at);
+}
+
 function recentLine(agent: Agent, item: AgentItem) {
   const { work } = item;
-  const about = work
-    ? [askedPlace(work).split(" · ").at(-1), work.passage ?? work.question]
-    : [item.detail];
-  return [`@${agent.handle}`, ...about].filter(Boolean).join(" · ");
+  const about = (
+    work
+      ? [askedPlace(work).split(" · ").at(-1), work.passage ?? work.question]
+      : [item.detail]
+  )
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <>
+      <span>
+        @{agent.handle}
+        {about && " ·"}
+      </span>{" "}
+      {about}
+    </>
+  );
 }
 
 function DirectoryRow({
@@ -327,7 +353,7 @@ function DirectoryRow({
         <span className="agent-cut">{full}</span>
       </>
     );
-    time = compactAgo(now.item.at) ?? "";
+    time = rowTime(now.item.at) ?? "";
   } else if (now?.kind === "working") {
     full = now.item.detail ?? now.item.title;
     line = (
@@ -346,14 +372,14 @@ function DirectoryRow({
     full = now.why;
     line = <span className="agent-cut">{now.why}</span>;
   } else if (now?.kind === "available") {
-    time = (now.lastUsed && compactAgo(now.lastUsed)) || "";
+    time = (now.lastUsed && rowTime(now.lastUsed)) || "";
   }
   return (
     <li className="agent-row">
       <button
         type="button"
         className="agent-row-open"
-        aria-label={`${launch === "Chat" ? "Chat with" : launch} ${agent.name} @${agent.handle}`}
+        aria-label={`${launch === "Chat" ? "Start Chat with" : launch} ${agent.name} @${agent.handle}`}
         aria-describedby={`agent-line-${agent.id}`}
         onClick={() => onChat(item)}
       >
@@ -379,13 +405,13 @@ function DirectoryRow({
         </span>
         {drafted && (
           <span className="agent-row-draft">
-            <DesktopIcon name="Pencil" size={14} />
+            <DesktopIcon name="Pencil" size={12} />
             Draft
           </span>
         )}
         {grouped && <span className="agent-row-time">{time}</span>}
         <span className="agent-row-launch">
-          <DesktopIcon name="MessageCircle" />
+          <DesktopIcon name="MessageCircle" size={14} />
           {launch}
         </span>
       </button>

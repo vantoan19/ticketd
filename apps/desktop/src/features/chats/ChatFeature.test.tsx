@@ -158,7 +158,7 @@ test("working Chats show a spinner in each row until work stops", async () => {
   const billing = await list.findByRole("button", { name: /^Billing.*unread/ });
   for (const row of [limiter, billing]) {
     expect(within(row).getByText("Working")).toBeTruthy();
-    expect(row.querySelector(".chat-spin")?.getAttribute("aria-hidden")).toBe(
+    expect(row.querySelector(".ui-spin")?.getAttribute("aria-hidden")).toBe(
       "true",
     );
   }
@@ -168,7 +168,7 @@ test("working Chats show a spinner in each row until work stops", async () => {
   const stopped = await list.findByRole("button", {
     name: /^Limiter.*You stopped it/,
   });
-  expect(stopped.querySelector(".chat-spin")).toBeNull();
+  expect(stopped.querySelector(".ui-spin")).toBeNull();
 });
 
 test("Quit asks before stopping working Chats; Cancel leaves them running", async () => {

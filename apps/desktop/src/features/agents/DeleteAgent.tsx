@@ -8,12 +8,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
-import type { Agent } from "@/features/agents/client";
+import { Textarea } from "@/components/ui/textarea";
+import { agentsClient, type Agent } from "@/features/agents/client";
 import { automationsClient } from "@/features/automations/client";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { useWrote } from "@/lib/workspace-reads";
 
-/** The page's More menu. Deleting is its one action, asked first. */
+/** The page's More menu: what the person likes in their own Chats, and Delete. */
 export function DeleteAgent({
   agent,
   onDeleted,
@@ -26,6 +27,23 @@ export function DeleteAgent({
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string>();
+  /** The preferences being edited; null while the dialog is closed. */
+  const [liked, setLiked] = useState<string | null>(null);
+  const keep = (preferences: string) => {
+    setBusy(true);
+    setRefused(undefined);
+    agentsClient.update(agent.id, { preferences }).then(
+      () => {
+        setBusy(false);
+        setLiked(null);
+        void wrote();
+      },
+      (reason: unknown) => {
+        setBusy(false);
+        setRefused(describeFailure(reason, "save the preferences").sentence);
+      },
+    );
+  };
   const remove = () => {
     setBusy(true);
     setRefused(undefined);
@@ -56,6 +74,15 @@ export function DeleteAgent({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" aria-label="Agent actions">
           <DropdownMenuItem
+            onSelect={() => {
+              setRefused(undefined);
+              setLiked(agent.preferences);
+            }}
+          >
+            <DesktopIcon name="NotebookPen" />
+            Preferences…
+          </DropdownMenuItem>
+          <DropdownMenuItem
             variant="destructive"
             onSelect={() => {
               setRefused(undefined);
@@ -68,6 +95,27 @@ export function DeleteAgent({
         </DropdownMenuContent>
       </DropdownMenu>
       <DialogShell
+        variant="centered"
+        size="sm"
+        open={liked !== null}
+        onOpenChange={(open) => !open && setLiked(null)}
+        title={`Preferences for ${agent.name}`}
+        description="For your own Chats. Automations don’t see these."
+        primaryLabel="Save preferences"
+        blockedReason={null}
+        busy={busy}
+        error={liked !== null ? refused : undefined}
+        returnFocus={more}
+        onSubmit={() => liked !== null && keep(liked)}
+      >
+        <Textarea
+          aria-label="Preferences"
+          value={liked ?? ""}
+          onChange={(event) => setLiked(event.target.value)}
+        />
+      </DialogShell>
+      <DialogShell
+        variant="centered"
         size="sm"
         open={asking}
         onOpenChange={setAsking}
@@ -76,7 +124,7 @@ export function DeleteAgent({
         primaryVariant="destructive"
         blockedReason={null}
         busy={busy}
-        error={refused}
+        error={asking ? refused : undefined}
         returnFocus={more}
         onSubmit={remove}
       >

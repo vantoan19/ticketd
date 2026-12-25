@@ -36,7 +36,7 @@ import {
   type ProjectActions,
 } from "./ProjectActionRows";
 import { useProjectLifecycle } from "./useProjectLifecycle";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { requestNewTicket } from "@/features/tickets/new-ticket-request";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { useCopy } from "@/components/ui/use-copy";
@@ -247,7 +247,7 @@ export function Projects({
   /** Why New ticket can't open now, if it can't. */
   createDisabledReason?: string | null;
 }) {
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const openSettings = useContext(SettingsNavigation);
   const statusLine = useStatusLine();
   const { copy } = useCopy();

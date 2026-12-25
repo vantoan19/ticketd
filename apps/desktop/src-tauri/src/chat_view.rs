@@ -803,8 +803,13 @@ pub struct SubAgentView {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current_step: Option<String>,
-    pub steps_count: usize,
-    pub files_changed: usize,
+    /// Both absent while Steps it ran before the history shown are still being counted.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steps_count: Option<usize>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files_changed: Option<usize>,
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<SubAgentUsage>,
@@ -1021,6 +1026,125 @@ pub struct Tracker {
     sub_agent_tools: HashMap<String, ChatTool>,
     /// Earlier Step evidence contributes to counts without reopening transcript rows.
     pub(crate) older_sub_agent_tools: Vec<ChatTool>,
+    /// Set while the Steps before this position are still being read: what a sub-agent that
+    /// began before it did is not known yet.
+    pub(crate) steps_unread_before: Option<i64>,
+    /// What each finished Step of a sub-agent adds to its row, by tool id. The row is told
+    /// again on every change of the Chat, and reading a Step's input is most of that work.
+    step_tallies: HashMap<String, StepTally>,
+    /// The Chat folder the tallies name files from.
+    tallied_in: String,
+}
+
+/// What one Step adds to its sub-agent's row.
+#[derive(Debug, Clone, Default)]
+struct StepTally {
+    /// Whether it is work the agent did, not a record the host keeps about its run.
+    is_step: bool,
+    steps: usize,
+    files: Vec<std::path::PathBuf>,
+}
+
+/// The Steps sub-agents ran before a view's history, read aside from the view.
+pub(crate) struct OlderSteps {
+    tools: Vec<ChatTool>,
+    tallies: HashMap<String, StepTally>,
+    /// The Chat folder the tallies name files from.
+    tallied_in: String,
+}
+
+impl OlderSteps {
+    pub(crate) fn read(tools: Vec<ChatTool>, chat: &Chat) -> Self {
+        let tallies = tools
+            .iter()
+            .filter(|tool| tool.state != ChatToolState::Running)
+            .map(|tool| (tool.id.clone(), StepTally::read(tool, chat)))
+            .collect();
+        Self {
+            tools,
+            tallies,
+            tallied_in: chat.execution_folder.clone(),
+        }
+    }
+}
+
+impl StepTally {
+    fn read(tool: &ChatTool, chat: &Chat) -> Self {
+        use ticketd_chat_host::records::{self, FilesRecord};
+
+        #[cfg(test)]
+        note_step_tally_read();
+        let folder = &chat.execution_folder;
+        let normalized = |file: &str| {
+            std::path::Path::new(&shown_path(file, folder, None))
+                .components()
+                .filter(|component| *component != std::path::Component::CurDir)
+                .collect::<std::path::PathBuf>()
+        };
+        if let Some(report) =
+            records::read::<FilesRecord>(&tool.name, records::FILES_RECORD_NAME, &tool.input)
+        {
+            let confirmed = report.files.iter().filter(|file| file.confirmed);
+            return Self {
+                is_step: false,
+                steps: 0,
+                files: confirmed.map(|file| normalized(&file.path)).collect(),
+            };
+        }
+        if tool.name == records::REASONING_RECORD_NAME || tool.name == AGENT_CHANGES_RECORD_NAME {
+            return Self::default();
+        }
+        let actions = read_tool_steps(
+            &chat.harness,
+            ToolEvidence {
+                name: &tool.name,
+                input: &tool.input,
+                output: None,
+                state: tool.state,
+                working_directory: folder,
+            },
+        );
+        let steps = actions.len();
+        let mut files = Vec::new();
+        if tool.state == ChatToolState::Completed {
+            for action in actions {
+                match action.action {
+                    StepAction::Edit {
+                        targets: FileTargets::Paths(paths),
+                        ..
+                    }
+                    | StepAction::Create {
+                        targets: FileTargets::Paths(paths),
+                        ..
+                    }
+                    | StepAction::Delete { paths, .. } => {
+                        files.extend(paths.iter().map(|path| normalized(path)));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Self {
+            is_step: true,
+            steps,
+            files,
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static STEP_TALLY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn note_step_tally_read() {
+    STEP_TALLY_READS.with(|count| count.set(count.get() + 1));
+}
+
+#[cfg(test)]
+fn take_step_tally_reads() -> usize {
+    STEP_TALLY_READS.with(|count| count.replace(0))
 }
 
 #[derive(Debug, Clone)]
@@ -1094,9 +1218,13 @@ impl Tracker {
         for item in items {
             rebuilt.note(item);
         }
+        // The Steps read so far still read the same; only the ones the page brings are new.
+        rebuilt.step_tallies = std::mem::take(&mut self.step_tallies);
+        rebuilt.tallied_in = std::mem::take(&mut self.tallied_in);
         rebuilt.sub_agents = std::mem::take(&mut self.sub_agents);
         rebuilt.background_tasks = std::mem::take(&mut self.background_tasks);
         rebuilt.older_sub_agent_tools = std::mem::take(&mut self.older_sub_agent_tools);
+        rebuilt.steps_unread_before = self.steps_unread_before.and(start);
         rebuilt
             .older_sub_agent_tools
             .retain(|tool| start.is_some_and(|start| tool.position < start));
@@ -1104,6 +1232,41 @@ impl Tracker {
         rebuilt.open.extend(std::mem::take(&mut self.open));
         rebuilt.refold.clear();
         *self = rebuilt;
+    }
+
+    /// Reads the finished sub-agent Steps not read yet, so telling the Chat's state again
+    /// reads only what changed.
+    pub(crate) fn tally_steps(&mut self, chat: &Chat) {
+        if self.tallied_in != chat.execution_folder {
+            self.tallied_in.clone_from(&chat.execution_folder);
+            self.step_tallies.clear();
+        }
+        let older = self
+            .older_sub_agent_tools
+            .iter()
+            .filter(|tool| !self.sub_agent_tools.contains_key(&tool.id));
+        for tool in self.sub_agent_tools.values().chain(older) {
+            if tool.state != ChatToolState::Running && !self.step_tallies.contains_key(&tool.id) {
+                self.step_tallies
+                    .insert(tool.id.clone(), StepTally::read(tool, chat));
+            }
+        }
+    }
+
+    /// Adds the Steps that ran before the history. The history can have reached some of them
+    /// while they were read: it has the newer ones.
+    pub(crate) fn include_older_steps(&mut self, mut older: OlderSteps, start: Option<i64>) {
+        older
+            .tools
+            .retain(|tool| start.is_some_and(|start| tool.position < start));
+        if self.tallied_in == older.tallied_in {
+            older
+                .tallies
+                .retain(|id, _| !self.sub_agent_tools.contains_key(id));
+            self.step_tallies.extend(older.tallies);
+        }
+        self.older_sub_agent_tools = older.tools;
+        self.steps_unread_before = None;
     }
 
     /// Starts from every background task of the Chat.
@@ -1245,6 +1408,18 @@ impl Tracker {
                 tools_by_owner.entry(native_id).or_default().push(tool);
             }
         }
+        // The calls that started a sub-agent, whose row tells them.
+        let starters: HashSet<&str> = self
+            .sub_agents
+            .iter()
+            .flat_map(|record| {
+                record
+                    .tool_id
+                    .iter()
+                    .chain(record.runs.iter().filter_map(|run| run.tool_id.as_ref()))
+            })
+            .map(String::as_str)
+            .collect();
         self.sub_agents
             .iter()
             .filter_map(|record| {
@@ -1254,7 +1429,15 @@ impl Tracker {
                     .unwrap_or(&[]);
                 let mut view = sub_agent_view(record, chat, live, tickets)?;
                 if let Some(tools) = tools_by_owner.get(record.native_id.as_str()) {
-                    self.note_sub_agent_telemetry(chat, record, tools, &mut view);
+                    self.note_sub_agent_telemetry(chat, record, tools, &starters, &mut view);
+                }
+                let began = record.runs.first().map(|run| run.position);
+                if self
+                    .steps_unread_before
+                    .is_some_and(|start| began.is_none_or(|began| began < start))
+                {
+                    view.steps_count = None;
+                    view.files_changed = None;
                 }
                 Some(view)
             })
@@ -1266,70 +1449,32 @@ impl Tracker {
         chat: &Chat,
         record: &ChatSubAgent,
         tools: &[&ChatTool],
+        starters: &HashSet<&str>,
         view: &mut SubAgentView,
     ) {
-        use ticketd_chat_host::records::{self, FilesRecord};
-
-        let folder = &chat.execution_folder;
-        let normalized = |file: &str| {
-            std::path::Path::new(&shown_path(file, folder, None))
-                .components()
-                .filter(|component| *component != std::path::Component::CurDir)
-                .collect::<std::path::PathBuf>()
-        };
-        let mut files = HashSet::new();
+        let mut steps = 0;
+        let mut files: HashSet<std::borrow::Cow<std::path::Path>> = HashSet::new();
         let mut current: Option<&ChatTool> = None;
         let active = record
             .latest()
             .filter(|run| run.state == ChatSubAgentState::Running);
         for &tool in tools {
-            if let Some(report) =
-                records::read::<FilesRecord>(&tool.name, records::FILES_RECORD_NAME, &tool.input)
-            {
-                files.extend(
-                    report
-                        .files
-                        .iter()
-                        .filter(|file| file.confirmed)
-                        .map(|file| normalized(&file.path)),
-                );
+            if starters.contains(tool.id.as_str()) {
                 continue;
             }
-            if self.starts_sub_agent(tool, &chat.harness)
-                || tool.name == records::REASONING_RECORD_NAME
-                || tool.name == AGENT_CHANGES_RECORD_NAME
-            {
+            if let Some(tally) = self.step_tallies.get(&tool.id) {
+                steps += tally.steps;
+                files.extend(tally.files.iter().map(|file| file.as_path().into()));
                 continue;
             }
-            let actions = read_tool_steps(
-                &chat.harness,
-                ToolEvidence {
-                    name: &tool.name,
-                    input: &tool.input,
-                    output: None,
-                    state: tool.state,
-                    working_directory: folder,
-                },
-            );
-            view.steps_count += actions.len();
-            if tool.state == ChatToolState::Completed {
-                for action in actions {
-                    match action.action {
-                        StepAction::Edit {
-                            targets: FileTargets::Paths(paths),
-                            ..
-                        }
-                        | StepAction::Create {
-                            targets: FileTargets::Paths(paths),
-                            ..
-                        }
-                        | StepAction::Delete { paths, .. } => {
-                            files.extend(paths.iter().map(|path| normalized(path)));
-                        }
-                        _ => {}
-                    }
-                }
-            } else if tool.state == ChatToolState::Running
+            if self.starts_sub_agent(tool, &chat.harness) {
+                continue;
+            }
+            let tally = StepTally::read(tool, chat);
+            steps += tally.steps;
+            files.extend(tally.files.into_iter().map(Into::into));
+            if tally.is_step
+                && tool.state == ChatToolState::Running
                 && active.is_some_and(|run| tool.position >= run.position)
                 && current.is_none_or(|last| last.position < tool.position)
                 && !self.awaits(&tool.id)
@@ -1338,7 +1483,8 @@ impl Tracker {
             }
         }
         view.current_step = current.and_then(|tool| running_words(tool, chat));
-        view.files_changed = files.len();
+        view.steps_count = Some(steps);
+        view.files_changed = Some(files.len());
     }
 
     /// The decision the Chat offers: the latest message still waiting.
@@ -1446,6 +1592,7 @@ impl Tracker {
             // changes nothing the turn's records, reports or approvals say.
             ChatItem::Tool(tool) if tool.owner != ChatOwner::Main => {
                 self.touch(tool.started_at.as_deref());
+                self.step_tallies.remove(&tool.id);
                 self.sub_agent_tools.insert(tool.id.clone(), tool.clone());
             }
             ChatItem::SubAgentRun(run) => {
@@ -1705,6 +1852,28 @@ impl Tracker {
         {
             kept.steps = Some(steps.clone());
             kept.tool.output = None;
+        }
+    }
+
+    /// Drops what a row never says: the output of Steps and background tasks, and the input of
+    /// a finished Step no request waits on. A workspace keeps one of these for every Chat.
+    pub(crate) fn release_for_row(&mut self) {
+        let asked: HashSet<&str> = self
+            .pending
+            .values()
+            .filter_map(|request| request.tool_id.as_deref())
+            .collect();
+        let turn = self.turn_tools.values_mut().map(|kept| &mut kept.tool);
+        for tool in turn.chain(self.sub_agent_tools.values_mut()) {
+            if tool.state != ChatToolState::Running {
+                tool.output = None;
+                if !asked.contains(tool.id.as_str()) {
+                    tool.input = String::new();
+                }
+            }
+        }
+        for task in &mut self.background_tasks {
+            task.output_preview = String::new();
         }
     }
 
@@ -2947,8 +3116,8 @@ fn sub_agent_view(
         ended_at: latest.ended_at.clone(),
         runs: record.runs.len(),
         current_step: None,
-        steps_count: 0,
-        files_changed: 0,
+        steps_count: Some(0),
+        files_changed: Some(0),
         usage: capabilities
             .usage
             .then(|| serde_json::from_str::<serde_json::Value>(&record.payload).ok())
@@ -3815,9 +3984,9 @@ mod tests {
     use super::{
         BackgroundTaskState, BackgroundTaskStopper, Chat, ChatBackgroundTask, ChatInteraction,
         ChatInteractionKind, ChatInteractionState, ChatLive, ChatProblem, ChatProblemKind,
-        ChatTool, ChatToolState, ChatTurn, ChatTurnState, Item, Queued, Step, Surroundings,
-        Tracker, background_task_stoppable, background_task_views, chat_state, items, opening,
-        request, steps,
+        ChatTool, ChatToolState, ChatTurn, ChatTurnState, Item, OlderSteps, Queued, Step,
+        Surroundings, Tracker, background_task_stoppable, background_task_views, chat_state, items,
+        opening, request, steps,
     };
     use serde_json::json;
     use ticketd_chat_host::Activity;
@@ -6985,18 +7154,185 @@ mod tests {
             ],
             &[record],
         );
-        tracker.older_sub_agent_tools = vec![first];
         let live = ChatLive {
             sub_agents: 1,
             ..ChatLive::idle()
         };
+        // A Step before the history is still being read: no count is better than a short one.
+        tracker.steps_unread_before = Some(12);
+        let waiting = &tracker.sub_agent_views(&chat, &live)[0];
+        assert_eq!((waiting.steps_count, waiting.files_changed), (None, None));
+        tracker.include_older_steps(OlderSteps::read(vec![first], &chat), Some(12));
         let agent = &tracker.sub_agent_views(&chat, &live)[0];
         assert_eq!(agent.current_step.as_deref(), Some("Reading src/limit.rs"));
-        assert_eq!(agent.steps_count, 4);
-        assert_eq!(agent.files_changed, 1);
+        assert_eq!(agent.steps_count, Some(4));
+        assert_eq!(agent.files_changed, Some(1));
         assert_eq!(
             serde_json::to_value(agent.usage.as_ref()).unwrap(),
             json!({"total_tokens": 731})
+        );
+    }
+
+    /// Steps are read once and kept, so the count must follow a Step that ends and a Chat
+    /// whose folder moves, as reading every Step again would.
+    #[test]
+    fn steps_read_once_count_as_steps_read_again_when_one_ends_or_the_folder_moves() {
+        let mut chat = claude_chat(None);
+        let record = sub_agent_record(
+            "a",
+            None,
+            json!({}),
+            vec![sub_agent_run("a", 1, 10, ChatSubAgentState::Running)],
+        );
+        let edit = |id: &str, position, path: &str| {
+            report_by(
+                "a",
+                id,
+                position,
+                "Edit",
+                &json!({ "file_path": path }).to_string(),
+            )
+        };
+        let running = ChatTool {
+            state: ChatToolState::Running,
+            ..edit("e3", 13, "other.txt")
+        };
+        let mut tracker = Tracker::from_snapshot(
+            &[
+                ChatItem::Tool(edit("e2", 12, "note.txt")),
+                ChatItem::Tool(running),
+            ],
+            &[record],
+        );
+        tracker.tally_steps(&chat);
+        let older = OlderSteps::read(vec![edit("e1", 11, "/work/limiter/note.txt")], &chat);
+        tracker.include_older_steps(older, Some(12));
+        let counts = |tracker: &Tracker, chat: &Chat| {
+            let live = ChatLive::idle();
+            let read_again = {
+                let agent = &tracker.sub_agent_views(chat, &live)[0];
+                (agent.steps_count, agent.files_changed)
+            };
+            let mut unread = tracker.clone();
+            unread.step_tallies.clear();
+            let agent = &unread.sub_agent_views(chat, &live)[0];
+            assert_eq!(read_again, (agent.steps_count, agent.files_changed));
+            read_again
+        };
+        tracker.tally_steps(&chat);
+        assert_eq!(
+            tracker.step_tallies.len(),
+            2,
+            "the running Step is not kept"
+        );
+        assert_eq!(counts(&tracker, &chat), (Some(3), Some(1)));
+
+        tracker.note(&ChatItem::Tool(edit("e3", 13, "other.txt")));
+        tracker.tally_steps(&chat);
+        assert_eq!(counts(&tracker, &chat), (Some(3), Some(2)));
+
+        // The absolute path no longer names a file of the Chat's folder.
+        chat.execution_folder = "/work/moved".to_owned();
+        tracker.tally_steps(&chat);
+        assert_eq!(counts(&tracker, &chat), (Some(3), Some(3)));
+    }
+
+    /// A workspace keeps one of these for every Chat, so it holds no text a row never says.
+    #[test]
+    fn a_tracker_kept_for_a_row_holds_only_the_step_a_request_waits_on() {
+        let finished = |id: &str, position| ChatTool {
+            output: Some("a long log".to_owned()),
+            ..report_by("a", id, position, "Bash", r#"{"command":"cargo test"}"#)
+        };
+        let waiting = ChatInteraction {
+            tool_id: Some("asked".to_owned()),
+            ..pending_approval("codex").2
+        };
+        let mut tracker = Tracker::from_snapshot(
+            &[
+                ChatItem::Tool(finished("plain", 11)),
+                ChatItem::Tool(finished("asked", 12)),
+                ChatItem::Interaction(waiting),
+            ],
+            &[],
+        );
+        tracker.release_for_row();
+        let held = |id: &str| {
+            let tool = tracker.tool(id).unwrap();
+            (tool.input.is_empty(), tool.output.is_none())
+        };
+        assert_eq!(held("plain"), (true, true));
+        assert_eq!(held("asked"), (false, true));
+    }
+
+    #[test]
+    fn repeated_sub_agent_views_read_only_the_step_that_changed() {
+        let chat = claude_chat(None);
+        let record = sub_agent_record(
+            "a",
+            None,
+            json!({}),
+            vec![sub_agent_run("a", 1, 10, ChatSubAgentState::Running)],
+        );
+        let edit = |id: &str, position, path: &str| {
+            report_by(
+                "a",
+                id,
+                position,
+                "Edit",
+                &json!({ "file_path": path }).to_string(),
+            )
+        };
+        let running = ChatTool {
+            state: ChatToolState::Running,
+            ..edit("e4", 14, "d.txt")
+        };
+        let mut tracker = Tracker::from_snapshot(
+            &[
+                ChatItem::Tool(edit("e1", 11, "a.txt")),
+                ChatItem::Tool(edit("e2", 12, "b.txt")),
+                ChatItem::Tool(edit("e3", 13, "c.txt")),
+                ChatItem::Tool(running),
+            ],
+            &[record],
+        );
+        let live = ChatLive::idle();
+        let _ = super::take_step_tally_reads();
+        tracker.tally_steps(&chat);
+        let _ = tracker.sub_agent_views(&chat, &live);
+        assert_eq!(
+            super::take_step_tally_reads(),
+            4,
+            "initial pass reads the 3 finished Steps and 1 running Step"
+        );
+
+        // A second read with no finished Step changed must not re-read the 3 finished Steps.
+        tracker.tally_steps(&chat);
+        let _ = tracker.sub_agent_views(&chat, &live);
+        assert_eq!(
+            super::take_step_tally_reads(),
+            1,
+            "only the single running Step should be read again"
+        );
+
+        // Finishing the 1 running Step reads only that Step, not all 4.
+        tracker.note(&ChatItem::Tool(edit("e4", 14, "d.txt")));
+        let _ = super::take_step_tally_reads();
+        tracker.tally_steps(&chat);
+        let _ = tracker.sub_agent_views(&chat, &live);
+        assert_eq!(
+            super::take_step_tally_reads(),
+            1,
+            "only the newly finished Step should be read"
+        );
+
+        // Once all Steps are finished and tallied, repeated views read zero Steps.
+        tracker.tally_steps(&chat);
+        let _ = tracker.sub_agent_views(&chat, &live);
+        assert_eq!(
+            super::take_step_tally_reads(),
+            0,
+            "no finished Step should be read again"
         );
     }
 

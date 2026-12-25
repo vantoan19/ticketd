@@ -6,6 +6,7 @@
 import type { Agent, AgentChats } from "@/features/agents/client";
 import type { ChatSummary } from "@/features/chats/client";
 import type { AgentWork } from "@/lib/api/agent-work";
+import { dayLabel, listTime } from "@/lib/format";
 
 export type ItemGroup = "needs" | "working" | "waiting" | "recent";
 
@@ -230,4 +231,16 @@ export function elapsed(since: string, at: number): string {
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+/** A list row's time, with yesterday said as a word. */
+export function dayTime(at: string) {
+  const day = dayLabel(at);
+  if (day === "Yesterday") return day;
+  if (day !== "Today") return listTime(at);
+  // Two figures for the hour, so the times of one list line up.
+  return new Date(at).toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }

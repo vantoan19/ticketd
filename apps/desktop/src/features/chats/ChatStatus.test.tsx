@@ -81,7 +81,7 @@ test("working is the word in ink with no spinner and no dot", () => {
     </MotionProvider>,
   );
   expect(word("Working")).toBeTruthy();
-  expect(line().querySelector(".chat-spin")).toBeNull();
+  expect(line().querySelector(".ui-spin")).toBeNull();
   expect(line().querySelector('[data-slot="status-dot"]')).toBeNull();
   expect(line().hasAttribute("data-signal")).toBe(true);
 });
@@ -92,7 +92,7 @@ test("a menu can ask for the spinner on a working row", () => {
       <ChatStatus status={working} activity="working" spinner />
     </MotionProvider>,
   );
-  expect(line().querySelector(".chat-spin")).not.toBeNull();
+  expect(line().querySelector(".ui-spin")).not.toBeNull();
   expect(word("Working")).toBeTruthy();
 });
 
@@ -102,7 +102,7 @@ test("the spinner is for working only, and a dot takes its place", () => {
       <ChatStatus status={asking} activity="idle" spinner />
     </MotionProvider>,
   );
-  expect(line().querySelector(".chat-spin")).toBeNull();
+  expect(line().querySelector(".ui-spin")).toBeNull();
   expect(line().querySelector('[data-slot="status-dot"]')).not.toBeNull();
   rerender(
     <MotionProvider>
@@ -113,5 +113,5 @@ test("the spinner is for working only, and a dot takes its place", () => {
       />
     </MotionProvider>,
   );
-  expect(line().querySelector(".chat-spin")).toBeNull();
+  expect(line().querySelector(".ui-spin")).toBeNull();
 });

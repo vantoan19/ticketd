@@ -1,4 +1,5 @@
 /** The line above a discussion's box while its Agent answers. */
+import { Spinner } from "@/components/ui/spinner";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { AgentFace } from "@/features/agents/AgentFace";
@@ -18,9 +19,7 @@ export function AgentWorking({
       <AgentFace agent={profile} size={20} />
       <span role="status">{profile.name} is working</span>
       {profile.handle && <span>@{profile.handle}</span>}
-      <span className="agent-working-spin">
-        <DesktopIcon name="LoaderCircle" size={16} />
-      </span>
+      <Spinner size={16} />
       {onStop && (
         <Button type="button" variant="ghost" size="control" onClick={onStop}>
           <DesktopIcon name="Square" size={12} />

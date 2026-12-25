@@ -652,20 +652,6 @@
 .agent-working button {
   color: var(--foreground);
 }
-.agent-working-spin {
-  display: inline-flex;
-  animation: agent-working-turn 1s linear infinite;
-}
-@keyframes agent-working-turn {
-  to {
-    rotate: 1turn;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .agent-working-spin {
-    animation: none;
-  }
-}
 .chat-composer[data-discussion] button:has(> .chat-stop-mark) {
   display: none;
 }
