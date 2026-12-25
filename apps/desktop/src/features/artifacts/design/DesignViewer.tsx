@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureState } from "@/components/ui/failure-alert";
@@ -35,8 +36,8 @@ const DRAWER_WIDTH = 780;
 export type DesignViewerProps = {
   artifactId: string;
   versionId: string;
-  files?: readonly unknown[] | undefined;
-  entry?: string | null | undefined;
+  /** The ordinary preview, shown for a version with no usable list of screens. */
+  fallback?: ReactNode;
   /** Whether each destination's page is there yet; every one is by default. */
   frameStateOf?: ((id: string) => FrameState) | undefined;
 };
@@ -45,6 +46,7 @@ export type DesignViewerProps = {
 export function DesignViewer({
   artifactId,
   versionId,
+  fallback,
   frameStateOf,
 }: DesignViewerProps) {
   const { preview, retry } = useDesignPreview(artifactId, versionId);
@@ -61,19 +63,7 @@ export function DesignViewer({
       </div>
     );
   const { status, session } = preview;
-  // Without a usable list of destinations the version is an ordinary preview.
-  if (status.status !== "ready" || status.design.screens.length === 0)
-    return (
-      <div className="design-viewer">
-        <iframe
-          className="design-plain"
-          src={session.url}
-          aria-label="Design preview"
-          sandbox="allow-scripts allow-same-origin allow-forms allow-modals"
-          referrerPolicy="no-referrer"
-        />
-      </div>
-    );
+  if (status.status !== "ready" || !session) return <>{fallback}</>;
   return (
     <Board
       key={`${artifactId}/${versionId}`}

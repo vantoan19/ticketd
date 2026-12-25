@@ -15,7 +15,8 @@ export type DesignPreview =
   | {
       state: "open";
       status: ArtifactDesignStatus;
-      session: HtmlPreviewSession;
+      /** Only a version with a usable list of screens opens a preview. */
+      session: HtmlPreviewSession | null;
     };
 
 /** The list of screens and the preview session of exactly one version. */
@@ -32,9 +33,14 @@ export function useDesignPreview(artifactId: string, versionId: string) {
       try {
         const status = await artifactDesign.status(artifactId, versionId);
         if (cancelled) return;
-        const session = await artifactDesign.openPreview(artifactId, versionId);
-        if (cancelled) return close(session.token);
-        token = session.token;
+        const session =
+          status.status === "ready" && status.design.screens.length > 0
+            ? await artifactDesign.openPreview(artifactId, versionId)
+            : null;
+        if (session) {
+          if (cancelled) return close(session.token);
+          token = session.token;
+        }
         setLoaded({ key, value: { state: "open", status, session } });
       } catch (error) {
         if (cancelled) return;
