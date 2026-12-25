@@ -218,9 +218,10 @@
   display: inline;
 }
 
-/* The preview beside the Board keeps its key hint. */
+/* The preview beside the Board keeps its key hint until it is narrow. */
 :where(
-    .ticket-detail[data-width~="max-600"]:not(.ticket-workspace[data-peek] *)
+    .ticket-detail[data-width~="max-600"]:not(.ticket-workspace[data-peek] *),
+    .ticket-detail[data-width~="max-519"]
   )
   :is(.ticket-decision-lip, .ticket-latest-actions)
   .ui-button-key-hint {

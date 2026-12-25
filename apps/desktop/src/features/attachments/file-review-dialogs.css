@@ -290,6 +290,15 @@
   height: 100%;
   object-fit: cover;
 }
+.file-choice-list .file-thumb,
+.attachment-cleanup-files .file-thumb {
+  position: relative;
+}
+.file-choice-list .file-thumb img,
+.attachment-cleanup-files .file-thumb img {
+  position: absolute;
+  inset: 0;
+}
 .file-choice-list .file-thumb img[src^="data:image/svg"],
 .attachment-cleanup-files .file-thumb img[src^="data:image/svg"] {
   object-fit: contain;

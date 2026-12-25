@@ -57,6 +57,10 @@
 .ticket-files-grid[data-ticket-files][data-wide] {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+.ticket-detail[data-width~="max-519"]
+  .ticket-files-grid[data-ticket-files][data-wide] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 
 /* Compact List view for high-volume file lists. */
 .ticket-files-list {
