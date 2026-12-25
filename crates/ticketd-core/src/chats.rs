@@ -14,31 +14,38 @@ const CHATS_EXPORTED_COLUMNS: &str = "id, title, harness, execution_folder, fold
 const CHATS_WITH_BRANCH_EXPORTED_COLUMNS: &str = "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, muted, effective_settings, created_at, automation_run_id, restart_notice, background_restart_notice, workflow_guide, title_is_custom, continued_from_chat_id, continued_from_message_id";
 const CHAT_TURNS_WITH_BRANCH_EXPORTED_COLUMNS: &str = "id, chat_id, position, native_turn_id, state, detail, problem, problem_resets_at, ending, started_at, ended_at, origin_by, origin_sub_agent, branch_point_id";
 
+macro_rules! chats_omissions {
+    ($($extra:expr),* $(,)?) => {
+        &[
+            (
+                "changes_trimmed_through",
+                "bookkeeping of the Chat change feed",
+            ),
+            (
+                "silent_link_change_seq",
+                "bookkeeping of silent Chat link changes for live session context",
+            ),
+            (
+                "codex_account",
+                "the Codex profile ID and label belong to this device",
+            ),
+            $($extra,)*
+            ("marked_unread", "what this device's person has read"),
+            ("pinned", "this device's Chat list preference"),
+            ("read_through", "what this device's person has read"),
+            (
+                "read_through_position",
+                "what this device's person has read",
+            ),
+            ("seen_through", "what this device's person has read"),
+        ]
+    };
+}
+
 const CHATS_BASELINE_TABLE: Table = Table::exported_with_omissions(
     "chats",
     CHATS_EXPORTED_COLUMNS,
-    &[
-        (
-            "changes_trimmed_through",
-            "bookkeeping of the Chat change feed",
-        ),
-        (
-            "silent_link_change_seq",
-            "bookkeeping of silent Chat link changes for live session context",
-        ),
-        (
-            "codex_account",
-            "the Codex profile ID and label belong to this device",
-        ),
-        ("marked_unread", "what this device's person has read"),
-        ("pinned", "this device's Chat list preference"),
-        ("read_through", "what this device's person has read"),
-        (
-            "read_through_position",
-            "what this device's person has read",
-        ),
-        ("seen_through", "what this device's person has read"),
-    ],
+    chats_omissions!(),
     Unchanged,
 )
 .legacy_export_order(54);
@@ -46,32 +53,10 @@ const CHATS_BASELINE_TABLE: Table = Table::exported_with_omissions(
 const CHATS_WITH_CONTINUE_TABLE: Table = Table::exported_with_omissions(
     "chats",
     CHATS_EXPORTED_COLUMNS,
-    &[
-        (
-            "changes_trimmed_through",
-            "bookkeeping of the Chat change feed",
-        ),
-        (
-            "silent_link_change_seq",
-            "bookkeeping of silent Chat link changes for live session context",
-        ),
-        (
-            "codex_account",
-            "the Codex profile ID and label belong to this device",
-        ),
-        (
-            "continue_at",
-            "this device's scheduled continuation after a usage limit reset",
-        ),
-        ("marked_unread", "what this device's person has read"),
-        ("pinned", "this device's Chat list preference"),
-        ("read_through", "what this device's person has read"),
-        (
-            "read_through_position",
-            "what this device's person has read",
-        ),
-        ("seen_through", "what this device's person has read"),
-    ],
+    chats_omissions!((
+        "continue_at",
+        "this device's scheduled continuation after a usage limit reset",
+    )),
     Unchanged,
 )
 .legacy_export_order(54);
@@ -79,32 +64,10 @@ const CHATS_WITH_CONTINUE_TABLE: Table = Table::exported_with_omissions(
 const CHATS_WITH_BRANCH_TABLE: Table = Table::exported_with_omissions(
     "chats",
     CHATS_WITH_BRANCH_EXPORTED_COLUMNS,
-    &[
-        (
-            "changes_trimmed_through",
-            "bookkeeping of the Chat change feed",
-        ),
-        (
-            "silent_link_change_seq",
-            "bookkeeping of silent Chat link changes for live session context",
-        ),
-        (
-            "codex_account",
-            "the Codex profile ID and label belong to this device",
-        ),
-        (
-            "continue_at",
-            "this device's scheduled continuation after a usage limit reset",
-        ),
-        ("marked_unread", "what this device's person has read"),
-        ("pinned", "this device's Chat list preference"),
-        ("read_through", "what this device's person has read"),
-        (
-            "read_through_position",
-            "what this device's person has read",
-        ),
-        ("seen_through", "what this device's person has read"),
-    ],
+    chats_omissions!((
+        "continue_at",
+        "this device's scheduled continuation after a usage limit reset",
+    )),
     Unchanged,
 )
 .legacy_export_order(54);
@@ -675,6 +638,17 @@ pub struct NewChat {
     pub folder_managed: bool,
     #[serde(default)]
     pub links: Vec<ChatLink>,
+}
+
+/// Parameters for creating a Chat branched from an earlier message.
+pub struct NewBranchChat<'a> {
+    pub chat: NewChat,
+    pub source_chat_id: &'a str,
+    pub source_message_id: &'a str,
+    pub forked_native_session_id: Option<&'a str>,
+    pub codex_account: Option<&'a CodexAccount>,
+    pub effective_settings: Option<&'a str>,
+    pub worktree_id: Option<Uuid>,
 }
 
 /// Device-local account identity with the label used when the Chat was created.
@@ -3996,20 +3970,22 @@ impl Workspace {
         })
     }
 
-    /// Creates a Chat branched from an earlier message in `source_chat_id`, copying setup
+    /// Creates a Chat branched from an earlier message in `branch.source_chat_id`, copying setup
     /// and optional forked native session without copying earlier transcript items.
-    #[allow(clippy::too_many_arguments)]
     pub fn create_chat_for_branch(
         &mut self,
         command_id: &str,
-        chat: NewChat,
-        source_chat_id: &str,
-        source_message_id: &str,
-        forked_native_session_id: Option<&str>,
-        codex_account: Option<&CodexAccount>,
-        effective_settings: Option<&str>,
-        worktree_id: Option<Uuid>,
+        branch: NewBranchChat<'_>,
     ) -> Result<Chat, Error> {
+        let NewBranchChat {
+            chat,
+            source_chat_id,
+            source_message_id,
+            forked_native_session_id,
+            codex_account,
+            effective_settings,
+            worktree_id,
+        } = branch;
         let request = json!({
             "operation": "create_chat_for_branch",
             "chat": chat,
@@ -4059,12 +4035,15 @@ impl Workspace {
     ) -> Result<HashMap<String, ChatBranchTarget>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
             let chat = read_chat(connection, chat_id)?;
-            if chat.trashed
-                || !crate::harnesses::descriptor(&chat.harness)
-                    .is_some_and(|descriptor| descriptor.can_branch)
-            {
+            if chat.trashed {
                 return Ok(HashMap::new());
             }
+            let Some(descriptor) =
+                crate::harnesses::descriptor(&chat.harness).filter(|d| d.can_branch)
+            else {
+                return Ok(HashMap::new());
+            };
+            let branch_point_source = descriptor.branch_point_source;
             let fresh_pos: Option<i64> = connection.query_row(
                 "SELECT MAX(position) FROM chat_sessions WHERE chat_id = ?1 AND origin = 'fresh_session'",
                 [chat_id],
@@ -4164,10 +4143,14 @@ impl Workspace {
                         else {
                             continue;
                         };
-                        let up_to = match chat.harness.as_str() {
-                            "codex" => prev_turn.native_turn_id.as_deref(),
-                            "claude-code" => prev_turn.branch_point_id.as_deref(),
-                            _ => None,
+                        let up_to = match branch_point_source {
+                            crate::harnesses::BranchPointSource::NativeTurnId => {
+                                prev_turn.native_turn_id.as_deref()
+                            }
+                            crate::harnesses::BranchPointSource::BranchPointId => {
+                                prev_turn.branch_point_id.as_deref()
+                            }
+                            crate::harnesses::BranchPointSource::None => None,
                         }
                         .filter(|id| !id.is_empty());
                         if let Some(up_to) = up_to {

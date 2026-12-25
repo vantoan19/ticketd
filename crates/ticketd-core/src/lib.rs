@@ -277,10 +277,11 @@ pub use chats::{
     ChatSubAgentStopper, ChatSubmissionAttempt, ChatSubmissionIntent, ChatSummary, ChatTool,
     ChatToolState, ChatTurn, ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter, ChatTurnState,
     ChatWorkflowGuide, ChatWorkflowGuideStatus, ChatWorkflowGuideView, ChatWriteCredit,
-    CliChatLinkResult, CliChatLinksResult, CodexAccount, FolderChat, NewChat, PreparedChatInput,
-    ReviewHandoff, ReviewHandoffUnavailable, SelectedChatFile, SubAgentLinkedTicket,
-    TicketLinkedSubAgent, TicketWorkAction, TicketWorkAttempt, TicketWorkReceipt, TicketWorkState,
-    TicketWorkWorker, TicketWriteCredits, TicketWritingAgent, sub_agent_title,
+    CliChatLinkResult, CliChatLinksResult, CodexAccount, FolderChat, NewBranchChat, NewChat,
+    PreparedChatInput, ReviewHandoff, ReviewHandoffUnavailable, SelectedChatFile,
+    SubAgentLinkedTicket, TicketLinkedSubAgent, TicketWorkAction, TicketWorkAttempt,
+    TicketWorkReceipt, TicketWorkState, TicketWorkWorker, TicketWriteCredits, TicketWritingAgent,
+    sub_agent_title,
 };
 pub use events::{AUTOMATION_RUN_ID_VARIABLE, WorkspaceActor, WorkspaceEvent, WorkspaceEventType};
 pub use history::{HistoryEntry, Status};

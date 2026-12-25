@@ -625,6 +625,8 @@ pub struct ContinuedFromView {
     pub chat_id: String,
     pub title: String,
     pub message_id: String,
+    /// `"active"`, `"archived"`, or `"trashed"`, keeping the right list scope when opened.
+    pub retention: &'static str,
     /// `false` when the source Chat is trashed or missing.
     pub available: bool,
 }

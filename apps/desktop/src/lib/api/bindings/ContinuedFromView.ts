@@ -2,6 +2,10 @@
 
 export type ContinuedFromView = { chat_id: string, title: string, message_id: string,
 /**
+ * `"active"`, `"archived"`, or `"trashed"`, keeping the right list scope when opened.
+ */
+retention: string,
+/**
  * `false` when the source Chat is trashed or missing.
  */
 available: boolean, };

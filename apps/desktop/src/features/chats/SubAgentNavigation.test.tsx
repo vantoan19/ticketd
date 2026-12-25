@@ -322,6 +322,7 @@ test("a deep approval remains visible in the L2 thread guide and marks collapsed
   const chat = deepApprovalChat();
   show(chat, { kind: "open", chatId: chat.chat.id, retention: "active" });
   await ask(chat.chat.title);
+  fireEvent.click(await screen.findByRole("button", { name: /^Details/ }));
 
   const sidebar = within(
     await screen.findByRole("complementary", { name: "Chat details" }),
@@ -367,6 +368,7 @@ test("Agents filters keep deep parents and finished top-level branches fold into
   );
   show(chat, { kind: "open", chatId: chat.chat.id, retention: "active" });
   await ask(chat.chat.title);
+  fireEvent.click(await screen.findByRole("button", { name: /^Details/ }));
   const sidebar = within(
     await screen.findByRole("complementary", { name: "Chat details" }),
   );
@@ -926,6 +928,7 @@ test("file tabs persist across agents and Chats, and Escape returns focus before
     await screen.findByRole("heading", { name: chat.chat.title }),
   ).toBeTruthy();
   // Re-open child and its attachment, then switch Chats to verify per-Chat tabs and panel state persist.
+  await user.click(await screen.findByRole("button", { name: /^Details/ }));
   await user.click(
     within(
       screen.getByRole("complementary", { name: "Chat details" }),

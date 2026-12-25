@@ -764,9 +764,10 @@ test("Details Tickets displays sub-agent linked Tickets with × unlink and inlin
   expect(within(ticketLink).getByText("Add OAuth PKCE callback")).toBeTruthy();
 
   const trashedLink = within(group).getByRole("button", {
-    name: "Open T-UB472 Old trashed ticket",
+    name: "Open T-UB472 Old trashed ticket (in Trash)",
   });
-  expect(trashedLink).toBeTruthy();
+  expect(trashedLink.hasAttribute("data-trashed")).toBe(true);
+  expect(within(trashedLink).getByText("(in Trash)")).toBeTruthy();
 
   fireEvent.click(ticketLink);
   expect(opened).toEqual(["T-UB471"]);
@@ -1263,13 +1264,12 @@ test("Details Tickets marks the Ticket open beside the Chat with aria-current", 
       })
       .getAttribute("aria-current"),
   ).toBe("true");
-  expect(
-    within(group)
-      .getByRole("button", {
-        name: "Open T-UB472 Old trashed ticket",
-      })
-      .getAttribute("aria-current"),
-  ).toBeNull();
+  const trashedRow = within(group).getByRole("button", {
+    name: "Open T-UB472 Old trashed ticket (in Trash)",
+  });
+  expect(trashedRow.getAttribute("aria-current")).toBeNull();
+  expect(trashedRow.hasAttribute("data-trashed")).toBe(true);
+  expect(within(trashedRow).getByText("(in Trash)")).toBeTruthy();
 });
 
 test("Details Tickets does not resurrect a failed-unlink chip after the Chat removes the Ticket", async () => {
@@ -1509,7 +1509,9 @@ test("Details Tickets shows pending wording until confirmed and keeps an undone 
     await Promise.resolve();
   });
   await waitFor(() =>
-    expect(undoStrip.textContent).toContain("Removed the link to T-UB472"),
+    expect(undoStrip.textContent).toContain(
+      "Removed the link to T-UB472 · Auto-relink suppressed",
+    ),
   );
 
   // 2. Unlink T-UB471, click Undo BEFORE unlink resolves -> when unlink commits and removes
@@ -1955,7 +1957,9 @@ test("Details Tickets keeps pending Undo banner across an external re-link until
     .getByRole("button", { name: "Undo removing link to T-UB471" })
     .closest('[role="status"]') as HTMLElement;
   await waitFor(() =>
-    expect(undoBanner.textContent).toContain("Removed the link to T-UB471"),
+    expect(undoBanner.textContent).toContain(
+      "Removed the link to T-UB471 · Auto-relink suppressed",
+    ),
   );
   expect(
     screen.getByRole("button", { name: "Undo removing link to T-UB471" }),

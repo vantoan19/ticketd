@@ -3393,6 +3393,7 @@ button.web-source-pill {
   align-self: flex-start;
   gap: 4px;
   min-height: 28px;
+  margin-left: 0;
   padding: 0;
 }
 .chat-subagent-fold-static {

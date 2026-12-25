@@ -35,7 +35,11 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { ChatUsageProblem } from "@/features/sync-status/AgentUsageSummary";
 import { useTrackedCodexAccounts } from "@/features/settings/agent-checks";
-import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
+import {
+  FailureAlert,
+  FailureDetails,
+  FailureState,
+} from "@/components/ui/failure-alert";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Appear, Presence } from "@/components/ui/motion";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -163,6 +167,7 @@ import {
 import type { ComposerMentions } from "@/features/chats/ComposerField";
 import { ComposerQuotes } from "@/features/chats/ComposerQuote";
 import {
+  arrivalFailures,
   arrivals,
   ComposerDraft,
   draftOf,
@@ -177,7 +182,10 @@ import {
 } from "@/features/chats/quotes";
 import { ResumeDialog, SaveDocumentDialog } from "@/features/chats/dialogs";
 import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
-import { describeFailure } from "@/lib/api/describe-failure";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
 import {
   lastAsk,
   lastUserMessageText,
@@ -367,17 +375,23 @@ export function ProblemNotice({
     leadingActions.length > 0 ||
     trailingActions.length > 0 ||
     Boolean(alternativeAction || error);
+  const limitWhen =
+    canContinue && problem.resets_at != null
+      ? limitWhenLabel(problem.resets_at, limitTick)
+      : "";
   const limitReset =
     problem.kind === "usage_limit" ? resetTime(problem.resets_at) : "";
-  const bodyText =
-    canContinue && problem.resets_at != null
-      ? [
-          `Resets ${limitWhenLabel(problem.resets_at, limitTick)}`,
-          problem.message?.trim() || "",
-        ]
-          .filter(Boolean)
-          .join(" · ")
-      : notice.body;
+  const headerTime = limitWhen
+    ? `Resets ${limitWhen}`
+    : limitReset
+      ? `Resets ${limitReset}`
+      : undefined;
+  const bodyText = canContinue
+    ? problem.message?.trim() ||
+      (problem.past
+        ? "The last turn stopped there; your work so far is kept."
+        : "Your work so far is kept.")
+    : notice.body;
   const content = (
     <>
       {inPicker ? (
@@ -388,7 +402,7 @@ export function ProblemNotice({
           dataSlot="alert-title"
           className="ui-notice-title"
           title={notice.title}
-          time={!canContinue && limitReset ? `Resets ${limitReset}` : undefined}
+          time={headerTime}
         />
       )}
       <AlertDescription>
@@ -789,7 +803,13 @@ function Conversation({
   inspectorMaximized?: boolean | undefined;
   composerBridge?: ComposerBridgeControl | undefined;
   onNewChat?: (() => void) | undefined;
-  onOpenChat?: ((chatId: string, messageId?: string) => void) | undefined;
+  onOpenChat?:
+    | ((
+        chatId: string,
+        messageId?: string,
+        retention?: "active" | "archived" | "trashed",
+      ) => void)
+    | undefined;
   visible: boolean;
 }) {
   const client = useChatClient();
@@ -799,9 +819,14 @@ function Conversation({
   const harness = reported.harness.name;
   // Why text was carried into this Chat: a written sentence, said once.
   const [arrival, setArrival] = useState(() => arrivals.get(id) ?? "");
+  const [arrivalFailure, setArrivalFailure] =
+    useState<FailureDescription | null>(() => arrivalFailures.get(id) ?? null);
   const [failure, setFailure] = useState<ChatFailureNotice | null>(null);
   // Said once: the next time this Chat opens it starts without the reason.
-  useEffect(() => void arrivals.delete(id), [id]);
+  useEffect(() => {
+    arrivals.delete(id);
+    arrivalFailures.delete(id);
+  }, [id]);
   const [resuming, setResuming] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
   const [submittingPick, setSubmittingPick] = useState(false);
@@ -1169,7 +1194,7 @@ function Conversation({
     keptAttachments: ChatAttachment[];
     attemptId: string;
     picks: { model?: string; effort?: string; permission?: string };
-    error: string | null;
+    error: FailureDescription | null;
   } | null>(null);
   const startBranchEdit = (item: ItemOf<"user">) => {
     const branchDraft = new ComposerDraft(
@@ -1692,17 +1717,46 @@ function Conversation({
         }),
       });
       if (!draft.belongsToWorkspace()) return "keep_draft";
+      if (created.send_error) {
+        const failure = describeFailure(
+          new ChatError("failed", created.send_error),
+          "send the first message",
+          { readable: true },
+        );
+        const keptNote =
+          activeBranch.keptAttachments.length > 0
+            ? " Re-attach kept files if needed."
+            : "";
+        const sentenceText = failure.sentence
+          ? `${failure.sentence} Your message is in the box below.${keptNote}`
+          : `Your message wasn’t sent, so it’s in the box below.${keptNote}`;
+        await draftOf(client, created.chat_id).recover({
+          text,
+          attachments: attachmentsToSend ?? [],
+        });
+        if (!draft.belongsToWorkspace()) return "keep_draft";
+        arrivalFailures.set(created.chat_id, {
+          ...failure,
+          title: "Couldn’t send the first message",
+          sentence: sentenceText,
+        });
+      }
       setEditingBranch(null);
       onOpenChat?.(created.chat_id);
       return;
     } catch (reason: unknown) {
       if (!draft.belongsToWorkspace()) return "keep_draft";
-      const message =
-        describeFailure(reason, "start a new Chat", { readable: true })
-          .sentence || "Couldn't start a new Chat. Try again.";
+      const failure = describeFailure(reason, "start a new Chat", {
+        readable: true,
+      });
+      const sentenceText =
+        failure.sentence || "The message wasn’t sent. Try again.";
       setEditingBranch((current) =>
         current && current.attemptId === activeBranch.attemptId
-          ? { ...current, error: message }
+          ? {
+              ...current,
+              error: { ...failure, sentence: sentenceText },
+            }
           : current,
       );
       return "keep_draft";
@@ -1814,7 +1868,11 @@ function Conversation({
               type="button"
               className="chat-continued-from"
               onClick={() =>
-                onOpenChat?.(continued.chat_id, continued.message_id)
+                onOpenChat?.(
+                  continued.chat_id,
+                  continued.message_id,
+                  continued.retention,
+                )
               }
             >
               Continues from {continued.title}
@@ -2056,27 +2114,54 @@ function Conversation({
                 );
               })()}
               <DockSlot className="chat-tray-top">
+                {arrivalFailure && (
+                  <WaitingCard
+                    kind="notice"
+                    role="alert"
+                    title={arrivalFailure.title}
+                    footer={
+                      <>
+                        <FailureDetails details={arrivalFailure.details} />
+                        <span className="chat-spacer" />
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setArrivalFailure(null)}
+                        >
+                          Dismiss
+                        </Button>
+                      </>
+                    }
+                  >
+                    <p>{arrivalFailure.sentence}</p>
+                  </WaitingCard>
+                )}
                 {editingBranch?.error && (
                   <WaitingCard
                     kind="notice"
                     role="alert"
                     title="Couldn’t start a new Chat"
                     footer={
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() =>
-                          setEditingBranch((current) =>
-                            current ? { ...current, error: null } : current,
-                          )
-                        }
-                      >
-                        Dismiss
-                      </Button>
+                      <>
+                        <FailureDetails details={editingBranch.error.details} />
+                        <span className="chat-spacer" />
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() =>
+                            setEditingBranch((current) =>
+                              current ? { ...current, error: null } : current,
+                            )
+                          }
+                        >
+                          Dismiss
+                        </Button>
+                      </>
                     }
                   >
-                    <p>{editingBranch.error}</p>
+                    <p>{editingBranch.error.sentence}</p>
                   </WaitingCard>
                 )}
                 {chat.continue_at && (
@@ -3749,11 +3834,11 @@ export function ChatDetail({
               inspectorMaximized={maximized}
               composerBridge={composerBridge}
               onNewChat={onNewChat ?? (() => requestChat({ kind: "new" }))}
-              onOpenChat={(chatId, messageId) =>
+              onOpenChat={(chatId, messageId, retention) =>
                 requestChat({
                   kind: "open",
                   chatId,
-                  retention: "active",
+                  retention: retention ?? "active",
                   ...(messageId && { messageId }),
                 })
               }

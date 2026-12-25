@@ -1302,8 +1302,14 @@ test("sub-agent rows show Starting…, waiting status with an amber dot, first s
     name: /^Sub-agent Update the refund calls/,
   });
   const parentContainer = parentRow.closest(".chat-subagent-row")!;
-  expect(within(parentRow).getByText("1 nested")).toBeTruthy();
-  expect(within(parentRow).getByText("Needs your answer")).toBeTruthy();
+  const nestedCue = parentRow.querySelector(".chat-subagent-nested")!;
+  expect(within(nestedCue as HTMLElement).getByText("1 nested")).toBeTruthy();
+  expect(
+    within(nestedCue as HTMLElement).getByText("Needs your answer"),
+  ).toBeTruthy();
+  expect(
+    parentRow.querySelector(".chat-subagent-detail")?.textContent,
+  ).not.toContain("Needs your answer");
   expect(parentContainer.querySelector(".lucide-loader-circle")).toBeNull();
   expect(
     parentContainer.querySelector('[data-slot="status-dot"]'),

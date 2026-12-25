@@ -303,7 +303,13 @@ async function queueOnly(page, capture) {
 
   // An image the harness cannot steer waits like a Queue-only Chat's.
   await page.getByRole("button", { name: /^Queued image/ }).click();
-  await queued(page).getByText("Why does this fail? · failure.png").waitFor();
+  await text(queued(page), "Why does this fail?").waitFor();
+  await queued(page).getByRole("img", { name: "1 file" }).waitFor();
+  assert.equal(
+    await queued(page).getByText("1 file: failure.png").count(),
+    1,
+    "Attachment filename stays in QueueCard metadata",
+  );
   const picture = await reveal(page);
   assert.equal(
     await button(picture, "Steer").count(),

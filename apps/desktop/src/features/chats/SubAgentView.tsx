@@ -255,27 +255,32 @@ export function SubAgentView({
                           </p>
                         </div>
                       )}
-                      {endedSummary?.hasFold &&
-                        (endedSummary.foldedParts.length > 0 ? (
-                          <button
-                            type="button"
-                            className="chat-fold chat-subagent-fold"
-                            aria-expanded={showSteps}
-                            aria-controls={showSteps ? stepsBodyId : undefined}
-                            onClick={() => setStepsOpen((open) => !open)}
-                          >
-                            <span>{endedSummary.foldLabel}</span>
-                            {showSteps ? (
-                              <ChevronDown size={13} aria-hidden />
-                            ) : (
-                              <ChevronRight size={13} aria-hidden />
-                            )}
-                          </button>
-                        ) : (
-                          <p className="chat-line chat-subagent-fold-static">
-                            {endedSummary.foldLabel}
-                          </p>
-                        ))}
+                      {endedSummary?.hasFold && (
+                        <div className="chat-part" data-kind="fold">
+                          {endedSummary.foldedParts.length > 0 ? (
+                            <button
+                              type="button"
+                              className="chat-fold chat-subagent-fold"
+                              aria-expanded={showSteps}
+                              aria-controls={
+                                showSteps ? stepsBodyId : undefined
+                              }
+                              onClick={() => setStepsOpen((open) => !open)}
+                            >
+                              <span>{endedSummary.foldLabel}</span>
+                              {showSteps ? (
+                                <ChevronDown size={13} aria-hidden />
+                              ) : (
+                                <ChevronRight size={13} aria-hidden />
+                              )}
+                            </button>
+                          ) : (
+                            <p className="chat-line chat-subagent-fold-static">
+                              {endedSummary.foldLabel}
+                            </p>
+                          )}
+                        </div>
+                      )}
                     </>
                   }
                   trail={trail}

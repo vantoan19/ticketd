@@ -683,6 +683,16 @@ pub struct BranchSessionRequest {
     pub recorded_settings: Option<String>,
 }
 
+struct SendWithChange<'a> {
+    chat_id: &'a str,
+    command_id: Option<&'a str>,
+    text: &'a str,
+    mode: SendMode,
+    attachments: Vec<ChatAttachmentContent>,
+    change: Option<ChatInputChange>,
+    note: Option<ChatMessageNote>,
+}
+
 impl ChatHost {
     /// Starts the host. Stored state from an earlier process has no runtime behind it,
     /// so accepted history is replayed before reconciling lost contact.
@@ -1113,15 +1123,15 @@ impl ChatHost {
         attachments: Vec<ChatAttachmentContent>,
         edit: Option<ChatQueueEdit>,
     ) -> Result<ChatInputReceipt, HostError> {
-        self.send_with_change(
+        self.send_with_change(SendWithChange {
             chat_id,
             command_id,
             text,
             mode,
             attachments,
-            edit.map(ChatInputChange::Edit),
-            None,
-        )
+            change: edit.map(ChatInputChange::Edit),
+            note: None,
+        })
         .await
     }
 
@@ -1134,15 +1144,15 @@ impl ChatHost {
         attachments: Vec<ChatAttachmentContent>,
         links: Vec<ChatLink>,
     ) -> Result<ChatMessage, HostError> {
-        self.send_with_change(
+        self.send_with_change(SendWithChange {
             chat_id,
-            None,
+            command_id: None,
             text,
             mode,
             attachments,
-            Some(ChatInputChange::Link(links)),
-            None,
-        )
+            change: Some(ChatInputChange::Link(links)),
+            note: None,
+        })
         .await?
         .into_message()
         .map_err(HostError::from)
@@ -1159,15 +1169,15 @@ impl ChatHost {
         note: Option<ChatMessageNote>,
     ) -> Result<ChatMessage, HostError> {
         let change = (!links.is_empty()).then_some(ChatInputChange::Link(links));
-        self.send_with_change(
+        self.send_with_change(SendWithChange {
             chat_id,
             command_id,
             text,
-            SendMode::Auto,
+            mode: SendMode::Auto,
             attachments,
             change,
             note,
-        )
+        })
         .await?
         .into_message()
         .map_err(HostError::from)
@@ -1266,17 +1276,19 @@ impl ChatHost {
         Ok(forked)
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn send_with_change(
         &self,
-        chat_id: &str,
-        command_id: Option<&str>,
-        text: &str,
-        mode: SendMode,
-        attachments: Vec<ChatAttachmentContent>,
-        change: Option<ChatInputChange>,
-        note: Option<ChatMessageNote>,
+        send: SendWithChange<'_>,
     ) -> Result<ChatInputReceipt, HostError> {
+        let SendWithChange {
+            chat_id,
+            command_id,
+            text,
+            mode,
+            attachments,
+            change,
+            note,
+        } = send;
         self.serving()?;
         // Warm routes preserve mailbox and takeover admission order.
         if (!self.has_live_route(chat_id) && self.settings(chat_id).is_none())

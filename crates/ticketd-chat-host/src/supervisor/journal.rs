@@ -508,14 +508,31 @@ impl Supervisor {
             return;
         }
         let chat_id = self.chat_id.clone();
-        let _ = self
+        match self
             .run_workspace_io(
                 INPUT_CHECKOUT_TIMEOUT,
                 WorkspaceAccess::Write,
                 None,
                 move |core| core.set_chat_continue_at(&chat_id, None),
             )
-            .await;
+            .await
+        {
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => {
+                tracing::warn!(
+                    chat_id = %self.chat_id,
+                    error = %error,
+                    "failed to clear scheduled usage-limit continuation"
+                );
+            }
+            Err(error) => {
+                tracing::warn!(
+                    chat_id = %self.chat_id,
+                    error = %error,
+                    "workspace write failed while clearing scheduled usage-limit continuation"
+                );
+            }
+        }
     }
 
     pub(super) async fn run_input_storage<T: Send + 'static>(

@@ -211,7 +211,7 @@ button.chat-continued-from:hover {
   background: var(--accent);
 }
 button.chat-continued-from:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: -2px;
 }
 .chat-branch-banner {
@@ -1337,7 +1337,7 @@ button.chat-steps:hover .chat-step-command {
   outline: none;
 }
 .chat-subagent-row > .chat-subagent:focus-visible::after {
-  outline: 2px solid var(--ring);
+  outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: -2px;
 }
 .chat-subagent-badge {
@@ -1947,7 +1947,8 @@ button.chat-steps:hover .chat-step-command {
   line-height: var(--text-diff-line);
 }
 
-[data-chat-rail] .rail-row[data-rail-settled] .rail-row-label {
+[data-chat-rail] .rail-row[data-rail-settled] .rail-row-label,
+[data-chat-rail] .rail-row[data-trashed] .rail-row-label {
   color: var(--muted-foreground);
 }
 
@@ -2049,7 +2050,7 @@ button.chat-steps:hover .chat-step-command {
 }
 
 [data-chat-rail] .rail-row-remove:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: -2px;
 }
 
