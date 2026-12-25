@@ -3,6 +3,7 @@ import type { ArtifactAttemptPart } from "./ArtifactAttemptPart";
 import type { ArtifactAttemptReason } from "./ArtifactAttemptReason";
 import type { ArtifactAttemptState } from "./ArtifactAttemptState";
 import type { ArtifactDesign } from "./ArtifactDesign";
+import type { ArtifactOriginChat } from "./ArtifactOriginChat";
 import type { ArtifactType } from "./ArtifactType";
 import type { ArtifactViewFile } from "./ArtifactViewFile";
 
@@ -17,7 +18,11 @@ parts: Array<ArtifactAttemptPart>, files: Array<ArtifactViewFile>,
 /**
  * The declared list of a Design, including screens that have not arrived.
  */
-design: ArtifactDesign | null, id: string,
+design: ArtifactDesign | null,
+/**
+ * The Chat writing it, while that Chat still exists.
+ */
+chat: ArtifactOriginChat | null, id: string,
 /**
  * Absent while the attempt would create a new Artifact.
  */
@@ -26,6 +31,14 @@ artifact_id: string | null, title: string, artifact_type: ArtifactType,
  * The display number reserved for its version.
  */
 number: number, starting_version_id: string | null, state: ArtifactAttemptState, reason: ArtifactAttemptReason | null, error: string | null,
+/**
+ * The failure kind of a failed save, such as `disk_full`.
+ */
+error_code: string | null,
+/**
+ * The one line its version will keep.
+ */
+note: string | null,
 /**
  * Who is writing; absent when nobody said.
  */

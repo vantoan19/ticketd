@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader } from "@/components/ui/list-header";
@@ -33,6 +33,7 @@ export function ArtifactViewer({
   onExpanded,
   onFavorite,
   onRestored,
+  attempt,
 }: {
   view: ArtifactView;
   /** The File shown instead of the viewer, by name. */
@@ -52,6 +53,8 @@ export function ArtifactViewer({
   onExpanded: () => void;
   onFavorite: () => void;
   onRestored: () => void;
+  /** An attempt shown in the version's place. */
+  attempt?: { number: number; stage: ReactNode } | undefined;
 }) {
   const file = view.files.find((each) => each.name === member && !each.primary);
   const versions = useRead(artifactVersionsRead, view.id || skip);
@@ -83,7 +86,7 @@ export function ArtifactViewer({
             >
               <DesktopIcon name="Star" />
             </IconButton>
-            {start && (
+            {start && !attempt && (
               <button
                 type="button"
                 className="artifact-bar-button artifact-compare-toggle"
@@ -113,7 +116,12 @@ export function ArtifactViewer({
           </>
         }
       >
-        <VersionButton view={view} open={history} onToggle={onHistory} />
+        <VersionButton
+          view={view}
+          open={history}
+          onToggle={onHistory}
+          writing={attempt?.number}
+        />
       </PaneHeader>
       <div className="artifact-compare-host">
         {/* The single view stays laid out underneath, so closing returns to the same place. */}
@@ -125,14 +133,18 @@ export function ArtifactViewer({
           {view.archived && (
             <ArchivedStrip view={view} onRestored={onRestored} />
           )}
-          <EarlierVersion
-            view={view}
-            narrow={narrow}
-            historyOpen={history}
-            onVersion={onVersion}
-            onDialog={onDialog}
-          />
-          {file ? (
+          {!attempt && (
+            <EarlierVersion
+              view={view}
+              narrow={narrow}
+              historyOpen={history}
+              onVersion={onVersion}
+              onDialog={onDialog}
+            />
+          )}
+          {attempt ? (
+            attempt.stage
+          ) : file ? (
             <div className="artifact-member">
               <div className="artifact-member-bar">
                 <DesktopIcon name={fileIcon(file.filename)} />

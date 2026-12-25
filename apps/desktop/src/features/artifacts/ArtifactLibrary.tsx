@@ -11,11 +11,8 @@ import {
 import { FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader } from "@/components/ui/list-header";
-import {
-  artifactTypes,
-  type ArtifactLibraryEntry,
-  type ArtifactLibraryView,
-} from "@/lib/api/artifacts";
+import type { ArtifactLibraryAttempt } from "@/lib/api/artifact-attempts";
+import { artifactTypes, type ArtifactLibraryView } from "@/lib/api/artifacts";
 import { compactAgo, startOfLocalDay } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { useRead, type PagedState } from "@/lib/workspace-reads";
@@ -28,6 +25,8 @@ import { everything } from "./artifacts-place";
 import { kindLabel, typeNames } from "./artifact-words";
 import { OlderFooter } from "./grouping/OlderFooter";
 import { ArtifactThumb } from "./ArtifactThumb";
+import { AttemptAge, AttemptLine } from "./writing/AttemptLine";
+import { librarySections } from "./writing/library-sections";
 
 const views: [ArtifactLibraryView | "projects", string][] = [
   ["all", "All"],
@@ -36,26 +35,6 @@ const views: [ArtifactLibraryView | "projects", string][] = [
   ["unassigned", "Unassigned"],
   ["archived", "Archived"],
 ];
-
-type Section = [string, ArtifactLibraryEntry[]];
-
-function sections(
-  entries: ArtifactLibraryEntry[],
-  byProject: boolean,
-  now: number,
-): Section[] {
-  const today = startOfLocalDay(new Date(now));
-  const groups = new Map<string, ArtifactLibraryEntry[]>();
-  for (const entry of entries) {
-    const name = byProject
-      ? (entry.projects[0]?.name ?? "No project")
-      : new Date(entry.changed_at).getTime() >= today
-        ? "Today"
-        : "Earlier";
-    groups.set(name, [...(groups.get(name) ?? []), entry]);
-  }
-  return [...groups];
-}
 
 function Choice({
   label,
@@ -95,10 +74,13 @@ function Choice({
 
 export function ArtifactLibrary({
   list,
+  attempts,
   filters,
   byProject,
   gallery,
   selected,
+  selectedAttempt,
+  onOpenAttempt,
   onFilters,
   onByProject,
   onGallery,
@@ -106,10 +88,15 @@ export function ArtifactLibrary({
   onOpen,
 }: {
   list: PagedState<ArtifactList>;
+  /** What is being written or was left unfinished, among what matches. */
+  attempts: ArtifactLibraryAttempt[];
   filters: ArtifactFilters;
   byProject: boolean;
   gallery: boolean;
   selected: string | null;
+  /** An open attempt that has no Artifact yet. */
+  selectedAttempt: string | null;
+  onOpenAttempt: (id: string) => void;
   onFilters: (filters: ArtifactFilters) => void;
   onByProject: (byProject: boolean) => void;
   onGallery: () => void;
@@ -119,7 +106,15 @@ export function ArtifactLibrary({
   const now = useNow();
   const [filtering, setFiltering] = useState(false);
   const entries = list.value?.entries ?? [];
-  const grouped = sections(entries, byProject, now);
+  const grouped = librarySections({
+    entries,
+    attempts,
+    byProject,
+    more: Boolean(list.more),
+    now,
+  });
+  const rows = grouped.flatMap((section) => section.rows);
+  const created = attempts.filter((each) => !each.entry).length;
   const filtered =
     filters.types.length > 0 ||
     filters.tags.length > 0 ||
@@ -140,9 +135,10 @@ export function ArtifactLibrary({
     observer.observe(element);
     return () => observer.disconnect();
   }, [more, loadingMore, showMore]);
-  const current = entries.some((entry) => entry.id === selected)
-    ? selected
-    : entries[0]?.id;
+  const chosen = selectedAttempt ?? selected;
+  const current = rows.some((row) => row.key === chosen)
+    ? chosen
+    : rows[0]?.key;
   const values = useRead(artifactFilterValuesRead, null).value;
   const authors: [string, string][] = [
     ...(values?.by_person ? [["person", "You"] as [string, string]] : []),
@@ -165,7 +161,9 @@ export function ArtifactLibrary({
         titleId="artifacts-title"
         count={
           list.value && (
-            <span className="artifacts-count">{list.value.total}</span>
+            <span className="artifacts-count">
+              {list.value.total + created}
+            </span>
           )
         }
         actions={
@@ -372,7 +370,7 @@ export function ArtifactLibrary({
         {list.failure && !list.value && (
           <FailureState failure={list.failure} onRetry={list.retry} />
         )}
-        {list.value && entries.length === 0 && (
+        {list.value && rows.length === 0 && (
           <div className="artifacts-empty">
             <DesktopIcon name="Search" size={24} />
             <b>{filters.text ? "No matches" : "Nothing here yet"}</b>
@@ -390,43 +388,66 @@ export function ArtifactLibrary({
             )}
           </div>
         )}
-        {grouped.map(([name, rows]) => (
+        {grouped.map(({ name, rows, count }) => (
           <div key={name} className="artifacts-group">
-            <h2 className="artifacts-day">{name}</h2>
-            {rows.map((entry) => {
-              const age = compactAgo(entry.changed_at, now) ?? "";
-              const kind = kindLabel(
-                entry.artifact_type,
-                entry.primary_filename,
-              );
-              const place = entry.plans[0]?.name ?? entry.author ?? "You";
+            <h2 className="artifacts-day">
+              {name}
+              {count !== undefined && (
+                <span className="artifacts-count">{count}</span>
+              )}
+            </h2>
+            {rows.map(({ key, entry, attempt }) => {
+              const type = entry?.artifact_type ?? attempt!.artifact_type;
+              const age = entry
+                ? (compactAgo(entry.changed_at, now) ?? "")
+                : "";
+              const open = !entry
+                ? selectedAttempt === attempt!.id
+                : !selectedAttempt && entry.id === selected;
               return (
                 <button
-                  key={entry.id}
+                  key={key}
                   type="button"
                   className="artifact-entry"
-                  tabIndex={entry.id === current ? 0 : -1}
-                  aria-current={entry.id === selected ? "true" : undefined}
-                  onClick={() => onOpen(entry.id)}
+                  tabIndex={key === current ? 0 : -1}
+                  aria-current={open ? "true" : undefined}
+                  onClick={() =>
+                    entry ? onOpen(entry.id) : onOpenAttempt(attempt!.id)
+                  }
                 >
                   <ArtifactThumb
-                    type={entry.artifact_type}
-                    thumbnail={entry.thumbnail}
-                    primary={entry.primary_filename}
+                    type={type}
+                    thumbnail={entry?.thumbnail ?? null}
+                    primary={entry?.primary_filename}
                   />
                   <span className="artifact-entry-text">
                     <span className="artifact-entry-head">
                       <span className="artifact-entry-title">
-                        {entry.title}
+                        {entry?.title ?? attempt!.title}
                       </span>
-                      {entry.favorite && (
+                      {entry?.favorite && (
                         <DesktopIcon name="Star" size={12} label="Favorite" />
                       )}
-                      <span className="artifact-entry-age">{age}</span>
+                      {attempt ? (
+                        <AttemptAge attempt={attempt} now={now} />
+                      ) : (
+                        <span className="artifact-entry-age">{age}</span>
+                      )}
                     </span>
-                    <span className="artifact-entry-meta">
-                      {kind} · v{entry.number} · {gallery ? age : place}
-                    </span>
+                    {attempt ? (
+                      <AttemptLine
+                        attempt={attempt}
+                        current={entry?.number ?? null}
+                      />
+                    ) : (
+                      <span className="artifact-entry-meta">
+                        {kindLabel(type, entry!.primary_filename)} · v
+                        {entry!.number} ·{" "}
+                        {gallery
+                          ? age
+                          : (entry!.plans[0]?.name ?? entry!.author ?? "You")}
+                      </span>
+                    )}
                   </span>
                 </button>
               );

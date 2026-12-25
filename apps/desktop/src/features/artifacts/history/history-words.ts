@@ -52,9 +52,14 @@ export function tellApart(
     : author;
 }
 
-export interface VersionGroup {
+/** A version, or anything else the history lists at its time. */
+export interface Saved {
+  saved_at: string;
+}
+
+export interface VersionGroup<Item extends Saved = ArtifactVersionSummary> {
   label: string;
-  versions: ArtifactVersionSummary[];
+  versions: Item[];
 }
 
 /** "December 14 – 20", across months "November 30 – December 4". */
@@ -71,11 +76,11 @@ function range(newest: string, oldest: string): string {
  * Newest first, the two most recent days each as a group, and everything older
  * as one group to fold away.
  */
-export function byDay(
-  versions: ArtifactVersionSummary[],
+export function byDay<Item extends Saved>(
+  versions: Item[],
   now: number,
-): { recent: VersionGroup[]; older: VersionGroup | null } {
-  const days: ArtifactVersionSummary[][] = [];
+): { recent: VersionGroup<Item>[]; older: VersionGroup<Item> | null } {
+  const days: Item[][] = [];
   let day = Number.NaN;
   for (const version of versions) {
     const its = startOfLocalDay(new Date(version.saved_at));

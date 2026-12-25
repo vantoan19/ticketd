@@ -30,7 +30,7 @@ export const artifactTypes = [
 export const artifactTypeSchema = lazySchema(() => z.enum(artifactTypes));
 export type ArtifactType = z.infer<typeof artifactTypeSchema>;
 
-const artifactFileSchema = lazySchema(() =>
+export const artifactFileSchema = lazySchema(() =>
   z.object({
     name: z.string(),
     role: z.string(),
@@ -241,7 +241,7 @@ const ticketLinkSchema = lazySchema(() =>
   z.object({ id: z.string(), reference: z.string() }),
 );
 
-const artifactLibraryEntrySchema = lazySchema(() =>
+export const libraryEntrySchema = lazySchema(() =>
   z.object({
     id: z.string(),
     title: z.string(),
@@ -271,13 +271,13 @@ const artifactLibraryEntrySchema = lazySchema(() =>
   }),
 );
 export type ArtifactLibraryEntry = ValidatedWire<
-  typeof artifactLibraryEntrySchema,
+  typeof libraryEntrySchema,
   WireArtifactLibraryEntry
 >;
 
 const artifactLibraryPageSchema = lazySchema(() =>
   z.object({
-    entries: z.array(artifactLibraryEntrySchema),
+    entries: z.array(libraryEntrySchema),
     total: z.number().int().nonnegative(),
   }),
 );

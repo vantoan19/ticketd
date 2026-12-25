@@ -27,7 +27,8 @@ export function useArtifactArrival({
 }) {
   const [seen, setSeen] = useState<string | null>(null);
   const arrival = `${record ?? ""}/${target?.key ?? 0}`;
-  const openRecord = open ? artifactRecord(open) : null;
+  // An attempt with no Artifact yet has no step of its own.
+  const openRecord = open?.id ? artifactRecord(open) : null;
   if (seen !== arrival) {
     setSeen(arrival);
     const choose = target?.choose === true && record === artifactRecord(target);

@@ -469,3 +469,49 @@
     transition: none;
   }
 }
+
+/* A Design being written: every screen keeps its place from the start. */
+.design-places {
+  display: grid;
+  flex: 1 0 auto;
+  gap: 24px;
+  align-content: center;
+  justify-content: center;
+  min-height: 100%;
+  margin: 0;
+  padding: 32px 24px 88px;
+  list-style: none;
+}
+.design-places .design-stage {
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+}
+.design-places [data-frame="ready"] .design-stage {
+  box-shadow: 0 0 0 1px var(--hairline);
+}
+.design-places [data-frame="ready"] .design-stage:hover {
+  box-shadow: 0 0 0 1px var(--input);
+}
+.design-places .design-thumb-name {
+  color: var(--foreground);
+}
+.design-places [data-frame="planned"] .design-thumb-name,
+.design-places [data-frame="missing"] .design-thumb-name {
+  color: var(--muted-foreground);
+}
+.design-places [data-frame="planned"] .design-stage,
+.design-places [data-frame="missing"] .design-stage {
+  border: 1px dashed var(--input);
+  box-shadow: none;
+}
+.design-places [data-frame="writing"] .design-frame {
+  flex-direction: column;
+  gap: 12px;
+  background: var(--background);
+}
+.design-places .design-frame-pending i {
+  width: 60%;
+  height: 8px;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+}

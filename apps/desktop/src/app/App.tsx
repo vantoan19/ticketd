@@ -2047,6 +2047,10 @@ function AppContent() {
                                                 target={artifactTarget}
                                                 onRecord={nav.walk}
                                                 links={{
+                                                  chat: (id) =>
+                                                    nav.openRecord("chats", {
+                                                      key: id,
+                                                    }),
                                                   ticket: (reference) => {
                                                     openExternal(reference);
                                                     nav.openRecord("tickets", {

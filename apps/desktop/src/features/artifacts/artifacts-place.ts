@@ -7,7 +7,12 @@ export interface ArtifactsPlace {
   /** Group the library by Project. */
   byProject?: boolean;
   /** The open Artifact, with the version asked for when it is not current. */
-  open: { id: string; version: string | null } | null;
+  open: {
+    id: string;
+    version: string | null;
+    /** An attempt to show; without an ID, one that has no Artifact yet. */
+    attempt?: string;
+  } | null;
   details: boolean;
   /** Version history takes the details' place; only one is ever open. */
   history: boolean;

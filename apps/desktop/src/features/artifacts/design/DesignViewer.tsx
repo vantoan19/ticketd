@@ -71,7 +71,7 @@ export function DesignViewer({
   const { status, session } = preview;
   if (status.status !== "ready" || !session) return <>{fallback}</>;
   return (
-    <Board
+    <DesignBoard
       key={`${artifactId}/${versionId}`}
       design={status.design}
       session={session}
@@ -82,22 +82,42 @@ export function DesignViewer({
   );
 }
 
-function Board({
+/** The toolbar, outline and canvas over one open preview. */
+export function DesignBoard({
   design,
   session,
   frameStateOf,
+  frameKeyOf,
   outline,
   incomplete,
+  playHint,
+  places = false,
+  focused = false,
+  strip,
 }: {
   design: ArtifactDesign;
-  session: HtmlPreviewSession;
+  /** Absent while no screen has arrived to preview. */
+  session: HtmlPreviewSession | null;
   frameStateOf: DesignViewerProps["frameStateOf"];
+  /** Names the contents a frame draws; a frame stays loaded while it holds. */
+  frameKeyOf?: ((id: string) => string) | undefined;
   outline: boolean;
   incomplete: boolean;
+  /** Why Play is off, when the reason is not a missing File. */
+  playHint?: string | undefined;
+  /** Give every screen its place in a grid, as while it is written. */
+  places?: boolean;
+  /** Open on one screen. */
+  focused?: boolean;
+  /** What is said about this version, under the toolbar. */
+  strip?: ReactNode;
 }) {
   const destinations = useMemo(() => destinationsOf(design), [design]);
   const reducer = useMemo(() => selectionReducer(design), [design]);
-  const [selection, dispatch] = useReducer(reducer, design, initialSelection);
+  const [selection, dispatch] = useReducer(reducer, design, (of) => ({
+    ...initialSelection(of),
+    focus: focused,
+  }));
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const { width } = useElementSize(root);
   const drawer = width > 0 && width < DRAWER_WIDTH;
@@ -153,6 +173,7 @@ function Board({
         selection={selection}
         canGoBack={previousStep(design, selection) !== undefined}
         incomplete={incomplete}
+        playHint={playHint}
         outlineOpen={outlineOpen}
         outlineToggle={toggle}
         onToggleOutline={() =>
@@ -172,6 +193,7 @@ function Board({
         onBack={() => dispatch({ type: "back" })}
         onRestart={() => dispatch({ type: "restart" })}
       />
+      {strip}
       <div className="design-body">
         {outlineOpen && (
           <>
@@ -206,6 +228,8 @@ function Board({
           destinations={destinations}
           session={session}
           selection={selection}
+          places={places}
+          frameKeyOf={frameKeyOf}
           zoom={zoom}
           hand={hand && !play}
           frameStateOf={frameStateOf}

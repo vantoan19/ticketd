@@ -11,10 +11,12 @@ import {
 import { FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader } from "@/components/ui/list-header";
+import type { ArtifactAttempt } from "@/lib/api/artifact-attempts";
 import type { ArtifactVersionSummary, ArtifactView } from "@/lib/api/artifacts";
 import { useNow } from "@/lib/use-now";
 import { useRead } from "@/lib/workspace-reads";
 import { artifactVersionsRead } from "../artifact-reads";
+import { unfinishedSentence } from "../writing/writing-words";
 import { artifactCleanupRead } from "./history-reads";
 import type { HistoryDialog } from "./HistoryDialogs";
 import {
@@ -32,6 +34,15 @@ import "./history.css";
 
 const countWords = ["Two", "Three", "Four", "Five"];
 
+type HistoryItem = {
+  saved_at: string;
+  number: number;
+  by: string | null;
+  approved: boolean;
+  version: ArtifactVersionSummary | null;
+  attempt: ArtifactAttempt | null;
+};
+
 /** Every version of the open Artifact, and what can be done with the shown one. */
 export function VersionHistory({
   view,
@@ -41,8 +52,15 @@ export function VersionHistory({
   onRetry,
   narrow,
   onClose,
+  attempts,
+  shownAttempt,
+  onAttempt,
 }: {
   view: ArtifactView;
+  /** What was started and not finished, or is being written. */
+  attempts: ArtifactAttempt[];
+  shownAttempt: string | null;
+  onAttempt: (id: string) => void;
   retrying: boolean;
   onVersion: (version: string | null) => void;
   onDialog: (dialog: HistoryDialog) => void;
@@ -75,8 +93,35 @@ export function VersionHistory({
   );
   const shown = byId.get(view.version_id);
   const incomplete = view.files.some((file) => file.missing !== null);
-  const many = all.length > MANY_VERSIONS;
-  const authors = [...new Set(all.map((each) => authorName(each.saved_by)))];
+  const unfinished = attempts.filter((each) => each.state === "unfinished");
+  const items: HistoryItem[] = [
+    ...listed.map((version) => ({
+      saved_at: version.saved_at,
+      number: version.number,
+      by: version.saved_by,
+      approved: version.approvals.length > 0,
+      version,
+      attempt: null,
+    })),
+    ...unfinished.map((attempt) => ({
+      saved_at: attempt.last_activity_at,
+      number: attempt.number,
+      by: attempt.agent,
+      approved: false,
+      version: null,
+      attempt,
+    })),
+  ];
+  // Versions keep the order they are read in; an attempt stands at its number.
+  if (unfinished.length) items.sort((a, b) => b.number - a.number);
+  const total = all.length + unfinished.length;
+  const many = total > MANY_VERSIONS;
+  const authors = [
+    ...new Set([
+      ...all.map((each) => authorName(each.saved_by)),
+      ...unfinished.map((each) => authorName(each.agent)),
+    ]),
+  ];
   const note = approvalNote(all, view.version_id, now);
 
   const open = (version: ArtifactVersionSummary) =>
@@ -85,16 +130,43 @@ export function VersionHistory({
   const forked = contenders.length > 0;
   const chosen =
     contenders.find((each) => each.id === view.version_id) ?? contenders[0];
-  const actionable = shown && !forked && !incomplete && !shown.removed;
+  // A version that was not finished can be neither approved nor restored.
+  const actionable =
+    shown && !shownAttempt && !forked && !incomplete && !shown.removed;
   const approvable =
     actionable && shown.approvals.length === 0 && shown.draft_base === null;
   const restorable = actionable && !shown.current && !passed.includes(shown);
+
+  const unfinishedRow = (attempt: ArtifactAttempt) => (
+    <VersionRow
+      key={attempt.id}
+      number={attempt.number}
+      shown={attempt.id === shownAttempt}
+      onOpen={() => onAttempt(attempt.id)}
+      marks={
+        <span className="version-mark is-unfinished">
+          <DesktopIcon name="CircleDashed" size={14} />
+          Not finished
+        </span>
+      }
+      lines={
+        <>
+          {attempt.note && <span>{attempt.note}</span>}
+          <span className="version-sub">{unfinishedSentence(attempt)}</span>
+          <span className="version-sub">
+            {authorName(attempt.agent)} ·{" "}
+            {savedAgo(attempt.last_activity_at, now)}
+          </span>
+        </>
+      }
+    />
+  );
 
   const row = (version: ArtifactVersionSummary) => (
     <VersionRow
       key={version.id}
       number={version.number}
-      shown={version.id === view.version_id}
+      shown={!shownAttempt && version.id === view.version_id}
       onOpen={() => open(version)}
       marks={
         <>
@@ -134,28 +206,33 @@ export function VersionHistory({
     />
   );
 
-  const group = ({ label, versions }: VersionGroup) =>
+  const itemRow = (item: HistoryItem) =>
+    item.version ? row(item.version) : unfinishedRow(item.attempt!);
+
+  const group = ({ label, versions }: VersionGroup<HistoryItem>) =>
     versions.length > 0 && (
       <section key={label} className="version-group">
         <h3>
           {label} <span>{versions.length}</span>
         </h3>
-        {versions.map(row)}
+        {versions.map(itemRow)}
       </section>
     );
 
   const list = () => {
-    if (!many) return listed.map(row);
+    if (!many) return items.map(itemRow);
     if (show !== "All")
       return group({
         label: show,
-        versions: listed.filter((version) =>
+        versions: items.filter((item) =>
           show === "Approved"
-            ? version.approvals.length > 0
-            : authorName(version.saved_by) === show,
+            ? item.approved
+            : show === "Not finished"
+              ? item.attempt !== null
+              : authorName(item.by) === show,
         ),
       });
-    const { recent, older } = byDay(listed, now);
+    const { recent, older } = byDay(items, now);
     return (
       <>
         {recent.map(group)}
@@ -213,14 +290,19 @@ export function VersionHistory({
                 <button type="button" className="artifact-pick is-fact">
                   <span className="sr-only">Show versions: </span>
                   <span className="truncate">
-                    {show === "All" ? `All ${all.length} versions` : show}
+                    {show === "All" ? `All ${total} versions` : show}
                   </span>
                   <DesktopIcon name="ChevronDown" size={13} />
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start">
                 <DropdownMenuRadioGroup value={show} onValueChange={setShow}>
-                  {["All", "Approved", ...authors].map((each) => (
+                  {[
+                    "All",
+                    "Approved",
+                    ...(unfinished.length ? ["Not finished"] : []),
+                    ...authors,
+                  ].map((each) => (
                     <DropdownMenuRadioItem key={each} value={each}>
                       {each}
                     </DropdownMenuRadioItem>

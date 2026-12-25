@@ -191,6 +191,9 @@
   font-weight: 400;
   line-height: var(--text-ui-line);
 }
+.artifacts-day .artifacts-count {
+  margin-inline-start: 8px;
+}
 .artifacts-group + .artifacts-group > .artifacts-day {
   margin-top: 32px;
 }

@@ -51,6 +51,8 @@ export function bridgeDefault(
         trashed_guide: null,
         topics: [],
       };
+    case "artifact_attempts":
+    case "artifact_library_attempts":
     case "chat_artifacts":
       return [];
     case "artifact_card":

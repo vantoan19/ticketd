@@ -40,6 +40,7 @@ function Section({ name, children }: { name: string; children: ReactNode }) {
 }
 
 export interface ArtifactLinkTargets {
+  chat: (chatId: string) => void;
   ticket: (reference: string) => void;
   plan: (id: string) => void;
   document: (id: string) => void;

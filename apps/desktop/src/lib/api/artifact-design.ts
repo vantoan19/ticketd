@@ -5,7 +5,7 @@ import { attachments, htmlPreviewSessionSchema } from "./attachments";
 import type { ArtifactDesignStatus as WireDesignStatus } from "./bindings/ArtifactDesignStatus";
 import type { ValidatedWire } from "./validated-wire";
 
-const statusSchema = lazySchema(() => {
+export const designSchema = lazySchema(() => {
   const destination = z.object({
     file: z.string(),
     query: z.string(),
@@ -29,19 +29,19 @@ const statusSchema = lazySchema(() => {
     title: z.string(),
     steps: z.array(z.string()),
   });
-  return z.discriminatedUnion("status", [
+  return z.object({
+    screens: z.array(screen),
+    states: z.array(state),
+    flows: z.array(flow),
+  });
+});
+const statusSchema = lazySchema(() =>
+  z.discriminatedUnion("status", [
     z.object({ status: z.literal("none") }),
     z.object({ status: z.literal("invalid"), problem: z.string() }),
-    z.object({
-      status: z.literal("ready"),
-      design: z.object({
-        screens: z.array(screen),
-        states: z.array(state),
-        flows: z.array(flow),
-      }),
-    }),
-  ]);
-});
+    z.object({ status: z.literal("ready"), design: designSchema }),
+  ]),
+);
 
 export type ArtifactDesignStatus = ValidatedWire<
   typeof statusSchema,

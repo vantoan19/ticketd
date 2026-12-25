@@ -24,13 +24,15 @@ export function StillFrame({
   loaded: boolean;
 }) {
   const { page, box } = sized({ ...destination.screen, scale });
+  // A later session of the same contents must not load the page again.
+  const [source] = useState(() => frameSource(session, destination.location));
   return (
     <span className="design-frame" style={box}>
       {loaded && (
         <iframe
           className="design-page"
           style={page}
-          src={frameSource(session, destination.location)}
+          src={source}
           aria-label={destination.title}
           sandbox="allow-scripts allow-same-origin"
           referrerPolicy="no-referrer"

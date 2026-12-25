@@ -15,8 +15,9 @@ pub use artifact_discovery::{
     ArtifactDiscovery, ArtifactLookup, ArtifactLookupOutcome, ArtifactMatch, ArtifactMatchKind,
 };
 pub use artifact_library::{
-    ArtifactLibraryEntry, ArtifactLibraryFilters, ArtifactLibraryPage, ArtifactLibraryQuery,
-    ArtifactLibraryView, ArtifactPlanLink, ArtifactProject, ArtifactThumbnail, ArtifactTicketLink,
+    ArtifactLibraryAttempt, ArtifactLibraryEntry, ArtifactLibraryFilters, ArtifactLibraryPage,
+    ArtifactLibraryQuery, ArtifactLibraryView, ArtifactPlanLink, ArtifactProject,
+    ArtifactThumbnail, ArtifactTicketLink,
 };
 pub use artifact_links::{
     ArtifactCandidate, ArtifactOwner, ArtifactPin, ArtifactPlace, ArtifactReference,
