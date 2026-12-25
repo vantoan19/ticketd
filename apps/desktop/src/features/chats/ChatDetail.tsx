@@ -3427,7 +3427,7 @@ export function ChatDetail({
       }
     },
   );
-  // In WebKit/WKWebView clicking a Tabs panel control can leave focus on document.body; handle unfocused Escape to restore expanded panel cleanly.
+  // In WebKit/WKWebView clicking a Tabs panel, header, or sub-agent control can leave focus on document.body; handle unfocused Escape cleanly.
   const handleWindowInspectorEscape = useEffectEvent(
     (event: globalThis.KeyboardEvent) => {
       if (
@@ -3449,11 +3449,15 @@ export function ChatDetail({
         toggleTabsLayout();
       } else if (find.search !== null) {
         closeFind();
+      } else if (view && !drawerOpen) {
+        goToAncestor(null);
       }
     },
   );
   const windowInspectorEscapeActive =
-    visible && !beside && (maximized || find.search !== null);
+    visible &&
+    !beside &&
+    (maximized || find.search !== null || (Boolean(view) && !drawerOpen));
   useEffect(() => {
     if (!windowInspectorEscapeActive) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) =>

@@ -1231,3 +1231,24 @@ test("Chat details v19 rail renders quiet 500 header, Files with typographic min
     }),
   ).toBeTruthy();
 });
+
+test("Escape on document.body returns from a sub-agent page to the main Chat (WebKit)", async () => {
+  const chat = deepApprovalChat();
+  show(chat, {
+    kind: "open",
+    chatId: chat.chat.id,
+    retention: "active",
+    subAgent: "review-2",
+  });
+  await ask(chat.chat.title);
+  await screen.findByRole("heading", { name: "Verify Retry-After headers" });
+
+  // Open the wide Details rail (not a dialog) so focus mimics WebKit button click on body.
+  fireEvent.click(await screen.findByRole("button", { name: /^Details/ }));
+  await screen.findByRole("complementary", { name: "Chat details" });
+  (document.activeElement as HTMLElement | null)?.blur?.();
+  expect(document.activeElement).toBe(document.body);
+
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  await screen.findByRole("heading", { name: chat.chat.title });
+});
