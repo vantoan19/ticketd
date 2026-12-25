@@ -201,6 +201,11 @@
 .cgraph-page .ui-pane-header {
   padding-left: 16px;
 }
+@media (max-width: 600px) {
+  .cgraph-page .ui-pane-header {
+    padding-inline: 8px;
+  }
+}
 .cgraph-page .ui-pane-header .ui-pane-header-actions {
   gap: 8px;
 }
@@ -238,6 +243,52 @@
 }
 :where([data-width~="max-640"]) .cgraph-body .ui-graph-panel-section {
   padding-top: 8px;
+}
+:where([data-width~="max-640"]) .cgraph-filters {
+  gap: 4px;
+  padding: 8px;
+}
+:where([data-width~="max-640"])
+  .cgraph-page[aria-label="Graph"]
+  .ui-pane-header
+  .ui-count,
+.cgraph-page[data-width~="max-640"][aria-label="Graph"]
+  .ui-pane-header
+  .ui-count {
+  display: none;
+}
+
+/* A narrow canvas draws its foot smaller, with the caption beside the zoom. */
+.cgraph-page[data-width~="max-580"] .ui-graph-canvas .ui-graph-legend {
+  gap: 4px 12px;
+  padding: 4px 8px;
+}
+.cgraph-page[data-width~="max-580"] .ui-graph-canvas > .ui-graph-legend {
+  top: 4px;
+  right: 8px;
+}
+.cgraph-page[data-width~="max-580"] .ui-graph-canvas .ui-graph-foot {
+  bottom: 12px;
+  gap: 4px;
+}
+.cgraph-page[data-width~="max-580"]
+  .ui-graph-canvas
+  .ui-graph-foot
+  .ui-graph-footnote {
+  max-width: calc(100% - 168px);
+  margin-bottom: 0;
+  align-self: flex-end;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.cgraph-page[data-width~="max-580"]
+  .ui-graph-canvas
+  .ui-graph-foot
+  .ui-graph-footnote:has(button) {
+  max-width: 100%;
+}
+.cgraph-page[data-width~="max-580"] .ui-graph-footnote button {
+  padding-inline: 4px;
 }
 :where([data-width~="max-640"]) .cgraph-search {
   flex: 1 1 160px;

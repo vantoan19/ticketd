@@ -9,15 +9,11 @@ import {
   useState,
 } from "react";
 import {
-  Bell,
-  Bot,
   CircleStop,
   Clock,
   Copy,
   Pencil,
   Play,
-  Split,
-  SquarePen,
   Trash2,
   Unlink,
 } from "lucide-react";
@@ -593,7 +589,7 @@ export function AutomationEditor({
       <StepPanel
         key={step.id}
         title="Run agent"
-        icon={<Bot size={16} aria-hidden />}
+        icon={<DesktopIcon name="Bot" />}
         onClose={closePanel}
         onDelete={() => setDeletingStep(step.id)}
       >
@@ -632,7 +628,7 @@ export function AutomationEditor({
       <StepPanel
         key={step.id}
         title="Change ticket"
-        icon={<SquarePen size={16} aria-hidden />}
+        icon={<DesktopIcon name="SquarePen" />}
         onClose={closePanel}
         onDelete={() => setDeletingStep(step.id)}
       >
@@ -646,7 +642,7 @@ export function AutomationEditor({
       <StepPanel
         key={step.id}
         title="Notify me"
-        icon={<Bell size={16} aria-hidden />}
+        icon={<DesktopIcon name="Bell" />}
         onClose={closePanel}
         onDelete={() => setDeletingStep(step.id)}
       >
@@ -669,7 +665,7 @@ export function AutomationEditor({
       <StepPanel
         key={step.id}
         title="If"
-        icon={<Split size={16} aria-hidden />}
+        icon={<DesktopIcon name="Split" />}
         onClose={closePanel}
         onDelete={() => setDeletingStep(step.id)}
       >

@@ -1,6 +1,6 @@
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useEffect, useRef, type ReactNode } from "react";
-import { Bot, ChevronDown, Folder, FolderOpen, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FailureCaption } from "@/components/ui/failure-alert";
 import {
@@ -71,7 +71,7 @@ export function StepPanel({
           {title}
         </h3>
         <IconButton label="Close panel" onClick={onClose}>
-          <X aria-hidden />
+          <DesktopIcon name="X" size="inherit" />
         </IconButton>
       </div>
       {children}
@@ -130,11 +130,11 @@ export function RunAgentFields({
               aria-label={agentName ? `Agent: ${agentName}` : "Agent"}
               data-unset={agentName ? undefined : ""}
             >
-              <Bot aria-hidden />
+              <DesktopIcon name="Bot" size="inherit" />
               <span className="flow-pick-text">
                 {agentName ?? "Choose an agent"}
               </span>
-              <ChevronDown aria-hidden />
+              <DesktopIcon name="ChevronDown" size="inherit" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent
@@ -152,7 +152,7 @@ export function RunAgentFields({
                   value={item.id}
                   className="items-start whitespace-normal"
                 >
-                  <Bot aria-hidden="true" className="mt-0.5" />
+                  <DesktopIcon name="Bot" size="inherit" className="mt-0.5" />
                   <span className="flow-menu-item-text">
                     {item.name.trim() || "New agent"}
                     <small>{info(item.harness)?.name ?? item.harness}</small>
@@ -162,7 +162,7 @@ export function RunAgentFields({
             </DropdownMenuRadioGroup>
             {agents.length > 0 && <DropdownMenuSeparator />}
             <DropdownMenuItem onSelect={() => onNewAgent(agentPicker.current)}>
-              <Plus aria-hidden="true" />
+              <DesktopIcon name="Plus" size="inherit" />
               New agent…
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -201,11 +201,11 @@ export function RunAgentFields({
               className="w-full justify-start"
               aria-label={folder ? `Folder: ${folder}` : "Folder"}
             >
-              <Folder aria-hidden />
+              <DesktopIcon name="Folder" size="inherit" />
               <span className="flow-pick-text">
                 {folder ? folderName(folder) : "Choose a folder"}
               </span>
-              <ChevronDown aria-hidden />
+              <DesktopIcon name="ChevronDown" size="inherit" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent
@@ -222,7 +222,11 @@ export function RunAgentFields({
                   className="items-start whitespace-normal"
                   onSelect={() => onChange({ execution_folder: path })}
                 >
-                  <Folder aria-hidden="true" className="mt-0.5" />
+                  <DesktopIcon
+                    name="Folder"
+                    size="inherit"
+                    className="mt-0.5"
+                  />
                   <span className="flow-menu-item-text min-w-0">
                     {project.name}
                     <small className="break-all">{path}</small>
@@ -243,7 +247,7 @@ export function RunAgentFields({
                   )
               }
             >
-              <FolderOpen aria-hidden="true" />
+              <DesktopIcon name="FolderOpen" size="inherit" />
               Choose a folder…
             </DropdownMenuItem>
           </DropdownMenuContent>

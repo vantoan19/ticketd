@@ -1,4 +1,5 @@
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   createContext,
   use,
@@ -27,16 +28,13 @@ import {
   CircleDot,
   CircleMinus,
   CirclePlus,
-  Ellipsis,
   GitBranchPlus,
   MessageSquare,
   Pencil,
   Play,
-  Plus,
   Split,
   SquarePen,
   Tag,
-  Trash2,
 } from "lucide-react";
 import "@xyflow/react/dist/style.css";
 import {
@@ -270,7 +268,7 @@ function StepRows({
         aria-label="Delete step…"
         onSelect={() => onDeleteStep(id)}
       >
-        <Trash2 aria-hidden="true" />
+        <DesktopIcon name="Trash" size="inherit" />
         Delete step…
         {kind === "context" && <Shortcut>⌫</Shortcut>}
       </Item>
@@ -453,7 +451,7 @@ function CardNode({ data }: NodeProps<Node<CardData>>) {
             <span className="flow-card-menu nodrag nopan">
               <TriggerMenu>
                 <IconButton label="Change what starts it">
-                  <Ellipsis aria-hidden />
+                  <DesktopIcon name="Ellipsis" size="inherit" />
                 </IconButton>
               </TriggerMenu>
             </span>
@@ -465,7 +463,7 @@ function CardNode({ data }: NodeProps<Node<CardData>>) {
                 variant="ghost"
                 onClick={() => onDeleteStep(card.id)}
               >
-                <Trash2 aria-hidden="true" />
+                <DesktopIcon name="Trash" size="inherit" />
               </IconButton>
             </span>
           )}
@@ -474,7 +472,7 @@ function CardNode({ data }: NodeProps<Node<CardData>>) {
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <IconButton label={`Actions for ${cardName(card)}`}>
-                    <Ellipsis aria-hidden />
+                    <DesktopIcon name="Ellipsis" size="inherit" />
                   </IconButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" aria-label="Step actions">
@@ -532,7 +530,7 @@ function AddNode({ data }: NodeProps<Node<AddData>>) {
           <DropdownMenuTrigger asChild>
             {/* Its own button: a round + that hides on a line until wanted. */}
             <button type="button" className="flow-add" aria-label={data.name}>
-              <Plus size={data.end ? 16 : 14} aria-hidden />
+              <DesktopIcon name="Plus" size={data.end ? 16 : 14} />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent

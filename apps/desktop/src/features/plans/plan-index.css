@@ -53,7 +53,13 @@
 [aria-labelledby="plan-index-heading"] .ui-page-header .ui-page-header-actions {
   flex: none;
   flex-wrap: nowrap;
+  align-self: center;
   width: auto;
+}
+/* The navigation buttons are 32 wide beside this page's taller header. */
+[aria-labelledby="plan-index-heading"] .shell-nav .ui-button {
+  width: 32px;
+  min-width: 32px;
 }
 [aria-labelledby="plan-index-heading"] .ui-page-header h1 {
   font-size: var(--text-row);

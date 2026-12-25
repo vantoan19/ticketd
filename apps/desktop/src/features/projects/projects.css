@@ -714,3 +714,7 @@
   border-radius: inherit;
   box-shadow: inset var(--shadow-border-base);
 }
+
+[aria-labelledby="projects-heading"] .shell-nav .ui-button {
+  min-width: 28px;
+}

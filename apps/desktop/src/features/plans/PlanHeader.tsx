@@ -9,7 +9,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { ArchiveRestore, ChevronDown } from "lucide-react";
+import { ArchiveRestore } from "lucide-react";
 import { shortcutLabel } from "@/lib/shortcuts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -279,7 +279,7 @@ export function PlanHeader({
           <span className="truncate">
             {PLAN_VIEWS.find((item) => item.value === mode)?.label}
           </span>
-          <ChevronDown aria-hidden />
+          <DesktopIcon name="ChevronDown" size="inherit" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">

@@ -787,8 +787,8 @@
 }
 .flow-card-menu {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  top: 4px;
+  right: 4px;
   opacity: 0;
   transition: opacity var(--dur-1) var(--ease-out);
 }
@@ -1591,7 +1591,14 @@
   width: 24px;
   height: 24px;
   min-width: 24px;
+  border-radius: var(--radius);
+  background: var(--background);
   color: var(--icon-foreground);
+}
+.chats-workspace[data-management-pane] .flow-canvas[data-slim] .flow-card-menu,
+[data-management-pane] .flow-canvas[data-slim] .flow-card .flow-card-menu {
+  top: 2px;
+  right: 2px;
 }
 [data-management-pane] .flow-card-title .ui-badge {
   font-weight: 400;
@@ -1688,4 +1695,44 @@
   .auto-editor.auto-editor .flow-canvas {
     padding-bottom: 48px;
   }
+}
+
+/* Under the flow, the week and its note line up with the fields. */
+[data-management-pane]
+  .flow-panel-section:has(> .flow-days, > .flow-inline)
+  + .flow-panel-note {
+  margin-top: -8px;
+}
+@container automation-editor (390px <= width < 660px) {
+  [data-management-pane] .flow-panel-section > .flow-days {
+    grid-column: 2;
+  }
+
+  [data-management-pane]
+    .flow-panel-section:has(> .flow-days)
+    + .flow-panel-note {
+    padding-inline-start: 84px;
+  }
+
+  [data-management-pane] .flow-condition-value:has(input) {
+    grid-template-columns: 100px minmax(0, 1fr);
+  }
+}
+
+/* In the narrowest pane, what is left to finish sits at the second row's end. */
+@container automation-editor (width <= 510px) {
+  .chats-workspace .auto-editor > .detail-header .detail-actions .auto-left {
+    position: absolute;
+    right: 16px;
+    bottom: 12px;
+  }
+}
+
+/* The header's switch keeps its off thumb while setup still holds it. */
+.chats-workspace
+  .auto-editor
+  > .detail-header
+  [data-slot="switch"][data-state="unchecked"]:disabled
+  [data-slot="switch-thumb"] {
+  background: var(--control-boundary);
 }
