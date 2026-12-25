@@ -8,6 +8,7 @@ import {
 } from "react";
 import { z } from "zod";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
+import type { HtmlStep } from "@/lib/api/bindings/HtmlStep";
 
 export type HtmlPreviewMetrics = {
   width: number;
@@ -27,6 +28,8 @@ export type HtmlPreviewFindResult = {
 
 /** A place in a report, as its bridge names it. All of it is the report's own text. */
 export type HtmlPlace = {
+  /** What was done on the page before the place was picked. */
+  steps?: HtmlStep[];
   selector: string;
   quote: string;
   heading: string;
@@ -55,7 +58,7 @@ export type HtmlPreviewBridgeCallbacks = {
   onPlacePicked?: ((place: HtmlPlace) => void) | undefined;
   onPlaceCancelled?: (() => void) | undefined;
   onPlaceUnavailable?: (() => void) | undefined;
-  onPlaceShown?: ((found: boolean) => void) | undefined;
+  onPlaceShown?: ((found: boolean, restored?: boolean) => void) | undefined;
 };
 
 /** A place in a preview: a page with its query and fragment, without ? and #. */
@@ -161,6 +164,16 @@ const previewMessage = z.discriminatedUnion("type", [
     quote: z.string().max(2000),
     heading: z.string().max(600),
     excerpt: z.string().max(2000),
+    steps: z
+      .array(
+        z.strictObject({
+          selector: z.string().min(1).max(2000),
+          value: z.string().max(2000).optional(),
+          checked: z.boolean().optional(),
+        }),
+      )
+      .max(30)
+      .optional(),
   }),
   z.strictObject({ type: z.literal("anchor-cancelled"), nonce }),
   z.strictObject({ type: z.literal("anchor-unavailable"), nonce }),
@@ -169,6 +182,7 @@ const previewMessage = z.discriminatedUnion("type", [
     nonce,
     requestId: z.int().positive(),
     found: z.boolean(),
+    restored: z.boolean().optional(),
   }),
   z.strictObject({
     type: z.literal("page-failed"),
@@ -361,8 +375,14 @@ export function useHtmlPreviewBridge(
       case "anchor-picked": {
         if (picking.current !== session.token) return;
         picking.current = null;
-        const { selector, quote, heading, excerpt } = data;
-        callbacks.onPlacePicked?.({ selector, quote, heading, excerpt });
+        const { selector, quote, heading, excerpt, steps } = data;
+        callbacks.onPlacePicked?.({
+          selector,
+          quote,
+          heading,
+          excerpt,
+          ...(steps && { steps: steps as HtmlStep[] }),
+        });
         break;
       }
       case "anchor-cancelled":
@@ -379,7 +399,7 @@ export function useHtmlPreviewBridge(
         )
           return;
         pendingShow.current = null;
-        callbacks.onPlaceShown?.(data.found);
+        callbacks.onPlaceShown?.(data.found, data.restored);
         break;
       case "page-failed":
         if (session.pages.includes(data.path))
@@ -446,11 +466,19 @@ export function useHtmlPreviewBridge(
       picking.current = null;
       post({ type: "anchor-stop" });
     },
-    showPlace: ({ selector, quote }: { selector: string; quote: string }) => {
+    showPlace: ({
+      selector,
+      quote,
+      steps,
+    }: {
+      selector: string;
+      quote: string;
+      steps?: HtmlStep[] | undefined;
+    }) => {
       if (!session) return;
       const requestId = ++lastPlaceShown.current;
       pendingShow.current = { token: session.token, requestId };
-      post({ type: "anchor-show", requestId, selector, quote });
+      post({ type: "anchor-show", requestId, selector, quote, steps });
     },
     captureReadingPosition: () => {
       const target = iframe.current?.contentWindow;

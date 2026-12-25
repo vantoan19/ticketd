@@ -66,6 +66,8 @@ function startHtmlPreviewBridge({
     reportDestination();
     const path = pagePath(location.pathname);
     if (path && path !== lastPath) {
+      // Another page starts its own steps.
+      if (lastPath) places.forget();
       lastPath = path;
       send("location", { path, documentId });
     }
@@ -654,11 +656,14 @@ function startHtmlPreviewBridge({
         data.selector.length <= 8192 &&
         typeof data.quote === "string" &&
         data.quote.length <= 8192
-      )
-        send("anchor-shown", {
-          requestId: data.requestId,
-          found: places.show(data),
-        });
+      ) {
+        const { requestId, steps } = data;
+        if (Array.isArray(steps) && steps.length && steps.length <= 30)
+          places
+            .restore(data)
+            .then((result) => send("anchor-shown", { requestId, ...result }));
+        else send("anchor-shown", { requestId, found: places.show(data) });
+      }
     } else if (data.type === "save-reading-position") {
       const scroller = lastScrolledElement?.deref();
       savedReadingPosition = restoringReadingPosition ?? {

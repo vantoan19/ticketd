@@ -1,3 +1,4 @@
+import { fileLocatorSchema } from "@/lib/api/discussions";
 // @vitest-environment jsdom
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -251,4 +252,9 @@ test("coming back to a resolved discussion lists it, with or without a preview",
   render(<Harness places={null} />);
   act(() => returnToDiscussion({ sourceId: "f1", discussionId: "d1" }));
   expect(await screen.findByText("Delivery")).toBeTruthy();
+});
+
+test("the steps to a place survive reading the discussion", () => {
+  const place = { ...htmlPlace, steps: [{ selector: "body > button" }] };
+  expect(fileLocatorSchema().parse(place)).toEqual(place);
 });

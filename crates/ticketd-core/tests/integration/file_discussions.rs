@@ -4,8 +4,8 @@
 //! and bytes that were reviewed.
 
 use ticketd_core::{
-    AnchorState, Attachment, DiscussionSource, FileLocator, OutcomeTicket, Workspace, WriteRequest,
-    WriteResult,
+    AnchorState, Attachment, DiscussionSource, FileLocator, HtmlStep, OutcomeTicket, Workspace,
+    WriteRequest, WriteResult,
 };
 
 fn workspace() -> (tempfile::TempDir, Workspace) {
@@ -209,6 +209,7 @@ fn html_place() -> FileLocator {
         quote: "Retry automatically".into(),
         heading: "Delivery".into(),
         excerpt: "Retry automatically after three failures.".into(),
+        steps: Vec::new(),
     }
 }
 
@@ -237,6 +238,45 @@ fn a_pdf_and_an_html_location_keep_their_context_when_the_file_changes() {
 }
 
 #[test]
+fn an_html_location_keeps_the_steps_that_lead_to_it() {
+    let (_dir, mut workspace) = workspace();
+    let report = file(&mut workspace, "report.html", b"<p>Retry automatically</p>");
+    let step = HtmlStep {
+        selector: "body > button:nth-of-type(3)".into(),
+        value: None,
+        checked: None,
+    };
+    let mut place = html_place();
+    let FileLocator::HtmlPassage { steps, .. } = &mut place else {
+        unreachable!()
+    };
+    *steps = vec![step.clone()];
+    let started = workspace
+        .start_file_discussion(&report.id, None, &place, None, "Why?", None)
+        .unwrap();
+    let after = workspace.discussion(&started.id, 50, 0).unwrap().discussion;
+    assert_eq!(after.file.unwrap().pinned.locator, place);
+
+    // Without steps the place is written as it was before steps existed.
+    let plain = serde_json::to_value(html_place()).unwrap();
+    assert!(plain.get("steps").is_none());
+    assert_eq!(
+        serde_json::from_value::<FileLocator>(plain).unwrap(),
+        html_place()
+    );
+
+    let FileLocator::HtmlPassage { steps, .. } = &mut place else {
+        unreachable!()
+    };
+    *steps = vec![step; 31];
+    assert!(
+        workspace
+            .start_file_discussion(&report.id, None, &place, None, "Why?", None)
+            .is_err()
+    );
+}
+
+#[test]
 fn a_pdf_or_html_location_is_refused_when_it_cannot_name_a_place() {
     let (_dir, mut workspace) = workspace();
     let pdf = file(&mut workspace, "plan.pdf", b"%PDF-1.7");
@@ -251,6 +291,7 @@ fn a_pdf_or_html_location_is_refused_when_it_cannot_name_a_place() {
         quote: "Hi".into(),
         heading: String::new(),
         excerpt: String::new(),
+        steps: Vec::new(),
     };
     for (target, place) in [
         (&pdf, pdf_place(0)),

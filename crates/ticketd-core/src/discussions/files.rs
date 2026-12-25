@@ -15,6 +15,19 @@ use crate::{Attachment, AttachmentFamily, AttachmentKind, Error, Workspace};
 /// does not depend on the size the image is shown at.
 pub const REGION_SCALE: u32 = 10_000;
 
+/// One thing done on a previewed page: a control used, or the value a field was given.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HtmlStep {
+    pub selector: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub value: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub checked: Option<bool>,
+}
+
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A location inside a File. Later File types add their own kinds here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +59,13 @@ pub enum FileLocator {
         quote: String,
         heading: String,
         excerpt: String,
+        /// What was done on the page before the place was picked, repeated on return.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(
+            feature = "desktop-bindings",
+            ts(as = "Option<Vec<HtmlStep>>", optional)
+        )]
+        steps: Vec<HtmlStep>,
     },
     /// A moment of audio or video, or the range up to `end_ms`, from its start.
     Time {
@@ -191,6 +211,7 @@ fn find_file(conn: &Connection, id: &str) -> Result<Option<Attachment>, Error> {
     exists.then(|| read_attachment(conn, id)).transpose()
 }
 
+const STEP_LIMIT: usize = 30;
 const PATH_LIMIT: usize = 2_000;
 const QUOTE_LIMIT: usize = 2_000;
 const HEADING_LIMIT: usize = 300;
@@ -323,6 +344,7 @@ pub(super) fn check_place(
             quote,
             heading,
             excerpt,
+            steps,
         } => {
             if page.is_empty() || selector.is_empty() {
                 return Err(Error::FileLocation("name the page and the place in it"));
@@ -332,6 +354,16 @@ pub(super) fn check_place(
             within(quote, QUOTE_LIMIT)?;
             within(heading, HEADING_LIMIT)?;
             within(excerpt, EXCERPT_LIMIT)?;
+            if steps.len() > STEP_LIMIT {
+                return Err(Error::FileLocation("too many steps lead to this place"));
+            }
+            for step in steps {
+                if step.selector.is_empty() {
+                    return Err(Error::FileLocation("a step names no control"));
+                }
+                within(&step.selector, PATH_LIMIT)?;
+                within(step.value.as_deref().unwrap_or_default(), QUOTE_LIMIT)?;
+            }
             if !["html", "htm", "zip"]
                 .iter()
                 .any(|kind| extension.eq_ignore_ascii_case(kind))

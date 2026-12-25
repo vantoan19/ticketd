@@ -415,6 +415,8 @@ A comment thread on another record (format 17). The file has no text of its own;
 | `created_at`   | Required.                                                                                                                                                                                     |
 | `updated_at`   | Required. The later time wins.                                                                                                                                                                |
 
+A place in an HTML report may carry `steps`, what was done on the page before the place was picked, oldest first and at most 30: each has `selector`, and `value` for a field or `checked` for a checkbox or radio; neither marks a control that was used. Left out when there are none. A password or a chosen file is never written.
+
 On an `artifact`, `source` is the Artifact's GUID and both locations also carry `artifact`: `version_id` and `member`, the name of the File in that version. A discussion that arrives before its Artifact or version is kept and reads as unavailable until they do. A version a discussion is pinned to, or was first pinned to, is protected from cleanup, resolved or not.
 
 A comment or reply starts with the line `<!-- ticketd:comment -->`, then a header and the comment's Markdown: `id`, `parent` (the GUID of the comment in this file that it answers), `kind` (left out for a comment), `created_at`, `updated_at` and `agent`.
