@@ -25,6 +25,7 @@ import {
 } from "@/lib/api/describe-failure";
 import { useWrote } from "@/lib/workspace-reads";
 import { fileIcon, kindLabel, typeNames } from "./artifact-words";
+import "./artifacts.css";
 
 /** Save one File as a new Artifact, or as the next version of a related one. */
 export function SaveArtifactDialog({
