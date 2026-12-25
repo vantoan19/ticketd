@@ -332,6 +332,9 @@
 }
 
 /* A queued message with a recipient reads on one line: who it is for, then it. */
+.chat-queue[data-single]:has([data-to]) {
+  column-gap: 4px;
+}
 .chat-queue-main[data-to] {
   flex-direction: row;
   flex-wrap: wrap;

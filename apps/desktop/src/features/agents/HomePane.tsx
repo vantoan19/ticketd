@@ -99,13 +99,13 @@ export function HomePane({
       </h2>
       <AgentSwitch
         label={
-          <>
+          <span className="agent-home-head">
             <AgentFace agent={agent} size={20} />
             <Tooltip content={agent.name} overflowOnly>
               <span className="agent-home-name">{agent.name}</span>
             </Tooltip>
             <span className="agent-handle">@{agent.handle}</span>
-          </>
+          </span>
         }
         agents={agents ?? [agent]}
         current={agent}
