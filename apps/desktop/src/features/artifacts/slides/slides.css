@@ -41,9 +41,6 @@
 .slide-box {
   overflow: hidden;
 }
-.slide-box[data-geometry="ellipse"] {
-  border-radius: 50%;
-}
 .slide-picture {
   position: absolute;
   max-width: none;

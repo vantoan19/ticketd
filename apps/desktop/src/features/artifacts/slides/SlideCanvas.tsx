@@ -97,16 +97,12 @@ function Shape({
       ) : (
         <div
           className="slide-box"
-          data-geometry={shape.geometry}
           style={{
             ...fillStyle(shape.fill, deck),
             border: shape.line
               ? `${stroke}px solid ${shape.line.color}`
               : undefined,
-            borderRadius:
-              shape.geometry === "round_rect"
-                ? Math.min(width, height) / 6
-                : undefined,
+            borderRadius: corners(shape.geometry, width, height),
             transform: flip,
           }}
         >
@@ -116,6 +112,16 @@ function Shape({
       {shape.text && <Text text={shape.text} scale={scale} />}
     </div>
   );
+}
+
+/** A shape's own corners, which the file decides. */
+function corners(
+  geometry: DeckShape["geometry"],
+  width: number,
+  height: number,
+) {
+  if (geometry === "ellipse") return "50%";
+  return geometry === "round_rect" ? Math.min(width, height) / 6 : undefined;
 }
 
 function Picture({
