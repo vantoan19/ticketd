@@ -249,16 +249,18 @@ impl Chats {
         }
     }
 
-    pub(crate) fn notify_profiles_changed(&self, harness_id: &'static str) {
+    pub(crate) async fn notify_profiles_changed_async(&self, harness_id: &'static str) {
         if let Some(host) = self.started_host() {
-            host.monitor().notify_profiles_changed(harness_id);
+            host.monitor()
+                .notify_profiles_changed_async(harness_id)
+                .await;
         }
         self.wake_usage();
         crate::wake::CHANGED.notify();
     }
 
-    pub(crate) fn notify_codex_account_added(&self) {
-        self.notify_profiles_changed("codex");
+    pub(crate) async fn notify_codex_account_added_async(&self) {
+        self.notify_profiles_changed_async("codex").await;
     }
 
     pub(crate) fn track_profiles(

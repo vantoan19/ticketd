@@ -83,7 +83,21 @@ export function CodexSystemLogin({
   const [listFailed, setListFailed] = useState(false);
   const [adding, setAdding] = useState(false);
   const [addedMessage, setAddedMessage] = useState("");
+  const [activeChildSignIn, setActiveChildSignIn] = useState<string | null>(
+    null,
+  );
+  const onChildSignInBusyChange = useCallback(
+    (target: string, childBusy: boolean) => {
+      setActiveChildSignIn((current) =>
+        childBusy ? target : current === target ? null : current,
+      );
+    },
+    [],
+  );
+  const activeSignInTarget = busy ? "system" : activeChildSignIn;
+  const anySignInBusy = activeSignInTarget !== null;
   const addButton = useRef<HTMLButtonElement>(null);
+  const restoreAddFocusRef = useRef(false);
   const systemActions = useRef<HTMLButtonElement>(null);
   const accountButtons = useRef(new Map<string, HTMLButtonElement>());
   const installed = Boolean(agent);
@@ -112,7 +126,13 @@ export function CodexSystemLogin({
     [client],
   );
   useEffect(() => {
-    if (busy || !client.pendingCodexCleanup) return;
+    if (!adding && !anySignInBusy && restoreAddFocusRef.current) {
+      restoreAddFocusRef.current = false;
+      addButton.current?.focus();
+    }
+  }, [adding, anySignInBusy]);
+  useEffect(() => {
+    if (anySignInBusy || !client.pendingCodexCleanup) return;
     let current = true;
     void client.pendingCodexCleanup().then(
       (ids) => current && setCleanup(ids),
@@ -123,7 +143,7 @@ export function CodexSystemLogin({
     return () => {
       current = false;
     };
-  }, [client, busy, finishedAdds]);
+  }, [client, anySignInBusy, finishedAdds]);
   useEffect(() => {
     if (!installed) return;
     const controller = new AbortController();
@@ -280,7 +300,7 @@ export function CodexSystemLogin({
           type="button"
           variant="outline"
           size="sm"
-          disabled={!agent || busy}
+          disabled={!agent || anySignInBusy}
           aria-disabled={adding || undefined}
           aria-expanded={adding}
           onClick={() => {
@@ -355,7 +375,7 @@ export function CodexSystemLogin({
                       : "outline"
                   }
                   size="sm"
-                  disabled={busy && !canCancel}
+                  disabled={(busy && !canCancel) || (!busy && anySignInBusy)}
                   onClick={(event) => {
                     if (canCancel) void cancel();
                     else if (button === "Check again") void checkAgain();
@@ -377,7 +397,10 @@ export function CodexSystemLogin({
               <AccountMenu name="System login" triggerRef={systemActions}>
                 {defaultAction(null)}
                 {systemMenu && (
-                  <DropdownMenuItem onSelect={() => void signIn()}>
+                  <DropdownMenuItem
+                    disabled={anySignInBusy}
+                    onSelect={() => void signIn()}
+                  >
                     <LogIn aria-hidden />
                     Sign in again
                   </DropdownMenuItem>
@@ -395,7 +418,11 @@ export function CodexSystemLogin({
             readiness={profiles.get(account.id)?.status ?? undefined}
             isDefault={defaultAccount === account.id}
             defaultAction={defaultAction(account)}
-            removalDisabled={busy || savingDefault || removing}
+            removalDisabled={
+              savingDefault || removing || activeSignInTarget === account.id
+            }
+            otherSignInBusy={anySignInBusy && activeSignInTarget !== account.id}
+            onSignInBusyChange={onChildSignInBusyChange}
             removing={removing}
             onRemove={() => remove(account, index)}
             onButton={(button) => {
@@ -408,11 +435,13 @@ export function CodexSystemLogin({
           <AddCodexAccount
             accounts={accounts}
             refresh={refreshAccounts}
+            otherSignInBusy={anySignInBusy && activeSignInTarget !== "add"}
+            onSignInBusyChange={onChildSignInBusyChange}
             onSettled={() => setFinishedAdds((count) => count + 1)}
             onClose={(message) => {
+              restoreAddFocusRef.current = true;
               setAdding(false);
               setAddedMessage(message);
-              addButton.current?.focus();
             }}
           />
         )}
@@ -447,7 +476,7 @@ export function CodexSystemLogin({
             type="button"
             variant="ghost"
             size="compact"
-            disabled={removing || busy}
+            disabled={removing || anySignInBusy}
             onClick={() => void retryCleanup()}
           >
             Retry cleanup
@@ -508,6 +537,8 @@ function NamedCodexAccount({
   defaultAction,
   isDefault,
   removalDisabled,
+  otherSignInBusy,
+  onSignInBusyChange,
   removing,
   onRemove,
   onButton,
@@ -521,6 +552,8 @@ function NamedCodexAccount({
   defaultAction: React.ReactNode;
   isDefault: boolean;
   removalDisabled: boolean;
+  otherSignInBusy: boolean;
+  onSignInBusyChange: (target: string, busy: boolean) => void;
   removing: boolean;
   onRemove: () => Promise<void>;
   onButton: (button: HTMLButtonElement | null) => void;
@@ -540,14 +573,20 @@ function NamedCodexAccount({
         ? "Sign in"
         : "Sign in again";
   function signInAccount(opener?: HTMLButtonElement) {
-    void signIn(undefined, account.id).then((outcome) => {
-      if (
-        outcome === "signed_in" &&
-        opener &&
-        document.activeElement === opener
-      )
-        actions.current?.focus();
-    });
+    onSignInBusyChange(account.id, true);
+    void (async () => {
+      try {
+        const outcome = await signIn(undefined, account.id);
+        if (
+          outcome === "signed_in" &&
+          opener &&
+          document.activeElement === opener
+        )
+          actions.current?.focus();
+      } finally {
+        onSignInBusyChange(account.id, false);
+      }
+    })();
   }
   return (
     <SettingsRow
@@ -589,7 +628,7 @@ function NamedCodexAccount({
               variant="outline"
               size="sm"
               aria-label={`${label} for ${account.name}`}
-              disabled={busy && !canCancel}
+              disabled={(busy && !canCancel) || (!busy && otherSignInBusy)}
               onClick={(event) => {
                 if (canCancel) void cancel();
                 else signInAccount(event.currentTarget);
@@ -634,7 +673,10 @@ function NamedCodexAccount({
                 >
                   {defaultAction}
                   {label === "Sign in again" && (
-                    <DropdownMenuItem onSelect={() => signInAccount()}>
+                    <DropdownMenuItem
+                      disabled={busy || otherSignInBusy}
+                      onSelect={() => signInAccount()}
+                    >
                       <LogIn aria-hidden />
                       Sign in again
                     </DropdownMenuItem>
@@ -661,11 +703,15 @@ function NamedCodexAccount({
 function AddCodexAccount({
   accounts,
   refresh,
+  otherSignInBusy,
+  onSignInBusyChange,
   onSettled,
   onClose,
 }: {
   accounts: CodexAccount[];
   refresh: () => Promise<void>;
+  otherSignInBusy: boolean;
+  onSignInBusyChange: (target: string, busy: boolean) => void;
   onSettled: () => void;
   onClose: (message: string) => void;
 }) {
@@ -695,18 +741,24 @@ function AddCodexAccount({
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        if (!labelKey || conflict || busy) return;
+        if (!labelKey || conflict || busy || otherSignInBusy) return;
         field.current?.focus();
-        void signIn(name.trim()).then((result) => {
-          onSettled();
-          if (result === "signed_in") {
-            onClose("Codex account added.");
-          } else if (result === "name_in_use") {
-            setRejection({ key: labelKey, accounts });
-          } else if (result === "canceled") {
-            onClose("Sign-in canceled.");
+        onSignInBusyChange("add", true);
+        void (async () => {
+          try {
+            const result = await signIn(name.trim());
+            onSettled();
+            if (result === "signed_in") {
+              onClose("Codex account added.");
+            } else if (result === "name_in_use") {
+              setRejection({ key: labelKey, accounts });
+            } else if (result === "canceled") {
+              onClose("Sign-in canceled.");
+            }
+          } finally {
+            onSignInBusyChange("add", false);
           }
-        });
+        })();
       }}
     >
       <SettingsRow
@@ -752,7 +804,7 @@ function AddCodexAccount({
             <Button
               type="submit"
               size="sm"
-              disabled={busy || !labelKey || conflict}
+              disabled={busy || otherSignInBusy || !labelKey || conflict}
             >
               Sign in
             </Button>

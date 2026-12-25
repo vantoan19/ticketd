@@ -131,6 +131,7 @@ export type PickerHarness = {
   id: string;
   markId?: string | undefined;
   name: string;
+  status?: HarnessStatus["status"] | undefined;
   /** The one word said when it isn't ready ("Not signed in"). */
   word?: string | null;
   ready: boolean;
@@ -140,6 +141,7 @@ const pickerHarness = (status: HarnessStatus): PickerHarness => ({
   id: status.id,
   markId: status.mark_id,
   name: status.name,
+  status: status.status,
   word: status.word?.word ?? null,
   ready: status.usable,
 });
@@ -396,7 +398,9 @@ export function HarnessPicker({
   const modelLabel = shown ? modelNameOf(shown) : "";
   const effortLabel = efforts.find((option) => option.id === effortId)?.label;
   const availability =
-    !locked && harness && !harness.ready ? harness.word : null;
+    !locked && harness && !harness.ready && !(stale && modelLabel)
+      ? harness.word
+      : null;
   const showTriggerUsage =
     !availability &&
     Boolean(usageSummary) &&
@@ -415,7 +419,18 @@ export function HarnessPicker({
     ? harnesses.filter((item) => item.id === harnessId)
     : harnesses;
   const tab = tabs.find((item) => item.id === viewed) ?? harness;
-  const showingNotice = Boolean(tab && !tab.ready && notice);
+  const choose = (id: string) => {
+    setViewed(id);
+    if (!locked) onHarness?.(id);
+  };
+  const noticeContent =
+    tab && !tab.ready && notice
+      ? notice(tab.id, (id) => {
+          choose(id);
+          setOpen(false);
+        })
+      : null;
+  const showingNotice = Boolean(noticeContent);
   const searchDisabled = showingNotice || loading;
   const trimmedQuery = query.trim();
   const searching = trimmedQuery !== "";
@@ -479,10 +494,6 @@ export function HarnessPicker({
           })),
         ];
 
-  const choose = (id: string) => {
-    setViewed(id);
-    if (!locked) onHarness?.(id);
-  };
   const selectSearchHit = (hit: SearchHit) => {
     if (!hit.selectable) return;
     setViewed(hit.harnessId);
@@ -554,10 +565,14 @@ export function HarnessPicker({
     !showingNotice &&
     !stale &&
     (usageSummary?.tone === "warning" || usageSummary?.tone === "limit");
+  const noticeFooterText =
+    tab?.status === "not_signed_in"
+      ? "Local sign-in required"
+      : (tab?.word ?? "Unavailable");
   const footerText = loading
     ? (empty ?? `Asking ${harness?.name ?? "it"} for its models…`)
     : showingNotice
-      ? "Local sign-in required"
+      ? noticeFooterText
       : stale
         ? "Confirming models… cached snapshot ready"
         : footerNote
@@ -829,11 +844,8 @@ export function HarnessPicker({
                 "aria-labelledby": tab ? tabId(tab.id) : undefined,
               })}
             >
-              {showingNotice && tab && notice ? (
-                notice(tab.id, (id) => {
-                  choose(id);
-                  setOpen(false);
-                })
+              {noticeContent ? (
+                noticeContent
               ) : loading ? (
                 <div
                   className="chat-picker-skeleton-pane"

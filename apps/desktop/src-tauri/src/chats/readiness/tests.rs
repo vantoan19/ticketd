@@ -1259,7 +1259,7 @@ async fn notify_codex_account_added_registers_profile_in_monitor_and_wakes_usage
     wake.borrow_and_update();
 
     *lock(&adapter.profiles) = Some((vec![added_acct], None));
-    chats.notify_codex_account_added();
+    chats.notify_codex_account_added_async().await;
 
     assert!(wake.has_changed().unwrap());
     assert!(

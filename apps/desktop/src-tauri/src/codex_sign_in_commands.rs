@@ -12,12 +12,59 @@ use crate::chat_commands::ChatBridge;
 use crate::chats::ChatFailure;
 use crate::chats::{Chats, HarnessReadiness};
 
-type ActiveAttempt = (Uuid, Option<oneshot::Sender<()>>);
+struct ActiveAttempt {
+    attempt: Uuid,
+    target_account_id: Option<Uuid>,
+    cancel: Option<oneshot::Sender<()>>,
+}
 
 #[derive(Default)]
 struct SignInGate {
     active: Option<ActiveAttempt>,
-    removing: bool,
+    removing: HashSet<Uuid>,
+}
+
+impl SignInGate {
+    fn try_begin_sign_in(
+        &mut self,
+        attempt: Uuid,
+        target_account_id: Option<Uuid>,
+        cancel: oneshot::Sender<()>,
+    ) -> Result<(), &'static str> {
+        if self.active.is_some() || target_account_id.is_some_and(|id| self.removing.contains(&id))
+        {
+            return Err("A Codex sign-in or account removal is already in progress.");
+        }
+        self.active = Some(ActiveAttempt {
+            attempt,
+            target_account_id,
+            cancel: Some(cancel),
+        });
+        Ok(())
+    }
+
+    fn try_begin_remove(&mut self, account_id: Uuid) -> Result<(), &'static str> {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| active.target_account_id == Some(account_id))
+        {
+            return Err("Finish or cancel Codex sign-in before removing an account.");
+        }
+        if !self.removing.insert(account_id) {
+            return Err("Another Codex account removal is already in progress.");
+        }
+        Ok(())
+    }
+
+    fn cancel_attempt(&mut self, attempt: Uuid) {
+        if let Some(active) = self.active.as_mut()
+            && active.attempt == attempt
+            && let Some(send) = active.cancel.take()
+        {
+            let _ = send.send(());
+        }
+    }
 }
 
 #[derive(Default)]
@@ -38,7 +85,7 @@ impl Drop for SignInLease<'_> {
     }
 }
 
-struct RemovingLease<'a>(&'a CodexSignInState);
+struct RemovingLease<'a>(&'a CodexSignInState, Uuid);
 
 impl Drop for RemovingLease<'_> {
     fn drop(&mut self) {
@@ -46,7 +93,8 @@ impl Drop for RemovingLease<'_> {
             .gate
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .removing = false;
+            .removing
+            .remove(&self.1);
     }
 }
 
@@ -94,10 +142,8 @@ pub async fn codex_sign_in(
     let (send, cancel) = oneshot::channel();
     {
         let mut gate = state.gate.lock().unwrap_or_else(PoisonError::into_inner);
-        if gate.active.is_some() || gate.removing {
-            return Err("A Codex sign-in or account removal is already in progress.".to_owned());
-        }
-        gate.active = Some((attempt, Some(send)));
+        gate.try_begin_sign_in(attempt, account_id, send)
+            .map_err(str::to_owned)?;
     }
     let _lease = SignInLease(&state);
     progress
@@ -138,14 +184,25 @@ pub async fn codex_sign_in(
             check.removed = !matches!(result, Ok(CodexSignIn::SignedIn))
                 && !matches!(accounts.get(id), Ok(Some(_)));
             if matches!(result, Ok(CodexSignIn::SignedIn)) {
+                bridge
+                    .chats()
+                    .evict_target(ticketd_chat_host::HarnessTarget::profile("codex", id))
+                    .await;
                 crate::wake::CHANGED.notify();
             }
             return result.map_err(|_| "Could not restore the original Codex account.".to_owned());
         }
         let _check = LoginCheck::pause(bridge.chats(), Some(id));
-        Ok(accounts
+        let outcome = accounts
             .sign_in_again(adapter, id, cancel, open_browser)
-            .await)
+            .await;
+        if outcome == CodexSignIn::SignedIn {
+            bridge
+                .chats()
+                .evict_target(ticketd_chat_host::HarnessTarget::profile("codex", id))
+                .await;
+        }
+        Ok(outcome)
     } else if let Some(name) = name {
         let accounts =
             CodexAccounts::local().ok_or("Could not find the local Codex accounts folder.")?;
@@ -160,12 +217,19 @@ pub async fn codex_sign_in(
                 }
             })?;
         if outcome == CodexSignIn::SignedIn {
-            bridge.chats().notify_codex_account_added();
+            bridge.chats().notify_codex_account_added_async().await;
         }
         Ok(outcome)
     } else {
         let _check = LoginCheck::pause(bridge.chats(), None);
-        Ok(adapter.sign_in(cancel, open_browser).await)
+        let outcome = adapter.sign_in(cancel, open_browser).await;
+        if outcome == CodexSignIn::SignedIn {
+            bridge
+                .chats()
+                .evict_target(ticketd_chat_host::HarnessTarget::system("codex"))
+                .await;
+        }
+        Ok(outcome)
     }
 }
 
@@ -221,15 +285,9 @@ pub async fn codex_remove_account(
 ) -> Result<(), &'static str> {
     {
         let mut gate = state.gate.lock().unwrap_or_else(PoisonError::into_inner);
-        if gate.active.is_some() {
-            return Err("Finish or cancel Codex sign-in before removing an account.");
-        }
-        if gate.removing {
-            return Err("Another Codex account removal is already in progress.");
-        }
-        gate.removing = true;
+        gate.try_begin_remove(account_id)?;
     }
-    let _removing = RemovingLease(&state);
+    let _removing = RemovingLease(&state, account_id);
     let accounts = local_accounts()?;
     let chats = bridge.chats();
     let mut check = LoginCheck::pause(chats.clone(), Some(account_id));
@@ -280,12 +338,60 @@ pub async fn codex_account_ready(
 
 #[tauri::command]
 pub fn codex_cancel_sign_in(state: State<'_, CodexSignInState>, attempt: Uuid) {
-    let mut gate = state.gate.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((id, send)) = gate.active.as_mut()
-        && *id == attempt
-        && let Some(send) = send.take()
-    {
-        let _ = send.send(());
+    state
+        .gate
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .cancel_attempt(attempt);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sign_in_gate_scopes_removal_to_active_target_and_blocks_second_sign_in() {
+        let account_a = Uuid::new_v4();
+        let account_b = Uuid::new_v4();
+        let (send_a, _rx_a) = oneshot::channel();
+        let (send_b, _rx_b) = oneshot::channel();
+        let state = CodexSignInState::default();
+
+        {
+            let mut gate = state.gate.lock().unwrap();
+            assert!(
+                gate.try_begin_sign_in(Uuid::new_v4(), Some(account_a), send_a)
+                    .is_ok()
+            );
+            assert!(
+                gate.try_begin_sign_in(Uuid::new_v4(), Some(account_b), send_b)
+                    .is_err(),
+                "second concurrent sign-in must be rejected"
+            );
+            assert!(
+                gate.try_begin_remove(account_a).is_err(),
+                "removing the account currently signing in must be rejected"
+            );
+            assert!(
+                gate.try_begin_remove(account_b).is_ok(),
+                "removing an unrelated account during sign-in must succeed"
+            );
+            assert!(
+                gate.try_begin_remove(account_b).is_err(),
+                "duplicate removal of the same account must be rejected"
+            );
+        }
+        drop(RemovingLease(&state, account_b));
+        drop(SignInLease(&state));
+
+        // During system sign-in, removing a named account is allowed.
+        let (send_sys, _rx_sys) = oneshot::channel();
+        let mut gate = state.gate.lock().unwrap();
+        assert!(
+            gate.try_begin_sign_in(Uuid::new_v4(), None, send_sys)
+                .is_ok()
+        );
+        assert!(gate.try_begin_remove(account_a).is_ok());
     }
 }
 

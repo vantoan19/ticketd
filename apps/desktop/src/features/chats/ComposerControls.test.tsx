@@ -778,3 +778,59 @@ test("NewChatControls holds slot geometry inside 300 ms without skeleton fill an
   act(() => vi.advanceTimersByTime(1));
   expect(screen.getByText("Checking harnesses…")).toBeTruthy();
 });
+
+test.each([
+  {
+    status: "not_signed_in" as const,
+    word: "Not signed in",
+    expected: "Local sign-in required",
+  },
+  {
+    status: "not_installed" as const,
+    word: "Not installed",
+    expected: "Not installed",
+  },
+  {
+    status: "incompatible" as const,
+    word: "Update required",
+    expected: "Update required",
+  },
+  {
+    status: "unavailable" as const,
+    word: "Unavailable",
+    expected: "Unavailable",
+  },
+])(
+  "unready footer copy reflects $status rather than hardcoding sign-in",
+  ({ status, word, expected }) => {
+    render(
+      <HarnessPicker
+        harnesses={[
+          {
+            id: "codex",
+            name: "Codex",
+            status,
+            word,
+            ready: false,
+          },
+        ]}
+        harnessId="codex"
+        locked={false}
+        onHarness={() => {}}
+        models={[]}
+        model={null}
+        efforts={[]}
+        effort={null}
+        onModel={() => {}}
+        onEffort={() => {}}
+        changeable={false}
+        notice={() => <p>Notice body</p>}
+        inputRef={createRef<HTMLTextAreaElement>()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: `Codex, ${word}` }));
+    const footer = document.querySelector(".chat-picker-footer-text");
+    expect(footer?.textContent).toBe(expected);
+  },
+);

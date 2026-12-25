@@ -674,3 +674,96 @@ it("announces scoped named usage from monotonic snapshots and skips invalidated 
   expect(status.textContent).toContain("Invalidated, Sign-in not checked.");
   expect(status.textContent).toContain("System login, Sign-in not checked.");
 });
+
+it("disables colliding sign-in actions during named OAuth while allowing unrelated removal", async () => {
+  const client = createMockChatClient();
+  const codex = (await client.harnesses()).find(
+    (agent) => agent.id === "codex",
+  );
+  if (!codex) throw new Error("Expected a Codex fixture");
+  const accountA = {
+    id: "00000000-0000-4000-8000-000000000001",
+    name: "Account A",
+  };
+  const accountB = {
+    id: "00000000-0000-4000-8000-000000000002",
+    name: "Account B",
+  };
+  vi.spyOn(client, "codexAccounts").mockResolvedValue([accountA, accountB]);
+  vi.spyOn(client, "codexDefaultAccount").mockResolvedValue(null);
+  client.trackCodexAccounts = async () => [
+    {
+      harness_id: "codex",
+      account_id: accountA.id,
+      status: {
+        ...codex,
+        account_id: accountA.id,
+        status: "not_signed_in",
+        usable: false,
+      },
+      removed: false,
+    },
+    {
+      harness_id: "codex",
+      account_id: accountB.id,
+      status: {
+        ...codex,
+        account_id: accountB.id,
+        status: "not_signed_in",
+        usable: false,
+      },
+      removed: false,
+    },
+  ];
+  const signInPending = deferred<"signed_in">();
+  vi.spyOn(client, "signInToCodex").mockReturnValue(signInPending.promise);
+
+  render(
+    <ChatClientContext.Provider value={client}>
+      <CodexSystemLogin agent={codex} checkAgain={() => {}} />
+    </ChatClientContext.Provider>,
+  );
+
+  const signInA = await screen.findByRole("button", {
+    name: "Sign in for Account A",
+  });
+  const signInB = await screen.findByRole("button", {
+    name: "Sign in for Account B",
+  });
+  const addAccount = screen.getByRole("button", { name: "Add account" });
+
+  fireEvent.click(signInA);
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Cancel sign-in for Account A" }),
+    ).toBeTruthy(),
+  );
+  expect(addAccount.hasAttribute("disabled")).toBe(true);
+  expect(signInB.hasAttribute("disabled")).toBe(true);
+
+  const actionsA = screen.getByRole("button", {
+    name: "Actions for Account A",
+  });
+  fireEvent.keyDown(actionsA, { key: "ArrowDown" });
+  const removeA = await screen.findByRole("menuitem", {
+    name: "Remove account",
+  });
+  expect(removeA.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.keyDown(removeA, { key: "Escape" });
+
+  const actionsB = screen.getByRole("button", {
+    name: "Actions for Account B",
+  });
+  fireEvent.keyDown(actionsB, { key: "ArrowDown" });
+  const removeB = await screen.findByRole("menuitem", {
+    name: "Remove account",
+  });
+  expect(removeB.getAttribute("aria-disabled")).toBeNull();
+  fireEvent.keyDown(removeB, { key: "Escape" });
+
+  await act(async () => {
+    signInPending.resolve("signed_in");
+  });
+  await waitFor(() => expect(addAccount.hasAttribute("disabled")).toBe(false));
+  expect(signInB.hasAttribute("disabled")).toBe(false);
+});

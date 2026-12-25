@@ -197,12 +197,23 @@ export function resolveNewChatSelection({
   catalog,
   pick,
   usable,
+  coldPending = false,
 }: {
   catalog: SelectionCatalog | null | undefined;
   pick: Pick;
   usable: boolean;
+  coldPending?: boolean;
 }): NewChatSelection {
   if (!usable) {
+    if (coldPending && catalog?.stale && catalog.options) {
+      return {
+        offered: catalog.options,
+        optionsReady: false,
+        loading: false,
+        stale: true,
+        pick: startPick(catalog.options, pick),
+      };
+    }
     return {
       offered: undefined,
       optionsReady: true,

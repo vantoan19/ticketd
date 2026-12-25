@@ -624,9 +624,12 @@ function createHarnessStore(client: ChatClient) {
           for (const status of harnesses) {
             if (pushedDuringBatch.has(status.id)) continue;
             const entry = entryFor(status.id);
-            // A real hydrated snapshot (target_seq > 0) that arrived mid-batch wins over the batch reply.
+            // A real hydrated snapshot (target_seq > 0) that arrived mid-batch wins over
+            // the batch reply, unless it is only a pending cold-paint cache entry with no status.
             if (
-              entry.targetSeq > Math.max(0, startTargetSeq.get(status.id) ?? -1)
+              entry.targetSeq >
+                Math.max(0, startTargetSeq.get(status.id) ?? -1) &&
+              !(entry.status === null && entry.catalog.stale)
             ) {
               continue;
             }

@@ -201,3 +201,115 @@ test("cross-harness search uses the default named Codex account catalog when ano
   );
   expect(screen.queryByRole("radio", { name: /System Only Model/ })).toBeNull();
 });
+
+test("cold-paint stale snapshot renders cached model and effort immediately while Send stays disabled", async () => {
+  localStorage.setItem("ticketd.chat-harness", "antigravity");
+  const base = createMockChatClient();
+  let resolveHarnesses!: (
+    value: Awaited<ReturnType<ChatClient["harnesses"]>>,
+  ) => void;
+  const harnessesPending = new Promise<
+    Awaited<ReturnType<ChatClient["harnesses"]>>
+  >((resolve) => {
+    resolveHarnesses = resolve;
+  });
+  const client: ChatClient = {
+    ...base,
+    harnesses: () => harnessesPending,
+    harnessSnapshots: async () => [
+      {
+        seq: 1,
+        target_seq: 1,
+        harness_id: "antigravity",
+        status: null,
+        usage_generation: 0,
+        usage: null,
+        catalog: {
+          options: {
+            harness_id: "antigravity",
+            models: [
+              {
+                id: "gemini-3",
+                label: "Gemini 3",
+                is_default: true,
+                allowed: true,
+                efforts: [
+                  {
+                    id: "medium",
+                    label: "Medium",
+                    is_default: true,
+                    allowed: true,
+                  },
+                  {
+                    id: "high",
+                    label: "High",
+                    is_default: false,
+                    allowed: true,
+                  },
+                ],
+              },
+            ],
+          },
+          error: null,
+          stale: true,
+          version: "1.6",
+        },
+        paused: false,
+        removed: false,
+      },
+    ],
+    harnessOptions: async () => ({
+      harness_id: "antigravity",
+      models: [
+        {
+          id: "gemini-3",
+          label: "Gemini 3",
+          is_default: true,
+          allowed: true,
+          efforts: [
+            { id: "medium", label: "Medium", is_default: true, allowed: true },
+          ],
+        },
+      ],
+    }),
+  };
+
+  renderNewChat(client);
+  const trigger = await screen.findByRole("button", {
+    name: /Antigravity, model Gemini 3, effort Medium/,
+  });
+  expect(screen.queryByText("Checking harnesses…")).toBeNull();
+
+  const input = screen.getByRole("textbox", {
+    name: "Describe a task or ask a question",
+  });
+  fireEvent.change(input, { target: { value: "Hello" } });
+  expect(
+    screen.getByRole("button", { name: "Start Chat" }).hasAttribute("disabled"),
+  ).toBe(true);
+
+  fireEvent.click(trigger);
+  expect(
+    await screen.findByText("Confirming models… cached snapshot ready"),
+  ).toBeTruthy();
+  expect(screen.getByText("v1.6")).toBeTruthy();
+  expect(screen.getByRole("radio", { name: /Gemini 3/ })).toBeTruthy();
+  expect(screen.getByRole("slider", { name: "Effort" })).toBeTruthy();
+
+  resolveHarnesses([
+    {
+      id: "antigravity",
+      name: "Antigravity",
+      status: "ready",
+      usable: true,
+      supports_usage: true,
+    },
+  ]);
+  await waitFor(() =>
+    expect(
+      screen
+        .getByRole("button", { name: "Start Chat" })
+        .hasAttribute("disabled"),
+    ).toBe(false),
+  );
+});

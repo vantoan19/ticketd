@@ -1,5 +1,5 @@
 import { linksOf } from "@/features/chats/composer-mentions";
-import type { LinkRef } from "@/features/chats/client";
+import type { HarnessStatus, LinkRef } from "@/features/chats/client";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { describeFailure, sentence } from "@/lib/api/describe-failure";
 import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
@@ -455,7 +455,34 @@ export function NewChat({
       current = false;
     };
   }, [client, folder, initialFolder]);
-  const found = harnesses ?? [];
+  const coldPendingHarnesses: HarnessStatus[] = !harnesses
+    ? Array.from(targets.values())
+        .filter(
+          (target) =>
+            !target.accountId &&
+            target.catalog.phase === "done" &&
+            target.catalog.stale &&
+            Boolean(target.catalog.options),
+        )
+        .map((target) => ({
+          id: target.harnessId,
+          name:
+            target.harnessId === "claude-code"
+              ? "Claude Code"
+              : target.harnessId === "codex"
+                ? "Codex"
+                : target.harnessId === "antigravity"
+                  ? "Antigravity"
+                  : target.harnessId,
+          status: "unknown" as const,
+          usable: false,
+          problem: null,
+          supports_usage: false,
+          word: { word: "Checking", dot: false },
+        }))
+    : [];
+  const isColdPending = !harnesses && coldPendingHarnesses.length > 0;
+  const found = harnesses ?? coldPendingHarnesses;
   const [accountCatalog, setAccountCatalog] = useState<{
     accounts: CodexAccount[];
     defaultAccount: string | null;
@@ -465,7 +492,7 @@ export function NewChat({
     useState<ChatFailureNotice | null>(null);
   const accounts = accountCatalog?.accounts ?? [];
   const defaultAccount = accountCatalog?.defaultAccount;
-  const hasCodex = found.some((item) => item.id === "codex");
+  const hasCodex = (harnesses ?? []).some((item) => item.id === "codex");
   // An automatic probe keeps the pending request's harness until a choice is made.
   const selectedHarness = harnessId || pendingCreate?.request.harness_id;
   const remembered = rememberedHarness();
@@ -570,16 +597,24 @@ export function NewChat({
     };
   }, [client, hasCodex, seenFocus, accountCatalogRequest]);
   const usableHarness = ready ? harness?.id : undefined;
-  const catalog = useHarnessOptions(usableHarness, accountId ?? undefined, {
+  const catalog = useHarnessOptions(pickedHarness, accountId ?? undefined, {
     enabled: Boolean(usableHarness),
     focusKey: seenFocus,
   });
   const recheckHarnesses = () => {
+    const targetHarness = pickedHarness;
+    const targetAccount = accountId ?? undefined;
     void checkAgain().then(() => {
-      if (usableHarness)
-        void store.ensureOptions(usableHarness, accountId ?? undefined, {
+      if (!targetHarness) return;
+      const latest = store.getTarget(targetHarness, targetAccount);
+      if (
+        latest?.status?.usable &&
+        (latest.catalog.phase !== "done" || latest.catalog.stale)
+      ) {
+        void store.ensureOptions(targetHarness, targetAccount, {
           force: true,
         });
+      }
     });
   };
   // The last pick for this harness target while it still offers it, else its
@@ -610,6 +645,7 @@ export function NewChat({
           rememberedPick(pickedHarness, accountId))
         : NO_PICK,
     usable: Boolean(usableHarness),
+    coldPending: isColdPending,
   });
   const usageModel = resolvedModel(offered?.models, pick.model);
   const activeTarget = pickedHarness

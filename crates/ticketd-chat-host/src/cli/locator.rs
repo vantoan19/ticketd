@@ -400,6 +400,7 @@ struct LocatorState {
     applied_refresh_seq: u64,
     versions: Vec<CachedVersionEntry>,
     picker_metadata: HashMap<String, LoadedPickerMetadata>,
+    picker_metadata_seq: HashMap<String, u64>,
 }
 
 /// Deep module centralizing Harness CLI discovery, executable fingerprinting,
@@ -738,10 +739,40 @@ impl Locator {
         version: Option<String>,
         options: HarnessOptions,
     ) {
+        let seq = {
+            let state = lock(&self.state);
+            state
+                .picker_metadata_seq
+                .get(harness_id)
+                .copied()
+                .unwrap_or(0)
+                .wrapping_add(1)
+        };
+        self.save_picker_metadata_sequenced_async(harness_id, seq, version, options)
+            .await;
+    }
+
+    /// Stores a live non-sensitive picker metadata snapshot only if `seq` is strictly
+    /// newer than the last applied sequence for `harness_id`.
+    pub async fn save_picker_metadata_sequenced_async(
+        self: &Arc<Self>,
+        harness_id: &'static str,
+        seq: u64,
+        version: Option<String>,
+        options: HarnessOptions,
+    ) {
         let snapshot =
             PickerMetadataSnapshot::from_options(harness_id, version.as_deref(), &options);
         {
             let mut state = lock(&self.state);
+            if state
+                .picker_metadata_seq
+                .get(harness_id)
+                .is_some_and(|&applied| seq <= applied)
+            {
+                return;
+            }
+            state.picker_metadata_seq.insert(harness_id.to_owned(), seq);
             state.picker_metadata.insert(
                 harness_id.to_owned(),
                 LoadedPickerMetadata {
@@ -751,6 +782,54 @@ impl Locator {
             );
         }
         self.persist_async().await;
+    }
+
+    /// Advances the applied sequence for `harness_id` and invalidates any cached metadata
+    /// snapshot (`remove_from_disk` drops it from disk; otherwise it stays marked `stale`).
+    pub async fn invalidate_picker_metadata_async(
+        self: &Arc<Self>,
+        harness_id: &'static str,
+        seq: u64,
+        remove_from_disk: bool,
+    ) {
+        let mut should_persist = false;
+        {
+            let mut state = lock(&self.state);
+            if state
+                .picker_metadata_seq
+                .get(harness_id)
+                .is_some_and(|&applied| seq <= applied)
+            {
+                return;
+            }
+            state.picker_metadata_seq.insert(harness_id.to_owned(), seq);
+            if remove_from_disk {
+                should_persist = state.picker_metadata.remove(harness_id).is_some();
+            } else if let Some(entry) = state.picker_metadata.get_mut(harness_id) {
+                entry.stale = true;
+            }
+        }
+        if should_persist {
+            self.persist_async().await;
+        }
+    }
+
+    /// Synchronously fences out older in-flight metadata writes and marks any cached
+    /// entry for `harness_id` stale.
+    pub fn advance_picker_metadata_seq(&self, harness_id: &str, seq: u64) {
+        let mut state = lock(&self.state);
+        let applied = state
+            .picker_metadata_seq
+            .get(harness_id)
+            .copied()
+            .unwrap_or(0);
+        if seq <= applied {
+            return;
+        }
+        state.picker_metadata_seq.insert(harness_id.to_owned(), seq);
+        if let Some(entry) = state.picker_metadata.get_mut(harness_id) {
+            entry.stale = true;
+        }
     }
 
     async fn persist_async(self: &Arc<Self>) {
@@ -1466,6 +1545,89 @@ mod tests {
             .save_picker_metadata_async("codex", Some("0.177.4".into()), options)
             .await;
         assert!(!second.picker_metadata("codex").unwrap().stale);
+    }
+
+    #[tokio::test]
+    async fn sequenced_picker_metadata_drops_stale_writes_and_honors_invalidations() {
+        let root = tempfile::tempdir().unwrap();
+        let cache_dir = root.path().join("cache");
+        let locator = Arc::new(Locator::with_cache_dir(Some(cache_dir.clone())));
+        let make_opts = |id: &str| HarnessOptions {
+            models: vec![ModelChoice {
+                model: SettingOption {
+                    id: id.into(),
+                    label: id.into(),
+                    description: None,
+                    is_default: true,
+                    resolved: None,
+                    permission: None,
+                    allowed: true,
+                },
+                efforts: Vec::new(),
+                runs_as: None,
+            }],
+            model_list_error: None,
+            permission: None,
+        };
+
+        // Newer seq=2 wins over delayed seq=1 in both memory and persisted disk cache.
+        locator
+            .save_picker_metadata_sequenced_async(
+                "codex",
+                2,
+                Some("2.0.0".into()),
+                make_opts("v2-model"),
+            )
+            .await;
+        locator
+            .save_picker_metadata_sequenced_async(
+                "codex",
+                1,
+                Some("1.0.0".into()),
+                make_opts("v1-model"),
+            )
+            .await;
+        let current = locator.picker_metadata("codex").unwrap();
+        assert_eq!(current.snapshot.version.as_deref(), Some("2.0.0"));
+        assert_eq!(current.snapshot.models[0].id, "v2-model");
+        let reloaded = Locator::with_cache_dir(Some(cache_dir.clone()));
+        assert_eq!(
+            reloaded.picker_metadata("codex").unwrap().snapshot.models[0].id,
+            "v2-model"
+        );
+
+        // Sync advance marks stale and blocks seq=2/3 writes below seq=4.
+        locator.advance_picker_metadata_seq("codex", 4);
+        assert!(locator.picker_metadata("codex").unwrap().stale);
+        locator
+            .save_picker_metadata_sequenced_async(
+                "codex",
+                3,
+                Some("3.0.0".into()),
+                make_opts("v3-model"),
+            )
+            .await;
+        assert_eq!(
+            locator.picker_metadata("codex").unwrap().snapshot.models[0].id,
+            "v2-model"
+        );
+
+        // Invalidation with remove_from_disk=true deletes memory + disk and rejects older seq=4.
+        locator
+            .invalidate_picker_metadata_async("codex", 5, true)
+            .await;
+        assert!(locator.picker_metadata("codex").is_none());
+        locator
+            .save_picker_metadata_sequenced_async(
+                "codex",
+                4,
+                Some("4.0.0".into()),
+                make_opts("v4-model"),
+            )
+            .await;
+        assert!(locator.picker_metadata("codex").is_none());
+        let after_uninstall = Locator::with_cache_dir(Some(cache_dir));
+        assert!(after_uninstall.picker_metadata("codex").is_none());
     }
 
     #[tokio::test]

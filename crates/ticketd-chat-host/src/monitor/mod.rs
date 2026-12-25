@@ -501,6 +501,7 @@ impl TargetSlot {
 
 struct MonitorState {
     seq: u64,
+    next_metadata_seq: u64,
     slots: HashMap<HarnessTarget, TargetSlot>,
     last_installations: HashMap<&'static str, InstallationIdentity>,
     installations: HashMap<&'static str, InstallationCheck>,
@@ -516,6 +517,7 @@ impl Default for MonitorState {
     fn default() -> Self {
         Self {
             seq: 0,
+            next_metadata_seq: 0,
             slots: HashMap::new(),
             last_installations: HashMap::new(),
             installations: HashMap::new(),
@@ -530,6 +532,11 @@ impl Default for MonitorState {
 }
 
 impl MonitorState {
+    fn next_metadata_seq(&mut self) -> u64 {
+        self.next_metadata_seq = self.next_metadata_seq.wrapping_add(1);
+        self.next_metadata_seq
+    }
+
     fn record_snapshot(
         &mut self,
         target: HarnessTarget,
@@ -562,7 +569,7 @@ impl MonitorState {
         preserve_install_check_id: Option<u64>,
         snapshots: &broadcast::Sender<HarnessSnapshot>,
         now: Instant,
-    ) {
+    ) -> Option<u64> {
         let system = HarnessTarget::system(harness_id);
         self.slots.entry(system).or_default();
         let targets: Vec<HarnessTarget> = self
@@ -571,6 +578,7 @@ impl MonitorState {
             .copied()
             .filter(|t| t.harness_id == harness_id)
             .collect();
+        let mut system_metadata_seq = None;
         for target in targets {
             let preserve = self.slots.get(&target).is_some_and(|slot| {
                 preserve_target.is_some_and(|(t, g)| t == target && slot.readiness_gen == g)
@@ -583,16 +591,21 @@ impl MonitorState {
             if let Some(slot) = self.slots.get_mut(&target) {
                 if preserve {
                     slot.reset_preserving_active_probe();
+                    if target.profile_id.is_none() {
+                        system_metadata_seq = Some(self.next_metadata_seq());
+                    }
                 } else {
                     let (paused, removed) = (slot.paused, slot.removed);
                     slot.reset_all(paused, removed);
                     if target.profile_id.is_none() {
                         slot.observed_version = None;
+                        system_metadata_seq = Some(self.next_metadata_seq());
                     }
                     self.record_snapshot(target, snapshots, now);
                 }
             }
         }
+        system_metadata_seq
     }
 
     fn reconcile_profiles_catalog(
@@ -1106,29 +1119,38 @@ impl HarnessMonitor {
                     Inspection::Installed { .. } | Inspection::Incompatible { .. }
                 )
             {
-                let mut state = self.state();
-                let current_gen = state
-                    .slots
-                    .get(&target)
-                    .is_some_and(|slot| slot.readiness_gen == generation);
-                if current_gen {
-                    let prev = state.last_installations.get(target.harness_id);
-                    if prev.is_some_and(|old| old != &observed_identity) {
-                        state.reset_harness_entries(
-                            target.harness_id,
-                            Some((target, generation)),
-                            None,
-                            &self.snapshots,
-                            Instant::now(),
-                        );
+                let reset_seq = {
+                    let mut state = self.state();
+                    let current_gen = state
+                        .slots
+                        .get(&target)
+                        .is_some_and(|slot| slot.readiness_gen == generation);
+                    let mut reset_seq = None;
+                    if current_gen {
+                        let prev = state.last_installations.get(target.harness_id);
+                        if prev.is_some_and(|old| old != &observed_identity) {
+                            reset_seq = state.reset_harness_entries(
+                                target.harness_id,
+                                Some((target, generation)),
+                                None,
+                                &self.snapshots,
+                                Instant::now(),
+                            );
+                        }
+                        state
+                            .last_installations
+                            .insert(target.harness_id, observed_identity);
                     }
-                    state
-                        .last_installations
-                        .insert(target.harness_id, observed_identity);
+                    reset_seq
+                };
+                if let Some(seq) = reset_seq {
+                    self.locator
+                        .advance_picker_metadata_seq(target.harness_id, seq);
                 }
             }
 
-            let mut persist_metadata: Option<(Option<String>, HarnessOptions)> = None;
+            let mut persist_metadata: Option<(u64, Option<String>, HarnessOptions)> = None;
+            let mut invalidate_metadata: Option<(u64, bool)> = None;
             let mut recorded_usage = false;
             let next_queued = {
                 let mut state = self.state();
@@ -1206,16 +1228,25 @@ impl HarnessMonitor {
                             slot.clear_catalog_and_options();
                             slot.clear_skills_cache();
                             slot.retained_previous = None;
+                            if target.profile_id.is_none() {
+                                invalidate_metadata = Some((0, true));
+                            }
                         }
                         Inspection::Incompatible { .. } => {
                             slot.clear_catalog_and_options();
                             slot.clear_skills_cache();
+                            if target.profile_id.is_none() {
+                                invalidate_metadata = Some((0, false));
+                            }
                         }
                         _ if !usable
                             || (target.profile_id.is_none() && prev_version != new_version) =>
                         {
                             slot.clear_options_cache();
                             slot.clear_skills_cache();
+                            if target.profile_id.is_none() {
+                                invalidate_metadata = Some((0, false));
+                            }
                         }
                         _ => {}
                     }
@@ -1284,16 +1315,30 @@ impl HarnessMonitor {
 
                     if let Some(options_result) = probe.options {
                         slot.clear_options_cache();
-                        persist_metadata = slot.record_options_result(
+                        if let Some((version, opts)) = slot.record_options_result(
                             adapter.harness().name,
                             target,
                             new_version,
                             &options_result,
                             now,
-                        );
+                        ) {
+                            persist_metadata = Some((0, version, opts));
+                            invalidate_metadata = None;
+                        }
                     }
 
                     slot.checked_inspection = Some((inspection, now + ttl));
+                }
+
+                if target.profile_id.is_none() {
+                    if let Some((seq, _, _)) = persist_metadata.as_mut() {
+                        *seq = state.next_metadata_seq();
+                    } else if let Some((seq, _)) = invalidate_metadata.as_mut() {
+                        *seq = state.next_metadata_seq();
+                    }
+                } else {
+                    persist_metadata = None;
+                    invalidate_metadata = None;
                 }
 
                 if let Some(usage_update) = usage_update_to_send {
@@ -1317,9 +1362,13 @@ impl HarnessMonitor {
                 }
             };
 
-            if let Some((version, opts)) = persist_metadata {
+            if let Some((seq, version, opts)) = persist_metadata {
                 self.locator
-                    .save_picker_metadata_async(target.harness_id, version, opts)
+                    .save_picker_metadata_sequenced_async(target.harness_id, seq, version, opts)
+                    .await;
+            } else if let Some((seq, remove_from_disk)) = invalidate_metadata {
+                self.locator
+                    .invalidate_picker_metadata_async(target.harness_id, seq, remove_from_disk)
                     .await;
             }
             drop_guard.disarm();
@@ -1460,7 +1509,7 @@ impl HarnessMonitor {
             if state.last_installations.get(harness_id) == Some(&expected) {
                 state.installations.remove(harness_id);
                 state.last_installations.remove(harness_id);
-                state.reset_harness_entries(
+                let reset_seq = state.reset_harness_entries(
                     harness_id,
                     None,
                     None,
@@ -1468,6 +1517,9 @@ impl HarnessMonitor {
                     Instant::now(),
                 );
                 drop(state);
+                if let Some(seq) = reset_seq {
+                    self.locator.advance_picker_metadata_seq(harness_id, seq);
+                }
                 self.notify_wake();
             }
         }
@@ -1567,26 +1619,33 @@ impl HarnessMonitor {
                 if let Some(facts) = &inspection {
                     let observed =
                         InstallationIdentity::observe_async(&facts.system, fp_before).await;
-                    let mut state = self.state();
-                    let still_current = state
-                        .installations
-                        .get(harness_id)
-                        .is_some_and(|check| Arc::ptr_eq(&cell, &check.cell));
-                    if still_current {
-                        if state
-                            .last_installations
+                    let reset_seq = {
+                        let mut state = self.state();
+                        let still_current = state
+                            .installations
                             .get(harness_id)
-                            .is_some_and(|old| old != &observed)
-                        {
-                            state.reset_harness_entries(
-                                harness_id,
-                                None,
-                                Some(check_id),
-                                &self.snapshots,
-                                Instant::now(),
-                            );
+                            .is_some_and(|check| Arc::ptr_eq(&cell, &check.cell));
+                        let mut reset_seq = None;
+                        if still_current {
+                            if state
+                                .last_installations
+                                .get(harness_id)
+                                .is_some_and(|old| old != &observed)
+                            {
+                                reset_seq = state.reset_harness_entries(
+                                    harness_id,
+                                    None,
+                                    Some(check_id),
+                                    &self.snapshots,
+                                    Instant::now(),
+                                );
+                            }
+                            state.last_installations.insert(harness_id, observed);
                         }
-                        state.last_installations.insert(harness_id, observed);
+                        reset_seq
+                    };
+                    if let Some(seq) = reset_seq {
+                        self.locator.advance_picker_metadata_seq(harness_id, seq);
                     }
                 }
                 InstallationObservation {
@@ -2197,7 +2256,7 @@ impl HarnessMonitor {
             .clone();
 
         if !inflight.committed.swap(true, Ordering::AcqRel) {
-            let mut persist_metadata: Option<(Option<String>, HarnessOptions)> = None;
+            let mut persist_metadata: Option<(u64, Option<String>, HarnessOptions)> = None;
             {
                 let mut state = self.state();
                 let now = Instant::now();
@@ -2207,13 +2266,17 @@ impl HarnessMonitor {
                     && !slot.removed
                 {
                     slot.options_inflight = None;
-                    persist_metadata = slot.record_options_result(
+                    if let Some((version, opts)) = slot.record_options_result(
                         adapter.harness().name,
                         target,
                         version,
                         &result,
                         now,
-                    );
+                    ) && target.profile_id.is_none()
+                    {
+                        let seq = state.next_metadata_seq();
+                        persist_metadata = Some((seq, version, opts));
+                    }
                     true
                 } else {
                     false
@@ -2222,9 +2285,9 @@ impl HarnessMonitor {
                     state.record_snapshot(target, &self.snapshots, now);
                 }
             }
-            if let Some((version, opts)) = persist_metadata {
+            if let Some((seq, version, opts)) = persist_metadata {
                 self.locator
-                    .save_picker_metadata_async(target.harness_id, version, opts)
+                    .save_picker_metadata_sequenced_async(target.harness_id, seq, version, opts)
                     .await;
             }
         }
@@ -2356,6 +2419,28 @@ impl HarnessMonitor {
         self.notify_wake();
     }
 
+    /// Re-reads `adapter.usage_profiles()` off the async executor, registers new
+    /// profiles as `Pending`, marks vanished non-paused profiles as `Removed`, and wakes scheduling.
+    pub async fn notify_profiles_changed_async(
+        &self,
+        harness_id: &'static str,
+    ) -> Vec<HarnessTarget> {
+        let Some(adapter) = self.adapter(harness_id) else {
+            return Vec::new();
+        };
+        if !adapter.supports_profiles() {
+            return Vec::new();
+        }
+        let catalog = read_usage_profiles_async(adapter).await;
+        let mut state = self.state();
+        let now = Instant::now();
+        let added =
+            state.reconcile_profiles_catalog(harness_id, catalog.as_ref(), &self.snapshots, now);
+        drop(state);
+        self.notify_wake();
+        added
+    }
+
     /// Re-reads `adapter.usage_profiles()`, registers new profiles as `Pending`,
     /// marks vanished non-paused profiles as `Removed`, and wakes scheduling.
     pub fn notify_profiles_changed(&self, harness_id: &'static str) -> Vec<HarnessTarget> {
@@ -2452,17 +2537,31 @@ impl HarnessMonitor {
             if !path_changed && self.locator.find_harness_by_key_async(id).await.is_none() {
                 continue;
             }
-            let mut state = self.state();
-            let still_missing = state
-                .slots
-                .get(&HarnessTarget::system(id))
-                .and_then(|slot| slot.checked_inspection.as_ref())
-                .is_some_and(|(insp, _)| matches!(insp, Inspection::NotInstalled));
-            if still_missing {
-                state.installations.remove(id);
-                state.last_installations.remove(id);
-                state.reset_harness_entries(id, None, None, &self.snapshots, Instant::now());
-                invalidated = true;
+            let reset_seq = {
+                let mut state = self.state();
+                let still_missing = state
+                    .slots
+                    .get(&HarnessTarget::system(id))
+                    .and_then(|slot| slot.checked_inspection.as_ref())
+                    .is_some_and(|(insp, _)| matches!(insp, Inspection::NotInstalled));
+                if still_missing {
+                    state.installations.remove(id);
+                    state.last_installations.remove(id);
+                    let seq = state.reset_harness_entries(
+                        id,
+                        None,
+                        None,
+                        &self.snapshots,
+                        Instant::now(),
+                    );
+                    invalidated = true;
+                    seq
+                } else {
+                    None
+                }
+            };
+            if let Some(seq) = reset_seq {
+                self.locator.advance_picker_metadata_seq(id, seq);
             }
         }
         if invalidated {
@@ -2479,10 +2578,7 @@ impl HarnessMonitor {
             if let Some(adapter) = self.adapter(id)
                 && adapter.supports_profiles()
             {
-                let catalog = tokio::task::spawn_blocking(move || adapter.usage_profiles().ok())
-                    .await
-                    .ok()
-                    .flatten();
+                let catalog = read_usage_profiles_async(adapter).await;
                 catalogs.insert(id, catalog);
             }
         }
@@ -2676,7 +2772,7 @@ impl HarnessMonitor {
                 targets.push(system);
             }
             if adapter.supports_profiles()
-                && let Ok((profiles, _)) = adapter.usage_profiles()
+                && let Some((profiles, _)) = read_usage_profiles_async(adapter).await
             {
                 for profile_id in profiles {
                     let target = HarnessTarget::profile(id, profile_id);
@@ -2742,22 +2838,30 @@ impl HarnessMonitor {
                     targets.push(HarnessTarget::system(id));
                     if let Some(adapter) = self.adapter(id)
                         && adapter.supports_profiles()
-                        && let Ok((profiles, _)) = adapter.usage_profiles()
+                        && let Some((profiles, _)) = read_usage_profiles_async(adapter).await
                     {
                         for profile_id in profiles {
                             targets.push(HarnessTarget::profile(id, profile_id));
                         }
                     }
                 }
-                {
+                let advanced_seqs: Vec<(&'static str, u64)> = {
                     let mut state = self.state();
+                    let mut seqs = Vec::new();
                     for &target in &targets {
                         if let Some(slot) = state.slots.get_mut(&target)
                             && (slot.catalog.error.is_some() || slot.catalog.stale)
                         {
                             slot.clear_options_cache();
+                            if target.profile_id.is_none() {
+                                seqs.push((target.harness_id, state.next_metadata_seq()));
+                            }
                         }
                     }
+                    seqs
+                };
+                for (id, seq) in advanced_seqs {
+                    self.locator.advance_picker_metadata_seq(id, seq);
                 }
                 let mut set = tokio::task::JoinSet::new();
                 for target in targets {
@@ -2791,8 +2895,13 @@ impl HarnessMonitor {
         let slot = state.slots.entry(target).or_default();
         let (paused, removed) = (slot.paused, slot.removed);
         slot.reset_all(paused, removed);
+        let reset_seq = (target.profile_id.is_none()).then(|| state.next_metadata_seq());
         state.record_snapshot(target, &self.snapshots, now);
         drop(state);
+        if let Some(seq) = reset_seq {
+            self.locator
+                .advance_picker_metadata_seq(target.harness_id, seq);
+        }
         self.notify_wake();
     }
 
@@ -2801,8 +2910,11 @@ impl HarnessMonitor {
         let now = Instant::now();
         state.installations.remove(harness_id);
         state.last_installations.remove(harness_id);
-        state.reset_harness_entries(harness_id, None, None, &self.snapshots, now);
+        let reset_seq = state.reset_harness_entries(harness_id, None, None, &self.snapshots, now);
         drop(state);
+        if let Some(seq) = reset_seq {
+            self.locator.advance_picker_metadata_seq(harness_id, seq);
+        }
         self.notify_wake();
     }
 
@@ -2817,4 +2929,13 @@ impl HarnessMonitor {
             adapter.evict_target(target).await;
         }
     }
+}
+
+async fn read_usage_profiles_async(
+    adapter: Arc<dyn HarnessAdapter>,
+) -> Option<(Vec<Uuid>, Option<Uuid>)> {
+    tokio::task::spawn_blocking(move || adapter.usage_profiles().ok())
+        .await
+        .ok()
+        .flatten()
 }
