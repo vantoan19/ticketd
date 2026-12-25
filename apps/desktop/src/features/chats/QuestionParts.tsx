@@ -122,8 +122,8 @@ export function QuestionParts({
       event.preventDefault();
       if (event.repeat) return;
       const option = open.options[at];
-      // On a part not yet answered, Enter takes the choice it is on.
-      if (!chosen && option && !writing) {
+      // Enter takes the choice it is on; on one already taken, it goes on.
+      if (option && !held.values.includes(option.id)) {
         const answer = pick(option.id);
         if (answer && !open.multi_select) goOn(answer);
       } else goOn();

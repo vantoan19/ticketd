@@ -22,6 +22,7 @@ import {
 import type { OpenChatFile } from "@/features/chats/chat-file-tabs";
 import { createMockChatClient } from "@/features/chats/mock-client";
 import { agentBranches } from "@/features/chats/sub-agents";
+import { SubAgentStrip } from "@/features/chats/SubAgentStrip";
 import {
   SubAgentTree,
   type AgentTreeState,
@@ -29,6 +30,47 @@ import {
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 afterEach(cleanup);
+
+test("a sub-agent that asks a question waits for the person", () => {
+  const base = claudeTasks();
+  show({
+    ...base,
+    chat: {
+      ...base.chat,
+      items: [
+        {
+          id: "req-ask",
+          kind: "request",
+          request: "question",
+          owner: base.chat.chat.sub_agents[0]!.id,
+          title: "Which list?",
+          options: [],
+          free_text: true,
+          state: "pending",
+          at: new Date().toISOString(),
+        },
+      ],
+    },
+  });
+  const row = leaf(/Check limiter test coverage.*needs reply/i);
+  expect(row.querySelector('[data-tone="attention"]')).toBeTruthy();
+});
+
+test("a lone sub-agent that waits shows the amber dot, not work", () => {
+  const agent = claudeTasks().chat.chat.sub_agents[0]!;
+  render(
+    <SubAgentStrip
+      agents={[{ ...agent, status: "running" }]}
+      waiting={new Map([[agent.id, "Needs reply"]])}
+      onOpen={() => {}}
+      onStop={() => {}}
+      heldRef={{ current: null }}
+    />,
+  );
+  const pill = screen.getByRole("button", { name: /, Needs reply/ });
+  expect(pill.querySelector('[data-tone="attention"]')).toBeTruthy();
+  expect(pill.querySelector(".chat-spin")).toBeNull();
+});
 
 function Tree({
   fixture,
@@ -159,6 +201,7 @@ test("the Main Chat lists eight running rows, then offers the rest", () => {
   expect(rows()).toHaveLength(8);
   fireEvent.click(screen.getByRole("button", { name: "Show 3 more running" }));
   expect(rows()).toHaveLength(11);
+  expect(document.activeElement).toBe(rows()[8]);
 });
 
 test("a finished sub-agent that owns a running task stays out of the finished line", () => {

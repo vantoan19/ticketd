@@ -75,8 +75,8 @@ export function SubAgentStrip({
   heldRef,
 }: {
   agents: readonly SubAgent[];
-  /** Ids of the sub-agents that wait for the person: a question or an approval. */
-  waiting: ReadonlySet<string>;
+  /** The sub-agents that wait for the person, by id, with what each waits for. */
+  waiting: ReadonlyMap<string, string>;
   onOpen: (agent: SubAgent) => void;
   onStop: (agent: SubAgent) => void;
   /** Filled in when focus was in a part of the strip as it left; the strip or its Chat then hands focus on. */
@@ -111,7 +111,8 @@ export function SubAgentStrip({
   ];
   if (tree.length === 1) {
     const { agent } = first;
-    const time = clock(agent, now);
+    const needs = waiting.get(agent.id);
+    const time = needs ? "" : clock(agent, now);
     const primaryTicket = agent.linked_tickets?.[0];
     return (
       <button
@@ -119,21 +120,27 @@ export function SubAgentStrip({
         type="button"
         className="chat-plan-pill chat-subagent-pill"
         data-sub-agent={STRIP_OPENER}
-        aria-label={`${agent.title}, working${time && `, ${time}`}${primaryTicket ? `, ${primaryTicket.reference} ${primaryTicket.status}` : ""}`}
+        aria-label={`${agent.title}, ${needs ?? "working"}${time && `, ${time}`}${primaryTicket ? `, ${primaryTicket.reference} ${primaryTicket.status}` : ""}`}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => onOpen(agent)}
       >
         <span className="chat-plan-pill-icon" aria-hidden="true">
-          <LoaderCircle className="chat-spin chat-plan-pill-mark" />
+          {needs ? (
+            <span className="chat-plan-pill-mark">
+              <StatusDot tone="attention" size={6} />
+            </span>
+          ) : (
+            <LoaderCircle className="chat-spin chat-plan-pill-mark" />
+          )}
           <ChevronRight className="chat-chevron" />
         </span>
         <span className="chat-plan-pill-count">{agent.title}</span>
-        {time && (
+        {(needs || time) && (
           <>
             <span className="chat-plan-pill-separator" aria-hidden="true">
               ·
             </span>
-            <span className="chat-plan-pill-now">{time}</span>
+            <span className="chat-plan-pill-now">{needs ?? time}</span>
           </>
         )}
         {primaryTicket && (
@@ -223,9 +230,7 @@ export function SubAgentStrip({
                 </span>
                 <span className="chat-subagent-title">{agent.title}</span>
                 <span className="chat-subagent-time">
-                  {waiting.has(agent.id)
-                    ? "Approval needed"
-                    : clock(agent, now)}
+                  {waiting.get(agent.id) ?? clock(agent, now)}
                 </span>
               </button>
               <SubAgentTicketAnchors

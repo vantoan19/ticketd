@@ -851,7 +851,9 @@ test("editing a queued message appends its text and saved files to the current d
   fireEvent.keyDown(box(), { key: "Enter" });
   const queue = await screen.findByRole("list", { name: "Queued messages" });
   expect(within(queue).getByText("Queued text")).toBeTruthy();
-  expect(within(queue).getByRole("img", { name: "1 file" })).toBeTruthy();
+  expect(
+    within(queue).getByRole("img", { name: "1 file: notes.txt" }),
+  ).toBeTruthy();
   const queuedId = (await client.openChat("c1")).chat.queue[0]?.id;
   type("Existing draft", "Queue for Codex");
   fireEvent.change(screen.getByLabelText("Choose files to attach"), {
@@ -1200,7 +1202,9 @@ test("a saved queue edit reopens and a lost Remove reply leaves its draft usable
   const queue = await screen.findByRole("list", { name: "Queued messages" });
   expect(within(queue).getByText("Editing")).toBeTruthy();
   expect(within(queue).getByText("Original text")).toBeTruthy();
-  expect(within(queue).getByRole("img", { name: "1 file" })).toBeTruthy();
+  expect(
+    within(queue).getByRole("img", { name: "1 file: notes.txt" }),
+  ).toBeTruthy();
   expect(within(queue).queryByRole("button", { name: "Send now" })).toBeNull();
   expect(composer()).toHaveProperty("value", "");
   fireEvent.click(
@@ -2247,6 +2251,29 @@ test("a question takes an option by key inside the request, or a typed answer", 
   ).toBeTruthy();
   const { items } = await client.openChat("c1");
   expect(items.filter((item) => item.kind === "user")).toEqual([]);
+});
+
+test("the message box leaves a question alone while another card shows", async () => {
+  const client = await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [
+      {
+        id: "a-1",
+        at,
+        kind: "request",
+        request: "approval",
+        title: "Codex wants to run a command",
+        options: [{ id: "allow", label: "Allow once" }],
+        free_text: false,
+        state: "pending",
+      },
+      question,
+    ]),
+  );
+  const answer = vi.spyOn(client, "answer");
+  expect(screen.queryByLabelText("Answer, or pick above")).toBeNull();
+  fireEvent.click(button("Next request"));
+  expect(await screen.findByLabelText("Answer, or pick above")).toBeTruthy();
+  expect(answer).not.toHaveBeenCalled();
 });
 
 test.each([false, true])(

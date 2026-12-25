@@ -14,6 +14,7 @@ import {
 } from "@/features/chats/client";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
+import { QuestionParts } from "@/features/chats/QuestionParts";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
@@ -139,5 +140,28 @@ test("three parts are answered, one is changed, and all go once", async () => {
         ],
       },
     ],
+  ]);
+});
+
+test("Enter on an answered part takes the choice that has the focus", async () => {
+  const user = userEvent.setup();
+  const onDraft = vi.fn();
+  render(
+    <QuestionParts
+      parts={[part("Where?", ["Here", "There"])]}
+      draft={{
+        open: "Where?",
+        answers: { "Where?": { values: ["Here"], other: "" } },
+      }}
+      sending={false}
+      onDraft={onDraft}
+      onSend={(answers) => onDraft(answers)}
+      onLeave={() => {}}
+    />,
+  );
+  screen.getByRole("button", { name: "There" }).focus();
+  await user.keyboard("{Enter}");
+  expect(onDraft).toHaveBeenLastCalledWith([
+    { question_id: "Where?", values: ["There"] },
   ]);
 });

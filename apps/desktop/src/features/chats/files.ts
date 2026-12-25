@@ -186,3 +186,11 @@ export function filterLinkedFiles(
   );
   return links.filter(([key]) => !knownImages.has(key));
 }
+
+/** A long file name is cut in its middle, so it keeps its ending. */
+export function cutName(name: string) {
+  if (name.length <= 25) return name;
+  // A run of dots can be the whole name; the start always keeps its share.
+  const tail = Math.min((name.match(/(\.\w+)+$/)?.[0].length ?? 0) + 5, 16);
+  return `${name.slice(0, 24 - tail)}…${name.slice(-tail)}`;
+}

@@ -126,6 +126,7 @@ import {
   failureMarkerMatches,
   stopMarkerText,
   workedFor,
+  canSendQueued,
   isLive,
   turnRuns,
   lastOf,
@@ -209,8 +210,8 @@ export type TranscriptActions = {
   openPreview?: OpenChatFile;
   /** Offered under a text message that was never sent; absent where the Chat
    * takes no new messages. */
-  sendAgain?: (text: string) => void;
-  editAgain?: (text: string) => void;
+  sendAgain?: (queuedId: string) => void;
+  editAgain?: (queuedId: string) => void;
 };
 
 const DELIVERY_CAPTION = {
@@ -233,6 +234,8 @@ const UserMessageContext = createContext<{
   waiting: ReadonlySet<string>;
   harness: string;
   interruptsTools: boolean;
+  /** What an unsent message's actions depend on. */
+  chat?: Pick<ChatState, "queue" | "activity" | "steering">;
 }>({
   opening: false,
   waiting: new Set(),
@@ -415,8 +418,14 @@ function UserMessage({
   item: ItemOf<"user">;
   actions: TranscriptActions;
 }) {
-  const { opening, waiting, harness, interruptsTools } =
+  const { opening, waiting, harness, interruptsTools, chat } =
     useContext(UserMessageContext);
+  // An unsent message is still in the queue: its actions act on it there, so
+  // nothing is ever sent twice.
+  const queued =
+    item.delivery === "not_sent"
+      ? chat?.queue.find((each) => each.id === item.id)
+      : undefined;
   const { chatId, preview } = useContext(ChatFilesContext);
   const messageFiles: TabTarget[] = [
     ...(item.images ?? []).map(
@@ -519,17 +528,21 @@ function UserMessage({
         {caption && (
           <div className="chat-caption">
             {caption}
-            {item.delivery === "not_sent" &&
+            {chat &&
+              queued &&
+              !queued.editing &&
               sendAgain &&
               editAgain &&
               !item.images?.length &&
               !item.attachments?.length && (
                 <span className="chat-caption-actions">
                   <span aria-hidden>·</span>
-                  <button type="button" onClick={() => sendAgain(item.text)}>
-                    Send again
-                  </button>
-                  <button type="button" onClick={() => editAgain(item.text)}>
+                  {canSendQueued(chat, queued) && (
+                    <button type="button" onClick={() => sendAgain(queued.id)}>
+                      Send again
+                    </button>
+                  )}
+                  <button type="button" onClick={() => editAgain(queued.id)}>
                     Edit
                   </button>
                 </span>
@@ -2628,14 +2641,16 @@ export function Transcript({
     () => steersAwaitingRead(items, working),
     [items, working],
   );
+  const { queue, activity, steering } = chat;
   const userMessages = useMemo(
     () => ({
       opening,
       waiting,
       harness,
-      interruptsTools: chat.steering.interrupts_tools === true,
+      interruptsTools: steering.interrupts_tools === true,
+      chat: { queue, activity, steering },
     }),
-    [opening, waiting, harness, chat.steering.interrupts_tools],
+    [opening, waiting, harness, queue, activity, steering],
   );
   const subAgentBranch = useMemo(
     () => agentBranches(chat.sub_agents, requests ?? []).branchOf,
