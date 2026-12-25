@@ -291,9 +291,28 @@
   padding-inline: 6px;
 }
 
+/* A Plan names its own way back, in full ink. */
+.plan-workspace[data-plan] .tph-return {
+  margin-right: 4px;
+}
+
+.plan-workspace[data-plan] .tph-return [data-slot="return-crumb"] > button {
+  gap: 4px;
+  padding-inline: 8px;
+  color: var(--foreground);
+}
+
+.plan-workspace[data-plan] .tph-return .ui-return-crumb-origin {
+  color: inherit;
+}
+
 @media (max-width: 480px) {
   .tph {
     padding-inline: 6px;
+  }
+
+  .plan-workspace[data-plan] .tph {
+    padding-inline: 8px;
   }
 }
 

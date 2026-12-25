@@ -468,6 +468,7 @@ export function MainObjectTabsPanel({
         canvasWidth={canvasWidth}
         expanded={expanded}
         returnTo={returnTo}
+        keepExpand
         onToggleExpand={onToggleExpand}
         onResizeWidth={onWidthChange}
         newTabControl={newTabControl}

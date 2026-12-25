@@ -148,6 +148,7 @@ export function TabsPanel({
   canvasWidth,
   expanded,
   returnTo,
+  keepExpand = false,
   onToggleExpand,
   onSelectTab,
   onKeepTab,
@@ -169,6 +170,8 @@ export function TabsPanel({
   canvasWidth: number;
   expanded: boolean;
   returnTo?: string | undefined;
+  /** A ticket or Plan keeps the expand control beside its way back. */
+  keepExpand?: boolean;
   onToggleExpand: () => void;
   onSelectTab: (key: string) => void;
   onKeepTab?: (key: string) => void;
@@ -444,6 +447,7 @@ export function TabsPanel({
           <div ref={returnRef} className="tph-return">
             <ReturnCrumb
               origin={returnTo}
+              arrowSize={keepExpand ? 16 : 14}
               onReturn={onToggleExpand}
               separator={false}
             />
@@ -661,14 +665,14 @@ export function TabsPanel({
               </span>
             </Tooltip>
           )}
-          {!returnTo && (
+          {(!returnTo || keepExpand) && (
             <IconButton
               size="icon-compact"
-              label={expanded ? "Restore layout" : "Expand Tabs"}
-              aria-pressed={expanded}
+              label={expanded && !returnTo ? "Restore layout" : "Expand Tabs"}
+              aria-pressed={expanded && !returnTo}
               onClick={onToggleExpand}
             >
-              {expanded ? (
+              {expanded && !returnTo ? (
                 <DesktopIcon name="Minimize2" />
               ) : (
                 <DesktopIcon name="Maximize2" />
