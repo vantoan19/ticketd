@@ -112,25 +112,43 @@ export function diffLines(
 ): { before: DiffLine[]; after: DiffLine[] } {
   const a = before.split("\n").filter(Boolean);
   const b = after.split("\n").filter(Boolean);
-  const width = b.length + 1;
-  // ponytail: quadratic in lines; a Description is a few hundred at most.
-  const table = new Uint32Array((a.length + 1) * width);
-  for (let i = a.length - 1; i >= 0; i--)
-    for (let j = b.length - 1; j >= 0; j--)
-      table[i * width + j] =
-        a[i] === b[j]
-          ? (table[(i + 1) * width + j + 1] ?? 0) + 1
-          : Math.max(
-              table[(i + 1) * width + j] ?? 0,
-              table[i * width + j + 1] ?? 0,
-            );
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA--;
+    endB--;
+  }
+  const rows = endA - start;
+  const columns = endB - start;
+  const width = columns + 1;
+  // Longest common subsequence of the differing middle. A very large rewrite
+  // gets no table and is marked as replaced whole, as in diffWords.
+  const table =
+    rows * columns <= MAX_CELLS
+      ? new Uint32Array((rows + 1) * width)
+      : undefined;
+  if (table)
+    for (let i = rows - 1; i >= 0; i--)
+      for (let j = columns - 1; j >= 0; j--)
+        table[i * width + j] =
+          a[start + i] === b[start + j]
+            ? (table[(i + 1) * width + j + 1] ?? 0) + 1
+            : Math.max(
+                table[(i + 1) * width + j] ?? 0,
+                table[i * width + j + 1] ?? 0,
+              );
+  /** How much stays equal from these two lines on. */
+  const shared = (i: number, j: number) =>
+    table?.[(i - start) * width + j - start] ?? 0;
   const sides: { before: DiffLine[]; after: DiffLine[] } = {
     before: [],
     after: [],
   };
   let removed: string[] = [];
   let added: string[] = [];
-  let same = 0;
+  let same = start;
   const changed = (parts: DiffPart[]): DiffLine => ({
     kind: "line",
     parts: parts.filter((part) => part.text),
@@ -138,10 +156,14 @@ export function diffLines(
   const read = (lines: string[], others: string[]) =>
     lines.map((line, index) => {
       const other = others[index];
+      const plain = plainLine(line);
+      const against = other === undefined ? undefined : plainLine(other);
+      // A line whose only change is its Markdown is marked whole, or nothing
+      // on it would be.
       return changed(
-        other === undefined
-          ? [{ text: plainLine(line), changed: true }]
-          : passage(plainLine(line), plainLine(other)),
+        against === undefined || (against === plain && other !== line)
+          ? [{ text: plain, changed: true }]
+          : passage(plain, against),
       );
     });
   const flushChanged = () => {
@@ -156,26 +178,23 @@ export function diffLines(
     sides.after.push({ kind: "same", count: same });
     same = 0;
   };
-  let i = 0;
-  let j = 0;
-  while (i < a.length || j < b.length) {
-    if (i < a.length && j < b.length && a[i] === b[j]) {
+  let i = start;
+  let j = start;
+  while (i < endA || j < endB) {
+    if (table && i < endA && j < endB && a[i] === b[j]) {
       flushChanged();
       same++;
       i++;
       j++;
     } else {
       flushSame();
-      if (
-        j >= b.length ||
-        (i < a.length &&
-          (table[(i + 1) * width + j] ?? 0) >= (table[i * width + j + 1] ?? 0))
-      )
+      if (j >= endB || (i < endA && shared(i + 1, j) >= shared(i, j + 1)))
         removed.push(a[i++] ?? "");
       else added.push(b[j++] ?? "");
     }
   }
   flushChanged();
+  same += a.length - endA;
   flushSame();
   return sides;
 }

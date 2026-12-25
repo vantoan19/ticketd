@@ -6,7 +6,7 @@ const OPEN_PICTURES = 8;
 
 /**
  * Three pictures or more in one update stand in a grid with their names
- * (activity.css). It takes the place of the text clamp.
+ * (activity.css). The text above it clamps on its own.
  */
 export function UpdatePictures({
   count,
