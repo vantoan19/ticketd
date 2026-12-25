@@ -286,6 +286,7 @@ async fn handing_input_to_the_sdk_is_a_write_and_later_evidence_arrives_as_event
             "delta text-1 \"Here\"",
             &processing("sub-1", "local-turn-1"),
             "delta text-1 \" you go\"",
+            "turn-branch-point local-turn-1 uuid-1",
             "message text-1 \"Here you go\"",
             // Thinking whose start the bridge did not report has no times.
             "reasoning thinking-1 done None None Some(\"pondering\") None",
@@ -357,6 +358,7 @@ async fn output_keeps_flowing_while_a_permission_or_question_waits_for_its_answe
         [
             "turn-started local-turn-1",
             &processing("sub-1", "local-turn-1"),
+            "turn-branch-point local-turn-1 uuid-1",
             "tool toolu_1 \"Write\" Running None",
             // Listed as soon as the edit starts; confirmed only by its result.
             "files [\"Modified /work/chat-1/a.txt unconfirmed\"]",
@@ -583,6 +585,7 @@ async fn unknown_traffic_is_reported_declined_and_never_ends_a_turn() {
             "unknown from_the_future",
             "unknown delta",
             "unknown command_rejected",
+            "turn-branch-point local-turn-1 uuid-1",
             "unknown server_tool_use",
             "unknown tool_result",
             // A question that cannot be shown is declined, as the transcript checks.
@@ -2828,6 +2831,7 @@ async fn thinking_the_plan_files_and_context_carry_only_what_claude_code_reporte
             &processing("sub-1", "local-turn-1"),
             "reasoning thinking-1 running Some(1730910000000) None None None",
             "reasoning thinking-1 done Some(1730910000000) Some(1730910012000) None None",
+            "turn-branch-point local-turn-1 uuid-1",
             "reasoning thinking-1 done Some(1730910000000) Some(1730910012000) Some(\"The handler has no limit.\") None",
             // Redacted thinking is timed and has no text.
             "reasoning thinking-2 running Some(1730910013000) None None None",
