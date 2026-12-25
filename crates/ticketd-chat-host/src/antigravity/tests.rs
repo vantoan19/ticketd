@@ -102,17 +102,12 @@ async fn inspection_rejects_oversized_version_output_on_either_stream() {
         let directory = PathBuf::from(directory);
         let stdout = directory.join("stdout");
         let stderr = directory.join("stderr");
+        // Probe oversized outputs before the valid case: failed probes are never cached
+        // by the shared Locator, whereas a valid probe would cache the unchanged script.
         let mut version = b"agy 1.5.15\n".to_vec();
-        version.resize(BUDGET, b' ');
+        version.resize(BUDGET + 1, b' ');
         fs::write(&stdout, &version).unwrap();
         fs::write(&stderr, vec![b' '; BUDGET]).unwrap();
-        assert!(matches!(
-            super::Antigravity::default().inspect().await,
-            Inspection::Installed { version: Some(version), .. } if version == "agy 1.5.15"
-        ));
-
-        version.push(b' ');
-        fs::write(&stdout, &version).unwrap();
         let oversized_stdout = super::Antigravity::default().inspect().await;
         fs::write(&stdout, b"agy 1.5.15\n").unwrap();
         fs::write(&stderr, vec![b' '; BUDGET + 1]).unwrap();
@@ -125,6 +120,14 @@ async fn inspection_rejects_oversized_version_output_on_either_stream() {
             [true, true],
             "both streams must reject a byte beyond the budget"
         );
+
+        version.truncate(BUDGET);
+        fs::write(&stdout, &version).unwrap();
+        fs::write(&stderr, vec![b' '; BUDGET]).unwrap();
+        assert!(matches!(
+            super::Antigravity::default().inspect().await,
+            Inspection::Installed { version: Some(version), .. } if version == "agy 1.5.15"
+        ));
         return;
     }
 

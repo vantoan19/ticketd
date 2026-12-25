@@ -1044,6 +1044,7 @@ async fn managed_install_prunes_superseded_releases() {
     let temp = tempfile::tempdir().unwrap();
     let v1 = fixture_codex(temp.path(), "0.169.0");
     let v2 = fixture_codex(temp.path(), "0.170.0");
+    let v3 = fixture_codex(temp.path(), "0.171.0");
     let managed = ManagedCodex::at(temp.path().join("managed"));
     let (url1, digest1) = release_server(&v1);
     managed
@@ -1079,10 +1080,33 @@ async fn managed_install_prunes_superseded_releases() {
         .to_owned();
     assert_ne!(first_release, second_release);
     assert!(
-        !first_release.exists(),
-        "superseded release directory should be pruned after activation"
+        first_release.is_dir(),
+        "immediately preceding release should be retained for running sessions"
     );
     assert!(second_release.is_dir());
+
+    let (url3, digest3) = release_server(&v3);
+    managed
+        .install(&Release::fixture_version(url3, digest3, "0.171.0"), |_| {
+            true
+        })
+        .await
+        .unwrap();
+    let third_release = managed
+        .active()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_owned();
+    assert_ne!(second_release, third_release);
+    assert!(
+        !first_release.exists(),
+        "superseded release directory older than the previous version should be pruned after activation"
+    );
+    assert!(second_release.is_dir());
+    assert!(third_release.is_dir());
 }
 
 #[tokio::test]
