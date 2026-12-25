@@ -75,6 +75,7 @@ export function Thread({
   write,
   location,
   issue,
+  aboveComposer,
   onResolved,
   onSaved,
   onOpenTicket,
@@ -96,6 +97,8 @@ export function Thread({
   location?: ReactNode;
   /** The source's own account of a place that moved. */
   issue?: PinnedIssue | null | undefined;
+  /** What the source adds over the box the person writes in. */
+  aboveComposer?: ReactNode;
   /** Keeps a discussion on screen once it is resolved. */
   onResolved: () => void;
   onSaved: () => void;
@@ -355,7 +358,10 @@ export function Thread({
             </Button>
           </div>
         ) : (
-          composer
+          <>
+            {aboveComposer}
+            {composer}
+          </>
         )
       }
     >

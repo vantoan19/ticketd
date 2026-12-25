@@ -36,6 +36,17 @@ export type HtmlPlace = {
   excerpt: string;
 };
 
+/** An element of a Design's page, by its box in the page's own pixels. */
+export type HtmlPreviewElement = {
+  selector: string;
+  words: string;
+  control: boolean;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
 type FindDirection = -1 | 0 | 1;
 type FindCommand =
   | { type: "find"; query: string; direction: FindDirection }
@@ -59,6 +70,8 @@ export type HtmlPreviewBridgeCallbacks = {
   onPlaceCancelled?: (() => void) | undefined;
   onPlaceUnavailable?: (() => void) | undefined;
   onPlaceShown?: ((found: boolean, restored?: boolean) => void) | undefined;
+  /** The answer to `listElements`. */
+  onElements?: ((elements: HtmlPreviewElement[]) => void) | undefined;
 };
 
 /** A place in a preview: a page with its query and fragment, without ? and #. */
@@ -185,6 +198,25 @@ const previewMessage = z.discriminatedUnion("type", [
     restored: z.boolean().optional(),
   }),
   z.strictObject({
+    type: z.literal("elements"),
+    nonce,
+    requestId: z.int().positive(),
+    items: z
+      .array(
+        z.strictObject({
+          selector: z.string().min(1).max(2000),
+          // The limit is the core's, counted in characters.
+          words: z.string().max(600),
+          control: z.boolean(),
+          x: coordinate,
+          y: coordinate,
+          width: coordinate,
+          height: coordinate,
+        }),
+      )
+      .max(400),
+  }),
+  z.strictObject({
     type: z.literal("page-failed"),
     nonce,
     path: pagePath,
@@ -237,6 +269,10 @@ export function useHtmlPreviewBridge(
   const lastFind = useRef(0);
   const pendingFind = useRef<{ token: string; requestId: number } | null>(null);
   const picking = useRef<string | null>(null);
+  const lastElements = useRef(0);
+  const pendingElements = useRef<{ token: string; requestId: number } | null>(
+    null,
+  );
   const lastPlaceShown = useRef(0);
   const pendingShow = useRef<{ token: string; requestId: number } | null>(null);
   const lastLocationCheck = useRef(0);
@@ -401,6 +437,15 @@ export function useHtmlPreviewBridge(
         pendingShow.current = null;
         callbacks.onPlaceShown?.(data.found, data.restored);
         break;
+      case "elements":
+        if (
+          pendingElements.current?.token !== session.token ||
+          pendingElements.current.requestId !== data.requestId
+        )
+          return;
+        pendingElements.current = null;
+        callbacks.onElements?.(data.items);
+        break;
       case "page-failed":
         if (session.pages.includes(data.path))
           callbacks.onPageFailure?.(data.path);
@@ -461,6 +506,12 @@ export function useHtmlPreviewBridge(
       // Arrow keys and Enter are heard inside the report.
       iframe.current?.focus({ preventScroll: true });
       post({ type: "anchor-pick" });
+    },
+    listElements: () => {
+      if (!session) return;
+      const requestId = ++lastElements.current;
+      pendingElements.current = { token: session.token, requestId };
+      post({ type: "elements-request", requestId });
     },
     stopPlace: () => {
       picking.current = null;

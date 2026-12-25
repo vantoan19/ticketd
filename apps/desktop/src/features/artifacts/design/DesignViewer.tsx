@@ -7,6 +7,7 @@ import {
   useState,
   type KeyboardEvent,
   type ReactNode,
+  useContext,
 } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureState } from "@/components/ui/failure-alert";
@@ -15,6 +16,11 @@ import { PreviewLoading } from "@/features/attachments/PreviewState";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import { useBackLayer } from "@/lib/back-layers";
+import {
+  PreviewDiscussionContext,
+  type PlaceMarks,
+} from "../preview-discussion";
+import { designPlace, placeDestination } from "./design-comments";
 import { DesignCanvas } from "./DesignCanvas";
 import { DesignOutline } from "./DesignOutline";
 import { DesignToolbar } from "./DesignToolbar";
@@ -47,6 +53,12 @@ export type DesignViewerProps = {
   incomplete?: boolean;
   /** The screen to open at; absent for the first. */
   screen?: string | undefined;
+  /** The flow to open it in. */
+  flow?: string | undefined;
+  /** Open on that screen alone. */
+  opened?: boolean | undefined;
+  /** The File the screens are in, where comments on them are read. */
+  member?: string | undefined;
   /** The screen the person is at now. */
   onScreen?: ((id: string) => void) | undefined;
 };
@@ -60,9 +72,22 @@ export function DesignViewer({
   outline = true,
   incomplete = false,
   screen,
+  flow,
+  opened,
+  member,
   onScreen,
 }: DesignViewerProps) {
+  const discussion = useContext(PreviewDiscussionContext);
   const { preview, retry } = useDesignPreview(artifactId, versionId);
+  const ready =
+    preview.state !== "loading" &&
+    preview.state !== "failed" &&
+    preview.status.status === "ready";
+  const onFacts = discussion?.onFacts;
+  useEffect(() => {
+    if (ready && member)
+      onFacts?.({ member, picture: false, places: null, exact: "design" });
+  }, [onFacts, ready, member]);
   if (preview.state === "loading")
     return (
       <div className="design-viewer">
@@ -86,7 +111,10 @@ export function DesignViewer({
       outline={outline}
       incomplete={incomplete}
       screen={screen}
+      flow={flow}
+      focused={opened ?? false}
       onScreen={onScreen}
+      marks={discussion?.marks}
     />
   );
 }
@@ -104,7 +132,9 @@ export function DesignBoard({
   focused = false,
   strip,
   screen,
+  flow: startFlow,
   onScreen,
+  marks,
 }: {
   design: ArtifactDesign;
   /** Absent while no screen has arrived to preview. */
@@ -123,13 +153,17 @@ export function DesignBoard({
   /** What is said about this version, under the toolbar. */
   strip?: ReactNode;
   screen?: string | undefined;
+  flow?: string | undefined;
   onScreen?: ((id: string) => void) | undefined;
+  /** Comments on this version; absent where none are read. */
+  marks?: PlaceMarks | undefined;
 }) {
   const destinations = useMemo(() => destinationsOf(design), [design]);
   const reducer = useMemo(() => selectionReducer(design), [design]);
   const [selection, dispatch] = useReducer(reducer, design, (of) => {
-    const start = { ...initialSelection(of), focus: focused };
-    return screen && of.screens.some((each) => each.id === screen)
+    let start = { ...initialSelection(of), focus: focused };
+    if (startFlow) start = reducer(start, { type: "flow", id: startFlow });
+    return screen && destinationsOf(of).has(screen)
       ? reducer(start, { type: "choose", id: screen })
       : start;
   });
@@ -150,7 +184,27 @@ export function DesignBoard({
   const [hand, setHand] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
   const { play, focus } = selection;
+  // Comment mode is separate from Play: it picks an element and activates nothing.
+  const [chosenComment, setChosenComment] = useState(false);
+  const commenting = !!marks && !play && (chosenComment || marks.relocating);
+  const cancel = useRef(marks?.cancel);
+  useEffect(() => {
+    cancel.current = marks?.cancel;
+  });
+  const leaveComment = useCallback(() => {
+    setChosenComment(false);
+    cancel.current?.();
+  }, []);
   const outlineOpen = !play && (drawer ? drawerOpen : pinned);
+  const commented = useMemo(
+    () =>
+      new Set(
+        marks?.pins.flatMap(({ locator }) =>
+          locator.kind === "design" ? [placeDestination(locator)] : [],
+        ),
+      ),
+    [marks],
+  );
 
   const closeDrawer = useCallback(() => {
     setDrawerOpen(false);
@@ -161,6 +215,8 @@ export function DesignBoard({
   }, []);
   useBackLayer(play, stop);
   useBackLayer(drawer && outlineOpen, closeDrawer);
+  // Last, so Escape leaves comment mode before it closes anything else.
+  useBackLayer(commenting, leaveComment);
 
   const choose = (id: string) => {
     dispatch({
@@ -173,7 +229,8 @@ export function DesignBoard({
   };
   const onEscape = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
-    if (drawer && outlineOpen) closeDrawer();
+    if (commenting) leaveComment();
+    else if (drawer && outlineOpen) closeDrawer();
     else if (play) stop();
     else return;
     event.preventDefault();
@@ -207,6 +264,7 @@ export function DesignBoard({
         onChoose={choose}
         onPlay={() => {
           setZoom(1);
+          leaveComment();
           dispatch({ type: "play" });
         }}
         onStop={stop}
@@ -236,6 +294,7 @@ export function DesignBoard({
                 destinations={destinations}
                 selected={selection.selected}
                 flow={selection.flow}
+                commented={commented}
                 onChoose={choose}
                 onFlow={(id) => dispatch({ type: "flow", id })}
                 onHide={() => (drawer ? closeDrawer() : setPinned(false))}
@@ -264,6 +323,26 @@ export function DesignBoard({
             if (id) dispatch({ type: "reached", id });
           }}
           onStop={stop}
+          marks={marks}
+          comment={
+            commenting
+              ? {
+                  leave: leaveComment,
+                  pick: (destination, target) => {
+                    setChosenComment(false);
+                    dispatch({
+                      type: "choose",
+                      id: destination.id,
+                      focus: true,
+                    });
+                    setZoom(1);
+                    marks?.pick(
+                      designPlace(design, destination, selection.flow, target),
+                    );
+                  },
+                }
+              : undefined
+          }
         />
         {!play && (
           <div className="design-bar" role="group" aria-label="View">
@@ -271,8 +350,11 @@ export function DesignBoard({
               <IconButton
                 label="Select"
                 size="icon-compact"
-                aria-pressed={!hand}
-                onClick={() => setHand(false)}
+                aria-pressed={!hand && !commenting}
+                onClick={() => {
+                  setHand(false);
+                  leaveComment();
+                }}
               >
                 <DesktopIcon name="MousePointer2" />
               </IconButton>
@@ -280,10 +362,29 @@ export function DesignBoard({
                 label="Pan"
                 size="icon-compact"
                 aria-pressed={hand}
-                onClick={() => setHand(true)}
+                onClick={() => {
+                  setHand(true);
+                  leaveComment();
+                }}
               >
                 <DesktopIcon name="Hand" />
               </IconButton>
+              {marks && (
+                <IconButton
+                  label="Pin a comment"
+                  size="icon-compact"
+                  aria-pressed={commenting}
+                  onClick={() => {
+                    if (commenting) leaveComment();
+                    else {
+                      setHand(false);
+                      setChosenComment(true);
+                    }
+                  }}
+                >
+                  <DesktopIcon name="MessageSquarePlus" />
+                </IconButton>
+              )}
             </span>
             <span>
               <IconButton
@@ -323,6 +424,14 @@ export function DesignBoard({
           </div>
         )}
       </div>
+      {commenting && (
+        <p className="design-hint" role="status">
+          {marks?.relocating
+            ? "Choose a new location"
+            : "Select a spot to comment"}{" "}
+          · Esc to cancel
+        </p>
+      )}
       <span className="sr-only" role="status">
         {play ? `Playing: ${destinations.get(selection.selected)?.title}` : ""}
         {focus && !play ? destinations.get(selection.selected)?.title : ""}

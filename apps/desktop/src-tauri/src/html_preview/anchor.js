@@ -119,12 +119,63 @@ function previewAnchors(doc) {
     return inner.length === 1 ? inner[0] : null;
   }
 
+  // The things a comment can be pinned to in a Design: controls, pictures and the
+  // smallest elements holding words. The viewer places the pointer itself, so the
+  // page hears no click.
+  const CONTROLS =
+    'a[href],button,input,select,textarea,summary,[role="button"]';
+  const NAMED = `${CONTROLS},img,label,h1,h2,h3,h4,h5,h6,p,li,td,th`;
+  function targets() {
+    const view = doc.defaultView;
+    const found = [];
+    for (const element of doc.body?.querySelectorAll("*") ?? []) {
+      if (found.length === 400) break;
+      if (
+        !(element.matches(NAMED) || holdsText(element)) ||
+        element.closest(UNREAD) ||
+        element.parentElement?.closest(CONTROLS) ||
+        !(element.checkVisibility?.() ?? true)
+      )
+        continue;
+      const rect = element.getBoundingClientRect();
+      if (
+        !rect.width ||
+        !rect.height ||
+        rect.right <= 0 ||
+        rect.bottom <= 0 ||
+        rect.left >= view.innerWidth ||
+        rect.top >= view.innerHeight
+      )
+        continue;
+      const selector = selectorOf(element);
+      const control = element.matches(CONTROLS);
+      // What the person typed into a field is theirs, not the element's name.
+      const words = clean(
+        element.getAttribute("aria-label") ??
+          (element.matches("input,select,textarea")
+            ? (element.getAttribute("placeholder") ?? "")
+            : read(element)),
+      );
+      if (selector.length > PATH || (!words && !control)) continue;
+      found.push({
+        selector,
+        words: shorten(words, QUOTE),
+        control,
+        x: rect.left,
+        y: rect.top,
+        width: rect.width,
+        height: rect.height,
+      });
+    }
+    return found;
+  }
+
   const named = (element) => {
     const selector = selectorOf(element);
     return selector.length > PATH ? null : selector;
   };
 
-  return { blocks, describe, find, selectorOf: named };
+  return { blocks, describe, find, targets, selectorOf: named };
 }
 
 // What the person did on this page since it loaded, so that a place picked in a state
@@ -406,5 +457,12 @@ function previewPicker(
     return { found: Boolean(element), restored: replayed && Boolean(element) };
   }
 
-  return { start, stop, show, restore, forget: recorded.forget };
+  return {
+    start,
+    stop,
+    show,
+    restore,
+    forget: recorded.forget,
+    targets: anchors.targets,
+  };
 }

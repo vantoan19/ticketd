@@ -1,0 +1,71 @@
+/* Send to Chat: the button over the composer and its dialog (Desktop 73). */
+.artifact-sharebar {
+  display: flex;
+  justify-content: flex-end;
+  /* 12px from the panel's edge, inside the footer's 16px. */
+  margin: -4px -4px 0;
+  color: var(--muted-foreground);
+}
+
+.send-to-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.send-to-chat p {
+  margin: 0;
+  color: var(--muted-foreground);
+}
+.send-to-chat-subject {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.send-to-chat-subject > span:last-child {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.send-to-chat-subject b {
+  font-weight: 500;
+}
+.send-to-chat-subject > span > span {
+  color: var(--muted-foreground);
+}
+.send-to-chat-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.send-to-chat-field > label {
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+}
+.send-to-chat-field [data-slot="select-trigger"] {
+  width: 100%;
+}
+.send-to-chat-field textarea {
+  min-height: 82px;
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+/* The summary takes one line, as the design's does. */
+.send-to-chat .ui-disclosure-trigger {
+  margin-block: -7px;
+}
+.send-to-chat-related {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.send-to-chat-related label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}

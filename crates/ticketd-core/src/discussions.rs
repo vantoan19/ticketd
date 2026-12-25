@@ -6,6 +6,7 @@
 //! out on every read, so an edit can never move a discussion to different content.
 
 pub(crate) mod artifacts;
+mod feedback;
 pub(crate) mod outcomes;
 
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
@@ -15,6 +16,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 mod files;
+pub use feedback::{ArtifactFeedback, ArtifactFeedbackComment};
 pub(crate) use files::pin as pin_file;
 pub use files::{ArtifactSpot, FileAnchor, FileLocator, FileRevisionRef, HtmlStep, REGION_SCALE};
 

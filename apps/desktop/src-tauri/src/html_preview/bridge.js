@@ -664,6 +664,11 @@ function startHtmlPreviewBridge({
             .then((result) => send("anchor-shown", { requestId, ...result }));
         else send("anchor-shown", { requestId, found: places.show(data) });
       }
+    } else if (destinations && data.type === "elements-request") {
+      send("elements", {
+        requestId: data.requestId,
+        items: places.targets(),
+      });
     } else if (data.type === "save-reading-position") {
       const scroller = lastScrolledElement?.deref();
       savedReadingPosition = restoringReadingPosition ?? {

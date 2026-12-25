@@ -8,4 +8,32 @@ export type FileLocator = { "kind": "whole" } | { "kind": "image_region", x: num
 /**
  * What was done on the page before the place was picked, repeated on return.
  */
-steps?: Array<HtmlStep>, } | { "kind": "time", start_ms: number, end_ms: number | null, };
+steps?: Array<HtmlStep>, } | { "kind": "time", start_ms: number, end_ms: number | null, } | { "kind": "design",
+/**
+ * The screen's ID in the version's list of destinations.
+ */
+screen: string,
+/**
+ * The state of that screen, when one was shown.
+ */
+state: string | null,
+/**
+ * The flow that was shown, and the step of it, when the Design was running one.
+ */
+flow: string | null, step: number | null,
+/**
+ * The screen's or state's name as shown.
+ */
+title: string,
+/**
+ * The element's address in that page; none for a region.
+ */
+selector: string | null,
+/**
+ * The element's own words.
+ */
+words: string,
+/**
+ * Whether the element is a control, such as a button.
+ */
+control: boolean, x: number, y: number, width: number, height: number, } | { "kind": "slide", number: number, id: number, title: string, } | { "kind": "cells", sheet_id: number | null, sheet: string, range: string, } | { "kind": "unread", words: string, };

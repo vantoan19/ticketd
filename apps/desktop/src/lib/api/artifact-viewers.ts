@@ -22,6 +22,7 @@ const spreadsheetSchema = lazySchema(() =>
           rows: z.array(z.array(z.string())),
           truncated: z.boolean(),
           drawings: z.boolean(),
+          id: z.number().int().nonnegative(),
         }),
       ),
     }),
