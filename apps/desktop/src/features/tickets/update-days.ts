@@ -1,17 +1,4 @@
-/** "Today", "Yesterday", then the weekday and date, by the local calendar. */
-export function dayLabel(timestamp: string, now = Date.now()): string {
-  const then = new Date(timestamp);
-  const today = new Date(now);
-  const yesterday = new Date(today);
-  yesterday.setDate(today.getDate() - 1);
-  if (then.toDateString() === today.toDateString()) return "Today";
-  if (then.toDateString() === yesterday.toDateString()) return "Yesterday";
-  return then.toLocaleDateString("en-GB", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-  });
-}
+import { dayLabel } from "@/lib/format";
 
 export type DayHeading = { label: string; count: number };
 
@@ -19,10 +6,13 @@ export type DayHeading = { label: string; count: number };
 export function dayHeadings(
   updates: ReadonlyArray<{ id: string; reported_at: string }>,
   now = Date.now(),
+  locale?: string,
 ): Map<string, DayHeading> {
   const headings = new Map<string, DayHeading>();
   const counts = new Map<string, number>();
-  const labels = updates.map(({ reported_at }) => dayLabel(reported_at, now));
+  const labels = updates.map(({ reported_at }) =>
+    dayLabel(reported_at, now, locale),
+  );
   for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
   updates.forEach(({ id }, index) => {
     const label = labels[index]!;
