@@ -197,11 +197,12 @@ function shortList(
 /**
  * The composer's one picker for harness, model and effort (#368, after T3
  * Code): the trigger shows the harness's mark, the model's name when the
- * harness reports which model runs, and the effort's word, which gives way to
- * its bars when the composer is narrow ("✳ Medium ⌄"); its popover has the
- * harness tabs, the effort row, then the models. The popover keeps one height whatever the tab or loading state, so
- * nothing moves under the pointer. A Chat keeps its harness: only its tab
- * shows. Cmd/Ctrl+Shift+M opens it.
+ * harness reports which model runs, and the effort's word, which yields first
+ * to its bars when the composer is 719px or narrower (including 1280px laptop
+ * width) so the model name stays readable; its popover has the harness tabs,
+ * the effort row, then the models. The popover keeps one height whatever the
+ * tab or loading state, so nothing moves under the pointer. A Chat keeps its
+ * harness: only its tab shows. Cmd/Ctrl+Shift+M opens it.
  */
 
 // Short windows need the space on both sides of the composer trigger.
@@ -682,8 +683,8 @@ function OptionLine({ option }: { option: Option }) {
  * The small Permissions trigger beside the picker. It always names the mode
  * that applies ("Ask before edits"), never a bare "Default" (STATIC-13). Full
  * access, where the harness never asks, trades the shield for a struck one, so
- * it reads at a glance. It gives way before the picker does: below a 510px
- * composer only the shield shows.
+ * it reads at a glance. Below a 510px composer only the shield shows (after
+ * the effort word yields to its bars at 719px).
  */
 function PermissionPicker({
   setting,

@@ -507,9 +507,9 @@ test("an idle Chat sends what was typed and shows the turn as working, not done"
   await waitFor(() =>
     expect(composer("Queue for Codex")).toHaveProperty("value", ""),
   );
-  // A turn runs: Stop sits beside the button, which now reads Steer.
+  // A turn runs and the box is empty: named Stop takes Queue's place.
   expect(button("Stop").getAttribute("aria-keyshortcuts")).toBe("Escape");
-  expect(button("Queue")).toHaveProperty("disabled", true);
+  noButton("Queue");
   noButton("Send");
 });
 
@@ -539,8 +539,9 @@ test("while a turn runs, Enter queues, Cmd+Enter steers, and the caret holds bot
   expect(await screen.findByText("use Redis")).toBeTruthy();
   expect(within(queue).queryByText("use Redis")).toBeNull();
 
-  // With nothing typed there is nothing to send another way.
-  expect(button("More ways to send")).toHaveProperty("disabled", true);
+  // With nothing typed, Stop replaces Queue and there is no caret menu.
+  noButton("More ways to send");
+  noButton("Queue");
   type("and the reset link", "Queue for Codex");
   openMenu("More ways to send");
   const menu = await screen.findByRole("menu");
@@ -4843,7 +4844,7 @@ test("records are linked by title and unlinked from Details", async () => {
 });
 
 const contextSample = {
-  used: 124_000,
+  used: 164_000,
   window: 200_000,
   categories: [],
   at: Date.now(),
@@ -5065,7 +5066,7 @@ test("the context count explains a changed guide and opens its current Document"
       title: "Limiter",
       activity: "working",
       context: {
-        used: 124_000,
+        used: 164_000,
         window: 200_000,
         categories: [],
         at: Date.now(),
@@ -6421,9 +6422,11 @@ test("a sent message starts its turn at once: one Starting line, and the compose
   // Before the host reports the turn, the view already shows it starting.
   expect(working()).toBe("Starting Codex…");
   expect(screen.queryByText("Sending…")).toBeNull();
-  expect(button("Queue")).toBeTruthy();
-  // Stop waits until the host knows of the turn.
+  // Empty box during a live turn: named Stop waits in Queue's place until the host knows of the turn.
+  noButton("Queue");
   expect(button("Stop")).toHaveProperty("disabled", true);
+  type("next step", "Queue for Codex");
+  expect(button("Queue")).toBeTruthy();
 });
 
 test("a Chat started in New Chat keeps its picks on the triggers until the session reports", async () => {
@@ -7052,19 +7055,18 @@ test("a follow-up queues while Full access is waiting for the next turn", async 
       },
     }),
   );
-  expect(button("Queue")).toHaveProperty("disabled", true);
+  noButton("Queue");
+  expect(button("Stop")).toBeTruthy();
   openMenu("Permissions: Codex settings");
   fireEvent.click(
     await screen.findByRole("menuitemradio", { name: "Full access" }),
   );
-  expect(await screen.findByRole("button", { name: "Queue" })).toHaveProperty(
-    "disabled",
-    true,
-  );
+  noButton("Queue");
   expect(
     button("Permissions: Full access, applies on the next turn"),
   ).toBeTruthy();
   type("Continue with Full access", "Queue for Codex");
+  expect(button("Queue")).toHaveProperty("disabled", false);
   fireEvent.keyDown(composer("Queue for Codex"), { key: "Enter" });
 
   const queue = await screen.findByRole("list", { name: "Queued messages" });
@@ -7078,7 +7080,8 @@ test("a follow-up queues while Full access is waiting for the next turn", async 
   expect(
     await screen.findByRole("button", { name: "Permissions: Full access" }),
   ).toBeTruthy();
-  expect(button("Queue")).toBeTruthy();
+  noButton("Queue");
+  expect(button("Stop")).toBeTruthy();
 });
 
 test("a refused change names its choice after the options go, and Stop clears it (#387 M16)", async () => {

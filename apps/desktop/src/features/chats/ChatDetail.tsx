@@ -173,7 +173,11 @@ import {
 } from "@/features/chats/quotes";
 import { ResumeDialog, SaveDocumentDialog } from "@/features/chats/dialogs";
 import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
-import { lastAsk, runningPlan } from "@/features/chats/reports";
+import {
+  lastAsk,
+  lastUserMessageText,
+  runningPlan,
+} from "@/features/chats/reports";
 import { PlanPill } from "@/features/chats/TurnReports";
 import { LinkPicker, RecordChip } from "@/features/chats/LinkPicker";
 import {
@@ -799,6 +803,7 @@ function Conversation({
   const unconfirmedStart = chat !== reported;
   const plan = runningPlan(items);
   const turnStartedAt = lastAsk(items);
+  const recalledMessage = lastUserMessageText(items);
   const messageBox = useRef<HTMLTextAreaElement>(null);
   const activeAccount =
     chat.harness.id === "codex" ? chat.codex_account : undefined;
@@ -1995,9 +2000,14 @@ function Conversation({
                   if (!recoverAccount && head && turnRuns(chat))
                     void sendQueued(head.id).catch(() => {});
                 }}
-                {...(pending.length > 0 &&
-                  !hasAttachments && {
-                    onArrowUpFromEmpty: () => focusFirstChoice(dock.current),
+                {...(!hasAttachments &&
+                  (pending.length > 0 ||
+                    (!answering && recalledMessage !== undefined)) && {
+                    onArrowUpFromEmpty: () => {
+                      if (pending.length > 0) focusFirstChoice(dock.current);
+                      else if (recalledMessage !== undefined)
+                        draft.setText(recalledMessage, []);
+                    },
                   })}
                 {...(canStopFromComposer && { onStop: stop })}
                 stopLabel={stopWords(chat)}
@@ -2024,7 +2034,7 @@ function Conversation({
               />
               {(() => {
                 const whisper: ReactNode[] = [];
-                if (chat.harness.id === "codex") {
+                if (chat.harness.id === "codex" && chat.codex_account?.name) {
                   whisper.push(
                     <span
                       key="account"
@@ -2032,7 +2042,7 @@ function Conversation({
                     >
                       <UserRound size={14} aria-hidden className="shrink-0" />
                       <span className="wrap-anywhere">
-                        Account: {chat.codex_account?.name ?? "System login"}
+                        Account: {chat.codex_account.name}
                       </span>
                     </span>,
                   );

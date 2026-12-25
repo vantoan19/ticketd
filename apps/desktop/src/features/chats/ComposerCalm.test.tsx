@@ -559,3 +559,104 @@ test("sub-agent view puts ActivityDock above its hairline card and keeps calm St
     /\.chat-tray > \.chat-subagent-foot\s*\{[^}]*border-radius:\s*var\(--radius-card\);[^}]*background:\s*var\(--surface\);/,
   );
 });
+
+test("Codex account whisper line shows only for a named account, never System login", async () => {
+  await open({
+    chat: chatState({
+      id: "c1",
+      title: "System Codex Chat",
+      harness: { id: "codex", name: "Codex" },
+    }),
+    items: [],
+  });
+  expect(screen.queryByText(/Account:/)).toBeNull();
+  expect(screen.queryByText(/System login/)).toBeNull();
+
+  cleanup();
+  await open({
+    chat: chatState({
+      id: "c2",
+      title: "Work Codex Chat",
+      harness: { id: "codex", name: "Codex" },
+      codex_account: {
+        id: "8a816453-4463-48ae-83da-3d2c52234f4a",
+        name: "Work",
+      },
+    }),
+    items: [],
+  });
+  expect(await screen.findByText("Account: Work")).toBeTruthy();
+});
+
+test("ArrowUp in an empty box focuses a waiting card first, otherwise recalls the last sent message as editable draft text", async () => {
+  const sentMessages: TranscriptItem[] = [
+    {
+      id: "u1",
+      at,
+      kind: "user",
+      text: "Check the retry loop",
+      delivery: "delivered",
+    },
+    {
+      id: "r1",
+      at,
+      kind: "response",
+      text: "Looking at retries now.",
+      state: "complete",
+    },
+    {
+      id: "u2",
+      at,
+      kind: "user",
+      text: "Keep timeouts under 5s",
+      delivery: "delivered",
+    },
+    {
+      id: "u3",
+      at,
+      kind: "user",
+      text: "Draft that never sent",
+      delivery: "not_sent",
+    },
+    {
+      id: "u4",
+      at,
+      kind: "user",
+      text: "",
+      delivery: "delivered",
+    },
+  ];
+  await open({
+    chat: chatState({ id: "c1", title: "Recall Chat" }),
+    items: sentMessages,
+  });
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: /Codex$/,
+  });
+  expect(box.value).toBe("");
+  fireEvent.keyDown(box, { key: "ArrowUp", shiftKey: true });
+  expect(box.value).toBe("");
+  fireEvent.keyDown(box, { key: "ArrowUp" });
+  expect(box.value).toBe("Keep timeouts under 5s");
+
+  // Once the box holds text, ArrowUp leaves the draft alone.
+  fireEvent.change(box, { target: { value: "Keep timeouts under 3s" } });
+  fireEvent.keyDown(box, { key: "ArrowUp" });
+  expect(box.value).toBe("Keep timeouts under 3s");
+
+  // When a waiting card is pending, ArrowUp focuses its first choice instead of recalling.
+  cleanup();
+  await open({
+    chat: chatState({ id: "c2", title: "Waiting Chat", activity: "waiting" }),
+    items: [...sentMessages.slice(0, 3), approval],
+  });
+  const waitingBox = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: /Codex$/,
+  });
+  waitingBox.focus();
+  fireEvent.keyDown(waitingBox, { key: "ArrowUp" });
+  expect(waitingBox.value).toBe("");
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Allow once" }),
+  );
+});
