@@ -67,7 +67,8 @@ export function ArtifactsPage({
     record,
     target,
     open: place.open,
-    onOpen: (open) => change({ open }),
+    onOpen: (open, choose) =>
+      change({ open, ...(choose && { history: true, details: false }) }),
     onRecord,
   });
 
