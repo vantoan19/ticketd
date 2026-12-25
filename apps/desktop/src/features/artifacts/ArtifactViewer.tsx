@@ -1,67 +1,13 @@
 import { DesktopIcon } from "@/components/ui/desktop-icon";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader } from "@/components/ui/list-header";
 import type { ArtifactView } from "@/lib/api/artifacts";
-import { compactAgo } from "@/lib/format";
-import { useNow } from "@/lib/use-now";
-import { skip, useRead } from "@/lib/workspace-reads";
-import { artifactVersionsRead } from "./artifact-reads";
 import { fileIcon, typeIcons } from "./artifact-words";
 import { ArtifactFilePreview } from "./ArtifactFilePreview";
 import { ArtifactStage } from "./ArtifactStage";
-
-function VersionPicker({
-  view,
-  open,
-  onOpenChange,
-  onVersion,
-}: {
-  view: ArtifactView;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onVersion: (version: string | null) => void;
-}) {
-  const now = useNow();
-  const versions = useRead(artifactVersionsRead, open ? view.id : skip);
-  return (
-    <DropdownMenu open={open} onOpenChange={onOpenChange}>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          className="artifact-bar-button is-version"
-          aria-label={`Version ${view.number}`}
-        >
-          v{view.number}
-          <DesktopIcon name="ChevronDown" size={12} />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
-        <DropdownMenuRadioGroup
-          value={view.version_id}
-          onValueChange={(id) =>
-            onVersion(id === view.current_version_id ? null : id)
-          }
-        >
-          {versions.value?.map((version) => (
-            <DropdownMenuRadioItem key={version.id} value={version.id}>
-              v{version.number} · {version.saved_by ?? "You"} ·{" "}
-              {compactAgo(version.saved_at, now)}
-              {version.current && " · Current"}
-              {version.approved && " · Approved"}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
+import { EarlierVersion } from "./history/EarlierVersion";
+import type { HistoryDialog } from "./history/HistoryDialogs";
+import { VersionButton } from "./history/VersionButton";
 
 export function ArtifactViewer({
   view,
@@ -69,8 +15,9 @@ export function ArtifactViewer({
   details,
   expanded,
   narrow,
-  versionsOpen,
-  onVersionsOpen,
+  history,
+  onHistory,
+  onDialog,
   onBack,
   onVersion,
   onMember,
@@ -84,8 +31,9 @@ export function ArtifactViewer({
   details: boolean;
   expanded: boolean;
   narrow: boolean;
-  versionsOpen: boolean;
-  onVersionsOpen: (open: boolean) => void;
+  history: boolean;
+  onHistory: () => void;
+  onDialog: (dialog: HistoryDialog) => void;
   onBack: () => void;
   onVersion: (version: string | null) => void;
   onMember: (name: string | null) => void;
@@ -111,9 +59,8 @@ export function ArtifactViewer({
         actions={
           <>
             <IconButton
-              label={
-                view.favorite ? "Remove from favorites" : "Add to favorites"
-              }
+              label={view.favorite ? "Remove favorite" : "Add favorite"}
+              data-favorite={view.favorite}
               onClick={onFavorite}
             >
               <DesktopIcon name="Star" />
@@ -136,13 +83,15 @@ export function ArtifactViewer({
           </>
         }
       >
-        <VersionPicker
-          view={view}
-          open={versionsOpen}
-          onOpenChange={onVersionsOpen}
-          onVersion={onVersion}
-        />
+        <VersionButton view={view} open={history} onToggle={onHistory} />
       </PaneHeader>
+      <EarlierVersion
+        view={view}
+        narrow={narrow}
+        historyOpen={history}
+        onVersion={onVersion}
+        onDialog={onDialog}
+      />
       {file ? (
         <div className="artifact-member">
           <div className="artifact-member-bar">

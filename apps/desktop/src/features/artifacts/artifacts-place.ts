@@ -7,6 +7,8 @@ export interface ArtifactsPlace {
   /** The open Artifact, with the version asked for when it is not current. */
   open: { id: string; version: string | null } | null;
   details: boolean;
+  /** Version history takes the details' place; only one is ever open. */
+  history: boolean;
   expanded: boolean;
 }
 
@@ -30,5 +32,6 @@ export const freshArtifactsPlace: ArtifactsPlace = {
   gallery: false,
   open: null,
   details: false,
+  history: false,
   expanded: false,
 };

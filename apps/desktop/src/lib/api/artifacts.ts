@@ -3,6 +3,8 @@ import { invoke } from "@/lib/api/bridge-failure";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import type { ArtifactView as WireArtifactView } from "./bindings/ArtifactView";
 import type { ArtifactViewVersion as WireArtifactVersion } from "./bindings/ArtifactViewVersion";
+import type { ArtifactCleanup as WireArtifactCleanup } from "./bindings/ArtifactCleanup";
+import type { ArtifactReleaseOutcome as WireArtifactReleaseOutcome } from "./bindings/ArtifactReleaseOutcome";
 import type { ArtifactSaveOptions as WireArtifactSaveOptions } from "./bindings/ArtifactSaveOptions";
 import type { ArtifactSaveInput as WireArtifactSaveInput } from "./bindings/ArtifactSaveInput";
 import type { ArtifactEditInput as WireArtifactEditInput } from "./bindings/ArtifactEditInput";
@@ -82,12 +84,66 @@ const artifactVersionSchema = lazySchema(() =>
     current: z.boolean(),
     saved_at: z.string(),
     saved_by: z.string().nullable(),
-    approved: z.boolean(),
+    device: z.string().nullable(),
+    note: z.string().nullable(),
+    restored_from: z.number().int().nullable(),
+    approvals: z.array(z.object({ by: z.string().nullable(), at: z.string() })),
+    removed: z.boolean(),
+    contender: z.boolean(),
+    shared_base: z.boolean(),
+    draft_base: z.number().int().nullable(),
+    passed_over: z.array(z.string()),
   }),
 );
 export type ArtifactVersionSummary = ValidatedWire<
   typeof artifactVersionSchema,
   WireArtifactVersion
+>;
+
+const cleanupVersionSchema = lazySchema(() =>
+  z.object({
+    version_id: z.string(),
+    number: z.number().int(),
+    status: z.enum(["eligible", "protected", "released"]),
+    reasons: z.array(
+      z.object({
+        code: z.enum([
+          "current",
+          "contender",
+          "shared_base",
+          "accepted",
+          "pinned",
+          "draft",
+          "released",
+        ]),
+        message: z.string(),
+      }),
+    ),
+    kept: z.array(
+      z.object({ member: z.string(), held_by: z.array(z.string()) }),
+    ),
+    reclaimable: z.array(z.string()),
+  }),
+);
+const artifactCleanupSchema = lazySchema(() =>
+  z.object({ id: z.string(), versions: z.array(cleanupVersionSchema) }),
+);
+export type ArtifactCleanup = ValidatedWire<
+  typeof artifactCleanupSchema,
+  WireArtifactCleanup
+>;
+export type ArtifactVersionCleanup = ArtifactCleanup["versions"][number];
+const releaseOutcomeSchema = lazySchema(() =>
+  z.object({
+    id: z.string(),
+    status: z.enum(["released", "refused"]),
+    released: z.array(z.string()),
+    refused: z.array(cleanupVersionSchema),
+  }),
+);
+export type ArtifactReleaseOutcome = ValidatedWire<
+  typeof releaseOutcomeSchema,
+  WireArtifactReleaseOutcome
 >;
 
 const artifactSaveOptionsSchema = lazySchema(() =>
@@ -114,6 +170,7 @@ const artifactVersionSaveSchema = lazySchema(() =>
   z.object({
     status: z.enum(["saved", "unchanged", "conflict"]),
     view: artifactViewSchema,
+    draft_version_id: z.string().nullable(),
   }),
 );
 
@@ -248,6 +305,75 @@ export const artifacts = {
   async setArchived(id: string, archived: boolean): Promise<ArtifactView> {
     return artifactViewSchema.parse(
       await invoke("set_artifact_archived", { id, archived }),
+    );
+  },
+  async approve(
+    requestId: string,
+    id: string,
+    versionId: string,
+  ): Promise<ArtifactView> {
+    return artifactViewSchema.parse(
+      await invoke("artifact_approve", { requestId, id, versionId }),
+    );
+  },
+  async restore(
+    requestId: string,
+    id: string,
+    versionId: string,
+    expectedVersionId: string,
+  ): Promise<ArtifactView> {
+    return artifactViewSchema.parse(
+      await invoke("artifact_restore", {
+        requestId,
+        id,
+        versionId,
+        expectedVersionId,
+      }),
+    );
+  },
+  async choose(
+    requestId: string,
+    id: string,
+    versionId: string,
+    seen: string[],
+  ): Promise<ArtifactView> {
+    return artifactViewSchema.parse(
+      await invoke("artifact_choose", { requestId, id, versionId, seen }),
+    );
+  },
+  async saveAlternative(
+    requestId: string,
+    id: string,
+    versionId: string,
+    title: string,
+  ): Promise<ArtifactView> {
+    return artifactViewSchema.parse(
+      await invoke("artifact_save_alternative", {
+        requestId,
+        id,
+        versionId,
+        title,
+      }),
+    );
+  },
+  async cleanup(id: string): Promise<ArtifactCleanup> {
+    return artifactCleanupSchema.parse(
+      await invoke("artifact_cleanup", { id }),
+    );
+  },
+  async releaseSize(id: string, versionIds: string[]): Promise<number> {
+    return z
+      .number()
+      .nonnegative()
+      .parse(await invoke("artifact_release_size", { id, versionIds }));
+  },
+  async release(
+    requestId: string,
+    id: string,
+    versionIds: string[],
+  ): Promise<ArtifactReleaseOutcome> {
+    return releaseOutcomeSchema.parse(
+      await invoke("artifact_release", { requestId, id, versionIds }),
     );
   },
   async edit(id: string, edit: ArtifactEditInput): Promise<ArtifactView> {

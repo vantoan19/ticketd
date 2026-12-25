@@ -31,10 +31,13 @@ export function SaveArtifactDialog({
   source,
   onClose,
   onSaved,
+  onConflict,
 }: {
   source: ArtifactSource;
   onClose: () => void;
   onSaved: (view: ArtifactView) => void;
+  /** A newer version took current: the save is kept as `draftId`. */
+  onConflict: (view: ArtifactView, draftId: string, baseId: string) => void;
 }) {
   const wrote = useWrote();
   const [options, setOptions] = useState<ArtifactSaveOptions>();
@@ -63,13 +66,13 @@ export function SaveArtifactDialog({
       active = false;
     };
   }, [source, attempt]);
-  async function run(action: () => Promise<ArtifactView>) {
+  async function run(action: () => Promise<ArtifactView | null>) {
     setBusy(true);
     setFailure(null);
     try {
       const view = await action();
       await wrote();
-      onSaved(view);
+      if (view) onSaved(view);
     } catch (reason) {
       setFailure(describeFailure(reason, "save this Artifact"));
       setBusy(false);
@@ -173,10 +176,15 @@ export function SaveArtifactDialog({
                   related.current_version_id,
                   source,
                 );
-                if (saved.status === "conflict")
-                  throw new Error(
-                    `${related.title} has a newer version. Open it and try again.`,
+                if (saved.status === "conflict" && saved.draft_version_id) {
+                  await wrote();
+                  onConflict(
+                    saved.view,
+                    saved.draft_version_id,
+                    related.current_version_id,
                   );
+                  return null;
+                }
                 return saved.view;
               })
             }
