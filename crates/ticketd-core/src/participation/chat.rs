@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    Asked, MEMORY_SECTION, NEW_DISCUSSION, defaults_section, follow_up_exclusions, held, input_of,
-    profile_section, stored,
+    Asked, ChatFollowUp, MEMORY_SECTION, NEW_DISCUSSION, defaults_section, follow_up_exclusions,
+    held, input_of, profile_section, stored,
 };
 use crate::chats::addressing::ParticipantKey;
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
@@ -82,13 +82,18 @@ pub struct ChatAgents {
     /// answers here already and is left out.
     pub choices: Vec<ChatAgentChoice>,
     pub inputs: Vec<ChatAgentInput>,
-    /// Agents that cannot be asked here, by name.
+    /// Agents on another Chat app, by name: asking one continues in a new Chat.
     pub elsewhere: Vec<ChatAgentElsewhere>,
     /// Who answers words with no recipient: the Agent asked last in a discussion's
-    /// Chat, or the one whose Home this is. `None` in an ordinary Chat.
+    /// Chat, the one whose Home this is, or the one a follow-up was started for.
+    /// `None` in an ordinary Chat.
     pub answering: Option<ChatAgentChoice>,
     /// Saved inputs that leave context out.
     pub skipped: Vec<ChatInputSkips>,
+    /// The Chat this one continues.
+    pub follows: Option<ChatFollowUp>,
+    /// Chats that continue this one, oldest first.
+    pub followed_by: Vec<ChatFollowUp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,9 +117,9 @@ pub struct ChatAgentChoice {
     pub handle: String,
 }
 
-struct Recipient {
-    agent_id: String,
-    agent_name: String,
+pub(super) struct Recipient {
+    pub(super) agent_id: String,
+    pub(super) agent_name: String,
 }
 
 impl Workspace {
@@ -213,6 +218,13 @@ impl Workspace {
     ) -> Result<Vec<ContextSection>, Error> {
         self.read(|workspace| {
             let chat = workspace.chat(chat_id)?;
+            let started_for = match recipient {
+                Some(_) => None,
+                None => workspace.chat_followed(chat_id)?,
+            };
+            let recipient = recipient.or(started_for
+                .as_ref()
+                .map(|followed| followed.to.agent_id.as_str()));
             if let Some(agent_id) = recipient {
                 let agent = workspace.agent(agent_id)?;
                 if chat.harness != agent.runs_with.harness.as_str() {
@@ -297,7 +309,7 @@ impl Workspace {
 
     /// `sections` with what the host adds to every addressed input as it sends it:
     /// the advisers and any advice still owed.
-    fn as_sent(
+    pub(super) fn as_sent(
         &self,
         chat_id: &str,
         participant: String,
@@ -347,14 +359,20 @@ impl Workspace {
                 Some(_) => stored(&workspace.connection, "chat_id = ?1", chat_id)?
                     .pop()
                     .map(|request| request.agent_id),
-                None => workspace.home_chat_agent(chat_id)?,
+                None => match workspace.chat_followed(chat_id)? {
+                    Some(followed) => Some(followed.to.agent_id),
+                    None => workspace.home_chat_agent(chat_id)?,
+                },
             };
+            let (follows, followed_by) = workspace.chat_follow_ups(chat_id)?;
             let mut agents = ChatAgents {
                 choices: Vec::new(),
                 inputs: workspace.chat_agent_inputs(chat_id)?,
                 elsewhere: Vec::new(),
                 answering: None,
                 skipped: workspace.chat_input_skips(chat_id)?,
+                follows,
+                followed_by,
             };
             for agent in workspace.agents()? {
                 let choice = ChatAgentChoice {
@@ -506,18 +524,20 @@ impl Workspace {
         for (request_id, recipient) in requests {
             if input_of(&self.connection, &request_id)?.as_deref() == Some(message_id) {
                 return self
-                    .guest_addressing(chat_id, message_id, recipient)
+                    .guest_addressing(chat_id, message_id, recipient, Some(&request_id))
                     .map(Some);
             }
         }
         Ok(None)
     }
 
-    fn guest_addressing(
+    /// `request_id` is the one the input was addressed with, if it was.
+    pub(super) fn guest_addressing(
         &self,
         chat_id: &str,
         message_id: &str,
         to: Recipient,
+        request_id: Option<&str>,
     ) -> Result<Addressing, Error> {
         let agent = match self.agent(&to.agent_id) {
             Ok(agent) => agent,
@@ -533,13 +553,16 @@ impl Workspace {
         }
         let (participant, project) = self.guest_scope(chat_id, &agent, &[])?;
         let excluded = self.left_out(chat_id, message_id)?;
-        let sections = self.guest_sections(
+        let mut sections = self.guest_sections(
             &agent,
             project.as_deref(),
             harness,
             &self.chat_input_text(message_id)?,
             &excluded,
         )?;
+        if let Some(request_id) = request_id {
+            sections.extend(self.carried_chat(chat_id, request_id, &excluded)?);
+        }
         let retire_session = self.session_holds_withdrawn_memory(
             chat_id,
             &participant,
@@ -583,7 +606,7 @@ impl Workspace {
 
     /// Instructions are never left out: a guest without their own would be given the
     /// defaults of the Home they are a guest in.
-    fn guest_sections(
+    pub(super) fn guest_sections(
         &self,
         agent: &Agent,
         project_id: Option<&str>,

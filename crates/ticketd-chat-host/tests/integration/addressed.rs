@@ -60,6 +60,18 @@ async fn settle() {
     tokio::time::sleep(Duration::from_millis(1)).await;
 }
 
+/// The host saves on threads of its own, which paused time does not wait for.
+async fn wait_until(what: &str, done: impl Fn() -> bool) {
+    for _ in 0..1_000 {
+        if done() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        settle().await;
+    }
+    panic!("timed out: {what}");
+}
+
 impl Fixture {
     fn new() -> Self {
         let (dir, path) = temp_workspace().unwrap();
@@ -273,14 +285,16 @@ async fn a_held_input_is_never_sent() {
         },
     );
     f.send("question").await;
+    wait_until("the held queue is paused", || {
+        f.core().chat(&f.chat).unwrap().queue_paused
+    })
+    .await;
 
     assert!(f.submits().is_empty());
     assert!(f.sessions().is_empty());
-    let core = f.core();
-    let queue = core.chat_queue(&f.chat).unwrap();
+    let queue = f.core().chat_queue(&f.chat).unwrap();
     assert_eq!(queue.len(), 1);
     assert!(queue[0].attempts.is_empty());
-    assert!(core.chat(&f.chat).unwrap().queue_paused);
 }
 
 #[tokio::test(start_paused = true)]
