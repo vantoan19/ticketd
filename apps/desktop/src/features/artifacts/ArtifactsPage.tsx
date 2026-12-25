@@ -90,7 +90,13 @@ export function ArtifactsPage({
   const list = usePagedRead(artifactLibraryRead, filters, {
     keepPreviousData: true,
   });
-  const first = list.value?.entries[0]?.id;
+  const entries = list.value?.entries;
+  // With nothing opened, the first Artifact shows. It stays when a newer one arrives.
+  const [suggested, setSuggested] = useState<string>();
+  const first = entries?.some((entry) => entry.id === suggested)
+    ? suggested
+    : entries?.[0]?.id;
+  if (first !== suggested) setSuggested(first);
   const openId = place.open?.id ?? (narrow ? undefined : first);
   const view = useRead(
     artifactRead,

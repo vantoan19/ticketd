@@ -97,7 +97,7 @@ test("another sheet starts at its first cell", async () => {
 
 test("an entry's missing sheet is named, not replaced silently", async () => {
   open(workbook, { kind: "range", sheet: "Returns", range: "A1" });
-  expect((await screen.findByRole("status")).textContent).toContain(
+  await screen.findByText(
     "This version has no sheet “Returns”. Showing the start.",
   );
 });

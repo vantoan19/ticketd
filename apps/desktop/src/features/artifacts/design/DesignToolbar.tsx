@@ -19,6 +19,7 @@ export function DesignToolbar({
   destinations,
   selection,
   canGoBack,
+  incomplete,
   outlineOpen,
   outlineToggle,
   onToggleOutline,
@@ -34,6 +35,7 @@ export function DesignToolbar({
   destinations: Map<string, Destination>;
   selection: Selection;
   canGoBack: boolean;
+  incomplete: boolean;
   outlineOpen: boolean;
   outlineToggle: Ref<HTMLButtonElement>;
   onToggleOutline: () => void;
@@ -171,7 +173,12 @@ export function DesignToolbar({
         </Button>
       ) : (
         <span className="design-play">
-          <Button size="compact" onClick={onPlay}>
+          <Button
+            size="compact"
+            disabled={incomplete}
+            title={incomplete ? "Retry the missing File to play." : undefined}
+            onClick={onPlay}
+          >
             <DesktopIcon name="Play" size={13} />
             Play
           </Button>
