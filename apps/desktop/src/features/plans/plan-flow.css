@@ -356,7 +356,7 @@
 }
 .plan-map-search [data-slot="command-list"] {
   max-height: min(340px, 43vh);
-  padding-top: 4px;
+  padding-top: 8px;
 }
 .plan-map-search [data-slot="command-group"] {
   padding: 0;

@@ -278,9 +278,9 @@
   border-radius: calc(var(--radius) - 1px);
   background: color-mix(in srgb, var(--status-ready) 11%, transparent);
 }
-.plan-record-column .ticket-files .file-card-frame {
+.plan-record-column .ticket-files .file-grid .file-card-frame {
   border-radius: var(--radius-card);
-  background: var(--recessed);
+  background: var(--column);
   box-shadow: 0 0 0 1px var(--input);
 }
 .plan-record-column .ticket-files .file-card-frame > .file-card-page {

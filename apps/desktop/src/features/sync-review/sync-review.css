@@ -381,6 +381,10 @@
   padding: 12px;
   border-radius: var(--radius-card);
 }
+.ui-dialog:has(.sync-compare) .dialog-shell-form .ui-notice .ui-button {
+  height: 28px;
+  min-height: 28px;
+}
 
 @media (max-width: 680px) {
   .sync-compare {

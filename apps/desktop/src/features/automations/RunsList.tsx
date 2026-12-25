@@ -37,9 +37,11 @@ import { useOnWorkspaceChange } from "@/lib/workspace-change";
 export function RunMark({
   run,
   size = 14,
+  dot,
 }: {
   /** 15 on a row of the list, 14 in a run's header. */
   size?: 14 | 15;
+  dot?: 8;
   run: Pick<AutomationRun, "status" | "answer">;
 }) {
   switch (run.status) {
@@ -63,7 +65,12 @@ export function RunMark({
         </span>
       );
     case "needs_attention":
-      return <StatusDot tone={run.answer ? "neutral" : "attention"} />;
+      return (
+        <StatusDot
+          tone={run.answer ? "neutral" : "attention"}
+          size={dot ?? 6}
+        />
+      );
     case "taken_over":
       return (
         <span className="contents text-violet">
