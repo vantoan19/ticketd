@@ -8892,3 +8892,276 @@ test("the Chat you answered keeps its row under Needs you until another is opene
   const list = within(screen.getByRole("list", { name: "Chats" }));
   expect(list.getByRole("button", { name: /^Limiter/ })).toBeTruthy();
 });
+
+test.each([
+  {
+    name: "a failed Chat under All",
+    activity: "failed" as const,
+    filter: null,
+    expectedWhileOpen: [
+      "Needs you & Active",
+      "First failed",
+      "Second failed",
+      "Working Chat",
+      "Settled",
+      "Settled Chat",
+    ],
+    expectedAfterFilterSwitch: {
+      filter: "Needs you",
+      rows: ["Needs you & Active", "Second failed"],
+    },
+  },
+  {
+    name: "a failed Chat under Needs you",
+    activity: "failed" as const,
+    filter: "Needs you",
+    expectedWhileOpen: ["Needs you & Active", "First failed", "Second failed"],
+    expectedAfterFilterSwitch: {
+      filter: "All",
+      rows: [
+        "Needs you & Active",
+        "Second failed",
+        "Working Chat",
+        "Settled",
+        "First failed",
+        "Settled Chat",
+      ],
+    },
+  },
+  {
+    name: "a failed Chat under Unread",
+    activity: "failed" as const,
+    filter: "Unread",
+    expectedWhileOpen: ["Needs you & Active", "First failed", "Second failed"],
+    expectedAfterFilterSwitch: {
+      filter: "All",
+      rows: [
+        "Needs you & Active",
+        "Second failed",
+        "Working Chat",
+        "Settled",
+        "First failed",
+        "Settled Chat",
+      ],
+    },
+  },
+  {
+    name: "an interrupted Chat under All",
+    activity: "interrupted" as const,
+    filter: null,
+    expectedWhileOpen: [
+      "Needs you & Active",
+      "First failed",
+      "Second failed",
+      "Working Chat",
+      "Settled",
+      "Settled Chat",
+    ],
+    expectedAfterFilterSwitch: {
+      filter: "Needs you",
+      rows: ["Needs you & Active", "Second failed"],
+    },
+  },
+])(
+  "T-UB952: opening $name keeps it in its place until left",
+  async ({
+    activity,
+    filter,
+    expectedWhileOpen,
+    expectedAfterFilterSwitch,
+  }) => {
+    const createClient = () =>
+      createMockChatClient({
+        chats: [
+          {
+            chat: chatState({
+              id: "c-failed-1",
+              title: "First failed",
+              activity,
+              unseen: true,
+            }),
+            created_at: "2026-11-10T08:00:00Z",
+            updated_at: "2026-11-10T10:05:00Z",
+          },
+          {
+            chat: chatState({
+              id: "c-failed-2",
+              title: "Second failed",
+              activity: "failed",
+              unseen: true,
+            }),
+            created_at: "2026-11-10T09:00:00Z",
+            updated_at: "2026-11-10T10:04:00Z",
+          },
+          {
+            chat: chatState({
+              id: "c-working",
+              title: "Working Chat",
+              activity: "working",
+            }),
+            created_at: "2026-11-10T09:30:00Z",
+            updated_at: "2026-11-10T10:06:00Z",
+          },
+          {
+            chat: chatState({
+              id: "c-settled",
+              title: "Settled Chat",
+              activity: "idle",
+            }),
+            items: [reply("r-1", "Done.")],
+            created_at: "2026-11-10T09:00:00Z",
+            updated_at: "2026-11-10T10:03:00Z",
+          },
+        ],
+      });
+    const mount = (client: ChatClient) =>
+      render(
+        <TestReads>
+          <ChatClientContext value={client}>
+            <ChatProvider>
+              <StatusLineRegion>
+                <ChatsView projects={[]} />
+              </StatusLineRegion>
+            </ChatProvider>
+          </ChatClientContext>
+        </TestReads>,
+      );
+    const placement = () =>
+      [...screen.getByRole("list", { name: "Chats" }).children].map(
+        (item) =>
+          item.querySelector(".chat-list-group-label")?.textContent ??
+          item.querySelector(".chat-row-title")?.firstChild?.textContent ??
+          item.textContent,
+      );
+    const openAndWaitSeen = async (client: ChatClient) => {
+      if (filter) fireEvent.click(screen.getByRole("radio", { name: filter }));
+      const firstFailed = await screen.findByRole("button", {
+        name: /^First failed/,
+      });
+      expect(placement()).toEqual(expectedWhileOpen);
+      fireEvent.click(firstFailed);
+      await screen.findByRole("heading", { name: "First failed" });
+      await waitFor(async () => {
+        const row = (await client.listChats("active")).find(
+          (item) => item.id === "c-failed-1",
+        );
+        expect(row?.status.unseen).toBe(false);
+        expect(row?.status.rank).toBe("idle");
+      });
+      expect(placement()).toEqual(expectedWhileOpen);
+    };
+
+    const firstClient = createClient();
+    mount(firstClient);
+    await openAndWaitSeen(firstClient);
+    fireEvent.click(
+      screen.getByRole("radio", { name: expectedAfterFilterSwitch.filter }),
+    );
+    expect(placement()).toEqual(expectedAfterFilterSwitch.rows);
+
+    cleanup();
+
+    const secondClient = createClient();
+    mount(secondClient);
+    await openAndWaitSeen(secondClient);
+    fireEvent.click(screen.getByRole("button", { name: "New Chat" }));
+    await waitFor(() =>
+      expect(placement()).toEqual(
+        filter
+          ? ["Needs you & Active", "Second failed"]
+          : [
+              "Needs you & Active",
+              "Second failed",
+              "Working Chat",
+              "Settled",
+              "First failed",
+              "Settled Chat",
+            ],
+      ),
+    );
+  },
+);
+
+test("T-UB952: opening another Chat releases the held failed Chat into Settled", async () => {
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "c-failed-1",
+          title: "First failed",
+          activity: "failed",
+          unseen: true,
+        }),
+        created_at: "2026-11-10T08:00:00Z",
+        updated_at: "2026-11-10T10:05:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-failed-2",
+          title: "Second failed",
+          activity: "failed",
+          unseen: true,
+        }),
+        created_at: "2026-11-10T09:00:00Z",
+        updated_at: "2026-11-10T10:04:00Z",
+      },
+      {
+        chat: chatState({
+          id: "c-settled",
+          title: "Settled Chat",
+          activity: "idle",
+        }),
+        items: [reply("r-1", "Done.")],
+        created_at: "2026-11-10T09:00:00Z",
+        updated_at: "2026-11-10T10:03:00Z",
+      },
+    ],
+  });
+  render(
+    <TestReads>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <StatusLineRegion>
+            <ChatsView projects={[]} />
+          </StatusLineRegion>
+        </ChatProvider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+  const placement = () =>
+    [...screen.getByRole("list", { name: "Chats" }).children].map(
+      (item) =>
+        item.querySelector(".chat-list-group-label")?.textContent ??
+        item.querySelector(".chat-row-title")?.firstChild?.textContent ??
+        item.textContent,
+    );
+
+  fireEvent.click(await screen.findByRole("button", { name: /^First failed/ }));
+  await screen.findByRole("heading", { name: "First failed" });
+  await waitFor(async () => {
+    const row = (await client.listChats("active")).find(
+      (item) => item.id === "c-failed-1",
+    );
+    expect(row?.status.unseen).toBe(false);
+    expect(row?.status.rank).toBe("idle");
+  });
+  expect(placement()).toEqual([
+    "Needs you & Active",
+    "First failed",
+    "Second failed",
+    "Settled",
+    "Settled Chat",
+  ]);
+
+  fireEvent.click(screen.getByRole("button", { name: /^Settled Chat/ }));
+  await screen.findByRole("heading", { name: "Settled Chat" });
+  await waitFor(() =>
+    expect(placement()).toEqual([
+      "Needs you & Active",
+      "Second failed",
+      "Settled",
+      "First failed",
+      "Settled Chat",
+    ]),
+  );
+});
