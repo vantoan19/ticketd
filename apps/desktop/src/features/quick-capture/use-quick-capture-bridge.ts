@@ -5,6 +5,7 @@ import { defaultQuickCaptureClient } from "./client";
 const OpenDestinationSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("ticket"), reference: z.string() }),
   z.object({ kind: z.literal("document"), id: z.string() }),
+  z.object({ kind: z.literal("note"), id: z.string() }),
   z.object({ kind: z.literal("chats") }),
   z.object({ kind: z.literal("settings"), section: z.string() }),
 ]);
@@ -18,18 +19,21 @@ export function useQuickCaptureBridge({
   activeProjectId,
   onOpenTicket,
   onOpenDocument,
+  onOpenNote,
   onOpenChats,
   onOpenSettings,
 }: {
   activeProjectId: string | null;
   onOpenTicket: (reference: string) => void;
   onOpenDocument: (id: string) => void;
+  onOpenNote: (id: string) => void;
   onOpenChats: () => void;
   onOpenSettings: (section: string) => void;
 }) {
   const handlersRef = useRef({
     onOpenTicket,
     onOpenDocument,
+    onOpenNote,
     onOpenChats,
     onOpenSettings,
   });
@@ -37,6 +41,7 @@ export function useQuickCaptureBridge({
     handlersRef.current = {
       onOpenTicket,
       onOpenDocument,
+      onOpenNote,
       onOpenChats,
       onOpenSettings,
     };
@@ -61,6 +66,8 @@ export function useQuickCaptureBridge({
             handlersRef.current.onOpenTicket(target.reference);
           } else if (target.kind === "document") {
             handlersRef.current.onOpenDocument(target.id);
+          } else if (target.kind === "note") {
+            handlersRef.current.onOpenNote(target.id);
           } else if (target.kind === "chats") {
             handlersRef.current.onOpenChats();
           } else if (target.kind === "settings") {

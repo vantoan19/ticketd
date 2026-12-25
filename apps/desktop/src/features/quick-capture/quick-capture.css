@@ -57,6 +57,7 @@ html.qc-window body {
 
 .qc-header .ui-segmented [role="radio"] {
   height: 24px;
+  border-radius: var(--radius-segment);
   min-width: 72px;
   padding: 0 12px;
   font-size: var(--text-ui);
@@ -96,13 +97,17 @@ html.qc-window body {
 .qc-draft-note {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   color: var(--muted-foreground);
   white-space: nowrap;
 }
 
-.qc-draft-note .ui-button {
-  padding-inline: 4px;
+.qc-header .qc-draft-note .ui-button {
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  border-radius: var(--tag-radius);
+  color: var(--foreground);
 }
 
 .qc-content-scroll {
@@ -136,6 +141,11 @@ html.qc-window body {
 .qc-content:has(.qc-body-input:focus-visible)::before {
   top: 56px;
   height: 20px;
+}
+
+.qc-content:has(.qc-note-input:focus-visible)::before {
+  top: 18px;
+  height: 24px;
 }
 
 .qc-drop-active {
@@ -173,6 +183,15 @@ html.qc-window body {
   line-height: var(--text-body-line);
 }
 
+/* A note is written as large as a title. */
+.qc-body-input.qc-note-input {
+  min-height: 112px;
+  font-size: var(--text-ticket-title-compact);
+  line-height: var(--text-ticket-title-compact-line);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
 .qc-title-input:focus-visible,
 .qc-body-input:focus-visible {
   box-shadow: none;
@@ -192,7 +211,6 @@ html.qc-window body {
   display: flex;
   align-items: stretch;
   gap: 8px;
-  padding-bottom: 4px;
   overflow-x: auto;
 }
 
@@ -200,8 +218,17 @@ html.qc-window body {
 .qc-file-add {
   height: 112px;
   overflow: hidden;
-  border: 1px solid var(--input);
   border-radius: var(--radius-card);
+}
+
+/* The card's ring lies over its picture, so the picture keeps the full width. */
+.qc-file-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--input);
+  pointer-events: none;
 }
 
 .qc-file-card {
@@ -210,7 +237,6 @@ html.qc-window body {
   width: 128px;
   display: flex;
   flex-direction: column;
-  background: var(--popover);
 }
 
 .qc-file-preview-btn {
@@ -233,14 +259,18 @@ html.qc-window body {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
 }
 
 .qc-file-meta {
   display: flex;
   flex-direction: column;
-  padding: 4px 8px;
-  border-top: 1px solid var(--group-hairline);
+  padding-top: 4px;
+}
+
+.qc-file-name,
+.qc-file-size {
+  padding-inline: 8px;
 }
 
 .qc-file-name {
@@ -251,7 +281,6 @@ html.qc-window body {
 
 .qc-file-size {
   color: var(--muted-foreground);
-  font-variant-numeric: tabular-nums;
 }
 
 .qc-file-remove {
@@ -263,7 +292,7 @@ html.qc-window body {
   width: 24px;
   height: 24px;
   border: 0;
-  border-radius: var(--radius);
+  border-radius: var(--radius-segment);
   background: var(--popover);
   color: var(--foreground);
   box-shadow: var(--shadow-segmented-thumb);
@@ -278,13 +307,17 @@ html.qc-window body {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  border-style: dashed;
+  border: 1px dashed var(--input);
   background: transparent;
   color: var(--muted-foreground);
   cursor: pointer;
 }
 
 .qc-file-add:hover,
+.qc-file-remove svg {
+  color: var(--icon-foreground);
+}
+
 .qc-file-remove:hover {
   color: var(--foreground);
   background: var(--hover);
@@ -356,7 +389,7 @@ html.qc-window body {
 .qc-footer-left {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
 }
 
 .qc-footer-right {
@@ -392,18 +425,20 @@ html.qc-window body {
 }
 
 .qc-footer-right .ui-button-outline {
-  border: 1px solid var(--input);
-  background: transparent;
-  box-shadow: none;
+  padding-inline: 13px;
+  border: 0;
+  background: var(--popover);
+  box-shadow: inset 0 0 0 1px var(--input);
 }
 
 .qc-footer-right .ui-button:disabled {
   border: 0;
   background: var(--recessed);
-  color: var(--muted-foreground);
+  color: var(--disabled-foreground);
   box-shadow: none;
   opacity: 1;
 }
+
 
 .qc-footer-right .ui-button kbd {
   min-width: 0;
@@ -411,8 +446,7 @@ html.qc-window body {
   border: 0;
   background: transparent;
   box-shadow: none;
-  color: inherit;
-  opacity: 0.8;
+  color: color-mix(in srgb, currentColor 75%, transparent);
   font-family: inherit;
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
@@ -420,7 +454,7 @@ html.qc-window body {
 }
 
 .qc-footer-right .ui-button:disabled kbd {
-  opacity: 1;
+  color: inherit;
 }
 
 .qc-permission {

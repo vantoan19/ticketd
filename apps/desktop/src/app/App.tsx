@@ -33,6 +33,7 @@ import {
   freshFilesPlace,
 } from "@/features/attachments/files-place";
 import type { AttachmentCommands } from "@/features/attachments/AttachmentLibrary";
+import type { NoteTarget } from "@/features/whiteboards/Whiteboards";
 import {
   initialSettingsPage,
   navSectionOf,
@@ -184,6 +185,11 @@ const Documents = lazyView(() =>
 const AttachmentLibrary = lazyView(() =>
   import("@/features/attachments/AttachmentLibrary").then(
     (module) => module.AttachmentLibrary,
+  ),
+);
+const Whiteboards = lazyView(() =>
+  import("@/features/whiteboards/Whiteboards").then(
+    (module) => module.Whiteboards,
   ),
 );
 const Inbox = lazyView(() =>
@@ -647,6 +653,9 @@ function AppContent() {
     key: number;
     recall?: boolean;
   } | null>(null);
+  // The note Quick Capture asked to show.
+  const noteTargetKey = useRef(0);
+  const [noteTarget, setNoteTarget] = useState<NoteTarget>();
   const [creating, setCreating] = useState(false);
   // The status a group's Add action asked for; the sidebar's New ticket has none.
   const [createStatus, setCreateStatus] = useState<string | undefined>();
@@ -1021,6 +1030,11 @@ function AppContent() {
       setDocumentTarget({ id, key: ++documentTargetKey.current });
       nav.openRecord("documents", { record: id });
     },
+    onOpenNote: (id) => {
+      void reportChange();
+      setNoteTarget({ noteId: id, key: ++noteTargetKey.current });
+      openView("whiteboards");
+    },
     onOpenChats: () => {
       openView("chats");
     },
@@ -1248,6 +1262,8 @@ function AppContent() {
   const chatsMounted = useVisited(view === "chats");
   const filesShown = view === "attachments" && graphOrigin === null;
   const filesMounted = useVisited(filesShown);
+  const whiteboardsShown = view === "whiteboards" && graphOrigin === null;
+  const whiteboardsMounted = useVisited(whiteboardsShown);
   // Whether, not which: moving between Chats must not draw the whole app again.
   const [chatOpen, setChatOpen] = useState(false);
   const noteOpenChat = useCallback(
@@ -2012,6 +2028,20 @@ function AppContent() {
                                                 nav.goTo("tickets");
                                               }}
                                             />
+                                          </Kept>
+                                        </div>
+                                      )}
+                                      {whiteboardsMounted && (
+                                        <div
+                                          className="management-host"
+                                          hidden={!whiteboardsShown}
+                                        >
+                                          <Kept
+                                            key={`whiteboards:${launches}`}
+                                            shown={whiteboardsShown}
+                                            asLeft
+                                          >
+                                            <Whiteboards target={noteTarget} />
                                           </Kept>
                                         </div>
                                       )}

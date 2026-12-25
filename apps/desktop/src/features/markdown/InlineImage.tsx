@@ -27,7 +27,7 @@ import { InlineImageLink } from "./inline-image-link";
 const INLINE_LIMIT = 5 * 1024 * 1024;
 const IMAGE_FILE = /\.(png|jpe?g|gif|webp|bmp)$/i;
 
-function useInlineImage(uri: string) {
+export function useInlineImage(uri: string) {
   const scope = useWorkspaceScope();
   const change = useWorkspaceChange();
   const visible = useVisible();

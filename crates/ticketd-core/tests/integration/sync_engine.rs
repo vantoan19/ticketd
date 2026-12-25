@@ -194,8 +194,9 @@ fn records_made_on_one_device_arrive_on_the_others_and_are_not_uploaded_again() 
     for device in [1, 2] {
         let report = devices.sync(device);
         assert_eq!((report.uploaded, report.pending), (0, 0));
-        // A local export also includes the empty workflow guide setting.
-        assert_eq!(files(&devices.workspaces[device]).len(), 9);
+        // A local export also includes the empty workflow guide setting and
+        // this desktop's own Scratchpad.
+        assert_eq!(files(&devices.workspaces[device]).len(), 10);
     }
     // What arrived by sync is not a local change: nothing was written back.
     assert_eq!(writes(&devices), before);

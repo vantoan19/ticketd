@@ -149,6 +149,7 @@ export const SHORTCUTS = [
       ["go-ready", "R", "Go to Ready"],
       ["go-chats", "C", "Go to Chats"],
       ["go-documents", "D", "Go to Documents"],
+      ["go-whiteboards", "W", "Go to Whiteboards"],
       ["go-settings", "S", "Go to Settings"],
       ["go-trash", "X", "Go to Trash"],
     ] as const
@@ -169,7 +170,7 @@ export const SHORTCUTS = [
     id: "capture",
     keys: [["Mod", "Shift", "N"]],
     scope: "Everywhere",
-    label: "Capture a thought",
+    label: "New Document",
   },
   {
     id: "add-to-chat",

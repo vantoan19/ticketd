@@ -67,6 +67,7 @@ mod upgrade_progress;
 mod usage_scheduler;
 mod wake;
 mod webview_report;
+mod whiteboard_commands;
 mod workspace_commands;
 mod workspace_session;
 #[cfg(test)]

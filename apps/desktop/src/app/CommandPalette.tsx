@@ -100,6 +100,12 @@ const targets: {
     icon: "Paperclip",
     alias: "Attachments",
   },
+  {
+    id: "whiteboards",
+    label: "Whiteboards",
+    icon: "Whiteboard",
+    key: "go-whiteboards",
+  },
   { id: "projects", label: "Projects", icon: "Folder" },
   { id: "plans", label: "Plans", icon: "Layers" },
   { id: "settings", label: "Settings", icon: "Settings", key: "go-settings" },
@@ -1329,7 +1335,7 @@ export function CommandPalette({
                       },
                       {
                         id: "capture",
-                        label: "Capture a thought",
+                        label: "New Document",
                         icon: "NotebookPen",
                         key: "capture",
                       },
