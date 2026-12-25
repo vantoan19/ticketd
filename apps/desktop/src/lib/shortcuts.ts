@@ -280,6 +280,12 @@ export const SHORTCUTS = [
     label: "Move between cards and columns",
   },
   {
+    id: "board-quick-look",
+    keys: [["Space"]],
+    scope: "Lists",
+    label: "Quick Look at a card’s pictures",
+  },
+  {
     id: "workspace-graph-filter",
     keys: [["F"]],
     scope: workspaceGraphEnabled ? "Lists" : "Not listed",
