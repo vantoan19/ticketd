@@ -512,6 +512,22 @@ export const subAgentLinkedTicketSchema = z.object({
 });
 export type SubAgentLinkedTicket = z.infer<typeof subAgentLinkedTicketSchema>;
 
+const changedFileSchema = z.object({
+  /** Relative to the Chat's folder, or with `~` for the home folder. */
+  path: z.string(),
+  /** The absolute path the host opens. */
+  open_path: z.string(),
+  kind: z.enum(["added", "modified", "deleted", "renamed"]),
+  /** A renamed file's earlier path. */
+  from: z.string().nullish(),
+  /** Absent when the harness reported no line counts. */
+  added_lines: z.number().int().nullish(),
+  removed_lines: z.number().int().nullish(),
+  /** The harness reported the change as made. */
+  confirmed: z.boolean(),
+});
+export type ChangedFile = z.infer<typeof changedFileSchema>;
+
 /**
  * One sub-agent of a Chat: started by the Chat's harness, not by the person. It
  * keeps one record across its runs (a resume adds a run); `status`, `started_at`
@@ -550,6 +566,10 @@ export const subAgentSchema = z.object({
   current_step: z.string().optional(),
   steps_count: z.number().int().nonnegative().default(0),
   files_changed: z.number().int().nonnegative().default(0),
+  /** Working folder reported by the sub-agent's steps, only when it differs from the Chat's folder. */
+  folder: z.string().nullish(),
+  /** Files changed by this sub-agent, derived from its file records and completed edit steps. */
+  files: z.array(changedFileSchema).optional(),
   usage: z.object({ total_tokens: z.number().int().nonnegative() }).optional(),
   /** What it was asked. `text` is absent when the harness does not report it. */
   brief: z
@@ -665,21 +685,6 @@ const planStepSchema = z.object({
 });
 export type PlanStep = z.infer<typeof planStepSchema>;
 
-const changedFileSchema = z.object({
-  /** Relative to the Chat's folder, or with `~` for the home folder. */
-  path: z.string(),
-  /** The absolute path the host opens. */
-  open_path: z.string(),
-  kind: z.enum(["added", "modified", "deleted", "renamed"]),
-  /** A renamed file's earlier path. */
-  from: z.string().nullish(),
-  /** Absent when the harness reported no line counts. */
-  added_lines: z.number().int().nullish(),
-  removed_lines: z.number().int().nullish(),
-  /** The harness reported the change as made. */
-  confirmed: z.boolean(),
-});
-export type ChangedFile = z.infer<typeof changedFileSchema>;
 const chatAttachmentSchema = z.object({
   id: z.string(),
   name: z.string(),

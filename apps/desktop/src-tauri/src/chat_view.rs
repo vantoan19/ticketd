@@ -818,6 +818,14 @@ pub struct SubAgentView {
     pub steps_count: usize,
     pub files_changed: usize,
     #[cfg_attr(test, ts(optional))]
+    /// Working folder reported by the sub-agent's steps, only when it differs from the Chat's folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
+    /// Files changed by this sub-agent, derived from its file records and completed edit steps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<FileView>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<SubAgentUsage>,
     #[cfg_attr(test, ts(optional))]
@@ -1298,22 +1306,44 @@ impl Tracker {
                 .filter(|component| *component != std::path::Component::CurDir)
                 .collect::<std::path::PathBuf>()
         };
+        let mut sorted = tools.to_vec();
+        sorted.sort_by_key(|tool| tool.position);
         let mut files = HashSet::new();
+        let mut file_entries: Vec<(FileView, bool)> = Vec::new();
+        let mut file_index: HashMap<std::path::PathBuf, usize> = HashMap::new();
+        let mut last_dir: Option<String> = None;
         let mut current: Option<&ChatTool> = None;
         let active = record
             .latest()
             .filter(|run| run.state == ChatSubAgentState::Running);
-        for &tool in tools {
+        for tool in sorted {
             if let Some(report) =
                 records::read::<FilesRecord>(&tool.name, records::FILES_RECORD_NAME, &tool.input)
             {
-                files.extend(
-                    report
-                        .files
-                        .iter()
-                        .filter(|file| file.confirmed)
-                        .map(|file| normalized(&file.path)),
-                );
+                for file in &report.files {
+                    let key = normalized(&file.path);
+                    let entry = FileView {
+                        path: shown_path(&file.path, folder, None),
+                        open_path: chat_reports::absolute(&file.path, folder),
+                        kind: file.kind.clone(),
+                        from: file
+                            .from
+                            .as_deref()
+                            .map(|from| shown_path(from, folder, None)),
+                        added_lines: file.added_lines,
+                        removed_lines: file.removed_lines,
+                        confirmed: file.confirmed,
+                    };
+                    if let Some(&index) = file_index.get(&key) {
+                        file_entries[index] = (entry, true);
+                    } else {
+                        file_index.insert(key.clone(), file_entries.len());
+                        file_entries.push((entry, true));
+                    }
+                    if file.confirmed {
+                        files.insert(key);
+                    }
+                }
                 continue;
             }
             if self.starts_sub_agent(tool, &chat.harness)
@@ -1333,21 +1363,66 @@ impl Tracker {
                 },
             );
             view.steps_count += actions.len();
+            for action in &actions {
+                let dir = action
+                    .command
+                    .as_ref()
+                    .and_then(|command| command.working_directory.as_deref())
+                    .or(match &action.action {
+                        StepAction::Run(RunAction::CommandUnavailable {
+                            working_directory: Some(dir),
+                            ..
+                        }) => Some(dir.as_str()),
+                        _ => None,
+                    });
+                if let Some(dir) = dir.map(str::trim).filter(|dir| !dir.is_empty()) {
+                    last_dir = Some(dir.to_owned());
+                }
+            }
             if tool.state == ChatToolState::Completed {
                 for action in actions {
-                    match action.action {
+                    let (kind, paths, added_lines, removed_lines) = match action.action {
                         StepAction::Edit {
                             targets: FileTargets::Paths(paths),
-                            ..
-                        }
-                        | StepAction::Create {
+                            counts,
+                        } => ("modified", paths, counts.added, counts.removed),
+                        StepAction::Create {
                             targets: FileTargets::Paths(paths),
-                            ..
+                            counts,
+                        } => ("added", paths, counts.added, counts.removed),
+                        StepAction::Delete { paths, counts } => {
+                            ("deleted", paths, counts.added, counts.removed)
                         }
-                        | StepAction::Delete { paths, .. } => {
-                            files.extend(paths.iter().map(|path| normalized(path)));
+                        _ => continue,
+                    };
+                    let single = paths.len() == 1;
+                    for raw_path in paths {
+                        let key = normalized(&raw_path);
+                        files.insert(key.clone());
+                        let entry = FileView {
+                            path: shown_path(&raw_path, folder, None),
+                            open_path: chat_reports::absolute(&raw_path, folder),
+                            kind: kind.to_owned(),
+                            from: None,
+                            added_lines: single.then_some(added_lines).flatten(),
+                            removed_lines: single.then_some(removed_lines).flatten(),
+                            confirmed: true,
+                        };
+                        match file_index.get(&key).copied() {
+                            Some(index) => {
+                                let (existing, from_record) = &file_entries[index];
+                                if !from_record
+                                    && existing.added_lines.is_none()
+                                    && entry.added_lines.is_some()
+                                {
+                                    file_entries[index] = (entry, false);
+                                }
+                            }
+                            None => {
+                                file_index.insert(key, file_entries.len());
+                                file_entries.push((entry, false));
+                            }
                         }
-                        _ => {}
                     }
                 }
             } else if tool.state == ChatToolState::Running
@@ -1360,6 +1435,18 @@ impl Tracker {
         }
         view.current_step = current.and_then(|tool| running_words(tool, chat));
         view.files_changed = files.len();
+        view.files = file_entries.into_iter().map(|(file, _)| file).collect();
+        view.folder = last_dir.and_then(|dir| {
+            let shown = shown_path(&dir, folder, None);
+            if shown == "." || shown.is_empty() {
+                return None;
+            }
+            let resolved = normalized(&chat_reports::absolute(&dir, folder));
+            if !folder.is_empty() && resolved == normalized(folder) {
+                return None;
+            }
+            Some(shown)
+        });
     }
 
     /// The decision the Chat offers: the latest message still waiting.
@@ -2994,6 +3081,8 @@ fn sub_agent_view(
         current_step: None,
         steps_count: 0,
         files_changed: 0,
+        folder: None,
+        files: Vec::new(),
         usage: capabilities
             .usage
             .then(|| serde_json::from_str::<serde_json::Value>(&record.payload).ok())
@@ -7155,6 +7244,215 @@ mod tests {
             serde_json::to_value(agent.usage.as_ref()).unwrap(),
             json!({"total_tokens": 731})
         );
+    }
+
+    #[test]
+    fn a_sub_agent_exposes_its_own_files_and_differing_folder() {
+        let codex = chat(None);
+        let record = sub_agent_record(
+            "cx",
+            None,
+            json!({"usage": {"total_tokens": 120}}),
+            vec![sub_agent_run("cx", 1, 10, ChatSubAgentState::Completed)],
+        );
+        let file_change = report_by(
+            "cx",
+            "fc1",
+            11,
+            "Edit src/a.rs, src/b.rs",
+            &json!({
+                "type": "fileChange",
+                "status": "completed",
+                "changes": [
+                    {
+                        "path": "/work/limiter/src/a.rs",
+                        "kind": {"type": "update"},
+                        "diff": "@@ -1 +1,2 @@\n-old\n+new\n+more\n"
+                    },
+                    {
+                        "path": "src/b.rs",
+                        "kind": {"type": "add"},
+                        "diff": "hello\n"
+                    }
+                ]
+            })
+            .to_string(),
+        );
+        let multi_edit = report_by(
+            "cx",
+            "fc2",
+            12,
+            "Edit src/c.rs, src/d.rs",
+            &json!({
+                "type": "fileChange",
+                "status": "completed",
+                "changes": [
+                    {"path": "src/c.rs", "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-a\n+b\n"},
+                    {"path": "src/d.rs", "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-c\n+d\n"}
+                ]
+            })
+            .to_string(),
+        );
+        let legacy_edit = report_by("cx", "fc3", 13, "Edit src/e.rs, src/f.rs", "{}");
+        let same_cwd = report_by(
+            "cx",
+            "cmd1",
+            14,
+            "cargo test",
+            &json!({
+                "type": "commandExecution",
+                "command": "cargo test",
+                "cwd": "/work/limiter/"
+            })
+            .to_string(),
+        );
+        let pending_file = report_by(
+            "cx",
+            "fr1",
+            15,
+            ticketd_chat_host::records::FILES_RECORD_NAME,
+            r#"{"files":[{"path":"src/a.rs","kind":"modified","added_lines":10,"removed_lines":3,"confirmed":true},{"path":"pending.txt","kind":"modified","confirmed":false}]}"#,
+        );
+        let live = ChatLive::idle();
+
+        let same_tracker = Tracker::from_snapshot(
+            &[
+                ChatItem::Tool(pending_file.clone()),
+                ChatItem::Tool(legacy_edit.clone()),
+                ChatItem::Tool(multi_edit.clone()),
+                ChatItem::Tool(file_change.clone()),
+                ChatItem::Tool(same_cwd),
+            ],
+            std::slice::from_ref(&record),
+        );
+        let agent = &same_tracker.sub_agent_views(&codex, &live)[0];
+        assert_eq!(agent.folder, None);
+        assert_eq!(agent.files_changed, 6);
+        let paths: Vec<_> = agent
+            .files
+            .iter()
+            .map(|f| {
+                (
+                    f.path.as_str(),
+                    f.open_path.as_str(),
+                    f.kind.as_str(),
+                    f.added_lines,
+                    f.removed_lines,
+                    f.confirmed,
+                )
+            })
+            .collect();
+        assert_eq!(
+            paths,
+            vec![
+                (
+                    "src/a.rs",
+                    "/work/limiter/src/a.rs",
+                    "modified",
+                    Some(10),
+                    Some(3),
+                    true,
+                ),
+                (
+                    "src/b.rs",
+                    "/work/limiter/src/b.rs",
+                    "added",
+                    Some(1),
+                    Some(0),
+                    true,
+                ),
+                (
+                    "src/c.rs",
+                    "/work/limiter/src/c.rs",
+                    "modified",
+                    None,
+                    None,
+                    true,
+                ),
+                (
+                    "src/d.rs",
+                    "/work/limiter/src/d.rs",
+                    "modified",
+                    None,
+                    None,
+                    true,
+                ),
+                (
+                    "src/e.rs",
+                    "/work/limiter/src/e.rs",
+                    "modified",
+                    None,
+                    None,
+                    true,
+                ),
+                (
+                    "src/f.rs",
+                    "/work/limiter/src/f.rs",
+                    "modified",
+                    None,
+                    None,
+                    true,
+                ),
+                (
+                    "pending.txt",
+                    "/work/limiter/pending.txt",
+                    "modified",
+                    None,
+                    None,
+                    false,
+                ),
+            ]
+        );
+
+        let other_cwd = report_by(
+            "cx",
+            "cmd2",
+            16,
+            "cargo test",
+            &json!({
+                "type": "commandExecution",
+                "command": "cargo test",
+                "cwd": "/work/wt-sub"
+            })
+            .to_string(),
+        );
+        let edit_no_cwd = report_by("cx", "fc4", 17, "Edit src/e.rs", "{}");
+        let diff_tracker = Tracker::from_snapshot(
+            &[
+                ChatItem::Tool(file_change),
+                ChatItem::Tool(other_cwd.clone()),
+                ChatItem::Tool(edit_no_cwd.clone()),
+            ],
+            std::slice::from_ref(&record),
+        );
+        assert_eq!(
+            diff_tracker.sub_agent_views(&codex, &live)[0]
+                .folder
+                .as_deref(),
+            Some("/work/wt-sub")
+        );
+
+        let back_cwd = report_by(
+            "cx",
+            "cmd3",
+            18,
+            "cargo test",
+            &json!({
+                "type": "commandExecution",
+                "command": "cargo test",
+                "cwd": "/work/limiter"
+            })
+            .to_string(),
+        );
+        let back_tracker = Tracker::from_snapshot(
+            &[
+                ChatItem::Tool(other_cwd),
+                ChatItem::Tool(edit_no_cwd),
+                ChatItem::Tool(back_cwd),
+            ],
+            &[record],
+        );
+        assert_eq!(back_tracker.sub_agent_views(&codex, &live)[0].folder, None);
     }
 
     #[test]

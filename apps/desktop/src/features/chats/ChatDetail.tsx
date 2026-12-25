@@ -2646,7 +2646,7 @@ export function ChatDetail({
     Boolean(
       detailsDocked
         ? (dockedPreference ?? false)
-        : (sidebarPreference ?? branches.length > 0),
+        : (sidebarPreference ?? false),
     );
   const drawerOpen = detailsOpen && detailsDocked;
   const [inspectorMaximized, setInspectorMaximized] = useState(false);

@@ -492,11 +492,10 @@ export function SubAgentTree({
             aria-hidden="true"
           />
         </button>
-        {/* Design v4 shows the label alone; the filter only earns its place
-            once there is something finished or in the background to filter. */}
-        {(chat.background_tasks.length > 0 ||
-          filter !== "all" ||
-          branches.some((branch) => !branchHasLiveWork(branch, groups))) && (
+        {/* Show the filter bar only once there are more than 8 Activity rows,
+            or while a non-"all" filter is active so it can be cleared. */}
+        {(1 + chat.sub_agents.length + chat.background_tasks.length > 8 ||
+          filter !== "all") && (
           <RadioGroup.Root
             aria-label="Filter activity"
             className="rail-tabs-quiet"
