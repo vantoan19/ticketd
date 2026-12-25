@@ -24,6 +24,9 @@ vi.mock("@/lib/api/discussions", () => ({
   },
 }));
 
+vi.mock("@/lib/api/discussion-changes", () => ({
+  changes: { list: () => Promise.resolve([]) },
+}));
 vi.mock("@/lib/api/agent-requests", () => ({
   agentRequests: { list: vi.fn(async () => []) },
 }));
@@ -99,10 +102,19 @@ const show = (props: Partial<Parameters<typeof PlanDiscussions>[0]> = {}) =>
   );
 
 const open = async () =>
-  fireEvent.click(await screen.findByRole("button", { name: /^Comments/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Discussion/ }));
+
+/** Opens the discussion whose row says these words. */
+const read = (words: RegExp) =>
+  fireEvent.click(screen.getByRole("button", { name: words }));
 
 beforeEach(() => {
   listed(requirement);
+  vi.mocked(discussions.thread).mockImplementation(async (id) => ({
+    discussion: id === "d2" ? requirement : discussion(id, ""),
+    entries: [],
+    next_offset: null,
+  }));
   vi.mocked(discussions.start).mockResolvedValue(
     discussion("d3", "Who owns this?"),
   );
@@ -118,37 +130,42 @@ describe("Plan discussions", () => {
   it("shows the Plan's comments and those on its spec, counted together", async () => {
     show();
 
-    await screen.findByRole("button", { name: "Comments (2)" });
+    await screen.findByRole("button", { name: "Discussion (2)" });
     expect(screen.queryByText("Is this the right order?")).toBeNull();
     await open();
 
     screen.getByText("Is this the right order?");
     const spec = screen.getByRole("region", { name: "On Payments spec" });
-    within(spec).getByText("What if payment succeeded?");
-    within(spec).getByText("Retry automatically");
     expect(discussions.list).toHaveBeenCalledWith(
       { kind: "document", id: "spec" },
       false,
       undefined,
     );
-    fireEvent.click(within(spec).getByRole("button", { name: "Show passage" }));
+    fireEvent.click(
+      within(spec).getByRole("button", { name: /Retry automatically/ }),
+    );
+    screen.getByText("What if payment succeeded?");
+    fireEvent.click(screen.getByRole("button", { name: "Show passage" }));
     expect(openSpec).toHaveBeenCalled();
   });
 
-  it("reads the Plan's and the spec's answers in their Chats once shown", async () => {
+  it("reads an answer in its Chat only once it is shown", async () => {
     show();
-    await screen.findByRole("button", { name: "Comments (2)" });
+    await screen.findByRole("button", { name: "Discussion (2)" });
+    await open();
     expect(discussions.seen).not.toHaveBeenCalled();
 
-    await open();
+    read(/Retry automatically/);
 
     await waitFor(() => expect(discussions.seen).toHaveBeenCalledWith(["d2"]));
-    expect(discussions.seen).toHaveBeenCalledWith(["d1"]);
+    expect(discussions.seen).not.toHaveBeenCalledWith(["d1"]);
   });
 
   it("comments on the whole Plan", async () => {
     show({ spec: null });
     await open();
+    fireEvent.click(screen.getByRole("button", { name: "All discussions" }));
+    fireEvent.click(screen.getByRole("button", { name: "New comment" }));
     fireEvent.change(screen.getByRole("textbox", { name: "New comment" }), {
       target: { value: "Who owns this?" },
     });
@@ -172,8 +189,8 @@ describe("Plan discussions", () => {
   it("resolves a requirement's discussion from the Plan", async () => {
     show();
     await open();
-    const spec = screen.getByRole("region", { name: "On Payments spec" });
-    fireEvent.click(within(spec).getByRole("button", { name: "Resolve" }));
+    read(/Retry automatically/);
+    fireEvent.click(screen.getByRole("button", { name: "Resolve discussion" }));
 
     await waitFor(() =>
       expect(discussions.setResolved).toHaveBeenCalledWith(
@@ -188,13 +205,13 @@ describe("Plan discussions", () => {
     listed({ ...requirement, anchor_state: { state: "missing" } });
     show();
     await open();
-    const spec = screen.getByRole("region", { name: "On Payments spec" });
+    read(/Retry automatically/);
 
-    within(spec).getByText("Source changed");
+    screen.getByText("Passage changed");
     expect(
-      within(spec).queryByRole("button", { name: "Move to selection" }),
+      screen.queryByRole("button", { name: "Move discussion" }),
     ).toBeNull();
-    fireEvent.click(within(spec).getByRole("button", { name: "Open spec" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show passage" }));
     expect(openSpec).toHaveBeenCalled();
   });
 
@@ -202,13 +219,10 @@ describe("Plan discussions", () => {
     show({ readOnly: true });
     await open();
 
-    screen.getByText("Is this the right order?");
+    read(/Is this the right order/);
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(
-      within(screen.getByRole("list", { name: "On the Plan" })).queryByRole(
-        "button",
-        { name: "Resolve" },
-      ),
+      screen.queryByRole("button", { name: "Resolve discussion" }),
     ).toBeNull();
   });
 });

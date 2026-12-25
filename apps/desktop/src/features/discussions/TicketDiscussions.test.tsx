@@ -100,8 +100,16 @@ function Harness() {
   );
 }
 
+// The recipient list measures itself.
+Element.prototype.scrollIntoView = () => {};
+window.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
 const open = () =>
-  fireEvent.click(screen.getByRole("button", { name: /^Comments/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Discussion/ }));
 
 const select = (paragraph: RegExp, text: string) => {
   const node = screen.getByText(paragraph, {
@@ -202,9 +210,7 @@ describe("Ticket discussions", () => {
     await started(onUpdate, null);
 
     fireEvent.click(screen.getByRole("button", { name: "Comment on update" }));
-    fireEvent.click(
-      screen.getByRole("button", { name: "Comment on the Ticket instead" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
     vi.mocked(discussions.start).mockClear();
     write("Why?");
     await started({ kind: "ticket", id: "t1" }, null);
@@ -218,10 +224,14 @@ describe("Ticket discussions", () => {
     vi.mocked(discussions.relocate).mockResolvedValue(discussion());
     render(<Harness />);
     open();
-    expect(await screen.findByText("Source changed")).toBeTruthy();
-    const move = screen.getByRole<HTMLButtonElement>("button", {
-      name: "Move to selection",
+    expect(await screen.findByText("Passage changed")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Move discussion" }));
+    const move = await screen.findByRole<HTMLButtonElement>("button", {
+      name: "Attach here",
     });
+    expect(
+      screen.getByRole("button", { name: "Move to whole update" }),
+    ).toBeTruthy();
     select(/Charges/, "retry");
     expect(move.disabled).toBe(true);
     select(/Shipped/, "queue");
@@ -233,21 +243,13 @@ describe("Ticket discussions", () => {
         expect.any(String),
       ),
     );
-    expect(
-      screen.getByRole("button", { name: "Move to whole update" }),
-    ).toBeTruthy();
   });
 
   it("asks an Agent about a passage of an update", async () => {
     render(<Harness />);
     open();
-    fireEvent.pointerDown(
-      await screen.findByRole("button", { name: "Ask an Agent" }),
-      { button: 0, ctrlKey: false },
-    );
-    fireEvent.click(
-      await screen.findByRole("menuitemradio", { name: "Reviewer" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Recipient/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /Reviewer/ }));
     select(/Shipped/, "queue");
     fireEvent.change(screen.getByRole("textbox", { name: "New comment" }), {
       target: { value: "Bounded?" },

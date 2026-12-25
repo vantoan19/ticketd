@@ -12,7 +12,7 @@ import type { PdfPlacing, PdfReader } from "@/features/attachments/PdfStage";
 import type { Discussion, FileLocator } from "@/lib/api/discussions";
 import { currentMs, seekTo, type MediaPlacing } from "./media-player";
 import { formatTime, type TimeSpan } from "./media-time";
-import { placeName, placeWords } from "./place-words";
+import { placeName } from "./place-words";
 import { RegionLayer } from "./RegionLayer";
 import type { Region } from "./region";
 import { TimePicker } from "./TimePicker";
@@ -215,11 +215,6 @@ export function usePreviewPlaces({
           )}
         </div>
       )}
-      {draft && placeWords(draft) && (
-        <blockquote className="document-discussions-excerpt">
-          {placeWords(draft)}
-        </blockquote>
-      )}
       {picking && kind === "html" && (
         <p className="document-discussion-author">
           Click a passage in the report, or move with the arrows and press
@@ -258,23 +253,16 @@ export function usePreviewPlaces({
       (locator.kind === "pdf_region" ? kind === "pdf" : kind === "html") &&
       onScreen(item);
     return (
-      <>
-        {placeWords(locator) && (
-          <blockquote className="document-discussions-excerpt">
-            {placeWords(locator)}
-          </blockquote>
-        )}
-        {canShow && (
-          <Button
-            type="button"
-            variant="link"
-            size="inline"
-            onClick={() => show(item)}
-          >
-            Show place
-          </Button>
-        )}
-      </>
+      canShow && (
+        <Button
+          type="button"
+          variant="link"
+          size="inline"
+          onClick={() => show(item)}
+        >
+          Show place
+        </Button>
+      )
     );
   };
 

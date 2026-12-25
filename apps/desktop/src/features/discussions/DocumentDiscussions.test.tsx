@@ -107,7 +107,18 @@ const page = (...items: Discussion[]) => ({
 });
 
 const open = async () => {
-  fireEvent.click(await screen.findByRole("button", { name: /^Comments/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Discussion/ }));
+};
+
+/** "Create ticket" is under the panel's "More actions". */
+const createTicket = async () => {
+  fireEvent.pointerDown(
+    await screen.findByRole("button", { name: "More actions" }),
+    { button: 0, ctrlKey: false },
+  );
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Create ticket" }),
+  );
 };
 
 const selectText = (text: string) => {
@@ -126,6 +137,11 @@ const selectText = (text: string) => {
 beforeEach(() => {
   vi.mocked(discussions.list).mockResolvedValue(page());
   vi.mocked(discussions.start).mockResolvedValue(discussion());
+  vi.mocked(discussions.thread).mockResolvedValue({
+    discussion: discussion(),
+    entries: [entry("Is this safe?")],
+    next_offset: null,
+  });
 });
 
 afterEach(() => {
@@ -188,23 +204,22 @@ describe("Document discussions", () => {
     expect(box.value).toBe("Hm");
   });
 
-  it("shows a changed source with the first words and moves it to a selection", async () => {
+  it("shows a changed passage with its first words and moves it to a selection", async () => {
     vi.mocked(discussions.list).mockResolvedValue(
       page(discussion({ anchor_state: { state: "missing" } })),
     );
     vi.mocked(discussions.relocate).mockResolvedValue(discussion());
     render(<Harness />);
     await open();
-    expect(await screen.findByText("Source changed")).toBeTruthy();
-    expect(
-      screen.getByText("retried", { selector: "blockquote" }),
-    ).toBeTruthy();
-    const move = screen.getByRole<HTMLButtonElement>("button", {
-      name: "Move to selection",
+    expect(await screen.findByText("Passage changed")).toBeTruthy();
+    expect(screen.getByText("retried", { selector: "q" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Move discussion" }));
+    const attach = await screen.findByRole<HTMLButtonElement>("button", {
+      name: "Attach here",
     });
-    expect(move.disabled).toBe(true);
+    expect(attach.disabled).toBe(true);
     selectText("automatically");
-    fireEvent.click(move);
+    fireEvent.click(attach);
     await waitFor(() =>
       expect(discussions.relocate).toHaveBeenCalledWith(
         "d1",
@@ -252,6 +267,8 @@ describe("Document discussions", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "New comment" }), {
       target: { value: "Always?" },
     });
+    fireEvent.click(screen.getByRole("button", { name: "All discussions" }));
+    fireEvent.click(screen.getByRole("button", { name: /1 message/ }));
     fireEvent.click(
       await screen.findByRole("button", { name: "Show passage" }),
     );
@@ -259,6 +276,8 @@ describe("Document discussions", () => {
     act(() => {
       document.dispatchEvent(new Event("selectionchange"));
     });
+    fireEvent.click(screen.getByRole("button", { name: "All discussions" }));
+    fireEvent.click(screen.getByRole("button", { name: "New comment" }));
     fireEvent.click(screen.getByRole("button", { name: "Comment" }));
     await waitFor(() =>
       expect(vi.mocked(discussions.start).mock.calls[0]?.[1]?.quote).toBe(
@@ -284,12 +303,11 @@ describe("Document discussions", () => {
     vi.mocked(discussions.setResolved).mockResolvedValue(discussion());
     render(<Harness />);
     await open();
-    fireEvent.click(await screen.findByRole("button", { name: "Reply" }));
     expect(await screen.findByText("Yes")).toBeTruthy();
     fireEvent.change(screen.getByRole("textbox", { name: "Your reply" }), {
       target: { value: "Sure" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Send reply" }));
+    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
     await waitFor(() =>
       expect(discussions.reply).toHaveBeenCalledWith(
         "d1",
@@ -298,7 +316,7 @@ describe("Document discussions", () => {
         expect.any(String),
       ),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+    fireEvent.click(screen.getByRole("button", { name: "Resolve discussion" }));
     await waitFor(() =>
       expect(discussions.setResolved).toHaveBeenCalledWith(
         "d1",
@@ -306,8 +324,13 @@ describe("Document discussions", () => {
         expect.any(String),
       ),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Show resolved" }));
     expect(await screen.findByRole("button", { name: "Reopen" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "All discussions" }));
+    expect(
+      screen
+        .getByRole("button", { name: "Show resolved" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
   });
 
   it("reads but does not write a Document in Trash", async () => {
@@ -316,7 +339,9 @@ describe("Document discussions", () => {
     await open();
     expect(await screen.findByText("Is this safe?")).toBeTruthy();
     expect(screen.queryByRole("textbox")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Resolve discussion" }),
+    ).toBeNull();
   });
 });
 
@@ -324,7 +349,7 @@ describe("one attention state with the discussion's Chat", () => {
   it("reads the answers only once the comments are on screen", async () => {
     vi.mocked(discussions.list).mockResolvedValue(page(discussion()));
     render(<Harness />);
-    await screen.findByRole("button", { name: "Comments (1)" });
+    await screen.findByRole("button", { name: "Discussion (1)" });
     expect(discussions.seen).not.toHaveBeenCalled();
 
     await open();
@@ -366,9 +391,7 @@ describe("Creating a ticket from a discussion", () => {
   const fill = async (title: string) => {
     render(<Harness />);
     await open();
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Create ticket" }),
-    );
+    await createTicket();
     fireEvent.change(screen.getByRole("textbox", { name: "Ticket title" }), {
       target: { value: title },
     });
@@ -460,9 +483,8 @@ describe("Creating a ticket from a discussion", () => {
     });
     render(<Harness />);
     await open();
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Create ticket" }),
-    );
+    await screen.findByText("Guard the retry.");
+    await createTicket();
     const box = await screen.findByRole<HTMLTextAreaElement>("textbox", {
       name: "Ticket description",
     });

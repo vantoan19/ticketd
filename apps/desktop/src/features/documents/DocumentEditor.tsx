@@ -2380,6 +2380,7 @@ function RecoveredDocumentEditor({
         scroller &&
         !railShown &&
         !sideDetails &&
+        !discussions.panel &&
         showsOutline(outline) && (
           <DocumentOutline
             headings={outline}
@@ -2397,7 +2398,8 @@ function RecoveredDocumentEditor({
             }}
           />
         )}
-      {!compact && railShown && !sideDetails && scroller && (
+      {/* The Discussion panel takes the margin the rail stands in. */}
+      {!compact && railShown && !sideDetails && !discussions.panel && scroller && (
         <DocumentRail
           headings={outline}
           current={currentAnchor}
@@ -2461,7 +2463,12 @@ function RecoveredDocumentEditor({
         className="document-main q-scroll"
         ref={setScroller}
         data-rail={
-          (!compact && railRoom && !sideDetails && scroller) || undefined
+          (!compact &&
+            railRoom &&
+            !sideDetails &&
+            !discussions.panel &&
+            scroller) ||
+          undefined
         }
         data-details={sideDetails || undefined}
         data-writing={writing || undefined}
@@ -2878,10 +2885,12 @@ function RecoveredDocumentEditor({
               </section>
             )}
             {typeof children === "function" ? children({ trashed }) : children}
+            {discussions.index}
           </aside>
         )}
       </div>
       {discussions.panel}
+      {discussions.marks}
     </DocumentSurface>
   );
 }

@@ -2,13 +2,30 @@
  * The comment box when a saved Agent can be asked: pick or mention one, see what would
  * be supplied, then send, or keep the words as a comment. Nothing starts until Send.
  */
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Button } from "@/components/ui/button";
 import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandSeparator,
+} from "@/components/ui/command";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
@@ -18,7 +35,10 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { agentsClient, type Agent } from "@/features/agents/client";
+import { IconButton } from "@/components/ui/icon-button";
+import { Textarea } from "@/components/ui/textarea";
+import { AgentFace } from "@/features/agents/AgentFace";
+import type { Agent } from "@/features/agents/client";
 import {
   agentRequests,
   type AskTarget,
@@ -30,9 +50,11 @@ import {
 } from "@/lib/api/describe-failure";
 import type { ChangeTarget } from "@/lib/api/discussion-changes";
 import { useKept } from "./kept";
-import { Composer } from "./Thread";
+import { useAgents } from "./use-agents";
 
 const NOBODY = "";
+/** cmdk needs a value for every row. */
+const NOBODY_VALUE = "comment-only";
 const WITHHELD_MEMORY = "memory:withheld";
 const NOTHING_LEFT: { agentId: string; ids: string[] } = {
   agentId: NOBODY,
@@ -46,29 +68,8 @@ const NO_CHANGE: { agentId: string; target: ChangeTarget | null } = {
 const ADDRESSED = /^\s*@([\p{L}\p{N}_-]+)(?=\s|$)/u;
 const addressed = (words: string) =>
   ADDRESSED.exec(words)?.[1]?.toLowerCase() ?? null;
-/** An "@" being typed at the end of the words. */
-const MENTION = /(?:^|\s)@([\p{L}\p{N}_-]*)$/u;
-
-function useAgents() {
-  /** Undefined while loading, null when the list cannot be read. */
-  const [agents, setAgents] = useState<Agent[] | null>();
-  useEffect(() => {
-    let stale = false;
-    agentsClient.list().then(
-      (list) => {
-        if (!stale) setAgents(list);
-      },
-      // Commenting still works; only asking is unavailable.
-      () => {
-        if (!stale) setAgents(null);
-      },
-    );
-    return () => {
-      stale = true;
-    };
-  }, []);
-  return agents;
-}
+/** An "@" just typed on its own, which opens the list of Agents. */
+const OPENS_PICKER = /(^|\s)@$/;
 
 export function AskComposer({
   keptKey,
@@ -78,6 +79,7 @@ export function AskComposer({
   label,
   comment,
   placeholder,
+  contextSlot,
   value,
   onChange,
   onComment,
@@ -100,7 +102,10 @@ export function AskComposer({
   label: string;
   /** What the send button says when no Agent is chosen. */
   comment: string;
-  placeholder: string;
+  /** Defaults to what fits the recipient. */
+  placeholder?: string;
+  /** Where "Context" is drawn when not beside the recipient, such as by the quote. */
+  contextSlot?: HTMLElement | null;
   value: string;
   onChange: (value: string) => void;
   /** Resolves to whether the words were saved. */
@@ -152,137 +157,218 @@ export function AskComposer({
   const [asking, setAsking] = useKept(`change:${keptKey}`, NO_CHANGE);
   const change = agent && asking.agentId === agent.id ? asking.target : null;
 
-  const partial = MENTION.exec(value)?.[1];
-  const mentioned =
-    partial === undefined
-      ? []
-      : agents.filter(
-          (candidate) =>
-            candidate.handle.startsWith(partial.toLowerCase()) &&
-            !(candidate.id === agent?.id && candidate.handle === partial),
-        );
+  const [picking, setPicking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const pick = (id: string) => {
+    // The "@" that opened the list is not part of the message.
+    const words = value.replace(OPENS_PICKER, "$1");
+    if (words !== value) onChange(words);
+    setChoice({ id, over: addressed(words) });
+    setPicking(false);
+  };
 
   const sent = (done: boolean) => {
     if (!done) return;
     setLeft(NOTHING_LEFT);
     setAsking(NO_CHANGE);
   };
-  const keep = async () => sent(await onComment());
-  const submit = async () => {
-    if (unavailable) return;
-    if (!agent) return keep();
-    sent(await onAsk(agent.id, excluded, change));
+  const stopped = busy || blocked || unavailable || !value.trim();
+  const submit = async (event?: FormEvent) => {
+    event?.preventDefault();
+    if (stopped) return;
+    setBusy(true);
+    sent(agent ? await onAsk(agent.id, excluded, change) : await onComment());
+    setBusy(false);
+  };
+  const keys = (event: KeyboardEvent) => {
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey))
+      void submit(event);
   };
 
+  const context = agent && (
+    <Context
+      target={target}
+      question={value}
+      agent={agent}
+      quotedFrom={quotedFrom}
+      change={change}
+      excluded={excluded}
+      onExclude={(ids) => setLeft({ agentId: agent.id, ids })}
+    />
+  );
+
   return (
-    <Composer
-      blocked={blocked || unavailable}
-      label={label}
-      submit={agent ? `Send to ${agent.name}` : unavailable ? "Send" : comment}
-      value={value}
-      placeholder={placeholder}
-      onChange={onChange}
-      onSubmit={submit}
-      suggestions={
-        why ? (
-          <p role="alert" className="document-discussion-author">
-            {why}
-          </p>
-        ) : (
-          mentioned.length > 0 && (
-            <div
-              role="group"
-              aria-label="Agents"
-              className="document-discussions-mentions"
-            >
-              <span className="document-discussion-author">Agents</span>
-              {mentioned.map((candidate) => (
-                <Button
-                  key={candidate.id}
-                  type="button"
-                  variant="ghost"
-                  size="compact"
-                  onClick={() => {
-                    const next = `${value.slice(0, value.length - (partial?.length ?? 0))}${candidate.handle} `;
-                    onChange(next);
-                    setChoice({ id: candidate.id, over: addressed(next) });
-                  }}
-                >
-                  {candidate.name} @{candidate.handle}
-                </Button>
-              ))}
-            </div>
-          )
-        )
-      }
-      actions={
-        <>
-          {agents.length > 0 && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button type="button" variant="ghost" size="compact">
-                  {agent ? agent.name : "Ask an Agent"}
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start">
-                <DropdownMenuLabel>Agents</DropdownMenuLabel>
-                <DropdownMenuRadioGroup
-                  value={agent?.id ?? NOBODY}
-                  onValueChange={(id) => setChoice({ id, over: handle })}
-                >
-                  {agents.map((candidate) => (
-                    <DropdownMenuRadioItem
-                      key={candidate.id}
-                      value={candidate.id}
-                    >
-                      {candidate.name}
-                    </DropdownMenuRadioItem>
-                  ))}
-                  <DropdownMenuRadioItem value={NOBODY}>
-                    No Agent
-                  </DropdownMenuRadioItem>
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-          {agent && (
+    <form className="discussion-composer" onSubmit={submit}>
+      {children}
+      {why && (
+        <p role="alert" className="discussion-muted">
+          {why}
+        </p>
+      )}
+      <div className="discussion-sheet">
+        <Textarea
+          aria-label={label}
+          rows={2}
+          value={value}
+          placeholder={
+            placeholder ??
+            (agent ? `Reply to ${agent.name}…` : "Add a comment…")
+          }
+          onChange={(event) => {
+            const next = event.target.value;
+            onChange(next);
+            const typed = (event.nativeEvent as InputEvent).data;
+            if (typed === "@" && agents.length && OPENS_PICKER.test(next))
+              setPicking(true);
+          }}
+          onKeyDown={keys}
+        />
+        <div className="discussion-controls">
+          {/* "Comment only" is chosen here, so it shows even with no Agent to list. */}
+          {(agents.length > 0 || unavailable) && (
             <>
-              {changeDocumentId !== undefined && (
-                <ChangeChoice
-                  documentId={changeDocumentId}
-                  change={change}
-                  onChange={(target) =>
-                    setAsking({ agentId: agent.id, target })
-                  }
-                />
-              )}
-              <Context
-                target={target}
-                question={value}
-                agentId={agent.id}
-                quotedFrom={quotedFrom}
-                change={change}
-                excluded={excluded}
-                onExclude={(ids) => setLeft({ agentId: agent.id, ids })}
+              <RecipientPicker
+                open={picking}
+                onOpenChange={setPicking}
+                agents={agents}
+                agent={agent}
+                unavailable={unavailable}
+                onPick={pick}
               />
+              {!agent && agents.length > 0 && (
+                <IconButton
+                  type="button"
+                  label="Ask an Agent"
+                  size="icon-compact"
+                  onClick={() => setPicking(true)}
+                >
+                  <DesktopIcon name="AtSign" />
+                </IconButton>
+              )}
             </>
           )}
-          {(agent || unavailable) && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="compact"
-              disabled={blocked || !value.trim()}
-              onClick={() => void keep()}
-            >
-              Comment only
-            </Button>
+          {agent && changeDocumentId !== undefined && (
+            <ChangeChoice
+              documentId={changeDocumentId}
+              change={change}
+              onChange={(target) => setAsking({ agentId: agent.id, target })}
+            />
           )}
-        </>
-      }
-    >
-      {children}
-    </Composer>
+          {contextSlot === undefined && context}
+          <span className="discussion-submit">
+            <Button
+              type="submit"
+              size="compact"
+              aria-label={
+                agent ? `Send to ${agent.name}` : unavailable ? "Send" : comment
+              }
+              disabled={stopped}
+            >
+              {agent || unavailable ? "Send" : comment}
+              <DesktopIcon name="ArrowUp" />
+            </Button>
+          </span>
+        </div>
+      </div>
+      {contextSlot && createPortal(context, contextSlot)}
+    </form>
+  );
+}
+
+/** Who the words go to: kept as a comment, or put to a saved Agent. */
+function RecipientPicker({
+  open,
+  onOpenChange,
+  agents,
+  agent,
+  unavailable,
+  onPick,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  agents: Agent[];
+  agent: Agent | undefined;
+  /** The words name an Agent that cannot be asked, so nothing is chosen yet. */
+  unavailable: boolean;
+  onPick: (agentId: string) => void;
+}) {
+  const nobody = unavailable ? "Choose" : "Comment only";
+  return (
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <span className="discussion-recipient">
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            aria-label={`Recipient: ${agent ? agent.name : nobody}`}
+          >
+            {agent ? (
+              <AgentFace agent={agent} size={20} />
+            ) : (
+              <DesktopIcon name="MessageSquare" />
+            )}
+            <span>{agent ? `@${agent.handle}` : nobody}</span>
+            <DesktopIcon name="ChevronDown" size={14} />
+          </Button>
+        </PopoverTrigger>
+      </span>
+      <PopoverContent
+        variant="list"
+        side="top"
+        align="start"
+        aria-label="Choose a recipient"
+      >
+        <div className="discussion-recipients">
+          <Command>
+            <CommandInput
+              aria-label="Search Agents"
+              placeholder="Search Agents…"
+            />
+            <CommandList>
+              <CommandEmpty>No matches</CommandEmpty>
+              <CommandGroup>
+                <CommandItem
+                  value={NOBODY_VALUE}
+                  keywords={["Comment only"]}
+                  onSelect={() => onPick(NOBODY)}
+                >
+                  <DesktopIcon name="MessageSquare" />
+                  Comment only
+                  {!agent && !unavailable && (
+                    <DesktopIcon name="Check" className="ml-auto" />
+                  )}
+                </CommandItem>
+              </CommandGroup>
+              <CommandSeparator />
+              <CommandGroup heading="Ask an Agent">
+                {agents.map((candidate) => (
+                  <CommandItem
+                    key={candidate.id}
+                    value={candidate.id}
+                    keywords={[candidate.name, candidate.handle]}
+                    onSelect={() => onPick(candidate.id)}
+                  >
+                    <AgentFace agent={candidate} />
+                    <span className="discussion-row-words">
+                      <strong>
+                        {candidate.name} · @{candidate.handle}
+                      </strong>
+                      {candidate.description && (
+                        <small>{candidate.description}</small>
+                      )}
+                    </span>
+                    {candidate.id === agent?.id && (
+                      <DesktopIcon name="Check" className="ml-auto" />
+                    )}
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            </CommandList>
+          </Command>
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -308,16 +394,25 @@ function ChangeChoice({
       if (typeof path === "string") onChange({ kind: "folder", path });
     }
   };
+  const name =
+    change === null
+      ? "Reply only"
+      : change.kind === "document"
+        ? "Change this Document"
+        : `Change ${folderName(change.path)}`;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="ghost" size="compact">
-          {change === null
-            ? "Reply only"
-            : change.kind === "document"
-              ? "Change this Document"
-              : `Change ${folderName(change.path)}`}
-        </Button>
+        {change === null ? (
+          <IconButton type="button" label={name} size="icon-compact">
+            <DesktopIcon name="FilePenLine" />
+          </IconButton>
+        ) : (
+          <Button type="button" variant="ghost" size="compact">
+            <DesktopIcon name="FilePenLine" />
+            <span className="discussion-change">{name}</span>
+          </Button>
+        )}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
         <DropdownMenuRadioGroup
@@ -345,7 +440,7 @@ function ChangeChoice({
 function Context({
   target,
   question,
-  agentId,
+  agent,
   quotedFrom,
   change,
   excluded,
@@ -355,11 +450,12 @@ function Context({
   target: AskTarget;
   /** The words so far: saved memories are chosen by them. */
   question: string;
-  agentId: string;
+  agent: Agent;
   quotedFrom: string;
   excluded: string[];
   onExclude: (ids: string[]) => void;
 }) {
+  const agentId = agent.id;
   const { discussionId, documentId, selection } = target;
   const kind = target.source?.kind ?? "document";
   const sourceId = target.source?.id;
@@ -398,6 +494,7 @@ function Context({
   return (
     <ContextList
       owner={agentId}
+      name={agent.name}
       load={load}
       quotedFrom={quotedFrom}
       excluded={excluded}
@@ -416,6 +513,7 @@ const alwaysSent = (section: ContextSection) =>
 /** What the next send would supply: the Agent's instructions apart from quoted text. */
 export function ContextList({
   owner,
+  name,
   load,
   quotedFrom,
   fixedInstructions = false,
@@ -424,6 +522,8 @@ export function ContextList({
 }: {
   /** Who would be sent to: another recipient's context is never shown as theirs. */
   owner: string;
+  /** Heads the list with who it is for, where that is not said beside it. */
+  name?: string;
   /** Read each time the list is open and this changes. */
   load: () => Promise<ContextSection[]>;
   quotedFrom: string;
@@ -504,11 +604,31 @@ export function ContextList({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button type="button" variant="ghost" size="compact">
-          Context
+          <DesktopIcon name="Paperclip" />
+          {excluded.length ? `Context · ${excluded.length} skipped` : "Context"}
         </Button>
       </PopoverTrigger>
-      <PopoverContent>
+      <PopoverContent
+        align="end"
+        {...(name && { "aria-label": "Message context" })}
+      >
         <div className="document-discussions-context">
+          {name && (
+            <header>
+              <h3>Context for {name}</h3>
+              <Button
+                type="button"
+                variant="ghost"
+                size="compact"
+                onClick={() => setOpen(false)}
+              >
+                Done
+              </Button>
+              <p className="discussion-muted">
+                Untick what to skip for this message.
+              </p>
+            </header>
+          )}
           {failure && <p role="alert">{failure.title}</p>}
           {group(
             "Instructions",

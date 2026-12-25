@@ -3,10 +3,8 @@
  * picture. Writing a comment starts no Chat.
  */
 import { useContext, useEffect, useRef, useState } from "react";
-import { MessageSquare, X } from "@/lib/icons";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { FailureAlert } from "@/components/ui/failure-alert";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   discussions,
@@ -17,8 +15,11 @@ import { agentRequests } from "@/lib/api/agent-requests";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { AskComposer } from "./AskComposer";
+import { DiscussionPanel, type PanelView } from "./DiscussionPanel";
 import { useKept } from "./kept";
-import { placeName } from "./place-words";
+import { NewDiscussion } from "./NewDiscussion";
+import type { PanelChrome, Quote } from "./PanelShell";
+import { placeName, placeWords } from "./place-words";
 import { RegionLayer, type Pin } from "./RegionLayer";
 import { returned, useReturnedDiscussion } from "./return-to";
 import { Thread } from "./Thread";
@@ -59,15 +60,22 @@ export function useFileDiscussions({
   const [draft, setDraft] = useKept(`file:${fileId}`, "");
   const back = useReturnedDiscussion(fileId);
   const [picking, setPicking] = useState(false);
-  const [active, setActive] = useState<string | null>(null);
+  const [view, setView] = useState<PanelView>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const list = useDiscussionList({
     sourceId: fileId,
     load: discussions.listFile,
     reloadKey: shownLocator ?? "",
-    onScreen: open,
   });
   const { items, write } = list;
+  // The discussion on screen, when one is: the panel picks the only one by itself.
+  const current =
+    items.find((item) => item.id === view) ??
+    (view === null && items.length === 1 ? items[0] : undefined);
+  const active = current?.id ?? null;
+  const moved = (item: Discussion) =>
+    item.anchor_state.state === "changed" ||
+    item.anchor_state.state === "unavailable";
   // A place belongs to the bytes it was picked on. It is kept with the words, and
   // never moved to other bytes without the person saying so.
   const shown = `${fileId}/${revisionId}/${shownLocator}`;
@@ -77,20 +85,23 @@ export function useFileDiscussions({
   } | null>(`place:file:${fileId}`, null);
   const stale = place !== null && place.on !== shown;
   const drafted = place && !stale ? place.locator : null;
-  const setDrafted = (locator: FileLocator | null) =>
+  const setDrafted = (locator: FileLocator | null) => {
     setPlace(locator && { on: shown, locator });
+    // A new place is for a new comment, unless a discussion is waiting to move there.
+    if (locator && !(current && moved(current))) setView("new");
+  };
   const region = drafted?.kind === "image_region" ? drafted : null;
   const [pickedOn, setPickedOn] = useState(shown);
   if (pickedOn !== shown) {
     setPickedOn(shown);
     setPicking(false);
-    setActive(null);
+    setView(null);
   }
 
   // Coming back from the Chat: the panel opens at the pin it is about.
   if (back && !open) setOpen(true);
-  if (back && active !== back) {
-    setActive(back);
+  if (back && view !== back) {
+    setView(back);
     // The one asked for may be resolved.
     list.setResolved(true);
   }
@@ -120,9 +131,9 @@ export function useFileDiscussions({
     items,
     onScreen,
     active,
-    onActive: setActive,
+    onActive: setView,
     onPin: (id) => {
-      setActive(id);
+      setView(id);
       setOpen(true);
     },
   });
@@ -151,14 +162,18 @@ export function useFileDiscussions({
     const words = draft.trim();
     if (!fileId || !words || stale) return false;
     const to = target(drafted ?? WHOLE);
+    let made: string | null = null;
     const saved = await write(
       JSON.stringify(["start", to, words]),
       "add the comment",
-      (requestId) => discussions.startFile(fileId, to, words, requestId),
+      async (requestId) => {
+        made = (await discussions.startFile(fileId, to, words, requestId))?.id;
+      },
     );
     if (saved) {
       setDraft("");
       setPlace(null);
+      setView(made);
     }
     return saved;
   };
@@ -172,20 +187,24 @@ export function useFileDiscussions({
     const words = draft.trim();
     if (!fileId || !words || stale) return false;
     const to = target(drafted ?? WHOLE);
+    let made: string | null = null;
     const sent = await write(
       JSON.stringify(["ask", to, agentId, excluded, words]),
       "send to the Agent",
-      (requestId) =>
-        agentRequests.send(askAbout(to), {
+      async (requestId) => {
+        const request = await agentRequests.send(askAbout(to), {
           requestId,
           agentId,
           question: words,
           excluded,
-        }),
+        });
+        made = request?.discussion_id ?? null;
+      },
     );
     if (sent) {
       setDraft("");
       setPlace(null);
+      setView(made);
     }
     return sent;
   };
@@ -211,239 +230,249 @@ export function useFileDiscussions({
       variant="ghost"
       size="compact"
       aria-pressed={open}
-      aria-label={list.unresolved ? `Comments (${list.count})` : "Comments"}
+      aria-label={list.unresolved ? `Discussion (${list.count})` : "Discussion"}
       onClick={() => {
         setOpen(!open);
+        setView(null);
         setPicking(false);
       }}
     >
-      <MessageSquare aria-hidden="true" />
+      <DesktopIcon name="MessagesSquare" />
       {list.unresolved > 0 && list.count}
     </Button>
   );
 
-  const panel = fileId && open && (
-    <aside
-      className="document-discussions file-discussions"
-      aria-label="Comments"
-      onKeyDown={(event) => {
-        if (event.key !== "Escape") return;
-        event.preventDefault();
-        event.stopPropagation();
-        close();
-      }}
+  const regionName = (item: Discussion) => {
+    const locator = item.file?.pinned.locator;
+    if (!locator) return "Discussion";
+    return locator.kind === "image_region"
+      ? `Region ${items.indexOf(item) + 1}`
+      : placeName(locator);
+  };
+  const quoteOf = (item: Discussion): Quote => ({
+    label: regionName(item),
+    text:
+      (item.file && placeWords(item.file.pinned.locator)) ||
+      item.anchor?.original_quote,
+    lost: moved(item),
+  });
+  const pickRegion = picture && (
+    <Button
+      type="button"
+      variant="paper"
+      size="compact"
+      aria-pressed={picking}
+      onClick={() => setPicking(!picking)}
     >
-      <header className="document-discussions-head">
-        <h2>Comments</h2>
-        <Button
-          type="button"
-          variant="ghost"
-          size="compact"
-          aria-pressed={list.resolved}
-          onClick={() => list.setResolved((value) => !value)}
-        >
-          Show resolved
-        </Button>
-        <IconButton label="Close comments" size="icon-compact" onClick={close}>
-          <X />
-        </IconButton>
-      </header>
-      {list.failure && (
-        <FailureAlert
-          size="compact"
-          failure={list.failure}
-          onRetry={list.reload}
-        />
-      )}
-      <AskComposer
-        keptKey={`file:${fileId}`}
-        target={askAbout(target(drafted ?? WHOLE))}
-        blocked={stale}
-        label="New comment"
-        comment="Comment"
-        quotedFrom="About this File"
-        value={draft}
-        onChange={setDraft}
-        onComment={start}
-        onAsk={ask}
-        placeholder={
-          region
-            ? "Comment on this region"
-            : drafted?.kind === "time"
-              ? "Comment on this time"
-              : drafted
-                ? "Comment on this place"
-                : "Comment on the whole File"
-        }
-      >
-        {stale && shownLocator !== null && (
-          <div className="document-discussions-target">
-            <p role="alert" className="document-discussion-author">
-              The place for these words was picked on another version of the
-              File. Pick it again, or comment on the whole File.
-            </p>
-            <Button
-              type="button"
-              variant="link"
-              size="inline"
-              onClick={() => setPlace(null)}
-            >
-              Comment on the whole File instead
-            </Button>
-          </div>
+      {region ? "Pick another region" : "Pick a region"}
+    </Button>
+  );
+
+  const issueOf = (item: Discussion) => {
+    const anchor = item.file;
+    if (!anchor || !moved(item)) return null;
+    const pinned = anchor.pinned;
+    const to = picture ? region : drafted;
+    return {
+      title:
+        item.anchor_state.state === "changed"
+          ? "File replaced"
+          : "File unavailable",
+      text: "The original location is saved. Check the revision before moving the discussion.",
+      actions: (
+        <>
+          {anchor.reviewed_available &&
+            pinned.revision_id &&
+            pinned.revision_id !== revisionId &&
+            onViewRevision && (
+              <Button
+                type="button"
+                variant="paper"
+                size="compact"
+                onClick={() => {
+                  if (pinned.revision_id) onViewRevision(pinned.revision_id);
+                }}
+              >
+                View reviewed version
+              </Button>
+            )}
+          {!revisionId && (
+            <>
+              {pickRegion}
+              {preview.controls}
+              <Button
+                type="button"
+                variant="paper"
+                size="compact"
+                disabled={!to}
+                title={
+                  to
+                    ? undefined
+                    : `Pick a ${picture ? "region" : places === "media" ? "time" : "place"} first`
+                }
+                onClick={() => {
+                  if (to) move(item, to);
+                }}
+              >
+                {picture
+                  ? "Move to picked region"
+                  : places === "media"
+                    ? "Move to picked time"
+                    : "Move to picked place"}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="compact"
+                onClick={() => move(item, WHOLE)}
+              >
+                Move to whole File
+              </Button>
+            </>
+          )}
+        </>
+      ),
+    };
+  };
+  const locationOf = (item: Discussion) => {
+    const anchor = item.file;
+    if (!anchor) return null;
+    const pinned = anchor.pinned;
+    return (
+      <div className="document-discussions-target">
+        {anchor.original.filename !== pinned.filename && (
+          <span className="discussion-muted">
+            First pinned on {anchor.original.filename}
+          </span>
         )}
-        {preview.controls}
-        {picture && (
-          <div className="document-discussions-target">
-            <Button
-              type="button"
-              variant="outline"
-              size="compact"
-              aria-pressed={picking}
-              onClick={() => setPicking(!picking)}
-            >
-              {region ? "Pick another region" : "Pick a region"}
-            </Button>
-            {region && (
-              <IconButton
-                label="Comment on the whole File instead"
-                size="icon-compact"
+        {pinned.locator.kind === "image_region" && onScreen(item) && (
+          <Button
+            type="button"
+            variant="link"
+            size="inline"
+            onClick={() => setView(item.id)}
+          >
+            Show region
+          </Button>
+        )}
+        {preview.reference(item)}
+      </div>
+    );
+  };
+
+  const fresh = (chrome: PanelChrome) => (
+    <NewDiscussion
+      chrome={chrome}
+      quote={{
+        label: drafted ? placeName(drafted) : "Whole File",
+        text: drafted ? placeWords(drafted) || undefined : undefined,
+      }}
+      composer={(contextSlot) => (
+        <AskComposer
+          keptKey={`file:${fileId}`}
+          target={askAbout(target(drafted ?? WHOLE))}
+          blocked={stale}
+          label="New comment"
+          comment="Comment"
+          quotedFrom="About this File"
+          value={draft}
+          onChange={setDraft}
+          onComment={start}
+          onAsk={ask}
+          contextSlot={contextSlot}
+          {...(drafted && {
+            placeholder: region
+              ? "Comment on this region"
+              : drafted.kind === "time"
+                ? "Comment on this time"
+                : "Comment on this place",
+          })}
+        >
+          {stale && shownLocator !== null && (
+            <div className="document-discussions-target">
+              <p role="alert" className="discussion-muted">
+                The place for these words was picked on another version of the
+                File. Pick it again, or comment on the whole File.
+              </p>
+              <Button
+                type="button"
+                variant="link"
+                size="inline"
                 onClick={() => setPlace(null)}
               >
-                <X />
-              </IconButton>
-            )}
-          </div>
-        )}
-      </AskComposer>
-      <ul className="document-discussions-list">
-        {items.map((item, index) => {
-          const anchor = item.file;
-          if (!anchor) return null;
-          const state = item.anchor_state.state;
-          const lost = state === "changed" || state === "unavailable";
-          const pinned = anchor.pinned;
-          return (
-            <Thread
-              key={item.id}
-              discussion={item}
-              readOnly={false}
-              selection={null}
-              reloadKey={`${list.reloadKey}:${revision}`}
-              write={write}
-              focused={item.id === active}
-              onLeave={onLeave}
-              onSaved={list.reload}
-              onOpenTicket={
-                openTicket
-                  ? (reference) => {
-                      onLeave?.();
-                      openTicket(reference);
-                    }
-                  : undefined
-              }
-              location={
-                <div
-                  className="document-discussions-target"
-                  aria-current={item.id === active || undefined}
+                Comment on the whole File instead
+              </Button>
+            </div>
+          )}
+          {preview.controls}
+          {picture && (
+            <div className="document-discussions-target">
+              {pickRegion}
+              {region && (
+                <IconButton
+                  label="Comment on the whole File instead"
+                  size="icon-compact"
+                  onClick={() => setPlace(null)}
                 >
-                  <span className="document-discussion-author">
-                    {pinned.locator.kind === "image_region"
-                      ? `Region ${index + 1}`
-                      : placeName(pinned.locator)}
-                  </span>
-                  {state === "changed" && (
-                    <Badge variant="filled">File changed</Badge>
-                  )}
-                  {state === "unavailable" && (
-                    <Badge variant="filled">File unavailable</Badge>
-                  )}
-                  {anchor.original.filename !== pinned.filename && (
-                    <span className="document-discussion-author">
-                      First pinned on {anchor.original.filename}
-                    </span>
-                  )}
-                  {pinned.locator.kind === "image_region" && onScreen(item) && (
-                    <Button
-                      type="button"
-                      variant="link"
-                      size="inline"
-                      onClick={() => setActive(item.id)}
-                    >
-                      Show region
-                    </Button>
-                  )}
-                  {preview.reference(item)}
-                  {state === "changed" &&
-                    anchor.reviewed_available &&
-                    pinned.revision_id &&
-                    pinned.revision_id !== revisionId &&
-                    onViewRevision && (
-                      <Button
-                        type="button"
-                        variant="link"
-                        size="inline"
-                        onClick={() => {
-                          if (pinned.revision_id)
-                            onViewRevision(pinned.revision_id);
-                        }}
-                      >
-                        View reviewed version
-                      </Button>
-                    )}
-                </div>
-              }
-              moves={
-                lost &&
-                !revisionId && (
-                  <>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="compact"
-                      disabled={!(picture ? region : drafted)}
-                      title={
-                        (picture ? region : drafted)
-                          ? undefined
-                          : `Pick a ${picture ? "region" : places === "media" ? "time" : "place"} first`
-                      }
-                      onClick={() => {
-                        const to = picture ? region : drafted;
-                        if (to) move(item, to);
-                      }}
-                    >
-                      {picture
-                        ? "Move to picked region"
-                        : places === "media"
-                          ? "Move to picked time"
-                          : "Move to picked place"}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="compact"
-                      onClick={() => move(item, WHOLE)}
-                    >
-                      Move to whole File
-                    </Button>
-                  </>
-                )
-              }
-            />
-          );
-        })}
-      </ul>
-      {list.next !== null && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="compact"
-          onClick={list.loadMore}
-        >
-          Show more
-        </Button>
+                  <DesktopIcon name="X" />
+                </IconButton>
+              )}
+            </div>
+          )}
+        </AskComposer>
       )}
-    </aside>
+    />
+  );
+
+  const panel = fileId && open && (
+    <DiscussionPanel
+      className="file-discussions"
+      groups={[{ label: "On the File", items }]}
+      words={(item) =>
+        (item.file && placeWords(item.file.pinned.locator)) ||
+        (item.file?.pinned.locator.kind === "whole"
+          ? (item.first_entry?.body ?? "Whole File")
+          : regionName(item))
+      }
+      view={view}
+      onView={setView}
+      failure={list.failure}
+      onRetry={list.reload}
+      resolved={list.resolved}
+      onResolved={list.setResolved}
+      more={list.next === null ? undefined : list.loadMore}
+      onClose={close}
+      fresh={fresh}
+      thread={(item, chrome) => (
+        <Thread
+          discussion={item}
+          chrome={chrome}
+          readOnly={false}
+          selection={null}
+          canSelect={false}
+          whole="File"
+          quote={quoteOf(item)}
+          location={locationOf(item)}
+          issue={issueOf(item)}
+          reloadKey={`${list.reloadKey}:${revision}`}
+          write={write}
+          onLeave={onLeave}
+          onResolved={() => {
+            list.setResolved(true);
+            setView(item.id);
+          }}
+          onSaved={list.reload}
+          onOpenTicket={
+            openTicket
+              ? (reference) => {
+                  onLeave?.();
+                  openTicket(reference);
+                }
+              : undefined
+          }
+        />
+      )}
+    />
   );
 
   const overlay = fileId && picture && (
@@ -451,7 +480,7 @@ export function useFileDiscussions({
       pins={pins}
       active={active}
       onPin={(id) => {
-        setActive(id);
+        setView(id);
         setOpen(true);
       }}
       picking={picking}

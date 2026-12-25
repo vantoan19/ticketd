@@ -3,20 +3,31 @@
  * commented passages. Writing a comment starts no Chat.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { MessageSquare, X } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
-import { FailureAlert } from "@/components/ui/failure-alert";
-import { IconButton } from "@/components/ui/icon-button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   discussions,
   type Discussion,
   type DiscussionSource,
+  type NewSelection,
 } from "@/lib/api/discussions";
 import { agentRequests } from "@/lib/api/agent-requests";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { AskComposer } from "./AskComposer";
+import { DiscussionIndex } from "./DiscussionIndex";
+import { quotedWords } from "./row-words";
+import { DiscussionPanel, type PanelView } from "./DiscussionPanel";
 import { useKept } from "./kept";
-import { showPassage, useMarks } from "./marks";
+import {
+  headingOf,
+  showPassage,
+  useChips,
+  useMarks,
+  type Marked,
+} from "./marks";
+import { NewDiscussion } from "./NewDiscussion";
+import { PassageChips } from "./PassageChips";
+import type { PanelChrome, Quote } from "./PanelShell";
 import { readSelection } from "./passage";
 import { returned, useReturnedDiscussion } from "./return-to";
 import { useDiscussionList } from "./use-discussion-list";
@@ -39,6 +50,16 @@ function isAt(selection: Selection, range: Range) {
     now.endOffset === range.endOffset
   );
 }
+
+/** A new comment's passage, marked before its discussion exists. */
+const unstarted = (source: DiscussionSource, anchor: NewSelection): Marked => ({
+  id: "new",
+  source,
+  anchor,
+  anchor_state: { state: "attached", occurrence: 0 },
+  resolved_at: null,
+  entry_count: 0,
+});
 
 export function useDocumentDiscussions({
   documentId,
@@ -71,6 +92,7 @@ export function useDocumentDiscussions({
     [source, body],
   );
   return useDiscussions({
+    indexed: true,
     ...options,
     source,
     root: body,
@@ -91,7 +113,10 @@ export function useDiscussions({
   active = true,
   onReturnToUpdate,
   onOpenTicket,
+  indexed = false,
 }: {
+  /** Whether the source lists its discussions under its own content. */
+  indexed?: boolean;
   /** Brings an update into view when a return from Chat leads to it. */
   onReturnToUpdate?: ((activityId: string) => void) | undefined;
   /** The record whose discussions are listed and commented on. */
@@ -118,6 +143,12 @@ export function useDiscussions({
     null,
   );
   const written = draft.trim() !== "";
+  const [view, setView] = useState<PanelView>(null);
+  const [viewed, setViewed] = useState(source?.id);
+  if (viewed !== source?.id) {
+    setViewed(source?.id);
+    setView(null);
+  }
   const back = useReturnedDiscussion(source ? recordOf(source) : null);
   const [focus, setFocus] = useState<string | null>(null);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -144,7 +175,6 @@ export function useDiscussions({
     load,
     reloadKey,
     beforeWrite,
-    onScreen: open && active,
   });
 
   // Where showing a discussion last left the selection.
@@ -158,6 +188,15 @@ export function useDiscussions({
     [root, surface],
   );
 
+  // The discussion on screen, when one is: the panel picks the only one by itself.
+  const current =
+    items.find((item) => item.id === view) ??
+    (view === null && items.length === 1 ? items[0] : undefined);
+  // A new selection is for a new comment, unless a discussion is waiting to move there.
+  const lost =
+    current?.anchor_state.state === "ambiguous" ||
+    current?.anchor_state.state === "missing";
+
   // The last passage selected in the body stays chosen while the person types here.
   useEffect(() => {
     if (!root) return;
@@ -166,24 +205,40 @@ export function useDiscussions({
       const now = owner.getSelection();
       if (!now?.anchorNode || !root.contains(now.anchorNode)) return;
       // Looking at a discussion's passage does not take the words' place away either.
-      if (written && shown.current && isAt(now, shown.current)) return;
+      const showing = !!shown.current && isAt(now, shown.current);
+      if (written && showing) return;
       const at = surface.sourceAt(now.anchorNode);
       const selection = at && readSelection(at.element);
       // With the panel closed, a click in the text does not take the words' place away.
       if (!selection && !open && written) return;
       setTarget(at && selection ? { source: at.source, selection } : null);
+      if (selection && !showing && !lost) setView("new");
     };
     owner.addEventListener("selectionchange", read);
     return () => owner.removeEventListener("selectionchange", read);
-  }, [root, surface, open, written, setTarget]);
+  }, [root, surface, open, written, lost, setTarget]);
 
-  useMarks(root, items, surface.elementOf);
+  // The words a new comment is about are marked like the commented ones.
+  const starting =
+    open && (view === "new" || (view === null && !items.length))
+      ? target
+      : null;
+  const marked = useMemo<Marked[]>(
+    () =>
+      starting?.selection
+        ? [...items, unstarted(starting.source, starting.selection)]
+        : items,
+    [items, starting],
+  );
+  useMarks(root, marked, surface.elementOf);
+  const chips = useChips(root, marked, surface.elementOf);
 
   // Coming back from the Chat: the panel opens at the passage it is about.
   if (back && back !== focus) {
     setFocus(back);
     // The one asked for may be resolved.
     setResolved(true);
+    setView(back);
   }
   if (back && !open) setOpen(true);
   useEffect(() => {
@@ -202,14 +257,18 @@ export function useDiscussions({
     if (!source || !words) return false;
     const on = target?.source ?? source;
     const passage = target?.selection ?? null;
+    let made: string | null = null;
     const saved = await write(
       JSON.stringify(["start", on, passage, words]),
       "add the comment",
-      (requestId) => discussions.start(on, passage, words, requestId),
+      async (requestId) => {
+        made = (await discussions.start(on, passage, words, requestId))?.id;
+      },
     );
     if (saved) {
       setDraft("");
       setTarget(null);
+      setView(made);
     }
     return saved;
   };
@@ -219,18 +278,22 @@ export function useDiscussions({
     if (!source || !words) return false;
     const on = target?.source ?? source;
     const passage = target?.selection ?? null;
+    let made: string | null = null;
     const sent = await write(
       JSON.stringify(["ask", on, passage, agentId, excluded, words]),
       "send to the Agent",
-      (requestId) =>
-        agentRequests.send(
+      async (requestId) => {
+        const request = await agentRequests.send(
           { discussionId: null, ...askOn(on), selection: passage },
           { requestId, agentId, question: words, excluded },
-        ),
+        );
+        made = request?.discussion_id ?? null;
+      },
     );
     if (sent) {
       setDraft("");
       setTarget(null);
+      setView(made);
     }
     return sent;
   };
@@ -244,6 +307,7 @@ export function useDiscussions({
   const comment = useCallback(
     (on: DiscussionSource) => {
       setTarget({ source: on, selection: null });
+      setView("new");
       setOpen(true);
     },
     [setTarget],
@@ -257,49 +321,69 @@ export function useDiscussions({
       variant="ghost"
       size={compact ? "compact" : "sm"}
       aria-pressed={open}
-      aria-label={unresolved ? `Comments (${count})` : "Comments"}
-      onClick={() => setOpen((value) => !value)}
+      aria-label={unresolved ? `Discussion (${count})` : "Discussion"}
+      onClick={() => {
+        setView(null);
+        setOpen((value) => !value);
+      }}
     >
-      <MessageSquare aria-hidden="true" />
-      {unresolved > 0 && count}
+      <DesktopIcon name="MessagesSquare" />
+      {compact ? unresolved > 0 && count : "Discussion"}
     </Button>
   );
 
-  const panel = source && open && (
-    <aside
-      className="document-discussions"
-      aria-label="Comments"
-      onKeyDown={(event) => {
-        if (event.key !== "Escape") return;
-        event.preventDefault();
-        event.stopPropagation();
-        close();
-      }}
-    >
-      <header className="document-discussions-head">
-        <h2>Comments</h2>
-        <Button
-          type="button"
-          variant="ghost"
-          size="compact"
-          aria-pressed={resolved}
-          onClick={() => setResolved((value) => !value)}
-        >
-          Show resolved
-        </Button>
-        <IconButton label="Close comments" size="icon-compact" onClick={close}>
-          <X />
-        </IconButton>
-      </header>
-      {failure && (
-        <FailureAlert size="compact" failure={failure} onRetry={reload} />
-      )}
-      {!readOnly && (
+  const quoteOf = (item: Discussion): Quote => {
+    const { anchor, anchor_state: state } = item;
+    if (!anchor)
+      return {
+        label:
+          item.source.kind === "ticket_update"
+            ? "On an update"
+            : `Whole ${whole}`,
+      };
+    const gone = state.state === "ambiguous" || state.state === "missing";
+    return {
+      label: gone
+        ? "Original passage"
+        : (headingOf(surface.elementOf(item.source), item) ?? whole),
+      text: anchor.original_quote,
+      lost: gone,
+      onShow: state.state === "attached" ? () => show(item) : undefined,
+    };
+  };
+
+  const fresh = (chrome: PanelChrome) => (
+    <NewDiscussion
+      chrome={chrome}
+      quote={
+        target?.selection
+          ? {
+              label:
+                headingOf(
+                  surface.elementOf(target.source),
+                  unstarted(target.source, target.selection),
+                ) ?? "Selected passage",
+              text: target.selection.quote,
+            }
+          : { label: elsewhere ? "On an update" : `Whole ${whole}` }
+      }
+      clear={
+        target && (target.selection || elsewhere)
+          ? {
+              label: "Back",
+              run: () => {
+                setTarget(null);
+                setView(null);
+              },
+            }
+          : null
+      }
+      composer={(contextSlot) => (
         <AskComposer
-          keptKey={`${source.kind}:${source.id}`}
+          keptKey={`${source!.kind}:${source!.id}`}
           target={{
             discussionId: null,
-            ...askOn(target?.source ?? source),
+            ...askOn(target?.source ?? source!),
             selection: target?.selection ?? null,
           }}
           label="New comment"
@@ -308,64 +392,103 @@ export function useDiscussions({
           onChange={setDraft}
           onComment={start}
           onAsk={ask}
-          placeholder={
-            target?.selection
-              ? "Comment on this passage"
-              : elsewhere
-                ? "Comment on this update"
-                : `Comment on the ${whole}, or select text first`
-          }
-        >
-          {target && (target.selection || elsewhere) && (
-            <div className="document-discussions-target">
-              {target.selection ? (
-                <q>{target.selection.quote}</q>
-              ) : (
-                <span>On an update</span>
-              )}
-              <IconButton
-                label={
-                  whole === "Document"
-                    ? "Comment on the whole Document instead"
-                    : `Comment on the ${whole} instead`
-                }
-                size="icon-compact"
-                onClick={() => setTarget(null)}
-              >
-                <X />
-              </IconButton>
-            </div>
-          )}
-        </AskComposer>
+          contextSlot={contextSlot}
+        />
       )}
-      <ul className="document-discussions-list">
-        {items.map((item) => (
-          <Thread
-            key={item.id}
-            discussion={item}
-            readOnly={readOnly}
-            selection={
-              target && sameSource(target.source, item.source)
-                ? target.selection
-                : null
-            }
-            whole={whole}
-            reloadKey={`${threadKey}:${revision}`}
-            write={write}
-            onShow={() => show(item)}
-            focused={item.id === focus}
-            onSaved={reload}
-            onOpenTicket={onOpenTicket}
-          />
-        ))}
-      </ul>
-      {next !== null && (
-        <Button type="button" variant="ghost" size="compact" onClick={loadMore}>
-          Show more
-        </Button>
-      )}
-    </aside>
+    />
   );
 
-  return { button, panel, comment };
+  const panel = source && open && (
+    <DiscussionPanel
+      groups={[{ label: `On the ${whole}`, items }]}
+      words={quotedWords}
+      view={view}
+      onView={setView}
+      indexed={indexed}
+      active={active}
+      failure={failure}
+      onRetry={reload}
+      resolved={resolved}
+      onResolved={setResolved}
+      more={next === null ? undefined : loadMore}
+      onClose={close}
+      fresh={readOnly ? null : fresh}
+      thread={(item, chrome) => (
+        <Thread
+          discussion={item}
+          chrome={chrome}
+          readOnly={readOnly}
+          selection={
+            target && sameSource(target.source, item.source)
+              ? target.selection
+              : null
+          }
+          whole={whole}
+          quote={quoteOf(item)}
+          reloadKey={`${threadKey}:${revision}`}
+          write={write}
+          onResolved={() => {
+            setResolved(true);
+            setView(item.id);
+          }}
+          onSaved={reload}
+          onOpenTicket={onOpenTicket}
+        />
+      )}
+    />
+  );
+
+  const openItem = (item: Discussion) => {
+    setOpen(true);
+    setView(item.id);
+    show(item);
+  };
+  const index = source && indexed && (items.length > 0 || open) && (
+    <DiscussionIndex
+      items={items}
+      words={quotedWords}
+      whole={whole}
+      onOpen={openItem}
+      onWhole={() => {
+        setTarget(null);
+        setView("new");
+        setOpen(true);
+      }}
+      footer={
+        <>
+          {next !== null && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="compact"
+              onClick={loadMore}
+            >
+              Show more
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            aria-pressed={resolved}
+            onClick={() => setResolved((value) => !value)}
+          >
+            Show resolved
+          </Button>
+        </>
+      }
+    />
+  );
+  const marks = (
+    <PassageChips
+      root={root}
+      chips={chips}
+      onOpen={(id) => {
+        const item = items.find((candidate) => candidate.id === id);
+        if (item) openItem(item);
+      }}
+    />
+  );
+
+  return { button, panel, index, marks, comment };
 }
