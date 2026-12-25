@@ -141,6 +141,18 @@
 .agent-request-handle {
   color: var(--muted-foreground);
 }
+/* A long name or handle gives way, so the Chat button stays in reach. */
+.agent-request-detail .agent-bar > [data-slot="button"] {
+  flex-shrink: 1;
+  min-width: 0;
+}
+.agent-request-who,
+.agent-request-handle {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .agent-request-preview {
   width: 100%;
   max-width: 784px;
@@ -260,7 +272,13 @@
   font-size: var(--text-body);
   line-height: var(--text-body-line);
 }
+/* A button cannot break across lines, so a long title is cut, not centred. */
 .agent-request-chat {
+  max-width: 75%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
   font: inherit;
   text-decoration: underline;
   text-decoration-color: var(--control-boundary);

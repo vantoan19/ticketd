@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -8,6 +8,7 @@ import type { AgentItem } from "@/features/agents/activity";
 import { AgentFace } from "@/features/agents/AgentFace";
 import type { Agent } from "@/features/agents/client";
 import type { OpenAgents } from "@/features/agents/route";
+import { useDeliberatePress } from "@/features/agents/use-deliberate-press";
 import { useOpenItem } from "@/features/agents/use-open-item";
 import {
   ChatError,
@@ -33,12 +34,17 @@ export function RequestDetail({
   item,
   busy,
   go,
+  arrived,
+  onAnswered,
   onBack,
 }: {
   agent: Agent;
   item: AgentItem;
   busy: boolean;
   go: OpenAgents;
+  /** The page opened this one after an answer, so it takes the focus. */
+  arrived: boolean;
+  onAnswered: (choice: string) => void;
   onBack: () => void;
 }) {
   const { snapshot, error, retry } = useChat(item.chatId);
@@ -56,11 +62,17 @@ export function RequestDetail({
       : undefined;
   const approval =
     busy && pending && answerableHere(pending) ? pending : undefined;
+  // A later approval here stands where the first one's buttons were pressed.
+  const [firstApproval, setFirstApproval] = useState(approval?.id);
+  if (approval && !firstApproval) setFirstApproval(approval.id);
   // A reply in a Chat on another Agent's question answers that one.
   const reply = item.shared
     ? undefined
     : items.find((entry) => entry.kind === "response");
   const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (arrived) heading.current?.focus();
+  }, [arrived]);
   const quote = item.work?.passage ?? item.work?.title;
   const question = item.work?.question ?? asked?.text;
   const askedAt = item.work?.asked_at ?? asked?.at;
@@ -118,8 +130,17 @@ export function RequestDetail({
               chatId={item.chatId}
               chatTitle={item.title}
               request={approval}
+              replaced={
+                arrived ||
+                (firstApproval !== undefined && firstApproval !== approval.id)
+              }
               onOpenChat={() => openItem(item)}
-              onSent={() => heading.current?.focus()}
+              onSent={(choice) => {
+                // Nothing moves if the person already went elsewhere.
+                if (!heading.current) return;
+                heading.current.focus();
+                onAnswered(choice);
+              }}
             />
           ) : (
             <>
@@ -215,18 +236,23 @@ function Approval({
   chatId,
   chatTitle,
   request,
+  replaced,
   onOpenChat,
   onSent,
 }: {
   chatId: string;
   chatTitle: string;
   request: PendingRequest;
+  /** These buttons stand where answered ones were. */
+  replaced: boolean;
   onOpenChat: () => void;
-  onSent: () => void;
+  onSent: (choice: string) => void;
 }) {
   const client = useChatClient();
   const [closed, setClosed] = useState(false);
   const [unfolded, setUnfolded] = useState(false);
+  const choice = useRef("");
+  const { takes, ...press } = useDeliberatePress(replaced);
   const { submit, sending, error } = useRequestAnswer(
     request.id,
     draftOf(client, chatId).questions,
@@ -244,7 +270,7 @@ function Approval({
           document.activeElement === origin ||
           document.activeElement === document.body
         )
-          onSent();
+          onSent(choice.current);
       },
     },
   );
@@ -303,7 +329,12 @@ function Approval({
             variant={option === primary ? "default" : "edge"}
             size="sm"
             busy={sending !== null}
-            onClick={() => submit({ option_id: option.id })}
+            {...press}
+            onClick={(event) => {
+              if (!takes(event)) return;
+              choice.current = option.label;
+              submit({ option_id: option.id });
+            }}
           >
             {option.label}
           </Button>

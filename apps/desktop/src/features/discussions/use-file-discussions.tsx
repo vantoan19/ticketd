@@ -26,6 +26,7 @@ import { Thread } from "./Thread";
 import { useDiscussionList } from "./use-discussion-list";
 import { usePreviewPlaces, type PreviewPlaceKind } from "./use-preview-places";
 import "./discussions.css";
+import "./hosts.css";
 
 const WHOLE: FileLocator = { kind: "whole" };
 
@@ -349,7 +350,7 @@ export function useFileDiscussions({
     if (!anchor) return null;
     const pinned = anchor.pinned;
     return (
-      <div className="document-discussions-target">
+      <div className="document-discussions-target discussion-location">
         {anchor.original.filename !== pinned.filename && (
           <span className="discussion-muted">
             First pinned on {anchor.original.filename}
