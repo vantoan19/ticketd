@@ -61,8 +61,13 @@ it("the pointer-modality reset clears outline only", () => {
 it("menus, popovers, dialogs and sheets keep their elevation", () => {
   const overlay =
     /\.ui-(?:menu|popover|dialog|sheet)\b|data-slot="(?:dropdown-menu-content|dropdown-menu-sub-content|popover-content|select-content|dialog-content|sheet-content)"/;
+  // The narrow sync popup is a clear frame; the card inside has the shadow.
+  const clearFrames = new Set([
+    '.ui-popover[data-variant="status"]:has(.sync-status-card[data-narrow])',
+  ]);
   const stripped = rules.filter(
     (rule) =>
+      !clearFrames.has(rule.selector) &&
       rule.selector
         .split(",")
         .some((part) => overlay.test(part.split(/[\s>+~]+/).at(-1) ?? "")) &&
