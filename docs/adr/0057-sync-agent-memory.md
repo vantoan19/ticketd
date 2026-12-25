@@ -26,6 +26,9 @@ discussion without copying the memory or its originating Chat.
   remembered text. On receipt, stop recall and reject stale updates for that
   ID. An offline desktop can retain its earlier copy until it syncs. Prior
   transcripts and backups remain intact.
+- Deleting an Agent forgets everything it remembers in the same way and removes
+  its pending suggestions. Another desktop may hold memories the first never
+  saw. It forgets those when the deletion arrives and syncs their markers.
 - Privacy here governs recall inside ticketd. [Workspace sync](../../PRIVACY.md#workspace-sync)
   stores readable files in the person's configured storage. People or tools
   with access to those files may read them. Providers may retain past versions.

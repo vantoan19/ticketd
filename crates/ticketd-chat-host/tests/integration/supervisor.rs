@@ -4379,7 +4379,17 @@ async fn a_refused_resend_returns_the_message_to_the_person_and_keeps_the_uncert
 
     f.host.resend(&f.chat.id, &input.id).await.unwrap();
     settle().await;
-    f.host.resume_queue(&f.chat.id).await.unwrap();
+    // The resend is saved on a thread that paused time does not wait for.
+    let mut resumed = f.host.resume_queue(&f.chat.id).await;
+    for _ in 0..1_000 {
+        if !matches!(resumed, Err(HostError::Working)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        settle().await;
+        resumed = f.host.resume_queue(&f.chat.id).await;
+    }
+    resumed.unwrap();
     tokio::time::sleep(Duration::from_secs(3_600)).await;
 
     let after = f.message(&input.id);

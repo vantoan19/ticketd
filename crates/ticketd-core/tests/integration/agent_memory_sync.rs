@@ -226,3 +226,28 @@ fn a_memory_with_a_missing_project_or_agent_is_withheld() {
     b.apply_sync_record(&record).unwrap();
     assert!(recalled(b, &agent, "USD").is_empty());
 }
+
+#[test]
+fn deleting_an_agent_forgets_its_memories_on_every_desktop_even_ones_it_never_saw() {
+    let mut devices = devices();
+    let (agent, memory) = devices.taught("The codename is Zanzibar.");
+    let b = &mut devices.workspaces[1];
+    let unseen = b
+        .save_agent_memory(&agent, all("The port is Mombasa."))
+        .unwrap()
+        .id;
+    b.suggest_agent_memory(&agent, all("The river is Rufiji."))
+        .unwrap();
+    devices.workspaces[0]
+        .delete_automation_agent(&agent)
+        .unwrap();
+
+    devices.settle();
+    devices.settle();
+
+    for workspace in &devices.workspaces {
+        assert!(workspace.agent_memories(&agent).unwrap().is_empty());
+    }
+    assert!(!stored_file(&devices, &memory).contains("Zanzibar"));
+    assert!(!stored_file(&devices, &unseen).contains("Mombasa"));
+}

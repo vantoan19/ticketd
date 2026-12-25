@@ -2626,6 +2626,10 @@ impl Workspace {
         held: &BTreeSet<RemoteKey>,
         observe: &mut dyn FnMut(Option<SyncUploadProgress>),
     ) -> Result<usize, Error> {
+        // What arrived may have deleted an Agent, or been taught to a deleted one.
+        self.in_write_scope(|workspace| {
+            crate::agent_memory::forget_deleted_agents(&workspace.connection)
+        })?;
         // A record that never synced uploads even if it predates change capture.
         for kind in SyncKind::ALL {
             if kind == SyncKind::AttachmentTags {

@@ -45,7 +45,7 @@ pub(crate) use advice::tend_advice;
 mod participation;
 mod readiness;
 use crate::ticket_agents::{self, TicketAgentView};
-pub use participation::{AgentSend, FileAsk, asked_on};
+pub use participation::{AgentSend, ContinueChatInput, FileAsk, asked_on};
 pub(crate) use readiness::HarnessReadiness;
 use readiness::Readiness;
 use ticketd_chat_host::attention::Rank;
@@ -262,6 +262,20 @@ pub enum LinkKind {
 pub struct LinkRef {
     pub kind: LinkKind,
     pub id: String,
+}
+
+impl From<ChatLink> for LinkRef {
+    fn from(link: ChatLink) -> Self {
+        Self {
+            kind: match link.kind {
+                ChatLinkKind::Ticket => LinkKind::Ticket,
+                ChatLinkKind::Document => LinkKind::Document,
+                ChatLinkKind::Project => LinkKind::Project,
+                ChatLinkKind::Plan => LinkKind::Plan,
+            },
+            id: link.id,
+        }
+    }
 }
 
 impl From<LinkRef> for ChatLink {
@@ -2382,6 +2396,15 @@ impl Chats {
     /// Creates a Chat and sends its first message. Repeating `command_id` finds the Chat
     /// and the message an earlier try saved instead of making them again.
     pub async fn create(self: &Arc<Self>, input: NewChatInput) -> Outcome<Created> {
+        self.create_following(input, None).await
+    }
+
+    /// [`Chats::create`] for a Chat that may continue another with an Agent.
+    async fn create_following(
+        self: &Arc<Self>,
+        input: NewChatInput,
+        follows: Option<participation::Follows>,
+    ) -> Outcome<Created> {
         let generation = lock(&self.restore_state).generation;
         let host = self.host()?;
         let request_id = uuid::Uuid::parse_str(&input.command_id)
@@ -2683,6 +2706,15 @@ impl Chats {
             if !home.excluded.is_empty() {
                 workspace.prepare_chat_input(&first, &chat.id, None, &home.excluded)?;
             }
+        }
+        if let Some(follows) = follows {
+            self.workspace()?.begin_chat_follow_up(
+                &first,
+                &chat.id,
+                &follows.chat_id,
+                &follows.agent_id,
+                &follows.excluded,
+            )?;
         }
         let created = |send_error| Created {
             chat_id: chat.id.clone(),

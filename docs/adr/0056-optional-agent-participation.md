@@ -20,14 +20,20 @@ The shared core owns Discussions and coordinates optional participation.
 A Discussion belongs to its source and keeps the original quotation or
 revision, attributed entries and outcome links. A comment creates no Chat.
 The first explicit local invitation associates the Discussion with one
-visible Chat on that desktop. Expanding and returning share a draft, read
-position and attention state.
+visible Chat on that desktop. A Chat keeps its Harness, so an Agent that runs
+with another one is answered in a second Chat of the same Discussion, which is
+given the visible thread. There is at most one current Chat for each Harness.
+Expanding and returning share a draft, read position and attention state.
 
 The first recipient can use a new discussion Chat's session. A guest invited
 into an existing Chat or a different recipient in the same discussion
 gets a separate local session on demand through the same Chat host. Keep it
 bound to that conversation and recipient. Pass the question, selected context
 and permitted memories. Preserve the original session when a guest leaves.
+A guest invited into an ordinary Chat that runs on another Harness answers in
+a new Chat that names the one it continues. It uses the same folder and links.
+Its first message carries the visible conversation, which the person can review
+or leave out. The earlier Chat is only read.
 A follow-up keeps its chosen recipient through the [Queue](0048-chat-follow-ups-queue-first.md).
 Steer can only join a compatible Turn for that recipient. An unavailable
 recipient leaves the request undelivered.
