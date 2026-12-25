@@ -75,16 +75,25 @@ export function RunTimeline({
     "list-move",
     selected ?? undefined,
   );
-  // The chosen entry is brought into view when the choice changes.
+  // The chosen entry is brought into view when the choice changes, and again
+  // when the pane changes size, as when a narrow window puts it under the canvas.
   useEffect(() => {
     const box = scroll.current;
-    const item = box?.querySelector("[data-inspected]");
-    if (!box || !item) return;
-    const view = box.getBoundingClientRect();
-    const entry = item.getBoundingClientRect();
-    if (entry.top < view.top) box.scrollTop -= view.top - entry.top;
-    else if (entry.bottom > view.bottom)
-      box.scrollTop += entry.bottom - view.bottom + 6;
+    if (!box) return;
+    const reveal = () => {
+      const item = box.querySelector("[data-inspected]");
+      if (!item) return;
+      const view = box.getBoundingClientRect();
+      const entry = item.getBoundingClientRect();
+      if (entry.top < view.top) box.scrollTop -= view.top - entry.top;
+      else if (entry.bottom > view.bottom)
+        box.scrollTop += entry.bottom - view.bottom + 6;
+    };
+    reveal();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(box);
+    return () => observer.disconnect();
   }, [selected]);
   /** "2 of 3" for an agent's step whose name comes up again. */
   const rounds = new Map<string, string>();

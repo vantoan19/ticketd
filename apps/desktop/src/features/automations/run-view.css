@@ -265,8 +265,8 @@
 
 .mgmt-timeline-unreached p {
   margin: 0;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 
 .run-view .flow-body {
@@ -349,6 +349,16 @@
 }
 
 @container (width < 660px) {
+  .run-view .mgmt-timeline-unreached {
+    margin-top: 8px;
+    padding-top: 8px;
+    line-height: 20px;
+  }
+
+  .run-view .mgmt-timeline-unreached h4 {
+    margin: 4px 0 0;
+  }
+
   .run-view .run-header {
     height: auto;
     min-height: var(--pane-header-height);
@@ -514,5 +524,19 @@
     .detail-actions
     button[data-variant="default"] {
     padding-inline: 8px;
+  }
+}
+
+@container (width <= 510px) {
+  .chats-workspace
+    .run-view.chat-pane.chat-pane
+    > .run-header.run-header:has(> .detail-title-group) {
+    padding-inline: 12px;
+  }
+  .run-view.run-view .flow-zoom {
+    bottom: 8px;
+  }
+  .run-view.run-view .flow-canvas {
+    padding-bottom: 48px;
   }
 }

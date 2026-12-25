@@ -564,6 +564,7 @@
   .auto-editor > .detail-header .chat-head-title {
     flex: 1 1 calc(100% - 36px);
     min-width: 0;
+    max-width: none;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1652,4 +1653,39 @@
 /* With a run history the connected sections sit 28px apart. */
 .ticket-detail .detail-connected:has(.ticket-runs) {
   gap: 28px;
+}
+
+/* The Chat pane's narrow header rules do not apply to an Automation or a run:
+   their Back button stays the size and place of the other header controls. */
+.chats-workspace
+  :is(.auto-editor, .run-view).chat-pane.chat-pane
+  > .detail-header
+  > .detail-title-group
+  > .ui-button.ui-button {
+  width: var(--header-control-height);
+  height: var(--header-control-height);
+}
+.chats-workspace
+  .auto-editor.chat-pane.chat-pane
+  > .detail-header
+  > .detail-title-group
+  > .ui-button.ui-button {
+  color: var(--icon-foreground);
+}
+@container automation-editor (width < 660px) {
+  .chats-workspace
+    .auto-editor.auto-editor.chat-pane
+    > .detail-header.detail-header:has(> .detail-title-group) {
+    padding-inline: 12px;
+  }
+  .auto-editor.auto-editor .flow-panel .flow-panel-head {
+    height: 40px;
+    min-height: 40px;
+  }
+  .auto-editor.auto-editor .flow-zoom {
+    bottom: 8px;
+  }
+  .auto-editor.auto-editor .flow-canvas {
+    padding-bottom: 48px;
+  }
 }
