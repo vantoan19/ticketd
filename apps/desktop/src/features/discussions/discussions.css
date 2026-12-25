@@ -1052,7 +1052,7 @@ button.discussion-quote:hover {
   flex: 0 0 min(464px, 41%);
   min-width: 0;
   min-height: 0;
-  border-inline-start: 1px solid var(--border);
+  box-shadow: -1px 0 0 var(--border);
 }
 .plan-discussion-column:empty {
   display: none;
