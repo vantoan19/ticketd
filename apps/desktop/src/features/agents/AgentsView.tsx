@@ -7,9 +7,11 @@ import { HomePane } from "@/features/agents/HomePane";
 import { NewAgent } from "@/features/agents/NewAgent";
 import { Overview } from "@/features/agents/Overview";
 import { ProfilePage } from "@/features/agents/ProfilePage";
-import { agentsRead } from "@/features/agents/reads";
+import { AgentPage } from "@/features/agents/AgentPage";
+import { agentsRead, proposalsRead } from "@/features/agents/reads";
 import { Requests } from "@/features/agents/Requests";
-import type { AgentRoute } from "@/features/agents/route";
+import type { AgentRoute, OpenAgents } from "@/features/agents/route";
+import { Suggestions } from "@/features/agents/Suggestions";
 import type { Project } from "@/lib/api/client";
 import { useRead } from "@/lib/workspace-reads";
 import "@/features/chats/chats.css";
@@ -21,11 +23,15 @@ export function AgentsView({
   projects,
   route: given,
   onRoute,
+  onOpenChats,
+  onOpenAutomations,
 }: {
   projects?: readonly Project[] | undefined;
   /** Where the shell's history is. Kept here when nothing owns it. */
   route?: AgentRoute | undefined;
   onRoute?: ((route: AgentRoute) => void) | undefined;
+  onOpenChats?: (() => void) | undefined;
+  onOpenAutomations?: (() => void) | undefined;
 }) {
   const [own, setOwn] = useState<AgentRoute>({ page: "directory" });
   const route = given ?? own;
@@ -48,9 +54,11 @@ export function AgentsView({
 
   switch (route.page) {
     case "directory":
-      return <Directory agents={agents} go={go} />;
+      return <Directory agents={agents} go={go} onOpenChats={onOpenChats} />;
     case "new":
       return <NewAgent projects={projects} go={go} />;
+    case "suggestions":
+      return <AllSuggestions agents={agents} go={go} />;
     case "requests":
       return <Requests agents={agents} route={route} go={go} />;
     case "home":
@@ -59,7 +67,13 @@ export function AgentsView({
       ));
     case "overview":
       return found(route.agentId, (agent) => (
-        <Overview key={agent.id} agent={agent} agents={agents} go={go} />
+        <Overview
+          key={agent.id}
+          agent={agent}
+          agents={agents}
+          go={go}
+          onOpenAutomations={onOpenAutomations}
+        />
       ));
     case "profile":
       return found(route.agentId, (agent) => (
@@ -73,4 +87,30 @@ export function AgentsView({
         />
       ));
   }
+}
+
+/** Every waiting suggestion, a new Agent's included: it has no profile to wait on. */
+function AllSuggestions({
+  agents,
+  go,
+}: {
+  agents: readonly Agent[];
+  go: OpenAgents;
+}) {
+  const proposals = useRead(proposalsRead, null);
+  return (
+    <AgentPage
+      label="Suggestions"
+      back={{ label: "Agents", onClick: () => go({ page: "directory" }) }}
+      title={<strong>Suggestions</strong>}
+    >
+      <Suggestions
+        proposals={proposals.value ?? []}
+        names={{
+          agent: (id) => agents.find((item) => item.id === id)?.name ?? id,
+        }}
+        onDecided={() => void proposals.retry()}
+      />
+    </AgentPage>
+  );
 }

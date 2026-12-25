@@ -11,6 +11,8 @@ export type ProfileTab = (typeof PROFILE_TABS)[number];
 export type AgentRoute =
   | { page: "directory" }
   | { page: "new" }
+  /** Every change an Agent suggested that waits for the person. */
+  | { page: "suggestions" }
   /** Requests from every Agent, or from one, with one of them open. */
   | { page: "requests"; agentId?: string; requestId?: string }
   /** The Agent's own Chat. */
@@ -25,6 +27,7 @@ export function agentRouteKey(route: AgentRoute): string {
   switch (route.page) {
     case "directory":
     case "new":
+    case "suggestions":
       return route.page;
     case "requests":
       return ["requests", route.agentId ?? "", route.requestId ?? ""].join("/");
@@ -37,7 +40,7 @@ export function agentRouteKey(route: AgentRoute): string {
 
 export function agentRouteOf(key: string | null): AgentRoute {
   const [page, first, second] = (key ?? "").split("/");
-  if (page === "new") return { page };
+  if (page === "new" || page === "suggestions") return { page };
   if (page === "requests")
     return {
       page,

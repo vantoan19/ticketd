@@ -1,0 +1,205 @@
+/**
+ * What each saved Agent is doing now, worked out from the Chats this computer keeps
+ * and the questions asked from discussions. The directory, the Overview, Requests and
+ * the sidebar all read it.
+ */
+import type { Agent, AgentChats } from "@/features/agents/client";
+import type { ChatSummary } from "@/features/chats/client";
+import type { AgentWork } from "@/lib/api/agent-work";
+
+export type ItemGroup = "needs" | "working" | "waiting" | "recent";
+
+/** One Chat of one Agent, as a row in any of the Agent lists. */
+export type AgentItem = {
+  agentId: string;
+  chatId: string;
+  /** The Chat's title, or the record a discussion question is about. */
+  title: string;
+  group: ItemGroup;
+  /** The short word for where it stands, such as "Approval needed". */
+  state: string;
+  /** The waiting question, the step being worked on, or how it ended. */
+  detail: string | null;
+  /** Since when it has stood like this, or when it was last written to. */
+  at: string;
+  unseen: boolean;
+  /** Set for a question asked from a discussion. */
+  work: AgentWork | null;
+};
+
+export type AgentNow =
+  | { kind: "needs"; item: AgentItem }
+  | { kind: "working"; item: AgentItem; waiting: number }
+  | { kind: "unavailable"; why: string }
+  | { kind: "available"; lastUsed: string | null };
+
+export type AgentActivity = {
+  now: AgentNow;
+  /** Every Chat and question of the Agent, newest first. */
+  items: AgentItem[];
+};
+
+export type ActivityInput = {
+  agents: readonly Agent[];
+  agentChats: readonly AgentChats[];
+  chats: readonly ChatSummary[];
+  /** Newest first. */
+  work: readonly AgentWork[];
+  /** Why each Chat app cannot start work, by id. A ready one is not listed. */
+  unavailable: ReadonlyMap<string, string>;
+};
+
+export function agentActivity({
+  agents,
+  agentChats,
+  chats,
+  work,
+  unavailable,
+}: ActivityInput): ReadonlyMap<string, AgentActivity> {
+  const byId = new Map(chats.map((chat) => [chat.id, chat]));
+  return new Map(
+    agents.map((agent) => {
+      const asked = work.filter((item) => item.request.agent_id === agent.id);
+      const own = new Set(
+        agentChats
+          .filter((entry) => entry.agent_id === agent.id)
+          .flatMap((entry) => entry.chat_ids),
+      );
+      const items: AgentItem[] = [];
+      for (const chatId of own) {
+        const chat = byId.get(chatId);
+        if (!chat) continue;
+        const question = asked.find(
+          (item) =>
+            item.request.chat_id === chatId && item.request.state !== "waiting",
+        );
+        items.push(chatItem(agent.id, chat, question ?? null));
+      }
+      // A queued question stands on its own: its Chat is busy with another.
+      for (const item of asked)
+        if (item.request.state === "waiting")
+          items.push(queuedItem(agent.id, item));
+      items.sort((left, right) => right.at.localeCompare(left.at));
+      return [
+        agent.id,
+        { items, now: now(agent, items, asked, unavailable) },
+      ] as const;
+    }),
+  );
+}
+
+function now(
+  agent: Agent,
+  items: readonly AgentItem[],
+  asked: readonly AgentWork[],
+  unavailable: ReadonlyMap<string, string>,
+): AgentNow {
+  const needs = items.find((item) => item.group === "needs");
+  if (needs) return { kind: "needs", item: needs };
+  const working = items.find((item) => item.group === "working");
+  if (working)
+    return {
+      kind: "working",
+      item: working,
+      waiting: items.filter((item) => item.group === "waiting").length,
+    };
+  const why = unavailable.get(agent.runs_with.harness);
+  if (why) return { kind: "unavailable", why };
+  const used = [
+    ...items.map((item) => item.at),
+    ...asked.map((a) => a.asked_at),
+  ]
+    .sort()
+    .at(-1);
+  return { kind: "available", lastUsed: used ?? null };
+}
+
+function chatItem(
+  agentId: string,
+  chat: ChatSummary,
+  work: AgentWork | null,
+): AgentItem {
+  const { status } = chat;
+  const base = {
+    agentId,
+    chatId: chat.id,
+    title: work?.title ?? chat.title,
+    at: chat.updated_at,
+    unseen: status.unseen,
+    work,
+  };
+  const step = chat.current_step ?? work?.question ?? status.detail ?? null;
+  if (chat.needs_you)
+    return {
+      ...base,
+      group: "needs",
+      state: status.word,
+      detail: status.detail ?? null,
+    };
+  if (status.rank === "working" || status.rank === "monitoring")
+    return { ...base, group: "working", state: status.word, detail: step };
+  // How a discussion question ended when its Chat says nothing more about it.
+  const request = work?.request;
+  if (request?.resumable)
+    return {
+      ...base,
+      group: "needs",
+      state: "Interrupted",
+      detail: work?.question ?? null,
+    };
+  if (request?.state === "unconfirmed" || request?.state === "unanswered")
+    return {
+      ...base,
+      group: "needs",
+      state: request.state === "unconfirmed" ? "Delivery unknown" : "No reply",
+      detail: work?.question ?? null,
+    };
+  return {
+    ...base,
+    group: "recent",
+    state: status.unseen
+      ? "New reply"
+      : request?.state === "answered"
+        ? "Replied"
+        : (status.label ?? status.word),
+    detail: status.detail ?? chat.preview ?? null,
+  };
+}
+
+function queuedItem(agentId: string, work: AgentWork): AgentItem {
+  return {
+    agentId,
+    chatId: work.request.chat_id,
+    title: work.title ?? work.question,
+    group: "waiting",
+    state: "Waiting",
+    detail: work.question,
+    at: work.asked_at,
+    unseen: false,
+    work,
+  };
+}
+
+/** Where a discussion question was asked, such as "Payment retries · Document". */
+export function askedPlace(work: AgentWork): string {
+  const kind =
+    work.ticket_reference ??
+    (work.source.kind === "document"
+      ? "Document"
+      : work.source.kind === "attachment"
+        ? "File"
+        : work.source.kind === "plan"
+          ? "Plan"
+          : null);
+  return [work.title, kind].filter(Boolean).join(" · ");
+}
+
+/** "38m 5s", "1h 4m": how long something has been going. */
+export function elapsed(since: string, at: number): string {
+  const seconds = Math.max(0, Math.floor((at - Date.parse(since)) / 1000));
+  if (!Number.isFinite(seconds)) return "";
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
