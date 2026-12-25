@@ -534,12 +534,18 @@ impl Workspace {
         self.recover_upload_locked(&root, id)
     }
 
+    /// Registers every published upload that SQLite does not know yet, before an ordinary
+    /// read or write. It never waits for the upload lock: a restore point holds it for
+    /// minutes. What its holder leaves unregistered, the next call registers.
     pub(crate) fn recover_uploads(&self) -> Result<(), Error> {
         let root = self.attachment_directory()?;
         if !root.exists() {
             return Ok(());
         }
-        let _lock = lock_uploads(&root)?;
+        let _lock = match lock_uploads_within(&root, Duration::ZERO) {
+            Err(Error::UploadLock { .. }) => return Ok(()),
+            lock => lock?,
+        };
         #[cfg(test)]
         let started = std::time::Instant::now();
         let result = self.recover_uploads_locked(&root);
