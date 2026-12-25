@@ -414,12 +414,116 @@ export async function startApp({
   };
 }
 
+function parsePosixCpuSeconds(text) {
+  const match = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$/.exec(
+    String(text ?? "").trim(),
+  );
+  if (!match) return NaN;
+  const days = Number(match[1] ?? 0);
+  const hours = Number(match[2] ?? 0);
+  const minutes = Number(match[3] ?? 0);
+  const seconds = Number(match[4] ?? 0);
+  return days * 86400 + hours * 3600 + minutes * 60 + seconds;
+}
+
+function posixRoleOf(row, rootPid) {
+  if (row.pid === rootPid) return "app";
+  const cmd = row.command ?? "";
+  const type = /--type=([a-z-]+)/.exec(cmd)?.[1];
+  if (type) return type;
+  if (/WebKitWebProcess|WebContent/i.test(cmd)) return "renderer";
+  if (/WebKitGPUProcess|\bGPU\b/i.test(cmd)) return "gpu-process";
+  if (/WebKitNetworkProcess|Networking/i.test(cmd)) return "network";
+  return "child";
+}
+
+function readLinuxProcIo(pid) {
+  if (process.platform !== "linux") return null;
+  try {
+    const text = fs.readFileSync(`/proc/${pid}/io`, "utf8");
+    const readBytes = Number(/^read_bytes:\s+(\d+)/m.exec(text)?.[1]);
+    const writeBytes = Number(/^write_bytes:\s+(\d+)/m.exec(text)?.[1]);
+    const reads = Number(/^syscr:\s+(\d+)/m.exec(text)?.[1]);
+    return {
+      reads: Number.isFinite(reads) ? reads : NaN,
+      readMB: Number.isFinite(readBytes) ? readBytes / 1e6 : NaN,
+      writeMB: Number.isFinite(writeBytes) ? writeBytes / 1e6 : NaN,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Parses `ps -eo pid=,ppid=,rss=,time=,args=` output into process tree usage rows.
+ */
+export function parsePosixPsOutput(raw, rootPid) {
+  const rows = [];
+  for (const line of String(raw ?? "").split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const match = /^(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/.exec(trimmed);
+    if (!match) continue;
+    rows.push({
+      pid: Number(match[1]),
+      ppid: Number(match[2]),
+      rssKiB: Number(match[3]),
+      cpu: parsePosixCpuSeconds(match[4]),
+      command: match[5] ?? "",
+    });
+  }
+  const mine = new Set([rootPid]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const row of rows) {
+      if (mine.has(row.ppid) && !mine.has(row.pid)) {
+        mine.add(row.pid);
+        grew = true;
+      }
+    }
+  }
+  return rows
+    .filter((row) => mine.has(row.pid))
+    .map((row) => {
+      const io = readLinuxProcIo(row.pid);
+      const rssMB = row.rssKiB / 1024;
+      return {
+        pid: row.pid,
+        role: posixRoleOf(row, rootPid),
+        cpu: row.cpu,
+        reads: io?.reads ?? NaN,
+        readMB: io?.readMB ?? NaN,
+        writeMB: io?.writeMB ?? NaN,
+        wsMB: rssMB,
+        privateMB: rssMB,
+        threads: NaN,
+        handles: NaN,
+      };
+    });
+}
+
+function samplePosixProcessUsage(app) {
+  try {
+    const raw = execFileSync("ps", ["-eo", "pid=,ppid=,rss=,time=,args="], {
+      encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    return {
+      at: Date.now(),
+      processes: parsePosixPsOutput(raw, app.proc.pid),
+    };
+  } catch {
+    return { at: Date.now(), processes: [] };
+  }
+}
+
 /**
  * Samples CPU seconds, disk read/write MB, and memory of the desktop app and its WebView tree.
  */
 export function sampleProcessUsage(app) {
   if (process.platform !== "win32") {
-    return { at: Date.now(), processes: [] };
+    return samplePosixProcessUsage(app);
   }
   const script = `$all = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe' or ProcessId=${app.proc.pid}" | Select-Object ProcessId,ParentProcessId,Name,CommandLine,UserModeTime,KernelModeTime,ReadOperationCount,ReadTransferCount,WriteTransferCount,WorkingSetSize,PrivatePageCount,ThreadCount,HandleCount; $all | ConvertTo-Json -Compress`;
   const raw = execFileSync(

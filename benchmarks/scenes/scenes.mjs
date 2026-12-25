@@ -47,6 +47,31 @@ const invoke = (page, cmd, args = {}) =>
     args,
   );
 
+const dispatchClick = async (page, point) => {
+  await page.send("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x: point.x,
+    y: point.y,
+  });
+  await page.send("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    x: point.x,
+    y: point.y,
+    button: "left",
+    buttons: 1,
+    clickCount: 1,
+  });
+  await page.send("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: point.x,
+    y: point.y,
+    button: "left",
+    buttons: 0,
+    clickCount: 1,
+  });
+  return point;
+};
+
 const clickElement = async (page, selector, startsWith = null, index = 0) => {
   const point = await page.evaluate(
     (sel, prefix, idx) => {
@@ -87,28 +112,7 @@ const clickElement = async (page, selector, startsWith = null, index = 0) => {
   if (!point) {
     throw new Error(`Element not found: ${selector} (${startsWith ?? "any"})`);
   }
-  await page.send("Input.dispatchMouseEvent", {
-    type: "mouseMoved",
-    x: point.x,
-    y: point.y,
-  });
-  await page.send("Input.dispatchMouseEvent", {
-    type: "mousePressed",
-    x: point.x,
-    y: point.y,
-    button: "left",
-    buttons: 1,
-    clickCount: 1,
-  });
-  await page.send("Input.dispatchMouseEvent", {
-    type: "mouseReleased",
-    x: point.x,
-    y: point.y,
-    button: "left",
-    buttons: 0,
-    clickCount: 1,
-  });
-  return point;
+  return dispatchClick(page, point);
 };
 
 const totalCores = (rows) =>
@@ -488,28 +492,7 @@ export async function runInteractScene({
           index,
         );
         if (!p) throw new Error(`Nothing to click: ${sel} ${starts ?? ""}`);
-        await page.send("Input.dispatchMouseEvent", {
-          type: "mouseMoved",
-          x: p.x,
-          y: p.y,
-        });
-        await page.send("Input.dispatchMouseEvent", {
-          type: "mousePressed",
-          x: p.x,
-          y: p.y,
-          button: "left",
-          buttons: 1,
-          clickCount: 1,
-        });
-        await page.send("Input.dispatchMouseEvent", {
-          type: "mouseReleased",
-          x: p.x,
-          y: p.y,
-          button: "left",
-          buttons: 0,
-          clickCount: 1,
-        });
-        return p;
+        return dispatchClick(page, p);
       };
 
     const planPrefix = manifest.featuredPlanName.slice(0, 12);
@@ -563,6 +546,10 @@ export async function runInteractScene({
       );
     }
 
+    await sleep(1000);
+    const usage = sampleProcessUsage(app);
+    const renderer = usage.processes.find((p) => p.role === "renderer");
+
     const firstVisits = [];
     const returnVisits = [];
     const breakdown = {};
@@ -581,8 +568,16 @@ export async function runInteractScene({
         page_return_max_ms: returnVisits.length
           ? +Math.max(...returnVisits).toFixed(1)
           : NaN,
+        interact_renderer_private_mb: Number.isFinite(renderer?.privateMB)
+          ? Math.round(renderer.privateMB)
+          : NaN,
       },
-      detail: { breakdown },
+      detail: {
+        breakdown,
+        rendererPrivateMB: Number.isFinite(renderer?.privateMB)
+          ? Math.round(renderer.privateMB)
+          : NaN,
+      },
     };
   } finally {
     await app.stop();
@@ -676,6 +671,31 @@ export async function runSavingHerdScene({
     if (done?.error) throw new Error(`perf_agent failed: ${done.error}`);
     await sleep(2500);
 
+    const delivered = await page.evaluate(() => {
+      const completed = new Set();
+      const visit = (entry) => {
+        if (!entry) return;
+        if (Array.isArray(entry)) {
+          for (const child of entry) visit(child);
+          return;
+        }
+        if (typeof entry !== "object") return;
+        const item = entry.kind === "item" ? entry.item : entry;
+        if (
+          item &&
+          typeof item.id === "string" &&
+          item.id.includes("perf-1-") &&
+          item.state === "done"
+        ) {
+          completed.add(item.id);
+        }
+      };
+      for (const record of window.__herdGot ?? []) {
+        visit(record?.msg);
+      }
+      return completed.size;
+    });
+
     const logFiles = fs
       .globSync("**/logs/ticketd.*log", { cwd: app.home })
       .map((f) => path.join(app.home, f));
@@ -711,10 +731,14 @@ export async function runSavingHerdScene({
         saving_herd_p50_ms: saves.length
           ? +quantile(saves, 0.5).toFixed(1)
           : NaN,
+        saving_herd_delivered: delivered,
+        saving_herd_expected: steps,
       },
       detail: {
         otherChatsOpened: ids.length,
         saves: saves.length,
+        delivered,
+        expected: steps,
         p50Ms: +quantile(saves, 0.5).toFixed(1),
         p95Ms: +quantile(saves, 0.95).toFixed(1),
         maxMs: saves.length ? +Math.max(...saves).toFixed(1) : NaN,
@@ -873,11 +897,20 @@ export async function runRestorePointWaitsScene({
     active = false;
     const results = Object.fromEntries(await Promise.all(loops));
 
+    const totalFailures = Object.values(results).reduce(
+      (sum, op) => sum + (op?.failures ?? 0),
+      0,
+    );
+
     return {
       metrics: {
         rpwaits_ticket_max_s: Number.isFinite(results.ticketSave?.maxMs)
           ? +(results.ticketSave.maxMs / 1000).toFixed(2)
           : NaN,
+        rpwaits_files_max_s: Number.isFinite(results.filesBrowse?.maxMs)
+          ? +(results.filesBrowse.maxMs / 1000).toFixed(2)
+          : NaN,
+        rpwaits_failures: totalFailures,
       },
       detail: {
         restorePointSeconds: +((Date.now() - began) / 1000).toFixed(1),

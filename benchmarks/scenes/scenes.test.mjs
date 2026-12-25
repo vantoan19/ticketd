@@ -1,6 +1,7 @@
+// Run directly with: node --test benchmarks/scenes/scenes.test.mjs
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, existsSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
@@ -11,17 +12,13 @@ import {
   renderComparisonTable,
 } from "./goals.mjs";
 import { evaluateHostLoad } from "./host-load.mjs";
-import { buildIsolatedEnv, verifyIsolatedPath } from "./app.mjs";
+import {
+  buildIsolatedEnv,
+  parsePosixPsOutput,
+  verifyIsolatedPath,
+} from "./app.mjs";
 import { generateWorkspace } from "./generate-workspace.mjs";
-
-// Forbidden substrings from the private real/scrambled workspace that must NEVER appear.
-const FORBIDDEN_REAL_MARKERS = [
-  "35a9616f-cfb3-4fdf-a998-cfab70810b80",
-  "Pvak",
-  "td-perf-bin",
-  "td-perf-keep",
-  "vantoan",
-];
+import { DEFAULT_SCENES } from "./run.mjs";
 
 test("goals: defines all eleven specification goals", () => {
   assert.equal(SPEC_GOALS.length, 11);
@@ -90,6 +87,78 @@ test("goals: loudly flags when the computer was too busy for numbers to count", 
   );
   assert.match(table, /TOO BUSY/i);
   assert.match(table, /do not count/i);
+});
+
+test("goals: marks Goal 6 as MISS when CPU cores meet goal but disk read exceeds 20 MB/s", () => {
+  const evaluated = evaluateResults({
+    aName: "main",
+    bName: "branch",
+    rounds: 3,
+    scale: 1,
+    hostLoad: evaluateHostLoad([{ phase: "before round 1", cores: 0.2 }], 1.0),
+    metrics: {
+      openchat_cores: { a: [2.5, 2.6, 2.7], b: [0.65, 0.7, 0.68] },
+      openchat_read_mbs: { a: [720, 740, 730], b: [34.5, 36.0, 35.2] },
+    },
+  });
+  const goal6 = evaluated.goals.find((g) => g.id === "openchat_cores");
+  assert.ok(goal6);
+  assert.equal(goal6.bMet, false);
+  const table = renderComparisonTable(evaluated);
+  const goal6Line = table
+    .split("\n")
+    .find((line) => line.includes(goal6.label));
+  assert.ok(goal6Line);
+  assert.match(goal6Line, /MISS/);
+  assert.doesNotMatch(goal6Line, /\bMET\b/);
+  assert.doesNotMatch(goal6Line, /\+-/);
+});
+
+test("goals: marks Goal 6 as MET when both CPU cores and disk read meet targets", () => {
+  const evaluated = evaluateResults({
+    aName: "main",
+    bName: "branch",
+    rounds: 3,
+    scale: 1,
+    hostLoad: evaluateHostLoad([{ phase: "before round 1", cores: 0.2 }], 1.0),
+    metrics: {
+      openchat_cores: { a: [2.6], b: [0.72] },
+      openchat_read_mbs: { a: [740], b: [12.4] },
+      rpwaits_files_max_s: { a: [14.2], b: [0.35] },
+      rpwaits_failures: { a: [2], b: [0] },
+      saving_herd_delivered: { a: [12], b: [12] },
+      saving_herd_expected: { a: [12], b: [12] },
+    },
+  });
+  const goal6 = evaluated.goals.find((g) => g.id === "openchat_cores");
+  assert.equal(goal6.bMet, true);
+  const table = renderComparisonTable(evaluated);
+  assert.match(table, /Longest Files browse during daily restore point/);
+  assert.match(table, /Failed operations during daily restore point/);
+  assert.match(table, /Delivered steps in open Chat/);
+  assert.match(table, /Expected steps in open Chat/);
+});
+
+test("run: default scenes include rpwaits and exclude opt-in syncspin", () => {
+  assert.ok(DEFAULT_SCENES.includes("rpwaits"));
+  assert.ok(!DEFAULT_SCENES.includes("syncspin"));
+});
+
+test("app: parsePosixPsOutput walks process tree and classifies WebView roles", () => {
+  const sample = [
+    "  100     1  20480  00:01:12.50 /usr/local/bin/ticketd-desktop",
+    "  101   100 102400  00:00:08.25 /usr/lib/webkit2gtk/WebKitWebProcess 1 2",
+    "  102   101  40960  00:00:03.00 /usr/lib/webkit2gtk/WebKitGPUProcess",
+    "  200     1  15000  00:10:00.00 /usr/bin/unrelated",
+  ].join("\n");
+  const parsed = parsePosixPsOutput(sample, 100);
+  assert.equal(parsed.length, 3);
+  assert.deepEqual(
+    parsed.map((p) => p.role),
+    ["app", "renderer", "gpu-process"],
+  );
+  assert.equal(parsed[0].cpu, 72.5);
+  assert.equal(parsed[1].privateMB, 100);
 });
 
 test("host-load: handles empty samples as unknown/unverified", () => {
@@ -188,7 +257,18 @@ test("generator: produces deterministic, zero-real-data Workspace with valid for
     );
     assert.ok(m1.counts.quarantinedAttachments > 0);
 
-    // Validate SQLite integrity & zero real markers.
+    // Validate SQLite integrity and synthetic-only content (no host paths leaked).
+    assert.doesNotThrow(() =>
+      verifyIsolatedPath(m1.workspacePath, dir1, "workspacePath"),
+    );
+    assert.doesNotThrow(() => verifyIsolatedPath(m1.repoDir, dir1, "repoDir"));
+    const checkoutPath = path.resolve(process.cwd());
+    const manifestText = readFileSync(path.join(dir1, "manifest.json"), "utf8");
+    assert.ok(
+      !manifestText.includes(checkoutPath),
+      "manifest must not reference the repository checkout path",
+    );
+
     const db = new DatabaseSync(m1.workspacePath, { readOnly: true });
     try {
       const fk = db.prepare("PRAGMA foreign_key_check").all();
@@ -198,28 +278,62 @@ test("generator: produces deterministic, zero-real-data Workspace with valid for
         `foreign key errors: ${JSON.stringify(fk.slice(0, 5))}`,
       );
 
-      const manifestText = readFileSync(
-        path.join(dir1, "manifest.json"),
-        "utf8",
-      );
-      for (const marker of FORBIDDEN_REAL_MARKERS) {
+      const ticketRows = db
+        .prepare("SELECT reference, title FROM tickets LIMIT 50")
+        .all();
+      assert.ok(ticketRows.length > 0);
+      for (const row of ticketRows) {
+        assert.match(row.reference, /^T-SY\d+$/);
+        assert.match(row.title, /#\d+$/);
+      }
+
+      const planNames = db
+        .prepare("SELECT name FROM plans LIMIT 20")
+        .all()
+        .map((r) => r.name);
+      assert.ok(planNames.includes("Alpha Launch Plan"));
+      for (const name of planNames) {
+        assert.match(name, /Plan/);
+      }
+
+      const chatTitles = db
+        .prepare("SELECT title FROM chats LIMIT 20")
+        .all()
+        .map((r) => r.title);
+      assert.ok(chatTitles.includes("Alpha Launch Implementation Stream"));
+      for (const title of chatTitles) {
         assert.ok(
-          !manifestText.includes(marker),
-          `manifest contained forbidden marker: ${marker}`,
+          title === "Alpha Launch Implementation Stream" ||
+            title.startsWith("Stream "),
+          `unexpected non-synthetic chat title: ${title}`,
         );
       }
 
-      // Check sample rows have no forbidden markers.
-      const texts = [
-        ...db.prepare("SELECT title AS t FROM tickets LIMIT 50").all(),
-        ...db.prepare("SELECT name AS t FROM plans LIMIT 20").all(),
-        ...db.prepare("SELECT title AS t FROM chats LIMIT 20").all(),
-      ].map((r) => r.t);
-      const joined = texts.join("\n");
-      for (const marker of FORBIDDEN_REAL_MARKERS) {
+      const projectPaths = db
+        .prepare("SELECT path FROM projects")
+        .all()
+        .map((r) => r.path);
+      for (const projPath of projectPaths) {
+        assert.doesNotThrow(() =>
+          verifyIsolatedPath(projPath, dir1, "project.path"),
+        );
+      }
+
+      const leakedHostMarkers = [
+        checkoutPath,
+        homedir(),
+        process.env.APPDATA,
+        process.env.LOCALAPPDATA,
+      ].filter(Boolean);
+      const textRows = [
+        ...ticketRows.map((r) => r.title),
+        ...planNames,
+        ...chatTitles,
+      ].join("\n");
+      for (const hostPath of leakedHostMarkers) {
         assert.ok(
-          !joined.includes(marker),
-          `database contained forbidden marker: ${marker}`,
+          !textRows.includes(hostPath),
+          `synthetic text leaked host path: ${hostPath}`,
         );
       }
 

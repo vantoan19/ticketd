@@ -292,15 +292,12 @@ pub fn refresh_unedited(
 fn resolve_user_home(perf_home: Option<std::ffi::OsString>) -> std::io::Result<PathBuf> {
     #[cfg(feature = "perf-lab")]
     {
-        perf_home
-            .filter(|value| !value.to_string_lossy().trim().is_empty())
-            .map(PathBuf::from)
-            .ok_or_else(|| {
-                Error::new(
-                    ErrorKind::NotFound,
-                    "TICKETD_PERF_HOME must be set for perf-lab builds",
-                )
-            })
+        crate::perf_lab_home_from(perf_home).ok_or_else(|| {
+            Error::new(
+                ErrorKind::NotFound,
+                "TICKETD_PERF_HOME must be set for perf-lab builds",
+            )
+        })
     }
     #[cfg(not(feature = "perf-lab"))]
     {

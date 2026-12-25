@@ -21,7 +21,8 @@ pub(crate) fn adapters() -> Option<Vec<Arc<dyn HarnessAdapter>>> {
     Some(vec![Arc::new(codex), Arc::new(FakeAdapter::claude())])
 }
 
-pub(crate) async fn work(
+#[tauri::command]
+pub(crate) async fn perf_agent(
     turn: u64,
     steps: u32,
     gap_ms: u64,
@@ -90,16 +91,4 @@ pub(crate) async fn work(
         "seconds": begun.elapsed().as_secs_f64(),
         "slowest_emit_ms": slowest_ms,
     }))
-}
-
-#[tauri::command]
-pub(crate) async fn perf_agent(
-    turn: u64,
-    steps: u32,
-    gap_ms: u64,
-    input: usize,
-    output: usize,
-    end: bool,
-) -> Result<Value, String> {
-    work(turn, steps, gap_ms, input, output, end).await
 }

@@ -30,7 +30,7 @@ On macOS/Linux, omit the `.exe` suffix.
 
 ### Common options
 
-- `--scenes <list|all>` — run a subset of scenes (`openchat,working,typing,interact,saving-herd,rpwaits,launch,syncspin,idle,cli`). By default all scenes except `rpwaits` run; pass `--scenes all` or `--scenes rpwaits` to include the daily restore point scene.
+- `--scenes <list|all>` — run a subset of scenes (`openchat,working,typing,interact,saving-herd,rpwaits,launch,syncspin,idle,cli`). By default all core scenes including `rpwaits` run, excluding `syncspin`; pass `--scenes syncspin` or `--scenes all` to include the sync icon scene.
 - `--rounds <N>` — number of alternating rounds (default: `3`).
 - `--scale <1|3>` — synthetic Workspace size multiplier (default: `1`; pass `--scale 3` for a three-times-larger Workspace).
 - `--workspace <dir>` — reuse an existing generated Workspace directory instead of regenerating it.
@@ -65,13 +65,21 @@ On macOS/Linux, omit the `.exe` suffix.
 | Nothing is running                                 | 0.05 core              | `idle`        |
 | A save, after 55 other Chats were opened           | 100 ms                 | `saving-herd` |
 | Longest ticket save during the daily restore point | 2.0 s                  | `rpwaits`     |
-| The page's memory (private working set)            | 400 MB                 | `idle`        |
+| The page's memory after navigation (private WS)    | 400 MB                 | `interact`    |
 
 ## Isolation and release safety
 
 - **Never touches your real Workspace or installed `ticketd`:** every run uses a fresh temporary directory, strips inherited `TICKETD_*` environment variables, sets `TICKETD_TEST_WORKSPACE` and `TICKETD_PERF_HOME` inside the temp directory, uses a separate WebView profile, and overrides the Tauri identifier to `com.vantoan19.ticketd.perflab` via `benchmarks/scenes/tauri.perflab.conf.json`.
 - **Measuring code cannot ship in a release build:** all harness hooks (`perf_agent`, global shortcut suppression, and `TICKETD_PERF_HOME` / `TICKETD_TEST_WORKSPACE` isolation overrides) are gated behind the opt-in `perf-lab` Cargo feature (off by default). Enabling `perf-lab` in a release build fails at compile time unless `--cfg ticketd_perf_lab` is explicitly passed.
 - **Busy-computer check:** host CPU load is sampled before and after each round. If background CPU exceeds `--busy-threshold`, the summary explicitly marks the run as invalid because the computer was too busy for timings to count.
+
+## Tests
+
+Run the benchmark suite unit tests directly with Node:
+
+```sh
+node --test benchmarks/scenes/scenes.test.mjs
+```
 
 ## CLI micro-benchmark
 

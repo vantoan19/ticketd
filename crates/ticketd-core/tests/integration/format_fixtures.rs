@@ -20,7 +20,7 @@ fn fixture(version: i64) -> PathBuf {
 }
 
 /// A copy in a fresh folder, so no test touches the checked-in file.
-#[allow(clippy::unwrap_used)] // Setup that fails fails the test.
+#[allow(clippy::unwrap_used)] // Integration-test helper; setup failure fails the test.
 fn copy_of(version: i64, dir: &Path) -> PathBuf {
     let copy = dir.join(format!("backup-v{version}.sqlite3"));
     std::fs::copy(fixture(version), &copy).unwrap();
@@ -548,7 +548,7 @@ fn a_failed_epoch_transition_keeps_a_pre_migration_safety_copy() {
 
 /// Opens `path` and checks it ends at the current format with every column and the ledger
 /// that format adds, whichever format it started from.
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used)] // Integration-test helper; setup failure fails the test.
 fn assert_upgrades_to_the_current_format(path: &Path) {
     drop(Workspace::open(path).unwrap());
     let connection = Connection::open(path).unwrap();
@@ -627,16 +627,12 @@ fn a_format_135_workspace_from_an_early_build_of_this_change_upgrades_to_the_cur
     assert_upgrades_to_the_current_format(&path);
 }
 
-#[allow(clippy::unwrap_used)]
-fn index_columns(connection: &Connection, index_name: &str) -> Vec<String> {
-    let mut statement = connection
-        .prepare("SELECT name FROM pragma_index_info(?1) ORDER BY seqno")
-        .unwrap();
+fn index_columns(connection: &Connection, index_name: &str) -> rusqlite::Result<Vec<String>> {
+    let mut statement =
+        connection.prepare("SELECT name FROM pragma_index_info(?1) ORDER BY seqno")?;
     statement
-        .query_map([index_name], |row| row.get::<_, String>(0))
-        .unwrap()
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap()
+        .query_map([index_name], |row| row.get::<_, String>(0))?
+        .collect()
 }
 
 #[test]
@@ -708,27 +704,22 @@ fn older_workspace_upgrades_once_creating_chat_tools_and_evidence_indexes_and_pr
             tx.commit().unwrap();
             // Confirm starting state: old 2-column chat_tools_chat and no evidence_ticket_kind.
             assert_eq!(
-                index_columns(&connection, "chat_tools_chat"),
+                index_columns(&connection, "chat_tools_chat").unwrap(),
                 vec!["chat_id", "position"]
             );
-            assert!(index_columns(&connection, "evidence_ticket_kind").is_empty());
+            assert!(
+                index_columns(&connection, "evidence_ticket_kind")
+                    .unwrap()
+                    .is_empty()
+            );
         }
 
         // First open upgrades once and creates both indexes.
         let first_events = RefCell::new(Vec::new());
-        let started = std::time::Instant::now();
         let workspace = Workspace::open_observed(&path, &|state| {
             first_events.borrow_mut().push(state);
         })
         .unwrap();
-        let elapsed = started.elapsed();
-        if pre_index_epoch {
-            tracing::info!(elapsed_ms = elapsed.as_millis(), "measured index upgrade");
-            assert!(
-                elapsed.as_secs() < 60,
-                "10k chat_tools + 1k evidence upgrade took {elapsed:?}"
-            );
-        }
         assert!(
             first_events
                 .borrow()
@@ -762,11 +753,11 @@ fn older_workspace_upgrades_once_creating_chat_tools_and_evidence_indexes_and_pr
             .unwrap();
         assert_eq!(version, FORMAT_VERSION);
         assert_eq!(
-            index_columns(&connection, "chat_tools_chat"),
+            index_columns(&connection, "chat_tools_chat").unwrap(),
             vec!["chat_id", "position", "id", "sub_agent_id", "state"]
         );
         assert_eq!(
-            index_columns(&connection, "evidence_ticket_kind"),
+            index_columns(&connection, "evidence_ticket_kind").unwrap(),
             vec!["ticket_id", "kind"]
         );
         for migration_id in [

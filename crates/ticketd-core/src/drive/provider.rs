@@ -317,9 +317,9 @@ pub(crate) fn credential_lock(id: &str) -> Result<std::fs::File, DriveError> {
         return Err(vault_error());
     }
     #[cfg(feature = "perf-lab")]
-    let directory =
-        std::path::PathBuf::from(std::env::var_os("TICKETD_PERF_HOME").ok_or_else(vault_error)?)
-            .join("drive-locks");
+    let directory = crate::perf_lab_home()
+        .ok_or_else(vault_error)?
+        .join("drive-locks");
     #[cfg(not(feature = "perf-lab"))]
     let directory = directories::ProjectDirs::from("", "ticketd", "ticketd")
         .ok_or_else(vault_error)?

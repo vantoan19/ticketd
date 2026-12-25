@@ -720,7 +720,6 @@ mod tests {
     }
 
     impl TestWorkspace {
-        #[allow(clippy::unwrap_used)]
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("workspace.sqlite3");
@@ -732,7 +731,6 @@ mod tests {
             }
         }
 
-        #[allow(clippy::unwrap_used)]
         fn create_chat(&mut self, title: &str) -> String {
             self.host
                 .create_chat(
@@ -749,7 +747,6 @@ mod tests {
                 .id
         }
 
-        #[allow(clippy::unwrap_used)]
         fn record_tool_and_write(
             &mut self,
             chat_id: &str,
@@ -842,7 +839,7 @@ mod tests {
                         turn_id: Some("turn-active".into()),
                         native_run_id: None,
                         background: true,
-                        payload: r#"{"description":"Done helper"}"#.into(),
+                        payload: r#"{"description":"Completed sub-agent"}"#.into(),
                     },
                 ],
             )
@@ -896,7 +893,7 @@ mod tests {
                     turn_id: None,
                     native_run_id: None,
                     background: true,
-                    payload: r#"{"description":"Running worker"}"#.into(),
+                    payload: r#"{"description":"Running sub-agent"}"#.into(),
                 }],
             )
             .unwrap();
@@ -933,7 +930,7 @@ mod tests {
                         turn_id: Some("turn-idle".into()),
                         native_run_id: None,
                         background: true,
-                        payload: r#"{"description":"Finished helper"}"#.into(),
+                        payload: r#"{"description":"Finished sub-agent"}"#.into(),
                     },
                 ],
             )

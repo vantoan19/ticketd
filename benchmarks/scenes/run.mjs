@@ -15,6 +15,8 @@ import {
 } from "./host-load.mjs";
 import { ALL_SCENES, runSceneByName } from "./scenes.mjs";
 
+export const DEFAULT_SCENES = ALL_SCENES.filter((s) => s !== "syncspin");
+
 function parseArgs(argv) {
   const opts = {
     aName: "main",
@@ -23,7 +25,7 @@ function parseArgs(argv) {
     bName: "branch",
     bExe: null,
     bCli: null,
-    scenes: ALL_SCENES.filter((s) => s !== "rpwaits"),
+    scenes: [...DEFAULT_SCENES],
     rounds: 3,
     scale: 1,
     seed: 20261225,
@@ -124,7 +126,7 @@ function usage() {
     "  --b-name <label>          Label for build B (default: branch)",
     "  --b-exe <path>            Path to build B ticketd-desktop binary",
     "  --b-cli <path>            Path to build B ticketd CLI binary",
-    `  --scenes <list|all>       Comma-separated scenes (valid: ${ALL_SCENES.join(",")})`,
+    `  --scenes <list|all>       Comma-separated scenes (default: ${DEFAULT_SCENES.join(",")}; opt-in: syncspin)`,
     "  --rounds <N>              Number of alternating rounds (default: 3)",
     "  --scale <1|3>             Synthetic Workspace size multiplier (default: 1)",
     "  --seed <int>              PRNG seed for deterministic Workspace generation",

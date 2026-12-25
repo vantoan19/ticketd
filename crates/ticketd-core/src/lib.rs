@@ -1764,6 +1764,20 @@ pub use migration_guard::test_workspace_env;
 mod ticket_change;
 pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
 
+/// Isolated home directory for `perf-lab` builds (`TICKETD_PERF_HOME`), returning
+/// `None` if unset or blank.
+#[cfg(feature = "perf-lab")]
+pub fn perf_lab_home() -> Option<std::path::PathBuf> {
+    perf_lab_home_from(std::env::var_os("TICKETD_PERF_HOME"))
+}
+
+#[cfg(feature = "perf-lab")]
+pub(crate) fn perf_lab_home_from(value: Option<std::ffi::OsString>) -> Option<std::path::PathBuf> {
+    value
+        .filter(|raw| !raw.to_string_lossy().trim().is_empty())
+        .map(std::path::PathBuf::from)
+}
+
 /// Where this device's real default workspace lives, ignoring `TICKETD_TEST_WORKSPACE`.
 fn os_default_workspace_path() -> Result<std::path::PathBuf, Error> {
     let dirs = ProjectDirs::from("", "", "ticketd").ok_or(Error::NoDataDirectory)?;
@@ -1879,9 +1893,9 @@ fn io_reason(error: &std::io::Error) -> String {
 
 #[cfg(test)]
 mod perf_lab_isolation_tests {
-    #[cfg(feature = "perf-lab")]
-    use super::Error;
     use super::resolve_default_path;
+    #[cfg(feature = "perf-lab")]
+    use super::{Error, perf_lab_home_from};
     use std::path::PathBuf;
 
     #[test]
@@ -1895,5 +1909,20 @@ mod perf_lab_isolation_tests {
         assert!(matches!(unset, Err(Error::NoDataDirectory)));
         #[cfg(not(feature = "perf-lab"))]
         assert!(unset.is_ok());
+    }
+
+    #[cfg(feature = "perf-lab")]
+    #[test]
+    fn perf_lab_home_rejects_missing_or_blank_values() {
+        assert_eq!(
+            perf_lab_home_from(Some(std::ffi::OsString::from("/tmp/perflab/home"))),
+            Some(PathBuf::from("/tmp/perflab/home"))
+        );
+        assert_eq!(perf_lab_home_from(None), None);
+        assert_eq!(perf_lab_home_from(Some(std::ffi::OsString::from(""))), None);
+        assert_eq!(
+            perf_lab_home_from(Some(std::ffi::OsString::from("   "))),
+            None
+        );
     }
 }

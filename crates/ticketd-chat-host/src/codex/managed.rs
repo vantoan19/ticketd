@@ -153,8 +153,7 @@ impl ManagedCodex {
         #[cfg(feature = "perf-lab")]
         {
             Some(Self::at(
-                PathBuf::from(std::env::var_os("TICKETD_PERF_HOME")?)
-                    .join("local/ticketd/agents/codex"),
+                ticketd_core::perf_lab_home()?.join("local/ticketd/agents/codex"),
             ))
         }
         #[cfg(not(feature = "perf-lab"))]

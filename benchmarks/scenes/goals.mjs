@@ -1,5 +1,4 @@
-// The eleven speed goals from the specification (dcae04e2-f8f3-4b2c-952a-5132789c005f),
-// plus median aggregation and comparison table rendering.
+// The eleven speed goals from the specification, plus median aggregation and comparison table rendering.
 
 export const SPEC_GOALS = [
   {
@@ -9,7 +8,6 @@ export const SPEC_GOALS = [
     target: 50,
     unit: "ms",
     decimals: 0,
-    baselineMain: "53 ms",
   },
   {
     id: "page_return_max_ms",
@@ -18,7 +16,6 @@ export const SPEC_GOALS = [
     target: 150,
     unit: "ms",
     decimals: 0,
-    baselineMain: "303–846 ms",
   },
   {
     id: "page_first_max_ms",
@@ -27,7 +24,6 @@ export const SPEC_GOALS = [
     target: 400,
     unit: "ms",
     decimals: 0,
-    baselineMain: "333–991 ms",
   },
   {
     id: "launch_rows_ms",
@@ -36,7 +32,6 @@ export const SPEC_GOALS = [
     target: 2000,
     unit: "ms",
     decimals: 0,
-    baselineMain: "2,100 ms",
   },
   {
     id: "cli_command_p95_ms",
@@ -45,22 +40,19 @@ export const SPEC_GOALS = [
     target: 100,
     unit: "ms",
     decimals: 0,
-    baselineMain: "55–90 ms (281 ms busiest Chat)",
   },
   {
     id: "openchat_cores",
     scene: "openchat",
-    label: "One agent works, its Chat is open (CPU)",
+    label: "One agent works, its Chat is open (CPU + disk)",
     target: 1.0,
     unit: "cores",
     decimals: 2,
-    baselineMain: "2.62 cores",
     secondary: {
       id: "openchat_read_mbs",
       target: 20,
       unit: "MB/s",
       decimals: 1,
-      baselineMain: "740 MB/s",
     },
   },
   {
@@ -70,7 +62,6 @@ export const SPEC_GOALS = [
     target: 0.5,
     unit: "cores",
     decimals: 2,
-    baselineMain: "1.57 cores",
   },
   {
     id: "idle_cores",
@@ -79,7 +70,6 @@ export const SPEC_GOALS = [
     target: 0.05,
     unit: "cores",
     decimals: 3,
-    baselineMain: "0.020 cores",
   },
   {
     id: "saving_herd_p50_ms",
@@ -88,7 +78,6 @@ export const SPEC_GOALS = [
     target: 100,
     unit: "ms",
     decimals: 0,
-    baselineMain: "676 ms",
   },
   {
     id: "rpwaits_ticket_max_s",
@@ -97,16 +86,14 @@ export const SPEC_GOALS = [
     target: 2.0,
     unit: "s",
     decimals: 2,
-    baselineMain: "145.00 s",
   },
   {
-    id: "idle_renderer_private_mb",
-    scene: "idle",
-    label: "The page's memory (private working set)",
+    id: "interact_renderer_private_mb",
+    scene: "interact",
+    label: "The page's memory after navigation (private WS)",
     target: 400,
     unit: "MB",
     decimals: 0,
-    baselineMain: "571 MB (after day)",
   },
 ];
 
@@ -133,6 +120,46 @@ export const EXTRA_DIAGNOSTIC_ROWS = [
     label: '"Working" label while agent works (chat_overview)',
     target: 200,
     unit: "ms",
+    decimals: 0,
+  },
+  {
+    id: "saving_herd_delivered",
+    scene: "saving-herd",
+    label: "Delivered steps in open Chat (saving-herd)",
+    target: null,
+    unit: "steps",
+    decimals: 0,
+  },
+  {
+    id: "saving_herd_expected",
+    scene: "saving-herd",
+    label: "Expected steps in open Chat (saving-herd)",
+    target: null,
+    unit: "steps",
+    decimals: 0,
+  },
+  {
+    id: "rpwaits_files_max_s",
+    scene: "rpwaits",
+    label: "Longest Files browse during daily restore point",
+    target: 2.0,
+    unit: "s",
+    decimals: 2,
+  },
+  {
+    id: "rpwaits_failures",
+    scene: "rpwaits",
+    label: "Failed operations during daily restore point",
+    target: 0,
+    unit: "err",
+    decimals: 0,
+  },
+  {
+    id: "idle_renderer_private_mb",
+    scene: "idle",
+    label: "Idle page memory (private working set)",
+    target: 400,
+    unit: "MB",
     decimals: 0,
   },
   {
@@ -187,20 +214,60 @@ function formatValueWithUnit(value, decimals, unit) {
 
 export function evaluateResults(summary) {
   const metrics = summary.metrics ?? {};
+  const combineMet = (primary, secondary) => {
+    if (primary === null && secondary === null) return null;
+    if (primary === false || secondary === false) return false;
+    if (primary === true) return true;
+    return secondary;
+  };
   const evaluateRow = (spec) => {
     const entry = metrics[spec.id] ?? { a: [], b: [] };
     const aMedian = median(entry.a);
     const bMedian = median(entry.b);
-    const aMet = Number.isFinite(aMedian) ? aMedian <= spec.target : null;
-    const bMet = Number.isFinite(bMedian) ? bMedian <= spec.target : null;
+    const hasTarget = typeof spec.target === "number";
+    const aPrimaryMet =
+      hasTarget && Number.isFinite(aMedian) ? aMedian <= spec.target : null;
+    const bPrimaryMet =
+      hasTarget && Number.isFinite(bMedian) ? bMedian <= spec.target : null;
+
+    let secondary = null;
+    if (spec.secondary) {
+      const secEntry = metrics[spec.secondary.id] ?? { a: [], b: [] };
+      const secAMedian = median(secEntry.a);
+      const secBMedian = median(secEntry.b);
+      secondary = {
+        ...spec.secondary,
+        aValues: secEntry.a ?? [],
+        bValues: secEntry.b ?? [],
+        aMedian: secAMedian,
+        bMedian: secBMedian,
+        aMet: Number.isFinite(secAMedian)
+          ? secAMedian <= spec.secondary.target
+          : null,
+        bMet: Number.isFinite(secBMedian)
+          ? secBMedian <= spec.secondary.target
+          : null,
+      };
+    }
+
+    const aMet = secondary
+      ? combineMet(aPrimaryMet, secondary.aMet)
+      : aPrimaryMet;
+    const bMet = secondary
+      ? combineMet(bPrimaryMet, secondary.bMet)
+      : bPrimaryMet;
+
     return {
       ...spec,
       aValues: entry.a ?? [],
       bValues: entry.b ?? [],
       aMedian,
       bMedian,
+      aPrimaryMet,
+      bPrimaryMet,
       aMet,
       bMet,
+      ...(secondary ? { secondary } : {}),
     };
   };
 
@@ -245,27 +312,37 @@ export function renderComparisonTable(evaluated) {
     "Goal".padStart(12),
     evaluated.aName.padStart(14),
     evaluated.bName.padStart(14),
-    "Status (B)".padStart(12),
+    "Status (B)".padStart(18),
   ].join("  ");
   lines.push(header);
   lines.push("-".repeat(header.length));
 
   const formatRow = (row) => {
-    const goalStr = formatValueWithUnit(row.target, row.decimals, row.unit);
+    const goalStr =
+      typeof row.target === "number"
+        ? formatValueWithUnit(row.target, row.decimals, row.unit)
+        : "—";
     const aStr = formatValueWithUnit(row.aMedian, row.decimals, row.unit);
     const bStr = formatValueWithUnit(row.bMedian, row.decimals, row.unit);
-    const status =
-      row.bMet === null
-        ? "not run"
-        : row.bMet
-          ? "MET"
-          : `MISS (+${formatNumber(row.bMedian - row.target, row.decimals)})`;
+    let status;
+    if (typeof row.target !== "number") {
+      status = Number.isFinite(row.bMedian) ? "info" : "not run";
+    } else if (row.bMet === null) {
+      status = "not run";
+    } else if (row.bMet) {
+      status = "MET";
+    } else if (row.bPrimaryMet !== false && row.secondary?.bMet === false) {
+      const sec = row.secondary;
+      status = `MISS (+${formatNumber(sec.bMedian - sec.target, sec.decimals)} ${sec.unit})`;
+    } else {
+      status = `MISS (+${formatNumber(row.bMedian - row.target, row.decimals)})`;
+    }
     return [
       row.label.padEnd(52),
       goalStr.padStart(12),
       aStr.padStart(14),
       bStr.padStart(14),
-      status.padStart(12),
+      status.padStart(18),
     ].join("  ");
   };
 

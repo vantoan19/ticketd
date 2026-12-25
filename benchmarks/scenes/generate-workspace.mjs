@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Deterministic synthetic Workspace generator for ticketd speed scenes (zero real data).
-// Produces the realistic shape from T-AX603 (~1,500 tickets, ~900 Documents, ~7,800 files,
+// Produces a realistic benchmark shape (~1,500 tickets, ~900 Documents, ~7,800 files,
 // 56 Chats with the largest having ~17,150 steps and >50% from sub-agents) and supports --scale 3.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -74,7 +74,7 @@ const NOUNS = [
   "session",
   "snapshot",
   "telemetry",
-  "worker",
+  "writer",
 ];
 
 const VERBS = [
@@ -879,7 +879,7 @@ export async function generateWorkspace({
           chatId,
           userPos,
           "user",
-          `Run synthetic task batch ${t + 1} for ${title}.`,
+          `Run synthetic ticket batch ${t + 1} for ${title}.`,
           turnId,
           startedAt,
         );
@@ -903,8 +903,8 @@ export async function generateWorkspace({
         const nativeId = `sub-${c + 1}-${sa + 1}`;
         const createdAt = isoTimestamp(baseMs, 300100 + c * 7200 + sa * 60);
         const payload = JSON.stringify({
-          description: `Synthetic helper ${sa + 1}`,
-          subagent_type: sa % 2 === 0 ? "worker" : "research",
+          description: `Synthetic sub-agent ${sa + 1}`,
+          subagent_type: sa % 2 === 0 ? "implement" : "research",
           model: "synthetic-model",
         });
         insertSubAgent.run(subId, chatId, nativeId, null, payload, createdAt);
@@ -1131,13 +1131,13 @@ export async function generateWorkspace({
       writtenBytes += data.length;
     };
 
-    const workers = Array.from({ length: 12 }, async () => {
+    const writers = Array.from({ length: 12 }, async () => {
       while (queue.length > 0) {
         const next = queue.pop();
         if (next) await writeOne(next);
       }
     });
-    await Promise.all(workers);
+    await Promise.all(writers);
   }
 
   const manifest = {

@@ -41,8 +41,7 @@ pub(super) fn recovery_proof(id: Uuid, identity: &str) -> String {
 impl CodexAccounts {
     pub fn local() -> Option<Self> {
         #[cfg(feature = "perf-lab")]
-        let root = PathBuf::from(std::env::var_os("TICKETD_PERF_HOME")?)
-            .join("local/ticketd/agents/codex/accounts");
+        let root = ticketd_core::perf_lab_home()?.join("local/ticketd/agents/codex/accounts");
         #[cfg(not(feature = "perf-lab"))]
         let root = directories::BaseDirs::new()?
             .data_local_dir()

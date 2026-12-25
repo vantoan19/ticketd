@@ -1,8 +1,4 @@
 //! Desktop adapter for the shared ticketd core.
-#[cfg(all(feature = "perf-lab", not(debug_assertions), not(ticketd_perf_lab)))]
-compile_error!(
-    "the `perf-lab` feature cannot be enabled in a release build without `--cfg ticketd_perf_lab`"
-);
 
 #[macro_use]
 mod command_dispatch;

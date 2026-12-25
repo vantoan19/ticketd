@@ -22,21 +22,21 @@ impl Setup {
 
     /// A `ticketd` process the Chat's harness started: its own connection, acting for the Chat,
     /// with the harness's per-call key in the environment when it has one.
-    #[allow(clippy::unwrap_used)]
+    #[allow(clippy::unwrap_used)] // Integration-test helper; setup failure fails the test.
     fn cli(&self, call: Option<&str>) -> Workspace {
         let mut cli = Workspace::open(self.path()).unwrap();
         cli.act_for_chat_call(&self.chat.id, call).unwrap();
         cli
     }
 
-    #[allow(clippy::unwrap_used)]
+    #[allow(clippy::unwrap_used)] // Integration-test helper; setup failure fails the test.
     fn observe(&mut self, observations: Vec<ChatObservation>) {
         self.host
             .record_chat_observations(&self.chat.id, observations)
             .unwrap();
     }
 
-    #[allow(clippy::unwrap_used)]
+    #[allow(clippy::unwrap_used)] // Integration-test helper; setup failure fails the test.
     fn activity(&self, call: Option<&str>, brief: &str) -> String {
         self.cli(call)
             .add_activity(&self.reference, brief, Some("claude-code"))
@@ -44,7 +44,7 @@ impl Setup {
             .id
     }
 
-    #[allow(clippy::unwrap_used)]
+    #[allow(clippy::unwrap_used)] // Integration-test helper; setup failure fails the test.
     fn move_to(&self, call: Option<&str>, status: Status) {
         self.cli(call)
             .change_ticket(
@@ -57,7 +57,7 @@ impl Setup {
             .unwrap();
     }
 
-    #[allow(clippy::unwrap_used)]
+    #[allow(clippy::unwrap_used)] // Integration-test helper; setup failure fails the test.
     fn credits(&self) -> ticketd_core::TicketWriteCredits {
         self.host.ticket_write_credits(&self.reference).unwrap()
     }
@@ -67,7 +67,7 @@ impl Setup {
     }
 }
 
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used)] // Integration-test helper; setup failure fails the test.
 fn setup() -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let mut host = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
@@ -472,7 +472,7 @@ fn ends(id: &str, state: ChatSubAgentState) -> ChatObservation {
 }
 
 /// The records a sub-agent's runs kept as changed, oldest run first.
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used)] // Integration-test helper; setup failure fails the test.
 fn records_changed(setup: &Setup, native_id: &str) -> Vec<Vec<ChatAgentChange>> {
     setup
         .host
@@ -664,16 +664,15 @@ fn new_planned_write_kinds_do_not_match_status_or_activity_write_credit() {
     );
 }
 
-#[allow(clippy::unwrap_used)]
-fn query_plan(connection: &rusqlite::Connection, sql: &str, param: &str) -> Vec<String> {
-    let mut statement = connection
-        .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
-        .unwrap();
+fn query_plan(
+    connection: &rusqlite::Connection,
+    sql: &str,
+    param: &str,
+) -> rusqlite::Result<Vec<String>> {
+    let mut statement = connection.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
     statement
-        .query_map([param], |row| row.get::<_, String>(3))
-        .unwrap()
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap()
+        .query_map([param], |row| row.get::<_, String>(3))?
+        .collect()
 }
 
 #[test]
@@ -697,7 +696,7 @@ fn credit_and_auto_link_queries_use_covering_chat_tools_chat_index() {
             "SELECT id, sub_agent_id FROM chat_tools WHERE chat_id = ?1 ORDER BY position",
         ),
     ] {
-        let lines = query_plan(&connection, sql, &setup.chat.id);
+        let lines = query_plan(&connection, sql, &setup.chat.id).unwrap();
         let joined = lines.join(" | ");
         assert!(
             joined.contains("COVERING INDEX chat_tools_chat"),
@@ -725,7 +724,7 @@ fn credit_and_auto_link_queries_use_covering_chat_tools_chat_index() {
              WHERE w.chat_id = ?1",
         ),
     ] {
-        let lines = query_plan(&connection, sql, &setup.chat.id);
+        let lines = query_plan(&connection, sql, &setup.chat.id).unwrap();
         let joined = lines.join(" | ");
         assert!(
             joined.contains("COVERING INDEX chat_tools_chat"),
@@ -770,6 +769,7 @@ fn evidence_ticket_kind_queries_use_index() {
         "SELECT value FROM evidence WHERE ticket_id = ?1 AND kind = 'pull_request' ORDER BY created_at DESC, number DESC",
         &ticket.id,
     )
+    .unwrap()
     .join(" | ");
     assert!(
         ticket_pr_plan.contains("INDEX evidence_ticket_kind"),
@@ -787,6 +787,7 @@ fn evidence_ticket_kind_queries_use_index() {
          ORDER BY e.created_at DESC, e.number DESC LIMIT 1",
         &plan.id,
     )
+    .unwrap()
     .join(" | ");
     assert!(
         plan_pr_plan.contains("INDEX evidence_ticket_kind"),

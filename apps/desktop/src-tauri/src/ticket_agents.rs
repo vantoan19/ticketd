@@ -707,7 +707,7 @@ mod tests {
                     turn_id: Some("turn-a".into()),
                     native_run_id: None,
                     background: true,
-                    payload: r#"{"description":"Sub worker"}"#.into(),
+                    payload: r#"{"description":"Running sub-agent"}"#.into(),
                 },
                 ChatObservation::Tool {
                     tool_id: "tool-main".into(),

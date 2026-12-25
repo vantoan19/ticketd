@@ -164,7 +164,6 @@ pub(crate) fn home_from_row(row: &Row<'_>) -> rusqlite::Result<AttachmentHome> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

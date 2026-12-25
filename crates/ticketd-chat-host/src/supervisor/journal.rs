@@ -270,13 +270,27 @@ impl Journal {
         }
     }
 
-    fn confirmed(&mut self, report: Confirmation) {
+    fn reconcile_failure(&mut self, report: &Confirmation) {
         if self.accepted > report.committed
             && let Some(error) = &report.failure
         {
             self.storage_failed = Some(error.clone());
         }
+    }
+
+    fn confirmed(&mut self, report: Confirmation) {
+        self.reconcile_failure(&report);
         self.seen = report;
+    }
+
+    pub(super) fn accept(&mut self, position: u64) {
+        self.accepted = position;
+        // The Workspace drain can report failure before this admission completion
+        // reaches the supervisor. Reconcile that report without advancing `seen`,
+        // so `next_event()` still wakes once for an already-committed batch and
+        // triggers `on_confirmation` (`views.history_changed()`).
+        let report = self.confirmations.borrow().clone();
+        self.reconcile_failure(&report);
     }
 
     pub(super) fn accepted_position(&self) -> u64 {
@@ -787,11 +801,7 @@ impl Supervisor {
             self.permissions.admit_recorded(settings);
         }
         self.views.admitted(position, &batch);
-        self.journal.accepted = position;
-        // The Workspace drain can report failure before this admission completion
-        // reaches the supervisor. Reconcile that report with the newly accepted position.
-        let report = self.journal.confirmation().clone();
-        self.journal.confirmed(report);
+        self.journal.accept(position);
         if let Some(unattended) = &self.unattended
             && let Some(observed) = unattended.ending.get()
             && ending.as_deref() == Some(observed.turn_id.as_str())
@@ -1239,7 +1249,7 @@ mod tests {
         next_confirmation(journal).await.is_some()
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn another_chats_save_does_not_wake_a_chat_with_nothing_waiting() {
         let (line, receiver) = watch::channel(Confirmation::default());
         let mut journal = Journal::new(receiver);
@@ -1259,7 +1269,37 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
+    async fn admission_reconciling_an_already_committed_batch_still_wakes_next_event() {
+        let (line, receiver) = watch::channel(Confirmation::default());
+        let mut journal = Journal::new(receiver);
+
+        // Drain commits the batch before `AdmissionFinished` reaches `record_admission`.
+        line.send_modify(|report| report.committed = 5);
+        journal.accept(5);
+
+        // `next_event()` must still wake once so `on_confirmation` runs `views.history_changed()`.
+        let report = next_confirmation(&mut journal)
+            .await
+            .expect("already-committed batch must still wake next_event() after admission");
+        assert_eq!(report.committed, 5);
+        assert!(journal.failure().is_none());
+
+        // Once confirmed, it stays quiet until another relevant change arrives.
+        assert!(!woken(&mut journal).await);
+
+        // If the drain reported a failure before admission finished for a newer batch,
+        // `accept()` still records `storage_failed` immediately and wakes `next_event()`.
+        line.send_modify(|report| report.failure = Some("disk full".into()));
+        journal.accept(6);
+        assert_eq!(journal.failure().map(String::as_str), Some("disk full"));
+        let failure_report = next_confirmation(&mut journal)
+            .await
+            .expect("failure reported before admission must still wake next_event()");
+        assert_eq!(failure_report.failure.as_deref(), Some("disk full"));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn fifty_five_idle_chats_do_not_wake_for_other_saves_but_wake_on_failures() {
         use std::collections::HashSet;
         use tokio::sync::mpsc;
