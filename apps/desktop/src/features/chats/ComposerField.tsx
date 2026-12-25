@@ -141,7 +141,9 @@ function OptionLabel({ option }: { option: Option }) {
       <>
         <Bot size={14} aria-hidden />
         <span className="chat-menu-title">{option.agent.name}</span>
-        <span className="chat-menu-detail">@{option.agent.handle}</span>
+        <span className="chat-menu-detail">
+          <bdi>@{option.agent.handle}</bdi>
+        </span>
       </>
     );
   if (pick.kind === "record") {
@@ -719,7 +721,8 @@ export function ComposerField({
                       )}
                       {(option.insert.kind === "command" ||
                         option.insert.kind === "skill") &&
-                        option.group && (
+                        option.group &&
+                        !option.agent && (
                           <span className="chat-menu-detail">
                             {option.group}
                           </span>
