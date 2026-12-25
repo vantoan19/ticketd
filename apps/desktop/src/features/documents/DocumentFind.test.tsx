@@ -1,9 +1,17 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { useState } from "react";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { DocumentFind } from "./DocumentFind";
+
+afterEach(cleanup);
 
 function Reader() {
   const [main, setMain] = useState<HTMLElement | null>(null);
@@ -19,6 +27,43 @@ function Reader() {
     </TooltipProvider>
   );
 }
+
+it("stays on its match when the reader changes", async () => {
+  render(<Reader />);
+  fireEvent.keyDown(window, { key: "f", metaKey: true });
+  const field = screen.getByRole("searchbox", { name: "Find in Document" });
+  fireEvent.change(field, { target: { value: "payment" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  screen
+    .getByText("Payment rules")
+    .after(
+      Object.assign(document.createElement("p"), { textContent: "Payment" }),
+    );
+  await waitFor(() =>
+    expect(screen.getByRole("status").textContent).toBe("2 of 3"),
+  );
+});
+
+it("in a Tabs panel, leaves a key pressed elsewhere alone", () => {
+  render(
+    <>
+      <input aria-label="Elsewhere" />
+      <div data-tabs-panel="">
+        <Reader />
+      </div>
+    </>,
+  );
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Elsewhere" }), {
+    key: "f",
+    metaKey: true,
+  });
+  expect(screen.queryByRole("search")).toBeNull();
+  fireEvent.keyDown(screen.getByText("Payment rules"), {
+    key: "f",
+    metaKey: true,
+  });
+  expect(screen.getByRole("search")).toBeTruthy();
+});
 
 it("opens with Mod F, counts the matches, steps through them and closes", () => {
   render(<Reader />);

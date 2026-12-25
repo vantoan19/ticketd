@@ -90,7 +90,7 @@
   box-shadow: 0 -1px 0 var(--group-hairline);
 }
 
-.ui-popover[data-variant="constrained-list"][aria-label$=" choices"]
+.ui-popover[data-variant="constrained-list"][data-choices]
   [data-slot="choice-check"]
   svg {
   color: var(--ring);

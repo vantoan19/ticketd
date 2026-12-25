@@ -5,6 +5,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { findDescription } from "@/features/tickets/description-find";
 import { formatCount } from "@/lib/format";
+import { matchesShortcut } from "@/lib/shortcuts";
 
 type Matches = ReturnType<typeof findDescription>;
 const NONE = { query: "", matches: [] as Matches, index: 0 };
@@ -28,11 +29,19 @@ function DocumentFind({
     const onKey = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
-        event.key.toLowerCase() !== "f" ||
-        !(event.metaKey || event.ctrlKey) ||
-        event.altKey ||
-        event.shiftKey ||
+        !matchesShortcut(event, "documents-find") ||
         scroller.closest("[hidden], [inert]")
+      )
+        return;
+      // In a Tabs panel, a key from somewhere else in the window is not for this Document.
+      const panel = scroller.closest("[data-tabs-panel]");
+      if (
+        panel &&
+        event.target instanceof Node &&
+        event.target !== document.body &&
+        event.target !== document.documentElement &&
+        event.target !== document &&
+        !panel.contains(event.target)
       )
         return;
       event.preventDefault();
@@ -63,11 +72,12 @@ function DocumentFind({
   useEffect(() => {
     if (!open || !scroller || !search.query) return;
     const observer = new MutationObserver(() =>
-      setSearch((value) => ({
-        ...value,
-        matches: findDescription(scroller, value.query),
-        index: 0,
-      })),
+      setSearch((value) => {
+        const matches = findDescription(scroller, value.query);
+        // The reader changed (a preview loaded): stay on the match the person is at.
+        const index = Math.max(0, Math.min(value.index, matches.length - 1));
+        return { ...value, matches, index };
+      }),
     );
     observer.observe(scroller, {
       characterData: true,
@@ -97,13 +107,33 @@ function DocumentFind({
     };
   }, [open, search, current]);
 
+  /** The match last scrolled to: finding it again must not move the reader. */
+  const shown = useRef("");
   useLayoutEffect(() => {
-    if (!scroller || !current) return;
-    const view = scroller.getBoundingClientRect();
+    if (!scroller || !current) {
+      shown.current = "";
+      return;
+    }
+    const key = `${search.index} ${search.query}`;
+    if (shown.current === key) return;
+    shown.current = key;
     const at = current.range.getBoundingClientRect?.();
-    if (at && (at.top < view.top || at.bottom > view.bottom))
+    if (!at) return;
+    const view = scroller.getBoundingClientRect();
+    if (at.top < view.top || at.bottom > view.bottom)
       scroller.scrollBy?.({ top: at.top - view.top - view.height * 0.4 });
-  }, [scroller, current]);
+    // A wide table or code block scrolls sideways on its own.
+    for (
+      let box = current.range.startContainer.parentElement;
+      box && box !== scroller;
+      box = box.parentElement
+    ) {
+      if (box.scrollWidth <= box.clientWidth) continue;
+      const frame = box.getBoundingClientRect();
+      if (at.left < frame.left || at.right > frame.right)
+        box.scrollBy?.({ left: at.left - frame.left - frame.width * 0.4 });
+    }
+  }, [scroller, current, search.index, search.query]);
 
   function step(direction: 1 | -1) {
     setSearch((value) => {

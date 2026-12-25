@@ -1626,6 +1626,7 @@ const BoardCard = memo(function BoardCard({
             <DropdownMenuContent
               align="end"
               data-board-status-menu=""
+              data-menu-inset="tight"
               aria-label={`Change status of ${ticket.reference}`}
             >
               <DropdownMenuLabel>Status</DropdownMenuLabel>

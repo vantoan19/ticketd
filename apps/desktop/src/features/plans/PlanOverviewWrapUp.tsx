@@ -209,6 +209,7 @@ function MoveRemainingTickets({
       <PopoverContent
         variant="constrained-list"
         align="start"
+        data-choices=""
         aria-label="Plan choices"
       >
         <TicketPropertyChoices

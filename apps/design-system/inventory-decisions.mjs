@@ -1,7 +1,7 @@
 // Decisions that source analysis cannot infer. Component names and consumers
 // come from the checkout; these entries explain their responsibilities and owners.
 const groups = {
-  "T-UB873": {
+  actions: {
     button: [1, "Activate a labeled action with stable busy feedback."],
     "command-block": [2, "Present copyable commands and literal output."],
     "copy-button": [2, "Copy a named value and confirm the result."],
@@ -21,7 +21,7 @@ const groups = {
     ],
     tooltip: [1, "Describe a focused or hovered control briefly."],
   },
-  "T-UB874": {
+  forms: {
     "choice-list": [
       2,
       "Manage keyboard and pointer selection in a choice list.",
@@ -41,7 +41,7 @@ const groups = {
     "tag-picker": [3, "Create or toggle tags in a tag group draft."],
     textarea: [1, "Edit multiline plain text."],
   },
-  "T-UB875": {
+  overlays: {
     command: [2, "Provide a searchable keyboard command list."],
     "confirm-popover": [2, "Confirm a local consequence next to its trigger."],
     "context-menu": [2, "Group actions available from a context target."],
@@ -66,7 +66,7 @@ const groups = {
     "record-link-menu": [3, "Expose actions for a linked record."],
     sheet: [2, "Present an edge-anchored overlay with focus and dismissal."],
   },
-  "T-UB876": {
+  layout: {
     card: [2, "Group content and actions on a bounded surface."],
     disclosure: [2, "Expand or collapse a named region."],
     "list-header": [2, "Arrange the title, filter, and actions for a list."],
@@ -87,7 +87,7 @@ const groups = {
     ],
     steps: [2, "Present the sequence and progress of a task."],
   },
-  "T-UB877": {
+  records: {
     "grouped-list": [2, "Organize navigable rows under labeled groups."],
     item: [2, "Align a list row's leading mark, copy, and actions."],
     pager: [2, "Expose navigable pages and the current page."],
@@ -97,12 +97,16 @@ const groups = {
     time: [2, "Show a readable relative time and its exact value."],
     timeline: [2, "Connect chronological entries with a shared rail."],
   },
-  "T-UB878": {
+  status: {
     count: [1, "Display a stable, readable count."],
     motion: [1, "Apply shared motion policy and reduced-motion behavior."],
     "paper-wait": [
       1,
       "Illustrate a sustained first read beside its visible status.",
+    ],
+    "loading-rows": [
+      2,
+      "Hold a list's row heights while its data is still coming.",
     ],
     progress: [1, "Expose named progress with a readable value."],
     skeleton: [1, "Reserve space during an initial read."],
@@ -110,7 +114,7 @@ const groups = {
     "status-label": [2, "Pair a status mark with readable text."],
     waiting: [1, "Gate a busy region after the shared delay."],
   },
-  "T-UB879": {
+  feedback: {
     alert: [2, "Present a persistent notice with an optional remedy."],
     badge: [1, "Label a small piece of metadata."],
     "empty-state": [2, "Explain an empty list and offer a useful next action."],
@@ -122,10 +126,10 @@ const groups = {
     "icon-tile": [1, "Frame a mark consistently in a compact tile."],
     "status-line": [2, "Show the outcome of an action with optional Undo."],
   },
-  "T-UB880": {
+  graphs: {
     "graph-kit": [2, "Compose a navigable graph and its selection controls."],
   },
-  "T-UB871": {
+  icons: {
     "desktop-icon": [
       1,
       "Resolve the approved desktop glyph registry and name rules.",
@@ -170,7 +174,7 @@ export const runtimeEvidence = {
   },
   "paper-wait": {
     usage:
-      "OpenTicket shows the paper figure during an uncached sustained read. S09 owns the illustration and geometry. The Loading work owns read timing, previous data, and announcements.",
+      "OpenTicket shows the paper figure during an uncached sustained read. The page that waits owns read timing, previous data, and announcements.",
     checks: [
       "apps/desktop/src/features/tickets/open-ticket/open-ticket.test.tsx",
     ],

@@ -55,3 +55,16 @@ test("counts the places where the saved text says something new", () => {
     changes: 3,
   });
 });
+
+test("the draft's passages come before the saved text's", () => {
+  const draft = base.replace("One receipt.", "One receipt, mine.");
+  const saved = base.replace("First rule.", "First rule, theirs.");
+  const { passages } = compareMarkdown(base, draft, saved);
+  expect(passages.map(({ side }) => side)).toEqual(["draft", "saved"]);
+});
+
+test("a renamed heading is shown on both sides", () => {
+  const draft = base.replace("## Payment", "## Billing");
+  const [passage] = compareMarkdown(base, draft, base).passages;
+  expect([passage?.saved, passage?.draft]).toEqual(["Payment", "Billing"]);
+});
