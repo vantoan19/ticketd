@@ -5,13 +5,22 @@ import {
   readMarkdown,
   writeMarkdown,
 } from "@/features/markdown/plate-markdown";
-import { compareMarkdown, type Passage } from "./compare-passages";
+import { bySide, compareMarkdown, type Passage } from "./compare-passages";
 
 type Text = { title: string; summary: string; body: string };
 
 /** Passages shown before the rest fold into one button. */
 const FIRST = 5;
 const WORDS = ["", "one", "two", "three", "four", "five", "six"];
+
+/**
+ * One block as the editor would write it. A block the rich editor cannot keep (a link
+ * definition, a footnote, raw HTML) has no such form, so it is compared as written.
+ */
+function blockKey(block: string): string {
+  const read = readMarkdown(block);
+  return (!read.reasons.length && writeMarkdown(read.value)) || block;
+}
 
 /** `text` with the run that `other` does not have marked. */
 function marked(text: string, other: string): ReactNode {
@@ -97,9 +106,7 @@ export default function CompareDialog({
 }) {
   const [all, setAll] = useState(false);
   const { passages, merged, same } = useMemo(() => {
-    const body = compareMarkdown(base.body, draft.body, saved.body, (block) =>
-      writeMarkdown(readMarkdown(block).value),
-    );
+    const body = compareMarkdown(base.body, draft.body, saved.body, blockKey);
     const fields = [
       ...field("Title", base.title, draft.title, saved.title),
       ...field("Summary", base.summary, draft.summary, saved.summary),
@@ -107,10 +114,7 @@ export default function CompareDialog({
     const pick = (key: "title" | "summary") =>
       draft[key] === base[key] ? saved[key] : draft[key];
     return {
-      passages: [...fields, ...body.passages].sort(
-        (one, other) =>
-          Number(other.side === "both") - Number(one.side === "both"),
-      ),
+      passages: [...fields, ...body.passages].sort(bySide),
       merged: {
         title: pick("title"),
         summary: pick("summary"),

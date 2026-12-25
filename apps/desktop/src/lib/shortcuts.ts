@@ -261,6 +261,13 @@ export const SHORTCUTS = [
     label: "Move between Documents",
   },
   {
+    id: "documents-find",
+    keys: [["Mod", "F"]],
+    scope: "Lists",
+    label: "Find in a Document",
+    note: "While a Document is open.",
+  },
+  {
     id: "documents-pin",
     keys: [["P"]],
     scope: "Lists",

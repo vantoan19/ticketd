@@ -40,8 +40,18 @@ export function parseCsv(text: string): CsvTable | null {
     } else cell += char;
   }
   if (cell !== "" || record.length) records.push([...record, cell]);
-  const [head, ...rows] = records;
-  if (!head || head.length > MAX_COLUMNS) return null;
+  const [first, ...rows] = records;
+  if (!first) return null;
+  // As wide as the longest record, so no cell is left out; a trailing separator adds nothing.
+  let width = first.length;
+  for (const row of rows)
+    for (let column = row.length - 1; column >= width; column--)
+      if (row[column] !== "") width = column + 1;
+  if (width > MAX_COLUMNS) return null;
+  const head = Array.from(
+    { length: width },
+    (_, column) => first[column] ?? "",
+  );
   return { head, rows };
 }
 

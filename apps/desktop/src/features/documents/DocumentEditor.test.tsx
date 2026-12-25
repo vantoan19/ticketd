@@ -1268,6 +1268,14 @@ it("marks what someone else saved while the Document was being read", async () =
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   expect(screen.queryByRole("button", { name: "Next change" })).toBeNull();
 });
+it("lets the person close the changes bar", async () => {
+  vi.useFakeTimers();
+  outside({ ...stored, body: `${stored.body}\n\nOutside` });
+  renderEditor(<DocumentEditor initial={stored} onClose={vi.fn()} />);
+  await tick(2000);
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss changes" }));
+  expect(screen.queryByRole("button", { name: "Next change" })).toBeNull();
+});
 it("sends the loaded revision and keeps the draft when the save is stale", async () => {
   vi.useFakeTimers();
   vi.mocked(documents.save).mockRejectedValueOnce({
