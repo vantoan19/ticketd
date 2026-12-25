@@ -76,13 +76,16 @@ const openTicket = vi.fn();
 function Harness({
   readOnly = false,
   active = true,
+  headings = [],
 }: {
+  headings?: string[];
   readOnly?: boolean;
   active?: boolean;
 }) {
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const { button, panel } = useDocumentDiscussions({
     documentId: "doc",
+    title: "Payment retries",
     reloadKey: "1",
     body,
     readOnly,
@@ -94,6 +97,9 @@ function Harness({
     <>
       {button}
       <div ref={setBody}>
+        {headings.map((heading) => (
+          <h2 key={heading}>{heading}</h2>
+        ))}
         <p>It is retried automatically.</p>
       </div>
       {panel}
@@ -227,6 +233,18 @@ describe("Document discussions", () => {
         expect.any(String),
       ),
     );
+  });
+
+  it("files a quote under its heading only where there is more than one", async () => {
+    vi.mocked(discussions.list).mockResolvedValue(page(discussion()));
+    const { rerender } = render(<Harness headings={["Retries"]} />);
+    await open();
+    expect(await screen.findByText("Payment retries")).toBeTruthy();
+
+    rerender(<Harness headings={["Receipts", "Retries"]} />);
+    expect(
+      await screen.findByText("Retries", { selector: ".discussion-muted" }),
+    ).toBeTruthy();
   });
 
   it("keeps the passage with unsent words when the Document is left", async () => {

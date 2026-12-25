@@ -8,6 +8,7 @@ const saved = async () => {};
 
 export function useTicketDiscussions({
   ticketId,
+  title,
   reloadKey,
   column,
   readOnly,
@@ -19,6 +20,7 @@ export function useTicketDiscussions({
   /** Null while the Ticket is not the one in view. */
   ticketId: string | null;
   reloadKey: string;
+  title: string;
   /** The reading column holding the description and the updates. */
   column: HTMLElement | null;
   readOnly: boolean;
@@ -33,6 +35,7 @@ export function useTicketDiscussions({
   );
   const { button, panel, comment } = useDiscussions({
     source,
+    title,
     reloadKey,
     root: column,
     surface,

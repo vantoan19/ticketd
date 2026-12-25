@@ -28,12 +28,14 @@ const listSpec = (id: string, includeResolved: boolean, offset?: number) =>
 
 export function PlanDiscussions({
   planId,
+  name,
   spec,
   readOnly,
   onOpenSpec,
   onOpenTicket,
 }: {
   planId: string;
+  name: string;
   spec: View["documents"][number] | null;
   /** An archived Plan. */
   readOnly: boolean;
@@ -127,7 +129,7 @@ export function PlanDiscussions({
     onSpec.items.some((other) => other.id === item.id) ? onSpec : onPlan;
   const quoteOf = (item: Discussion): Quote => {
     const { anchor, anchor_state: state } = item;
-    if (!anchor) return { label: "Whole Plan" };
+    if (!anchor) return { label: name, text: "Whole Plan" };
     const lost = state.state === "ambiguous" || state.state === "missing";
     return {
       label: lost ? "Original passage" : (spec?.heading ?? "Passage"),
@@ -204,7 +206,7 @@ export function PlanDiscussions({
               : (chrome) => (
                   <NewDiscussion
                     chrome={chrome}
-                    quote={{ label: "Whole Plan" }}
+                    quote={{ label: name, text: "Whole Plan" }}
                     composer={(contextSlot) => (
                       <AskComposer
                         keptKey={`plan:${planId}`}

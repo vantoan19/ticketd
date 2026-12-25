@@ -108,6 +108,7 @@ function Harness() {
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const { button, panel } = useDocumentDiscussions({
     documentId: "doc",
+    title: "Payment retries",
     reloadKey: "1",
     body,
     readOnly: false,

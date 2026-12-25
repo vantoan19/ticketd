@@ -1,7 +1,10 @@
 /** What an Agent's answer drew on: one way into each exchange, and what did not arrive. */
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { AgentFace } from "@/features/agents/AgentFace";
+import type { Agent } from "@/features/agents/client";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { adviceClient, type Advice } from "@/lib/api/advice";
 import {
@@ -23,8 +26,11 @@ export function AdviceNotes({
   reloadKey,
   unanswered = false,
   resumable = false,
+  agents,
   onLeave,
 }: {
+  /** The saved Agents, for the adviser's face. */
+  agents: Agent[];
   onLeave?: (() => void) | undefined;
   /** The discussion's Chat, where the lead asked. */
   chatId: string;
@@ -97,11 +103,38 @@ export function AdviceNotes({
                 {status}
               </span>
             )}
-            {advice.chat_id && (
-              <Button type="button" variant="link" size="inline" onClick={open}>
-                {status ? "Open Chat" : `Advice from ${advice.adviser_name}`}
-              </Button>
-            )}
+            {advice.chat_id &&
+              (status ? (
+                <Button
+                  type="button"
+                  variant="link"
+                  size="inline"
+                  onClick={open}
+                >
+                  Open Chat
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="compact"
+                  onClick={open}
+                >
+                  <AgentFace
+                    size={18}
+                    agent={
+                      agents.find(
+                        (agent) => agent.id === advice.adviser_id,
+                      ) ?? {
+                        id: advice.adviser_id,
+                        avatar: advice.adviser_name.slice(0, 1),
+                      }
+                    }
+                  />
+                  Advice from {advice.adviser_name}
+                  <DesktopIcon name="ArrowUpRight" size={12} />
+                </Button>
+              ))}
             {(advice.state === "timed_out" || advice.state === "failed") && (
               <Button
                 type="button"

@@ -71,6 +71,7 @@ export function useDocumentDiscussions({
   /** Changes when the stored Document does, so passages are looked for again. */
   reloadKey: string;
   body: HTMLElement | null;
+  title: string;
   readOnly: boolean;
   /** Saves what is on screen, so a selection can be found in the stored text. */
   beforeWrite: () => Promise<void>;
@@ -91,8 +92,17 @@ export function useDocumentDiscussions({
     }),
     [source, body],
   );
+  // A heading names a place only where there is more than one.
+  const placeOf = useCallback(
+    (at: DiscussionSource, passage: Marked) =>
+      body && body.querySelectorAll("h1, h2, h3, h4, h5, h6").length > 1
+        ? headingOf(surface.elementOf(at), passage)
+        : null,
+    [body, surface],
+  );
   return useDiscussions({
     indexed: true,
+    placeOf,
     ...options,
     source,
     root: body,
@@ -107,6 +117,8 @@ export function useDiscussions({
   root,
   surface,
   whole,
+  title,
+  placeOf,
   readOnly,
   beforeWrite,
   compact = false,
@@ -127,6 +139,10 @@ export function useDiscussions({
   surface: Surface;
   /** What a discussion on no passage is on, such as "Document". */
   whole: string;
+  /** The record's own title, which its quotes are filed under. */
+  title: string;
+  /** Names the part of the record a passage is in, when it has parts. */
+  placeOf?: (source: DiscussionSource, passage: Marked) => string | null;
   readOnly: boolean;
   beforeWrite: () => Promise<void>;
   compact?: boolean;
@@ -336,16 +352,17 @@ export function useDiscussions({
     const { anchor, anchor_state: state } = item;
     if (!anchor)
       return {
-        label:
+        label: title,
+        text:
           item.source.kind === "ticket_update"
-            ? "On an update"
+            ? "Whole update"
             : `Whole ${whole}`,
       };
     const gone = state.state === "ambiguous" || state.state === "missing";
     return {
       label: gone
         ? "Original passage"
-        : (headingOf(surface.elementOf(item.source), item) ?? whole),
+        : (placeOf?.(item.source, item) ?? title),
       text: anchor.original_quote,
       lost: gone,
       onShow: state.state === "attached" ? () => show(item) : undefined,
@@ -359,13 +376,16 @@ export function useDiscussions({
         target?.selection
           ? {
               label:
-                headingOf(
-                  surface.elementOf(target.source),
+                placeOf?.(
+                  target.source,
                   unstarted(target.source, target.selection),
-                ) ?? "Selected passage",
+                ) ?? title,
               text: target.selection.quote,
             }
-          : { label: elsewhere ? "On an update" : `Whole ${whole}` }
+          : {
+              label: title,
+              text: elsewhere ? "Whole update" : `Whole ${whole}`,
+            }
       }
       clear={
         target && (target.selection || elsewhere)

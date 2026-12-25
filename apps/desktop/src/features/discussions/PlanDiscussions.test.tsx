@@ -94,6 +94,7 @@ const show = (props: Partial<Parameters<typeof PlanDiscussions>[0]> = {}) =>
   render(
     <PlanDiscussions
       planId="plan-1"
+      name="Safer checkout"
       spec={{ id: "spec", heading: "Payments spec", trashed: false }}
       readOnly={false}
       onOpenSpec={openSpec}

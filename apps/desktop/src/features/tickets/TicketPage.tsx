@@ -193,6 +193,7 @@ export function TicketPage({
   const discussions = useTicketDiscussions({
     // A peek is the list's preview; comments belong to the full page in view.
     ticketId: active && !openFromPeek ? ticket.id : null,
+    title: ticket.title,
     reloadKey: ticket.updated_at ?? "",
     column,
     readOnly: ticket.trashed,

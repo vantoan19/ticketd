@@ -73,6 +73,7 @@ function Harness() {
   const { button, panel, comment } = useTicketDiscussions({
     ticketId: "t1",
     reloadKey: "1",
+    title: "Take the payment once",
     column,
     readOnly: false,
     onReturnToUpdate: revealed,
@@ -205,7 +206,7 @@ describe("Ticket discussions", () => {
   it("opens on a whole update from its menu, and can go back to the Ticket", async () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole("button", { name: "Comment on update" }));
-    expect(screen.getByText("On an update")).toBeTruthy();
+    expect(screen.getByText("Whole update")).toBeTruthy();
     write("Why?");
     await started(onUpdate, null);
 
