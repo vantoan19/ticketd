@@ -10,7 +10,7 @@ mod usage;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
@@ -43,7 +43,7 @@ pub(crate) fn make_adapter(
     let locator = resources.locator.clone().unwrap_or_else(Locator::shared);
     Ok(Arc::new(Antigravity {
         locator,
-        models_cache: Arc::default(),
+        models_cache: Mutex::default(),
     }))
 }
 
@@ -54,16 +54,22 @@ struct CachedModels {
     stored_at: Instant,
 }
 
+#[derive(Default)]
+struct ModelsCache {
+    generation: u64,
+    entry: Option<CachedModels>,
+}
+
 struct Antigravity {
     locator: Arc<Locator>,
-    models_cache: Arc<Mutex<Option<CachedModels>>>,
+    models_cache: Mutex<ModelsCache>,
 }
 
 impl Default for Antigravity {
     fn default() -> Self {
         Self {
             locator: Locator::shared(),
-            models_cache: Arc::default(),
+            models_cache: Mutex::default(),
         }
     }
 }
@@ -71,7 +77,7 @@ impl Default for Antigravity {
 impl Antigravity {
     fn cached_models(
         &self,
-        executable: &PathBuf,
+        executable: &Path,
         version: &str,
         now: Instant,
     ) -> Option<Vec<ModelChoice>> {
@@ -79,40 +85,53 @@ impl Antigravity {
             .models_cache
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let entry = guard.as_ref()?;
-        if entry.executable == *executable
+        let entry = guard.entry.as_ref()?;
+        if entry.executable == executable
             && entry.version == version
             && now.saturating_duration_since(entry.stored_at) < OPTIONS_TTL
         {
             return Some(entry.models.clone());
         }
-        *guard = None;
+        guard.entry = None;
         None
     }
 
-    fn store_models(
+    fn models_generation(&self) -> u64 {
+        self.models_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .generation
+    }
+
+    fn store_models_if_current(
         &self,
+        generation: u64,
         executable: PathBuf,
         version: String,
         models: Vec<ModelChoice>,
         now: Instant,
     ) {
-        *self
+        let mut guard = self
             .models_cache
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(CachedModels {
-            executable,
-            version,
-            models,
-            stored_at: now,
-        });
+            .unwrap_or_else(PoisonError::into_inner);
+        if guard.generation == generation {
+            guard.entry = Some(CachedModels {
+                executable,
+                version,
+                models,
+                stored_at: now,
+            });
+        }
     }
 
     fn clear_models(&self) {
-        *self
+        let mut guard = self
             .models_cache
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = None;
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.generation = guard.generation.wrapping_add(1);
+        guard.entry = None;
     }
 
     async fn options_with_loader<F, Fut>(
@@ -133,11 +152,18 @@ impl Antigravity {
                 if let Some(cached) = self.cached_models(&executable, &version, now) {
                     Ok(cached)
                 } else {
+                    let generation = self.models_generation();
                     let result = loader(executable.clone()).await;
                     if let Ok(ref models) = result
                         && !models.is_empty()
                     {
-                        self.store_models(executable, version, models.clone(), now);
+                        self.store_models_if_current(
+                            generation,
+                            executable,
+                            version,
+                            models.clone(),
+                            now,
+                        );
                     }
                     result
                 }
@@ -311,7 +337,11 @@ impl HarnessAdapter for Antigravity {
                 executable,
                 version,
             } => usage::probe_usage(&executable, &version).await,
-            _ => HarnessUsage::empty(UsageState::Unavailable),
+            Installation::NotInstalled | Installation::Incompatible { .. } => {
+                self.clear_models();
+                HarnessUsage::empty(UsageState::Unavailable)
+            }
+            Installation::ProbeFailed { .. } => HarnessUsage::empty(UsageState::Unavailable),
         }
     }
 
@@ -510,11 +540,52 @@ mod models_cache_tests {
         assert_eq!(upgraded.models[0].model.id, "gemini-c");
         assert_eq!(calls.load(Ordering::SeqCst), 5);
 
-        // NotInstalled clears the cache.
+        // Executable path change invalidates even with the same version.
+        let other_exe = PathBuf::from("/other/agy");
+        let relocated = adapter
+            .options_with_loader(
+                Installation::Compatible {
+                    executable: other_exe.clone(),
+                    version: "1.6.3".to_owned(),
+                },
+                base + OPTIONS_TTL + Duration::from_secs(2),
+                load(Ok(vec![model("gemini-d")])),
+            )
+            .await
+            .unwrap();
+        assert_eq!(relocated.models[0].model.id, "gemini-d");
+        assert_eq!(calls.load(Ordering::SeqCst), 6);
+
+        // Incompatible and NotInstalled both clear the cache.
+        let _ = adapter
+            .options_with_loader(
+                Installation::Incompatible {
+                    executable: other_exe.clone(),
+                    version: "1.5.0".to_owned(),
+                    requirement: "1.5.2".to_owned(),
+                },
+                base + OPTIONS_TTL + Duration::from_secs(3),
+                load(Ok(vec![model("unused")])),
+            )
+            .await
+            .unwrap();
+        assert!(
+            adapter
+                .cached_models(&other_exe, "1.6.3", base + OPTIONS_TTL)
+                .is_none()
+        );
+
+        adapter.store_models_if_current(
+            adapter.models_generation(),
+            exe.clone(),
+            "1.6.3".to_owned(),
+            vec![model("gemini-e")],
+            base,
+        );
         let _ = adapter
             .options_with_loader(
                 Installation::NotInstalled,
-                base + OPTIONS_TTL + Duration::from_secs(2),
+                base + OPTIONS_TTL + Duration::from_secs(4),
                 load(Ok(vec![model("unused")])),
             )
             .await
@@ -524,5 +595,17 @@ mod models_cache_tests {
                 .cached_models(&exe, "1.6.3", base + OPTIONS_TTL)
                 .is_none()
         );
+
+        // A stale in-flight load cannot repopulate after clear_models().
+        let stale_gen = adapter.models_generation();
+        adapter.clear_models();
+        adapter.store_models_if_current(
+            stale_gen,
+            exe.clone(),
+            "1.6.3".to_owned(),
+            vec![model("stale")],
+            base,
+        );
+        assert!(adapter.cached_models(&exe, "1.6.3", base).is_none());
     }
 }

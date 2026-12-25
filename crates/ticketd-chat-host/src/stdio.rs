@@ -369,14 +369,24 @@ fn path_with(folder: &Path) -> Option<std::ffi::OsString> {
     std::env::join_paths(std::iter::once(folder.to_owned()).chain(rest)).ok()
 }
 
-/// What `<executable> --version` printed.
-pub(crate) async fn version_output(
+pub(crate) struct ProbeOutput {
+    pub exit_code: Option<i32>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+/// Runs a short-lived probe through [`OwnedChild`] so Windows hides any console window
+/// and kills descendant processes (e.g., `.cmd` shims) on timeout, overflow, or drop.
+pub(crate) async fn run_probe(
     executable: &Path,
+    args: &[&str],
     environment: &[(&str, &str)],
-) -> Result<String, String> {
+    limit: Duration,
+    max_bytes: usize,
+) -> Result<ProbeOutput, String> {
     let mut command = Command::new(executable);
     command
-        .arg("--version")
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -384,13 +394,13 @@ pub(crate) async fn version_output(
         .kill_on_drop(true);
     let run_error = |error| format!("Could not run {}: {error}", executable.display());
     let mut child = OwnedChild::spawn(command).map_err(run_error)?;
-    let output = timeout(VERSION_PROBE_TIMEOUT, async {
+    let output = timeout(limit, async {
         let missing = || io::Error::other("the process has no standard streams");
         let stdout = child.stdout().ok_or_else(missing)?;
         let stderr = child.stderr().ok_or_else(missing)?;
         tokio::try_join!(
-            read_probe_output(stdout, "stdout", MAX_VERSION_OUTPUT_BYTES),
-            read_probe_output(stderr, "stderr", MAX_VERSION_OUTPUT_BYTES),
+            read_probe_output(stdout, "stdout", max_bytes),
+            read_probe_output(stderr, "stderr", max_bytes),
             child.wait(),
         )
     })
@@ -398,22 +408,46 @@ pub(crate) async fn version_output(
     let output = match output {
         Ok(result) => result.map_err(run_error),
         Err(_) => Err(format!(
-            "`{} --version` did not finish",
-            executable.display()
+            "`{} {}` did not finish",
+            executable.display(),
+            args.join(" ")
         )),
     };
     if output.is_err() {
         let _ = child.start_kill();
         let _ = timeout(EXIT_OBSERVATION, child.wait()).await;
     }
-    let (stdout, _, status) = output?;
-    if !status.success() {
+    let (stdout, stderr, status) = output?;
+    Ok(ProbeOutput {
+        exit_code: status.code(),
+        stdout,
+        stderr,
+    })
+}
+
+/// What `<executable> --version` printed.
+pub(crate) async fn version_output(
+    executable: &Path,
+    environment: &[(&str, &str)],
+) -> Result<String, String> {
+    let output = run_probe(
+        executable,
+        &["--version"],
+        environment,
+        VERSION_PROBE_TIMEOUT,
+        MAX_VERSION_OUTPUT_BYTES,
+    )
+    .await?;
+    if output.exit_code != Some(0) {
+        let status = output
+            .exit_code
+            .map_or_else(|| "no exit code".to_owned(), |code| format!("code {code}"));
         return Err(format!(
             "`{} --version` exited with {status}",
             executable.display()
         ));
     }
-    Ok(String::from_utf8_lossy(&stdout).into_owned())
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 pub(crate) async fn read_probe_output(
