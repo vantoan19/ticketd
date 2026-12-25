@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { createContext, use, useEffect, useState } from "react";
 import type { ThumbnailAvailability } from "@/features/sync-review/availability";
 import { useVisible } from "@/lib/workspace-reads";
 import { useWorkspaceScope } from "@/lib/workspace-change";
@@ -8,6 +8,21 @@ import { fileType, purged } from "./file-words";
 import { renderPdfFirstPage } from "./pdf-document";
 import { cardWorkspace, readCardPreview } from "./card-preview";
 import { useNearViewport } from "./use-near-viewport";
+
+/**
+ * The Files whose storage a list is checking again. Every change starts a check of all
+ * of them, so a list says it here, to the thumbnails that still wait for their picture,
+ * and gives its rows `THUMBNAIL_HERE` or `THUMBNAIL_AWAY`, which a check does not move.
+ */
+export const StorageChecks = createContext<ReadonlySet<string>>(new Set());
+export const THUMBNAIL_HERE: ThumbnailAvailability = {
+  available: true,
+  current: true,
+};
+export const THUMBNAIL_AWAY: ThumbnailAvailability = {
+  available: false,
+  current: true,
+};
 
 /** A picture's still is the picture itself, up to the inline limit. */
 const IMAGE_LIMIT = 5 * 1024 * 1024;
@@ -284,7 +299,7 @@ export function useStill(
   file: Attachment | undefined,
   wanted: boolean,
   formats: "all" | "all-with-text" | "picture" | "picture-or-pdf" = "all",
-  current = true,
+  confirmed = true,
 ): Still | null {
   const candidate = file ? stillKind(file) : null;
   const canReadExcerpt =
@@ -321,8 +336,11 @@ export function useStill(
     setRequest({ scope, id, kind, locator });
     setStill(null);
   }
-  const visible = useVisible();
   const painted = still?.kind === "image" ? still.loaded : Boolean(still);
+  // Asked only while it waits: a still on screen is not drawn again for a check.
+  const checking = id && kind && !painted ? use(StorageChecks).has(id) : false;
+  const current = confirmed && !checking;
+  const visible = useVisible();
   useEffect(() => {
     if (!visible || !current || !id || !kind || painted) return;
     if (kind === "image") return loadPicture(id, locator, setStill);

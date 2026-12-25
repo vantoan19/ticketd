@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -33,19 +34,25 @@ import { PaneHeader, ReturnCrumb } from "@/components/ui/list-header";
 import { Pager } from "@/components/ui/pager";
 import { NavigatorSearch } from "@/components/ui/navigator";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { useGroupedListFocus } from "@/components/ui/use-grouped-list";
+import {
+  sameRowProps,
+  useGroupedListFocus,
+} from "@/components/ui/use-grouped-list";
 import {
   ariaKeyShortcuts,
   matchesShortcut,
   shortcutLabel,
 } from "@/lib/shortcuts";
 import type { AttachmentPreviewCommands } from "./AttachmentPreview";
+import { WhileShown } from "@/components/layout/Kept";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { emptyCopy } from "@/lib/empty-copy";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { setPreference, usePreferences } from "@/lib/preferences";
-import { useVisible, useWrote } from "@/lib/workspace-reads";
+import { useVisible, useWrote, Visibility } from "@/lib/workspace-reads";
+import { startOfLocalDay } from "@/lib/format";
+import { useSteady } from "@/lib/steady";
 import {
   attachments,
   type Attachment,
@@ -83,6 +90,11 @@ import {
 } from "./attachment-list-entries";
 import { useFileActions } from "./use-file-actions";
 import { AttachmentRow } from "./AttachmentRow";
+import {
+  StorageChecks,
+  THUMBNAIL_AWAY,
+  THUMBNAIL_HERE,
+} from "./attachment-still";
 import { PurgeAttachment } from "./PurgeAttachment";
 import { restoreQuarantinedFile } from "./preview-actions";
 import { RemoveRemoteAttachment } from "./RemoveRemoteAttachment";
@@ -132,33 +144,41 @@ type Selection = {
 const CROWDED_FILES = 100;
 
 export function AttachmentLibrary({
+  active = true,
   onCommandsChange,
   onOpenPlan,
   places,
 }: {
+  /** False while another page is shown. Files keeps its rows, and closes what was open over them. */
+  active?: boolean;
   onCommandsChange?: (commands: AttachmentCommands | null) => void;
   onOpenPlan?: (id: string) => void;
-  /** Where Files keeps its place for the session, as it unmounts on leave. */
+  /** Where Files keeps its place for the session. */
   places?: PlaceStore;
 }) {
   return (
     <div className="attachment-library-host">
-      <StatusLineRegion>
-        <Library
-          onCommandsChange={onCommandsChange}
-          onOpenPlan={onOpenPlan}
-          places={places}
-        />
-      </StatusLineRegion>
+      <Visibility hidden={!active}>
+        <StatusLineRegion>
+          <Library
+            active={active}
+            onCommandsChange={onCommandsChange}
+            onOpenPlan={onOpenPlan}
+            places={places}
+          />
+        </StatusLineRegion>
+      </Visibility>
     </div>
   );
 }
 
 function Library({
+  active,
   onCommandsChange,
   onOpenPlan,
   places,
 }: {
+  active: boolean;
   onCommandsChange: ((commands: AttachmentCommands | null) => void) | undefined;
   onOpenPlan: ((id: string) => void) | undefined;
   places: PlaceStore | undefined;
@@ -346,10 +366,10 @@ function Library({
     [previewCommands, selection, closePreview, openSearch, setPicker],
   );
   useEffect(() => {
-    onCommandsChange?.(commands);
+    onCommandsChange?.(active ? commands : null);
     return () => onCommandsChange?.(null);
-  }, [commands, onCommandsChange]);
-  // Files unmounts when you leave, so the place is written as the person works.
+  }, [active, commands, onCommandsChange]);
+  // The place is written as the person works: other pages name the open file from it.
   const scrolled = useRef(start.scroll);
   const scrollRestored = useRef(false);
   const restoringScroll = useRef(false);
@@ -405,6 +425,28 @@ function Library({
   ]);
   const [hovered, setHovered] = useState(false);
   const [listFocused, setListFocused] = useState(false);
+  // Leaving keeps the list and the open file, and closes everything else.
+  const [wasActive, setWasActive] = useState(active);
+  if (active !== wasActive) {
+    setWasActive(active);
+    if (!active) {
+      setPicker(false);
+      setCleanup(false);
+      setDuplicates(false);
+      setPurging(null);
+      setRemoving(null);
+      setViewer(null);
+      setWalkFile(null);
+      setHovered(false);
+      setListFocused(false);
+      setSelection(
+        selection?.kind === "file" ? { ...selection, renameRequest: 0 } : null,
+      );
+    }
+  }
+  useEffect(() => {
+    if (!active) statusLine.dismiss();
+  }, [active, statusLine]);
   const wrote = useWrote();
   const retrySearch = () => setRefresh((value) => value + 1);
   const changed = () => {
@@ -433,7 +475,7 @@ function Library({
     limit,
     refresh,
     holdLiveChanges,
-    searching && readNavigator,
+    active && searching && readNavigator,
     true,
     fileType,
     tagFilter,
@@ -536,9 +578,17 @@ function Library({
     openedHere,
     refreshBrowse,
   ]);
-  const browseFiles = applyAttachmentOpens(browse.rows, openedHere);
-  const recentGroups =
-    showRecent && sort === "added" ? attachmentRecentGroups(browseFiles) : [];
+  const browseFiles = useMemo(
+    () => applyAttachmentOpens(browse.rows, openedHere),
+    [browse.rows, openedHere],
+  );
+  // Rows say "Today" and "14:05": they are drawn again when the day changes.
+  const today = startOfLocalDay(new Date());
+  const grouped = showRecent && sort === "added";
+  const recentGroups = useMemo(
+    () => (grouped ? attachmentRecentGroups(browseFiles, today) : []),
+    [grouped, browseFiles, today],
+  );
   const searchFolds = current.folds;
   const searchNames = useMemo(
     () => (matches ? applyAttachmentOpens(matches.names, openedHere) : []),
@@ -743,7 +793,11 @@ function Library({
     availabilityIds = localAttachmentIds(visibleFiles);
   }
   const availability = useAvailability(availabilityIds, listShown);
-  const thumbnailStorage = availability.thumbnailFor;
+  const thumbnailStorage = (id: string) =>
+    availability.hereFor(id) ? THUMBNAIL_HERE : THUMBNAIL_AWAY;
+  const storageChecks = new Set(
+    availabilityIds.filter((id) => !availability.currentFor(id)),
+  );
   const storageFailure = availability.failedRead();
   const visibleIds = tagSections
     ? tagSections.groups.flatMap(({ key, items }) => [
@@ -812,6 +866,29 @@ function Library({
       });
     });
   }
+  /** What a row can ask for. Steady, so a row skips a redraw that changes nothing on it. */
+  const act = useSteady(
+    (
+      action: RowAction,
+      file: Attachment,
+      stack?: AttachmentStack,
+      occurrenceId?: string,
+    ) => {
+      const from = stack
+        ? { stackId: stack.id, contactSet: contactSetForStack(stack) }
+        : occurrenceId
+          ? { openingRow: occurrenceId }
+          : undefined;
+      if (action === "open") selectFile(file, false, from);
+      else if (action === "rename") selectFile(file, true, from);
+      else if (action === "download") download(file);
+      else if (action === "restore") restore(file);
+      else if (action === "copyLink") copyLink(file);
+      else if (action === "export") exportFile(file);
+      else if (action === "removeRemote") setRemoving(file);
+      else setPurging(file);
+    },
+  );
   /** The library's own actions on a file, for its row menu and the preview's "…". */
   function fileActions(file: Attachment, inPreview: boolean) {
     const quarantined =
@@ -1028,16 +1105,13 @@ function Library({
   ) => {
     const file = row.attachment;
     const occurrenceId = section && tagOccurrence(section.key, file.id);
-    const from = stack
-      ? { stackId: stack.id, contactSet: contactSetForStack(stack) }
-      : occurrenceId
-        ? { openingRow: occurrenceId }
-        : undefined;
     return (
-      <AttachmentRow
+      <LibraryRow
         key={occurrenceId ?? file.id}
         row={row}
-        tags={tagDisplay.tagsFor(row.tags ?? [])}
+        stack={stack}
+        today={today}
+        tagsFor={tagDisplay.tagsFor}
         {...(section?.tag && { sectionTag: section.tag })}
         {...(occurrenceId && { occurrenceId })}
         homeInSet={homeInSet}
@@ -1049,14 +1123,7 @@ function Library({
         open={selected?.id === file.id}
         crowded={crowded}
         roving={roving.item(occurrenceId ?? file.id)}
-        onOpen={() => selectFile(file, false, from)}
-        onRename={() => selectFile(file, true, from)}
-        onDownload={() => download(file)}
-        onRestore={() => restore(file)}
-        onCopyLink={() => copyLink(file)}
-        onExport={() => exportFile(file)}
-        onRemoveRemote={() => setRemoving(file)}
-        onPurge={() => setPurging(file)}
+        act={act}
         query={searching ? query : ""}
       />
     );
@@ -1133,6 +1200,8 @@ function Library({
             />
           )}
           onCleanup={() => setCleanup(true)}
+          whole={start.scroll > 0}
+          onWhole={restoreListScroll}
         />
       );
   } else if (showRecent) {
@@ -1301,6 +1370,13 @@ function Library({
         ? scroller.scrollTop
         : null;
   }
+  useLayoutEffect(() => {
+    if (!active) return;
+    // Not every engine keeps the place of a list while it is hidden.
+    scrollRestored.current = false;
+    // An open search has the focus, on every visit.
+    searchInput()?.focus();
+  }, [active, searchInput]);
   useLayoutEffect(restoreListScroll);
   const resultCount =
     showCurrent && current.work
@@ -1529,7 +1605,7 @@ function Library({
           {storageFailure && (
             <FailureAlert size="compact" {...storageFailure} />
           )}
-          {body}
+          <StorageChecks value={storageChecks}>{body}</StorageChecks>
         </div>
       </section>
       {(!libraryEmpty || selection) && (
@@ -1559,70 +1635,73 @@ function Library({
               onOpenPlan={onOpenPlan}
             />
           ) : selected ? (
-            <AttachmentPreviewPane
-              file={selected}
-              renameRequest={chosenFile?.renameRequest ?? 0}
-              paneWidth={
-                narrow
-                  ? undefined
-                  : {
-                      expanded,
-                      toggle: () =>
-                        setPreference(
-                          "openFiles",
-                          expanded ? "split" : "expanded",
-                        ),
-                    }
-              }
-              initialHome={
-                setMember && "home" in setMember ? setMember.home : undefined
-              }
-              onOpenViewer={(file, opener) =>
-                setViewer({
-                  file,
-                  files: previewSet ? browseFilesFor(file) : null,
-                  opener,
-                })
-              }
-              onOpenHome={(home) => openHome(home, selected)}
-              onOpenPlan={onOpenPlan}
-              notice={
-                currentSet.failure && (
-                  <FailureAlert
-                    failure={currentSet.failure}
-                    onRetry={currentSet.retry}
-                    size="compact"
-                  />
-                )
-              }
-              browse={
-                (expanded || contactSet?.ids || groupedByTag) &&
-                previewSet &&
-                (!currentSet.failure || setMember)
-                  ? {
-                      files: browseFilesFor(selected),
-                      onSelect: (file) =>
-                        setSelection((previous) =>
-                          previous?.kind === "file"
-                            ? { ...previous, file, renameRequest: 0 }
-                            : previous,
-                        ),
-                    }
-                  : undefined
-              }
-              onClose={closePreview}
-              onMissing={() => setSelection(null)}
-              onRenamed={(file) =>
-                setSelection((previous) =>
-                  previous?.kind === "file" && previous.file.id === file.id
-                    ? { ...previous, file }
-                    : previous,
-                )
-              }
-              onCommandsChange={setPreviewCommands}
-              onChanged={changed}
-              menuItems={fileActions(selected, true)}
-            />
+            // Hidden, nothing plays or runs in it; it opens afresh on return.
+            <WhileShown>
+              <AttachmentPreviewPane
+                file={selected}
+                renameRequest={chosenFile?.renameRequest ?? 0}
+                paneWidth={
+                  narrow
+                    ? undefined
+                    : {
+                        expanded,
+                        toggle: () =>
+                          setPreference(
+                            "openFiles",
+                            expanded ? "split" : "expanded",
+                          ),
+                      }
+                }
+                initialHome={
+                  setMember && "home" in setMember ? setMember.home : undefined
+                }
+                onOpenViewer={(file, opener) =>
+                  setViewer({
+                    file,
+                    files: previewSet ? browseFilesFor(file) : null,
+                    opener,
+                  })
+                }
+                onOpenHome={(home) => openHome(home, selected)}
+                onOpenPlan={onOpenPlan}
+                notice={
+                  currentSet.failure && (
+                    <FailureAlert
+                      failure={currentSet.failure}
+                      onRetry={currentSet.retry}
+                      size="compact"
+                    />
+                  )
+                }
+                browse={
+                  (expanded || contactSet?.ids || groupedByTag) &&
+                  previewSet &&
+                  (!currentSet.failure || setMember)
+                    ? {
+                        files: browseFilesFor(selected),
+                        onSelect: (file) =>
+                          setSelection((previous) =>
+                            previous?.kind === "file"
+                              ? { ...previous, file, renameRequest: 0 }
+                              : previous,
+                          ),
+                      }
+                    : undefined
+                }
+                onClose={closePreview}
+                onMissing={() => setSelection(null)}
+                onRenamed={(file) =>
+                  setSelection((previous) =>
+                    previous?.kind === "file" && previous.file.id === file.id
+                      ? { ...previous, file }
+                      : previous,
+                  )
+                }
+                onCommandsChange={setPreviewCommands}
+                onChanged={changed}
+                menuItems={fileActions(selected, true)}
+              />
+            </WhileShown>
           ) : (
             (showCurrent ? hasCurrentFiles : visibleFiles.length > 0) && (
               <EmptyState
@@ -1726,6 +1805,60 @@ function Library({
     </div>
   );
 }
+
+type RowAction =
+  | "open"
+  | "rename"
+  | "download"
+  | "restore"
+  | "copyLink"
+  | "export"
+  | "removeRemote"
+  | "purge";
+
+type RowProps = Parameters<typeof AttachmentRow>[0];
+
+/** A file row that draws again only when something it shows changed. */
+const LibraryRow = memo(function LibraryRow({
+  row,
+  stack,
+  occurrenceId,
+  tagsFor,
+  act,
+  ...props
+}: Omit<RowProps, "tags" | `on${string}`> & {
+  stack: AttachmentStack | undefined;
+  tagsFor: (names: readonly string[]) => RowProps["tags"];
+  act: (
+    action: RowAction,
+    file: Attachment,
+    stack?: AttachmentStack,
+    occurrenceId?: string,
+  ) => void;
+  /** Its time reads differently tomorrow. */
+  today: number;
+}) {
+  const file = row.attachment;
+  const tags = useMemo(() => tagsFor(row.tags ?? []), [tagsFor, row.tags]);
+  const run = (action: RowAction) => () =>
+    act(action, file, stack, occurrenceId);
+  return (
+    <AttachmentRow
+      {...props}
+      row={row}
+      tags={tags}
+      {...(occurrenceId && { occurrenceId })}
+      onOpen={run("open")}
+      onRename={run("rename")}
+      onDownload={run("download")}
+      onRestore={run("restore")}
+      onCopyLink={run("copyLink")}
+      onExport={run("export")}
+      onRemoveRemote={run("removeRemote")}
+      onPurge={run("purge")}
+    />
+  );
+}, sameRowProps);
 
 function NoSearchResults({
   search,
