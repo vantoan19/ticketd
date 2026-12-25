@@ -24,8 +24,10 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.artifact-result-note,
-.discussion-words p.artifact-result-note,
+/* Part of the reply it closes. */
+.discussion-words p.artifact-result-note {
+  margin-top: 0;
+}
 .artifact-result-waiting p {
   margin-top: 8px;
   color: var(--muted-foreground);
