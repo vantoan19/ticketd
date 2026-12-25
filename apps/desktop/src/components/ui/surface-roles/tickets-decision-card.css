@@ -171,6 +171,8 @@
 }
 .ticket-review-ribbon-who .ticket-agent-name,
 .ticket-review-ribbon-who .ticket-agent-others {
+  /* A name inside a sentence keeps the sentence's line. */
+  min-height: 0;
   font-weight: 500;
   font-size: inherit;
   line-height: inherit;

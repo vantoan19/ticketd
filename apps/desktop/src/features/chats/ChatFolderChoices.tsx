@@ -101,6 +101,7 @@ function WorktreeChoices({
               detail={
                 <PathText
                   path={ownerFolder(worktree.path, worktree.branch)}
+                  tooltip={worktree.path}
                   layout="folder"
                 />
               }

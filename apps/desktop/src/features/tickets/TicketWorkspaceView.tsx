@@ -1571,7 +1571,7 @@ export function TicketWorkspaceView({
           canvasWidth={planLayoutWidth}
           expanded={planTabsExpanded}
           onWidthChange={mainTabs.registry.setPanelWidth}
-          returnTo={planTabsLayout.singlePane ? scopedPlan.name : undefined}
+          returnTo={planTabsLayout.singlePane ? "Plan" : undefined}
           onToggleExpand={planTabsLayout.toggle}
           onRestoreExpanded={planTabsLayout.restore}
           onOpenPanel={() => mainTabs.registry.setPanelOpen(true)}

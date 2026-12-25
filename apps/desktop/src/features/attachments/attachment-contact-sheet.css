@@ -182,6 +182,11 @@
     padding: 12px;
     padding-inline-start: 12px;
   }
+  .attachment-workspace
+    .attachment-contact-sheet
+    > .ui-pane-header.ui-pane-header.ui-pane-header {
+    padding-inline-start: 12px;
+  }
   .attachment-contact-sheet > .ui-pane-header .ui-pane-header-title {
     min-height: 28px;
   }

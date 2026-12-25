@@ -271,6 +271,9 @@
   min-height: 30px;
   padding-block: 3px;
 }
+.ticket-description li.task-list-item {
+  max-width: 100%;
+}
 .editor-body .rich-document li:has(> input[type="checkbox"]) {
   margin-inline-start: -20px;
 }

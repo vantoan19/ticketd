@@ -528,10 +528,8 @@ export function WorkspaceSidebar({
   // "No project" goes with the hidden rows of a long list.
   const listed = projectEntries.length - 1;
   const projectsLong = listed > projectFold.limit;
-  // A single row with work to review is shown rather than folded behind "Show 1 more".
-  const overflow = planEntries.slice(planFold.limit);
-  const planLong =
-    overflow.length > 1 || (overflow.length === 1 && !overflow[0]!.reviewCount);
+  // One more row is shown: "Show 1 more" would take the same line.
+  const planLong = planEntries.length > planFold.limit + 1;
   const projectHidden = (entry: GroupEntry, index: number) =>
     projectsLong &&
     !projectFold.open &&

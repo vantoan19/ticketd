@@ -774,6 +774,7 @@
   max-width: 240px;
 }
 .source-title-trigger {
+  min-height: inherit;
   display: block;
   width: 100%;
   overflow-wrap: anywhere;
@@ -1001,6 +1002,7 @@
   min-height: 28px;
   padding-inline: 8px;
   border-radius: var(--radius);
+  color: var(--foreground);
   font-weight: 400;
 }
 .ticket-context-line .linked-chats-line {
@@ -1171,6 +1173,12 @@
   padding: 0;
   font-family: inherit;
   font-weight: 500;
+}
+/* A narrow edit bar leaves the key hint out. */
+:where(.ticket-detail[data-width~="max-519"])
+  .floating-edit-bar
+  .ui-button-key-hint {
+  display: none;
 }
 .ticket-detail-rail .linked-work .ui-disclosure-trigger .mention-count {
   margin-inline-start: 8px;

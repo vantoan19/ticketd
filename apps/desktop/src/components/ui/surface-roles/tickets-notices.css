@@ -7,7 +7,7 @@
 }
 .ticket-notices .ui-notice {
   background: var(--well-tray);
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px var(--well-ring);
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);

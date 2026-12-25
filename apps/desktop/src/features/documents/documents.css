@@ -40,6 +40,7 @@
   flex: none;
 }
 .documents-list-view > .documents-list-head {
+  container: docnav / inline-size;
   background: var(--surface);
   position: relative;
   z-index: 2;
@@ -54,6 +55,15 @@
 }
 .documents-list-head .ui-pane-header .ui-pane-header-actions {
   gap: 0;
+}
+/* A list wider than the two-pane column keeps the header's usual air. */
+@container docnav (min-width: 390px) {
+  .documents-list-head .ui-pane-header {
+    gap: 8px;
+  }
+  .documents-list-head .ui-pane-header .ui-pane-header-actions {
+    gap: 2px;
+  }
 }
 .documents-list-head [data-slot="search-input"] {
   height: 28px;
@@ -2186,7 +2196,11 @@
   background: var(--card);
 }
 .ui-dialog.ui-dialog:has(.document-main) {
+  background: var(--card);
+}
+.ui-dialog:has(.document-main) .dialog-shell-form {
   --surface: var(--background);
+  background: var(--popover);
 }
 .ui-dialog:has(.document-main)
   :is([data-slot="dialog-shell-header"], .dialog-shell-footer) {
@@ -2385,10 +2399,15 @@
   border: 0;
   border-radius: var(--radius);
   background: var(--recessed);
-  color: var(--icon-foreground);
+  color: var(--foreground);
+}
+.document-link-pick [data-slot="command-input-wrapper"] > svg {
+  color: inherit;
+  opacity: 0.5;
 }
 .document-link-pick [data-slot="command-input"] {
   height: 32px;
+  padding: 0;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }

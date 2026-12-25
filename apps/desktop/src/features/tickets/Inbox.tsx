@@ -413,8 +413,12 @@ function InboxRow({
               if (opens) onOpen();
               // Opening the detail must leave entry shortcuts on the entry, and
               // one with nothing to open still takes focus for E: WebKit does
-              // not focus a clicked button.
-              event.currentTarget.focus();
+              // not focus a clicked button. A keyboard user is already on the
+              // entry and keeps its outline; a click must not draw one.
+              const options: FocusOptions & { focusVisible: boolean } = {
+                focusVisible: false,
+              };
+              event.currentTarget.focus(options);
             }}
             onKeyDown={(event) => {
               if (

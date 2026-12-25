@@ -278,6 +278,54 @@
   outline-offset: -2px;
 }
 
+/* The way back to the Chat, where the panel covers it. */
+.tph-return {
+  display: flex;
+  align-self: center;
+  margin-right: 8px;
+}
+
+.tph-return [data-slot="return-crumb"] > button {
+  height: 28px;
+  min-height: 28px;
+  padding-inline: 6px;
+}
+
+/* A Plan names its own way back, in full ink. */
+.plan-workspace[data-plan] .tph-return {
+  margin-right: 4px;
+}
+
+.plan-workspace[data-plan] .tph-return [data-slot="return-crumb"] > button {
+  gap: 4px;
+  padding-inline: 8px;
+  color: var(--foreground);
+}
+
+.plan-workspace[data-plan] .tph-return .ui-return-crumb-origin {
+  color: inherit;
+}
+
+@media (max-width: 480px) {
+  .tph {
+    padding-inline: 6px;
+  }
+
+  .plan-workspace[data-plan] .tph {
+    padding-inline: 8px;
+  }
+}
+
+@media (max-width: 440px) {
+  .tph-return {
+    margin-right: 0;
+  }
+
+  .tph-return .ui-return-crumb-origin {
+    max-width: 27vw;
+  }
+}
+
 .tph-actions {
   flex: none;
   display: inline-flex;
@@ -536,8 +584,13 @@
 .tabs-empty-title {
   margin: 0;
   color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+
+.tabs-empty-hint kbd {
+  font-family: inherit;
+  font-weight: var(--font-weight-medium);
 }
 
 .tabs-empty-hint {

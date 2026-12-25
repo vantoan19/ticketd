@@ -10,6 +10,8 @@
   min-width: 0;
   margin: 0;
   padding: 0 0 64px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
 }
 [aria-labelledby="projects-heading"] > * {
   flex: none;
@@ -74,7 +76,9 @@
   height: 28px;
   min-height: 28px;
 }
-[aria-labelledby="projects-heading"] .ui-page-header .ui-button {
+[aria-labelledby="projects-heading"]
+  .ui-page-header
+  .ui-button:not([data-size^="icon"]) {
   gap: 8px;
   padding: 0 12px;
 }
@@ -413,7 +417,14 @@
     grid-column: 2;
   }
   .checkout-actions {
-    grid-area: 1 / 3 / 3 / 4;
+    grid-area: 1 / 3;
+  }
+  .checkout-row:has(.checkout-note) .checkout-actions {
+    grid-row-end: 3;
+  }
+  .checkout-row:has(.checkout-note) > :first-child,
+  .checkout-row:has(.checkout-note) .checkout-path {
+    align-self: end;
   }
 }
 @container project-list (max-width: 414px) {
@@ -436,6 +447,11 @@
   [aria-labelledby="projects-heading"] .ui-page-header {
     gap: 4px;
     padding-inline: 8px;
+  }
+  [aria-labelledby="projects-heading"]
+    .ui-page-header
+    .ui-button[data-size^="icon"] {
+    min-width: 28px;
   }
   [aria-labelledby="projects-heading"] .ui-page-header h1 svg {
     display: none;

@@ -25,6 +25,11 @@
 .inbox-body > .ui-empty:only-child {
   margin-block: auto;
 }
+.inbox-body .ui-empty .ui-icon-tile {
+  border-radius: var(--radius);
+  background: var(--recessed);
+  color: var(--icon-foreground);
+}
 .inbox-body .ui-empty-sentence {
   max-width: 300px;
 }
@@ -197,8 +202,12 @@
 }
 .ticket-detail[data-width~="max-519"]
   .inbox-triage-lip
-  .ui-footer-trailing
-  > :last-child {
+  .ui-footer-trailing:not(:has([data-variant="outline"]))
+  > :last-child:has([data-variant="default"]),
+.ticket-detail[data-width~="max-519"]
+  .inbox-triage-lip
+  .ui-footer-trailing:not(:has([data-variant="outline"]))
+  > [data-variant="default"]:last-child {
   margin-inline-start: auto;
 }
 /* A review's two decisions take their own line together. */
