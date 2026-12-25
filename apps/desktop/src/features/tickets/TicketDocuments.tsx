@@ -165,9 +165,7 @@ export function DocumentRow({
             aria-label={link.target_label}
             onClick={open}
           >
-            <span className="ticket-files-list-icon" aria-hidden="true">
-              <DesktopIcon name="FileText" size="inherit" />
-            </span>
+            <DesktopIcon name="FileText" size="inherit" />
             <Tooltip content={link.target_label} overflowOnly>
               <span className="ticket-files-list-name">
                 {link.target_label}

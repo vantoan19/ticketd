@@ -559,7 +559,7 @@
 .record-tab-ticket-body
   .ticket-files-list
   .ticket-files-list-row
-  :is(.ticket-files-list-icon, .file-thumb, .ui-badge.file-thumb) {
+  :is([data-glyph="FileText"], .file-thumb, .ui-badge.file-thumb) {
   width: 30px;
   height: 26px;
 }
@@ -658,7 +658,7 @@
   width: 16px;
   height: 16px;
 }
-.record-tab-ticket-body .ticket-files-list-icon {
+.record-tab-ticket-body .ticket-files-list-row > [data-glyph="FileText"] {
   color: var(--muted-foreground);
 }
 .record-tab-ticket-body
