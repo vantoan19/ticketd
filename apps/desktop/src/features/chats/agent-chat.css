@@ -713,6 +713,7 @@
 }
 .agent-working button svg * {
   fill: currentColor;
+  fill-opacity: 1;
 }
 .agent-cut-line {
   color: var(--muted-foreground);
