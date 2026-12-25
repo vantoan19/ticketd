@@ -128,7 +128,7 @@ test("reasoning reads how long it took and opens its text; one without text leav
     ],
   });
   // Reasoning folds with the turn's steps at one level under Worked.
-  fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Worked/ }));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
   const row = screen.getByRole("button", {
     name: "Show reasoning, thought for 12 seconds",
@@ -206,7 +206,7 @@ test("a finished plan is one row in its turn", async () => {
       reply,
     ],
   });
-  fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Worked/ }));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(screen.getByText("Plan · 2 of 2 done")).toBeTruthy();
   expect(screen.queryByRole("region", { name: /^Plan/ })).toBeNull();
@@ -641,11 +641,13 @@ test("honors useTranscriptDetail() Summary / Standard / Verbose and excludes con
       ],
     });
 
-    const fold = screen.getByRole("button", { name: "Worked for 30s" });
+    const fold = screen.getByRole("button", {
+      name: "Codex · Worked for 30s · 2 steps",
+    });
     expect(fold.getAttribute("aria-expanded")).toBe("false");
     const count = fold.querySelector(".chat-turn-steps");
     expect(count?.textContent).toBe("2 steps");
-    expect(fold.getAttribute("aria-describedby")).toBe(count?.id);
+    expect(fold.getAttribute("aria-describedby")).toBeNull();
     expect(screen.queryByText("Checked limiter bounds.")).toBeNull();
 
     // Error failure banner stays visible & expanded in every density mode.
@@ -654,7 +656,12 @@ test("honors useTranscriptDetail() Summary / Standard / Verbose and excludes con
     expect(errorBox?.textContent).toContain("You hit your spend cap.");
 
     act(() => setTranscriptDetail("summary"));
-    expect(screen.queryByRole("button", { name: "Worked for 30s" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Worked for 30s/ })).toBeNull();
+    const summaryLine =
+      document.querySelector<HTMLElement>(".chat-fold-summary");
+    expect(summaryLine?.tagName).toBe("DIV");
+    expect(summaryLine?.textContent).toBe("Codex · Worked for 30s");
+    expect(summaryLine?.querySelector("svg")).toBeNull();
     expect(
       within(document.querySelector<HTMLElement>(".chat-col")!).getByText(
         "Added the limiter.",
@@ -665,7 +672,7 @@ test("honors useTranscriptDetail() Summary / Standard / Verbose and excludes con
     act(() => setTranscriptDetail("verbose"));
     expect(
       screen
-        .getByRole("button", { name: "Worked for 30s" })
+        .getByRole("button", { name: "Codex · Worked for 30s · 2 steps" })
         .getAttribute("aria-expanded"),
     ).toBe("true");
     expect(screen.getByText("Checked limiter bounds.")).toBeTruthy();
@@ -740,7 +747,7 @@ test("expands edit inline diff sub-cards with typographic minus and single-row w
   fireEvent.click(await screen.findByRole("button", { name: /^SubCards/ }));
   await screen.findByRole("heading", { name: "SubCards" });
 
-  fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Worked/ }));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
 
   const previewEditStep = screen.getByRole("button", {
@@ -865,10 +872,10 @@ test("context-injection-only turn omits empty Worked fold in standard density an
         { ...reply, turn_id: "turn-1" },
       ],
     });
-    expect(screen.queryByRole("button", { name: /^Worked/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Worked/ })).toBeNull();
 
     act(() => setTranscriptDetail("verbose"));
-    expect(screen.getByRole("button", { name: /^Worked/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Worked/ })).toBeTruthy();
   } finally {
     setTranscriptDetail("standard");
   }
@@ -1366,4 +1373,529 @@ test("T-AX238: assistant turn with git commit step renders Commit Receipt Card, 
     name: "Tabs",
   });
   expect(within(panel).getByRole("tab", { name: "storage.rs" })).toBeTruthy();
+});
+
+test("finished turn summary line uses harness name, counts failed sub-agents in red, folds finished work, keeps live/receipt/note rows, and preserves turn order (T-UB956)", async () => {
+  setTranscriptDetail("standard");
+  const { readFileSync } = await import("node:fs");
+  const { resolve } = await import("node:path");
+  const chatsRoles = readFileSync(
+    resolve(__dirname, "../../components/ui/surface-roles/chats-chats.css"),
+    "utf8",
+  );
+  try {
+    await open({
+      chat: chatState({
+        id: "fold-summary-chat",
+        title: "Payment retries",
+        harness: { id: "antigravity", name: "Antigravity" },
+        folder: { path: "/work", name: "work" },
+        sub_agents: [
+          {
+            id: "sa-done-1",
+            native_id: "sa-done-1",
+            title: "Check retry key",
+            type: "Explore",
+            model: "Gemini Flash",
+            status: "completed",
+            started_at: "2026-11-10T10:00:10Z",
+            ended_at: "2026-11-10T10:00:40Z",
+            steps_count: 2,
+            files_changed: 0,
+            runs: 2,
+            capabilities: {
+              brief: true,
+              text: true,
+              reasoning: true,
+              model: true,
+              end: true,
+              stop: false,
+              resume: false,
+              direct_message: false,
+            },
+          },
+          {
+            id: "sa-done-2",
+            native_id: "sa-done-2",
+            title: "Check ledger",
+            type: "Explore",
+            model: "Gemini Flash",
+            status: "completed",
+            started_at: "2026-11-10T10:00:12Z",
+            ended_at: "2026-11-10T10:00:50Z",
+            steps_count: 3,
+            files_changed: 0,
+            runs: 1,
+            capabilities: {
+              brief: true,
+              text: true,
+              reasoning: true,
+              model: true,
+              end: true,
+              stop: false,
+              resume: false,
+              direct_message: false,
+            },
+          },
+          {
+            id: "sa-fail",
+            native_id: "sa-fail",
+            title: "Check receipt email",
+            type: "Explore",
+            model: "Gemini Flash",
+            status: "failed",
+            detail: "Rate limit hit.",
+            started_at: "2026-11-10T10:00:15Z",
+            ended_at: "2026-11-10T10:00:55Z",
+            steps_count: 1,
+            files_changed: 0,
+            runs: 1,
+            capabilities: {
+              brief: true,
+              text: true,
+              reasoning: true,
+              model: true,
+              end: true,
+              stop: false,
+              resume: false,
+              direct_message: false,
+            },
+          },
+          {
+            id: "sa-live",
+            native_id: "sa-live",
+            title: "Watch webhook",
+            type: "Explore",
+            model: "Gemini Flash",
+            status: "running",
+            started_at: "2026-11-10T10:00:20Z",
+            steps_count: 1,
+            files_changed: 0,
+            runs: 1,
+            background: true,
+            capabilities: {
+              brief: true,
+              text: true,
+              reasoning: true,
+              model: true,
+              end: true,
+              stop: false,
+              resume: false,
+              direct_message: false,
+            },
+          },
+        ],
+        background_tasks: [
+          {
+            id: "task-done",
+            native_id: "native-task-done",
+            kind: "command",
+            state: "completed",
+            title: "Run unit tests",
+            tool_id: "bg-done",
+            started_at: at,
+            ended_at: at,
+            elapsed_ms: 4_000,
+            stoppable: false,
+            output_available: false,
+            output_source: "none",
+          },
+          {
+            id: "task-live",
+            native_id: "native-task-live",
+            kind: "monitor",
+            state: "running",
+            title: "Watch logs",
+            tool_id: "bg-live",
+            started_at: at,
+            elapsed_ms: 4_000,
+            stoppable: false,
+            output_available: false,
+            output_source: "none",
+          },
+        ],
+      }),
+      items: [
+        { ...you, turn_id: "t1" },
+        {
+          id: "turn:t1",
+          at,
+          kind: "turn",
+          turn_id: "t1",
+          started_at: "2026-11-10T10:00:00Z",
+          ended_at: "2026-11-10T10:04:12Z",
+          outcome: "completed",
+        },
+        {
+          id: "s-main",
+          at,
+          kind: "steps",
+          turn_id: "t1",
+          steps: [
+            {
+              kind: "other",
+              target: "context_injection",
+              description: "Injected frozen guide",
+              state: "done",
+            },
+            {
+              kind: "read",
+              target: "src/retry.ts",
+              targets: [{ text: "src/retry.ts" }],
+              state: "done",
+            },
+            {
+              kind: "run",
+              target: "npm test",
+              command: "npm test",
+              state: "failed",
+            },
+          ],
+        },
+        {
+          id: "bg-done",
+          at,
+          kind: "steps",
+          turn_id: "t1",
+          steps: [
+            {
+              kind: "run",
+              target: "npm run unit",
+              command: "npm run unit",
+              state: "done",
+            },
+          ],
+        },
+        {
+          id: "bg-live",
+          at,
+          kind: "steps",
+          turn_id: "t1",
+          steps: [
+            {
+              kind: "run",
+              target: "tail -f app.log",
+              command: "tail -f app.log",
+              state: "done",
+            },
+          ],
+        },
+        {
+          id: "prog-1",
+          at,
+          kind: "response",
+          turn_id: "t1",
+          text: "Reading retry handler.",
+          state: "complete",
+        },
+        {
+          id: "sa-row-1a",
+          at,
+          kind: "sub_agent",
+          turn_id: "t1",
+          sub_agent: "sa-done-1",
+          run: 1,
+          status: "completed",
+          started_at: "2026-11-10T10:00:10Z",
+          ended_at: "2026-11-10T10:00:25Z",
+        },
+        {
+          id: "sa-row-1b",
+          at,
+          kind: "sub_agent",
+          turn_id: "t1",
+          sub_agent: "sa-done-1",
+          run: 2,
+          status: "completed",
+          started_at: "2026-11-10T10:00:26Z",
+          ended_at: "2026-11-10T10:00:40Z",
+        },
+        {
+          id: "sa-row-2",
+          at,
+          kind: "sub_agent",
+          turn_id: "t1",
+          sub_agent: "sa-done-2",
+          run: 1,
+          status: "completed",
+          started_at: "2026-11-10T10:00:12Z",
+          ended_at: "2026-11-10T10:00:50Z",
+        },
+        {
+          id: "sa-row-3",
+          at,
+          kind: "sub_agent",
+          turn_id: "t1",
+          sub_agent: "sa-fail",
+          run: 1,
+          status: "failed",
+          detail: "Rate limit hit.",
+          started_at: "2026-11-10T10:00:15Z",
+          ended_at: "2026-11-10T10:00:55Z",
+        },
+        {
+          id: "sa-row-4",
+          at,
+          kind: "sub_agent",
+          turn_id: "t1",
+          sub_agent: "sa-live",
+          run: 1,
+          status: "running",
+          started_at: "2026-11-10T10:00:20Z",
+        },
+        {
+          id: "q-1",
+          at,
+          kind: "request",
+          turn_id: "t1",
+          request: "question",
+          title: "Retry mode?",
+          options: [],
+          free_text: false,
+          answer: "Fail open",
+          state: "answered",
+        },
+        {
+          id: "note-1",
+          at,
+          kind: "marker",
+          turn_id: "t1",
+          reason: "note",
+          message: "Continued by ticketd after restart.",
+        },
+        {
+          id: "files-t1",
+          at,
+          kind: "files",
+          turn_id: "t1",
+          state: "ended",
+          files: [
+            {
+              path: "src/retry.ts",
+              open_path: "/work/src/retry.ts",
+              kind: "modified",
+              added_lines: 7,
+              removed_lines: 2,
+              confirmed: true,
+            },
+          ],
+        },
+        {
+          id: "rec-t1",
+          at,
+          kind: "records",
+          turn_id: "t1",
+          changes: [
+            {
+              kind: "status",
+              reference: "T-UB956",
+              title: "Fold turn",
+              from: "In progress",
+              to: "In review",
+            },
+          ],
+        },
+        {
+          id: "final-1",
+          at,
+          kind: "response",
+          turn_id: "t1",
+          text: "The retry is safe.",
+          state: "complete",
+        },
+      ],
+    });
+
+    const foldBtn = screen.getByRole("button", {
+      name: "Antigravity · Worked for 4m 12s · 4 steps · 4 sub-agents · 1 failed",
+    });
+    expect(foldBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(foldBtn.textContent).not.toContain("Claude Code");
+    expect(foldBtn.querySelector(".chat-turn-failed")?.textContent).toBe(
+      "1 failed",
+    );
+    expect(chatsRoles).toMatch(
+      /\.chat-turn-failed\s*\{[^}]*color:\s*var\(--error-foreground\)/,
+    );
+    const timeEl = foldBtn.parentElement?.querySelector(".chat-turn-time");
+    expect(timeEl).not.toBeNull();
+    expect(foldBtn.contains(timeEl!)).toBe(false);
+    // No duplicate harness name above the final answer.
+    expect(document.querySelector(".chat-reply-author")).toBeNull();
+
+    // Folded by default: intermediate note, steps, finished sub-agents, and finished background task are hidden.
+    expect(screen.queryByText("Reading retry handler.")).toBeNull();
+    expect(screen.queryByText("Check retry key")).toBeNull();
+    expect(screen.queryByText("Check ledger")).toBeNull();
+    expect(screen.queryByText("Check receipt email")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /^Background task, completed/ }),
+    ).toBeNull();
+
+    // Visible outside the fold: answer, answered question, ticketd note, running sub-agent, running background task.
+    const answerEl = screen.getByText("The retry is safe.");
+    expect(screen.getByText("Answered · Fail open")).toBeTruthy();
+    expect(
+      screen.getByText("Continued by ticketd after restart."),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /^Sub-agent Watch webhook/ }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /^Background task, monitoring/ }),
+    ).toBeTruthy();
+
+    // Exact turn order: summary line -> answer -> changed files -> record changes -> actions.
+    const filesEl = screen.getByRole("button", { name: /1 file changed/ });
+    const recordsEl = document.querySelector(".chat-records")!;
+    const actionsEl = document.querySelector(".turn-actions-bar")!;
+    const follows = (a: Element, b: Element) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(follows(foldBtn, answerEl)).toBe(true);
+    expect(follows(answerEl, filesEl)).toBe(true);
+    expect(follows(filesEl, recordsEl)).toBe(true);
+    expect(follows(recordsEl, actionsEl)).toBe(true);
+
+    // Clicking unfolds everything in place (both runs of the resumed sub-agent show inside the fold).
+    fireEvent.click(foldBtn);
+    expect(foldBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Reading retry handler.")).toBeTruthy();
+    expect(
+      screen.getAllByRole("button", { name: /^Sub-agent Check retry key/ }),
+    ).toHaveLength(2);
+    expect(
+      screen.getByRole("button", { name: /^Sub-agent Check receipt email/ }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /^Background task, completed/ }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /^Sub-agent Watch webhook/ }),
+    ).toBeTruthy();
+    // Unfolded progress notes do not repeat the harness name either.
+    expect(document.querySelector(".chat-reply-author")).toBeNull();
+
+    // Summary mode shows name, elapsed time, and failed sub-agent count with nothing to open,
+    // while keeping the answer, receipt, note, and still-running work visible.
+    act(() => setTranscriptDetail("summary"));
+    expect(
+      screen.queryByRole("button", { name: /Worked for 4m 12s/ }),
+    ).toBeNull();
+    const summaryEl = document.querySelector<HTMLElement>(".chat-fold-summary");
+    expect(summaryEl?.textContent).toBe(
+      "Antigravity · Worked for 4m 12s · 1 failed",
+    );
+    expect(summaryEl?.querySelector(".chat-turn-failed")?.textContent).toBe(
+      "1 failed",
+    );
+    expect(summaryEl?.querySelector("svg")).toBeNull();
+    expect(screen.getByText("The retry is safe.")).toBeTruthy();
+    expect(screen.getByText("Answered · Fail open")).toBeTruthy();
+    expect(
+      screen.getByText("Continued by ticketd after restart."),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /^Sub-agent Watch webhook/ }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /^Background task, monitoring/ }),
+    ).toBeTruthy();
+    expect(screen.queryByText("Reading retry handler.")).toBeNull();
+    expect(screen.queryByText("Check retry key")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /^Background task, completed/ }),
+    ).toBeNull();
+  } finally {
+    setTranscriptDetail("standard");
+  }
+});
+
+test("only the newest answer keeps turn actions visible; older answers reveal on hover, focus, or touch (T-UB956)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { resolve } = await import("node:path");
+  const chatsRoles = readFileSync(
+    resolve(__dirname, "../../components/ui/surface-roles/chats-chats.css"),
+    "utf8",
+  );
+  const client = await open({
+    chat: chatState({ id: "actions-vis", title: "Actions visibility" }),
+    items: [
+      { ...you, id: "u1", turn_id: "t1", text: "First question" },
+      {
+        id: "turn:t1",
+        at,
+        kind: "turn",
+        turn_id: "t1",
+        started_at: "2026-11-10T10:00:00Z",
+        ended_at: "2026-11-10T10:00:30Z",
+        outcome: "completed",
+      },
+      {
+        id: "r1",
+        at,
+        kind: "response",
+        turn_id: "t1",
+        text: "First answer.",
+        state: "complete",
+      },
+      { ...you, id: "u2", turn_id: "t2", text: "Second question" },
+      {
+        id: "turn:t2",
+        at,
+        kind: "turn",
+        turn_id: "t2",
+        started_at: "2026-11-10T10:01:00Z",
+        ended_at: "2026-11-10T10:01:40Z",
+        outcome: "completed",
+      },
+      {
+        id: "r2",
+        at,
+        kind: "response",
+        turn_id: "t2",
+        text: "Second answer.",
+        state: "complete",
+      },
+    ],
+  });
+
+  const bars = () =>
+    Array.from(document.querySelectorAll<HTMLElement>(".turn-actions-bar"));
+  expect(bars()).toHaveLength(2);
+  expect(bars()[0]?.hasAttribute("data-quiet")).toBe(true);
+  expect(bars()[1]?.hasAttribute("data-quiet")).toBe(false);
+
+  // While a newer turn runs with no final answer yet, the second answer stays newest.
+  act(() => {
+    client.push("actions-vis", {
+      ...you,
+      id: "u3",
+      turn_id: "t3",
+      text: "Third question",
+    });
+    client.push("actions-vis", {
+      id: "turn:t3",
+      at,
+      kind: "turn",
+      turn_id: "t3",
+      started_at: "2026-11-10T10:02:00Z",
+      outcome: "active",
+    });
+    client.patch("actions-vis", { activity: "working" });
+  });
+  expect(bars()).toHaveLength(2);
+  expect(bars()[0]?.hasAttribute("data-quiet")).toBe(true);
+  expect(bars()[1]?.hasAttribute("data-quiet")).toBe(false);
+
+  // Older bars hide with opacity: 0 (never display: none) so Tab focus reveals them,
+  // and stay visible on hover, focus-within, and touch pointers (@media (hover: none)).
+  expect(chatsRoles).toMatch(
+    /\.turn-actions-bar\[data-quiet\]\s*\{[^}]*opacity:\s*0/,
+  );
+  expect(chatsRoles).toMatch(
+    /\.chat-turn-unit:hover\s+\.turn-actions-bar\[data-quiet\][\s\S]*?\.chat-turn-unit:focus-within\s+\.turn-actions-bar\[data-quiet\][\s\S]*?opacity:\s*1/,
+  );
+  expect(chatsRoles).toMatch(
+    /@media\s*\(hover:\s*none\)\s*\{\s*\.turn-actions-bar\[data-quiet\]\s*\{\s*opacity:\s*1;/,
+  );
 });

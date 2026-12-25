@@ -958,7 +958,7 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
 
       // Command output step inside Worked fold -> opens output tab
       const workedBtn = within(mainPane).getByRole("button", {
-        name: /^Worked/i,
+        name: /Worked/i,
       });
       if (workedBtn.getAttribute("aria-expanded") !== "true") {
         await user.click(workedBtn);

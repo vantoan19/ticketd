@@ -268,6 +268,21 @@
   line-height: var(--text-ui-line);
   font-weight: 400;
 }
+.turn-actions-bar[data-quiet] {
+  opacity: 0;
+  transition: opacity var(--dur-2) var(--ease-out);
+}
+.chat-turn-unit:hover .turn-actions-bar[data-quiet],
+.chat-turn-unit:focus-within .turn-actions-bar[data-quiet],
+.turn-actions-bar[data-quiet]:hover,
+.turn-actions-bar[data-quiet]:focus-within {
+  opacity: 1;
+}
+@media (hover: none) {
+  .turn-actions-bar[data-quiet] {
+    opacity: 1;
+  }
+}
 .turn-actions-bar > .ui-button.ui-button-compact-caption {
   color: var(--muted-foreground);
   font-size: var(--text-ui);
@@ -362,8 +377,16 @@ button.chat-steps:hover {
   text-align: left;
   font-variant-numeric: tabular-nums;
 }
-.chat-fold:hover {
+.chat-pane button.chat-fold:hover,
+button.chat-fold:hover {
   color: var(--foreground);
+}
+.chat-turn-author {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.chat-turn-failed {
+  color: var(--error-foreground);
 }
 .chat-output {
   border-radius: var(--radius);
