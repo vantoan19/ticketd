@@ -1,0 +1,584 @@
+/* The profile, memory and New Agent pages, drawn from the Desktop 73 screens. */
+.agent-profile-form,
+.agent-profile-field,
+.agent-rules,
+.agent-memory,
+.agent-creator,
+.agent-activity {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+/* The page sets its own spacing around the tabs. */
+.agent-page .agent-column:has(> .agent-tabs),
+.agent-page .agent-column:has(> .agent-review-head) {
+  gap: 0;
+}
+.agent-profile-form {
+  gap: 24px;
+}
+.agent-profile-field {
+  gap: 8px;
+}
+.agent-profile-field > [data-slot="label"],
+.agent-advisers legend,
+.agent-avatar-row > span {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+}
+/* Editable fields are filled (docs/design: --recessed marks them). */
+.agent-profile-field :is(.ui-input, .ui-textarea, .ui-select) {
+  width: 100%;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: none;
+}
+.agent-profile-field :is(.ui-input, .ui-select) {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 12px;
+}
+.agent-profile-field .ui-textarea {
+  padding: 8px 12px;
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+.agent-profile-field .agent-instructions textarea {
+  max-height: calc(var(--text-body-line) * 18 + 32px);
+}
+.agent-hint {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-hint[data-tone="error"] {
+  color: var(--error-foreground);
+}
+.agent-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+}
+.agent-avatar-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.agent-avatars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.agent-avatar-choice {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-card);
+}
+.agent-avatar-choice:hover {
+  background: var(--hover);
+}
+.agent-avatar-choice[data-state="checked"] {
+  box-shadow: inset 0 0 0 1px var(--foreground);
+}
+
+.agent-rule,
+.agent-rule-more .ui-disclosure-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 52px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-rule > span,
+.agent-rule-label > span {
+  font-weight: 500;
+}
+.agent-rule > svg,
+.agent-rule-label > svg {
+  flex: none;
+  color: var(--icon-foreground);
+}
+.agent-rule > small,
+.agent-rule-label > small {
+  margin-left: auto;
+  text-align: right;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.agent-rule-more .agent-rule-label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+}
+.agent-rule-more .ui-disclosure-trigger > span {
+  display: flex;
+  flex: 1;
+}
+.agent-rule-more .ui-disclosure-trigger > svg {
+  order: 1;
+  color: var(--icon-foreground);
+}
+.agent-rule-more .ui-disclosure-body {
+  padding: 8px 0;
+}
+
+.agent-advisers {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.agent-advisers legend {
+  padding: 0 0 8px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.agent-advisers label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 38px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-advisers label + label {
+  margin-top: 8px;
+}
+.agent-advisers input {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+}
+.agent-advisers label > span:not(.agent-face) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.agent-advisers small {
+  margin-top: 2px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+.agent-impact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted-foreground);
+}
+.agent-impact b {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.agent-form-end {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
+}
+.agent-profile-form[data-section="profile"] > .agent-form-end {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin-bottom: -16px;
+  padding: 12px 0 16px;
+  background: var(--background);
+}
+.agent-save-note {
+  margin-left: auto;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+
+/* Memory */
+.agent-memory {
+  gap: 16px;
+}
+.agent-memory > header,
+.agent-memory-offers > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.agent-memory h2,
+.agent-activity h2 {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  font-weight: 500;
+}
+.agent-memory h2 span,
+.agent-memory-group h3 span,
+.agent-activity h2 span {
+  margin-left: 4px;
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.agent-memory h3 {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 500;
+}
+.agent-memory-lead {
+  margin-top: -12px;
+  color: var(--muted-foreground);
+}
+.agent-memory-privacy {
+  margin-top: -8px;
+}
+.agent-memory-privacy .ui-disclosure-trigger {
+  height: 28px;
+  min-height: 28px;
+  margin-left: -6px;
+  padding-inline: 6px;
+}
+.agent-memory-privacy .ui-disclosure-body {
+  padding-top: 4px;
+}
+.agent-memory-offer,
+.agent-memory-offers {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-card);
+  background: var(--well);
+}
+.agent-memory-offer {
+  margin-bottom: 8px;
+  padding: 12px 16px;
+}
+.agent-memory-offers {
+  padding: 8px 12px 8px 16px;
+}
+.agent-memory-offers > header {
+  min-height: 32px;
+}
+.agent-memory .agent-memory-offer h3,
+.agent-memory .agent-memory-offers h3 {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-memory-offer > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.agent-memory-offer > p {
+  margin: 4px 0 12px;
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+.agent-memory-offer > p,
+.agent-memory-offers span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.agent-memory ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.agent-memory-offers li {
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+}
+.agent-memory-offers li > span {
+  flex: 1;
+  min-width: 0;
+}
+.agent-memory-offers li small {
+  margin-left: 6px;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+.agent-memory-undo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 4px 4px 12px;
+  border-radius: var(--radius);
+  background: var(--well);
+}
+.agent-memory-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.agent-memory-offers + .agent-memory-tools {
+  margin-top: 32px;
+}
+.agent-memory-tools > [data-slot="search-input"] {
+  width: 232px;
+}
+/* Room for the glass, which the field's own padding would cover. */
+.agent-memory-tools .ui-search-input > input {
+  padding-inline: 32px 36px;
+}
+.agent-memory .agent-memory-group > h3 {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 0;
+  background: var(--background);
+}
+.agent-memory-row,
+.agent-memory-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% + 16px);
+  min-width: 0;
+  margin-inline: -8px;
+  padding: 8px;
+  border-radius: var(--radius);
+  text-align: left;
+}
+.agent-memory li + li {
+  margin-top: 1px;
+}
+.agent-memory-row:hover,
+.agent-memory-line:hover {
+  background: var(--hover);
+}
+.agent-memory-row > svg,
+.agent-memory-line > svg {
+  flex: none;
+  color: var(--icon-foreground);
+}
+.agent-memory-row > span,
+.agent-memory-line > span {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.agent-memory-row strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* In a group the fact is read whole, up to three lines. */
+.agent-memory-line strong {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow-wrap: anywhere;
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+  font-weight: 400;
+}
+.agent-memory-row strong {
+  font-weight: 500;
+}
+.agent-memory-row small {
+  margin-top: 2px;
+}
+.agent-memory-row small,
+.agent-memory-row time,
+.agent-memory-line time {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-memory-conflict {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 0 12px 32px;
+}
+.agent-memory-more,
+.agent-memory-teach {
+  display: flex;
+  margin-left: -10px;
+}
+.agent-memory > h3 + .agent-memory-group {
+  margin-top: -8px;
+}
+.agent-memory-group:has(> h3) {
+  margin-top: 8px;
+}
+
+/* New Agent */
+.agent-creator {
+  gap: 24px;
+  width: 100%;
+  max-width: 550px;
+  margin: 0 auto;
+  text-align: center;
+}
+.agent-creator .agent-summary {
+  margin-top: -16px;
+  color: var(--muted-foreground);
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+.agent-creator h1,
+.agent-review-head h1 {
+  font-size: var(--text-title);
+  line-height: 32px;
+  font-weight: 500;
+}
+.agent-creator > [data-slot="segmented-control"] {
+  align-self: center;
+}
+.agent-creator .agent-profile-field,
+.agent-templates {
+  text-align: left;
+}
+.agent-new-faces {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 40px 0 0;
+}
+.agent-new-faces .agent-face[data-size="64"] {
+  width: 58px;
+  height: 58px;
+  border-radius: var(--radius-pill);
+  box-shadow: 0 0 0 4px var(--background);
+}
+.agent-new-faces .agent-face[data-size="64"]:nth-child(2) {
+  z-index: 1;
+  width: 78px;
+  height: 78px;
+  margin: -14px -6px 0;
+}
+.agent-templates {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.agent-template .agent-face[data-size="48"] {
+  width: 40px;
+  height: 40px;
+  padding: 2px;
+  border-radius: var(--radius-card);
+}
+.agent-template small {
+  margin-top: 2px;
+}
+.agent-template {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 12px;
+  border-radius: var(--radius-card);
+  box-shadow: inset 0 0 0 1px var(--border);
+  text-align: left;
+}
+.agent-template[data-state="checked"] {
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--foreground);
+}
+.agent-template > span:not(.agent-face) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.agent-template strong {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 500;
+}
+.agent-template small,
+.agent-creator-end small {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-template > svg {
+  flex: none;
+}
+.agent-creator-end {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.agent-creator-end small {
+  margin-right: auto;
+}
+.agent-review-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+/* Activity */
+.agent-activity {
+  gap: 24px;
+}
+.agent-activity section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.agent-activity-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--hairline);
+  text-align: left;
+}
+.agent-activity-row:hover {
+  background: var(--hover);
+}
+.agent-activity-row > svg {
+  flex: none;
+  color: var(--icon-foreground);
+}
+.agent-activity-row > span {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.agent-activity-row strong,
+.agent-activity-row small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.agent-activity-row strong {
+  font-weight: 500;
+}
+.agent-activity-row :is(small, em, time) {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+}
+.agent-activity-row em {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-style: normal;
+}

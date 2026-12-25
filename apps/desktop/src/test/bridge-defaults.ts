@@ -102,6 +102,7 @@ export function bridgeDefault(
     case "discussion_agent_requests":
     case "discussion_change_requests":
     case "agent_context_preview":
+    case "agent_list":
     case "agent_chats":
     case "agent_work":
     case "chat_message_references":

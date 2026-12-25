@@ -21,6 +21,7 @@ const profileSchema = z.object({
   runs_with: z
     .object({ harness: z.string(), model: z.string().nullable() })
     .nullish(),
+  advisers: z.array(z.string()).nullish(),
 });
 export type ProfileChanges = z.infer<typeof profileSchema>;
 

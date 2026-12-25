@@ -65,30 +65,34 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+const scout = {
+  id: "a1",
+  name: "Scout",
+  handle: "scout",
+  avatar: "owl",
+  runs_with: { harness: "codex", model: null },
+};
 const show = () =>
   render(
     <TestReads>
-      <MemoryList
-        agentId="a1"
-        name="Scout"
-        harness="codex"
-        projects={projects}
-      />
+      <MemoryList agent={scout} projects={projects} onTeach={() => {}} />
     </TestReads>,
   );
-const row = async (text: string) =>
-  within(
-    (await screen.findByText(text, { exact: false })).closest(
-      "li",
-    ) as HTMLElement,
+/** Opens a saved memory and answers its dialog. */
+const open = async () => {
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Payment examples use USD/ }),
   );
+  return within(screen.getByRole("dialog", { name: "Edit memory" }));
+};
 
 test("a memory shows where it applies, and Forget can be undone", async () => {
   show();
-  expect((await row(saved.text)).getByText("Checkout")).toBeTruthy();
-  fireEvent.click(
-    (await row(saved.text)).getByRole("button", { name: "Forget" }),
-  );
+  expect(
+    (await screen.findByRole("button", { name: /Payment examples/ }))
+      .textContent,
+  ).toContain("Checkout");
+  fireEvent.click((await open()).getByRole("button", { name: "Forget" }));
 
   fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
 
@@ -105,13 +109,11 @@ test("a memory shows where it applies, and Forget can be undone", async () => {
 
 test("editing saves the new text and keeps the scope", async () => {
   show();
-  fireEvent.click(
-    (await row(saved.text)).getByRole("button", { name: "Edit" }),
-  );
-  fireEvent.change(screen.getByLabelText("Memory"), {
+  const dialog = await open();
+  fireEvent.change(dialog.getByLabelText("Memory"), {
     target: { value: "Payment examples use EUR." },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Save memory" }));
 
   await waitFor(() =>
     expect(bridge.calls).toContainEqual([
@@ -127,7 +129,7 @@ test("an added memory is saved for all Projects by default", async () => {
   fireEvent.change(screen.getByLabelText("Memory"), {
     target: { value: "Be brief." },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save memory" }));
 
   await waitFor(() =>
     expect(bridge.calls).toContainEqual([
@@ -157,7 +159,9 @@ test("a memory changed on two desktops offers both versions", async () => {
   ];
   show();
   expect(await screen.findByText(/Changed on two desktops/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Keep “Use GBP.”" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Keep “Use GBP.”" }),
+  );
 
   await waitFor(() =>
     expect(bridge.calls).toContainEqual([

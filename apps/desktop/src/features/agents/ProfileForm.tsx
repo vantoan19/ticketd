@@ -1,6 +1,9 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
+import { RadioGroup } from "radix-ui";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { Disclosure } from "@/components/ui/disclosure";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,102 +15,125 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { AgentFace } from "@/features/agents/AgentFace";
 import {
   agentsClient,
   type Agent,
   type AgentChanges,
   type AgentSaved,
 } from "@/features/agents/client";
+import { FACE_CHOICES, faceOf } from "@/features/agents/faces";
+import type { Draft, ProfileDraft } from "@/features/agents/profile-draft";
 import { useChatClient, type HarnessOptions } from "@/features/chats/client";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import { plural } from "@/lib/format";
+import "@/features/agents/profile.css";
 
 const DEFAULT_MODEL = "default";
 
-const draftOfAgent = (agent: Agent | null) => ({
-  name: agent?.name ?? "",
-  handle: agent?.handle ?? "",
-  avatar: agent?.avatar ?? "",
-  description: agent?.description ?? "",
-  instructions: agent?.instructions ?? "",
-  preferences: agent?.preferences ?? "",
-  harness: agent?.runs_with.harness ?? "claude-code",
-  model: agent?.runs_with.model ?? null,
-  advisers: agent?.advisers ?? [],
-});
-type Draft = ReturnType<typeof draftOfAgent>;
-
-const TEXT_FIELDS = [
-  "name",
-  "handle",
-  "avatar",
-  "description",
-  "instructions",
-  "preferences",
-] as const;
-
-/** Only what differs from the saved profile, so a save overwrites nothing else. */
-function changesFrom(saved: Draft, draft: Draft): AgentChanges {
-  const changes: AgentChanges = {};
-  for (const field of TEXT_FIELDS)
-    if (draft[field] !== saved[field]) changes[field] = draft[field];
-  if (draft.harness !== saved.harness || draft.model !== saved.model)
-    changes.runs_with = { harness: draft.harness, model: draft.model };
-  if (draft.advisers.join() !== saved.advisers.join())
-    changes.advisers = draft.advisers;
-  return changes;
-}
-
-function Field({
+export function Field({
   label,
   hint,
+  error,
   children,
 }: {
   label: string;
-  hint?: string;
-  children: (id: string) => ReactNode;
+  hint?: string | undefined;
+  error?: string | undefined;
+  children: (id: string, noteId: string | undefined) => ReactNode;
 }) {
   const id = useId();
+  const note = error ?? hint;
+  const noteId = note ? `${id}-note` : undefined;
   return (
-    <div className="agent-field">
+    <div className="agent-profile-field">
       <Label htmlFor={id}>{label}</Label>
-      {children(id)}
-      {hint && <p className="agent-hint">{hint}</p>}
+      {children(id, noteId)}
+      {note && (
+        <p
+          id={noteId}
+          className="agent-hint"
+          data-tone={error ? "error" : undefined}
+        >
+          {note}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The drawn faces. A saved emoji stays until another face is picked. */
+function AvatarChoices({
+  id,
+  avatar,
+  preview,
+  onPick,
+}: {
+  id: string;
+  avatar: string;
+  preview: boolean;
+  onPick: (avatar: string) => void;
+}) {
+  const labelId = useId();
+  return (
+    <div className="agent-avatar-row">
+      {preview && <AgentFace agent={{ id, avatar }} size={48} />}
+      <span id={labelId}>Avatar</span>
+      <RadioGroup.Root
+        className="agent-avatars"
+        aria-labelledby={labelId}
+        orientation="horizontal"
+        value={faceOf({ id, avatar }) ?? ""}
+        onValueChange={onPick}
+      >
+        {FACE_CHOICES.map(({ key, label }) => (
+          <RadioGroup.Item
+            key={key}
+            value={key}
+            aria-label={label}
+            title={label}
+            className="agent-avatar-choice"
+          >
+            <AgentFace agent={{ id, avatar: key }} size={28} />
+          </RadioGroup.Item>
+        ))}
+      </RadioGroup.Root>
     </div>
   );
 }
 
 /** Which other Agents this one may ask a question while it answers. */
 function Advisers({
-  self,
+  name,
+  others,
   chosen,
   onChange,
 }: {
-  self: string;
+  name: string;
+  others: readonly Agent[];
   chosen: string[];
   onChange: (advisers: string[]) => void;
 }) {
-  const [others, setOthers] = useState<Agent[]>([]);
-  useEffect(() => {
-    let current = true;
-    agentsClient.list().then(
-      (agents) =>
-        current && setOthers(agents.filter((agent) => agent.id !== self)),
-      () => undefined,
-    );
-    return () => {
-      current = false;
-    };
-  }, [self]);
-  if (!others.length) return null;
+  const note = "keeps its own permissions and can make changes.";
+  const only = others.length === 1 ? others[0] : undefined;
   return (
-    <fieldset className="agent-field agent-advisers">
-      <legend>Can ask for advice</legend>
+    <fieldset className="agent-advisers">
+      <legend>Other Agents</legend>
       {others.map((agent) => (
         <label key={agent.id}>
+          <AgentFace agent={agent} size={28} />
+          <span>
+            Let {name} ask for advice from @{agent.handle}
+            {(only || chosen.includes(agent.id)) && (
+              <small>
+                {agent.name} {note} Only the lead Agent can ask for advice.
+              </small>
+            )}
+          </span>
           <input
             type="checkbox"
             checked={chosen.includes(agent.id)}
@@ -119,58 +145,24 @@ function Advisers({
               )
             }
           />
-          {agent.name}
         </label>
       ))}
+      {!only && !others.some((agent) => chosen.includes(agent.id)) && (
+        <p className="agent-hint">
+          An Agent you ask {note} Only the lead Agent can ask for advice.
+        </p>
+      )}
     </fieldset>
   );
 }
 
-/** An Agent's settings: who it is, what it is told, and what it runs with. */
-export function ProfileForm({
-  agent,
-  onSaved,
-  initial,
-  above,
-  onEdit,
+function RunsWith({
+  draft,
+  onChange,
 }: {
-  /** Told what differs from the saved profile after each edit. */
-  onEdit?: (changes: AgentChanges) => void;
-  /** null creates one. */
-  agent: Agent | null;
-  /** A proposed profile to review; none of it is saved until the person saves. */
-  initial?: AgentChanges;
-  /** Shown before the fields. */
-  above?: ReactNode;
-  onSaved?: ((saved: AgentSaved) => void) | undefined;
+  draft: Draft;
+  onChange: (edit: Partial<Draft>) => void;
 }) {
-  const [saved, setSaved] = useState(() => draftOfAgent(agent));
-  const [draft, setDraft] = useState<Draft>(() => ({
-    ...saved,
-    ...Object.fromEntries(
-      TEXT_FIELDS.flatMap((field) =>
-        initial?.[field] === undefined ? [] : [[field, initial[field]]],
-      ),
-    ),
-    ...initial?.runs_with,
-  }));
-  const [saving, setSaving] = useState(false);
-  const [failure, setFailure] = useState<FailureDescription | null>(null);
-  const [automations, setAutomations] = useState<string[]>([]);
-  const [kept, setKept] = useState<string | null>(null);
-  const id = agent?.id;
-  useEffect(() => {
-    if (!id) return;
-    let current = true;
-    agentsClient.automations(id).then(
-      (names) => current && setAutomations(names),
-      () => undefined,
-    );
-    return () => {
-      current = false;
-    };
-  }, [id]);
-
   const catalog = useHarnessCatalog();
   const client = useChatClient();
   const [options, setOptions] = useState<HarnessOptions | null>(null);
@@ -186,125 +178,13 @@ export function ProfileForm({
   }, [client, draft.harness]);
   const models =
     options?.harness_id === draft.harness ? options.models : undefined;
-
-  const set = (patch: Partial<Draft>) => {
-    const next = { ...draft, ...patch };
-    setDraft(next);
-    onEdit?.(changesFrom(saved, next));
-  };
-  const changes = changesFrom(saved, draft);
-  const dirty = Object.keys(changes).length > 0;
-  // These reach the Automations too; the rest is the person's own.
-  const shared =
-    "name" in changes || "instructions" in changes || "runs_with" in changes;
-
-  const save = () => {
-    setSaving(true);
-    setFailure(null);
-    const sent = agent
-      ? agentsClient.update(agent.id, changes)
-      : agentsClient.create({
-          ...changes,
-          name: draft.name,
-          runs_with: { harness: draft.harness, model: draft.model },
-        });
-    sent.then(
-      (result) => {
-        setSaving(false);
-        const next = draftOfAgent(result.agent);
-        setSaved(next);
-        setDraft(next);
-        setKept(result.automations.length ? result.unattended_kept : null);
-        onSaved?.(result);
-      },
-      (error: unknown) => {
-        setSaving(false);
-        setFailure(describeFailure(error, "save the profile"));
-      },
-    );
-  };
-
   return (
-    <form
-      className="agent-fields"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (draft.name.trim() && dirty && !saving) save();
-      }}
-    >
-      {above}
-      {failure && <FailureAlert size="compact" failure={failure} />}
-      {agent?.handle_ambiguous && (
-        <Alert tone="attention" size="compact">
-          <AlertDescription>
-            Another Agent also uses @{agent.handle}. Change one of them.
-          </AlertDescription>
-        </Alert>
-      )}
-      <Field label="Name">
-        {(field) => (
-          <Input
-            id={field}
-            value={draft.name}
-            onChange={(event) => set({ name: event.target.value })}
-          />
-        )}
-      </Field>
-      {agent && (
-        <Field label="Handle" hint="Used to mention this Agent.">
-          {(field) => (
-            <Input
-              id={field}
-              value={draft.handle}
-              onChange={(event) => set({ handle: event.target.value })}
-            />
-          )}
-        </Field>
-      )}
-      <Field label="Avatar" hint="An emoji or two letters.">
-        {(field) => (
-          <Input
-            id={field}
-            value={draft.avatar}
-            onChange={(event) => set({ avatar: event.target.value })}
-          />
-        )}
-      </Field>
-      <Field label="Description">
-        {(field) => (
-          <Input
-            id={field}
-            value={draft.description}
-            onChange={(event) => set({ description: event.target.value })}
-          />
-        )}
-      </Field>
-      <Field label="Instructions">
-        {(field) => (
-          <Textarea
-            id={field}
-            value={draft.instructions}
-            onChange={(event) => set({ instructions: event.target.value })}
-          />
-        )}
-      </Field>
-      <Field
-        label="Preferences"
-        hint="For your own Chats. Automations don’t see these."
-      >
-        {(field) => (
-          <Textarea
-            id={field}
-            value={draft.preferences}
-            onChange={(event) => set({ preferences: event.target.value })}
-          />
-        )}
-      </Field>
+    <div className="agent-pair">
       <Field label="Runs with">
         {(field) => (
           <Select
             value={draft.harness}
-            onValueChange={(harness) => set({ harness, model: null })}
+            onValueChange={(harness) => onChange({ harness, model: null })}
           >
             <SelectTrigger id={field}>
               <SelectValue />
@@ -324,7 +204,7 @@ export function ProfileForm({
           <Select
             value={draft.model ?? DEFAULT_MODEL}
             onValueChange={(model) =>
-              set({ model: model === DEFAULT_MODEL ? null : model })
+              onChange({ model: model === DEFAULT_MODEL ? null : model })
             }
           >
             <SelectTrigger id={field}>
@@ -347,16 +227,247 @@ export function ProfileForm({
           </Select>
         )}
       </Field>
-      {agent && (
-        <Advisers
-          self={agent.id}
-          chosen={draft.advisers}
-          onChange={(advisers) => set({ advisers })}
-        />
+    </div>
+  );
+}
+
+/** What is true today of what an Agent may reach. None of it is saved here. */
+function Reach({ harness }: { harness: string }) {
+  const catalog = useHarnessCatalog();
+  const name = catalog.find((entry) => entry.id === harness)?.name ?? harness;
+  return (
+    <div className="agent-rules">
+      <p className="agent-rule">
+        <DesktopIcon name="ShieldCheck" />
+        <span>Permissions</span>
+        <small>{name} settings</small>
+      </p>
+      <div className="agent-rule-more">
+        <Disclosure
+          label={
+            <span className="agent-rule-label">
+              <DesktopIcon name="BookOpen" />
+              <span>Workspace and skills</span>
+              <small>All of ticketd</small>
+            </span>
+          }
+        >
+          <p className="agent-hint">
+            This Agent can find anything you can open in this ticketd workspace.
+            Only skills enabled in {name} and the Project are available. Files
+            and connected apps keep their existing permissions.
+          </p>
+        </Disclosure>
+      </div>
+    </div>
+  );
+}
+
+const slug = (name: string) => name.trim().toLowerCase().replace(/\s+/g, "-");
+
+/**
+ * An Agent's settings: who it is and what it is told, what it runs with, or all
+ * of it for a new one.
+ */
+export function ProfileForm({
+  agent,
+  agents,
+  form,
+  section,
+  onSaved,
+  onCancel,
+  onEdit,
+}: {
+  /** null creates one. */
+  agent: Agent | null;
+  agents: readonly Agent[];
+  form: ProfileDraft;
+  section: "profile" | "access" | "new";
+  onSaved?: ((saved: AgentSaved) => void) | undefined;
+  onCancel: () => void;
+  /** Told what differs from the saved profile after each edit. */
+  onEdit?: ((changes: AgentChanges) => void) | undefined;
+}) {
+  const apps = useHarnessCatalog();
+  const [saving, setSaving] = useState(false);
+  const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const [automations, setAutomations] = useState<string[]>([]);
+  const [kept, setKept] = useState<string | null>(null);
+  const id = agent?.id;
+  useEffect(() => {
+    if (!id) return;
+    let current = true;
+    agentsClient.automations(id).then(
+      (names) => current && setAutomations(names),
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+  }, [id]);
+
+  const { draft, changes, dirty } = form;
+  const set = (edit: Partial<Draft>) => {
+    const next = form.set(edit);
+    onEdit?.(next);
+  };
+  const others = agents.filter((other) => other.id !== id);
+  const handle = draft.handle.trim().toLowerCase();
+  const handleError = /[\s@]/.test(draft.handle)
+    ? "Remove spaces and @."
+    : handle &&
+        others.some((other) => other.handle.toLowerCase() === handle) &&
+        "handle" in changes
+      ? "That handle is taken."
+      : undefined;
+  // These reach the Automations too; the rest is the person's own.
+  const shared =
+    "name" in changes || "instructions" in changes || "runs_with" in changes;
+  const blocked = !draft.name.trim() || Boolean(handleError) || saving;
+  const chatApp =
+    apps.find((entry) => entry.id === draft.harness)?.name ?? draft.harness;
+  const ready = !blocked && (section === "new" || dirty);
+
+  const save = () => {
+    setSaving(true);
+    setFailure(null);
+    const sent = agent
+      ? agentsClient.update(agent.id, changes)
+      : agentsClient.create({
+          ...changes,
+          name: draft.name,
+          runs_with: { harness: draft.harness, model: draft.model },
+        });
+    sent.then(
+      (result) => {
+        setSaving(false);
+        form.done(result.agent);
+        setKept(result.automations.length ? result.unattended_kept : null);
+        onSaved?.(result);
+      },
+      (error: unknown) => {
+        setSaving(false);
+        setFailure(describeFailure(error, "save the profile"));
+      },
+    );
+  };
+
+  return (
+    <form
+      className="agent-profile-form"
+      data-section={section}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (ready) save();
+      }}
+    >
+      {failure && <FailureAlert size="compact" failure={failure} />}
+      {agent?.handle_ambiguous && (
+        <Alert tone="attention" size="compact">
+          <AlertDescription>
+            Another Agent also uses @{agent.handle}. Change one of them.
+          </AlertDescription>
+        </Alert>
       )}
-      {shared && automations.length > 0 && (
-        <p className="agent-hint" role="status">
-          Also changes {automations.join(", ")} from its next run.
+      {section !== "access" && (
+        <>
+          <AvatarChoices
+            id={id ?? ""}
+            avatar={draft.avatar}
+            preview={section === "new"}
+            onPick={(avatar) => set({ avatar })}
+          />
+          <div className="agent-pair">
+            <Field label="Name">
+              {(field) => (
+                <Input
+                  id={field}
+                  value={draft.name}
+                  onChange={(event) => set({ name: event.target.value })}
+                />
+              )}
+            </Field>
+            <Field
+              label="Unique handle"
+              hint="Leave out the @."
+              error={handleError}
+            >
+              {(field, noteId) => (
+                <Input
+                  id={field}
+                  value={draft.handle}
+                  placeholder={agent ? undefined : slug(draft.name)}
+                  aria-describedby={noteId}
+                  aria-invalid={handleError ? true : undefined}
+                  onChange={(event) => set({ handle: event.target.value })}
+                />
+              )}
+            </Field>
+          </div>
+          <Field label="Short description">
+            {(field) => (
+              <Input
+                id={field}
+                value={draft.description}
+                onChange={(event) => set({ description: event.target.value })}
+              />
+            )}
+          </Field>
+          <Field label="Instructions">
+            {(field) => (
+              <div className="agent-instructions">
+                <Textarea
+                  id={field}
+                  value={draft.instructions}
+                  onChange={(event) =>
+                    set({ instructions: event.target.value })
+                  }
+                />
+              </div>
+            )}
+          </Field>
+          <Field
+            label="Preferences"
+            hint="For your own Chats. Automations don’t see these."
+          >
+            {(field, noteId) => (
+              <Textarea
+                id={field}
+                aria-describedby={noteId}
+                value={draft.preferences}
+                onChange={(event) => set({ preferences: event.target.value })}
+              />
+            )}
+          </Field>
+        </>
+      )}
+      {section !== "profile" && <RunsWith draft={draft} onChange={set} />}
+      {section === "access" && (
+        <>
+          <Reach harness={draft.harness} />
+          {others.length > 0 && (
+            <Advisers
+              name={draft.name}
+              others={others}
+              chosen={draft.advisers}
+              onChange={(advisers) => set({ advisers })}
+            />
+          )}
+          {automations.length > 0 && (
+            <p className="agent-impact">
+              <DesktopIcon name="Workflow" />
+              <span>
+                Also used by <b>{automations.join(", ")}</b>. Changes apply to
+                future runs.
+              </span>
+            </p>
+          )}
+        </>
+      )}
+      {section === "new" && (
+        <p className="agent-hint">
+          Can look up records you can read in this workspace. New Chats use{" "}
+          {chatApp} settings.
         </p>
       )}
       {kept && (
@@ -366,10 +477,30 @@ export function ProfileForm({
           </AlertDescription>
         </Alert>
       )}
-      <div>
-        <Button type="submit" disabled={!draft.name.trim() || !dirty || saving}>
-          {agent ? "Save" : "Create"}
+      <div className="agent-form-end">
+        <Button type="submit" size="compact" disabled={!ready}>
+          Save profile
         </Button>
+        <Button
+          type="button"
+          variant="ghost-foreground"
+          size="compact"
+          onClick={onCancel}
+        >
+          Cancel
+        </Button>
+        {section === "profile" && dirty && (
+          <p className="agent-save-note" role="status">
+            Unsaved changes
+            {shared &&
+              automations.length > 0 &&
+              ` · Applies to ${
+                automations.length === 1
+                  ? automations[0]
+                  : plural(automations.length, "Automation")
+              }`}
+          </p>
+        )}
       </div>
     </form>
   );

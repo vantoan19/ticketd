@@ -7,18 +7,17 @@ import {
 } from "@/features/agents/reads";
 import { useChatFeature, useChatList } from "@/features/chats/use-chats";
 import { useAgentChecks } from "@/features/settings/agent-checks";
-import { useRead } from "@/lib/workspace-reads";
+import { skip, useRead } from "@/lib/workspace-reads";
 
 const NONE: ReadonlyMap<string, AgentActivity> = new Map();
 
-/** The saved Agents with what each is doing now, kept current as Chats change. */
-export function useAgentActivity() {
+/** The saved Agents, their Chats and what they were asked, kept current as Chats change. */
+export function useAgentReads() {
   const agents = useRead(agentsRead, null);
-  const agentChats = useRead(agentChatsRead, null);
-  const work = useRead(agentWorkRead, null);
-  const chats = useChatList("active", true);
-  // Reads the Chat apps once; the Settings pages and New Chat keep them fresh.
-  const { checks } = useAgentChecks({ readOnShow: false });
+  // Nobody to look up: a Workspace without Agents asks for nothing more.
+  const asked = agents.value?.length ? null : skip;
+  const agentChats = useRead(agentChatsRead, asked);
+  const work = useRead(agentWorkRead, asked);
 
   // A question's state and an Agent's Chats follow Chat events, not Workspace writes.
   const { revision } = useChatFeature();
@@ -29,6 +28,15 @@ export function useAgentActivity() {
     void retryChats();
     void retryWork();
   }, [revision, retryChats, retryWork]);
+  return { agents, agentChats, work };
+}
+
+/** The saved Agents with what each is doing now. */
+export function useAgentActivity() {
+  const { agents, agentChats, work } = useAgentReads();
+  const chats = useChatList("active", true);
+  // Reads the Chat apps once; the Settings pages and New Chat keep them fresh.
+  const { checks } = useAgentChecks({ readOnShow: false });
 
   const activity = useMemo(
     () =>
@@ -53,12 +61,14 @@ export function useAgentActivity() {
     agentChats: agentChats.value,
     activity,
     /** The lists are known; before that a row says nothing about what it does. */
-    known: !!agentChats.value && !!work.value && (chats?.known ?? false),
+    known:
+      agents.value?.length === 0 ||
+      (!!agentChats.value && !!work.value && (chats?.known ?? false)),
     failure,
     chatsFailure: chats?.error ?? null,
     retry: () => {
-      void retryChats();
-      void retryWork();
+      void agentChats.retry();
+      void work.retry();
       chats?.retry();
     },
   };

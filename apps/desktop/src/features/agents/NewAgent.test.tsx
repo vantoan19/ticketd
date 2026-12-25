@@ -98,13 +98,22 @@ const openNewAgent = async () => {
   );
   fireEvent.click(await screen.findByRole("button", { name: "New Agent" }));
 };
+const review = () =>
+  fireEvent.click(screen.getByRole("button", { name: "Review profile" }));
+/** Writes the job on the start page. */
+const describe = async (job: string) =>
+  fireEvent.change(await screen.findByLabelText("What should your Agent do?"), {
+    target: { value: job },
+  });
 const value = (label: string) =>
   (screen.getByLabelText(label) as HTMLInputElement).value;
 const saves = () => bridge.calls.filter(([name]) => name === "agent_create");
 
-test("a template fills the editable profile and saves only on Create", async () => {
+test("a template fills the editable profile and saves only on Save", async () => {
   await openNewAgent();
-  fireEvent.click(await screen.findByRole("button", { name: "Reviewer" }));
+  fireEvent.click(await screen.findByRole("radio", { name: "Template" }));
+  await screen.findByRole("radio", { name: /Reviewer/ });
+  review();
 
   expect(value("Name")).toBe("Reviewer");
   expect(value("Instructions")).toBe("Challenge ambiguity.");
@@ -113,7 +122,7 @@ test("a template fills the editable profile and saves only on Create", async () 
   fireEvent.change(screen.getByLabelText("Instructions"), {
     target: { value: "Challenge retries." },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Create" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save profile" }));
 
   await waitFor(() =>
     expect(saves()).toEqual([
@@ -135,13 +144,8 @@ test("a template fills the editable profile and saves only on Create", async () 
 
 test("describing the job drafts in a Chat, and the draft is reviewed before it is saved", async () => {
   await openNewAgent();
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Describe the job" }),
-  );
-  fireEvent.change(await screen.findByRole("textbox"), {
-    target: { value: "Catch double charges" },
-  });
-  const send = screen.getByRole("button", { name: "Start Chat" });
+  await describe("Catch double charges");
+  const send = screen.getByRole("button", { name: "Draft in Chat" });
   await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
   fireEvent.click(send);
 
@@ -170,29 +174,29 @@ test("describing the job drafts in a Chat, and the draft is reviewed before it i
 
 test("typed words and the drafting Chat stay until the Agent is created or discarded", async () => {
   await openNewAgent();
-  fireEvent.change(await screen.findByLabelText("Name"), {
+  await describe("Catch double charges");
+  const send = screen.getByRole("button", { name: "Draft in Chat" });
+  await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(send);
+  await waitFor(() => expect(client.created).toHaveLength(1));
+
+  fireEvent.click(screen.getByRole("button", { name: "Back to the profile" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Manual" }));
+  review();
+  fireEvent.change(screen.getByLabelText("Name"), {
     target: { value: "Ledger" },
   });
   fireEvent.change(screen.getByLabelText("Instructions"), {
     target: { value: "Check totals." },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Describe the job" }));
-  fireEvent.change(await screen.findByRole("textbox"), {
-    target: { value: "Catch double charges" },
-  });
-  const send = screen.getByRole("button", { name: "Start Chat" });
-  await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
-  fireEvent.click(send);
-  await waitFor(() => expect(client.created).toHaveLength(1));
 
   // Leaving Agents altogether, then coming back.
   cleanup();
   await openNewAgent();
   expect(value("Name")).toBe("Ledger");
   expect(value("Instructions")).toBe("Check totals.");
-  expect(screen.getByRole("button", { name: "Back to the Chat" })).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("button", { name: "Discard" }));
-  expect(value("Name")).toBe("");
-  expect(screen.getByRole("button", { name: "Describe the job" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByLabelText("Name")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
 });

@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ChangeHistory } from "@/features/agents/ChangeHistory";
+import { useRevisions } from "@/features/agents/revisions";
 import { Suggestions } from "@/features/agents/Suggestions";
 import type { Proposal } from "@/features/agents/proposals-client";
 
@@ -74,9 +75,9 @@ test("a suggestion shows now, suggested and the Automations it reaches, and acce
   expect(screen.getByText("Look for duplicate charges.")).toBeTruthy();
   expect(screen.getByText("You asked twice.")).toBeTruthy();
   expect(
-    screen.getByText("Also changes Morning triage from the next run."),
+    screen.getByText("Applies to new Chats and Morning triage."),
   ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply change" }));
 
   await waitFor(() => expect(onDecided).toHaveBeenCalled());
   expect(sent("proposal_accept")).toEqual([{ id: "p1", seen: "seen-1" }]);
@@ -124,10 +125,22 @@ test("a suggested schedule says it arrives switched off", async () => {
 
   expect(await screen.findByText("Every 2 hours")).toBeTruthy();
   expect(screen.getByText("Run Scout in /work")).toBeTruthy();
-  expect(
-    screen.getByText("It arrives switched off. Switch it on in Automations."),
-  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Add switched off" })).toBeTruthy();
 });
+
+function History() {
+  const history = useRevisions("a1");
+  return (
+    <ChangeHistory
+      open
+      onOpenChange={() => {}}
+      targetId="a1"
+      history={history}
+      current={profile("Look for duplicate charges.")}
+      names={names}
+    />
+  );
+}
 
 test("history restores the chosen earlier version", async () => {
   bridge.revisions = [
@@ -138,10 +151,12 @@ test("history restores the chosen earlier version", async () => {
       replaced_at: "2026-12-22T10:00:00.000Z",
     },
   ];
-  render(<ChangeHistory targetId="a1" names={names} onRestored={() => {}} />);
+  render(<History />);
 
-  expect(await screen.findByText(/Before an accepted suggestion/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Earliest kept version/ }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Restore this version" }));
 
   await waitFor(() => expect(sent("revision_restore")).toEqual([{ id: "r1" }]));
 });

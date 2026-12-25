@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { History } from "@/lib/icons";
 import { IconButton } from "@/components/ui/icon-button";
-import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { ChangeHistory } from "@/features/agents/ChangeHistory";
+import { useRevisions } from "@/features/agents/revisions";
 import type { Names } from "@/features/agents/change-lines";
-import { proposalsClient } from "@/features/agents/proposals-client";
-import { useOnWorkspaceChange } from "@/lib/workspace-change";
+import type { ProposedChange } from "@/features/agents/proposals-client";
+import { automationsClient, definitionOf } from "@/features/automations/client";
 
 /**
  * The way back from accepted suggestions to an Automation's earlier settings,
@@ -18,35 +18,35 @@ export function AutomationHistory({
   automationId: string;
   names: Names;
 }) {
-  const [some, setSome] = useState(false);
-  const [open, setOpen] = useState(false);
-  const load = useCallback(() => {
-    // The button is all this decides; the sheet reports its own failures.
-    proposalsClient.revisions(automationId).then(
-      (found) => setSome(found.length > 0),
-      () => setSome(false),
-    );
-  }, [automationId]);
-  useEffect(load, [load]);
-  useOnWorkspaceChange(load);
-  if (!some) return null;
+  const history = useRevisions(automationId);
+  const [current, setCurrent] = useState<ProposedChange | null>(null);
+  if (!history.revisions.length) return null;
+  const open = () =>
+    // Read when asked for: the editor may hold unsaved words until then.
+    void automationsClient.automations().then((all) => {
+      const found = all.find((item) => item.id === automationId);
+      if (found)
+        setCurrent({
+          kind: "automation",
+          automation_id: automationId,
+          definition: definitionOf(found),
+        });
+    });
   return (
     <>
-      <IconButton label="History" onClick={() => setOpen(true)}>
+      <IconButton label="History" onClick={open}>
         <History aria-hidden />
       </IconButton>
-      <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent aria-describedby={undefined}>
-          <SheetTitle className="sr-only">Automation history</SheetTitle>
-          <div className="agent-form">
-            <ChangeHistory
-              targetId={automationId}
-              names={names}
-              onRestored={() => setOpen(false)}
-            />
-          </div>
-        </SheetContent>
-      </Sheet>
+      {current && (
+        <ChangeHistory
+          open
+          onOpenChange={(next) => !next && setCurrent(null)}
+          targetId={automationId}
+          history={history}
+          current={current}
+          names={names}
+        />
+      )}
     </>
   );
 }

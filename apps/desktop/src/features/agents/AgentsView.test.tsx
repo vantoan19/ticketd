@@ -189,12 +189,12 @@ test("the first words of a Home Chat show saved memory and leave out what is unt
   expect(client.created[0]?.home).toMatchObject({ excluded: [memory.id] });
 });
 
-test("the profile control shows Runs with and names the Automations a save reaches", async () => {
+test("the profile shows Runs with and names the Automations a save reaches", async () => {
   show();
   await editScout();
 
-  expect(await screen.findByLabelText("Runs with")).toBeTruthy();
-  expect(screen.queryByText(/Also changes/)).toBeNull();
+  expect(await screen.findByLabelText("Instructions")).toBeTruthy();
+  expect(screen.queryByText(/Applies to/)).toBeNull();
   await waitFor(() =>
     expect(bridge.calls.map(([command]) => command)).toContain(
       "automation_agent_list",
@@ -204,9 +204,13 @@ test("the profile control shows Runs with and names the Automations a save reach
     target: { value: "Be briefer." },
   });
   expect(
-    await screen.findByText("Also changes Morning triage from its next run."),
+    await screen.findByText("Unsaved changes · Applies to Morning triage"),
   ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  // Access edits the same profile and names the Automation before any edit.
+  fireEvent.click(screen.getByRole("tab", { name: "Access" }));
+  expect(await screen.findByLabelText("Runs with")).toBeTruthy();
+  expect(screen.getByText("Morning triage")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Save profile" }));
 
   await waitFor(() =>
     expect(bridge.calls).toContainEqual([
@@ -248,14 +252,12 @@ test("the profile saves which Agents it may ask for advice", async () => {
   show();
   await editScout();
 
-  const advisers = await screen.findByRole("group", {
-    name: "Can ask for advice",
-  });
-  fireEvent.click(within(advisers).getByRole("checkbox", { name: "Payments" }));
-  expect(
-    within(advisers).queryByRole("checkbox", { name: "Scout" }),
-  ).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(await screen.findByRole("tab", { name: "Access" }));
+  const advisers = await screen.findByRole("group", { name: "Other Agents" });
+  // Everyone but Scout, whose profile this is.
+  expect(within(advisers).getAllByRole("checkbox")).toHaveLength(1);
+  fireEvent.click(within(advisers).getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Save profile" }));
 
   await waitFor(() =>
     expect(bridge.calls).toContainEqual([
@@ -285,7 +287,7 @@ test("a waiting suggestion is offered above the Agents and opens for review", as
   fireEvent.click(await screen.findByRole("button", { name: "1 suggestion" }));
 
   expect(
-    await screen.findByRole("heading", { name: "Change Scout" }),
+    await screen.findByRole("heading", { name: "Update instructions" }),
   ).toBeTruthy();
 });
 

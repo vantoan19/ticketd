@@ -8,13 +8,17 @@ import {
   scheduleText,
   textInWords,
 } from "@/features/automations/automation-text";
+import { FACE_CHOICES } from "@/features/agents/faces";
 import type { ProposedChange } from "@/features/agents/proposals-client";
 
 /** One setting in words. */
 export type Line = { label: string; text: string };
 
 /** How IDs read; an unknown one is shown as it is. */
-export type Names = { agent: (id: string) => string };
+export type Names = {
+  agent: (id: string) => string;
+  harness?: (id: string) => string;
+};
 
 const PROFILE = [
   ["name", "Name"],
@@ -102,13 +106,21 @@ export function changeLines(change: ProposedChange, names: Names): Line[] {
   if (change.kind === "agent") {
     const lines: Line[] = PROFILE.flatMap(([field, label]) => {
       const text = change.changes[field];
-      return typeof text === "string" ? [{ label, text }] : [];
+      if (typeof text !== "string") return [];
+      const face = FACE_CHOICES.find(({ key }) => key === text);
+      return [{ label, text: field === "avatar" && face ? face.label : text }];
     });
     const runsWith = change.changes.runs_with;
     if (runsWith)
       lines.push({
         label: "Runs with",
-        text: `${runsWith.harness} · ${runsWith.model ?? "default model"}`,
+        text: `${names.harness?.(runsWith.harness) ?? runsWith.harness} · ${runsWith.model ?? "default model"}`,
+      });
+    const advisers = change.changes.advisers;
+    if (advisers)
+      lines.push({
+        label: "Can ask",
+        text: advisers.map(names.agent).join(", ") || "Nobody",
       });
     return lines;
   }

@@ -10,14 +10,9 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { useRecentFirst } from "@/components/layout/use-folded-rows";
 import { agentActivity } from "@/features/agents/activity";
 import { AgentFace } from "@/features/agents/AgentFace";
-import {
-  agentChatsRead,
-  agentsRead,
-  agentWorkRead,
-} from "@/features/agents/reads";
 import type { AgentRoute } from "@/features/agents/route";
+import { useAgentReads } from "@/features/agents/use-activity";
 import { useChatList } from "@/features/chats/use-chats";
-import { useRead } from "@/lib/workspace-reads";
 import "@/features/agents/agents.css";
 
 const SHOWN = 3;
@@ -33,17 +28,16 @@ export function SidebarAgents({
   onOpen: (route: AgentRoute) => void;
   onOpenDirectory: () => void;
 }) {
-  const agents = useRead(agentsRead, null).value ?? [];
-  const agentChats = useRead(agentChatsRead, null).value ?? [];
-  const work = useRead(agentWorkRead, null).value ?? [];
+  const reads = useAgentReads();
+  const agents = reads.agents.value ?? [];
   const chats = useChatList("active", true);
   const recentFirst = useRecentFirst();
   if (agents.length === 0) return null;
   const activity = agentActivity({
     agents,
-    agentChats,
+    agentChats: reads.agentChats.value ?? [],
     chats: chats?.chats ?? [],
-    work,
+    work: reads.work.value ?? [],
     unavailable: new Map(),
   });
   const open = current?.page === "home" ? current.agentId : null;
