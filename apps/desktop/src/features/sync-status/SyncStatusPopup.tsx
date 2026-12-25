@@ -337,7 +337,13 @@ export function SyncStatusPopup({
           leaveCard();
         }}
       >
-        <div className="sync-status-panel" hidden={narrow && !!active}>
+        <div
+          className="sync-status-panel"
+          // Kept in layout under a narrow card, so the card sits where the list began.
+          data-covered={(narrow && !!active) || undefined}
+          aria-hidden={(narrow && !!active) || undefined}
+          inert={narrow && !!active}
+        >
           <header className="sync-status-header">
             {label === "Syncing…" ? (
               <LoaderCircle size={14} aria-hidden="true" data-spinning="" />

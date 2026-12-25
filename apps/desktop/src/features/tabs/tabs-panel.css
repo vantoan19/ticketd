@@ -278,6 +278,35 @@
   outline-offset: -2px;
 }
 
+/* The way back to the Chat, where the panel covers it. */
+.tph-return {
+  display: flex;
+  align-self: center;
+  margin-right: 8px;
+}
+
+.tph-return [data-slot="return-crumb"] > button {
+  height: 28px;
+  min-height: 28px;
+  padding-inline: 6px;
+}
+
+@media (max-width: 480px) {
+  .tph {
+    padding-inline: 6px;
+  }
+}
+
+@media (max-width: 440px) {
+  .tph-return {
+    margin-right: 0;
+  }
+
+  .tph-return .ui-return-crumb-origin {
+    max-width: 27vw;
+  }
+}
+
 .tph-actions {
   flex: none;
   display: inline-flex;

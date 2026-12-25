@@ -231,7 +231,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("the legend is one row inside the canvas naming only the kinds drawn; zoom steps and Fit stays at 100%", () => {
+test("the legend is one row inside the canvas naming only the kinds drawn; zoom steps and Fit zooms out to the lowest zoom", () => {
   const view = render(
     <ContextGraphCanvas
       edges={[
@@ -269,9 +269,9 @@ test("the legend is one row inside the canvas naming only the kinds drawn; zoom 
     expect.anything(),
   );
   fireEvent.click(within(zoom).getByRole("button", { name: "Fit to view" }));
-  // Fit never goes below 100%: cards stay legible and the person pans.
+  // Fit zooms out to fit, but never past the controls' lowest zoom.
   expect(instance.fitView).toHaveBeenCalledWith(
-    expect.objectContaining({ minZoom: 1 }),
+    expect.objectContaining({ minZoom: 0.5, maxZoom: 1 }),
   );
 });
 

@@ -780,6 +780,12 @@
 :where([data-width~="max-600"]) .bulk-bar > .bulk-count {
   padding-inline: 0 4px;
 }
+/* Without their words the actions are 30px wide. */
+:where([data-width~="max-600"])
+  .bulk-bar
+  [data-slot="dropdown-menu-trigger"].ui-button {
+  min-width: 30px;
+}
 
 .ticket-list-overlays {
   position: absolute;

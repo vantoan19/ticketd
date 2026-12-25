@@ -186,3 +186,8 @@
   > .ui-button[data-state="open"]:not(:hover) {
   background: transparent;
 }
+
+/* A narrow ticket header keeps its parts 4px apart. */
+.ticket-detail[data-width~="max-519"] .detail-header.ui-pane-header {
+  gap: 4px;
+}
