@@ -1,15 +1,10 @@
 // @vitest-environment jsdom
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactAttempt } from "@/lib/api/artifact-attempts";
 import type { ArtifactView } from "@/lib/api/artifacts";
+import { renderWithReads } from "@/test/render-with-reads";
 import { DesignBoard } from "../design/DesignViewer";
 import type { FrameState } from "../design/design-model";
 import { VersionHistory } from "../history/VersionHistory";
@@ -84,7 +79,7 @@ function notSaved() {
         }
       : null;
   });
-  render(
+  renderWithReads(
     <AttemptStage attempt={attempt} view={view} outline {...actions}>
       <p>Current</p>
     </AttemptStage>,
@@ -93,6 +88,13 @@ function notSaved() {
 }
 
 describe("a Design while it is written", () => {
+  // jsdom has no layout, and the places are drawn once the canvas has a size.
+  beforeEach(() => {
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1000);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(700);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
   it("keeps every screen's place when one arrives", () => {
     const at = (hash: string) => ({ file: "index.html", query: "", hash });
     const design = {
@@ -120,7 +122,7 @@ describe("a Design while it is written", () => {
       [...document.querySelectorAll(".design-places > li")].map(
         (place) => place.textContent,
       );
-    const { rerender } = render(board({ Bag: "writing" }));
+    const { rerender } = renderWithReads(board({ Bag: "writing" }));
     const before = places();
     expect(before).toHaveLength(3);
     rerender(board({ Bag: "missing", Payment: "writing" }));
@@ -146,8 +148,8 @@ describe("a version that wasn’t saved", () => {
     const dialog = await screen.findByRole("dialog");
     expect(asked).not.toContain("discard_artifact_attempt");
     fireEvent.click(
-      [...dialog.querySelectorAll("button")].find(
-        (button) => button.textContent === "Discard v4",
+      [...dialog.querySelectorAll("button")].find((button) =>
+        button.textContent.startsWith("Discard v4"),
       )!,
     );
     await waitFor(() => expect(asked).toContain("discard_artifact_attempt"));
@@ -245,9 +247,9 @@ describe("version history", () => {
         onClose={() => {}}
       />
     );
-    const { rerender } = render(history(null));
+    const { rerender } = renderWithReads(history(null));
     await screen.findByText("Not finished");
-    screen.getByRole("button", { name: /^Approve v3/ });
+    await screen.findByRole("button", { name: /^Approve v3/ });
     rerender(history("attempt"));
     expect(screen.queryByRole("button", { name: /^Approve v/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Restore v/ })).toBeNull();
