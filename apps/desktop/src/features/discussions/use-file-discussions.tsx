@@ -333,7 +333,7 @@ export function useFileDiscussions({
               </Button>
               <Button
                 type="button"
-                variant="ghost"
+                variant="edge"
                 size="control"
                 onClick={() => move(item, WHOLE)}
               >
