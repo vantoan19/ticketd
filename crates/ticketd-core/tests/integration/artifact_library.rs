@@ -419,3 +419,29 @@ fn archive_favorite_and_notes_cross_two_desktops() {
     let artifact = studio.artifact(&saved.id, None).unwrap();
     assert!(!artifact.archived && !artifact.favorite);
 }
+
+#[test]
+fn a_time_bound_means_the_same_moment_however_it_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = open(dir.path());
+    save(&mut workspace, dir.path(), "One");
+    let changed = list(&workspace, query())[0].changed_at.clone();
+    let second = format!("{}Z", &changed[..19]);
+    let elsewhere = chrono::DateTime::parse_from_rfc3339(&second)
+        .unwrap()
+        .with_timezone(&chrono::FixedOffset::east_opt(7 * 3600).unwrap())
+        .to_rfc3339();
+
+    for bound in [&second, &elsewhere, &changed[..10].to_owned()] {
+        let since = ArtifactLibraryQuery {
+            changed_since: Some(bound.clone()),
+            ..query()
+        };
+        let until = ArtifactLibraryQuery {
+            changed_until: Some(bound.clone()),
+            ..query()
+        };
+        assert_eq!(list(&workspace, since).len(), 1, "since {bound}");
+        assert_eq!(list(&workspace, until).len(), 1, "until {bound}");
+    }
+}

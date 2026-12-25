@@ -1,6 +1,13 @@
 import { expect, test } from "vitest";
 import type { ArtifactOlderGroup } from "@/lib/api/artifact-organize";
-import { choiceOf, draftOf, moveRow, ready, versionLabel } from "./older-draft";
+import {
+  choiceOf,
+  currentFiles,
+  draftOf,
+  moveRow,
+  ready,
+  versionLabel,
+} from "./older-draft";
 import { olderGroup } from "./test-fixtures";
 
 const group: ArtifactOlderGroup = olderGroup();
@@ -31,4 +38,23 @@ test("one File is not a group", () => {
   const draft = draftOf(group);
   draft.rows[1]!.chosen = false;
   expect(ready(draft)).toBe(false);
+});
+
+test("current holds the newest File of every member", () => {
+  const steps = ["report.pdf", "report.pptx", "report.pdf"].map(
+    (name, index) => ({
+      filename: `${index} ${name}`,
+      member: {
+        name,
+        role: "file",
+        file_id: `file-${index}`,
+        revision_id: `revision-${index}`,
+      },
+    }),
+  );
+  const many = { ...group, steps };
+  expect(currentFiles(many, draftOf(many))).toEqual([
+    "2 report.pdf",
+    "1 report.pptx",
+  ]);
 });
