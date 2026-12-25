@@ -1732,9 +1732,9 @@ function AppContent() {
                                     resolveReturnFocus={resolvePaletteFocus}
                                     onOpenChange={setPaletteOpen}
                                     go={goTo}
-                                openAgent={(agentId) =>
-                                  openAgents({ page: "home", agentId })
-                                }
+                                    openAgent={(agentId) =>
+                                      openAgents({ page: "home", agentId })
+                                    }
                                     workspaceNotice={
                                       deferredWorkspaceLabel
                                         ? {
@@ -1820,12 +1820,12 @@ function AppContent() {
                                       (counts?.total ?? 0) > 0
                                     }
                                     view={view}
-                                agentRoute={
-                                  view === "agents"
-                                    ? agentRouteOf(nav.place.key)
-                                    : null
-                                }
-                                onOpenAgents={openAgents}
+                                    agentRoute={
+                                      view === "agents"
+                                        ? agentRouteOf(nav.place.key)
+                                        : null
+                                    }
+                                    onOpenAgents={openAgents}
                                     workspaceGraphOpen={
                                       graphOrigin === WORKSPACE_GRAPH
                                     }
@@ -2502,30 +2502,30 @@ function AppContent() {
                                               </ChatFeatureWhileShown>
                                             </div>
                                           )}
-                                      {view === "agents" && (
-                                        <div
-                                          className="context-view-wrapper"
-                                          hidden={graphOrigin !== null}
-                                        >
-                                          <ChatPresentationVisible
-                                            value={graphOrigin === null}
-                                          >
-                                            <AgentsView
-                                              projects={projects}
-                                              route={agentRouteOf(
-                                                nav.place.key,
-                                              )}
-                                              onRoute={openAgents}
-                                              onOpenChats={() =>
-                                                openView("chats")
-                                              }
-                                              onOpenAutomations={() =>
-                                                openView("automations")
-                                              }
-                                            />
-                                          </ChatPresentationVisible>
-                                        </div>
-                                      )}
+                                          {view === "agents" && (
+                                            <div
+                                              className="context-view-wrapper"
+                                              hidden={graphOrigin !== null}
+                                            >
+                                              <ChatPresentationVisible
+                                                value={graphOrigin === null}
+                                              >
+                                                <AgentsView
+                                                  projects={projects}
+                                                  route={agentRouteOf(
+                                                    nav.place.key,
+                                                  )}
+                                                  onRoute={openAgents}
+                                                  onOpenChats={() =>
+                                                    openView("chats")
+                                                  }
+                                                  onOpenAutomations={() =>
+                                                    openView("automations")
+                                                  }
+                                                />
+                                              </ChatPresentationVisible>
+                                            </div>
+                                          )}
                                           {view === "automations" && (
                                             <div
                                               className="context-view-wrapper"
