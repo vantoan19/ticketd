@@ -1161,8 +1161,8 @@ function Conversation({
     : {};
   const paused = issue.paused ?? (discussion ? agentParts.paused : undefined);
   let newestAnswer: string | undefined;
-  // An answer that broke has its card, not results.
-  if (discussion && chat.activity !== "failed")
+  // Results wait for a running turn to end; an answer that broke has its card.
+  if (discussion && chat.activity !== "failed" && !chat.turn_running)
     for (const item of items)
       if (item.kind === "response" && item.state === "complete")
         newestAnswer = item.id;
