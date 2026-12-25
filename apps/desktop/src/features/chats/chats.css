@@ -3256,10 +3256,12 @@ button.web-source-pill {
 .chat-subagent-row .chat-subagent-model {
   display: none;
 }
-.chat-subagent[data-running] > .chat-row-icon:first-child {
+.chat-subagent:is([data-running], [data-waiting]) > .chat-row-icon:first-child {
   display: none;
 }
-.chat-subagent[data-running] > .chat-subagent-lines + .chat-row-icon {
+.chat-subagent:is([data-running], [data-waiting])
+  > .chat-subagent-lines
+  + .chat-row-icon {
   order: -1;
 }
 .chat-subagent-meta {

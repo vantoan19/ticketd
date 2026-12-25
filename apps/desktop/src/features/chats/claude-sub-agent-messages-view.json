@@ -48,6 +48,7 @@
         "type": "general-purpose",
         "model": "claude-haiku-5-5",
         "status": "completed",
+        "result": "The limit is 5 requests per second. I wrote it to limit-note.txt.",
         "started_at": "2026-11-27T10:00:00.000Z",
         "ended_at": "2026-11-27T10:00:00.000Z",
         "runs": 1,

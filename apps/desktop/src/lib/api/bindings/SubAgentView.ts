@@ -20,4 +20,12 @@ parent?: string, title: string, type?: string, model?: string,
 /**
  * Where its latest run stands: `running`, `completed`, `failed`, `stopped` or `lost`.
  */
-status: string, stopped_by?: string, stop_reason?: string, started_at: string, ended_at?: string, runs: number, current_step?: string, steps_count: number, files_changed: number, usage?: SubAgentUsage, brief?: BriefView, capabilities: SubAgentCapabilities, linked_tickets: Array<SubAgentLinkedTicket>, };
+status: string, stopped_by?: string, stop_reason?: string,
+/**
+ * Why its latest run failed, when `status` is `failed` and the harness reported a reason.
+ */
+detail?: string,
+/**
+ * The finished sub-agent's last complete answer, when reported.
+ */
+result?: string, started_at: string, ended_at?: string, runs: number, current_step?: string, steps_count: number, files_changed: number, usage?: SubAgentUsage, brief?: BriefView, capabilities: SubAgentCapabilities, linked_tickets: Array<SubAgentLinkedTicket>, };

@@ -449,6 +449,10 @@ pub enum Item {
         status: &'static str,
         stopped_by: Option<&'static str>,
         stop_reason: Option<String>,
+        #[cfg_attr(test, ts(optional))]
+        /// Why this run failed, when `status` is `failed` and the harness reported a reason.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
         started_at: String,
         ended_at: Option<String>,
     },
@@ -795,6 +799,14 @@ pub struct SubAgentView {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    /// Why its latest run failed, when `status` is `failed` and the harness reported a reason.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    /// The finished sub-agent's last complete answer, when reported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
     pub started_at: String,
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1021,6 +1033,8 @@ pub struct Tracker {
     sub_agent_tools: HashMap<String, ChatTool>,
     /// Earlier Step evidence contributes to counts without reopening transcript rows.
     pub(crate) older_sub_agent_tools: Vec<ChatTool>,
+    /// Each sub-agent's latest complete assistant message `(position, text)`.
+    sub_agent_results: HashMap<String, (i64, String)>,
 }
 
 #[derive(Debug, Clone)]
@@ -1253,6 +1267,13 @@ impl Tracker {
                     .map(Vec::as_slice)
                     .unwrap_or(&[]);
                 let mut view = sub_agent_view(record, chat, live, tickets)?;
+                if let Some(latest) = record.latest()
+                    && latest.state == ChatSubAgentState::Completed
+                    && let Some((position, text)) = self.sub_agent_results.get(&record.native_id)
+                    && *position >= latest.position
+                {
+                    view.result = Some(text.clone());
+                }
                 if let Some(tools) = tools_by_owner.get(record.native_id.as_str()) {
                     self.note_sub_agent_telemetry(chat, record, tools, &mut view);
                 }
@@ -1393,6 +1414,18 @@ impl Tracker {
             // change nothing the turn's records say.
             ChatItem::Message(message) if message.owner != ChatOwner::Main => {
                 self.touch(Some(message.created_at.as_str()));
+                if message.role == ChatRole::Assistant
+                    && message.complete
+                    && !message.text.trim().is_empty()
+                    && let ChatOwner::SubAgent { native_id } = &message.owner
+                    && self
+                        .sub_agent_results
+                        .get(native_id)
+                        .is_none_or(|(position, _)| *position <= message.position)
+                {
+                    self.sub_agent_results
+                        .insert(native_id.clone(), (message.position, message.text.clone()));
+                }
             }
             ChatItem::Message(message) => {
                 self.touch(Some(message.created_at.as_str()));
@@ -2749,6 +2782,15 @@ fn stopper_word(stopper: ChatSubAgentStopper) -> &'static str {
     }
 }
 
+fn failed_detail(state: ChatSubAgentState, detail: Option<&str>) -> Option<String> {
+    (state == ChatSubAgentState::Failed)
+        .then_some(detail)
+        .flatten()
+        .map(str::trim)
+        .filter(|detail| !detail.is_empty())
+        .map(str::to_owned)
+}
+
 /// What one run of a sub-agent gives the transcript: its row in the transcript of the agent
 /// that started it, the run as a turn of the sub-agent's own, and a note when it failed.
 fn sub_agent_run_items(run: &ChatSubAgentRun, chat: &Chat, tracker: &Tracker) -> Vec<Item> {
@@ -2778,6 +2820,7 @@ fn sub_agent_run_items(run: &ChatSubAgentRun, chat: &Chat, tracker: &Tracker) ->
             status: status_word(run.state),
             stopped_by: run.stopped_by.map(stopper_word),
             stop_reason: run.stop_reason.clone(),
+            detail: failed_detail(run.state, run.detail.as_deref()),
             started_at: run.started_at.clone(),
             ended_at: run.ended_at.clone(),
         });
@@ -2943,6 +2986,8 @@ fn sub_agent_view(
         status: status_word(latest.state),
         stopped_by: latest.stopped_by.map(stopper_word),
         stop_reason: latest.stop_reason.clone(),
+        detail: failed_detail(latest.state, latest.detail.as_deref()),
+        result: None,
         started_at: latest.started_at.clone(),
         ended_at: latest.ended_at.clone(),
         runs: record.runs.len(),
@@ -6390,7 +6435,119 @@ mod tests {
         let stop = view_of(&ChatItem::SubAgentRun(stopped), &tracker, &chat);
         assert_eq!(stop[0]["stopped_by"], "ticketd");
         assert_eq!(stop[0]["stop_reason"], "turned_off");
+        assert!(stop[0].get("detail").is_none());
         assert_eq!(stop.len(), 2);
+    }
+
+    #[test]
+    fn sub_agent_views_expose_failure_detail_and_last_complete_answer() {
+        use ticketd_core::{ChatMessage, ChatRole};
+        let chat = claude_chat(Some("turn"));
+        let msg = |id: &str, position: i64, owner: ChatOwner, complete: bool, text: &str| {
+            ChatItem::Message(ChatMessage {
+                id: id.to_owned(),
+                position,
+                role: ChatRole::Assistant,
+                text: text.to_owned(),
+                attachments: Vec::new(),
+                complete,
+                turn_id: Some("turn".to_owned()),
+                native_sub_agent_run_id: None,
+                owner,
+                queued: false,
+                editing: false,
+                requires_link_context: false,
+                note: None,
+                attempts: Vec::new(),
+                created_at: "2026-11-27T10:01:00.000Z".to_owned(),
+            })
+        };
+        let sub_owner = |native: &str| ChatOwner::SubAgent {
+            native_id: native.to_owned(),
+        };
+
+        let mut failed_old = sub_agent_run("a", 1, 10, ChatSubAgentState::Failed);
+        failed_old.detail = Some("  Hit the output limit.  ".to_owned());
+        let resumed_done = sub_agent_run("a", 2, 30, ChatSubAgentState::Completed);
+        let done_no_msg = sub_agent_run("b", 1, 40, ChatSubAgentState::Completed);
+        let mut failed_empty = sub_agent_run("c", 1, 50, ChatSubAgentState::Failed);
+        failed_empty.detail = Some("   ".to_owned());
+        let mut stopped = sub_agent_run("d", 1, 60, ChatSubAgentState::Stopped);
+        stopped.detail = Some("ignored".to_owned());
+
+        let records = [
+            sub_agent_record(
+                "a",
+                None,
+                json!({"description": "Find bypasses"}),
+                vec![failed_old.clone(), resumed_done],
+            ),
+            sub_agent_record(
+                "b",
+                None,
+                json!({"description": "Old run"}),
+                vec![done_no_msg],
+            ),
+            sub_agent_record(
+                "c",
+                None,
+                json!({"description": "Blank fail"}),
+                vec![failed_empty],
+            ),
+            sub_agent_record("d", None, json!({"description": "Stopped"}), vec![stopped]),
+        ];
+        let items = [
+            msg("m1", 15, sub_owner("a"), true, "Old run answer."),
+            msg("m2", 31, sub_owner("a"), true, "First complete answer."),
+            msg(
+                "m3",
+                32,
+                sub_owner("a"),
+                true,
+                "Found one bypass. More details follow.",
+            ),
+            msg("m4", 33, sub_owner("a"), false, "Partial streaming draft."),
+            msg("m5", 34, sub_owner("a"), true, "   "),
+            msg("m6", 35, ChatOwner::Main, true, "Main agent reply."),
+            // Completed run `b` only has an earlier message before its run started (position 40).
+            msg("m7", 20, sub_owner("b"), true, "Stale earlier answer."),
+            msg("m8", 55, sub_owner("c"), true, "Answer on a failed run."),
+        ];
+        let tracker = Tracker::from_snapshot(&items, &records);
+        let views = tracker.sub_agent_views(&chat, &ChatLive::idle());
+
+        let view_a = views.iter().find(|v| v.id == "a").expect("sub-agent a");
+        assert_eq!(view_a.detail, None, "latest run of a completed");
+        assert_eq!(
+            view_a.result.as_deref(),
+            Some("Found one bypass. More details follow.")
+        );
+
+        let old_row = view_of(&ChatItem::SubAgentRun(failed_old), &tracker, &chat);
+        assert_eq!(old_row[0]["detail"], "Hit the output limit.");
+
+        let view_b = views.iter().find(|v| v.id == "b").expect("sub-agent b");
+        assert_eq!(view_b.result, None);
+
+        let view_c = views.iter().find(|v| v.id == "c").expect("sub-agent c");
+        assert_eq!(view_c.detail, None);
+        assert_eq!(view_c.result, None);
+
+        let view_d = views.iter().find(|v| v.id == "d").expect("sub-agent d");
+        assert_eq!(view_d.detail, None);
+        assert_eq!(view_d.result, None);
+
+        // `include_earlier` keeps the latest complete answer across history prepends.
+        let mut expanded = tracker.clone();
+        expanded.include_earlier(&items, Some(10));
+        let expanded_views = expanded.sub_agent_views(&chat, &ChatLive::idle());
+        assert_eq!(
+            expanded_views
+                .iter()
+                .find(|v| v.id == "a")
+                .and_then(|v| v.result.as_deref()),
+            Some("Found one bypass. More details follow.")
+        );
     }
 
     /// Stop one is offered where the harness declares it and only for a sub-agent that

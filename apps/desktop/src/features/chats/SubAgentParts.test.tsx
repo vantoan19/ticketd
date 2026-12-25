@@ -1030,3 +1030,134 @@ test("one running sub-agent pill displays its primary Ticket reference without n
     /:where\(\.chat-pane\[data-width~="max-460"\]\)\s*\.chat-subagent-pill-ref\s*\{[^}]*display:\s*none/,
   );
 });
+
+test("sub-agent rows show Starting…, waiting status with an amber dot, first sentence of the answer, red failure reasons, and nested waiting", async () => {
+  const base = fixtures().reply;
+  const starting = {
+    ...base,
+    chat: {
+      ...base.chat,
+      sub_agents: base.chat.sub_agents.map((agent) =>
+        agent.id === "sa-bypass"
+          ? { ...agent, current_step: undefined, steps_count: 0 }
+          : agent.status === "completed"
+            ? {
+                ...agent,
+                steps_count: 2,
+                files_changed: 1,
+                result:
+                  "Fixed two typos in `docs/api.md`. Everything else matches.",
+              }
+            : agent,
+      ),
+    },
+  };
+  await open(starting);
+  const workingRow = screen.getByRole("button", {
+    name: /^Sub-agent Find limiter bypasses/,
+  });
+  expect(within(workingRow).getByText("Starting…")).toBeTruthy();
+  const doneRow = screen.getByRole("button", {
+    name: /^Sub-agent Proofread the API docs/,
+  });
+  expect(
+    within(doneRow).getByText("Fixed two typos in docs/api.md."),
+  ).toBeTruthy();
+  expect(within(doneRow).queryByText("2 steps · 1 file changed")).toBeNull();
+  cleanup();
+
+  // Direct approval replaces spinner with amber dot and says "Needs your approval".
+  await open(fixtures().approval);
+  const waitingRow = screen.getByRole("button", {
+    name: /^Sub-agent Check limiter test coverage/,
+  });
+  expect(within(waitingRow).getByText("Needs your approval")).toBeTruthy();
+  expect(waitingRow.querySelector(".lucide-loader-circle")).toBeNull();
+  expect(waitingRow.querySelector('[data-slot="status-dot"]')).toBeTruthy();
+  cleanup();
+
+  // Nested descendant question surfaces "Needs your answer" and preserves nested count.
+  const nestedBase = codexChat();
+  const nestedChild = nestedBase.chat.sub_agents.find(
+    (agent) => agent.id === "sa-pay-tests",
+  )!;
+  await open({
+    ...nestedBase,
+    items: [
+      ...(nestedBase.items ?? []),
+      {
+        id: "req-nested-q",
+        at: nestedChild.started_at,
+        kind: "request",
+        request: "question",
+        state: "pending",
+        owner: nestedChild.id,
+        title: "Which retry mode should the tests assert?",
+        options: [{ id: "o1", label: "Exponential" }],
+        free_text: false,
+      },
+    ],
+  });
+  const parentRow = screen.getByRole("button", {
+    name: /^Sub-agent Update the refund calls/,
+  });
+  expect(within(parentRow).getByText("1 nested")).toBeTruthy();
+  expect(within(parentRow).getByText("Needs your answer")).toBeTruthy();
+  expect(parentRow.querySelector(".lucide-loader-circle")).toBeNull();
+  expect(parentRow.querySelector('[data-slot="status-dot"]')).toBeTruthy();
+  cleanup();
+
+  // Failed rows show reason in red (or "Failed" when none was stored).
+  const failBase = codexChat();
+  const failedAgent = failBase.chat.sub_agents[0]!;
+  await open({
+    ...failBase,
+    chat: {
+      ...failBase.chat,
+      sub_agents: [
+        {
+          ...failedAgent,
+          status: "failed",
+          detail: "The usage limit was reached.",
+        },
+        ...failBase.chat.sub_agents.slice(1),
+      ],
+    },
+    items: (failBase.items ?? []).map((item) =>
+      item.kind === "sub_agent" && item.sub_agent === failedAgent.id
+        ? { ...item, status: "failed", detail: "The usage limit was reached." }
+        : item,
+    ),
+  });
+  const failedRow = screen.getByRole("button", {
+    name: new RegExp(`^Sub-agent ${failedAgent.title}, failed`),
+  });
+  const reasonEl = within(failedRow).getByText("The usage limit was reached.");
+  expect(reasonEl.getAttribute("data-tone")).toBe("error");
+  expect(chatsRoles).toMatch(
+    /\.chat-subagent-detail\[data-tone="error"\]\s*\{[^}]*color:\s*var\(--error-foreground\)/,
+  );
+  cleanup();
+
+  await open({
+    ...failBase,
+    chat: {
+      ...failBase.chat,
+      sub_agents: [
+        { ...failedAgent, status: "failed", detail: null },
+        ...failBase.chat.sub_agents.slice(1),
+      ],
+    },
+    items: (failBase.items ?? []).map((item) =>
+      item.kind === "sub_agent" && item.sub_agent === failedAgent.id
+        ? { ...item, status: "failed" }
+        : item,
+    ),
+  });
+  const fallbackRow = screen.getByRole("button", {
+    name: new RegExp(`^Sub-agent ${failedAgent.title}, failed`),
+  });
+  const fallbackDetail = fallbackRow.querySelector(".chat-subagent-detail");
+  expect(fallbackDetail?.textContent).toBe("Failed");
+  expect(fallbackDetail?.getAttribute("data-tone")).toBe("error");
+});

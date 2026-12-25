@@ -15,6 +15,7 @@ import type {
 import {
   goneWords,
   subAgentLabel,
+  subAgentSecondLine,
   subAgentSuffix,
 } from "@/features/chats/model";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -22,7 +23,6 @@ import { SubAgentsContext } from "@/features/chats/sub-agent-context";
 import { useNow } from "@/features/chats/use-now";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
-import { plural } from "@/lib/format";
 
 const STOPPERS = {
   person: "Stopped by you",
@@ -168,21 +168,13 @@ export const SubAgentRow = memo(function SubAgentRow({
   const model = record?.capabilities.model ? record.model : undefined;
   const nested = branch?.descendantCount ?? 0;
   const latest = record?.runs === item.run;
-  const detail =
-    !record || !latest
-      ? undefined
-      : running
-        ? record.current_step
-        : [
-            record.steps_count > 0 && plural(record.steps_count, "step"),
-            record.files_changed > 0 &&
-              `${plural(record.files_changed, "file")} changed`,
-            record.runs > 1 &&
-              (record.steps_count > 0 || record.files_changed > 0) &&
-              `across ${plural(record.runs, "run")}`,
-          ]
-            .filter(Boolean)
-            .join(" · ");
+  const waiting =
+    latest && Boolean(branch?.needsApproval || branch?.needsReply);
+  const secondLine = subAgentSecondLine(item, record, {
+    needsApproval: Boolean(branch?.needsApproval),
+    needsReply: Boolean(branch?.needsReply),
+  });
+  const detail = secondLine.text;
   const description = [
     model && `${detailId}-model`,
     nested > 0 && `${detailId}-nested`,
@@ -204,6 +196,7 @@ export const SubAgentRow = memo(function SubAgentRow({
           data-sub-agent={item.id}
           data-state={item.status}
           data-running={running ? "" : undefined}
+          data-waiting={waiting ? "" : undefined}
           aria-label={subAgentLabel(title, item, record, now)}
           aria-describedby={description || undefined}
           onClick={(event) => onOpen?.(item, event.currentTarget)}
@@ -238,14 +231,18 @@ export const SubAgentRow = memo(function SubAgentRow({
               </span>
             </span>
             {detail && (
-              <span id={detailId} className="chat-subagent-detail">
+              <span
+                id={detailId}
+                className="chat-subagent-detail"
+                data-tone={secondLine.tone}
+              >
                 {detail}
               </span>
             )}
           </span>
-          {running && (
+          {(running || waiting) && (
             <span className="chat-row-icon" aria-hidden="true">
-              {branch?.approval || branch?.question ? (
+              {waiting ? (
                 <StatusDot tone="attention" size={6} />
               ) : (
                 <LoaderCircle size={12} className="chat-spin" />

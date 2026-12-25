@@ -142,7 +142,9 @@ test("running, failed, stopped, lost and resumed rows say so in their suffix", a
       .map((one) => one.textContent),
   ).toEqual([
     expect.stringMatching(/^Find limiter bypasses.* · Contact lost$/),
-    expect.stringMatching(/^Find limiter bypasses.* · Resumed · \d+s$/),
+    expect.stringMatching(
+      /^Find limiter bypasses.* · Resumed · \d+sStarting…$/,
+    ),
   ]);
   cleanup();
   await open(failedChat());

@@ -2141,6 +2141,63 @@ mod sub_agents {
     }
 
     #[test]
+    fn a_failed_foreground_sub_agent_carries_its_error_output_unless_stopped() {
+        let ended = |after_interrupt: bool, text: &str, truncated: bool| {
+            let mut session = Session::default();
+            session.event(
+                "assistant_content",
+                &json!({"parent_tool_use_id": null, "blocks": [
+                    {"type": "tool_use", "id": "toolu_a", "name": "Agent", "input": {}}]}),
+            );
+            session.event("sub_agent_started", &started("fore", "toolu_a", false));
+            if after_interrupt {
+                session.interrupt_written();
+            }
+            let (events, _) = session
+                .event(
+                    "tool_result",
+                    &json!({
+                        "tool_use_id": "toolu_a",
+                        "parent_tool_use_id": null,
+                        "is_error": true,
+                        "text": text,
+                        "truncated": truncated
+                    }),
+                )
+                .expect("modeled");
+            events
+                .into_iter()
+                .find_map(|event| match event {
+                    EventKind::SubAgentEnded {
+                        outcome, detail, ..
+                    } => Some((outcome, detail)),
+                    _ => None,
+                })
+                .expect("SubAgentEnded emitted")
+        };
+
+        assert_eq!(
+            ended(false, "  Sub-agent crashed before finishing.  ", false),
+            (
+                SubAgentOutcome::Failed,
+                Some("Sub-agent crashed before finishing.".to_owned())
+            )
+        );
+        assert_eq!(
+            ended(false, "tail of error", true),
+            (
+                SubAgentOutcome::Failed,
+                Some("[earlier output truncated]\ntail of error".to_owned())
+            )
+        );
+        assert_eq!(ended(false, "   ", false), (SubAgentOutcome::Failed, None));
+        assert_eq!(
+            ended(true, "Request interrupted by user", false),
+            (SubAgentOutcome::Stopped(SubAgentStopper::Person), None)
+        );
+    }
+
+    #[test]
     fn a_stopped_sub_agent_was_stopped_by_the_person_after_stop_and_by_the_main_agent_otherwise() {
         let stopped = |session: &mut Session| {
             session.event("sub_agent_started", &started("t1", "toolu_a", true));
@@ -2185,6 +2242,88 @@ mod sub_agents {
         assert!(matches!(events.as_slice(),
             [EventKind::SubAgentEnded { outcome: SubAgentOutcome::Failed, detail: Some(detail), .. }]
             if detail == "output limit"));
+
+        let mut session = Session::default();
+        session.event("sub_agent_started", &started("t2", "toolu_b", false));
+        let (events, _) = session
+            .event(
+                "sub_agent_updated",
+                &json!({"task_id": "t2", "run_id": "r1", "status": "failed", "description": null, "background": null, "error": "   "}),
+            )
+            .expect("modeled");
+        assert!(matches!(
+            events.as_slice(),
+            [EventKind::SubAgentEnded {
+                outcome: SubAgentOutcome::Failed,
+                detail: None,
+                ..
+            }]
+        ));
+    }
+
+    #[test]
+    fn a_failed_sub_agent_ending_carries_its_summary_or_reason_and_other_outcomes_do_not() {
+        let ended_detail = |status: &str, reason: Option<&str>, summary: &str| {
+            let mut session = Session::default();
+            session.event("sub_agent_started", &started("t1", "toolu_a", true));
+            let (events, _) = session
+                .event(
+                    "sub_agent_ended",
+                    &json!({
+                        "task_id": "t1",
+                        "run_id": "r1",
+                        "tool_use_id": "toolu_a",
+                        "status": status,
+                        "reason": reason,
+                        "summary": summary
+                    }),
+                )
+                .expect("modeled");
+            events
+                .into_iter()
+                .find_map(|event| match event {
+                    EventKind::SubAgentEnded {
+                        outcome, detail, ..
+                    } => Some((outcome, detail)),
+                    _ => None,
+                })
+                .expect("SubAgentEnded emitted")
+        };
+
+        assert_eq!(
+            ended_detail(
+                "failed",
+                Some("worker_restart"),
+                "  Hit the output limit.  "
+            ),
+            (
+                SubAgentOutcome::Failed,
+                Some("Hit the output limit.".to_owned())
+            )
+        );
+        assert_eq!(
+            ended_detail("failed", Some("rate_limited"), "   "),
+            (SubAgentOutcome::Failed, Some("rate_limited".to_owned()))
+        );
+        assert_eq!(
+            ended_detail("failed", None, ""),
+            (SubAgentOutcome::Failed, None)
+        );
+        assert_eq!(
+            ended_detail("completed", None, "Done."),
+            (SubAgentOutcome::Completed, None)
+        );
+        assert_eq!(
+            ended_detail("stopped", Some("worker_restart"), "Stopped."),
+            (SubAgentOutcome::Stopped(SubAgentStopper::MainAgent), None)
+        );
+        let long = "x".repeat(ticketd_core::CHAT_NOTICE_LIMIT + 25);
+        assert_eq!(
+            ended_detail("failed", None, &long)
+                .1
+                .map(|d| d.chars().count()),
+            Some(ticketd_core::CHAT_NOTICE_LIMIT)
+        );
     }
 
     #[test]

@@ -609,7 +609,7 @@ fn single_subagent_full_lifecycle() {
     )));
     assert!(deltas2.iter().any(|d| matches!(
         d,
-        BrainDelta::Ended { child_id, run: 1, outcome: BrainChildOutcome::Completed } if child_id == "child-1"
+        BrainDelta::Ended { child_id, run: 1, outcome: BrainChildOutcome::Completed, .. } if child_id == "child-1"
     )));
     assert_eq!(observer.active_len(), 0);
     assert!(observer.contains_retired("child-1"));
@@ -921,7 +921,7 @@ fn send_message_multi_run_wakeup_preserves_cursor_without_replay() {
     )));
     assert!(run2.iter().any(|d| matches!(
         d,
-        BrainDelta::Ended { child_id, run: 2, outcome: BrainChildOutcome::Completed } if child_id == "worker-w"
+        BrainDelta::Ended { child_id, run: 2, outcome: BrainChildOutcome::Completed, .. } if child_id == "worker-w"
     )));
 }
 
@@ -1163,7 +1163,7 @@ fn swarm_members_lifecycle_and_model_precedence() {
     let d2 = observer.poll(PollMode::TurnCompleted);
     assert!(d2.iter().any(|d| matches!(
         d,
-        BrainDelta::Ended { child_id, run: 1, outcome: BrainChildOutcome::Completed }
+        BrainDelta::Ended { child_id, run: 1, outcome: BrainChildOutcome::Completed, .. }
             if child_id == "sw-a"
     )));
     // Swarm worker `sw-b` remains active (background swarm).
@@ -1235,7 +1235,7 @@ fn swarm_members_lifecycle_and_model_precedence() {
     let d4 = observer.poll(PollMode::Live);
     assert!(d4.iter().any(|d| matches!(
         d,
-        BrainDelta::Ended { child_id, run: 2, outcome: BrainChildOutcome::StoppedByMainAgent }
+        BrainDelta::Ended { child_id, run: 2, outcome: BrainChildOutcome::StoppedByMainAgent, .. }
             if child_id == "sw-a"
     )));
     assert_eq!(observer.active_len(), 0);
@@ -1783,6 +1783,7 @@ fn send_message_waits_for_child_wrapup_before_retiring_run_one() {
             child_id,
             run: 1,
             outcome: BrainChildOutcome::Completed,
+            ..
         } if child_id == "child-sm"
     )));
     assert_eq!(observer.active_len(), 0);
@@ -1831,6 +1832,7 @@ fn trailing_run_one_wrapup_after_turn_completed_does_not_leak_into_run_two() {
             child_id,
             run: 1,
             outcome: BrainChildOutcome::Completed,
+            ..
         } if child_id == "child-leak"
     )));
     assert_eq!(observer.active_len(), 0);
@@ -1942,6 +1944,7 @@ fn same_turn_send_message_after_child_reply_rotates_to_run_two_without_leak() {
                 child_id,
                 run: 1,
                 outcome: BrainChildOutcome::Completed,
+                ..
             } if child_id == "child-same"
         )
     });
@@ -2250,7 +2253,7 @@ fn combined_idle_and_wakeup_in_one_poll_splits_child_transcript_at_wake_boundary
     let end1_pos = p2.iter().position(|d| {
         matches!(
             d,
-            BrainDelta::Ended { child_id, run: 1, outcome: BrainChildOutcome::Completed }
+            BrainDelta::Ended { child_id, run: 1, outcome: BrainChildOutcome::Completed, .. }
                 if child_id == "child-split"
         )
     });
@@ -2299,7 +2302,7 @@ fn resumed_run_ignores_stale_completed_metadata_until_alive() {
     let run1 = observer.poll(PollMode::Live);
     assert!(run1.iter().any(|d| matches!(
         d,
-        BrainDelta::Ended { child_id, run: 1, outcome: BrainChildOutcome::Completed }
+        BrainDelta::Ended { child_id, run: 1, outcome: BrainChildOutcome::Completed, .. }
             if child_id == "child-stale-meta"
     )));
     assert_eq!(observer.active_len(), 0);
@@ -2345,7 +2348,7 @@ fn resumed_run_ignores_stale_completed_metadata_until_alive() {
     let run2_end = observer.poll(PollMode::Live);
     assert!(run2_end.iter().any(|d| matches!(
         d,
-        BrainDelta::Ended { child_id, run: 2, outcome: BrainChildOutcome::Completed }
+        BrainDelta::Ended { child_id, run: 2, outcome: BrainChildOutcome::Completed, .. }
             if child_id == "child-stale-meta"
     )));
     assert_eq!(observer.active_len(), 0);
@@ -2846,7 +2849,7 @@ fn capped_idle_drain_preserves_pending_wake_and_retires_at_buffered_boundary() {
     assert_eq!(r2_msgs, 30, "all 30 run 2 messages must belong to run 2");
     assert!(all_deltas.iter().any(|d| matches!(
         d,
-        BrainDelta::Ended { child_id, run: 1, outcome: BrainChildOutcome::Completed }
+        BrainDelta::Ended { child_id, run: 1, outcome: BrainChildOutcome::Completed, .. }
             if child_id == "child-cap-wake"
     )));
     assert!(all_deltas.iter().any(|d| matches!(
@@ -2983,7 +2986,7 @@ fn reopened_run_that_fails_before_alive_is_archived_as_failed() {
     let run1 = observer.poll(PollMode::Live);
     assert!(run1.iter().any(|d| matches!(
         d,
-        BrainDelta::Ended { child_id, run: 1, outcome: BrainChildOutcome::Completed }
+        BrainDelta::Ended { child_id, run: 1, outcome: BrainChildOutcome::Completed, .. }
             if child_id == "child-reopen-fail"
     )));
 
@@ -3008,6 +3011,7 @@ fn reopened_run_that_fails_before_alive_is_archived_as_failed() {
             child_id,
             run: 2,
             outcome: BrainChildOutcome::Failed,
+            detail: None,
         } if child_id == "child-reopen-fail"
     )));
     assert!(!run2.iter().any(|d| matches!(
@@ -3016,6 +3020,7 @@ fn reopened_run_that_fails_before_alive_is_archived_as_failed() {
             child_id,
             run: 2,
             outcome: BrainChildOutcome::Completed,
+            ..
         } if child_id == "child-reopen-fail"
     )));
 }
