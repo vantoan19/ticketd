@@ -320,7 +320,7 @@ export function VersionHistory({
         {forked && chosen && (
           <div className="version-fork">
             <p>
-              {`${countWords[contenders.length - 2] ?? contenders.length} handoffs started from v${base?.number}. Choose one to continue. Both stay in history.`}
+              {`${countWords[contenders.length - 2] ?? contenders.length} handoffs started from v${base?.number}. Choose one to continue. ${contenders.length === 2 ? "Both" : "All"} stay in history.`}
             </p>
             {contenders.map((version) => (
               <VersionRow

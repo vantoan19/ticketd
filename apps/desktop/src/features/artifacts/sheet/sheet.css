@@ -76,11 +76,15 @@
   cursor: default;
   text-align: left;
 }
+/* The cell fills a column the table stretched; its text is what stops at 320px. */
 .sheet-scroll td > div {
-  max-width: 320px;
   min-height: 30px;
-  overflow: hidden;
   padding: 6px 10px;
+}
+.sheet-scroll td > div > span {
+  display: block;
+  max-width: 300px;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -93,6 +97,9 @@
 }
 .sheet-scroll td[data-num] {
   text-align: right;
+}
+.sheet-scroll td[data-num] > div > span {
+  margin-inline-start: auto;
 }
 .sheet-scroll td[aria-selected="true"] > div {
   background: color-mix(in srgb, var(--ring) 12%, var(--background));

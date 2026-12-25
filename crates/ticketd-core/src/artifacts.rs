@@ -566,11 +566,12 @@ fn normalize_summary(summary: Option<String>) -> Result<Option<String>, Error> {
 /// Name and check every member, and resolve which one opens first. `base_primary` is the
 /// starting version's primary, used when none is named.
 fn normalize_members(
+    connection: &Connection,
     members: &mut [NewArtifactMember],
     primary: Option<&str>,
     base_primary: Option<&str>,
 ) -> Result<String, Error> {
-    name_members(members)?;
+    name_members(connection, members)?;
     let named = |wanted: &str| {
         members
             .iter()
@@ -592,8 +593,9 @@ fn normalize_members(
     }
 }
 
-/// Name and check every member. Names are unique, whatever their case.
-fn name_members(members: &mut [NewArtifactMember]) -> Result<(), Error> {
+/// Name and check every member; one without a name takes its file's. Names are unique,
+/// whatever their case.
+fn name_members(connection: &Connection, members: &mut [NewArtifactMember]) -> Result<(), Error> {
     if members.is_empty() {
         return Err(invalid("add at least one member"));
     }
@@ -617,11 +619,14 @@ fn name_members(members: &mut [NewArtifactMember]) -> Result<(), Error> {
                     .ok_or_else(|| invalid("a member path must name a file"))?
                     .to_owned(),
                 ArtifactSource::Member(name) => name.clone(),
-                ArtifactSource::File { id, .. } => {
-                    return Err(invalid(format!(
-                        "give the member that uses File {id} a name"
-                    )));
-                }
+                ArtifactSource::File { id, .. } => connection
+                    .query_row(
+                        "SELECT original_filename FROM attachments WHERE id = ?1",
+                        [id],
+                        |row| row.get(0),
+                    )
+                    .optional()?
+                    .ok_or_else(|| invalid(format!("there is no File {id}")))?,
             });
         }
         let name = member.name.as_deref().unwrap_or_default();
@@ -703,7 +708,12 @@ impl Workspace {
         new.title = one_line(&new.title, "the title", TITLE_LIMIT)?;
         new.summary = normalize_summary(new.summary)?;
         new.note = normalize_note(new.note)?;
-        let primary = normalize_members(&mut new.members, new.primary.as_deref(), None)?;
+        let primary = normalize_members(
+            &self.connection,
+            &mut new.members,
+            new.primary.as_deref(),
+            None,
+        )?;
         let start = new.alternative_of.as_ref();
         let mut request = SaveRequest {
             operation: "save_artifact".into(),
@@ -785,6 +795,7 @@ impl Workspace {
         let expected = revision.expected_version_id.clone();
         let base = self.artifact(artifact_id, Some(&expected))?.version;
         let primary = normalize_members(
+            &self.connection,
             &mut revision.members,
             revision.primary.as_deref(),
             Some(&base.primary),

@@ -202,13 +202,15 @@ export function SheetGrid({
                       tabIndex={focused ? 0 : -1}
                       onClick={(event) => select(cell, event.shiftKey)}
                     >
-                      {value.length > LONG_CELL ? (
-                        <Tooltip content={value}>
-                          <div>{value}</div>
-                        </Tooltip>
-                      ) : (
-                        <div>{value}</div>
-                      )}
+                      <div>
+                        {value.length > LONG_CELL ? (
+                          <Tooltip content={value}>
+                            <span>{value}</span>
+                          </Tooltip>
+                        ) : (
+                          <span>{value}</span>
+                        )}
+                      </div>
                     </td>
                   );
                 })}

@@ -902,7 +902,7 @@ impl Workspace {
             require_writing(&record.attempt)?;
         }
         if !add.members.is_empty() {
-            name_members(&mut add.members)?;
+            name_members(&self.connection, &mut add.members)?;
         }
         let part = match (&record.design, &add.screen) {
             (Some(design), Some(screen)) => {

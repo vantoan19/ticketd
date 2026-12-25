@@ -460,7 +460,8 @@ impl Workspace {
             .flatten()
             .find(|name| members.iter().any(|m| m.name.as_ref() == Some(*name)))
             .cloned();
-            let primary = normalize_members(&mut members, primary.as_deref(), None)?;
+            let primary =
+                normalize_members(&self.connection, &mut members, primary.as_deref(), None)?;
             let staged = version
                 .members
                 .iter()
