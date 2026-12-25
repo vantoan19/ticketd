@@ -295,7 +295,7 @@ fn entries(tx: &Connection, files: &Path) -> Result<Vec<ArtifactLibraryEntry>, E
         }
         if here && pictures(&filename) && (primary || entry.thumbnail.is_none()) {
             entry.thumbnail = Some(ArtifactThumbnail {
-                target: artifacts::view::member_target(&tx, &attachment_id, &payload_id, "")?,
+                target: artifacts::view::member_target(tx, &attachment_id, &payload_id, "")?,
                 attachment_id,
                 locator,
             });

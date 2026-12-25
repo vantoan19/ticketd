@@ -9,9 +9,9 @@ use ticketd_core::s3::S3Remote;
 use ticketd_core::sync::remote::*;
 use ticketd_core::sync::{AttachmentDownload, S3Binding};
 use ticketd_core::{
-    ArtifactEdit, ArtifactGroupingPlan, ArtifactOwner, ArtifactPin, ArtifactRevision,
-    ArtifactSource, ArtifactSuggestionScope, ArtifactType, NewArtifact, NewArtifactMember,
-    TicketPatch, UndoStatus, Workspace,
+    ArtifactEdit, ArtifactGroupingPlan, ArtifactLibraryQuery, ArtifactLibraryView, ArtifactOwner,
+    ArtifactPin, ArtifactRevision, ArtifactSource, ArtifactSuggestionScope, ArtifactType,
+    NewArtifact, NewArtifactMember, TicketPatch, UndoStatus, Workspace,
 };
 
 use crate::support::s3_sim;
@@ -149,11 +149,18 @@ impl<'a> World<'a> {
 
     fn present(&self, desk: usize, artifact: &str) -> bool {
         let found = self.desks[desk].artifact(artifact, None).is_ok();
-        let listed = self.desks[desk]
-            .artifacts(100, 0)
-            .unwrap()
-            .iter()
-            .any(|entry| entry.id == artifact);
+        // An archived one is listed too, in its own view.
+        let listed = [ArtifactLibraryView::All, ArtifactLibraryView::Archived]
+            .into_iter()
+            .any(|view| {
+                let query = ArtifactLibraryQuery {
+                    view,
+                    limit: 100,
+                    ..ArtifactLibraryQuery::default()
+                };
+                let page = self.desks[desk].artifact_library(&query).unwrap();
+                page.entries.iter().any(|entry| entry.id == artifact)
+            });
         assert_eq!(found, listed);
         found
     }
