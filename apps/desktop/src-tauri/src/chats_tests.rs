@@ -1613,6 +1613,14 @@ async fn an_earlier_tool_keeps_its_saved_metadata_during_a_live_update() {
     let (recent, feed) = f.open(&id).await;
     let before = recent.snapshot.history_start.unwrap();
     assert!(recent.snapshot.earlier);
+    // The sub-agent's Step is older than this history, so its count follows the opening.
+    assert_eq!(recent.snapshot.chat.sub_agents[0].steps_count, None);
+    wait_until("the sub-agent's earlier Step is counted", || {
+        let told = feed.lock().unwrap();
+        told.iter()
+            .any(|update| update["chat"]["sub_agents"][0]["steps_count"] == 1)
+    })
+    .await;
 
     // Hold the Workspace writer while an accepted harness update is already
     // visible. The earlier-page read can still see the saved row in WAL mode.
@@ -3269,6 +3277,115 @@ async fn reopening_a_running_chat_during_checkout_contention_keeps_its_progress(
     .await
     .unwrap();
     f.storage_locked.store(false, Ordering::SeqCst);
+}
+
+/// `ticketd restore` from a terminal replaces the Workspace behind the app, whose count of
+/// changes then stands lower than where the kept rows were read.
+#[tokio::test(start_paused = true)]
+async fn kept_rows_do_not_outlive_a_workspace_replaced_from_a_terminal() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let say = |turn: &str, text: &str| EventKind::MessageCompleted {
+        turn: NativeTurnId::new(turn),
+        item: NativeItemId::new(turn),
+        text: text.into(),
+    };
+    let says = |text: &str| {
+        let preview = |rows: Vec<Summary>| rows[0].preview.clone();
+        assert_eq!(
+            preview(f.chats.list(ChatListFilter::Active).unwrap()).as_deref(),
+            Some(text)
+        );
+        assert_eq!(
+            preview(f.chats.overview_digest().unwrap().1).as_deref(),
+            Some(text)
+        );
+    };
+    f.emit(say("turn-1", "Before the backup")).await;
+    f.end_turn().await;
+    f.wait_for_turn(&id, ChatTurnState::Completed).await;
+    let backup = f.dir.path().join("valid.ticketd-backup");
+    assert!(f.core().backup(&backup).unwrap());
+    says("Before the backup");
+
+    f.chats.send(&id, "again", SendMode::Auto).await.unwrap();
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    f.emit(say("turn-2", "After the backup")).await;
+    f.emit(EventKind::TurnEnded {
+        turn: NativeTurnId::new("turn-2"),
+        outcome: TurnOutcome::Completed,
+        submissions: Vec::new(),
+    })
+    .await;
+    f.wait_for_turn(&id, ChatTurnState::Completed).await;
+    says("After the backup");
+
+    Workspace::restore(f.dir.path().join("workspace.sqlite3"), &backup).unwrap();
+    says("Before the backup");
+}
+
+/// After one Chat changes, both `overview_digest` and `list` read only the changed Chat's
+/// history from SQLite, leaving unchanged Chats' kept histories alone.
+#[tokio::test(start_paused = true)]
+async fn list_and_overview_read_only_the_chat_that_changed() {
+    let f = Fixture::new().await;
+    let folder = f.dir.path().to_string_lossy().into_owned();
+    let create = |title: &str| {
+        let mut core = f.core();
+        let chat = core
+            .create_chat(
+                None,
+                ticketd_core::NewChat {
+                    title: Some(title.to_owned()),
+                    harness: "codex".to_owned(),
+                    execution_folder: folder.clone(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        core.save_chat_input(None, &chat.id, title).unwrap();
+        chat.id
+    };
+    let a = create("First chat");
+    let b = create("Second chat");
+    let _c = create("Third chat");
+
+    // Prime overview_digest and list; all 3 histories are read once.
+    f.chats.overview_digest().unwrap();
+    let after_prime = f.chats.row_histories_read.load(Ordering::SeqCst);
+    assert_eq!(after_prime, 3);
+
+    // Calling list with nothing changed reads zero Chat histories.
+    f.chats.list(ChatListFilter::Active).unwrap();
+    assert_eq!(
+        f.chats.row_histories_read.load(Ordering::SeqCst) - after_prime,
+        0,
+        "list should reuse kept Chat histories when nothing changed"
+    );
+
+    // Change only Chat `a`; overview_digest rebuilds and reads only Chat `a`.
+    f.core().save_chat_input(None, &a, "Updated first").unwrap();
+    let built_before = f.chats.rows_built.load(Ordering::SeqCst);
+    let reads_before = f.chats.row_histories_read.load(Ordering::SeqCst);
+    f.chats.overview_digest().unwrap();
+    assert_eq!(f.chats.rows_built.load(Ordering::SeqCst) - built_before, 1);
+    assert_eq!(
+        f.chats.row_histories_read.load(Ordering::SeqCst) - reads_before,
+        1
+    );
+
+    // Change only Chat `b`; list reads only Chat `b`'s history from SQLite.
+    f.core()
+        .save_chat_input(None, &b, "Updated second")
+        .unwrap();
+    let reads_before = f.chats.row_histories_read.load(Ordering::SeqCst);
+    f.chats.list(ChatListFilter::Active).unwrap();
+    assert_eq!(
+        f.chats.row_histories_read.load(Ordering::SeqCst) - reads_before,
+        1,
+        "list should read only the changed Chat's history"
+    );
 }
 
 #[tokio::test]

@@ -18,7 +18,7 @@ import {
   type OpenRequest,
   type Retention,
 } from "@/features/chats/client";
-import { applyChange } from "@/features/chats/model";
+import { applyChange, reopened } from "@/features/chats/model";
 import {
   describeFailure,
   type FailureDescription,
@@ -198,8 +198,8 @@ export function useChat(id: string) {
           if (signal.aborted) return;
           pending = undefined;
           stopFeed?.();
-          latest = opened;
-          setSnapshot(opened);
+          latest = latest ? reopened(latest, opened) : opened;
+          setSnapshot(latest);
           setError(null);
           waitingForPage = false;
           // A reconnect may finish after a failed page. Keep its Retry visible.

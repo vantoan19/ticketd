@@ -114,8 +114,10 @@ function SubAgentTelemetry({ view }: { view: SubAgentViewData }) {
             {duration(elapsed)}
           </li>
         )}
-        <li>{plural(agent.steps_count, "step")}</li>
-        {agent.files_changed > 0 && (
+        {agent.steps_count !== undefined && (
+          <li>{plural(agent.steps_count, "step")}</li>
+        )}
+        {agent.files_changed !== undefined && agent.files_changed > 0 && (
           <li>{plural(agent.files_changed, "file")} changed</li>
         )}
         {tokens !== undefined && (

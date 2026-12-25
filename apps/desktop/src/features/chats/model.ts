@@ -75,6 +75,30 @@ export function applyChange(
   };
 }
 
+/**
+ * What a reopened Chat shows. It is sent before the steps older than its history are
+ * counted; until those counts arrive, its sub-agents keep the ones on show.
+ */
+export function reopened(
+  shown: ChatSnapshot,
+  opened: ChatSnapshot,
+): ChatSnapshot {
+  const before = new Map(
+    shown.chat.sub_agents.map((agent) => [agent.id, agent]),
+  );
+  const sub_agents = opened.chat.sub_agents.map((agent) => {
+    const { steps_count, files_changed } = before.get(agent.id) ?? agent;
+    return agent.steps_count !== undefined || steps_count === undefined
+      ? agent
+      : {
+          ...agent,
+          steps_count,
+          ...(files_changed !== undefined && { files_changed }),
+        };
+  });
+  return { ...opened, chat: { ...opened.chat, sub_agents } };
+}
+
 /** Running, succeeded, and any other outcome; then what three or more count as. */
 const STEP_VERBS = {
   read: ["Reading", "Read", "Read", "file"],

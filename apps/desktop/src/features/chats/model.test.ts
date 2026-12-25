@@ -1,15 +1,18 @@
 import { expect, test, vi } from "vitest";
-import type {
-  ChatSnapshot,
-  ChatStatus,
-  LinkedRecord,
-  RecordChange,
-  Step,
-  TranscriptItem,
+import {
+  subAgentSchema,
+  type ChatSnapshot,
+  type ChatStatus,
+  type LinkedRecord,
+  type RecordChange,
+  type Step,
+  type SubAgent,
+  type TranscriptItem,
 } from "@/features/chats/client";
 import {
   applyChange,
   firstLinks,
+  reopened,
   firstNew,
   markerText,
   orderedLinks,
@@ -76,6 +79,32 @@ test("an item change replaces the item with the same id and appends a new one", 
     "u2",
   ]);
   expect((next as ChatSnapshot).items[0]).toMatchObject({ text: "Done." });
+});
+
+test("a reopened Chat keeps the sub-agent counts on show until they are counted again", () => {
+  const agent = (id: string, steps_count?: number, files_changed?: number) =>
+    subAgentSchema.parse({
+      id,
+      title: id,
+      status: "completed",
+      started_at: at,
+      ...(steps_count !== undefined && { steps_count }),
+      ...(files_changed !== undefined && { files_changed }),
+    });
+  const chat = (...sub_agents: SubAgent[]): ChatSnapshot => ({
+    chat: { ...chatState({ id: "c1", title: "Limiter" }), sub_agents },
+    items: [],
+    cursor: 9,
+  });
+  const counts = reopened(
+    chat(agent("early", 12, 3), agent("late", 4, 1)),
+    chat(agent("early"), agent("late", 5, 2), agent("new")),
+  ).chat.sub_agents.map((item) => [item.steps_count, item.files_changed]);
+  expect(counts).toEqual([
+    [12, 3],
+    [5, 2],
+    [undefined, undefined],
+  ]);
 });
 
 test("a gap in the sequence, or a resync marker, asks for a fresh snapshot", () => {

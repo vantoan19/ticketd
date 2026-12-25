@@ -154,7 +154,9 @@ export function SubAgentHeaderContext({
             <p className="chat-subagent-pop-meta tabular-nums">
               Depth L{depth}
               {Number.isFinite(elapsed) ? ` · ${duration(elapsed)}` : ""}
-              {` · ${plural(agent.steps_count, "step")}`}
+              {agent.steps_count === undefined
+                ? ""
+                : ` · ${plural(agent.steps_count, "step")}`}
             </p>
             {(!chat.folder.missing || branchName) && (
               <p className="chat-pop-branch">

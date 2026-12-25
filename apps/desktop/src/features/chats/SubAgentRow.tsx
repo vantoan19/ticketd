@@ -168,21 +168,24 @@ export const SubAgentRow = memo(function SubAgentRow({
   const model = record?.capabilities.model ? record.model : undefined;
   const nested = branch?.descendantCount ?? 0;
   const latest = record?.runs === item.run;
+  const steps = record?.steps_count;
+  const files = record?.files_changed ?? 0;
   const detail =
     !record || !latest
       ? undefined
       : running
         ? record.current_step
-        : [
-            record.steps_count > 0 && plural(record.steps_count, "step"),
-            record.files_changed > 0 &&
-              `${plural(record.files_changed, "file")} changed`,
-            record.runs > 1 &&
-              (record.steps_count > 0 || record.files_changed > 0) &&
-              `across ${plural(record.runs, "run")}`,
-          ]
-            .filter(Boolean)
-            .join(" · ");
+        : steps === undefined
+          ? "\u00a0" // Not counted yet: the line keeps its place.
+          : [
+              steps > 0 && plural(steps, "step"),
+              files > 0 && `${plural(files, "file")} changed`,
+              record.runs > 1 &&
+                (steps > 0 || files > 0) &&
+                `across ${plural(record.runs, "run")}`,
+            ]
+              .filter(Boolean)
+              .join(" · ");
   const description = [
     model && `${detailId}-model`,
     nested > 0 && `${detailId}-nested`,
