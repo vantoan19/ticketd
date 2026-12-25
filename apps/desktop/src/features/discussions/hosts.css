@@ -33,3 +33,8 @@
 .discussion-location:not(:empty) {
   margin-bottom: 12px;
 }
+
+/* Inside the column, the counts stay over the paragraphs that come after them. */
+.detail-document > .discussion-chips {
+  z-index: 1;
+}
