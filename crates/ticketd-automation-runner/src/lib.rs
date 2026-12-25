@@ -474,12 +474,19 @@ fn failure_reason(end: &TurnEnd, agent: &AutomationAgent) -> String {
             counted(settings.turn_limit, "turn")
         ),
         TurnEnd::TimeLimitReached => format!(
-            "The agent was still working after its limit of {} and was stopped.",
+            "{} was still working after {}, its limit, and was stopped. Everything it \
+             posted is kept. Open the Chat to continue from there, or raise the limit and \
+             run again.",
+            settings.name,
             counted(settings.time_limit_minutes, "minute")
         ),
-        TurnEnd::ToolDenied { detail } => with(
-            "The agent needed something it is not allowed to do.",
-            detail,
+        TurnEnd::ToolDenied { detail } => format!(
+            "{} Everything it posted is kept. Allow it in the agent and run again, or open \
+             the Chat and finish it yourself.",
+            with(
+                "The agent needed something it is not allowed to do.",
+                detail,
+            )
         ),
         TurnEnd::CommandsUnavailable { detail } => {
             with("The agent could not run commands.", detail)

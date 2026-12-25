@@ -778,3 +778,25 @@ test("a run's Chat opens in the page and says above the composer that replying t
   expect(screen.queryByRole("textbox")).toBeNull();
   expect(screen.getByRole("status").textContent).toBe("Taken over");
 });
+
+test("a working run opens on its running step and counts the rounds still to come", async () => {
+  const [agent] = VERIFY.steps;
+  runs = [
+    run({
+      definition: {
+        name: VERIFY.name,
+        trigger: VERIFY.trigger,
+        conditions: [],
+        steps: [agent!, { ...agent!, id: "verify-2" }],
+      },
+      steps: [reached("verify", "running")],
+    }),
+  ];
+  await openRun();
+
+  const entry = within(screen.getByRole("list", { name: "Steps reached" }))
+    .getAllByRole("button")
+    .find((button) => button.textContent?.includes("Verifier"));
+  expect(entry?.getAttribute("aria-current")).toBe("step");
+  expect(entry?.textContent).toContain("1 of 2");
+});

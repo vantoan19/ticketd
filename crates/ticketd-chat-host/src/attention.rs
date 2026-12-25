@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use crate::conditions::ChatProblemKind;
 use crate::{ChatLive, InteractionKind, ProblemKind, StopState, TurnEnding};
 use serde::Serialize;
+use ticketd_core::harnesses::{ResumePolicy, descriptor};
 use ticketd_core::{
     BackgroundTaskKind, BackgroundTaskState, Chat, ChatAgentChange, ChatBackgroundTask, ChatTurn,
     ChatTurnState,
@@ -28,6 +29,9 @@ pub const QUIET_WINDOW: Duration = Duration::from_millis(1500);
 pub enum Rank {
     Approval,
     Question,
+    /// The Chat cannot go on until the person fixes something: a sign-in, an install,
+    /// a missing folder or a lost conversation.
+    Blocked,
     Working,
     /// Shown until seen; a seen failure is Idle.
     Failed,
@@ -42,7 +46,10 @@ pub enum Rank {
 impl Rank {
     /// Waits for the person: counted on the sidebar and the app icon, notified at once.
     pub fn needs_you(self) -> bool {
-        matches!(self, Self::Approval | Self::Question | Self::Failed)
+        matches!(
+            self,
+            Self::Approval | Self::Question | Self::Blocked | Self::Failed
+        )
     }
 }
 
@@ -278,6 +285,31 @@ fn failure_detail(kind: ProblemKind, harness: &str) -> String {
     ChatProblemKind::from(kind).title(harness, true)
 }
 
+/// What the person has to do before the Chat can go on, as its row says it. `None`
+/// when it can go on, when only waiting helps, or when another status already asks.
+fn blocked_word(kind: ChatProblemKind, key: &str, harness: &str) -> Option<String> {
+    Some(match kind {
+        ChatProblemKind::NotSignedIn => format!("Sign in to {harness}"),
+        ChatProblemKind::NotInstalled
+        | ChatProblemKind::Incompatible
+        | ChatProblemKind::Unavailable => kind.title(harness, false),
+        ChatProblemKind::HistoryLost => match descriptor(key).map(|known| known.resume) {
+            Some(ResumePolicy::NativeOnly) => "Start a fresh session".to_owned(),
+            Some(ResumePolicy::NativeOrReplay) | None => "Choose what to carry over".to_owned(),
+        },
+        ChatProblemKind::FolderMissing
+        | ChatProblemKind::SandboxUnavailable
+        | ChatProblemKind::SessionInUse => kind.condition_word()?.to_owned(),
+        ChatProblemKind::ProbeFailed
+        | ChatProblemKind::NotSubscription
+        | ChatProblemKind::SignInUnknown
+        | ChatProblemKind::UsageLimit
+        | ChatProblemKind::UncertainDelivery
+        | ChatProblemKind::StopUnconfirmed
+        | ChatProblemKind::Failed => return None,
+    })
+}
+
 pub fn status(facts: &Facts<'_>) -> Status {
     let ended = facts
         .last_turn
@@ -363,6 +395,14 @@ pub fn status(facts: &Facts<'_>) -> Status {
         let word = if stopping { "Stopping" } else { "Working" };
         return make(Rank::Working, word, detail);
     }
+    // Why the last turn stopped never blocks, and an archived Chat waits for nothing.
+    let blocked = facts
+        .problem
+        .filter(|(_, past)| !past && !facts.chat.archived)
+        .and_then(|(kind, _)| blocked_word(kind, &facts.chat.harness, facts.harness));
+    if let Some(word) = blocked {
+        return make(Rank::Blocked, &word, None);
+    }
     if facts.problem == Some((ChatProblemKind::Failed, false)) {
         return make(Rank::Failed, "Failed", facts.failure.map(str::to_owned));
     }
@@ -415,6 +455,11 @@ pub fn status(facts: &Facts<'_>) -> Status {
     };
     let outcome = ended.and_then(TurnEnding::of).map(|ending| match ending {
         TurnEnding::Completed => (Rank::Done, "Done".to_owned(), done()),
+        // A limit ends by itself, so it never asks for the person.
+        TurnEnding::Failed {
+            kind: ProblemKind::QuotaExhausted,
+            ..
+        } => (Rank::Idle, "Usage limit reached".to_owned(), None),
         TurnEnding::Failed { kind, .. } => (
             Rank::Failed,
             "Failed".to_owned(),

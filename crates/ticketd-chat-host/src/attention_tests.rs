@@ -380,10 +380,47 @@ fn a_turn_the_person_stopped_is_idle_and_a_setup_step_is_words_only() {
     // Marked unread: the blue dot on its own words.
     assert!(unseen.unread());
     let setup = status(&Facts {
-        problem: Some((ChatProblemKind::NotInstalled, false)),
+        problem: Some((ChatProblemKind::ProbeFailed, false)),
         ..facts(&chat(0), &live, None)
     });
     assert_eq!((setup.rank, setup.word.as_str()), (Rank::Idle, "Not sent"));
+}
+
+#[test]
+fn a_chat_that_cannot_go_on_needs_the_person_and_a_usage_limit_does_not() {
+    let live = idle();
+    let chat = chat(0);
+    let held = |kind| {
+        status(&Facts {
+            problem: Some((kind, false)),
+            ..facts(&chat, &live, None)
+        })
+    };
+    for (kind, word) in [
+        (ChatProblemKind::NotSignedIn, "Sign in to Codex"),
+        (ChatProblemKind::NotInstalled, "Codex isn't installed"),
+        (ChatProblemKind::FolderMissing, "Folder missing"),
+        (ChatProblemKind::HistoryLost, "Choose what to carry over"),
+    ] {
+        let status = held(kind);
+        assert_eq!((status.rank, status.word.as_str()), (Rank::Blocked, word));
+        assert!(status.rank.needs_you());
+    }
+    assert!(!held(ChatProblemKind::UsageLimit).rank.needs_you());
+
+    let limit = turn(
+        3,
+        TurnEnding::Failed {
+            kind: ProblemKind::QuotaExhausted,
+            message: None,
+            resets_at: None,
+        },
+    );
+    let unseen = status(&facts(&self::chat(2), &live, Some(&limit)));
+    assert_eq!(
+        (unseen.rank, unseen.word.as_str()),
+        (Rank::Idle, "Usage limit reached")
+    );
 }
 
 fn done(line: &str) -> Status {
