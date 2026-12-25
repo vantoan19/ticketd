@@ -2,7 +2,7 @@ import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import type { ArtifactAttempt } from "@/lib/api/artifact-attempts";
 import { RunningTime } from "./RunningTime";
-import { Spin } from "./Spin";
+import { Spinner } from "@/components/ui/spinner";
 import {
   notSavedSentence,
   progressWords,
@@ -37,7 +37,7 @@ export function AttemptStrip({
     const progress = progressWords(attempt);
     return (
       <div className="attempt-strip">
-        <Spin />
+        <Spinner />
         <span className="attempt-say">
           <b>
             {attempt.agent

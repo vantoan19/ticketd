@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
-import { Spin } from "../writing/Spin";
+import { Spinner } from "@/components/ui/spinner";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import { PlayFrame, StillFrame } from "./DesignFrame";
@@ -304,7 +304,7 @@ function Card({
             {state === "ready" || state === "loading" ? null : place &&
               state === "writing" ? (
               <>
-                <Spin />
+                <Spinner />
                 <i />
                 <i />
                 <i />
