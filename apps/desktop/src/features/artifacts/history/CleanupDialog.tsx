@@ -12,9 +12,10 @@ import {
 } from "@/lib/api/describe-failure";
 import { formatSize } from "@/features/attachments/format-size";
 import { plural } from "@/lib/format";
+import { useNow } from "@/lib/use-now";
 import { useRead, useWrote } from "@/lib/workspace-reads";
 import { artifactCleanupRead } from "./history-reads";
-import { protectedBecause } from "./history-words";
+import { authorName, protectedBecause, savedAgo } from "./history-words";
 import "./history.css";
 
 const named = (numbers: number[]) =>
@@ -39,6 +40,7 @@ export function CleanupDialog({
   onClose: () => void;
 }) {
   const wrote = useWrote();
+  const now = useNow();
   const id = useId();
   const cleanup = useRead(artifactCleanupRead, view.id);
   const [selected, setSelected] = useState<string[]>([]);
@@ -84,7 +86,7 @@ export function CleanupDialog({
       setConfirming(false);
       setSelected([]);
     } catch (reason) {
-      setFailure(describeFailure(reason, "release these versions"));
+      setFailure(describeFailure(reason, "remove these versions"));
     }
     setBusy(false);
   }
@@ -96,11 +98,11 @@ export function CleanupDialog({
       size="sm"
       title={
         confirming
-          ? `Release ${plural(numbers.length, "version")}?`
+          ? `Remove ${plural(numbers.length, "version")}?`
           : "Clean up old versions"
       }
       bodyBoundary="divider"
-      primaryLabel={confirming ? "Release" : "Continue"}
+      primaryLabel={confirming ? "Remove" : "Continue"}
       primaryVariant={confirming ? "destructive" : "default"}
       cancelLabel={confirming ? "Keep versions" : "Cancel"}
       blockedReason={chosen.length ? null : ""}
@@ -115,7 +117,7 @@ export function CleanupDialog({
             onRetry={cleanup.retry}
           />
         ) : refused ? (
-          "These versions are protected now. Nothing was released."
+          "These versions are protected now. Nothing was removed."
         ) : undefined
       }
       onSubmit={() => {
@@ -172,7 +174,8 @@ export function CleanupDialog({
                     </b>
                     <span id={reason}>
                       {eligible
-                        ? `Can be released${version ? ` · ${version.saved_by ?? "You"}` : ""}`
+                        ? version &&
+                          `${authorName(version.saved_by)} · ${savedAgo(version.saved_at, now)}`
                         : protectedBecause(row)}
                     </span>
                   </span>

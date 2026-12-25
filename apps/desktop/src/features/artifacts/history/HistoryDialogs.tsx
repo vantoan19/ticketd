@@ -289,8 +289,8 @@ export function HistoryDialogs({
         onDone={done(null)}
         onClose={onClose}
       >
-        v{version.number} will become v{next}. All intervening versions and
-        their discussions stay intact. Approval stays with the original version.
+        v{version.number} will become v{next}. All intervening versions stay
+        intact. Approval stays with the original version.
       </Confirm>
     );
   }
