@@ -326,7 +326,7 @@ test("a waiting suggestion is offered above the Agents and opens for review", as
   ).toBeTruthy();
 });
 
-test("an Agent whose Chat waits on the person is listed under Needs you", async () => {
+async function waitingChat() {
   client = createMockChatClient({
     chats: [{ chat: chatState({ id: "c1", title: "Limits" }) }],
   });
@@ -347,6 +347,19 @@ test("an Agent whose Chat waits on the person is listed under Needs you", async 
   bridge.agentChats = [
     { agent_id: "a1", name: "Scout", harness: "claude-code", chat_ids: ["c1"] },
   ];
+}
+
+test("a long directory lists an Agent whose Chat waits under Needs you", async () => {
+  await waitingChat();
+  bridge.agents = [
+    scout,
+    ...Array.from({ length: 8 }, (_, index) => ({
+      ...scout,
+      id: `b${index}`,
+      name: `Other ${index}`,
+      handle: `other${index}`,
+    })),
+  ];
   show();
 
   const waiting = await screen.findByRole("list", { name: "Needs you" });
@@ -354,6 +367,16 @@ test("an Agent whose Chat waits on the person is listed under Needs you", async 
   expect(
     within(waiting).getByRole("button", { name: "Open Scout @scout" }),
   ).toBeTruthy();
+});
+
+test("a short directory stays flat and shows what waits in Recent work", async () => {
+  await waitingChat();
+  show();
+
+  const recent = await screen.findByRole("list", { name: "Recent work" });
+  expect(within(recent).getByText("Question")).toBeTruthy();
+  expect(screen.queryByRole("list", { name: "Needs you" })).toBeNull();
+  expect(screen.getByText("Finds things")).toBeTruthy();
 });
 
 test("finding an Agent filters by name, handle and job", async () => {

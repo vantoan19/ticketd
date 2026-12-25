@@ -32,7 +32,7 @@ export function RecentRow({
           <strong>{title}</strong>
           <small>{line}</small>
         </span>
-        {(signal || item.group === "working") && (
+        {(signal || item.group === "working" || item.group === "waiting") && (
           <span className="agent-row-state">
             {signal && <StatusDot tone={signal} />}
             {item.state}

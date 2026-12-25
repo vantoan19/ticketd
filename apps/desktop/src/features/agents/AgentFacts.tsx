@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   DesktopIcon,
@@ -10,12 +10,48 @@ import { useAgentMemories } from "@/features/agents/memory";
 import { agentAutomationsRead, proposalsRead } from "@/features/agents/reads";
 import type { OpenAgents, ProfileTab } from "@/features/agents/route";
 import { scheduleText } from "@/features/automations/automation-text";
+import { useChatClient, type HarnessOptions } from "@/features/chats/client";
+import { labelOf } from "@/features/chats/composer-settings";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
+import {
+  NO_PICK,
+  rememberedPick,
+  startPick,
+} from "@/features/chats/harness-pick";
 import { plural } from "@/lib/format";
 import { useRead } from "@/lib/workspace-reads";
 
 /** Instructions longer than this are folded behind "Show more". */
 const FOLD = 320;
+
+/**
+ * What the composer calls the permissions a new Chat with this Agent starts
+ * with. An Agent has no access of its own: the choice is the Chat app's, as
+ * last picked on this computer. Null until the app has listed them.
+ */
+function usePermissionLabel({ runs_with }: Agent) {
+  const client = useChatClient();
+  const [options, setOptions] = useState<HarnessOptions | null>(null);
+  useEffect(() => {
+    let current = true;
+    client.harnessOptions(runs_with.harness).then(
+      (found) => current && setOptions(found),
+      () => current && setOptions(null),
+    );
+    return () => {
+      current = false;
+    };
+  }, [client, runs_with.harness]);
+  if (options?.harness_id !== runs_with.harness) return null;
+  // New Chat starts an Agent that names a model at the app's own settings.
+  const { permission } = startPick(
+    options,
+    runs_with.model
+      ? { ...NO_PICK, model: runs_with.model }
+      : rememberedPick(runs_with.harness),
+  );
+  return permission && labelOf(options.permission, permission);
+}
 
 /** The panel beside an Agent's Overview: how it is set up and what runs it. */
 export function AgentFacts({
@@ -51,6 +87,7 @@ export function AgentFacts({
     go({ page: "profile", agentId: agent.id, tab });
   const chatApp =
     catalog.find((entry) => entry.id === agent.runs_with.harness)?.name ?? "";
+  const permission = usePermissionLabel(agent);
   const settings: {
     tab: ProfileTab;
     name: string;
@@ -67,8 +104,7 @@ export function AgentFacts({
       tab: "access",
       name: "Access",
       icon: "ShieldCheck",
-      // An Agent has no access of its own: its Chats use the Chat app's.
-      value: chatApp && `${chatApp} settings`,
+      value: permission || (chatApp && `${chatApp} settings`),
     },
     {
       tab: "memory",

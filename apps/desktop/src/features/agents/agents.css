@@ -633,6 +633,7 @@
   margin: 0;
 }
 .agent-facts p {
+  text-wrap-style: auto;
   margin: 4px 0 0;
   white-space: pre-line;
   overflow-wrap: anywhere;
@@ -901,7 +902,7 @@
 
 /* Narrow panes (measured, see lib/width-queries). */
 :where([data-width~="max-999"]) .agent-row-identity {
-  width: 213px;
+  width: 215px;
 }
 :where([data-width~="max-860"]) .agent-row-identity {
   width: 189px;
