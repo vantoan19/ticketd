@@ -369,38 +369,56 @@ button.discussion-quote:hover {
 }
 
 /* What the discussion came to, under the answer it came from. */
+/* What came of the discussion, with its menu beside the first of them. */
 .discussion-results {
   position: relative;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
   margin-top: -12px;
   padding-left: 32px;
 }
+.discussion-results:empty {
+  display: none;
+}
+.discussion-results > * {
+  grid-column: 1;
+}
+.discussion-results > .discussion-change-panel {
+  grid-column: 1 / -1;
+}
 .discussion-results:has(.discussion-change-panel) {
   margin-top: -8px;
 }
 .discussion-results > .ui-button {
+  grid-area: 1 / 2;
   width: 34px;
   height: 34px;
 }
-/* With nothing made yet, the menu shows as the person reaches for it. */
-.discussion-results:not(:has(.discussion-result)) {
-  height: 0;
-}
-.discussion-results:not(:has(.discussion-result)) > .ui-button {
+/* An open card holds the menu at the end of its own header. */
+.discussion-results:has(> .discussion-change-panel:first-child) > .ui-button {
   position: absolute;
-  top: -10px;
-  right: 0;
+  top: 15px;
+  right: 5px;
   width: 28px;
   height: 28px;
+}
+.discussion-change-panel:first-child h3 {
+  padding-right: 32px;
+}
+/* With nothing made yet it is the message's, shown as the person reaches for it. */
+.discussion-author > .ui-button {
+  width: 28px;
+  height: 18px;
+  margin-left: auto;
   opacity: 0;
 }
-.discussion-body:is(:hover, :focus-within)
-  .discussion-results:not(:has(.discussion-result))
-  > .ui-button,
-.discussion-results > .ui-button[data-state="open"] {
+.discussion-author > .ui-button ~ time {
+  margin-left: 0;
+}
+.discussion-message:is(:hover, :focus-within) .discussion-author > .ui-button,
+.discussion-author > .ui-button[data-state="open"] {
   opacity: 1;
 }
 .discussion-change-row {

@@ -29,7 +29,11 @@ export function useDiscussionList({
   const [resolved, setResolved] = useState(false);
   const [items, setItems] = useState<Discussion[]>([]);
   const [next, setNext] = useState<number | null>(null);
-  const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const [loadFailure, setLoadFailure] = useState<FailureDescription | null>(null);
+  // Kept apart: the reload after a failed write must not take its message away.
+  const [writeFailure, setWriteFailure] = useState<FailureDescription | null>(
+    null,
+  );
   const [version, setVersion] = useState(0);
   const request = useRef<{ key: string; id: string } | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -39,7 +43,8 @@ export function useDiscussionList({
     setShownSource(sourceId);
     setItems([]);
     setNext(null);
-    setFailure(null);
+    setLoadFailure(null);
+    setWriteFailure(null);
     setLoaded(false);
   }
 
@@ -51,11 +56,11 @@ export function useDiscussionList({
         if (stale) return;
         setItems(page.discussions);
         setNext(page.next_offset);
-        setFailure(null);
+        setLoadFailure(null);
         setLoaded(true);
       },
       (reason: unknown) => {
-        if (!stale) setFailure(describeFailure(reason, "load the comments"));
+        if (!stale) setLoadFailure(describeFailure(reason, "load the comments"));
       },
     );
     return () => {
@@ -75,11 +80,11 @@ export function useDiscussionList({
       await beforeWrite?.();
       await run(request.current.id);
       request.current = null;
-      setFailure(null);
+      setWriteFailure(null);
       reload();
       return true;
     } catch (reason) {
-      setFailure(describeFailure(reason, action, { readable: true }));
+      setWriteFailure(describeFailure(reason, action, { readable: true }));
       // A send can be saved and then fail to start; show where it stands.
       reload();
       return false;
@@ -93,7 +98,7 @@ export function useDiscussionList({
       setItems((current) => [...current, ...page.discussions]);
       setNext(page.next_offset);
     } catch (reason) {
-      setFailure(describeFailure(reason, "load the comments"));
+      setLoadFailure(describeFailure(reason, "load the comments"));
     }
   };
 
@@ -102,7 +107,7 @@ export function useDiscussionList({
     loaded,
     items,
     next,
-    failure,
+    failure: writeFailure ?? loadFailure,
     resolved,
     setResolved,
     reload,
