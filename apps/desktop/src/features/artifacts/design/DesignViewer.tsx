@@ -40,6 +40,10 @@ export type DesignViewerProps = {
   fallback?: ReactNode;
   /** Whether each destination's page is there yet; every one is by default. */
   frameStateOf?: ((id: string) => FrameState) | undefined;
+  /** Start with the outline beside the canvas. */
+  outline?: boolean;
+  /** A File of this version is missing, so it cannot be played. */
+  incomplete?: boolean;
 };
 
 /** A Design's screens, states and flows over the preview of one version. */
@@ -48,6 +52,8 @@ export function DesignViewer({
   versionId,
   fallback,
   frameStateOf,
+  outline = true,
+  incomplete = false,
 }: DesignViewerProps) {
   const { preview, retry } = useDesignPreview(artifactId, versionId);
   if (preview.state === "loading")
@@ -70,6 +76,8 @@ export function DesignViewer({
       design={status.design}
       session={session}
       frameStateOf={frameStateOf}
+      outline={outline}
+      incomplete={incomplete}
     />
   );
 }
@@ -78,10 +86,14 @@ function Board({
   design,
   session,
   frameStateOf,
+  outline,
+  incomplete,
 }: {
   design: ArtifactDesign;
   session: HtmlPreviewSession;
   frameStateOf: DesignViewerProps["frameStateOf"];
+  outline: boolean;
+  incomplete: boolean;
 }) {
   const destinations = useMemo(() => destinationsOf(design), [design]);
   const reducer = useMemo(() => selectionReducer(design), [design]);
@@ -89,8 +101,9 @@ function Board({
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const { width } = useElementSize(root);
   const drawer = width > 0 && width < DRAWER_WIDTH;
-  // A drawer starts closed; beside the canvas the outline starts open.
-  const [pinned, setPinned] = useState(true);
+  // Until the person opens or closes it, it follows the room `outline` stands for.
+  const [chosen, setPinned] = useState<boolean | null>(null);
+  const pinned = chosen ?? outline;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [scale, setScale] = useState(1);
@@ -139,6 +152,7 @@ function Board({
         destinations={destinations}
         selection={selection}
         canGoBack={previousStep(design, selection) !== undefined}
+        incomplete={incomplete}
         outlineOpen={outlineOpen}
         outlineToggle={toggle}
         onToggleOutline={() =>

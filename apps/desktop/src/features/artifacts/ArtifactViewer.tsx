@@ -116,7 +116,7 @@ export function ArtifactViewer({
         </div>
       ) : (
         <div className="artifact-stage">
-          <ArtifactStage view={view} />
+          <ArtifactStage view={view} expanded={expanded} />
         </div>
       )}
     </section>
