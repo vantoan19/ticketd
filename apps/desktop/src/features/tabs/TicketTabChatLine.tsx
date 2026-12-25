@@ -25,7 +25,7 @@ export function TicketTabChatLine({
   const working =
     chat.status.rank === "working" &&
     (chat.activity === "working" || chat.activity === "waiting") &&
-    statusLabel(chat.status) === "Working";
+    ["Working", "Stopping"].includes(statusLabel(chat.status));
   return (
     <button
       type="button"

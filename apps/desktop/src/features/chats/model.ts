@@ -1,4 +1,6 @@
 import type {
+  LinkedRecord,
+  ChatSummary,
   ChatChange,
   Gone,
   ChatSnapshot,
@@ -989,7 +991,7 @@ export function turns(
   const live =
     (chat.activity === "working" || chat.activity === "waiting") &&
     chat.turn_running !== false;
-  return parts.flatMap((part): TranscriptPart[] => {
+  const built = parts.flatMap((part): TranscriptPart[] => {
     if ("kind" in part) return [part];
     const first = part.members[0];
     const timing = part.turnId ? timings.get(part.turnId) : undefined;
@@ -1142,6 +1144,55 @@ export function turns(
     builtTurns.set(first, { inputs, turn });
     return [...startedBy, { kind: "turn", turn }];
   });
+  if (!agent) sayHowItEnded(built, chat);
+  return built;
+}
+
+/** What the Chat knows about how its last turn ended, beyond the marker's reason. */
+export type TurnMarker = ItemOf<"marker"> & {
+  ending?: "usage_limit" | "go_on";
+};
+
+/** The same ended Turn is re-worded to the same Turn. */
+const reworded = new WeakMap<Turn, Turn>();
+
+/**
+ * Only the last ending can say more: a usage limit is a stop, not a failure, and
+ * a quit says what to do next while the Chat takes messages.
+ */
+function sayHowItEnded(
+  parts: TranscriptPart[],
+  chat: Pick<ChatState, "activity" | "problem"> &
+    Partial<Pick<ChatState, "has_composer">>,
+) {
+  let at = parts.length - 1;
+  while (at >= 0 && parts[at]?.kind !== "turn") at -= 1;
+  const last = parts[at];
+  if (last?.kind !== "turn") return;
+  const { marker } = last.turn;
+  const limit =
+    marker?.reason === "failed" &&
+    chat.problem?.kind === "usage_limit" &&
+    (!marker.message ||
+      marker.message === chat.problem.message ||
+      /usage limit/i.test(marker.message));
+  const goOn =
+    marker?.reason === "quit" &&
+    chat.has_composer !== false &&
+    chat.activity !== "working" &&
+    chat.activity !== "waiting";
+  if (!marker || !(limit || goOn)) return;
+  let turn = reworded.get(last.turn);
+  if (!turn) {
+    const ending = limit ? "usage_limit" : "go_on";
+    turn = {
+      ...last.turn,
+      ...(limit && { label: last.turn.label.replace(/^Failed/, "Stopped") }),
+      marker: { ...marker, ending } as TurnMarker,
+    };
+    reworded.set(last.turn, turn);
+  }
+  parts[at] = { kind: "turn", turn };
 }
 
 /** What a segment's Turn is built from; the same inputs build the same Turn. */
@@ -1675,8 +1726,9 @@ export function problemNotice(problem: Problem, harness: string): Notice {
         actions: ["check"],
       };
     case "usage_limit":
+      // A limit ends by itself: nothing for the person to do, so no amber dot.
       return {
-        tone: "attention",
+        tone: "neutral",
         title: problem.title,
         // The fact, then what is safe: two short sentences (CH-36).
         body: [
@@ -1880,6 +1932,66 @@ const ANSI = new RegExp(
 /** A step's output as plain text: ANSI colour is stripped. */
 export const plainOutput = (output: string) => output.replace(ANSI, "");
 
+/**
+ * A Chats row's status. While a usage limit holds it says when it ends; a running
+ * or stopping Chat adds the step it is on.
+ */
+export function rowStatus(
+  chat: Pick<ChatSummary, "status" | "current_step" | "limit_resets_at">,
+  now = Date.now(),
+): ChatStatus {
+  const { status, current_step: step, limit_resets_at: resets } = chat;
+  if (
+    resets != null &&
+    resets * 1000 > now &&
+    (status.rank === "failed" || status.rank === "idle")
+  ) {
+    const at = new Date(resets * 1000);
+    const day =
+      at.toDateString() === new Date(now).toDateString()
+        ? ""
+        : `${shortDay(at)}, `;
+    return {
+      ...status,
+      word: `Limit until ${day}${formatTime(at)}`,
+      detail: null,
+    };
+  }
+  if (!step || (status.word !== "Working" && status.word !== "Stopping"))
+    return status;
+  return {
+    ...status,
+    detail: [status.detail, step].filter(Boolean).join(" \u00b7 "),
+  };
+}
+
+/** Where a linked ticket sits by its status; a status not named is not started. */
+const LINK_STATUS_ORDER: Record<string, number> = {
+  "In progress": 0,
+  "In review": 1,
+  Done: 3,
+};
+const LINK_KIND_ORDER = { ticket: 0, document: 1, plan: 2, project: 3 };
+
+/**
+ * Linked records as Details and the context panel list them: the Chat's first
+ * ticket, the other tickets by status, then Documents, Plans and projects.
+ */
+export function orderedLinks(links: LinkedRecord[]): LinkedRecord[] {
+  const first = links.find((record) => record.kind === "ticket");
+  const rank = (record: LinkedRecord) =>
+    record === first
+      ? -1
+      : record.kind === "ticket"
+        ? (LINK_STATUS_ORDER[record.status] ?? 2)
+        : 3 + LINK_KIND_ORDER[record.kind];
+  return [...links].sort((a, b) => rank(a) - rank(b));
+}
+
+/** Six linked records show; a single extra one shows too, not a line about it. */
+export const firstLinks = (links: LinkedRecord[], all: boolean) =>
+  all || links.length <= 7 ? links : links.slice(0, 6);
+
 /** The word naming a Chat's rank, for one-line summaries such as a ticket's Chats line. */
 export const statusLabel = (status: ChatStatus) => status.label ?? status.word;
 
@@ -1965,16 +2077,18 @@ export function subAgentLabel(
 
 /** What a marker says: why a turn stopped or failed, or a note from ticketd. */
 export function markerText(
-  item: ItemOf<"marker">,
+  item: TurnMarker,
   harness: string,
   detailShown: boolean,
 ) {
   const detail = item.message ? ` ${sentence(item.message)}` : "";
+  if (item.ending === "usage_limit")
+    return "Stopped at your usage limit. Edits already made are kept.";
   switch (item.reason) {
     case "stopped":
       return `You stopped this turn. Edits already made are kept.${detail}`;
     case "quit":
-      return `Stopped when ticketd quit. Edits already made are kept.${detail}`;
+      return `Stopped when ticketd quit. Edits already made are kept.${detail}${item.ending === "go_on" ? " Send a message to go on." : ""}`;
     case "turned_off":
       return `Stopped when Chat was turned off. Edits already made are kept.${detail}`;
     case "restore":

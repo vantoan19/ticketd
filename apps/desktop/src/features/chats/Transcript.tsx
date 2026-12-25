@@ -2526,6 +2526,7 @@ export function Transcript({
   chat,
   items,
   parts,
+  requests,
   actions,
   picked,
   pickDisabled = false,
@@ -2542,6 +2543,8 @@ export function Transcript({
   chat: ChatState;
   items: TranscriptItem[];
   parts: TranscriptPart[];
+  /** Sub-agents' pending requests, which `items` leaves out. */
+  requests?: TranscriptItem[] | undefined;
   actions: TranscriptActions;
   /** Before the first part: the history control or a sub-agent view's brief. */
   lead?: ReactNode;
@@ -2635,8 +2638,8 @@ export function Transcript({
     [opening, waiting, harness, chat.steering.interrupts_tools],
   );
   const subAgentBranch = useMemo(
-    () => agentBranches(chat.sub_agents, []).branchOf,
-    [chat.sub_agents],
+    () => agentBranches(chat.sub_agents, requests ?? []).branchOf,
+    [chat.sub_agents, requests],
   );
   const quoteSource = useMemo(
     () => ({ chatId: chat.id, source: chat.title || harness }),

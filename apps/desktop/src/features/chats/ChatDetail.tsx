@@ -916,19 +916,27 @@ function Conversation({
   const dock = useRef<HTMLDivElement>(null);
   // The pane's status line rises from the transcript, 8px above the tray, so
   // it never covers the composer's controls (DESIGN.md section 12).
-  const waitingAgents = useMemo(
+  // The transcript's items leave sub-agents' own out, so their requests are
+  // read from everything the Chat holds.
+  const agentRequests = useMemo(
     () =>
-      new Set(
-        (items ?? []).flatMap((item) =>
+      all.filter(
+        (item) =>
           item.kind === "request" &&
           item.request === "approval" &&
           item.state === "pending" &&
-          item.owner
-            ? [item.owner]
-            : [],
+          !!item.owner,
+      ),
+    [all],
+  );
+  const waitingAgents = useMemo(
+    () =>
+      new Set(
+        agentRequests.flatMap((item) =>
+          item.kind === "request" && item.owner ? [item.owner] : [],
         ),
       ),
-    [items],
+    [agentRequests],
   );
   const [tray, setTray] = useState<HTMLDivElement | null>(null);
   useStatusLineAbove(tray);
@@ -1583,6 +1591,7 @@ function Conversation({
               <Transcript
                 chat={chat}
                 items={items}
+                requests={agentRequests}
                 parts={parts}
                 actions={actions}
                 newFrom={newFrom}
@@ -3065,7 +3074,9 @@ export function ChatDetail({
                     {chat?.problem?.kind === "stop_unconfirmed" &&
                     !chat.problem.past
                       ? "Stop not confirmed"
-                      : "Working"}
+                      : chat?.stopping
+                        ? "Stopping"
+                        : "Working"}
                   </span>
                 </span>
               )}

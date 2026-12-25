@@ -242,6 +242,8 @@ export const chatSummarySchema = z.object({
    */
   quiet_tasks: z.number().int().nonnegative().optional(),
   current_step: z.string().optional(),
+  /** When the usage limit behind this Chat resets, in seconds since the Unix epoch. */
+  limit_resets_at: z.number().optional(),
   muted: z.boolean(),
   sub_agent: linkedSubAgentSchema.optional(),
   pinned: z.boolean().optional(),

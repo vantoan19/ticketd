@@ -61,7 +61,13 @@ import {
   type LinkedRecord,
 } from "@/features/chats/client";
 import { HarnessMark } from "@/features/chats/HarnessMark";
-import { duration, folderLabel, lineCount } from "@/features/chats/model";
+import {
+  firstLinks,
+  orderedLinks,
+  duration,
+  folderLabel,
+  lineCount,
+} from "@/features/chats/model";
 import {
   fileCounts,
   fileKind,
@@ -586,6 +592,7 @@ export function RightChatSidebar({
     [images, links, workspace],
   );
   const [allFiles, setAllFiles] = useState(false);
+  const [allLinks, setAllLinks] = useState(false);
   const names = files.map(({ file }) => baseName(file.path));
   const sharedNames = new Set(
     names.filter((name, index) => names.indexOf(name) !== index),
@@ -608,6 +615,7 @@ export function RightChatSidebar({
     plan && hasPlan
       ? chat.links.filter((record) => record.kind !== "plan")
       : chat.links;
+  const shownRecords = firstLinks(orderedLinks(contextRecords), allLinks);
   const namedTickets =
     contextRecords.filter((record) => record.kind === "ticket").length > 1;
   const hasContext = !!(
@@ -1217,7 +1225,7 @@ export function RightChatSidebar({
                       aria-label="Linked records"
                       className="rail-list"
                     >
-                      {contextRecords.map((record) => (
+                      {shownRecords.map((record) => (
                         <RailRecordRow
                           key={`${record.kind}:${record.id}`}
                           record={record}
@@ -1238,6 +1246,18 @@ export function RightChatSidebar({
                           }
                         />
                       ))}
+                      {contextRecords.length > 7 && (
+                        <button
+                          type="button"
+                          className="rail-row-more"
+                          aria-expanded={allLinks}
+                          onClick={() => setAllLinks(!allLinks)}
+                        >
+                          {allLinks
+                            ? "Show fewer"
+                            : `Show ${contextRecords.length - shownRecords.length} more`}
+                        </button>
+                      )}
                     </div>
                   )}
                   {chat.workflow_guide && (

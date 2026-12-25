@@ -79,7 +79,13 @@ import { RowTitle } from "@/features/chats/RowTitle";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
-import { chatTime, emphasised, isLive, needsYou } from "@/features/chats/model";
+import {
+  chatTime,
+  emphasised,
+  isLive,
+  needsYou,
+  rowStatus,
+} from "@/features/chats/model";
 import { NewChat } from "@/features/chats/NewChat";
 import { useChatFeature, useChatList } from "@/features/chats/use-chats";
 
@@ -283,16 +289,7 @@ function ChatRow({
             </span>
             <span className="chat-row-sub">
               <ChatStatus
-                status={
-                  chat.current_step && chat.status.word === "Working"
-                    ? {
-                        ...chat.status,
-                        detail: [chat.status.detail, chat.current_step]
-                          .filter(Boolean)
-                          .join(" · "),
-                      }
-                    : chat.status
-                }
+                status={rowStatus(chat, now)}
                 activity={chat.activity}
                 spinner
               />

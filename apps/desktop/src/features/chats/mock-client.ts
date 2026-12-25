@@ -279,7 +279,7 @@ function mockStatus(chat: ChatState, items: TranscriptItem[]): ChatStatus {
     const n = chat.sub_agents.filter((one) => one.status === "running").length;
     return make(
       "working",
-      "Working",
+      chat.stopping ? "Stopping" : "Working",
       chat.opening
         ? "Starting"
         : n > 0
@@ -291,6 +291,8 @@ function mockStatus(chat: ChatState, items: TranscriptItem[]): ChatStatus {
   const reason = marker?.kind === "marker" ? marker.reason : undefined;
   if (reason === "stopped") return make("idle", "You stopped it");
   if (reason === "quit") return make("idle", "Stopped", "ticketd quit");
+  if (reason === "storage_failed")
+    return make("idle", "Stopped", "storage failed");
   if (reason === "sub_agents_stopped") {
     const n = marker?.kind === "marker" ? (marker.count ?? 1) : 1;
     return make(
@@ -833,6 +835,10 @@ export function createMockChatClient(
       retention: chat.retention,
       activity: chat.activity,
       ...(runningStep && { current_step: stepWords(runningStep).label }),
+      ...(chat.problem?.kind === "usage_limit" &&
+        chat.problem.resets_at != null && {
+          limit_resets_at: chat.problem.resets_at,
+        }),
       needs_you: ["approval", "question", "failed"].includes(status.rank),
       status,
       // Running monitors and long-running tasks: the row's quiet count.

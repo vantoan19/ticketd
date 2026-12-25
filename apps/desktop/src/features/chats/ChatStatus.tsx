@@ -25,7 +25,7 @@ export function ChatStatus({
   const working =
     status.rank === "working" &&
     (activity === "working" || activity === "waiting") &&
-    status.word === "Working";
+    (status.word === "Working" || status.word === "Stopping");
   const monitoring = status.rank === "monitoring";
   const signal = needsYou(status) || status.unseen || working || monitoring;
   const dot = needsYou(status)

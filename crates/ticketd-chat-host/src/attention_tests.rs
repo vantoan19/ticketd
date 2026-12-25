@@ -649,6 +649,24 @@ fn sub_agents_that_lost_contact_are_a_muted_line_with_no_dot_until_the_next_mess
     );
 }
 
+/// From the person's Stop until the turn ends, the row and the header say "Stopping".
+#[test]
+fn a_working_chat_says_stopping_until_its_turn_ends() {
+    for (stop, word) in [
+        (None, "Working"),
+        (Some(StopState::Requested), "Stopping"),
+        (Some(StopState::Acknowledged), "Stopping"),
+    ] {
+        let mut live = idle();
+        live.stop = stop;
+        let status = super::status(&Facts {
+            activity: "working",
+            ..facts(&chat(0), &live, None)
+        });
+        assert_eq!((status.rank, status.word.as_str()), (Rank::Working, word));
+    }
+}
+
 /// The Chats list row and the sidebar count a working Chat's sub-agents in the words they
 /// show ("Working · 2 sub-agents"), with the singular for one and no count for none, and
 /// the word that names the rank stays "Working" for the one-line summaries.

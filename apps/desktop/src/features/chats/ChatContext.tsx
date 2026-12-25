@@ -52,7 +52,12 @@ import { ProjectNavigation } from "@/features/documents/navigation";
 import type { Document } from "@/features/documents/api";
 import { ChatGuideEditor } from "@/features/chats/ChatGuideEditor";
 import { useOpenChatGuide } from "@/features/chats/use-open-chat-guide";
-import { contextLabel, folderLabel } from "@/features/chats/model";
+import {
+  firstLinks,
+  orderedLinks,
+  contextLabel,
+  folderLabel,
+} from "@/features/chats/model";
 import { LinkPicker, RecordChip } from "@/features/chats/LinkPicker";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { useChatGitStatus } from "@/features/chats/chat-git";
@@ -488,6 +493,8 @@ function LinkedRecordsGroup({
   const client = useChatClient();
   const statusLine = useStatusLine();
   const links = chat.links;
+  const [all, setAll] = useState(false);
+  const shown = firstLinks(orderedLinks(links), all);
   const settle = (name: string, action: () => Promise<void>): void =>
     void action().then(
       () => onFailure?.(null),
@@ -521,7 +528,7 @@ function LinkedRecordsGroup({
       </div>
       {links.length > 0 ? (
         <ul className="chat-pop-linked-list">
-          {links.map((record) => (
+          {shown.map((record) => (
             <li key={`${record.kind}:${record.id}`}>
               <RecordChip
                 record={record}
@@ -532,6 +539,20 @@ function LinkedRecordsGroup({
               />
             </li>
           ))}
+          {links.length > 7 && (
+            <li>
+              <button
+                type="button"
+                className="rail-row-more"
+                aria-expanded={all}
+                onClick={() => setAll(!all)}
+              >
+                {all
+                  ? "Show fewer"
+                  : `Show ${links.length - shown.length} more`}
+              </button>
+            </li>
+          )}
         </ul>
       ) : (
         <small>No linked records</small>

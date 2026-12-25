@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use crate::conditions::ChatProblemKind;
-use crate::{ChatLive, InteractionKind, ProblemKind, TurnEnding};
+use crate::{ChatLive, InteractionKind, ProblemKind, StopState, TurnEnding};
 use serde::Serialize;
 use ticketd_core::{
     BackgroundTaskKind, BackgroundTaskState, Chat, ChatAgentChange, ChatBackgroundTask, ChatTurn,
@@ -356,7 +356,12 @@ pub fn status(facts: &Facts<'_>) -> Status {
             1 => Some("1 sub-agent".to_owned()),
             count => Some(format!("{count} sub-agents")),
         };
-        return make(Rank::Working, "Working", detail);
+        let stopping = matches!(
+            facts.live.stop,
+            Some(StopState::Requested | StopState::Acknowledged)
+        );
+        let word = if stopping { "Stopping" } else { "Working" };
+        return make(Rank::Working, word, detail);
     }
     if facts.problem == Some((ChatProblemKind::Failed, false)) {
         return make(Rank::Failed, "Failed", facts.failure.map(str::to_owned));

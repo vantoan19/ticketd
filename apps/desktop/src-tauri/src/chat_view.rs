@@ -897,6 +897,10 @@ pub struct Summary {
     /// The current Main Chat Step, when the harness reports one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current_step: Option<String>,
+    /// When the usage limit behind the Chat's problem resets, in seconds since the Unix epoch.
+    #[cfg_attr(test, ts(as = "Option<u32>", optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit_resets_at: Option<i64>,
     pub muted: bool,
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3669,6 +3673,10 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         activity,
         needs_you: status.rank.needs_you(),
         problem_past: problem.as_ref().is_some_and(|problem| problem.past),
+        limit_resets_at: problem
+            .as_ref()
+            .filter(|problem| problem.kind == ChatProblemKind::UsageLimit)
+            .and_then(|problem| problem.resets_at),
         problem: problem.map(|problem| problem.kind),
         interruption,
         first_change,
@@ -3710,6 +3718,7 @@ pub fn sub_agent_summary<'a>(
     row.legacy_ticket_request = None;
     row.interruption = None;
     row.problem = None;
+    row.limit_resets_at = None;
     row.problem_past = false;
     row.status.unseen = false;
     row.status.detail = None;
