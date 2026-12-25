@@ -97,6 +97,27 @@ test.each([
   expect(now).toMatchObject({ kind: "needs", item: { state: word } });
 });
 
+test("a Chat shared by two Agents gives its state to the one it is on", () => {
+  const theirs = asked("one", "working");
+  const mine = asked("one", "answered");
+  const activity = agentActivity({
+    agents: [scout, { ...scout, id: "a2" }],
+    agentChats: [
+      { agent_id: "a1", name: "Scout", harness: "codex", chat_ids: ["one"] },
+      { agent_id: "a2", name: "Payments", harness: "codex", chat_ids: ["one"] },
+    ],
+    chats: [chat("one", "working", "2026-12-20T10:00:00Z")],
+    // Newest first: the Chat is on the other Agent's question.
+    work: [{ ...theirs, request: { ...theirs.request, agent_id: "a2" } }, mine],
+    unavailable: new Map(),
+  });
+  expect(activity.get("a2")!.now.kind).toBe("working");
+  expect(activity.get("a1")!.now.kind).toBe("available");
+  expect(activity.get("a1")!.items).toMatchObject([
+    { state: "Replied", shared: true },
+  ]);
+});
+
 test("an Agent with nothing going on says when it was last used", () => {
   const { now } = of({
     chats: [chat("one", "done", "2026-12-20T10:00:00Z")],

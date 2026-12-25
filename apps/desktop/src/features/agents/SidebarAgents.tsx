@@ -10,7 +10,11 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { useRecentFirst } from "@/components/layout/use-folded-rows";
 import { agentActivity } from "@/features/agents/activity";
 import { AgentFace } from "@/features/agents/AgentFace";
-import { agentChatsRead, agentsRead } from "@/features/agents/reads";
+import {
+  agentChatsRead,
+  agentsRead,
+  agentWorkRead,
+} from "@/features/agents/reads";
 import type { AgentRoute } from "@/features/agents/route";
 import { useChatList } from "@/features/chats/use-chats";
 import { useRead } from "@/lib/workspace-reads";
@@ -31,6 +35,7 @@ export function SidebarAgents({
 }) {
   const agents = useRead(agentsRead, null).value ?? [];
   const agentChats = useRead(agentChatsRead, null).value ?? [];
+  const work = useRead(agentWorkRead, null).value ?? [];
   const chats = useChatList("active", true);
   const recentFirst = useRecentFirst();
   if (agents.length === 0) return null;
@@ -38,7 +43,7 @@ export function SidebarAgents({
     agents,
     agentChats,
     chats: chats?.chats ?? [],
-    work: [],
+    work,
     unavailable: new Map(),
   });
   const open = current?.page === "home" ? current.agentId : null;
@@ -47,51 +52,51 @@ export function SidebarAgents({
   );
   return (
     <div className="sidebar-group">
-        <div className="sidebar-heading">
-          <button
-            type="button"
-            className="sidebar-heading-link"
-            onClick={onOpenDirectory}
-          >
-            Personal Agents
-          </button>
-          <IconButton
-            label="New Agent"
-            size="icon-compact"
-            onClick={() => onOpen({ page: "new" })}
-          >
-            <DesktopIcon name="Plus" size={14} />
-          </IconButton>
-        </div>
-        <nav aria-label="Personal Agents" className="sidebar-nav">
-          <SidebarMenu>
-            {shown.map((agent) => {
-              const needs = activity.get(agent.id)?.now.kind === "needs";
-              return (
-                <SidebarMenuItem key={agent.id}>
-                  <SidebarMenuButton
-                    isActive={agent.id === open}
-                    onClick={() => onOpen({ page: "home", agentId: agent.id })}
-                  >
-                    <AgentFace agent={agent} size={18} />{" "}
-                    <Tooltip content={agent.name} overflowOnly>
-                      <span className="sidebar-label">{agent.name}</span>
-                    </Tooltip>
-                    <span className="sidebar-count">
-                      {needs && (
-                        <>
-                          <StatusDot tone="attention" />
-                          <span className="sr-only">Needs you</span>
-                        </>
-                      )}
-                      <span>@{agent.handle}</span>
-                    </span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              );
-            })}
-          </SidebarMenu>
-        </nav>
+      <div className="sidebar-heading">
+        <button
+          type="button"
+          className="sidebar-heading-link"
+          onClick={onOpenDirectory}
+        >
+          Personal Agents
+        </button>
+        <IconButton
+          label="New Agent"
+          size="icon-compact"
+          onClick={() => onOpen({ page: "new" })}
+        >
+          <DesktopIcon name="Plus" size={14} />
+        </IconButton>
+      </div>
+      <nav aria-label="Personal Agents" className="sidebar-nav">
+        <SidebarMenu>
+          {shown.map((agent) => {
+            const needs = activity.get(agent.id)?.now.kind === "needs";
+            return (
+              <SidebarMenuItem key={agent.id}>
+                <SidebarMenuButton
+                  isActive={agent.id === open}
+                  onClick={() => onOpen({ page: "home", agentId: agent.id })}
+                >
+                  <AgentFace agent={agent} size={18} />{" "}
+                  <Tooltip content={agent.name} overflowOnly>
+                    <span className="sidebar-label">{agent.name}</span>
+                  </Tooltip>
+                  <span className="sidebar-count">
+                    {needs && (
+                      <>
+                        <StatusDot tone="attention" />
+                        <span className="sr-only">Needs you</span>
+                      </>
+                    )}
+                    <span>@{agent.handle}</span>
+                  </span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            );
+          })}
+        </SidebarMenu>
+      </nav>
     </div>
   );
 }

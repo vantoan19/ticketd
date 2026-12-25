@@ -25,6 +25,8 @@ export type AgentItem = {
   unseen: boolean;
   /** Set for a question asked from a discussion. */
   work: AgentWork | null;
+  /** The Chat is on another Agent's question, so what it shows is not this one's. */
+  shared?: boolean;
 };
 
 export type AgentNow =
@@ -73,7 +75,16 @@ export function agentActivity({
           (item) =>
             item.request.chat_id === chatId && item.request.state !== "waiting",
         );
-        items.push(chatItem(agent.id, chat, question ?? null));
+        // A shared Chat is on its latest question; its state is that Agent's.
+        const owner = work.find(
+          (item) =>
+            item.request.chat_id === chatId && item.request.state !== "waiting",
+        );
+        if (!owner || owner.request.agent_id === agent.id)
+          items.push(chatItem(agent.id, chat, question ?? null));
+        else if (question) items.push(passedItem(agent.id, chatId, question));
+        else if (!asked.some((item) => item.request.chat_id === chatId))
+          items.push(chatItem(agent.id, chat, null));
       }
       // A queued question stands on its own: its Chat is busy with another.
       for (const item of asked)
@@ -139,30 +150,47 @@ function chatItem(
   if (status.rank === "working" || status.rank === "monitoring")
     return { ...base, group: "working", state: status.word, detail: step };
   // How a discussion question ended when its Chat says nothing more about it.
-  const request = work?.request;
-  if (request?.resumable)
-    return {
-      ...base,
-      group: "needs",
-      state: "Interrupted",
-      detail: work?.question ?? null,
-    };
-  if (request?.state === "unconfirmed" || request?.state === "unanswered")
-    return {
-      ...base,
-      group: "needs",
-      state: request.state === "unconfirmed" ? "Delivery unknown" : "No reply",
-      detail: work?.question ?? null,
-    };
+  const left = work && leftWith(work);
+  if (left)
+    return { ...base, group: "needs", state: left, detail: work.question };
   return {
     ...base,
     group: "recent",
     state: status.unseen
       ? "New reply"
-      : request?.state === "answered"
+      : work?.request.state === "answered"
         ? "Replied"
         : (status.label ?? status.word),
     detail: status.detail ?? chat.preview ?? null,
+  };
+}
+
+/** What still waits on the person after a question stopped short of an answer. */
+function leftWith({ request }: AgentWork) {
+  if (request.resumable) return "Interrupted";
+  if (request.state === "unconfirmed") return "Delivery unknown";
+  if (request.state === "unanswered") return "No reply";
+  return null;
+}
+
+/** A question in a Chat that has since moved on to another Agent's. */
+function passedItem(
+  agentId: string,
+  chatId: string,
+  work: AgentWork,
+): AgentItem {
+  const left = leftWith(work);
+  return {
+    agentId,
+    chatId,
+    title: work.title ?? work.question,
+    group: left ? "needs" : "recent",
+    state: left ?? (work.request.state === "answered" ? "Replied" : "Stopped"),
+    detail: work.question,
+    at: work.asked_at,
+    unseen: false,
+    work,
+    shared: true,
   };
 }
 
