@@ -339,6 +339,31 @@ fn finishing_after_current_moved_keeps_the_attempt_for_a_choice() {
 }
 
 #[test]
+fn saving_a_failed_finish_again_says_when_current_moved_meanwhile() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.start(&mut workspace, &artifact).id;
+    for screen in 1..=SCREENS {
+        desk.add(&mut workspace, &id, screen).unwrap();
+    }
+    let database = Connection::open(desk.database()).unwrap();
+    database
+        .execute_batch(
+            "CREATE TRIGGER disk_full BEFORE INSERT ON artifact_versions
+             BEGIN SELECT RAISE(ABORT, 'disk is full'); END;",
+        )
+        .unwrap();
+    assert!(finish(&mut workspace, &id).is_err());
+    database.execute_batch("DROP TRIGGER disk_full").unwrap();
+    let newer = desk.revise(&mut workspace, &artifact, "by the person");
+
+    let error = workspace.retry_artifact_attempt(&id).unwrap_err();
+
+    assert!(error.to_string().contains("conflict"), "{error}");
+    assert_eq!(read(&workspace, &id).done, SCREENS as u32);
+    assert_eq!(workspace.artifact(&artifact.id, None).unwrap(), newer);
+}
+
+#[test]
 fn a_restored_workspace_keeps_the_screens_and_calls_the_attempt_unfinished() {
     let (desk, mut workspace, artifact) = Desk::new();
     let id = desk.eight(&mut workspace, &artifact);
