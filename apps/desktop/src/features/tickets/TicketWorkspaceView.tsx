@@ -6,6 +6,7 @@ import {
   TicketNavigation,
 } from "@/features/tickets/navigation";
 import { useBackLayer } from "@/lib/back-layers";
+import { useSteady } from "@/lib/steady";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { TicketDetails } from "@/features/tickets/TicketDetails";
 import "@/features/chats/chats.css";
@@ -41,7 +42,10 @@ import { PlanEmptyState } from "@/features/plans/PlanEmptyState";
 import { PlanFlow } from "@/features/plans/PlanFlow";
 import { PlanHeader, type PlanMode } from "@/features/plans/PlanHeader";
 import { usePlanHeaderState } from "@/features/plans/usePlanHeaderState";
-import { PlanOverview } from "@/features/plans/PlanOverview";
+import {
+  PlanOverview,
+  type PlanOverviewPane,
+} from "@/features/plans/PlanOverview";
 import { usePlanLastLook } from "@/features/plans/plan-last-look";
 import { overviewWork as projectOverviewWork } from "@/features/plans/plan-overview-work";
 import {
@@ -192,6 +196,9 @@ export function TicketWorkspaceView({
   }, [hidden, clearMention]);
   const { openTickets } = usePreferences();
   const [narrowDetail, setNarrowDetail] = useState(false);
+  const [overviewPanes, setOverviewPanes] = useState<
+    Record<string, PlanOverviewPane>
+  >({});
   const listRef = useRef<HTMLElement>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
   const planMainRef = useRef<HTMLDivElement>(null);
@@ -946,6 +953,27 @@ export function TicketWorkspaceView({
       workspace.plans,
     ],
   );
+  const rememberOverviewPane = useSteady((next: PlanOverviewPane) => {
+    if (!overviewId) return;
+    setOverviewPanes((previous) =>
+      previous[overviewId] === next
+        ? previous
+        : { ...previous, [overviewId]: next },
+    );
+  });
+  const rememberOverviewScroll = useSteady(workspace.rememberOverview);
+  const openOverviewTicket = useSteady(
+    (
+      reference: string,
+      trigger?: HTMLElement,
+      options?: RecordClickOptions,
+    ) => {
+      overviewTrigger.current = trigger
+        ? { reference, element: trigger }
+        : null;
+      openTicketFromPlan(reference, options);
+    },
+  );
   const planTabsLayout = useRecordTabsLayout({
     store: planTabStore,
     open: planTabsPanelOpen,
@@ -1312,14 +1340,11 @@ export function TicketWorkspaceView({
                             }
                             onActivitySeen={reportPlanActivity}
                             header={besideList ? planHeader : null}
-                            onScroll={workspace.rememberOverview}
+                            initialPane={overviewPanes[overviewPlan.id]}
+                            onPaneChange={rememberOverviewPane}
+                            onScroll={rememberOverviewScroll}
                             selected={selected ?? activePlanTicketRef}
-                            onOpen={(reference, trigger, options) => {
-                              overviewTrigger.current = trigger
-                                ? { reference, element: trigger }
-                                : null;
-                              openTicketFromPlan(reference, options);
-                            }}
+                            onOpen={openOverviewTicket}
                           />
                         ) : (
                           <>
