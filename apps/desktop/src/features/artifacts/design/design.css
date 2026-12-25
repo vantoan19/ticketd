@@ -479,6 +479,7 @@
   border-radius: var(--radius-sm);
 }
 .design-places [data-frame="ready"] .design-stage,
+.design-places [data-frame="loading"] .design-stage,
 .design-places [data-frame="writing"] .design-stage {
   box-shadow: 0 0 0 1px var(--input);
 }
@@ -497,10 +498,13 @@
   border: 1px dashed var(--control-boundary);
   box-shadow: none;
 }
+.design-places [data-frame="loading"] .design-frame,
+.design-places [data-frame="writing"] .design-frame {
+  background: var(--background);
+}
 .design-places [data-frame="writing"] .design-frame {
   flex-direction: column;
   gap: 12px;
-  background: var(--background);
 }
 .design-places .design-frame-pending i {
   width: 60%;

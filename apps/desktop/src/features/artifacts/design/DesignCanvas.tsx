@@ -301,7 +301,8 @@ function Card({
             className="design-frame design-frame-pending"
             style={{ width, height: item.screen.height * scale }}
           >
-            {place && state === "writing" ? (
+            {state === "ready" || state === "loading" ? null : place &&
+              state === "writing" ? (
               <>
                 <Spin />
                 <i />

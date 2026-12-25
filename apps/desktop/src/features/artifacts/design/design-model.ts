@@ -13,10 +13,11 @@ export type Destination = {
 };
 
 /**
- * Whether there is a destination's page to draw: there, being written, still to
- * be written, or never written.
+ * Whether there is a destination's page to draw: there, there but not in the
+ * open preview yet, being written, still to be written, or never written.
  */
-export type FrameState = "ready" | "writing" | "planned" | "missing";
+export type FrameState =
+  "ready" | "loading" | "writing" | "planned" | "missing";
 
 /** Beyond this many destinations the overview draws one lane per flow. */
 const LARGE_DESIGN = 12;

@@ -1,39 +1,54 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { artifactAttempts } from "@/lib/api/artifact-attempts";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 
+/** The exact contents of each delivered screen, by screen. */
+export type DeliveredScreens = ReadonlyMap<string, string>;
+
+/** Long enough for frames that are still loading from a replaced session. */
+const CLOSE_AFTER_MS = 5_000;
+
+const close = (token: string) =>
+  void artifactAttempts.closePreview(token).catch(() => {});
+
 /**
  * A preview of the screens that arrived. A session reads only the Files that were
- * there when it opened, so a new one opens whenever they change. The last one
- * stays until the next is ready; frames already loaded keep what they show.
+ * there when it opened, so a new one opens whenever they change, and `screens` is
+ * what the returned session can draw. The last one stays until the next is ready;
+ * frames already loaded keep what they show.
  */
-export function useAttemptPreview(id: string, delivered: string) {
-  const [session, setSession] = useState<{
+export function useAttemptPreview(id: string, delivered: DeliveredScreens) {
+  const [opened, setOpened] = useState<{
     id: string;
-    value: HtmlPreviewSession;
+    session: HtmlPreviewSession;
+    screens: DeliveredScreens;
   }>();
   const [retry, setRetry] = useState(0);
   const [failed, setFailed] = useState(false);
   const open = useRef<string | undefined>(undefined);
-  const close = (token: string) =>
-    void artifactAttempts.closePreview(token).catch(() => {});
+  const contents = [...delivered].flat().join("\n");
+  const ready = useEffectEvent(
+    (session: HtmlPreviewSession, screens: DeliveredScreens) => {
+      const replaced = open.current;
+      if (replaced) setTimeout(() => close(replaced), CLOSE_AFTER_MS);
+      open.current = session.token;
+      setFailed(false);
+      setOpened({ id, session, screens });
+    },
+  );
+  const wanted = useEffectEvent(() => delivered);
   useEffect(() => {
-    if (!delivered) return;
+    if (!contents) return;
     let cancelled = false;
+    const screens = wanted();
     artifactAttempts.openPreview(id).then(
-      (value) => {
-        if (cancelled) return close(value.token);
-        if (open.current) close(open.current);
-        open.current = value.token;
-        setFailed(false);
-        setSession({ id, value });
-      },
+      (session) => (cancelled ? close(session.token) : ready(session, screens)),
       () => !cancelled && setFailed(true),
     );
     return () => {
       cancelled = true;
     };
-  }, [id, delivered, retry]);
+  }, [id, contents, retry]);
   useEffect(
     () => () => {
       if (open.current) close(open.current);
@@ -41,8 +56,10 @@ export function useAttemptPreview(id: string, delivered: string) {
     },
     [id],
   );
+  const current = opened?.id === id ? opened : undefined;
   return {
-    session: session?.id === id ? session.value : null,
+    session: current?.session ?? null,
+    screens: current?.screens ?? (new Map() as DeliveredScreens),
     failed,
     retry: () => setRetry((count) => count + 1),
   };

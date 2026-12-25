@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useHtmlPreviewBridge } from "@/features/attachments/html-preview-bridge";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import { frameSource, type Destination } from "./design-model";
@@ -24,26 +24,41 @@ export function StillFrame({
   loaded: boolean;
 }) {
   const { page, box } = sized({ ...destination.screen, scale });
-  // A later session of the same contents must not load the page again.
-  const [source] = useState(() => frameSource(session, destination.location));
   return (
     <span className="design-frame" style={box}>
       {loaded && (
-        <iframe
-          className="design-page"
-          style={page}
-          src={source}
-          aria-label={destination.title}
-          sandbox="allow-scripts allow-same-origin"
-          // A picture stays silent.
-          allow="autoplay 'none'"
-          referrerPolicy="no-referrer"
-          tabIndex={-1}
-          aria-hidden="true"
-          inert
-        />
+        <StillPage session={session} destination={destination} style={page} />
       )}
     </span>
+  );
+}
+
+function StillPage({
+  session,
+  destination,
+  style,
+}: {
+  session: HtmlPreviewSession;
+  destination: Destination;
+  style: CSSProperties;
+}) {
+  // A later session of the same contents must not load the page again, but a
+  // page that comes back into view needs the session that is open then.
+  const [source] = useState(() => frameSource(session, destination.location));
+  return (
+    <iframe
+      className="design-page"
+      style={style}
+      src={source}
+      aria-label={destination.title}
+      sandbox="allow-scripts allow-same-origin"
+      // A picture stays silent.
+      allow="autoplay 'none'"
+      referrerPolicy="no-referrer"
+      tabIndex={-1}
+      aria-hidden="true"
+      inert
+    />
   );
 }
 

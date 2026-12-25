@@ -68,11 +68,22 @@ export function AttemptStage({
     try {
       await change();
     } catch (reason) {
-      if (view && isOvertaken(reason)) setNewer(await artifacts.open(view.id));
-      else setFailure(describeFailure(reason, action));
+      setFailure(describeFailure(reason, action));
     } finally {
       await wrote();
       setBusy(false);
+    }
+  }
+
+  async function saveAgain() {
+    try {
+      await artifactAttempts.saveAgain(attempt.id);
+    } catch (reason) {
+      if (view && isOvertaken(reason))
+        return setNewer(await artifacts.open(view.id));
+      // A save that failed again is recorded, and the strip says why.
+      const { reason: kept } = await artifactAttempts.open(attempt.id);
+      if (kept !== "save_failed") throw reason;
     }
   }
 
@@ -87,12 +98,7 @@ export function AttemptStage({
         actions.onKeep();
         void act(() => artifactAttempts.stop(attempt.id), "stop the writing");
       }}
-      onSaveAgain={() =>
-        void act(
-          () => artifactAttempts.saveAgain(attempt.id),
-          `save v${attempt.number}`,
-        )
-      }
+      onSaveAgain={() => void act(saveAgain, `save v${attempt.number}`)}
       onOpenChat={() =>
         detail.value?.chat && actions.onOpenChat(detail.value.chat.chat_id)
       }
@@ -178,15 +184,13 @@ function Places({
         part.files.map((name) => files.get(name)).join("\n"),
       ]),
   );
-  const preview = useAttemptPreview(
-    detail.id,
-    [...contents].map(([id, held]) => `${id}\n${held}`).join("\n"),
-  );
+  const preview = useAttemptPreview(detail.id, contents);
   const screenOf = (id: string) =>
     design.states.find((state) => state.id === id)?.screen ?? id;
   const stateOf = (id: string): FrameState => {
     const screen = screenOf(id);
-    if (contents.has(screen)) return "ready";
+    if (preview.screens.has(screen)) return "ready";
+    if (contents.has(screen)) return "loading";
     if (detail.state !== "writing") return "missing";
     return screen === detail.missing[0] ? "writing" : "planned";
   };
@@ -206,7 +210,7 @@ function Places({
         design={design}
         session={preview.session}
         frameStateOf={stateOf}
-        frameKeyOf={(id) => contents.get(screenOf(id)) ?? ""}
+        frameKeyOf={(id) => preview.screens.get(screenOf(id)) ?? ""}
         outline={outline}
         places
         focused={calm}
