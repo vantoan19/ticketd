@@ -176,13 +176,19 @@ export function ConflictReview({
       setConflict(await syncReview.conflict({ kind, id }));
       setRefreshRequired(false);
       // A side was picked on a value that is no longer the one shown.
+      // Other records keep theirs.
+      const here = (key: string) => key.startsWith(`${record}:`);
       setChoices((made) =>
         Object.fromEntries(
-          Object.entries(made).filter(([, choice]) => choice === "edited"),
+          Object.entries(made).filter(
+            ([key, choice]) => !here(key) || choice === "edited",
+          ),
         ),
       );
       // Every edit is kept above, so the person is told it survived.
-      const edited = Object.values(choices).includes("edited");
+      const edited = Object.entries(choices).some(
+        ([key, choice]) => here(key) && choice === "edited",
+      );
       setError(
         `The values changed during review. ${edited ? "Your edit is still here. " : ""}Check both versions and save again.`,
       );

@@ -627,3 +627,31 @@ test.each([
     );
   },
 );
+
+test("values that changed on one record leave the picks on another", async () => {
+  const other = { ...conflict, id: "guid-13", reference: "T-KQ13" };
+  vi.mocked(syncReview.conflicts).mockResolvedValue([
+    summary,
+    { ...summary, id: other.id, reference: other.reference },
+  ]);
+  vi.mocked(syncReview.conflict).mockImplementation(async ({ id }) =>
+    id === other.id ? other : conflict,
+  );
+  vi.mocked(syncReview.resolve).mockRejectedValueOnce(
+    new BridgeFailure("review_changed", "the values to review changed"),
+  );
+  open();
+  const done = { name: "Status from Studio desktop: Done" };
+  fireEvent.click(await screen.findByRole("radio", done));
+  fireEvent.click(await screen.findByRole("button", { name: "Next record" }));
+  await screen.findByText("2 of 2");
+  fireEvent.click(await screen.findByRole("radio", done));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "Previous record" }));
+
+  await screen.findByText("1 of 2");
+  expect(
+    (await screen.findByRole("radio", done)).getAttribute("aria-checked"),
+  ).toBe("true");
+});
