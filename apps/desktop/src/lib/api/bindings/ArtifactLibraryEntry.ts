@@ -30,4 +30,8 @@ tickets: Array<ArtifactTicketLink>, tags: Array<string>, favorite: boolean, arch
 /**
  * A member's contents are not on this computer.
  */
-incomplete: boolean, member_count: number, primary_filename: string, thumbnail: ArtifactThumbnail | null, };
+incomplete: boolean, member_count: number,
+/**
+ * The member name that opens first, and the filename it was saved from.
+ */
+primary: string, primary_filename: string, thumbnail: ArtifactThumbnail | null, };

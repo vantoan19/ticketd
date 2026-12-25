@@ -474,6 +474,8 @@ const ARTIFACT: &[Field] = &[
     ("alternative_of", Type::Id, false),
     ("tags", Type::Tags, false),
     ("links", Type::Texts, false),
+    ("archived", Type::Flag, false),
+    ("favorite", Type::Flag, false),
 ];
 const ARTIFACT_VERSION: &[Field] = &[
     ("number", Type::Count, true),
@@ -485,6 +487,7 @@ const ARTIFACT_VERSION: &[Field] = &[
     ("primary", Type::Name, true),
     ("origin", Type::Text, true),
     ("members", Type::Text, true),
+    ("note", Type::Text, false),
 ];
 const ARTIFACT_CHOICE: &[Field] = &[
     ("chosen", Type::Id, true),
@@ -3547,8 +3550,8 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
         // Format 13: an Artifact's file and its version, choice, acceptance and grouping sections.
         let format_13 = format_12.replace(
             "project: name archived workflow_guide\n",
-            "artifact: title summary type origin alternative_of tags links\nproject: name archived workflow_guide\n",
-        ) + "<!-- ticketd:artifact_version -->: number predecessor starting_version restored_from kept_aside created_at primary origin members\n\
+            "artifact: title summary type origin alternative_of tags links archived favorite\nproject: name archived workflow_guide\n",
+        ) + "<!-- ticketd:artifact_version -->: number predecessor starting_version restored_from kept_aside created_at primary origin members note\n\
              <!-- ticketd:artifact_choice -->: chosen contenders seen created_at origin\n\
              <!-- ticketd:artifact_acceptance -->: version created_at origin\n\
              <!-- ticketd:artifact_grouping -->: fact grouping proposal title created undo created_at origin\n\

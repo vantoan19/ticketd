@@ -230,6 +230,7 @@ fn work(world: &mut World<'_>, desk: usize, artifact: &str, kind: Work) {
                         members: vec![member],
                         primary: Some("note.txt".into()),
                         agent: None,
+                        note: None,
                     },
                 )
                 .unwrap();
@@ -307,6 +308,7 @@ fn work(world: &mut World<'_>, desk: usize, artifact: &str, kind: Work) {
                             artifact_id: artifact.into(),
                             version_id: current.version.id,
                         }),
+                        note: None,
                     },
                 )
                 .unwrap();

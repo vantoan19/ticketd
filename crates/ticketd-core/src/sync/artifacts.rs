@@ -50,6 +50,9 @@ fn version_part(version: &ArtifactVersion, kept_aside: bool) -> Result<SyncPart,
     if kept_aside {
         fields.insert("kept_aside".into(), SyncValue::Flag(true));
     }
+    if let Some(note) = &version.note {
+        field(&mut fields, "note", note);
+    }
     field(&mut fields, "created_at", &version.origin.created_at);
     field(&mut fields, "primary", &version.primary);
     field(
@@ -198,6 +201,7 @@ fn version(part: &SyncPart) -> Result<ArtifactVersion, Error> {
         predecessor_id: text(&part.fields, "predecessor").map(str::to_owned),
         starting_version_id: text(&part.fields, "starting_version").map(str::to_owned),
         restored_from_id: text(&part.fields, "restored_from").map(str::to_owned),
+        note: text(&part.fields, "note").map(str::to_owned),
         origin,
         primary,
         members,
@@ -316,21 +320,26 @@ pub(crate) fn read(connection: &Connection, id: &str) -> Result<Option<SyncRecor
 
 /// The record of the Artifact the library holds, without its grouping facts.
 pub(crate) fn read_rows(connection: &Connection, id: &str) -> Result<Option<SyncRecord>, Error> {
-    let Some((title, summary, artifact_type, origin, alternative_of)) = connection
-        .query_row(
-            "SELECT title, summary, type, origin, alternative_of_id FROM artifacts WHERE id = ?1",
-            [id],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                ))
-            },
-        )
-        .optional()?
+    let Some((title, summary, artifact_type, origin, alternative_of, archived, favorite)) =
+        connection
+            .query_row(
+                "SELECT title, summary, type, origin, alternative_of_id, archived,
+                    EXISTS(SELECT 1 FROM artifact_favorites WHERE artifact_id = ?1)
+             FROM artifacts WHERE id = ?1",
+                [id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, Option<String>>(4)?,
+                        row.get::<_, bool>(5)?,
+                        row.get::<_, bool>(6)?,
+                    ))
+                },
+            )
+            .optional()?
     else {
         return Ok(None);
     };
@@ -343,6 +352,12 @@ pub(crate) fn read_rows(connection: &Connection, id: &str) -> Result<Option<Sync
     field(&mut fields, "origin", origin);
     if let Some(alternative_of) = alternative_of {
         field(&mut fields, "alternative_of", alternative_of);
+    }
+    // Written only when set, so a file without them reads as neither.
+    for (name, set) in [("archived", archived), ("favorite", favorite)] {
+        if set {
+            fields.insert(name.into(), SyncValue::Flag(true));
+        }
     }
     let tags: BTreeSet<String> = strings(
         connection,
@@ -512,6 +527,19 @@ pub(crate) fn apply_rows(
             root.id,
             get("alternative_of")
         ],
+    )?;
+    let flag = |name| record.fields.get(name) == Some(&SyncValue::Flag(true));
+    connection.execute(
+        "UPDATE artifacts SET archived = ?2 WHERE id = ?1 AND archived IS NOT ?2",
+        params![record.id, flag("archived")],
+    )?;
+    connection.execute(
+        if flag("favorite") {
+            "INSERT OR IGNORE INTO artifact_favorites(artifact_id) VALUES (?1)"
+        } else {
+            "DELETE FROM artifact_favorites WHERE artifact_id = ?1"
+        },
+        [&record.id],
     )?;
     replace_tags(connection, &record.id, &record.fields)?;
     replace_links(connection, &record.id, &record.fields)?;

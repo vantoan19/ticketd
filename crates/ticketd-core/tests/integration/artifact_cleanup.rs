@@ -47,6 +47,7 @@ fn save(workspace: &mut Workspace, members: Vec<NewArtifactMember>) -> Artifact 
                 primary,
                 agent: Some("lead".into()),
                 alternative_of: None,
+                note: None,
             },
         )
         .unwrap()
@@ -68,6 +69,7 @@ fn revise(
                 members,
                 primary: None,
                 agent: Some("lead".into()),
+                note: None,
             },
         )
         .unwrap()
@@ -427,6 +429,7 @@ fn a_release_leaves_the_contents_another_artifact_holds() {
                 primary: None,
                 agent: None,
                 alternative_of: None,
+                note: None,
             },
         )
         .unwrap();

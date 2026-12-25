@@ -1,11 +1,12 @@
 use std::{io::Write, path::PathBuf};
 
-use clap::{Subcommand, ValueEnum};
+use clap::{Args, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 use ticketd_core::{
-    ArtifactEdit, ArtifactGroupingPlan, ArtifactLookup, ArtifactProposal, ArtifactReference,
-    ArtifactReview, ArtifactRevision, ArtifactSave, ArtifactSaveStatus, ArtifactSource,
-    ArtifactStart, ArtifactSuggestionScope, ArtifactType, GroupStatus, NewArtifact,
+    ArtifactEdit, ArtifactGroupingPlan, ArtifactLibraryQuery, ArtifactLibraryView, ArtifactLookup,
+    ArtifactPlanLink, ArtifactProject, ArtifactProposal, ArtifactReference, ArtifactReview,
+    ArtifactRevision, ArtifactSave, ArtifactSaveStatus, ArtifactSource, ArtifactStart,
+    ArtifactSuggestionScope, ArtifactTicketLink, ArtifactType, GroupStatus, NewArtifact,
     NewArtifactMember, Workspace,
 };
 
@@ -34,6 +35,134 @@ impl From<TypeArg> for ArtifactType {
             TypeArg::File => Self::File,
         }
     }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum ViewArg {
+    All,
+    Favorites,
+    Unassigned,
+    Archived,
+}
+
+impl From<ViewArg> for ArtifactLibraryView {
+    fn from(value: ViewArg) -> Self {
+        match value {
+            ViewArg::All => Self::All,
+            ViewArg::Favorites => Self::Favorites,
+            ViewArg::Unassigned => Self::Unassigned,
+            ViewArg::Archived => Self::Archived,
+        }
+    }
+}
+
+#[derive(Args)]
+pub struct ListArgs {
+    /// Unassigned means linked to no work that belongs to a project
+    #[arg(long, value_enum, default_value_t = ViewArg::All)]
+    view: ViewArg,
+    /// Linked to work of this project
+    #[arg(long, value_name = "ID")]
+    project: Option<String>,
+    /// Words to find in the title, summary, type, tags, author, Plan names or ticket
+    /// references
+    #[arg(long)]
+    query: Option<String>,
+    /// Of this type (repeatable; any of them)
+    #[arg(long = "type", value_enum)]
+    types: Vec<TypeArg>,
+    /// With this tag (repeatable; all of them)
+    #[arg(long = "tag", value_name = "TAG")]
+    tags: Vec<String>,
+    /// Current version saved by this Agent; an empty value means a person
+    #[arg(long, value_name = "AGENT")]
+    author: Option<String>,
+    /// Linked directly to this ticket
+    #[arg(long, value_name = "REFERENCE")]
+    ticket: Option<String>,
+    /// Linked directly to this Plan; its tickets' links do not count
+    #[arg(long, value_name = "ID")]
+    plan: Option<String>,
+    /// Changed on or after this UTC date or RFC 3339 time
+    #[arg(long, value_name = "DATE")]
+    since: Option<String>,
+    /// Changed on or before this UTC date or RFC 3339 time
+    #[arg(long, value_name = "DATE")]
+    until: Option<String>,
+    #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(0..=1000))]
+    limit: u32,
+    #[arg(long, default_value_t = 0)]
+    offset: u32,
+}
+
+/// One row of `artifact list`.
+#[derive(Serialize)]
+struct Row {
+    id: String,
+    title: String,
+    summary: Option<String>,
+    #[serde(rename = "type")]
+    artifact_type: ArtifactType,
+    current_version_id: String,
+    number: u32,
+    primary: String,
+    member_count: u32,
+    changed_at: String,
+    author: Option<String>,
+    projects: Vec<ArtifactProject>,
+    plans: Vec<ArtifactPlanLink>,
+    tickets: Vec<ArtifactTicketLink>,
+    tags: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    favorite: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    archived: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    unresolved: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    incomplete: bool,
+}
+
+fn list(workspace: &Workspace, args: ListArgs) -> Result<String, Failure> {
+    let page = workspace.artifact_library(&ArtifactLibraryQuery {
+        view: args.view.into(),
+        project_id: args.project,
+        text: args.query.unwrap_or_default(),
+        types: args.types.into_iter().map(Into::into).collect(),
+        tags: args.tags,
+        author: args.author,
+        ticket_id: args.ticket,
+        plan_id: args.plan,
+        changed_since: args.since,
+        changed_until: args.until,
+        limit: args.limit,
+        offset: args.offset,
+    })?;
+    let rows: Vec<_> = page
+        .entries
+        .into_iter()
+        .map(|entry| Row {
+            id: entry.id,
+            title: entry.title,
+            summary: entry.summary,
+            artifact_type: entry.artifact_type,
+            current_version_id: entry.current_version_id,
+            number: entry.number,
+            primary: entry.primary,
+            member_count: entry.member_count,
+            changed_at: entry.changed_at,
+            author: entry.author,
+            projects: entry.projects,
+            plans: entry.plans,
+            tickets: entry.tickets,
+            tags: entry.tags,
+            favorite: entry.favorite,
+            archived: entry.archived,
+            unresolved: entry.unresolved,
+            incomplete: entry.incomplete,
+        })
+        .collect();
+    Ok(serde_json::to_string(&rows)?)
 }
 
 #[derive(Subcommand)]
@@ -86,6 +215,9 @@ pub enum ArtifactCommand {
         /// The version ID the alternative started from
         #[arg(long, requires = "alternative_of")]
         from_version: Option<String>,
+        /// One line about this version, shown in its history. It cannot be changed
+        #[arg(long)]
+        note: Option<String>,
         #[arg(long)]
         agent: Option<String>,
         #[arg(long)]
@@ -123,6 +255,10 @@ pub enum ArtifactCommand {
         /// The member name that opens first; defaults to the expected version's
         #[arg(long)]
         primary: Option<String>,
+        /// One line saying what changed, shown in the history. It cannot be changed, and
+        /// on its own it adds no version
+        #[arg(long)]
+        note: Option<String>,
         #[arg(long)]
         agent: Option<String>,
         #[arg(long)]
@@ -193,12 +329,19 @@ pub enum ArtifactCommand {
         #[arg(long)]
         version: Option<String>,
     },
-    /// List saved Artifacts, newest first
-    List {
-        #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(0..=1000))]
-        limit: u32,
-        #[arg(long, default_value_t = 0)]
-        offset: u32,
+    /// List saved Artifacts, newest change first. Every filter given must hold, and
+    /// archived Artifacts are listed only with --view archived
+    List(Box<ListArgs>),
+    /// Set an Artifact aside: it leaves the ordinary list and Agent lookup, and keeps its
+    /// versions, tags, acceptances, links and favorite mark. Links to it still open
+    Archive { id: String },
+    /// Bring an archived Artifact back
+    Reactivate { id: String },
+    /// Mark an Artifact as a favorite (or clear the mark with --remove)
+    Favorite {
+        id: String,
+        #[arg(long)]
+        remove: bool,
     },
     /// Preview how older Files could be grouped into Artifacts. Writes nothing. Save the
     /// output, edit it, then confirm it with `artifact group`
@@ -318,7 +461,10 @@ impl ArtifactCommand {
             | Self::Groupings
             | Self::History { .. }
             | Self::Show { .. }
-            | Self::List { .. }
+            | Self::List(_)
+            | Self::Archive { .. }
+            | Self::Reactivate { .. }
+            | Self::Favorite { .. }
             | Self::Export { .. }
             | Self::Links(_) => None,
         }
@@ -478,6 +624,7 @@ pub fn run(
             primary,
             alternative_of,
             from_version,
+            note,
             agent,
             request_id,
         } => {
@@ -500,6 +647,7 @@ pub fn run(
                             version_id,
                         },
                     ),
+                    note,
                 },
             )?)?
         }
@@ -512,6 +660,7 @@ pub fn run(
             remove,
             role,
             primary,
+            note,
             agent,
             request_id,
         } => {
@@ -537,6 +686,7 @@ pub fn run(
                     members,
                     primary,
                     agent,
+                    note,
                 },
             )?;
             report(&outcome, output)?
@@ -598,8 +748,15 @@ pub fn run(
             review: workspace.artifact_review(&id, version.as_deref())?,
             references: workspace.artifact_references(&id)?,
         })?,
-        ArtifactCommand::List { limit, offset } => {
-            serde_json::to_string(&workspace.artifacts(limit, offset)?)?
+        ArtifactCommand::List(args) => list(workspace, *args)?,
+        ArtifactCommand::Archive { id } => {
+            serde_json::to_string(&workspace.set_artifact_archived(&id, true)?)?
+        }
+        ArtifactCommand::Reactivate { id } => {
+            serde_json::to_string(&workspace.set_artifact_archived(&id, false)?)?
+        }
+        ArtifactCommand::Favorite { id, remove } => {
+            serde_json::to_string(&workspace.set_artifact_favorite(&id, !remove)?)?
         }
         ArtifactCommand::Suggest {
             ticket,

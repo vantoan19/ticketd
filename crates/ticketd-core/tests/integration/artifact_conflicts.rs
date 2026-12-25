@@ -53,6 +53,7 @@ fn first(workspace: &mut Workspace, directory: &Path) -> Artifact {
                 primary: Some("cover.png".into()),
                 agent: Some("lead".into()),
                 alternative_of: None,
+                note: None,
             },
         )
         .unwrap()
@@ -81,6 +82,7 @@ fn revise(
                 members: vec![written(directory, changed.0, changed.1), kept(other)],
                 primary: Some("cover.png".into()),
                 agent: Some(agent.into()),
+                note: None,
             },
         )
         .unwrap();
