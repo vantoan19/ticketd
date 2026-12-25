@@ -2393,3 +2393,26 @@ test("T-UB732: rapid overlay Escape -> P opens Project palette even while a clos
     restore();
   }
 });
+
+test("a failed file search says so and can be run again", async () => {
+  let attempts = 0;
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "search_files") {
+      attempts += 1;
+      return Promise.reject(new Error("index is busy"));
+    }
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Search or jump to…" }),
+  );
+  fireEvent.change(
+    await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    }),
+    { target: { value: "receipt" } },
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(attempts).toBe(2));
+});
