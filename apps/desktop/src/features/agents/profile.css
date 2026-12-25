@@ -2,7 +2,6 @@
 .agent-profile-form,
 .agent-profile-field,
 .agent-rules,
-.agent-memory,
 .agent-creator,
 .agent-activity {
   display: flex;
@@ -78,7 +77,14 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 8px;
+}
+.agent-profile-form .agent-avatar-row > .agent-face {
+  margin-right: 8px;
+}
+.agent-profile-form .agent-avatar-row > span:not(.agent-face) {
+  margin-right: 8px;
+  font-weight: 400;
 }
 .agent-avatars {
   display: flex;
@@ -114,6 +120,10 @@
 .agent-rule-label > span {
   font-weight: 500;
 }
+/* Its value ends where the rows with a chevron end theirs. */
+.agent-rule > small {
+  margin-right: 22px;
+}
 .agent-rule > svg,
 .agent-rule-label > svg {
   flex: none;
@@ -138,9 +148,9 @@
   display: flex;
   flex: 1;
 }
-.agent-rule-more .ui-disclosure-trigger > svg {
+.agent-page .agent-rule-more .ui-disclosure-trigger > svg {
   order: 1;
-  color: var(--icon-foreground);
+  color: var(--muted-foreground);
 }
 .agent-rule-more .ui-disclosure-body {
   padding: 8px 0;
@@ -183,6 +193,7 @@
   margin-top: 2px;
   color: var(--muted-foreground);
   font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .agent-impact {
   display: flex;
@@ -203,7 +214,8 @@
   padding-top: 16px;
   border-top: 1px solid var(--hairline);
 }
-.agent-profile-form[data-section="profile"] > .agent-form-end {
+/* With something to save, the actions stay in reach of long instructions. */
+.agent-profile-form[data-section="profile"][data-dirty] > .agent-form-end {
   position: sticky;
   bottom: 0;
   z-index: 1;
@@ -217,9 +229,29 @@
   font-size: var(--text-ui);
 }
 
-/* Memory */
+/* The tabs, and the other quiet segments: 5px inside a 7px track. */
+.agent-tabs .ui-segmented [role="tab"],
+.agent-creator .ui-segmented [role="radio"],
+.agent-memory-tools .ui-segmented [role="radio"] {
+  color: var(--muted-foreground);
+}
+.agent-tabs .ui-segmented [role="tab"]:is([aria-selected="true"], :hover),
+.agent-creator .ui-segmented [role="radio"]:is([data-state="checked"], :hover),
+.agent-memory-tools
+  .ui-segmented
+  [role="radio"]:is([data-state="checked"], :hover) {
+  color: var(--foreground);
+}
+.agent-tabs .ui-segmented :is([role="tab"], .ui-glide),
+.agent-creator .ui-segmented :is([role="radio"], .ui-glide),
+.agent-memory-tools .ui-segmented :is([role="radio"], .ui-glide) {
+  border-radius: calc(var(--radius) - 2px);
+}
+
+/* Memory. Plain blocks, so the design's margins meet as it draws them. */
 .agent-memory {
-  gap: 16px;
+  display: block;
+  min-width: 0;
 }
 .agent-memory > header,
 .agent-memory-offers > header {
@@ -234,10 +266,14 @@
   line-height: var(--text-reading-line);
   font-weight: 500;
 }
-.agent-memory h2 span,
-.agent-memory-group h3 span,
 .agent-activity h2 span {
   margin-left: 4px;
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.agent-memory h2 span,
+.agent-memory-group h3 span {
+  margin-left: 8px;
   color: var(--muted-foreground);
   font-weight: 400;
 }
@@ -247,17 +283,19 @@
   font-weight: 500;
 }
 .agent-memory-lead {
-  margin-top: -12px;
+  margin: 4px 0 16px;
   color: var(--muted-foreground);
 }
 .agent-memory-privacy {
   margin-top: -8px;
 }
 .agent-memory-privacy .ui-disclosure-trigger {
+  gap: 4px;
   height: 28px;
   min-height: 28px;
   margin-left: -6px;
   padding-inline: 6px;
+  color: var(--muted-foreground);
 }
 .agent-memory-privacy .ui-disclosure-body {
   padding-top: 4px;
@@ -269,8 +307,11 @@
   border-radius: var(--radius-card);
   background: var(--well);
 }
+.agent-memory-offer,
+.agent-memory-offers {
+  margin: 16px 0 24px;
+}
 .agent-memory-offer {
-  margin-bottom: 8px;
   padding: 12px 16px;
 }
 .agent-memory-offers {
@@ -314,12 +355,6 @@
   flex: 1;
   min-width: 0;
 }
-.agent-memory-offers li small {
-  margin-left: 6px;
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  white-space: nowrap;
-}
 .agent-memory-undo {
   display: flex;
   align-items: center;
@@ -334,12 +369,44 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  padding: 24px 0;
 }
-.agent-memory-offers + .agent-memory-tools {
-  margin-top: 32px;
-}
+/* One filled 28px box around the icon and the words, as drawn. */
 .agent-memory-tools > [data-slot="search-input"] {
   width: 232px;
+  height: 28px;
+  gap: 8px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+}
+.agent-page .agent-memory-tools > [data-slot="search-input"] > svg {
+  position: static;
+  flex: none;
+  /* The field sets its icon's size inline. */
+  width: 14px !important;
+  height: 14px !important;
+  color: var(--icon-foreground);
+}
+.agent-page .agent-memory-tools [data-slot="search-input"] > input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-page
+  .agent-memory-tools
+  [data-slot="search-input"]
+  > input:not(:placeholder-shown) {
+  padding-right: 28px;
+}
+.agent-memory-tools > [data-slot="search-input"]:focus-within {
+  box-shadow: inset 0 0 0 1px var(--input);
 }
 .agent-memory .agent-memory-group > h3 {
   color: var(--muted-foreground);
@@ -349,7 +416,8 @@
   position: sticky;
   top: 0;
   z-index: 1;
-  padding: 8px 0;
+  margin: 0 -8px;
+  padding: 8px;
   background: var(--background);
 }
 .agent-memory-row,
@@ -364,17 +432,21 @@
   border-radius: var(--radius);
   text-align: left;
 }
-.agent-memory li + li {
-  margin-top: 1px;
+.agent-memory li {
+  margin-bottom: 1px;
+}
+.agent-memory-offers li {
+  margin: 0;
 }
 .agent-memory-row:hover,
 .agent-memory-line:hover {
   background: var(--hover);
 }
-.agent-memory-row > svg,
-.agent-memory-line > svg {
+.agent-memory-row > svg {
   flex: none;
-  color: var(--icon-foreground);
+}
+.agent-memory-row > svg:last-child {
+  color: var(--muted-foreground);
 }
 .agent-memory-row > span,
 .agent-memory-line > span {
@@ -388,7 +460,17 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-/* In a group the fact is read whole, up to three lines. */
+/* In a group the fact is read whole, up to three lines, beside its day. */
+.agent-memory-line {
+  align-items: baseline;
+  gap: 16px;
+}
+.agent-memory-line time {
+  font-variant-numeric: tabular-nums;
+  flex: none;
+  min-width: 48px;
+  text-align: right;
+}
 .agent-memory-line strong {
   display: -webkit-box;
   overflow: hidden;
@@ -421,13 +503,16 @@
 .agent-memory-more,
 .agent-memory-teach {
   display: flex;
-  margin-left: -10px;
+  margin-left: -8px;
 }
-.agent-memory > h3 + .agent-memory-group {
-  margin-top: -8px;
-}
-.agent-memory-group:has(> h3) {
+.agent-memory-teach {
   margin-top: 8px;
+}
+.agent-memory > h3 {
+  margin-bottom: 8px;
+}
+.agent-memory-group:has(> h3) + .agent-memory-group {
+  margin-top: 24px;
 }
 
 /* New Agent */
@@ -495,8 +580,8 @@
   gap: 12px;
   min-height: 64px;
   padding: 12px;
-  border-radius: var(--radius-card);
-  box-shadow: inset 0 0 0 1px var(--border);
+  border-radius: var(--radius);
+  box-shadow: inset 0 0 0 1px var(--input);
   text-align: left;
 }
 .agent-template[data-state="checked"] {

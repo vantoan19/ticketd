@@ -1,6 +1,16 @@
 import { Tooltip } from "@/components/ui/tooltip";
 import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { DialogShell } from "@/components/ui/dialog-shell";
+import { IconButton } from "@/components/ui/icon-button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { AgentFace } from "@/features/agents/AgentFace";
@@ -21,7 +31,7 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
-import { dayLabel, formatTime } from "@/lib/format";
+import { dayLabel, formatTime, plural } from "@/lib/format";
 import type { useRevisions } from "@/features/agents/revisions";
 import "@/features/agents/proposals.css";
 
@@ -50,6 +60,21 @@ const listed = (words: string[]) =>
     ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`
     : words.join("");
 
+/** What the list calls a setting, where the form calls it otherwise. */
+const FIELD: Record<string, string> = {
+  "Runs with": "Model",
+  "Can ask": "Access",
+};
+
+/** A version that changed one setting, in a few words. */
+function titleOf({ label, text, was }: Line & { was: string }): string {
+  if (label === "Name") return `${was} to ${text}`;
+  if (label === "Runs with") return "Changed model";
+  if (label === "Can ask" && text !== "Nobody")
+    return `Can ask ${text} for advice`;
+  return `Changed ${label.toLowerCase()}`;
+}
+
 /** One setting of the profile, from the change that replaced the one before. */
 function versionsOf(
   current: ProposedChange,
@@ -68,11 +93,11 @@ function versionsOf(
       // What restoring this setting asks for.
       restore: revisions[index - 1]?.id,
       who: replaced ? WHO[replaced.cause] : "",
-      fields: listed(lines.map((line) => line.label)),
+      fields: listed(lines.map((line) => FIELD[line.label] ?? line.label)),
       title: !replaced
         ? "Earliest kept version"
-        : lines.length === 1 && first?.label === "Name"
-          ? `${first.was} to ${first.text}`
+        : lines.length === 1 && first
+          ? titleOf(first)
           : lines.length
             ? `Changed ${listed(lines.map((line) => line.label.toLowerCase()))}`
             : "Saved",
@@ -81,7 +106,20 @@ function versionsOf(
 }
 type Version = ReturnType<typeof versionsOf>[number];
 
-const stamp = (at: string) => `${dayLabel(at)}, ${formatTime(new Date(at))}`;
+/** "Today", "Yesterday", then the month and day. */
+function day(at: string): string {
+  const near = dayLabel(at);
+  if (near === "Today" || near === "Yesterday") return near;
+  const then = new Date(at);
+  return then.toLocaleDateString(undefined, {
+    month: "long",
+    day: "numeric",
+    ...(then.getFullYear() !== new Date().getFullYear()
+      ? { year: "numeric" }
+      : {}),
+  });
+}
+const stamp = (at: string) => `${day(at)}, ${formatTime(new Date(at))}`;
 
 /**
  * The way back to earlier settings: every kept version with what it changed.
@@ -175,7 +213,7 @@ export function ChangeHistory({
           changes={earlier.changes}
           others={others.map(({ label, was }) => ({ label, text: was }))}
         />
-        <p className="agent-hint">
+        <p className="agent-hint agent-drawn-dialog">
           You can check the previous version before saving.
         </p>
       </DialogShell>
@@ -184,66 +222,95 @@ export function ChangeHistory({
 
   const inUse = version?.restore === undefined;
   return (
-    <DialogShell
-      {...frame}
-      size="lg"
-      bodyBoundary="divider"
-      primaryLabel={inUse ? "In use" : "Restore this version"}
-      cancelLabel="Close"
-      blockedReason={inUse ? "This is the version in use." : null}
-      onSubmit={() => version?.restore && restore(version.restore)}
-    >
-      <div className="agent-history">
-        <VersionList versions={versions} picked={picked} onPick={setPicked} />
-        {version && (
-          <section className="agent-history-version" aria-label={version.title}>
-            <header>
-              <div>
-                <h3>{version.title}</h3>
-                <p className="agent-hint">
-                  {[version.who, version.at && stamp(version.at)]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </p>
-              </div>
-              <SegmentedControl
-                aria-label="Show"
-                variant="section"
-                value={version.lines.length ? view : "full"}
-                onValueChange={setView}
-                options={[
-                  {
-                    value: "changes",
-                    label: "Changes",
-                    disabled: !version.lines.length,
-                  },
-                  { value: "full", label: "Full text" },
-                ]}
-              />
-            </header>
-            <div className="agent-history-text">
-              {view === "changes" && version.lines.length ? (
-                version.lines.map((line) => (
-                  <div key={line.label}>
-                    {version.lines.length > 1 && <h4>{line.label}</h4>}
-                    <TextChanges before={line.was} after={line.text} />
-                  </div>
-                ))
-              ) : (
-                <dl>
-                  {changeLines(version.state, names).map(({ label, text }) => (
-                    <div key={label}>
-                      <dt>{label}</dt>
-                      <dd>{text || "Empty"}</dd>
+    <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
+      {/* Two panes with their own header and footer, which DialogShell's one
+          footer cannot draw. */}
+      <DialogContent size="lg" variant="flush" showCloseButton={false}>
+        <header className="agent-history-head">
+          <DialogTitle>{frame.title}</DialogTitle>
+          <DialogDescription className="sr-only">
+            Earlier versions and what each changed.
+          </DialogDescription>
+          <DialogClose asChild>
+            <IconButton label="Close" size="icon-control" disabled={busy}>
+              <DesktopIcon name="X" />
+            </IconButton>
+          </DialogClose>
+        </header>
+        <div className="agent-history">
+          <VersionList versions={versions} picked={picked} onPick={setPicked} />
+          {version && (
+            <section
+              className="agent-history-version"
+              aria-label={version.title}
+            >
+              <header>
+                <div>
+                  <h3>{version.title}</h3>
+                  <p className="agent-hint">
+                    {[version.who, version.at && stamp(version.at)]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                </div>
+                <SegmentedControl
+                  aria-label="Show"
+                  className="auto-cols-max"
+                  value={version.lines.length ? view : "full"}
+                  onValueChange={setView}
+                  options={[
+                    {
+                      value: "changes",
+                      label: "Changes",
+                      disabled: !version.lines.length,
+                    },
+                    { value: "full", label: "Full text" },
+                  ]}
+                />
+              </header>
+              <div className="agent-history-text">
+                {view === "changes" && version.lines.length ? (
+                  version.lines.map((line) => (
+                    <div key={line.label}>
+                      {version.lines.length > 1 && <h4>{line.label}</h4>}
+                      <TextChanges before={line.was} after={line.text} />
                     </div>
-                  ))}
-                </dl>
-              )}
-            </div>
-          </section>
-        )}
-      </div>
-    </DialogShell>
+                  ))
+                ) : (
+                  <dl>
+                    {changeLines(version.state, names).map(
+                      ({ label, text }) => (
+                        <div key={label}>
+                          <dt>{label}</dt>
+                          <dd>{text || "Empty"}</dd>
+                        </div>
+                      ),
+                    )}
+                  </dl>
+                )}
+              </div>
+              {error && <div className="agent-history-error">{error}</div>}
+              <footer>
+                <span className="agent-hint">
+                  {inUse
+                    ? "This is the version in use."
+                    : `${plural(picked, "newer change")} will be kept in the history.`}
+                </span>
+                <Button
+                  variant="paper"
+                  size="control"
+                  disabled={inUse}
+                  busy={busy}
+                  onClick={() => version.restore && restore(version.restore)}
+                >
+                  {inUse ? "In use" : "Restore this version"}
+                </Button>
+              </footer>
+            </section>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -258,17 +325,18 @@ function VersionList({
 }) {
   const days: { day: string; items: (Version & { index: number })[] }[] = [];
   versions.forEach((version, index) => {
-    const day = version.at ? dayLabel(version.at) : "Before that";
+    const on = version.at ? day(version.at) : "Before that";
     const last = days.at(-1);
-    if (last?.day === day) last.items.push({ ...version, index });
-    else days.push({ day, items: [{ ...version, index }] });
+    if (last?.day === on) last.items.push({ ...version, index });
+    else days.push({ day: on, items: [{ ...version, index }] });
   });
   return (
     <nav className="agent-history-list" aria-label="Versions">
       {days.map(({ day, items }) => (
         <section key={day} aria-label={day}>
           <h3>
-            {day} <span>{items.length}</span>
+            {day}
+            <span>{items.length}</span>
           </h3>
           {items.map((item) => (
             <button

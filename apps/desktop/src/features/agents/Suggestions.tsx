@@ -125,6 +125,10 @@ function Suggestion({
     isNew && automation?.trigger && automation.trigger.kind !== "by_hand";
   const starts = lines.find((line) => line.label === "Starts")?.text;
   const heading = title(proposal, differing);
+  const runner =
+    (automation &&
+      agentsRunBy(automation.steps).map(names.agent).join(" and ")) ||
+    "It";
   const onlyRunsThisAgent = agentId && `Run ${names.agent(agentId)}`;
   // "Off" and "Add switched off" already say what a new Automation does.
   const effect = review && !startsItself ? effects(review) : null;
@@ -132,7 +136,10 @@ function Suggestion({
   return (
     <section className="agent-suggestion" aria-label={heading}>
       <header>
-        <DesktopIcon name={automation ? "Workflow" : "NotebookPen"} size={18} />
+        <DesktopIcon
+          name={automation ? "Workflow" : "NotebookPen"}
+          size="inherit"
+        />
         <h2>{heading}</h2>
         <small>{automation && isNew ? "Off" : "Needs review"}</small>
       </header>
@@ -258,9 +265,10 @@ function Suggestion({
               );
             }}
           >
-            <p>
-              {starts}, on this desktop. This gives it permission to start
-              without a message from you.
+            <p className="agent-drawn-dialog">
+              {runner} will run {starts?.replace(/^Every/, "every")} on this
+              desktop. This gives it permission to start without a message from
+              you.
             </p>
           </DialogShell>
         </>

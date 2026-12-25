@@ -32,6 +32,14 @@ const MANY = 8;
 const FIRST = 6;
 const LATER = 3;
 const ALL = "all";
+const PRIVACY =
+  "People who can open your workspace sync files can read saved memories. A forgotten memory can remain in backups, file history and earlier Chats.";
+
+/** The day a memory was saved: "Today", a weekday, then a date. */
+const savedDay = (timestamp: string, now: number) =>
+  new Date(timestamp).toDateString() === new Date(now).toDateString()
+    ? "Today"
+    : listTime(timestamp, now);
 
 const scopeKey = ({ scope }: AgentMemory) =>
   !scope ? "unknown" : scope.kind === "project" ? scope.project_id : scope.kind;
@@ -136,25 +144,27 @@ export function MemoryList({
   return (
     <section className="agent-memory" aria-label="Memories">
       <header>
-        <h2>Memory {many && <span>{kept.length}</span>}</h2>
+        <h2>
+          Memory
+          {many && <span>{kept.length}</span>}
+        </h2>
         <Button variant="paper" size="control" onClick={() => setEditing(null)}>
           <DesktopIcon name="Plus" data-icon="inline-start" />
           Add memory
         </Button>
       </header>
       <p className="agent-memory-lead">
-        Only @{agent.handle} can recall these memories. Saved memories sync
-        across your desktops.
+        {many
+          ? `Only @${agent.handle} can recall these. They sync across your desktops.`
+          : `Only @${agent.handle} can recall these memories. Saved memories sync across your desktops.`}
       </p>
-      <div className="agent-memory-privacy">
-        <Disclosure label="Storage and privacy">
-          <p className="agent-hint">
-            People who can open your workspace sync files can read saved
-            memories. A forgotten memory can remain in backups, file history and
-            earlier Chats.
-          </p>
-        </Disclosure>
-      </div>
+      {!many && (
+        <div className="agent-memory-privacy">
+          <Disclosure label="Storage and privacy" iconSize={14}>
+            <p className="agent-hint">{PRIVACY}</p>
+          </Disclosure>
+        </div>
+      )}
       {asked?.harness === harness && !asked.isolated && (
         <p className="agent-hint">
           Not used with this app: it can’t keep memory to one Agent.
@@ -216,7 +226,8 @@ export function MemoryList({
           >
             {many && (
               <h3>
-                {group.name} <span>{group.items.length}</span>
+                {group.name}
+                <span>{group.items.length}</span>
               </h3>
             )}
             <ul>{group.items.slice(0, limit).map(row)}</ul>
@@ -242,17 +253,21 @@ export function MemoryList({
           No saved memories yet. Tell {agent.name} what to remember in Chat.
         </p>
       )}
-      <div className="agent-memory-teach">
-        <Button variant="ghost" size="control" onClick={onTeach}>
-          <DesktopIcon name="MessageSquare" data-icon="inline-start" />
-          Teach in Chat
-          <DesktopIcon name="ArrowRight" data-icon="inline-end" />
-        </Button>
-      </div>
+      {!many && (
+        <div className="agent-memory-teach">
+          <Button variant="ghost" size="control" onClick={onTeach}>
+            <DesktopIcon name="MessageSquare" data-icon="inline-start" />
+            Teach in Chat
+            <DesktopIcon name="ArrowRight" data-icon="inline-end" />
+          </Button>
+        </div>
+      )}
       {editing !== undefined && (
         <MemoryDialog
           memory={editing}
           projects={projects}
+          // A long list has no room for the note; say it where one is saved.
+          note={many ? PRIVACY : undefined}
           onClose={() => setEditing(undefined)}
           onForget={(id) => {
             setEditing(undefined);
@@ -308,7 +323,7 @@ function MemoryRow({
         </span>
         {grouped ? (
           <time dateTime={memory.created_at}>
-            {listTime(memory.created_at, now)}
+            {savedDay(memory.created_at, now)}
           </time>
         ) : (
           <DesktopIcon name="ChevronRight" size={14} />
@@ -414,11 +429,13 @@ function SuggestedMemories({
       <ul>
         {memories.map((memory) => (
           <li key={memory.id}>
-            <span>
-              {memory.text} <small>{scopeName(memory.scope, projects)}</small>
-            </span>
+            <span>{memory.text}</span>
             <IconButton
-              label="Keep"
+              label={
+                memory.scope?.kind === "all_projects"
+                  ? "Keep across Projects"
+                  : `Keep in ${scopeName(memory.scope, projects)}`
+              }
               size="icon-control"
               onClick={() => void accept(change, memory.id)}
             >
@@ -444,9 +461,11 @@ function MemoryDialog({
   onClose,
   onSave,
   onForget,
+  note,
 }: {
   memory: AgentMemory | null;
   projects: Projects;
+  note?: string | undefined;
   onClose: () => void;
   onSave: (
     text: string,
@@ -479,6 +498,7 @@ function MemoryDialog({
       }
     >
       <MemoryFields draft={draft} projects={projects} />
+      {note && <p className="agent-hint">{note}</p>}
     </DialogShell>
   );
 }
