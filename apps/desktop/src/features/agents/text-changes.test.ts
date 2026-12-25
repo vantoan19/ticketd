@@ -22,6 +22,15 @@ test.each([
       { kind: "same", text: "Three." },
     ],
   ],
+  [
+    "added paragraphs stay apart",
+    "One.",
+    "One.\n\nTwo.\n\nThree.",
+    [
+      { kind: "same", text: "One." },
+      { kind: "added", text: "Two.\n\nThree." },
+    ],
+  ],
   ["a first value", "", "Scout", [{ kind: "added", text: "Scout" }]],
 ])("%s", (_, before, after, expected) => {
   expect(textChanges(before, after)).toEqual(expected);

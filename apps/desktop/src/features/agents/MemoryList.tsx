@@ -186,7 +186,7 @@ export function MemoryList({
           />
           <SegmentedControl
             aria-label="Applies to"
-            variant="section"
+            className="auto-cols-max"
             value={scope}
             onValueChange={setScope}
             options={[

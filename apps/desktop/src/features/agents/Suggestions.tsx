@@ -123,7 +123,8 @@ function Suggestion({
     isNew && automation?.trigger && automation.trigger.kind !== "by_hand";
   const starts = lines.find((line) => line.label === "Starts")?.text;
   const heading = title(proposal, differing);
-  const effect = review && effects(review);
+  // "Off" and "Add switched off" already say what a new Automation does.
+  const effect = review && !startsItself ? effects(review) : null;
 
   return (
     <section className="agent-suggestion" aria-label={heading}>

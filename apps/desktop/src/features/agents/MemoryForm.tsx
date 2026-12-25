@@ -75,7 +75,7 @@ export function MemoryForm({
   const draft = useMemoryDraft(initial);
   return (
     <form
-      className="agent-field"
+      className="agent-profile-field"
       onSubmit={(event) => {
         event.preventDefault();
         // A popover's form is still inside the page's: keep the event here.

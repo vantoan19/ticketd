@@ -50,7 +50,7 @@ export function Field({
   const note = error ?? hint;
   const noteId = note ? `${id}-note` : undefined;
   return (
-    <div className="agent-field">
+    <div className="agent-profile-field">
       <Label htmlFor={id}>{label}</Label>
       {children(id, noteId)}
       {note && (
@@ -288,6 +288,7 @@ export function ProfileForm({
   /** Told what differs from the saved profile after each edit. */
   onEdit?: ((changes: AgentChanges) => void) | undefined;
 }) {
+  const apps = useHarnessCatalog();
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [automations, setAutomations] = useState<string[]>([]);
@@ -323,6 +324,8 @@ export function ProfileForm({
   const shared =
     "name" in changes || "instructions" in changes || "runs_with" in changes;
   const blocked = !draft.name.trim() || Boolean(handleError) || saving;
+  const chatApp =
+    apps.find((entry) => entry.id === draft.harness)?.name ?? draft.harness;
   const ready = !blocked && (section === "new" || dirty);
 
   const save = () => {
@@ -463,7 +466,8 @@ export function ProfileForm({
       )}
       {section === "new" && (
         <p className="agent-hint">
-          Can look up records you can read in this workspace.
+          Can look up records you can read in this workspace. New Chats use{" "}
+          {chatApp} settings.
         </p>
       )}
       {kept && (

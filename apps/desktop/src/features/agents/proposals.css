@@ -8,7 +8,7 @@
   min-width: 0;
 }
 .agent-suggestions {
-  gap: 16px;
+  gap: 32px;
 }
 .agent-loose {
   gap: 12px;
@@ -21,10 +21,11 @@
 }
 .agent-suggestion {
   gap: 12px;
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
   text-align: left;
+}
+.agent-suggestion + .agent-suggestion {
+  padding-top: 32px;
+  border-top: 1px solid var(--hairline);
 }
 .agent-suggestion > header {
   display: flex;
@@ -40,16 +41,19 @@
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
-  font-size: var(--text-row);
-  line-height: var(--text-row-line);
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
   font-weight: 500;
 }
 .agent-suggestion header small,
-.agent-suggestion-note,
-.agent-suggestion-effect {
+.agent-suggestion-effect,
+.agent-schedule-line {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+}
+.agent-suggestion-note,
+.agent-suggestion-steps {
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
 }
 .agent-suggestion-field {
   gap: 6px;
@@ -79,12 +83,13 @@
 }
 .agent-suggestion-actions {
   display: flex;
-  justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px;
 }
 
 .agent-text-changes {
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -100,7 +105,7 @@
 }
 .agent-text-changes p[data-change] > svg {
   flex: none;
-  margin-top: 2px;
+  margin-top: 4px;
 }
 .agent-text-changes p[data-change="added"] {
   background: var(--positive-surface);
@@ -117,7 +122,7 @@
 .agent-history {
   display: grid;
   grid-template-columns: 320px minmax(0, 1fr);
-  height: min(520px, 60vh);
+  height: min(560px, 66vh);
   margin: -16px;
 }
 .agent-history-list,
@@ -131,7 +136,7 @@
 }
 .agent-history-list h3 {
   display: flex;
-  justify-content: space-between;
+  gap: 8px;
   padding: 8px 8px 4px;
   color: var(--muted-foreground);
   font-size: var(--text-caption);
@@ -157,6 +162,9 @@
   background: var(--accent);
 }
 .agent-history-list strong {
+  font-weight: 400;
+}
+.agent-history-version h3 {
   font-weight: 500;
 }
 .agent-history-list :is(small, time),
@@ -208,6 +216,8 @@
   gap: 8px;
 }
 .agent-history-card pre {
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
   max-height: 160px;
   overflow: auto;
   margin: 0;

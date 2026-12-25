@@ -177,6 +177,7 @@ export function ChangeHistory({
     <DialogShell
       {...frame}
       size="lg"
+      bodyBoundary="divider"
       primaryLabel={inUse ? "In use" : "Restore this version"}
       cancelLabel="Close"
       blockedReason={inUse ? "This is the version in use." : null}

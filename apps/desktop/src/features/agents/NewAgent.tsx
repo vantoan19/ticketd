@@ -196,7 +196,7 @@ function Start({
       </p>
       <SegmentedControl<Way>
         aria-label="Start from"
-        variant="section"
+        className="auto-cols-max"
         value={way}
         onValueChange={(next) => hold({ ...held, way: next })}
         options={[
@@ -206,7 +206,7 @@ function Start({
         ]}
       />
       {way === "describe" && (
-        <div className="agent-field">
+        <div className="agent-profile-field">
           <Label htmlFor="agent-job">What should your Agent do?</Label>
           <Textarea
             id="agent-job"
