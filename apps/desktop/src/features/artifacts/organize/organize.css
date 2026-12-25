@@ -1,0 +1,18 @@
+.artifact-archived {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 12px 4px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--background);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.artifact-archived > svg {
+  flex: none;
+}
+.artifact-archived-end {
+  flex: 1;
+}

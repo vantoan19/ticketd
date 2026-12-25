@@ -123,7 +123,10 @@ export function ArtifactLibrary({
     filters.types.length > 0 ||
     filters.tags.length > 0 ||
     filters.author !== null ||
-    filters.changed_since !== null;
+    filters.ticket_id !== null ||
+    filters.plan_id !== null ||
+    filters.changed_since !== null ||
+    filters.changed_until !== null;
   const { more, showMore, loadingMore } = list;
   const sentinel = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -288,6 +291,20 @@ export function ArtifactLibrary({
           />
           <Choice
             variant="filter"
+            label="Ticket"
+            value={filters.ticket_id ?? ""}
+            options={[
+              ["", "Ticket"],
+              ...(values?.tickets ?? []).map(
+                (ticket) => [ticket.id, ticket.reference] as [string, string],
+              ),
+            ]}
+            onChange={(ticket) =>
+              onFilters({ ...filters, ticket_id: ticket || null })
+            }
+          />
+          <Choice
+            variant="filter"
             label="Updated"
             value={updated}
             options={[
@@ -305,6 +322,20 @@ export function ArtifactLibrary({
                     ? new Date(today - 1).toISOString()
                     : null,
               })
+            }
+          />
+          <Choice
+            variant="filter"
+            label="Plan"
+            value={filters.plan_id ?? ""}
+            options={[
+              ["", "Plan"],
+              ...(values?.plans ?? []).map(
+                (plan) => [plan.id, plan.name] as [string, string],
+              ),
+            ]}
+            onChange={(plan) =>
+              onFilters({ ...filters, plan_id: plan || null })
             }
           />
           <Button
