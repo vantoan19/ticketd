@@ -188,7 +188,7 @@
   place-items: center;
   width: 24px;
   height: 24px;
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
   background: var(--hover);
   color: var(--muted-foreground);
 }

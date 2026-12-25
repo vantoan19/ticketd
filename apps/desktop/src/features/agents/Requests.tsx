@@ -11,6 +11,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import { elapsed, type AgentItem } from "@/features/agents/activity";
@@ -247,8 +248,8 @@ function RequestRow({
         <small>
           {busy && item.group === "needs" && <StatusDot tone="attention" />}
           {busy && working && (
-            <span className="agent-request-spin animate-spin">
-              <DesktopIcon name="LoaderCircle" size={12} />
+            <span className="agent-request-spin">
+              <Spinner size={12} />
             </span>
           )}
           {busy ? requestLine(item) : `${stateWord(item)} · @${agent.handle}`}
