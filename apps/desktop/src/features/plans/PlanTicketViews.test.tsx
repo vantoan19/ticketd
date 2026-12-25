@@ -173,7 +173,7 @@ test.each([
     fireEvent.keyDown(row, { key: "Enter" });
 
     fireEvent.click(
-      await screen.findByRole("button", { name: "Back to Launch" }),
+      await screen.findByRole("button", { name: "Back to Plan" }),
     );
     expect(document.activeElement).toBe(row);
 

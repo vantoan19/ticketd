@@ -251,7 +251,7 @@ test("a Plan header's unfinished rename survives the workspace folding to its na
   // not stack above it; returning to the Plan brings the header back with the
   // unfinished rename intact.
   expect(screen.queryByRole("textbox", { name: "Plan name" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Back to Launch" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to Plan" }));
   const kept = (await screen.findByRole("textbox", {
     name: "Plan name",
   })) as HTMLInputElement;
@@ -1495,7 +1495,7 @@ test("narrow Plan view switch after returning from a ticket stays on the chosen 
   });
 
   // Return to Plan Overview: the ticket stays remembered but no longer covers the Plan.
-  fireEvent.click(screen.getByRole("button", { name: "Back to Launch" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to Plan" }));
   await waitFor(() =>
     expect(workspace().classList.contains("narrow-detail")).toBe(false),
   );
@@ -1785,7 +1785,7 @@ test("a narrow Overview switches between Plan and Tickets, and an opened ticket 
   fireEvent.click(
     (await within(rail).findAllByRole("button", { name: /First/ }))[0]!,
   );
-  const back = await screen.findByRole("button", { name: "Back to Launch" });
+  const back = await screen.findByRole("button", { name: "Back to Plan" });
   fireEvent.click(back);
   await screen.findByRole("radio", { name: /^Tickets/ });
   expect(document.querySelector(".plan-overview")).not.toBeNull();
