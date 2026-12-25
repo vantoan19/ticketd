@@ -2103,6 +2103,10 @@ const TurnView = memo(function TurnView({
           />
         </div>
       )}
+      {/* An answer that broke partway says so where its words end. */}
+      {discussion && turn.final && turn.marker?.reason === "failed" && (
+        <p className="agent-cut-line">The answer stops here.</p>
+      )}
       {/* Below the response, in order: the stop marker, then #367's changed
           files row, then #364's records row. */}
       {turn.marker && (

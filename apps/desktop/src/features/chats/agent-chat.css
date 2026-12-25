@@ -719,3 +719,8 @@
 .agent-working button svg * {
   fill: currentColor;
 }
+.agent-cut-line {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
