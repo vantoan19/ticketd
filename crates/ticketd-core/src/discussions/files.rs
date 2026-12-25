@@ -52,6 +52,75 @@ pub enum FileLocator {
         start_ms: u32,
         end_ms: Option<u32>,
     },
+    /// A place on a Design: the destination on screen, and an element of it or a region,
+    /// in [`REGION_SCALE`] parts of the screen. No size marks a point.
+    Design {
+        /// The screen's ID in the version's list of destinations.
+        screen: String,
+        /// The state of that screen, when one was shown.
+        state: Option<String>,
+        /// The flow that was shown, and the step of it, when the Design was running one.
+        flow: Option<String>,
+        step: Option<u32>,
+        /// The screen's or state's name as shown.
+        title: String,
+        /// The element's address in that page; none for a region.
+        selector: Option<String>,
+        /// The element's own words.
+        words: String,
+        /// Whether the element is a control, such as a button.
+        control: bool,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    },
+    /// A slide: its number as reviewed, the deck's own ID for it and its title.
+    Slide {
+        number: u32,
+        id: u32,
+        title: String,
+    },
+    /// One cell such as `D2` or a range such as `D2:D4` of a sheet. A text table has no
+    /// sheet ID.
+    Cells {
+        sheet_id: Option<u32>,
+        sheet: String,
+        range: String,
+    },
+    /// A kind of place a newer ticketd recorded. It is kept as stored and shown by its
+    /// words.
+    Unread {
+        words: String,
+    },
+}
+
+/// Read a place, keeping one of a kind this version does not know by its words. The
+/// stored JSON is never rewritten from it: [`check_place`] refuses it.
+fn readable_locator<'de, D: serde::Deserializer<'de>>(from: D) -> Result<FileLocator, D::Error> {
+    let value = serde_json::Value::deserialize(from)?;
+    let kind = value["kind"].as_str().unwrap_or_default();
+    const KNOWN: [&str; 9] = [
+        "whole",
+        "image_region",
+        "pdf_region",
+        "html_passage",
+        "time",
+        "design",
+        "slide",
+        "cells",
+        "unread",
+    ];
+    if KNOWN.contains(&kind) {
+        return serde_json::from_value(value).map_err(serde::de::Error::custom);
+    }
+    let words = ["words", "quote", "excerpt", "title"]
+        .iter()
+        .find_map(|name| value[*name].as_str().filter(|words| !words.is_empty()))
+        .unwrap_or_default();
+    Ok(FileLocator::Unread {
+        words: words.to_owned(),
+    })
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -63,6 +132,7 @@ pub struct FileRevisionRef {
     /// The immutable bytes that were on screen. A revision can move to other bytes.
     pub payload_id: Option<String>,
     pub filename: String,
+    #[serde(deserialize_with = "readable_locator")]
     pub locator: FileLocator,
     /// Set for a discussion on an Artifact: the exact version and member reviewed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -125,7 +195,11 @@ impl FileView {
             FileLocator::ImageRegion { .. }
             | FileLocator::PdfRegion { .. }
             | FileLocator::HtmlPassage { .. }
-            | FileLocator::Time { .. } => AnchorState::Attached { occurrence: 0 },
+            | FileLocator::Time { .. }
+            | FileLocator::Design { .. }
+            | FileLocator::Slide { .. }
+            | FileLocator::Cells { .. }
+            | FileLocator::Unread { .. } => AnchorState::Attached { occurrence: 0 },
         };
         if file.kind != AttachmentKind::LocalSnapshot {
             return (unchanged(), false);
@@ -267,8 +341,74 @@ pub(super) fn check_place(
         })
     };
     let extension = crate::attachments::attachment_extension(filename);
+    let is = |kinds: &[&str]| {
+        kinds
+            .iter()
+            .any(|kind| extension.eq_ignore_ascii_case(kind))
+    };
     match locator {
         FileLocator::Whole => {}
+        FileLocator::Design {
+            screen,
+            state,
+            flow,
+            title,
+            selector,
+            words,
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => {
+            region_inside(*x, *y, *width, *height)?;
+            if screen.is_empty() {
+                return Err(Error::FileLocation("name the screen"));
+            }
+            for name in [Some(screen), state.as_ref(), flow.as_ref(), Some(title)]
+                .into_iter()
+                .flatten()
+            {
+                within(name, HEADING_LIMIT)?;
+            }
+            within(selector.as_deref().unwrap_or_default(), PATH_LIMIT)?;
+            within(words, QUOTE_LIMIT)?;
+            if !is(&["html", "htm", "zip"]) {
+                return Err(Error::FileLocation("only a Design has screens"));
+            }
+            if !readable() {
+                return Err(Error::FileLocation("the Design cannot be read"));
+            }
+        }
+        FileLocator::Slide { number, title, .. } => {
+            if *number == 0 {
+                return Err(Error::FileLocation("slides start at 1"));
+            }
+            within(title, HEADING_LIMIT)?;
+            if !is(&["pptx", "pptm"]) {
+                return Err(Error::FileLocation("only a presentation has slides"));
+            }
+            if !readable() {
+                return Err(Error::FileLocation("the presentation cannot be read"));
+            }
+        }
+        FileLocator::Cells { sheet, range, .. } => {
+            within(sheet, HEADING_LIMIT)?;
+            if !crate::artifact_links::cell_range(range) {
+                return Err(Error::FileLocation("name a cell such as D2 or D2:D4"));
+            }
+            if !is(&["xlsx", "xlsm", "csv", "tsv"]) {
+                return Err(Error::FileLocation("only a spreadsheet has cells"));
+            }
+            if !readable() {
+                return Err(Error::FileLocation("the spreadsheet cannot be read"));
+            }
+        }
+        FileLocator::Unread { .. } => {
+            return Err(Error::FileLocation(
+                "a newer ticketd recorded this kind of place",
+            ));
+        }
         &FileLocator::ImageRegion {
             x,
             y,

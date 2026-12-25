@@ -225,3 +225,158 @@ fn a_discussion_reaches_another_desktop_with_its_version_and_place() {
     assert_eq!(file.pinned, started.file.as_ref().unwrap().pinned);
     assert_eq!(other.sync_notices().unwrap(), []);
 }
+
+fn member(directory: &Path, name: &str, contents: &str) -> NewArtifactMember {
+    let folder = directory.join(format!("{name}-{contents}"));
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(name);
+    fs::write(&path, contents).unwrap();
+    NewArtifactMember {
+        name: Some(name.into()),
+        role: "screen".into(),
+        source: ArtifactSource::Path(path),
+    }
+}
+
+fn saved(
+    workspace: &mut Workspace,
+    dir: &Path,
+    name: &str,
+    artifact_type: ArtifactType,
+) -> (Artifact, Artifact) {
+    let mut first = new_artifact(member(dir, name, "first"));
+    first.artifact_type = artifact_type;
+    let v1 = workspace.save_artifact("save", first).unwrap();
+    let v2 = workspace
+        .revise_artifact(
+            "revise",
+            &v1.id,
+            ArtifactRevision {
+                expected_version_id: v1.version.id.clone(),
+                members: vec![member(dir, name, "second")],
+                primary: None,
+                agent: None,
+                note: None,
+            },
+        )
+        .unwrap()
+        .artifact;
+    (v1, v2)
+}
+
+fn pay() -> FileLocator {
+    FileLocator::Design {
+        screen: "payment".into(),
+        state: None,
+        flow: Some("checkout".into()),
+        step: Some(2),
+        title: "Payment".into(),
+        selector: Some("#app > button:nth-of-type(1)".into()),
+        words: "Pay $54.00".into(),
+        control: true,
+        x: 8000,
+        y: 9200,
+        width: 0,
+        height: 0,
+    }
+}
+
+fn places() -> [(&'static str, ArtifactType, FileLocator); 4] {
+    [
+        ("index.html", ArtifactType::Design, pay()),
+        (
+            "review.pptx",
+            ArtifactType::Presentation,
+            FileLocator::Slide {
+                number: 2,
+                id: 257,
+                title: "A steady coast".into(),
+            },
+        ),
+        (
+            "totals.xlsx",
+            ArtifactType::Spreadsheet,
+            FileLocator::Cells {
+                sheet_id: Some(1),
+                sheet: "Orders".into(),
+                range: "D3".into(),
+            },
+        ),
+        (
+            "totals.csv",
+            ArtifactType::Spreadsheet,
+            FileLocator::Cells {
+                sheet_id: None,
+                sheet: "totals".into(),
+                range: "D2:D4".into(),
+            },
+        ),
+    ]
+}
+
+/// A new version never takes a pin along, whatever it changed there; only the person's
+/// relocation moves it, and the first place stays.
+#[test]
+fn a_design_slide_or_cell_pin_stays_until_the_person_moves_it() {
+    for (name, artifact_type, place) in places() {
+        let (dir, mut workspace) = desk();
+        let (v1, v2) = saved(&mut workspace, dir.path(), name, artifact_type);
+        let started = workspace
+            .start_artifact_discussion(&v1.id, &v1.version.id, name, &place, "Here", None)
+            .unwrap();
+        let file = started.file.unwrap();
+        assert_eq!(file.version_number, Some(1), "{name}");
+        assert_eq!(file.pinned.locator, place);
+
+        let moved = workspace
+            .relocate_artifact_discussion(&started.id, &v2.version.id, name, &FileLocator::Whole)
+            .unwrap()
+            .file
+            .unwrap();
+        assert_eq!(moved.original.locator, place);
+        assert_eq!(moved.original.artifact.unwrap().version_id, v1.version.id);
+    }
+}
+
+#[test]
+fn a_place_that_does_not_fit_the_file_is_refused() {
+    let (dir, mut workspace) = desk();
+    let v1 = save(&mut workspace, dir.path());
+
+    for (_, _, place) in places() {
+        let refused = workspace.start_artifact_discussion(
+            &v1.id,
+            &v1.version.id,
+            "pay.png",
+            &place,
+            "Here",
+            None,
+        );
+        assert!(refused.is_err(), "{place:?}");
+    }
+}
+
+#[test]
+fn every_exact_place_reads_the_same_on_a_second_desktop() {
+    let mut devices = Devices::new(&["Desk A", "Desk B"]);
+    let dir = tempfile::tempdir().unwrap();
+    let mut ids = Vec::new();
+    for (name, artifact_type, place) in places() {
+        let ws = &mut devices.workspaces[0];
+        let mut artifact = new_artifact(member(dir.path(), name, "first"));
+        artifact.artifact_type = artifact_type;
+        let v1 = ws.save_artifact(name, artifact).unwrap();
+        let id = ws
+            .start_artifact_discussion(&v1.id, &v1.version.id, name, &place, "Here", None)
+            .unwrap()
+            .id;
+        ids.push((id, place));
+    }
+    devices.sync(0);
+    devices.sync(1);
+
+    for (id, place) in ids {
+        let shown = devices.workspaces[1].discussion(&id, 50, 0).unwrap();
+        assert_eq!(shown.discussion.file.unwrap().pinned.locator, place);
+    }
+}

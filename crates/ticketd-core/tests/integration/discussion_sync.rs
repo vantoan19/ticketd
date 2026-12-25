@@ -636,7 +636,7 @@ fn a_location_is_carried_without_being_read() {
         .start_file_discussion(&file, None, &FileLocator::Whole, None, "Here", None)
         .unwrap()
         .id;
-    let later = r#"{"filename":"clip.mp4","locator":{"kind":"video_moment","at":12}}"#;
+    let later = r#"{"filename":"clip.mp4","locator":{"kind":"video_moment","at":12,"words":"The bell"}}"#;
     let database = devices.desks.directory.path().join(&devices.names[0]);
     rusqlite::Connection::open(database)
         .unwrap()
@@ -658,6 +658,13 @@ fn a_location_is_carried_without_being_read() {
         )
         .unwrap();
     assert_eq!(stored, (later.to_owned(), later.to_owned()));
+    let shown = thread(&devices.workspaces[1], &id).discussion.file.unwrap();
+    assert_eq!(
+        shown.pinned.locator,
+        FileLocator::Unread {
+            words: "The bell".into()
+        }
+    );
 }
 
 /// An app that reads up to a lower format sees these files as this one sees format 18.
