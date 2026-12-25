@@ -160,6 +160,9 @@ export type AgentBranch = {
   descendantCount: number;
   approval: boolean;
   needsApproval: boolean;
+  /** It asks a question, or one below it does, and no approval says so first. */
+  question: boolean;
+  needsReply: boolean;
   live: boolean;
 };
 
@@ -175,6 +178,15 @@ export function agentBranches(
       item.state === "pending",
   );
   const owners = new Set(approvals.map((item) => item.owner));
+  const askers = new Set(
+    items.flatMap((item) =>
+      item.kind === "request" &&
+      item.request === "question" &&
+      item.state === "pending"
+        ? [item.owner]
+        : [],
+    ),
+  );
   const ids = new Set(agents.map((agent) => agent.id));
   const childrenOf = new Map<string, SubAgent[]>();
   const roots: SubAgent[] = [];
@@ -198,6 +210,7 @@ export function agentBranches(
     parent: string | null,
   ): AgentBranch {
     const approval = owners.has(agent.id);
+    const question = !approval && askers.has(agent.id);
     const branch: AgentBranch = {
       agent,
       depth,
@@ -205,6 +218,8 @@ export function agentBranches(
       descendantCount: 0,
       approval,
       needsApproval: approval,
+      question,
+      needsReply: question,
       live: agent.status === "running",
     };
     visited.set(agent.id, { branch, parent });
@@ -214,6 +229,7 @@ export function agentBranches(
       branch.children.push(next);
       branch.descendantCount += 1 + next.descendantCount;
       branch.needsApproval ||= next.needsApproval;
+      branch.needsReply ||= next.needsReply;
       branch.live ||= next.live;
     }
     return branch;

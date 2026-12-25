@@ -59,10 +59,13 @@ import { answeredCount } from "@/features/chats/question-parts";
 import {
   approvalTitleParts,
   askerOf,
-  canSteer,
+  canSendQueued,
   isDenyOption,
   recordNamer,
   requestAskerTitle,
+  requestTargetKey,
+  shownRequestIndex,
+  type RequestSelection,
   requestLabel,
   ticketdParts,
   type PendingRequest,
@@ -758,6 +761,8 @@ function QueueCard({
     // On success the card leaves the queue; on failure it stays.
     onSendNow().catch(() => setSending(false));
   };
+  const filesId = useId();
+  const fileCount = queued.attachments?.length ?? 0;
   const fileNames = (queued.attachments ?? [])
     .map((file) => file.name)
     .join(", ");
@@ -785,6 +790,7 @@ function QueueCard({
           className="flex min-h-8 w-full items-center"
           role="group"
           aria-labelledby={textId}
+          aria-describedby={fileCount ? filesId : undefined}
           tabIndex={0}
         >
           <span className="chat-queue-main">
@@ -801,13 +807,10 @@ function QueueCard({
           {Boolean(queued.attachments?.length) && (
             <Tooltip content={fileNames}>
               <span
+                id={filesId}
                 className="chat-queue-files"
                 role="img"
-                aria-label={
-                  queued.attachments?.length === 1
-                    ? "1 file"
-                    : `${queued.attachments?.length} files`
-                }
+                aria-label={`${fileCount === 1 ? "1 file" : `${fileCount} files`}: ${fileNames}`}
               >
                 <Paperclip size={14} aria-hidden />
                 <span aria-hidden>{queued.attachments?.length}</span>
@@ -921,8 +924,11 @@ export function ActivityDock({
   focusTarget = null,
   focusFirst = false,
   approvalHeading,
+  selection: shownSelection,
 }: {
   chat: ChatState;
+  /** Held by a caller that also needs to know which card shows. */
+  selection?: [RequestSelection, (next: RequestSelection) => void];
   /** Targets a specific pending request to select and focus its title once. */
   focusTarget?: RequestFocusTarget;
   /** Focuses the fallback first request title when no paged request is selected. */
@@ -958,29 +964,26 @@ export function ActivityDock({
   onReorder?: (expected: string[], order: string[]) => Promise<unknown>;
   onResume?: () => void;
 }) {
-  const [selection, setSelection] = useState<{
-    selectedId: string | null;
-    targetKey: string | null;
-  }>({ selectedId: null, targetKey: null });
+  const ownSelection = useState<RequestSelection>({
+    selectedId: null,
+    targetKey: null,
+  });
+  const [selection, setSelection] = shownSelection ?? ownSelection;
   const [pagerFocus, setPagerFocus] = useState<{
     id: string;
     dir: "prev" | "next";
   } | null>(null);
-  const targetKey = focusTarget
-    ? `${focusTarget.id}:${focusTarget.n ?? ""}`
-    : null;
+  const targetKey = requestTargetKey(focusTarget);
   const matchingTarget = focusTarget
     ? requests.find((item) => item.id === focusTarget.id)
     : undefined;
   const targetActive =
     Boolean(matchingTarget) && selection.targetKey !== targetKey;
-  const resolvedSelectedId = targetActive
-    ? (matchingTarget?.id ?? null)
-    : selection.selectedId;
-  const selectedIndex = resolvedSelectedId
-    ? requests.findIndex((item) => item.id === resolvedSelectedId)
-    : -1;
-  const activeIndex = selectedIndex >= 0 ? selectedIndex : 0;
+  const selectedIndex = requests.findIndex(
+    (item) =>
+      item.id === (targetActive ? matchingTarget?.id : selection.selectedId),
+  );
+  const activeIndex = shownRequestIndex(requests, selection, focusTarget);
   const request = requests[activeIndex];
   const stepRequest = (direction: "prev" | "next", byKeyboard: boolean) => {
     if (requests.length < 2) return;
@@ -1169,16 +1172,7 @@ export function ChatQueueSection({
                         }
                       : undefined
                   }
-                  canSendNow={
-                    !queued.editing &&
-                    (!live ||
-                      canSteer(
-                        chat,
-                        queued.attachments?.some((file) =>
-                          file.media_type.startsWith("image/"),
-                        ),
-                      ))
-                  }
+                  canSendNow={canSendQueued(chat, queued)}
                   {...(live && {
                     steerEffect: chat.steering.effect ?? "",
                   })}

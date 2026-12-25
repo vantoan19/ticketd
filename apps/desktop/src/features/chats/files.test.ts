@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import {
+  cutName,
   linkedMessageFiles,
   scopeIsPath,
   splitPath,
@@ -60,4 +61,10 @@ test("a file name keeps its extension as the tail that never gives way", () => {
   expect(tailLength(".gitignore")).toBe(6);
   // A long extension is cut to twelve.
   expect(tailLength("archive.verylongextension-name")).toBe(12);
+});
+
+test("a name full of dots is still cut in its middle", () => {
+  expect(cutName("en.messages.translation.json")).toBe(
+    "en.messa…translation.json",
+  );
 });

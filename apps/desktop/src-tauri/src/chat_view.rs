@@ -1962,8 +1962,9 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
         ),
         Some(InteractionKind::Question { questions }) => match questions.as_slice() {
             [question] if question.options.is_empty() => (Vec::new(), true),
+            // Both harnesses take written words where they offer choices.
             [question] if !question.multi_select => {
-                (question.options.iter().map(written_option).collect(), false)
+                (question.options.iter().map(written_option).collect(), true)
             }
             _ => (Vec::new(), false),
         },

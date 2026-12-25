@@ -6,6 +6,7 @@ import {
   type KeyboardEvent,
   type SetStateAction,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   Bot,
   Check,
@@ -114,7 +115,7 @@ function entriesOf(
   const agents = children.map((branch): Entry => {
     const { agent } = branch;
     const part: Part =
-      branch.approval || branch.needsApproval
+      branch.needsApproval || branch.needsReply
         ? 0
         : branchHasLiveWork(branch, groups)
           ? 1
@@ -240,6 +241,7 @@ function Branch({
   controls: TreeControls;
 }) {
   const { agent, depth, children, approval, needsApproval, live } = branch;
+  const { question, needsReply } = branch;
   const listId = useId();
   const entries = entriesOf(
     agent.id,
@@ -250,11 +252,15 @@ function Branch({
   const liveWork = live || branchHasLiveWork(branch, controls.groups);
   const detail = approval
     ? "Approval needed"
-    : needsApproval
-      ? "Approval needed in this branch"
-      : outcome[agent.status];
+    : question
+      ? "Needs reply"
+      : needsApproval
+        ? "Approval needed in this branch"
+        : needsReply
+          ? "Needs reply in this branch"
+          : outcome[agent.status];
   const clock = agentDuration(agent, controls.now);
-  const review = approval || needsApproval;
+  const review = needsApproval || needsReply;
   return (
     <li>
       <ContextMenuTarget
@@ -277,7 +283,7 @@ function Branch({
         <button
           type="button"
           className="rail-row"
-          data-rail-settled={(!liveWork && !approval) || undefined}
+          data-rail-settled={(!liveWork && !approval && !question) || undefined}
           aria-current={controls.selected === agent.id || undefined}
           aria-label={`${agent.title}, ${detail}`}
           data-sub-agent={`tree:${agent.id}`}
@@ -609,12 +615,20 @@ export function SubAgentTree({
                     data-chat-tree-more=""
                     aria-expanded={false}
                     aria-controls={groupId}
-                    onClick={() =>
-                      setState((current) => ({
-                        ...current,
-                        moreRunning: true,
-                      }))
-                    }
+                    onClick={(event) => {
+                      // The button leaves, so the first row it revealed, which
+                      // takes its place, takes the focus.
+                      const item = event.currentTarget.parentElement!;
+                      const list = item.parentElement!;
+                      const at = [...list.children].indexOf(item);
+                      flushSync(() =>
+                        setState((current) => ({
+                          ...current,
+                          moreRunning: true,
+                        })),
+                      );
+                      list.children[at]?.querySelector("button")?.focus();
+                    }}
                   >
                     Show {overflow.length} more running
                   </button>

@@ -214,10 +214,10 @@ export type ViewStep = Step & {
   toolId?: string;
 };
 
-/** "+57", or "+19 −1" once something was removed: a count of nothing is not said. */
 /** A line count, with a comma from 1,000 up. */
 export const lineCount = (lines: number) => lines.toLocaleString("en-US");
 
+/** "+57", or "+19 −1" once something was removed: a count of nothing is not said. */
 export const diffstat = (added: number, removed: number) =>
   removed > 0
     ? `+${lineCount(added)} −${lineCount(removed)}`
@@ -1449,9 +1449,26 @@ export type ComposerControls = {
   effect?: string;
 };
 
-export function canSteer(chat: ChatState, hasImages = false) {
+export function canSteer(chat: Pick<ChatState, "steering">, hasImages = false) {
   return (
     chat.steering.available && !(hasImages && chat.steering.images_refused)
+  );
+}
+
+/** Whether one queued message can be sent now: a running turn has to take a steer. */
+export function canSendQueued(
+  chat: Pick<ChatState, "activity" | "steering">,
+  queued: ChatState["queue"][number],
+) {
+  return (
+    !queued.editing &&
+    (!isLive(chat) ||
+      canSteer(
+        chat,
+        queued.attachments?.some((file) =>
+          file.media_type.startsWith("image/"),
+        ),
+      ))
   );
 }
 
@@ -1538,6 +1555,39 @@ export function prioritizeRequest(requests: PendingRequest[], id?: string) {
   return selected
     ? [selected, ...requests.filter((request) => request.id !== id)]
     : requests;
+}
+
+/** What a waiting sub-agent's row says it waits for. */
+export const REQUEST_WAIT = {
+  approval: "Approval needed",
+  question: "Needs reply",
+} as const;
+
+/** The card the person paged to, and the notification target already shown. */
+export type RequestSelection = {
+  selectedId: string | null;
+  targetKey: string | null;
+};
+
+export const requestTargetKey = (
+  target: { id: string; n?: number | undefined } | null,
+) => (target ? `${target.id}:${target.n ?? ""}` : null);
+
+/** The request whose card shows: a new target, else the one paged to, else the first. */
+export function shownRequestIndex(
+  requests: readonly PendingRequest[],
+  selection: RequestSelection,
+  target: { id: string; n?: number | undefined } | null,
+) {
+  const fresh =
+    target &&
+    selection.targetKey !== requestTargetKey(target) &&
+    requests.some((request) => request.id === target.id);
+  const id = fresh ? target.id : selection.selectedId;
+  return Math.max(
+    0,
+    requests.findIndex((request) => request.id === id),
+  );
 }
 
 /**
