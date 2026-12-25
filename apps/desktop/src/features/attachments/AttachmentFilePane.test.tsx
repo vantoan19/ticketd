@@ -462,6 +462,20 @@ test("a narrow Files pane folds Details away until it is asked for", async () =>
   ).toBeTruthy();
 });
 
+test("closing Details with its X keeps the keyboard in the file", async () => {
+  setPreference("attachmentDetails", true);
+  serveFile(ticket);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(
+    await screen.findByRole("button", { name: file.display_name }),
+  );
+  const pane = screen.getByRole("region", { name: file.display_name });
+  fireEvent.click(
+    await within(pane).findByRole("button", { name: "Close details" }),
+  );
+  expect(pane.contains(document.activeElement)).toBe(true);
+});
+
 test("I opens Details, and Files and the viewer remember the same choice", async () => {
   setPreference("attachmentDetails", false);
   serveFile(ticket);
