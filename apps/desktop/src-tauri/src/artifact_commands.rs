@@ -16,8 +16,12 @@ use ticketd_core::{
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum ArtifactSourceInput {
-    File { id: String },
-    Path { path: String },
+    File {
+        id: String,
+    },
+    Path {
+        path: String,
+    },
     ChatFile {
         chat_id: String,
         file: ChatArtifactFile,
@@ -104,10 +108,7 @@ fn chat_artifacts(chat_id: String) -> Result<Vec<ChatArtifact>, BridgeFailure> {
 }
 
 #[tauri::command]
-fn artifact_card(
-    id: String,
-    version_id: String,
-) -> Result<Option<ArtifactCard>, BridgeFailure> {
+fn artifact_card(id: String, version_id: String) -> Result<Option<ArtifactCard>, BridgeFailure> {
     open_workspace()
         .and_then(|w| w.artifact_card(&id, &version_id))
         .map_err(BridgeFailure::from)
@@ -191,13 +192,8 @@ fn add_artifact_version(
     open_workspace()
         .and_then(|mut w| {
             let (source, _copy) = source.resolve(&w)?;
-            let save = w.replace_artifact_primary(
-                &request_id,
-                &id,
-                &expected_version_id,
-                source,
-                None,
-            )?;
+            let save =
+                w.replace_artifact_primary(&request_id, &id, &expected_version_id, source, None)?;
             Ok(ArtifactVersionSave {
                 status: save.status,
                 draft_version_id: (save.status == ArtifactSaveStatus::Conflict)
