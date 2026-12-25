@@ -11,7 +11,7 @@ import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { progressBrief } from "@/features/tickets/progress-brief";
 import type { Attachment } from "@/lib/api/attachments";
 import type { PlanActivity, Plan, View } from "@/lib/api/plans";
-import { compactAgo } from "@/lib/format";
+import { agoSentence, compactAgo } from "@/lib/format";
 import { firstSentence } from "@/lib/plain-text";
 import { useNow } from "@/lib/use-now";
 import { skip, useRead } from "@/lib/workspace-reads";
@@ -136,7 +136,7 @@ export function PlanDetailsSidebar({
     }
   }
   const moved = Number.isFinite(newest)
-    ? ago(new Date(newest).toISOString(), now)
+    ? agoSentence(new Date(newest).toISOString(), now)
     : null;
 
   const specId = view?.plan.spec_document_id ?? null;
@@ -195,7 +195,7 @@ export function PlanDetailsSidebar({
     <div className="main-details-scroll" data-plan-details-body="">
       <MainObjectDetailsSection
         title="Progress"
-        actions={moved ? <Meta>{moved} ago</Meta> : undefined}
+        actions={moved ? <Meta>{moved}</Meta> : undefined}
       >
         {counts ? (
           <>
