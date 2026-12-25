@@ -214,7 +214,7 @@ describe("Audio and video discussions", () => {
     await openPanel(user);
 
     expect(await screen.findByText("File replaced")).toBeDefined();
-    expect(screen.getByText("1:23–1:35")).toBeDefined();
+    expect(screen.getByText("1:23–1:35 · call.mp3")).toBeDefined();
     expect(screen.queryByRole("button", { name: /^Play / })).toBeNull();
     player().currentTime = 10;
     await user.click(screen.getByRole("button", { name: "Use current time" }));

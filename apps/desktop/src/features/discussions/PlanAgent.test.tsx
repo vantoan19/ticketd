@@ -76,6 +76,7 @@ const show = () =>
   render(
     <PlanDiscussions
       planId="plan-1"
+      name="Safer checkout"
       spec={null}
       readOnly={false}
       onOpenSpec={() => {}}

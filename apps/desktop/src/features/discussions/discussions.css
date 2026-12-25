@@ -225,6 +225,10 @@
 .document-discussion-advice li .ui-button {
   color: var(--muted-foreground);
 }
+/* The credit's face stands in line with the answer's words. */
+.document-discussion-advice li .ui-button:has(.agent-face) {
+  margin-left: -8px;
+}
 
 /* Where a request stands */
 .discussion-requests {
@@ -261,6 +265,10 @@
   font-size: var(--text-row);
   font-weight: 500;
   line-height: var(--text-row-line);
+}
+/* A person is needed here; a moved computer is only news. */
+.discussion-issue h3 [data-glyph="TriangleAlert"] {
+  color: var(--status-blocked);
 }
 .discussion-issue p {
   margin: 8px 0 0;
@@ -523,6 +531,14 @@
   align-items: flex-start;
   gap: 8px;
 }
+/* The box sits beside the first line, however long the words run. */
+.document-discussions-context label input {
+  flex: none;
+  margin: calc((1lh - 13px) / 2) 0 0;
+}
+.document-discussions-context header .ui-button {
+  color: var(--foreground);
+}
 .document-discussions-context label span {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -619,25 +635,39 @@
 
 /* In a Plan and a Ticket the panel sits in the page, so it grows instead of scrolling. */
 .plan-discussions > .document-discussions,
-.ticket-discussions > .document-discussions,
-.ticket-detail-rail > .document-discussions {
+.ticket-discussions > .document-discussions {
   align-self: stretch;
   flex: none;
   margin-top: 8px;
 }
 .plan-discussions .discussion-scroll,
-.ticket-discussions .discussion-scroll,
-.ticket-detail-rail .discussion-scroll {
+.ticket-discussions .discussion-scroll {
   overflow: visible;
 }
-:is(.plan-discussions, .ticket-discussions, .ticket-detail-rail)
+:is(.plan-discussions, .ticket-discussions)
   :is(.discussion-bar, .discussion-body, .discussion-foot) {
   max-width: none;
   padding-inline: 0;
 }
-:is(.plan-discussions, .ticket-discussions, .ticket-detail-rail)
-  .discussion-quote-row {
+:is(.plan-discussions, .ticket-discussions) .discussion-quote-row {
   position: static;
+}
+
+/* Beside a Ticket the panel has the side column to itself, as wide as a Document's. */
+.detail-content[data-rail]:has(> .ticket-detail-rail > .document-discussions) {
+  grid-template-columns: minmax(0, 1fr) min(464px, 42%);
+}
+.ticket-detail-rail:has(> .document-discussions) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.ticket-detail-rail > .document-discussions {
+  flex: 1;
+}
+.ticket-detail-rail:has(> .document-discussions) > :not(.document-discussions) {
+  display: none;
 }
 
 .ticket-origins {

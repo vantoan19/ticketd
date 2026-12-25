@@ -244,6 +244,7 @@ export function Thread({
   const hasMoves = !readOnly && changed;
   const advice = (request: AgentRequest) => (
     <AdviceNotes
+      agents={agents}
       key={request.id}
       chatId={request.chat_id}
       requestId={request.id}

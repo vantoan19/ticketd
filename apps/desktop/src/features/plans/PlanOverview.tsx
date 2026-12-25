@@ -140,6 +140,7 @@ export function PlanOverview({
       <PlanDiscussions
         key={plan.id}
         planId={plan.id}
+        name={current.name}
         spec={spec}
         readOnly={current.archived}
         onOpenTicket={onOpen}

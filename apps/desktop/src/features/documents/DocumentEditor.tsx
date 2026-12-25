@@ -1169,6 +1169,7 @@ function RecoveredDocumentEditor({
   const discussions = useDocumentDiscussions({
     active,
     documentId: reader?.id ?? null,
+    title: title.trim() || savedDocument?.heading || "Document",
     reloadKey: savedDocument?.updated_at ?? "",
     body: bodyElement,
     readOnly: locked,
@@ -2399,42 +2400,46 @@ function RecoveredDocumentEditor({
           />
         )}
       {/* The Discussion panel takes the margin the rail stands in. */}
-      {!compact && railShown && !sideDetails && !discussions.panel && scroller && (
-        <DocumentRail
-          headings={outline}
-          current={currentAnchor}
-          scroller={scroller}
-          folds={{
-            folded: folds.folded.size + folds.introFolded.size,
-            allFolded: folds.allFolded,
-            foldAll: () => keepPlace(folds.foldAll),
-            unfoldAll: () => keepPlace(folds.unfoldAll),
-          }}
-          onChoose={(heading) => {
-            // A folded section has nothing to scroll to until it is open.
-            flushSync(() => folds.reveal(heading.id));
-            goTo(heading.id);
-          }}
-        >
-          {(linkedPlans.length > 0 || linkedTickets.length > 0) && (
-            <section
-              aria-label="Linked"
-              className="document-rail-linked q-scroll"
-            >
-              <h2>Linked</h2>
-              <LinkedItems
-                limited
-                plans={linkedPlans}
-                tickets={linkedTickets}
-                onOpenPlan={(id) => navigate(() => onOpenPlan?.(id))}
-                onOpenTicket={(reference) =>
-                  navigate(() => onOpenTicket?.(reference))
-                }
-              />
-            </section>
-          )}
-        </DocumentRail>
-      )}
+      {!compact &&
+        railShown &&
+        !sideDetails &&
+        !discussions.panel &&
+        scroller && (
+          <DocumentRail
+            headings={outline}
+            current={currentAnchor}
+            scroller={scroller}
+            folds={{
+              folded: folds.folded.size + folds.introFolded.size,
+              allFolded: folds.allFolded,
+              foldAll: () => keepPlace(folds.foldAll),
+              unfoldAll: () => keepPlace(folds.unfoldAll),
+            }}
+            onChoose={(heading) => {
+              // A folded section has nothing to scroll to until it is open.
+              flushSync(() => folds.reveal(heading.id));
+              goTo(heading.id);
+            }}
+          >
+            {(linkedPlans.length > 0 || linkedTickets.length > 0) && (
+              <section
+                aria-label="Linked"
+                className="document-rail-linked q-scroll"
+              >
+                <h2>Linked</h2>
+                <LinkedItems
+                  limited
+                  plans={linkedPlans}
+                  tickets={linkedTickets}
+                  onOpenPlan={(id) => navigate(() => onOpenPlan?.(id))}
+                  onOpenTicket={(reference) =>
+                    navigate(() => onOpenTicket?.(reference))
+                  }
+                />
+              </section>
+            )}
+          </DocumentRail>
+        )}
       {since && !writing && !external && (
         <div className="floating-edit-position">
           <div className="floating-edit-bar document-live" role="status">

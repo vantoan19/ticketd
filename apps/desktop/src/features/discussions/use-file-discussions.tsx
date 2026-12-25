@@ -249,13 +249,18 @@ export function useFileDiscussions({
       ? `Region ${items.indexOf(item) + 1}`
       : placeName(locator);
   };
-  const quoteOf = (item: Discussion): Quote => ({
-    label: regionName(item),
-    text:
-      (item.file && placeWords(item.file.pinned.locator)) ||
-      item.anchor?.original_quote,
-    lost: moved(item),
-  });
+  const quoteOf = (item: Discussion): Quote => {
+    const pinned = item.file?.pinned;
+    const words =
+      (pinned && placeWords(pinned.locator)) || item.anchor?.original_quote;
+    if (!pinned) return { label: "Discussion", text: words, lost: moved(item) };
+    // Words are filed under their place; a place with none is quoted by name.
+    return {
+      label: words ? regionName(item) : pinned.filename,
+      text: words || `${regionName(item)} · ${pinned.filename}`,
+      lost: moved(item),
+    };
+  };
   const pickRegion = picture && (
     <Button
       type="button"

@@ -59,6 +59,7 @@ const show = (unanswered = false, resumable = false) =>
       }}
     >
       <AdviceNotes
+        agents={[]}
         chatId="lead-chat"
         requestId="r1"
         reloadKey="1"
