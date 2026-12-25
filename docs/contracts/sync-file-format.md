@@ -406,7 +406,7 @@ A comment thread on another record (format 17). The file has no text of its own;
 
 | Field          | Value                                                                                                                                                                                         |
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `source_kind`  | Required: `document`, `ticket`, `ticket_update`, `attachment`, `plan` or `artifact`. A new kind of source in a released format needs a new `format`.                                                      |
+| `source_kind`  | Required: `document`, `ticket`, `ticket_update`, `attachment`, `plan` or `artifact`. A new kind of source in a released format needs a new `format`.                                          |
 | `source`       | Required: the GUID of the record discussed; for `ticket_update`, `<ticket GUID>/<Activity GUID>`. A discussion that arrives before its source is kept and shows once the source does.         |
 | `anchor`       | The passage, as one JSON text: `quote`, `original_quote`, `prefix`, `suffix`, `position` and `revision`. Left out for the whole record. It merges as one field.                               |
 | `pinned`       | For a File: the location the discussion is on now, as one JSON object carried as stored. It names the reviewed revision, its bytes, the filename and the place in it. It merges as one field. |

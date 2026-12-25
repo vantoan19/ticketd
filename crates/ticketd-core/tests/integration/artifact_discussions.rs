@@ -52,10 +52,7 @@ fn new_artifact(member: NewArtifactMember) -> NewArtifact {
 
 fn save(workspace: &mut Workspace, dir: &Path) -> Artifact {
     workspace
-        .save_artifact(
-            "save",
-            new_artifact(written(dir, "first")),
-        )
+        .save_artifact("save", new_artifact(written(dir, "first")))
         .unwrap()
 }
 
@@ -136,7 +133,10 @@ fn a_persons_region_on_a_kept_file_stays_on_the_contents_reviewed() {
         )
         .unwrap();
 
-    assert_eq!(started.anchor_state, AnchorState::Attached { occurrence: 0 });
+    assert_eq!(
+        started.anchor_state,
+        AnchorState::Attached { occurrence: 0 }
+    );
     assert_eq!(started.first_entry.unwrap().editing_agent, None);
     assert_eq!(
         started.file.unwrap().pinned.payload_id.as_deref(),
