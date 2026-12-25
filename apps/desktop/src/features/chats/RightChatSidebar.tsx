@@ -1,3 +1,4 @@
+import { ChatSavedArtifacts } from "@/features/artifacts/chat/ChatSavedArtifacts";
 import {
   useCallback,
   useContext,
@@ -1051,6 +1052,7 @@ export function RightChatSidebar({
               )}
             </section>
           )}
+          <ChatSavedArtifacts chatId={chat.id} />
           {plan && hasPlan && planCounts && (
             <section className="rail-section" aria-label="Plan">
               <button

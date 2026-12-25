@@ -53,6 +53,7 @@ test("the suggested type can be corrected before the File is saved", async () =>
       title: "Winter cover",
       artifact_type: "design",
       source: { kind: "file", id: "file-1" },
+      link: null,
     },
   ]);
 });

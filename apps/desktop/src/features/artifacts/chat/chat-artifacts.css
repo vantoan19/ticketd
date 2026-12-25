@@ -1,0 +1,68 @@
+.chat-artifact-card {
+  display: block;
+  width: 100%;
+  max-width: 430px;
+  margin-bottom: 16px;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  text-align: start;
+}
+
+.chat-artifact-card:hover {
+  border-color: var(--input);
+}
+
+.chat-artifact-cover {
+  display: flex;
+  justify-content: center;
+  height: 166px;
+  padding: 15px 12px;
+  background: var(--recessed);
+}
+
+.chat-artifact-cover > .artifact-thumb {
+  width: 100%;
+  height: 100%;
+  background: transparent;
+}
+
+.chat-artifact-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 12px;
+  font: var(--type-small);
+}
+
+.chat-artifact-line > svg {
+  flex: none;
+}
+
+.chat-artifact-name {
+  min-width: 0;
+}
+
+.chat-artifact-facts {
+  min-width: 0;
+  color: var(--muted-foreground);
+}
+
+/* The open arrow. */
+.chat-artifact-line > svg:last-child {
+  margin-left: auto;
+}
+
+.chat-artifact-gone {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 430px;
+  margin-bottom: 16px;
+  padding: 8px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  color: var(--muted-foreground);
+  font: var(--type-small);
+}
