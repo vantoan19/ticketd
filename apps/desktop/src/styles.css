@@ -5621,26 +5621,6 @@ kbd,
 }
 
 /* Shared file presentation, referenced by library, ticket, Document and Chat previews. */
-.attachment-cleanup-files > li {
-  box-shadow: inset 0 -1px 0 var(--group-hairline);
-}
-.attachment-cleanup-files label {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.attachment-cleanup-files small,
-.attachment-cleanup-reason {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-}
-.attachment-cleanup-files input {
-  accent-color: var(--primary);
-}
-.attachment-cleanup-all {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
 .attachment-inline-preview {
   color: var(--muted-foreground);
   border-radius: var(--radius-segment);

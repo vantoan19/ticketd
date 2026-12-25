@@ -419,45 +419,6 @@
 .attachment-workspace > [hidden] {
   display: none;
 }
-/* Clean up: one list with the choice on the left. */
-.attachment-cleanup-files {
-  margin: 0;
-  padding: 0;
-}
-.attachment-cleanup-files > li {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 0;
-}
-.attachment-cleanup-files label {
-  display: grid;
-  grid-template-columns: 16px 24px minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-}
-.attachment-cleanup-files label > span {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.attachment-cleanup-files small,
-.attachment-cleanup-reason {
-  overflow-wrap: anywhere;
-}
-.attachment-cleanup-reason,
-.attachment-cleanup-files [data-slot="disclosure"] {
-  margin-inline-start: 52px;
-}
-.attachment-cleanup-files input {
-  margin: 0;
-}
-.attachment-cleanup-all {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 4px 0 8px;
-}
 .attachment-workspace .attachment-rows .attachment-mrow.ui-item {
   gap: 0 12px;
   min-height: 64px;
