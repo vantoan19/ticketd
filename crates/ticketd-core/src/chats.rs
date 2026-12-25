@@ -78,7 +78,6 @@ const CHAT_TURNS_WITH_BRANCH_TABLE: Table = Table::exported(
     Unchanged,
 )
 .legacy_export_order(60);
-
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[
     Table::omitted(
@@ -151,6 +150,19 @@ pub(crate) const STORAGE: Storage = Storage {
     ],
     migrations: &[
         Migration {
+            id: "chats.cover-chat-tools-chat-index",
+            requires: &[],
+            apply: |transaction| {
+                transaction.execute_batch(
+                    "DROP INDEX IF EXISTS chat_tools_chat;
+                     CREATE INDEX chat_tools_chat
+                         ON chat_tools(chat_id, position, id, sub_agent_id, state);",
+                )?;
+                Ok(())
+            },
+            tables: &[],
+        },
+        Migration {
             id: "chats.continue-after-usage-limit",
             requires: &[],
             apply: |transaction| add_column_if_missing(transaction, "chats", "continue_at", "TEXT"),
@@ -169,7 +181,7 @@ pub(crate) const STORAGE: Storage = Storage {
     ],
 };
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
@@ -6116,7 +6128,32 @@ impl Workspace {
     pub fn ticket_writing_agents(&self, reference: &str) -> Result<Vec<TicketWritingAgent>, Error> {
         self.read(|_| {
             let ticket = self.show_ticket(reference)?;
-            credit::writing_agents(&self.connection, &ticket.id, &ticket.reference)
+            credit::writing_agents(
+                &self.connection,
+                &ticket.id,
+                &ticket.reference,
+                false,
+                &mut credit::Placings::new(),
+            )
+        })
+    }
+
+    /// [`Self::ticket_writing_agents`] of several tickets (ID and reference), by ticket ID,
+    /// in the Chats with something running now: what the label can name. Each Chat's Steps are
+    /// read once, however many of the tickets it wrote on.
+    pub fn writing_agents_at_work(
+        &self,
+        tickets: &BTreeMap<String, String>,
+    ) -> Result<HashMap<String, Vec<TicketWritingAgent>>, Error> {
+        self.read(|_| {
+            let mut placings = credit::Placings::new();
+            tickets
+                .iter()
+                .map(|(id, reference)| {
+                    credit::writing_agents(&self.connection, id, reference, true, &mut placings)
+                        .map(|agents| (id.clone(), agents))
+                })
+                .collect()
         })
     }
 
@@ -6154,6 +6191,17 @@ impl Workspace {
                     row.get(0)
                 })
                 .optional()?)
+        })
+    }
+
+    /// The status of the ticket with this ID, if there is one.
+    pub fn ticket_status_of(&self, id: &str) -> Result<Option<crate::Status>, Error> {
+        self.read(|_| {
+            let mut statement = self
+                .connection
+                .prepare_cached("SELECT status FROM tickets WHERE id = ?1")?;
+            let status: Option<String> = statement.query_row([id], |row| row.get(0)).optional()?;
+            Ok(status.map(|status| status.parse()).transpose()?)
         })
     }
 
@@ -6434,7 +6482,7 @@ impl Workspace {
     /// overview reads again, leaving the other Chats as they were.
     pub fn chats_changed_since(&self, after: i64) -> Result<Vec<(String, i64)>, Error> {
         let mut statement = self.connection.prepare_cached(
-            "SELECT chat_id, MAX(sequence) FROM chat_changes WHERE sequence > ?1 GROUP BY chat_id",
+            "SELECT chat_id, MAX(sequence) FROM chat_changes NOT INDEXED WHERE sequence > ?1 GROUP BY chat_id",
         )?;
         let changed = statement
             .query_map([after], |row| Ok((row.get(0)?, row.get(1)?)))?
@@ -6442,14 +6490,15 @@ impl Workspace {
         Ok(changed)
     }
 
-    /// Sub-agent Step evidence before a visible history window, without command output.
+    /// Sub-agent Step evidence before a visible history window, without command output or
+    /// start times: those are stored behind the output, so reading them reads all of it.
     pub fn chat_sub_agent_tools_before(
         &self,
         chat_id: &str,
         before: i64,
     ) -> Result<Vec<ChatTool>, Error> {
         let mut statement = self.connection.prepare_cached(
-            "SELECT id, position, turn_id, name, input, state, NULL, 0, started_at, sub_agent_id
+            "SELECT id, position, turn_id, name, input, state, NULL, 0, NULL, sub_agent_id
              FROM chat_tools WHERE chat_id = ?1 AND position < ?2 AND sub_agent_id IS NOT NULL",
         )?;
         Ok(statement
@@ -6497,6 +6546,17 @@ impl Workspace {
     /// The latest change sequence across all Chats; it moves on every Chat write.
     pub fn chat_change_sequence(&self) -> Result<i64, Error> {
         head(&self.connection)
+    }
+
+    /// [`Self::chat_change_sequence`] with the workspace it counts in. A restore replaces the
+    /// workspace, whose count can then stand lower: what was kept from the other is not current.
+    pub fn chat_change_cursor(&self) -> Result<(String, i64), Error> {
+        self.read(|_| {
+            Ok((
+                journal::workspace_generation(&self.connection)?,
+                head(&self.connection)?,
+            ))
+        })
     }
 
     /// Records of one Chat that changed after `after`, in order, at most `limit` at a time.

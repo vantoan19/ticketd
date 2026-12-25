@@ -387,7 +387,7 @@ impl AttributionContext {
     fn load(connection: &Connection, chat_id: &str) -> Result<Self, Error> {
         let mut statement = connection.prepare(
             "SELECT t.sub_agent_id, w.link_obs_start, w.link_obs_end, t.state = 'running', w.writes
-             FROM chat_step_windows w JOIN chat_tools t ON t.id = w.tool_id
+             FROM chat_step_windows w JOIN chat_tools t ON t.chat_id = w.chat_id AND t.id = w.tool_id
              WHERE w.chat_id = ?1",
         )?;
         let windows = statement
@@ -401,8 +401,9 @@ impl AttributionContext {
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
-        let mut statement =
-            connection.prepare("SELECT id, sub_agent_id FROM chat_tools WHERE chat_id = ?1")?;
+        let mut statement = connection.prepare(
+            "SELECT id, sub_agent_id FROM chat_tools WHERE chat_id = ?1 ORDER BY position",
+        )?;
         let steps = statement
             .query_map([chat_id], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<Vec<_>, _>>()?;

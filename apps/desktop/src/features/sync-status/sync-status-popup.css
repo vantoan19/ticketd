@@ -32,7 +32,7 @@
   font-weight: 500;
 }
 
-.sync-status-header > svg {
+.sync-status-header > .ui-spin {
   color: var(--muted-foreground);
 }
 
@@ -59,8 +59,8 @@
   font-weight: 400;
 }
 
-:is([data-sync-status-trigger], .ui-popover[data-variant="status"])
-  [data-spinning] {
+[data-sync-status-trigger] > [data-spinning] {
+  will-change: transform;
   animation: var(--animate-spin);
 }
 .sync-status-glyph {
@@ -148,12 +148,6 @@
 
 .sync-status-indicator[data-tone] {
   color: var(--foreground);
-}
-
-.sync-status-indicator > svg {
-  flex: none;
-  width: 12px;
-  height: 12px;
 }
 
 .sync-status-row-action {

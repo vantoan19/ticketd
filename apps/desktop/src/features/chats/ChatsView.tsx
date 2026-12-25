@@ -1,8 +1,10 @@
+import { useSteady } from "@/lib/steady";
 import { Item } from "@/components/ui/item";
 import { EmptyState } from "@/components/ui/empty-state";
 import { emptyCopy } from "@/lib/empty-copy";
 import {
   Fragment,
+  memo,
   useContext,
   useEffect,
   useId,
@@ -87,7 +89,7 @@ import {
   rowStatus,
 } from "@/features/chats/model";
 import { NewChat } from "@/features/chats/NewChat";
-import { useChatFeature, useChatList } from "@/features/chats/use-chats";
+import { useChatRequests, useChatList } from "@/features/chats/use-chats";
 
 /** The title names the scope once and is its menu's trigger (CH-04). */
 const SCOPES: { id: Retention; title: string }[] = [
@@ -220,7 +222,8 @@ function moveInList(event: React.KeyboardEvent<HTMLElement>) {
   }
 }
 
-function ChatRow({
+/** An agent's step changes its own Chat's row; the others are kept. */
+const ChatRow = memo(function ChatRow({
   chat,
   active,
   tabStop,
@@ -237,11 +240,12 @@ function ChatRow({
   now: number;
   /** Rows are measured for a glide only when the list's layout changes. */
   order: string;
-  onOpen: () => void;
+  onOpen: (id: string) => void;
   query: string;
   onResult: (failure: ChatFailureNotice | null) => void;
 }) {
   const row = useRef<HTMLButtonElement>(null);
+  const open = () => onOpen(chat.id);
   const [menu, setMenu] = useState(false);
   const [linking, setLinking] = useState(false);
   const client = useChatClient();
@@ -268,7 +272,7 @@ function ChatRow({
       <ContextMenuTarget
         label={`Actions for ${chat.title}`}
         selected={active}
-        menu={() => <ChatActionRows actions={actions} onOpen={onOpen} />}
+        menu={() => <ChatActionRows actions={actions} onOpen={open} />}
       >
         <Item asChild variant="navigator">
           <button
@@ -279,7 +283,7 @@ function ChatRow({
             tabIndex={tabStop ? 0 : -1}
             aria-current={active ? "true" : undefined}
             data-attention={strong ? "" : undefined}
-            onClick={onOpen}
+            onClick={open}
           >
             {/* Said after the title: a row reads title, harness, status, context, time. */}
             <HarnessMark
@@ -348,7 +352,7 @@ function ChatRow({
       )}
     </m.li>
   );
-}
+});
 
 type Open =
   | {
@@ -476,7 +480,7 @@ export function ChatsView({
   // A clicked notification opens its Chat under its own list, title focused.
   // The screen mounts on its first visit, so a request present at mount is the
   // one that brought the person here.
-  const { openRequest, chatRequest } = useChatFeature();
+  const { openRequest, chatRequest } = useChatRequests();
   const [seenOpen, setSeenOpen] = useState(0);
   if (openRequest && seenOpen !== openRequest.n) {
     setSeenOpen(openRequest.n);
@@ -765,6 +769,7 @@ export function ChatsView({
     if (!next) setExpanded(false);
     setOpen(next);
   };
+  const openRow = useSteady((id: string) => show({ kind: "chat", id }));
   // New Chat rests in the empty detail pane (U1): the pencil and the sidebar's
   // New Chat put the person in its message box rather than mounting it anew.
   const startNew = () => {
@@ -987,7 +992,7 @@ export function ChatsView({
                 order={order}
                 active={open?.kind === "chat" && open.id === chat.id}
                 tabStop={tabId === chat.id}
-                onOpen={() => show({ kind: "chat", id: chat.id })}
+                onOpen={openRow}
                 onResult={setFailure}
                 query={term}
               />
@@ -1030,6 +1035,19 @@ export function ChatsView({
     },
     onClose: closeOpenChat,
   };
+  const openBesideSteady = useSteady(openBeside);
+  const openInAll = useSteady((reference: string) =>
+    openInAllTickets?.(reference),
+  );
+  const openInAllSteady = openInAllTickets ? openInAll : null;
+  const toggleTicket = useSteady((reference: string) => {
+    if (besideTicket) besideTicket.onClose();
+    else openBeside(reference);
+  });
+  const newChat = useSteady(startNew);
+  const expandPane = useSteady(paneProps.onExpand);
+  const returnPane = useSteady(paneProps.onReturn);
+  const closePane = useSteady(paneProps.onClose);
   const detailPane =
     open?.kind === "chat" ? (
       <ChatDetail
@@ -1039,15 +1057,14 @@ export function ChatsView({
         notice={takenOver}
         visible={active}
         besideTicket={besideTicket}
-        {...(active && {
-          onToggleTicket: (reference: string) => {
-            if (besideTicket) besideTicket.onClose();
-            else openBeside(reference);
-          },
-        })}
+        {...(active && { onToggleTicket: toggleTicket })}
         onInspectingChange={setInspecting}
-        onNewChat={startNew}
-        {...paneProps}
+        onNewChat={newChat}
+        expanded={paneProps.expanded}
+        single={paneProps.single}
+        onExpand={expandPane}
+        onReturn={returnPane}
+        onClose={closePane}
         {...(open.from && {
           crumb: <TicketCrumb reference={open.from} openTicket={openInShell} />,
         })}
@@ -1139,8 +1156,8 @@ export function ChatsView({
           <ResizablePanel id="chat-detail" minSize={480} style={PANEL_STYLE}>
             {/* The Chat stays in this one place whether or not a ticket is
                 beside it, so its draft and scroll never move. */}
-            <TicketNavigation.Provider value={openBeside}>
-              <AllTicketsNavigation.Provider value={openInAllTickets}>
+            <TicketNavigation.Provider value={openBesideSteady}>
+              <AllTicketsNavigation.Provider value={openInAllSteady}>
                 <BesideTicket.Provider value={beside}>
                   <div
                     className="chat-beside"

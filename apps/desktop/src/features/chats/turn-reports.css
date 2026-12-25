@@ -115,7 +115,7 @@
   width: 14px;
   height: 14px;
 }
-.chat-plan-pill-icon > svg {
+.chat-plan-pill-icon > :is(svg, .chat-plan-pill-mark, .ui-spin) {
   position: absolute;
   inset: 0;
   width: 14px;

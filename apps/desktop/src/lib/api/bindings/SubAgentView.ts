@@ -29,7 +29,11 @@ detail?: string,
 /**
  * The finished sub-agent's last complete answer, when reported.
  */
-result?: string, started_at: string, ended_at?: string, runs: number, current_step?: string, steps_count: number, files_changed: number,
+result?: string, started_at: string, ended_at?: string, runs: number, current_step?: string,
+/**
+ * Both absent while Steps it ran before the history shown are still being counted.
+ */
+steps_count?: number, files_changed?: number,
 /**
  * Working folder reported by the sub-agent's steps, only when it differs from the Chat's folder.
  */

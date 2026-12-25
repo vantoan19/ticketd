@@ -23,13 +23,13 @@ import {
   ChevronRight,
   CornerDownRight,
   CornerUpRight,
-  LoaderCircle,
   Paperclip,
   Pencil,
   TriangleAlert,
   X,
 } from "@/lib/icons";
 import { Presence } from "@/components/ui/motion";
+import { Spinner } from "@/components/ui/spinner";
 import { Rise, Space } from "@/features/chats/arrivals";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
@@ -375,11 +375,7 @@ function Request({
       )}
       {option.label}
       <ButtonKeyHint>
-        {selected === option.id ? (
-          <LoaderCircle size={12} className="chat-spin" />
-        ) : (
-          index + 1
-        )}
+        {selected === option.id ? <Spinner size={12} /> : index + 1}
       </ButtonKeyHint>
     </Button>
   );
@@ -406,7 +402,7 @@ function Request({
             )}
             <span>{option.label}</span>
             {selected === option.id ? (
-              <LoaderCircle size={12} className="chat-spin" aria-hidden />
+              <Spinner size={12} aria-hidden />
             ) : (
               index < 9 && <ButtonKeyHint>{index + 1}</ButtonKeyHint>
             )}

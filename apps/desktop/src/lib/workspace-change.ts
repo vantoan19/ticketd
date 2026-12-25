@@ -1,4 +1,11 @@
-import { createContext, useContext, useEffect, useRef } from "react";
+import {
+  createContext,
+  use,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 // The version is provided by WorkspaceReads (lib/workspace-reads), which owns the change
 // poll; it moves when the Workspace changed and when the desktop made its own write.
@@ -14,9 +21,24 @@ export function useWorkspaceScope(): symbol {
   return useContext(WorkspaceScopeContext);
 }
 
-/** Increases each time workspace data changed; use it as an effect dependency. */
-export function useWorkspaceChange(): number {
-  return useContext(WorkspaceChangeContext);
+/**
+ * Increases each time workspace data changed; use it as an effect dependency. It draws
+ * the view that asks on every change: a view that does not `follow` gets 0 and is left alone.
+ */
+export function useWorkspaceChange(follow = true): number {
+  return follow ? use(WorkspaceChangeContext) : 0;
+}
+
+/**
+ * Follows `useWorkspaceChange(follow)` while `follow` is true and keeps the last
+ * seen version while false, so hiding a view neither redraws it nor resets its
+ * revision to 0.
+ */
+export function useLatchedWorkspaceChange(follow = true): number {
+  const incoming = useWorkspaceChange(follow);
+  const [version, setVersion] = useState(incoming);
+  if (follow && version !== incoming) setVersion(incoming);
+  return version;
 }
 
 /**

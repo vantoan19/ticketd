@@ -731,7 +731,7 @@ button.chat-steps:hover .chat-step-command {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.chat-attachments > li > svg {
+.chat-attachments > li > :is(svg, .ui-spin) {
   color: var(--icon-foreground);
 }
 .chat-attachments > li[data-image] {
@@ -1261,14 +1261,6 @@ button.chat-steps:hover .chat-step-command {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.chat-spin {
-  animation: chat-spin var(--dur-spin) linear infinite;
-}
-@keyframes chat-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 .chat-suggestions h3 {
   color: var(--muted-foreground);
   font-size: var(--text-ui);
@@ -1600,7 +1592,10 @@ button.chat-steps:hover .chat-step-command {
 .chats-workspace .chat-pane [data-chat-list-scope] svg {
   color: var(--foreground);
 }
-[data-chat-rail] [data-chat-tree-select="main"] .rail-row-icon > svg {
+[data-chat-rail]
+  [data-chat-tree-select="main"]
+  .rail-row-icon
+  > :is(svg, .ui-spin) {
   color: var(--muted-foreground);
 }
 .chats-workspace .rail-plan-bar span:nth-child(2) {
@@ -1962,7 +1957,7 @@ button.chat-steps:hover .chat-step-command {
 }
 
 [data-chat-rail] .rail-row-icon,
-[data-chat-rail] .rail-row-icon > svg {
+[data-chat-rail] .rail-row-icon > :is(svg, .ui-spin) {
   color: var(--icon-foreground);
 }
 

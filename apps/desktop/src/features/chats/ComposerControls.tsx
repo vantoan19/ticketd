@@ -8,16 +8,10 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import {
-  Check,
-  ChevronDown,
-  Clock,
-  LoaderCircle,
-  Shield,
-  ShieldOff,
-} from "@/lib/icons";
+import { Check, ChevronDown, Clock, Shield, ShieldOff } from "@/lib/icons";
 import { RadioGroup } from "radix-ui";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -456,7 +450,7 @@ export function HarnessPicker({
               <Clock size={12} className="chat-control-held" aria-hidden />
             )}
             {pending ? (
-              <LoaderCircle size={12} className="chat-spin" aria-hidden />
+              <Spinner size={12} aria-hidden />
             ) : (
               <ChevronDown aria-hidden />
             )}
@@ -751,7 +745,7 @@ function PermissionPicker({
               <Clock size={12} className="chat-control-held" aria-hidden />
             )}
             {changePending(setting) ? (
-              <LoaderCircle size={12} className="chat-spin" aria-hidden />
+              <Spinner size={12} aria-hidden />
             ) : (
               <ChevronDown aria-hidden />
             )}
@@ -909,7 +903,7 @@ function CheckingHarnesses() {
         >
           {slow ? (
             <>
-              <LoaderCircle size={12} className="chat-spin" aria-hidden />
+              <Spinner size={12} aria-hidden />
               <span className="chat-control-label">Checking harnesses…</span>
             </>
           ) : (

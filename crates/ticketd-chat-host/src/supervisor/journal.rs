@@ -23,9 +23,9 @@ use crate::unattended::ObservedEnd;
 const ADMISSION_RETRY: Duration = Duration::from_millis(125);
 
 /// Bounded busy wait for saving a person's Chat input so brief same-process writes
-/// (such as another Chat's `synchronous = FULL` journal commit on Windows) settle
+/// (such as another Chat's `synchronous = FULL` journal commit on loaded disks) settle
 /// cleanly while prolonged external Workspace locks still fail promptly.
-const SEND_INPUT_BUSY_TIMEOUT: Duration = Duration::from_millis(150);
+const SEND_INPUT_BUSY_TIMEOUT: Duration = Duration::from_millis(400);
 const INPUT_CHECKOUT_TIMEOUT: Duration = Duration::from_millis(700);
 /// How long a write that no person waits on may wait for its checkout to start: the
 /// Workspace's own busy wait, so a loaded computer does not fail what nobody retries.
@@ -106,8 +106,18 @@ fn recorded_settings(batch: &ChatObservationBatch) -> Option<&str> {
         })
 }
 
+/// Whether `report` can change anything for a Chat whose newest batch is `accepted`.
+fn concerns(report: &Confirmation, seen: &Confirmation, accepted: u64) -> bool {
+    (report.committed != seen.committed && accepted > report.committed.min(seen.committed))
+        || report.waiting_for_workspace != seen.waiting_for_workspace
+        || report.failure != seen.failure
+        || report.admission_failure != seen.admission_failure
+}
+
 pub(super) struct Journal {
     confirmations: watch::Receiver<Confirmation>,
+    /// The last report this Chat acted on.
+    seen: Confirmation,
     accepted: u64,
     storage_failed: Option<String>,
     pending_runtime_loss: Option<PendingRuntimeLoss>,
@@ -130,6 +140,7 @@ impl Journal {
     pub(super) fn new(confirmations: watch::Receiver<Confirmation>) -> Self {
         Self {
             confirmations,
+            seen: Confirmation::default(),
             accepted: 0,
             storage_failed: None,
             pending_runtime_loss: None,
@@ -244,21 +255,42 @@ impl Journal {
         let retry = self
             .admission_retry_at
             .filter(|_| self.storage_failed.is_none());
+        let (accepted, seen, confirmations) = (self.accepted, &self.seen, &mut self.confirmations);
+        // Every opened Chat hears of every save, and one that wakes reads the Workspace.
+        let confirmed = async {
+            confirmations
+                .wait_for(|report| concerns(report, seen, accepted))
+                .await
+                .map(|report| report.clone())
+        };
         tokio::select! {
-            Ok(()) = self.confirmations.changed() => {
-                JournalEvent::Confirmed(self.confirmations.borrow_and_update().clone())
-            }
+            Ok(report) = confirmed => JournalEvent::Confirmed(report),
             result = wait_admission(&mut self.admission) => JournalEvent::AdmissionFinished(result),
             () = sleep_until_some(retry) => JournalEvent::Retry,
         }
     }
 
-    fn confirmed(&mut self, report: Confirmation) {
+    fn reconcile_failure(&mut self, report: &Confirmation) {
         if self.accepted > report.committed
-            && let Some(error) = report.failure
+            && let Some(error) = &report.failure
         {
-            self.storage_failed = Some(error);
+            self.storage_failed = Some(error.clone());
         }
+    }
+
+    fn confirmed(&mut self, report: Confirmation) {
+        self.reconcile_failure(&report);
+        self.seen = report;
+    }
+
+    pub(super) fn accept(&mut self, position: u64) {
+        self.accepted = position;
+        // The Workspace drain can report failure before this admission completion
+        // reaches the supervisor. Reconcile that report without advancing `seen`,
+        // so `next_event()` still wakes once for an already-committed batch and
+        // triggers `on_confirmation` (`views.history_changed()`).
+        let report = self.confirmations.borrow().clone();
+        self.reconcile_failure(&report);
     }
 
     pub(super) fn accepted_position(&self) -> u64 {
@@ -817,11 +849,7 @@ impl Supervisor {
             self.permissions.admit_recorded(settings);
         }
         self.views.admitted(position, &batch);
-        self.journal.accepted = position;
-        // The Workspace drain can report failure before this admission completion
-        // reaches the supervisor. Reconcile that report with the newly accepted position.
-        let report = self.journal.confirmation().clone();
-        self.journal.confirmed(report);
+        self.journal.accept(position);
         if let Some(unattended) = &self.unattended
             && let Some(observed) = unattended.ending.get()
             && ending.as_deref() == Some(observed.turn_id.as_str())
@@ -1252,5 +1280,182 @@ mod tests {
             journal.failure().map(String::as_str),
             Some("this Chat's accepted batch failed to save")
         );
+    }
+
+    async fn next_confirmation(journal: &mut Journal) -> Option<Confirmation> {
+        let event = timeout(Duration::from_millis(50), journal.next_event()).await;
+        match event {
+            Ok(JournalEvent::Confirmed(report)) => {
+                journal.confirmed(report.clone());
+                Some(report)
+            }
+            _ => None,
+        }
+    }
+
+    async fn woken(journal: &mut Journal) -> bool {
+        next_confirmation(journal).await.is_some()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn another_chats_save_does_not_wake_a_chat_with_nothing_waiting() {
+        let (line, receiver) = watch::channel(Confirmation::default());
+        let mut journal = Journal::new(receiver);
+        line.send_modify(|report| report.committed = 4);
+        assert!(!woken(&mut journal).await);
+
+        // Its own batch, also when that was saved before the Chat learned its position.
+        line.send_modify(|report| report.committed = 5);
+        journal.accepted = 5;
+        assert!(woken(&mut journal).await);
+        assert!(!woken(&mut journal).await);
+
+        // What holds saves back concerns every Chat, in both directions.
+        for waiting in [true, false] {
+            line.send_modify(|report| report.waiting_for_workspace = waiting);
+            assert!(woken(&mut journal).await);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn admission_reconciling_an_already_committed_batch_still_wakes_next_event() {
+        let (line, receiver) = watch::channel(Confirmation::default());
+        let mut journal = Journal::new(receiver);
+
+        // Drain commits the batch before `AdmissionFinished` reaches `record_admission`.
+        line.send_modify(|report| report.committed = 5);
+        journal.accept(5);
+
+        // `next_event()` must still wake once so `on_confirmation` runs `views.history_changed()`.
+        let report = next_confirmation(&mut journal)
+            .await
+            .expect("already-committed batch must still wake next_event() after admission");
+        assert_eq!(report.committed, 5);
+        assert!(journal.failure().is_none());
+
+        // Once confirmed, it stays quiet until another relevant change arrives.
+        assert!(!woken(&mut journal).await);
+
+        // If the drain reported a failure before admission finished for a newer batch,
+        // `accept()` still records `storage_failed` immediately and wakes `next_event()`.
+        line.send_modify(|report| report.failure = Some("disk full".into()));
+        journal.accept(6);
+        assert_eq!(journal.failure().map(String::as_str), Some("disk full"));
+        let failure_report = next_confirmation(&mut journal)
+            .await
+            .expect("failure reported before admission must still wake next_event()");
+        assert_eq!(failure_report.failure.as_deref(), Some("disk full"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fifty_five_idle_chats_do_not_wake_for_other_saves_but_wake_on_failures() {
+        use std::collections::HashSet;
+        use tokio::sync::mpsc;
+
+        const IDLE_CHATS: usize = 55;
+
+        let (line, receiver) = watch::channel(Confirmation::default());
+        let mut active = Journal::new(receiver);
+        let (woke_tx, mut woke_rx) = mpsc::unbounded_channel();
+
+        let idle_tasks: Vec<_> = (0..IDLE_CHATS)
+            .map(|idx| {
+                let mut idle = Journal::new(line.subscribe());
+                let woke_tx = woke_tx.clone();
+                tokio::spawn(async move {
+                    while let JournalEvent::Confirmed(report) = idle.next_event().await {
+                        idle.confirmed(report.clone());
+                        if woke_tx.send((idx, report)).is_err() {
+                            break;
+                        }
+                    }
+                })
+            })
+            .collect();
+
+        // Give the idle tasks a chance to enter next_event().
+        tokio::task::yield_now().await;
+
+        // The active Chat wakes promptly for each of its own commits.
+        for step in 1..=12 {
+            active.accepted = step;
+            line.send_modify(|report| report.committed = step);
+            let report = next_confirmation(&mut active)
+                .await
+                .expect("active Chat should wake for its own commit");
+            assert_eq!(report.committed, step);
+        }
+
+        // Commits for another Chat do not wake the now-caught-up Chat or any of the 55 idle Chats.
+        for step in 13..=15 {
+            line.send_modify(|report| report.committed = step);
+        }
+        assert!(!woken(&mut active).await);
+        assert!(
+            timeout(Duration::from_millis(50), woke_rx.recv())
+                .await
+                .is_err(),
+            "idle Chats should not wake for another Chat's commits"
+        );
+
+        async fn expect_all_idle_woke(
+            woke_rx: &mut mpsc::UnboundedReceiver<(usize, Confirmation)>,
+            count: usize,
+        ) -> Vec<Confirmation> {
+            let mut seen_chats = HashSet::new();
+            let mut reports = Vec::with_capacity(count);
+            for _ in 0..count {
+                let (idx, report) = timeout(Duration::from_millis(500), woke_rx.recv())
+                    .await
+                    .expect("all idle Chats should wake promptly")
+                    .expect("idle wakeup channel should remain open");
+                assert!(
+                    seen_chats.insert(idx),
+                    "each idle Chat should wake once per failure change"
+                );
+                reports.push(report);
+            }
+            reports
+        }
+
+        // Save failure changes wake every Chat in both directions.
+        for failure in [Some("workspace locked".to_owned()), None] {
+            line.send_modify(|report| report.failure = failure.clone());
+            let active_report = next_confirmation(&mut active)
+                .await
+                .expect("active Chat should wake on save failure change");
+            assert_eq!(active_report.failure, failure);
+            let idle_reports = expect_all_idle_woke(&mut woke_rx, IDLE_CHATS).await;
+            assert!(idle_reports.iter().all(|report| report.failure == failure));
+        }
+
+        // Admission failure changes wake every Chat in both directions.
+        for admission_failure in [Some("journal full".to_owned()), None] {
+            line.send_modify(|report| report.admission_failure = admission_failure.clone());
+            let active_report = next_confirmation(&mut active)
+                .await
+                .expect("active Chat should wake on admission failure change");
+            assert_eq!(active_report.admission_failure, admission_failure);
+            let idle_reports = expect_all_idle_woke(&mut woke_rx, IDLE_CHATS).await;
+            assert!(
+                idle_reports
+                    .iter()
+                    .all(|report| report.admission_failure == admission_failure)
+            );
+        }
+
+        // Subsequent unrelated commits stay silent again.
+        line.send_modify(|report| report.committed = 16);
+        assert!(!woken(&mut active).await);
+        assert!(
+            timeout(Duration::from_millis(50), woke_rx.recv())
+                .await
+                .is_err(),
+            "idle Chats should remain quiet after failures clear"
+        );
+
+        for task in idle_tasks {
+            task.abort();
+        }
     }
 }

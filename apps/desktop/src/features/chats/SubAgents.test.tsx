@@ -2445,3 +2445,38 @@ test("Details follows the selected row: main Chat shows Files/Plan/Context, sub-
   expect(within(details).getByRole("region", { name: "Context" })).toBeTruthy();
   expect(within(details).getByText("main-only.ts")).toBeTruthy();
 });
+
+test("a sub-agent whose counts are still loading shows neither 0 steps nor collapses its detail line", async () => {
+  const fixture = subAgentFixtures().finished;
+  const uncounted: MockChat = {
+    ...fixture,
+    chat: {
+      ...fixture.chat,
+      sub_agents: fixture.chat.sub_agents.map((agent) => {
+        if (agent.id !== DEMO.bypass.id) return agent;
+        const copy = { ...agent };
+        delete copy.steps_count;
+        delete copy.files_changed;
+        delete copy.result;
+        return copy;
+      }),
+    },
+  };
+  await open(uncounted);
+  expandFoldedTurn();
+  const bypassRow = row(/^Sub-agent Find limiter bypasses, finished/);
+  // The detail line keeps its place with a non-breaking space and never says "0 steps".
+  const detail = bypassRow.querySelector(".chat-subagent-detail");
+  expect(detail?.textContent).toBe("\u00a0");
+  expect(bypassRow.textContent).not.toMatch(/0 steps|undefined/);
+
+  // Opening the sub-agent view and Details shows neither "0 steps" nor "undefined".
+  fireEvent.click(bypassRow);
+  await screen.findByRole("heading", { name: "Find limiter bypasses" });
+  const details = await openSubAgentDetails();
+  const about = within(details).getByRole("region", {
+    name: "About this sub-agent",
+  });
+  expect(within(about).queryByText("Steps")).toBeNull();
+  expect(about.textContent).not.toMatch(/0 steps|undefined/i);
+});

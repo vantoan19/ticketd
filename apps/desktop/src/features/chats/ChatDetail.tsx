@@ -1,7 +1,9 @@
 import {
   Fragment,
+  memo,
   useCallback,
   useContext,
+  useDeferredValue,
   useEffect,
   useEffectEvent,
   useId,
@@ -14,18 +16,20 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import { useSteady } from "@/lib/steady";
+import { useWaitingDelay } from "@/lib/waiting";
 import {
   ArrowUpRight,
   Check,
   ChevronDown,
   Clock,
   Copy,
-  LoaderCircle,
   Pencil,
   Trash2,
   UserRound,
   X,
 } from "@/lib/icons";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Alert,
   AlertActions,
@@ -71,12 +75,12 @@ import {
   terminalShortcuts,
 } from "@/features/tabs/owner-tabs-runtime";
 import { useOwnerTerminals } from "@/features/tabs/terminal";
+import { useTabsPanelShown } from "@/features/tabs/use-record-tabs-layout";
 import { useTabsShortcuts } from "@/features/tabs/use-tabs-shortcuts";
 import { WebLinkNavigationProvider } from "@/features/tabs/web-link-routing";
 import type { MainObjectOwner } from "@/lib/api/terminal";
 import { ChatOutlineRail } from "@/features/chats/ChatOutlineRail";
 import { ChatSearchBar } from "@/features/chats/ChatSearchBar";
-import { useWaitingDelay } from "@/lib/waiting";
 import {
   codexSignInFeedback,
   useCodexSignIn,
@@ -240,7 +244,7 @@ import {
   ReadingContext,
   useTranscriptScroll,
 } from "@/features/chats/use-transcript-scroll";
-import { useChat, useChatFeature } from "@/features/chats/use-chats";
+import { useChat, useChatRequests } from "@/features/chats/use-chats";
 import { SubAgentView } from "@/features/chats/SubAgentView";
 import { RestartNotice } from "@/features/chats/SubAgentNotices";
 import { WaitingCard, WaitingCardHead } from "@/features/chats/WaitingCard";
@@ -2598,7 +2602,7 @@ export type ViewTarget = {
 };
 
 /** One open Chat: its header, linked records, conversation and composer. */
-export function ChatDetail({
+export const ChatDetail = memo(function ChatDetail({
   id,
   expanded,
   single,
@@ -2648,7 +2652,7 @@ export function ChatDetail({
   onNewChat?: () => void;
 }) {
   const client = useChatClient();
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const { registry: tabsRegistry } = useMainObjectTabs();
   const tabs = useMemo(
     () => tabsRegistry.forOwner({ kind: "chat", id }),
@@ -2658,10 +2662,33 @@ export function ChatDetail({
   const mainTabs = useOptionalMainObjectTabs();
   const sharedPanel = useMainObjectPanelState(mainTabs);
   const previewActive = tabsSnapshot.active !== null;
-  const tabsPanelOpen =
-    visible &&
-    ((mainTabs ? sharedPanel.open : tabsSnapshot.panelOpen) ||
-      Boolean(besideTicket?.reference));
+  const [layoutWidth, setLayoutWidth] = useState(0);
+  const [localPanelWidth, setLocalPanelWidth] =
+    useState<number>(readTabsPanelWidth);
+  const preferredPanelWidth = mainTabs ? sharedPanel.width : localPanelWidth;
+  const panelWidth = clampTabsPanelWidth(preferredPanelWidth, layoutWidth);
+  const pendingRestoreRef = useRef<
+    "back" | "close" | "return-from-tabs" | "review-draft" | null
+  >(null);
+  const ticketBeside = Boolean(besideTicket?.reference);
+  const ownTabs = useTabsPanelShown({
+    store: visible ? tabs : null,
+    open: visible && (mainTabs ? sharedPanel.open : tabsSnapshot.panelOpen),
+    canvasWidth: layoutWidth,
+    panelWidth,
+    // The Chats list folds as Tabs opens, so the width on arrival isn't final.
+    arriveOnTabs: true,
+    onHide: () => {
+      if (!ticketBeside && document.activeElement === document.body)
+        pendingRestoreRef.current = "return-from-tabs";
+    },
+  });
+  const setTabsPanelOpen = (open: boolean) => {
+    if (open) ownTabs.showHere();
+    tabs.setPanelOpen(open);
+    mainTabs?.registry.setPanelOpen(open);
+  };
+  const tabsPanelOpen = visible && (ticketBeside || ownTabs.shown);
   const inspecting = tabsPanelOpen;
   useLayoutEffect(() => {
     onInspectingChange?.(inspecting);
@@ -2693,7 +2720,7 @@ export function ChatDetail({
   );
 
   const [composerBridge] = useState(createInspectorComposerBridge);
-  const { snapshot, error, retry, history, loadEarlier } = useChat(id);
+  const { snapshot, error, retry, history, loadEarlier } = useChat(id, visible);
 
   const historyControl = snapshot?.earlier && history && (
     <EarlierMessages history={history} loadEarlier={loadEarlier} />
@@ -2703,7 +2730,8 @@ export function ChatDetail({
   const chat = snapshot?.chat;
   const chatNotice =
     typeof notice === "function" ? snapshot && notice(snapshot) : notice;
-  const savingSlowly = useWaitingDelay(Boolean(chat?.saving_history), id);
+  // Wait the standard UI delay on top of the host's threshold before showing "Saving history".
+  const savingSlowly = useWaitingDelay(Boolean(chat?.saving_history));
   const agents = chat?.sub_agents;
   const items = snapshot?.items;
   const backgroundTasks = chat?.background_tasks;
@@ -2725,10 +2753,6 @@ export function ChatDetail({
   const [layoutElement, setLayoutElement] = useState<HTMLDivElement | null>(
     null,
   );
-  const [layoutWidth, setLayoutWidth] = useState(0);
-  const [localPanelWidth, setLocalPanelWidth] =
-    useState<number>(readTabsPanelWidth);
-  const preferredPanelWidth = mainTabs ? sharedPanel.width : localPanelWidth;
   const setPreferredPanelWidth = useCallback(
     (nextWidth: number) => {
       if (mainTabs) mainTabs.registry.setPanelWidth(nextWidth);
@@ -2853,7 +2877,6 @@ export function ChatDetail({
       }),
     };
   }, [id]);
-  const panelWidth = clampTabsPanelWidth(preferredPanelWidth, layoutWidth);
   const detailsDocked = isDetailsDockedPopover(
     layoutWidth,
     tabsPanelOpen,
@@ -3117,16 +3140,12 @@ export function ChatDetail({
     tabsPanelOpen &&
     remainingMainWidth(layoutWidth, true, panelWidth, 0) < MIN_MAIN_WIDTH;
   const maximized = tabsPanelOpen && (singlePaneTabs || inspectorMaximized);
-  const pendingRestoreRef = useRef<
-    "back" | "close" | "return-from-tabs" | "review-draft" | null
-  >(null);
   function returnFromTabs(
     destination: "return-from-tabs" | "review-draft" = "return-from-tabs",
   ) {
     pendingRestoreRef.current =
       besideTicket && destination === "return-from-tabs" ? null : destination;
-    tabs.setPanelOpen(false);
-    mainTabs?.registry.setPanelOpen(false);
+    setTabsPanelOpen(false);
     besideTicket?.onClose("dismiss");
   }
   function toggleTabsLayout() {
@@ -3577,11 +3596,7 @@ export function ChatDetail({
                   role="status"
                   data-working=""
                 >
-                  <LoaderCircle
-                    size={12}
-                    className="chat-spin"
-                    aria-hidden="true"
-                  />
+                  <Spinner size={12} aria-hidden="true" />
                   <span>{headerStatus}</span>
                 </span>
               )}
@@ -3592,11 +3607,7 @@ export function ChatDetail({
                   <Appear key="saving" className="flex flex-none">
                     <Tooltip content="Kept on this computer. ticketd adds the latest replies to the Workspace as soon as it can.">
                       <span className="chat-fine chat-save-status" tabIndex={0}>
-                        <LoaderCircle
-                          size={12}
-                          className="chat-spin"
-                          aria-hidden
-                        />
+                        <Spinner size={12} aria-hidden />
                         <span className="chat-save-label">Saving history</span>
                       </span>
                     </Tooltip>
@@ -3765,8 +3776,7 @@ export function ChatDetail({
                   if (besideTicket && tabsPanelOpen) {
                     besideTicket.onClose("dismiss");
                   }
-                  tabs.setPanelOpen(nextOpen);
-                  mainTabs?.registry.setPanelOpen(nextOpen);
+                  setTabsPanelOpen(nextOpen);
                 }}
               >
                 <DesktopIcon name="PanelRight" />
@@ -3796,17 +3806,13 @@ export function ChatDetail({
       {error && snapshot && <FailureAlert failure={error} onRetry={retry} />}
       {!snapshot && !error && (
         <div
-          className="chat-opening"
+          className="chat-opening text-muted-foreground"
           role="status"
           aria-label="Opening the Chat"
           aria-busy="true"
         >
           <span className="sr-only">Opening the Chat…</span>
-          <LoaderCircle
-            size={18}
-            className="chat-spin text-muted-foreground"
-            aria-hidden="true"
-          />
+          <Spinner size={18} aria-hidden="true" />
         </div>
       )}
       {snapshot && (
@@ -3918,15 +3924,19 @@ export function ChatDetail({
       )}
     </section>
   );
+  const openTicketSteady = useSteady(openTicketFromChat);
+  const openPlanSteady = useSteady(openPlanFromChat);
   const presentationRegionVisible = useContext(ChatPresentationVisible);
   const presentationVisible = visible && presentationRegionVisible;
+  // Back on show, the first draw holds all that was missed: only what follows it arrives.
+  const following = useDeferredValue(presentationVisible);
   const body = (
     <MainObjectDocumentNavigationProvider
       openDocument={!beside ? openDocumentInChatTabs : null}
       activeDocumentId={activeChatDocumentId}
     >
       <ChatSearchContext value={canFind ? find.search : null}>
-        <ChatPresentationVisible value={presentationVisible}>
+        <ChatPresentationVisible value={presentationVisible && following}>
           {pane}
         </ChatPresentationVisible>
       </ChatSearchContext>
@@ -3995,10 +4005,7 @@ export function ChatDetail({
               id,
               ...(chat?.title && { label: chat.title }),
             },
-            openPanel: () => {
-              tabs.setPanelOpen(true);
-              mainTabs.registry.setPanelOpen(true);
-            },
+            openPanel: () => setTabsPanelOpen(true),
           })}
           emptyState={mainTabs?.extensions.emptyState}
         />
@@ -4045,10 +4052,10 @@ export function ChatDetail({
       }
     >
       <TicketNavigation.Provider
-        value={chatRecordTabsEnabled ? openTicketFromChat : outerOpenTicket}
+        value={chatRecordTabsEnabled ? openTicketSteady : outerOpenTicket}
       >
         <PlanNavigation.Provider
-          value={chatRecordTabsEnabled ? openPlanFromChat : outerOpenPlan}
+          value={chatRecordTabsEnabled ? openPlanSteady : outerOpenPlan}
         >
           <BackgroundTasksContext value={taskContext}>
             <WebLinkNavigationProvider
@@ -4061,4 +4068,4 @@ export function ChatDetail({
       </TicketNavigation.Provider>
     </div>
   );
-}
+});

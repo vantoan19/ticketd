@@ -26,6 +26,9 @@ import {
 } from "@/features/chats/stretch";
 import { formatTime, plural } from "@/lib/format";
 import { firstSentence } from "@/lib/plain-text";
+import { keepUnchanged } from "@/lib/workspace-reads";
+
+export { keepUnchanged };
 
 /**
  * Applies one change-log entry to the snapshot it follows. Returns "resync"
@@ -40,7 +43,13 @@ export function applyChange(
   if (change.kind === "resync" || change.seq !== snapshot.cursor + 1)
     return "resync";
   const cursor = change.seq;
-  if (change.kind === "chat") return { ...snapshot, chat: change.chat, cursor };
+  if (change.kind === "chat")
+    // Parts that did not change keep their objects, so what draws them does not draw again.
+    return {
+      ...snapshot,
+      chat: keepUnchanged(snapshot.chat, change.chat),
+      cursor,
+    };
   if (change.kind === "history") {
     const earlierIds = new Set(change.items.map((item) => item.id));
     return {
@@ -74,6 +83,30 @@ export function applyChange(
         )
       : [...snapshot.items, change.item],
   };
+}
+
+/**
+ * What a reopened Chat shows. It is sent before the steps older than its history are
+ * counted; until those counts arrive, its sub-agents keep the ones on show.
+ */
+export function reopened(
+  shown: ChatSnapshot,
+  opened: ChatSnapshot,
+): ChatSnapshot {
+  const before = new Map(
+    shown.chat.sub_agents.map((agent) => [agent.id, agent]),
+  );
+  const sub_agents = opened.chat.sub_agents.map((agent) => {
+    const { steps_count, files_changed } = before.get(agent.id) ?? agent;
+    return agent.steps_count !== undefined || steps_count === undefined
+      ? agent
+      : {
+          ...agent,
+          steps_count,
+          ...(files_changed !== undefined && { files_changed }),
+        };
+  });
+  return { ...opened, chat: { ...opened.chat, sub_agents } };
 }
 
 /** Running, succeeded, and any other outcome; then what three or more count as. */
@@ -2221,14 +2254,15 @@ export function subAgentSecondLine(
       run.detail?.trim() || (latest ? record?.detail?.trim() : undefined);
     return { text: reason || "Failed", tone: "error" };
   }
+  const steps = record?.steps_count;
+  const files = record?.files_changed ?? 0;
   const stepsAndFiles =
-    record && latest
+    record && latest && steps !== undefined
       ? [
-          record.steps_count > 0 && plural(record.steps_count, "step"),
-          record.files_changed > 0 &&
-            `${plural(record.files_changed, "file")} changed`,
+          steps > 0 && plural(steps, "step"),
+          files > 0 && `${plural(files, "file")} changed`,
           record.runs > 1 &&
-            (record.steps_count > 0 || record.files_changed > 0) &&
+            (steps > 0 || files > 0) &&
             `across ${plural(record.runs, "run")}`,
         ]
           .filter(Boolean)
@@ -2236,8 +2270,11 @@ export function subAgentSecondLine(
       : undefined;
   if (run.status === "completed") {
     const answer = latest && record?.result ? firstSentence(record.result) : "";
-    return { text: answer || stepsAndFiles };
+    if (answer) return { text: answer };
+    if (record && latest && steps === undefined) return { text: "\u00a0" };
+    return { text: stepsAndFiles };
   }
+  if (record && latest && steps === undefined) return { text: "\u00a0" };
   return { text: stepsAndFiles };
 }
 

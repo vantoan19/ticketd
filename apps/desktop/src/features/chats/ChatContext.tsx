@@ -47,7 +47,7 @@ import {
   type ContextUsage,
 } from "@/features/chats/client";
 import { HarnessMark } from "@/features/chats/HarnessMark";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { ProjectNavigation } from "@/features/documents/navigation";
 import type { Document } from "@/features/documents/api";
 import { ChatGuideEditor } from "@/features/chats/ChatGuideEditor";
@@ -398,7 +398,7 @@ function PlacesGroup({
   guideAction: ReactNode;
 }) {
   const client = useChatClient();
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const openProject = useContext(ProjectNavigation);
   const [failure, setFailure] = useState("");
   const [others, setOthers] = useState(false);

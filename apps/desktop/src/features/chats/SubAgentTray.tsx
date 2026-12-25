@@ -10,7 +10,6 @@ import {
   Check,
   CirclePause,
   CornerUpRight,
-  LoaderCircle,
   MessageCircleQuestionMark,
   Square,
   Unplug,
@@ -18,6 +17,7 @@ import {
 } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { Spinner } from "@/components/ui/spinner";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Textarea } from "@/components/ui/textarea";
 import { useChatClient, type TranscriptItem } from "@/features/chats/client";
@@ -49,7 +49,6 @@ const OUTCOME = {
 } as const;
 
 const STATUS_ICON = {
-  running: LoaderCircle,
   completed: Check,
   failed: X,
   stopped: CirclePause,
@@ -135,7 +134,11 @@ export function SubAgentTray({
         : endedWithTurn
           ? "Ended with the turn"
           : OUTCOME[agent.status];
-  const Icon = question ? MessageCircleQuestionMark : STATUS_ICON[agent.status];
+  const Icon = question
+    ? MessageCircleQuestionMark
+    : agent.status === "running"
+      ? null
+      : STATUS_ICON[agent.status];
   const leadText = (() => {
     if (own[0] || endedWithTurn) return status;
     if (directInput) {
@@ -257,17 +260,21 @@ export function SubAgentTray({
   const statusFoot = (
     <div className="chat-subagent-foot">
       <span className="chat-subagent-foot-words">
-        <Icon
-          size={14}
-          className={
-            running && !question
-              ? "chat-spin shrink-0"
-              : agent.status === "failed" && !own[0]
-                ? "chat-subagent-foot-error shrink-0"
-                : "shrink-0"
-          }
-          aria-hidden
-        />
+        {running && !question ? (
+          <Spinner size={14} />
+        ) : (
+          Icon && (
+            <Icon
+              size={14}
+              className={
+                agent.status === "failed" && !own[0]
+                  ? "chat-subagent-foot-error shrink-0"
+                  : "shrink-0"
+              }
+              aria-hidden
+            />
+          )
+        )}
         <span className="chat-subagent-foot-lead" aria-hidden>
           {leadText}
         </span>

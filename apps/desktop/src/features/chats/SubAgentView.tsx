@@ -28,7 +28,7 @@ import { InSubAgent } from "@/features/chats/sub-agent-context";
 import { syncSubAgentLinkWorkspaceGeneration } from "@/features/chats/sub-agent-link-writes";
 import { endingWords } from "@/features/chats/sub-agent-words";
 import type { SubAgentViewData } from "@/features/chats/sub-agents";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { ChatSearchContext } from "@/features/chats/use-chat-search";
 import {
   JumpToLatest,
@@ -118,7 +118,7 @@ export function SubAgentView({
 }) {
   const { chat, agent, endedSummary } = view;
   const client = useChatClient();
-  const { workspaceGeneration = 0 } = useChatFeature();
+  const { workspaceGeneration = 0 } = useChatRequests();
   const search = useContext(ChatSearchContext);
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const [stepsOpen, setStepsOpen] = useState(false);

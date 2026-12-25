@@ -73,12 +73,14 @@ function buildEndedSummary(
         : sum,
     0,
   );
-  const stepsCount = Math.max(agent.steps_count, transcriptSteps);
+  const stepsCount =
+    agent.steps_count === undefined
+      ? transcriptSteps
+      : Math.max(agent.steps_count, transcriptSteps);
+  const filesChanged = agent.files_changed ?? 0;
   const foldParts = [
     stepsCount > 0 ? plural(stepsCount, "step") : null,
-    agent.files_changed > 0
-      ? `${plural(agent.files_changed, "file")} changed`
-      : null,
+    filesChanged > 0 ? `${plural(filesChanged, "file")} changed` : null,
   ].filter(Boolean);
   const foldLabel = foldParts.length > 0 ? foldParts.join(" · ") : "Steps";
 
@@ -156,8 +158,7 @@ function buildEndedSummary(
   return {
     ...outcome,
     foldLabel,
-    hasFold:
-      foldedParts.length > 0 || stepsCount > 0 || agent.files_changed > 0,
+    hasFold: foldedParts.length > 0 || stepsCount > 0 || filesChanged > 0,
     foldedParts,
     resultItemId,
     failureMarkerId,

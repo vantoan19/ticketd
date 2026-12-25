@@ -1,5 +1,6 @@
 import { Fragment, memo, useContext, useId, useState } from "react";
-import { Bot, Check, ChevronRight, LoaderCircle, X } from "@/lib/icons";
+import { Bot, Check, ChevronRight, X } from "@/lib/icons";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Popover,
   PopoverContent,
@@ -276,7 +277,7 @@ export const SubAgentRow = memo(function SubAgentRow({
         {waiting ? (
           <StatusDot tone="attention" size={6} />
         ) : running ? (
-          <LoaderCircle size={12} className="chat-spin" />
+          <Spinner size={12} />
         ) : item.status === "completed" &&
           record?.capabilities.end !== false ? (
           <Check size={14} className="chat-subagent-state-icon" />

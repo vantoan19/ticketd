@@ -1,4 +1,5 @@
-import { ArrowUpRight, LoaderCircle } from "@/lib/icons";
+import { ArrowUpRight } from "@/lib/icons";
+import { Spinner } from "@/components/ui/spinner";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -20,7 +21,7 @@ import {
   type TicketAgent,
   type TicketAgentRequest,
 } from "@/features/chats/ticket-agents";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { agentTarget, openAgentChat } from "./ticket-agent-state";
 import "./ticket-agent-signal.css";
 
@@ -50,7 +51,7 @@ export function TicketAgentSignal({
       {first ? (
         <StatusDot tone="attention" size={6} />
       ) : (
-        <LoaderCircle size={12} className="chat-spin" aria-hidden />
+        <Spinner size={12} aria-hidden />
       )}
       <span className="ticket-agent-signal-label">
         {requests.length > 1
@@ -111,7 +112,7 @@ export function TicketAgentPicker({
   keyboard: boolean;
   warning?: string | null;
 }) {
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const requests = ticketAgentRequests(agents);
   const others = agents.filter((agent) => !agent.approval && !agent.question);
   const first = requests[0];

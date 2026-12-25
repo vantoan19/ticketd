@@ -333,8 +333,21 @@ it("DrawnPath measures itself so its length is 1 whatever it draws", () => {
 });
 
 it("Shimmer keeps its words in the document", () => {
-  render(<Shimmer>Working</Shimmer>);
+  const { container } = render(<Shimmer>Working</Shimmer>);
   expect(screen.getByText("Working").getAttribute("data-slot")).toBe("shimmer");
+  const windowEl = container.querySelector(".ui-shimmer-window");
+  expect(windowEl?.getAttribute("aria-hidden")).toBe("true");
+  expect(windowEl?.getAttribute("data-words")).toBe("Working");
+});
+
+it("Shimmer extracts plain words from nested elements into its compositor window", () => {
+  const { container } = render(
+    <Shimmer>
+      <span>Working</span> for <strong>1m 32s</strong>
+    </Shimmer>,
+  );
+  const windowEl = container.querySelector(".ui-shimmer-window");
+  expect(windowEl?.getAttribute("data-words")).toBe("Working for 1m 32s");
 });
 
 // The pass is a light: its band reads lighter than the words, whichever theme
@@ -353,4 +366,35 @@ it("Shimmer's band is lighter than the text in both themes", () => {
   const band = rule.match(/color-mix\(in srgb, currentcolor,? white (\d+)%\)/);
   expect(band).not.toBeNull();
   expect(Number(band?.[1])).toBeGreaterThanOrEqual(40);
+});
+
+it("turning icons and Shimmer step on transforms only, and stop under reduced motion", () => {
+  const motionCss = readFileSync(join(__dirname, "motion.css"), "utf8").replace(
+    /\/\*[\s\S]*?\*\//g,
+    "",
+  );
+  expect(motionCss).toMatch(
+    /\.ui-spin\s*\{[^}]*will-change:\s*transform;[^}]*animation:\s*ui-spin var\(--dur-spin\) steps\(36\) infinite;/,
+  );
+  expect(motionCss).toMatch(
+    /\.ui-shimmer-window\s*\{[^}]*animation:\s*ui-shimmer var\(--dur-shimmer\) steps\(45\) infinite;/,
+  );
+  expect(motionCss).toMatch(
+    /\.ui-shimmer-window::before\s*\{[^}]*animation:\s*ui-shimmer var\(--dur-shimmer\) steps\(45\) infinite reverse;/,
+  );
+  expect(motionCss).not.toContain("background-position");
+
+  const stylesCss = readFileSync(
+    join(__dirname, "../../styles.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  expect(stylesCss).toContain(
+    "--animate-spin: spin var(--dur-spin) steps(36) infinite;",
+  );
+  const reduced = stylesCss.slice(
+    stylesCss.indexOf("@media (prefers-reduced-motion: reduce)"),
+  );
+  expect(reduced).toContain("--dur-spin: 0ms;");
+  expect(reduced).toContain("--dur-shimmer: 0ms;");
+  expect(reduced).toContain("animation: none !important;");
 });

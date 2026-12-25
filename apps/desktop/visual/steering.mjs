@@ -202,6 +202,9 @@ const cardSteers = (key) =>
       "Card Steer steers the card",
     );
     await text(queued(page), "Then bump the version").waitFor();
+    await text(queued(page), "Also update the changelog").waitFor({
+      state: "detached",
+    });
     assert.equal(
       await text(queued(page), "Also update the changelog").count(),
       0,
@@ -219,6 +222,7 @@ const cardSteers = (key) =>
       ],
       "Empty Meta+Enter steers the top queued card",
     );
+    await queued(page).waitFor({ state: "detached" });
     assert.equal(await queued(page).count(), 0, "The queue is empty");
     await capture(`S4-empty-meta-enter-${key}`);
   };

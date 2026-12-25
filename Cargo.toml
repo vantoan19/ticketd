@@ -70,8 +70,18 @@ lto = "fat"
 codegen-units = 1
 strip = true
 
+# Local speed-scene measurements only: release optimization without fat LTO so
+# comparing two builds stays practical. Still subject to the release perf-lab guard.
+[profile.measure]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+strip = false
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(ticketd_perf_lab)'] }
 
 [workspace.lints.clippy]
 unwrap_used = "deny"

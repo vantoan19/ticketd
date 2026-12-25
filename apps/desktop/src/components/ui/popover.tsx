@@ -1,15 +1,39 @@
 import * as React from "react";
-import { preserveNewerFocus } from "@/components/ui/use-focus-return";
 import { useClosingOverlayRef } from "@/components/ui/use-closing-overlay-ref";
 import { cn } from "cn";
 import { Popover as PopoverPrimitive } from "radix-ui";
 import { useOverlayBoundary } from "@/components/ui/overlay-boundary";
+import {
+  PageHideCloseContext,
+  useCloseOnPageHide,
+  usePageHideCloseAutoFocus,
+} from "./page-leave";
 import "./popover.css";
 
 function Popover({
+  open: controlled,
+  defaultOpen = false,
+  onOpenChange,
+  children,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Root>) {
-  return <PopoverPrimitive.Root data-slot="popover" {...props} />;
+  const {
+    open,
+    onOpenChange: change,
+    consumePageHideClose,
+  } = useCloseOnPageHide({ open: controlled, defaultOpen, onOpenChange });
+  return (
+    <PageHideCloseContext value={consumePageHideClose}>
+      <PopoverPrimitive.Root
+        data-slot="popover"
+        open={open}
+        onOpenChange={change}
+        {...props}
+      >
+        {children}
+      </PopoverPrimitive.Root>
+    </PageHideCloseContext>
+  );
 }
 
 function PopoverTrigger({
@@ -55,6 +79,7 @@ function PopoverContent({
 }) {
   const contentRef = useClosingOverlayRef(ref);
   const boundary = useOverlayBoundary();
+  const handleCloseAutoFocus = usePageHideCloseAutoFocus(onCloseAutoFocus);
   return (
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Content
@@ -72,10 +97,7 @@ function PopoverContent({
           className,
         )}
         {...props}
-        onCloseAutoFocus={(event) => {
-          onCloseAutoFocus?.(event);
-          if (!event.defaultPrevented) preserveNewerFocus(event);
-        }}
+        onCloseAutoFocus={handleCloseAutoFocus}
       />
     </PopoverPrimitive.Portal>
   );

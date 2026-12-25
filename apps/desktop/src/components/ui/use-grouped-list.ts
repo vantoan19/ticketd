@@ -24,6 +24,22 @@ export type GroupedListItemProps = {
   onKeyDown: KeyboardEventHandler<HTMLButtonElement>;
 };
 
+/**
+ * For `memo` on a row: whether nothing it is given changed. `roving` is a new object on
+ * every draw, but its handlers depend only on the row, so its values decide.
+ */
+export function sameRowProps<P extends { roving: GroupedListItemProps }>(
+  before: P,
+  after: P,
+) {
+  return (Object.keys({ ...before, ...after }) as (keyof P)[]).every((key) =>
+    key === "roving"
+      ? before.roving.tabIndex === after.roving.tabIndex &&
+        before.roving["aria-keyshortcuts"] === after.roving["aria-keyshortcuts"]
+      : before[key] === after[key],
+  );
+}
+
 /** Keep the folds for each list in the computer's interface preferences. */
 export function useGroupFolds(list: "documentGroups" | "fileGroups") {
   const groups = usePreferences()[list];
