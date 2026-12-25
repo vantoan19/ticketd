@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { ShellLeading } from "@/components/ui/list-header";
 import { LoadingRows } from "@/components/ui/loading-rows";
 import {
   Select,
@@ -122,6 +123,8 @@ export function Requests({
       </p>
       <section className="agent-request-list" aria-label="Agent requests">
         <header className="agent-bar">
+          {/* The way back to the sidebar where it is hidden. */}
+          <ShellLeading navOnly />
           {!busy && <DesktopIcon name="MessagesSquare" />}
           <strong>Agent requests</strong>
           <div className="agent-bar-actions">

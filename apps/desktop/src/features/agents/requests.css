@@ -75,6 +75,10 @@
 .agent-request:hover {
   background: var(--hover);
 }
+/* Inside: the sticky group heading would cut a ring drawn around the row. */
+.agent-request:focus-visible {
+  outline-offset: var(--focus-outline-inset);
+}
 .agent-request[aria-current] {
   background: var(--accent);
 }
