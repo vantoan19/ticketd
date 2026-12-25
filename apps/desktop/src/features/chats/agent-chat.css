@@ -672,10 +672,42 @@
 .chat-turn-unit[data-agent] {
   position: relative;
 }
+/* An earlier answer keeps no row for its actions: they show over the gap below
+   it while the person is on the answer. */
 .chat-turn-unit[data-agent] > .turn-actions-bar.agent-reply-actions {
   position: absolute;
   inset-block-start: 100%;
   margin: 0;
+}
+@media (pointer: fine) {
+  .chat-turn-unit:not(:hover, :focus-within)
+    > .agent-reply-actions:not(:has([aria-expanded="true"])) {
+    opacity: 0;
+  }
+}
+
+/* The newest answer's results: one row on the name's x, then what it became. */
+.agent-results {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.agent-results-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.agent-results-row > .agent-reply-actions {
+  margin: 0;
+}
+.agent-results-row [data-review] {
+  border-radius: var(--radius-card);
+  padding-inline: 12px;
+}
+.agent-results > .discussion-result {
+  align-self: stretch;
 }
 
 .chat-pane:has(.chat-composer[data-home]) .chat-scroll {

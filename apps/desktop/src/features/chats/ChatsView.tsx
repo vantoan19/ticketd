@@ -1087,6 +1087,7 @@ export function ChatsView({
             />
           ),
           onDiscussion: () => discussionReturn.back(discussionSource),
+          discussionId: discussionSource.discussion_id,
           quote: (
             <>
               <AgentSourceQuote

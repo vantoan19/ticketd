@@ -3,6 +3,7 @@ import {
   useCanSendQueued,
 } from "@/features/chats/recipient-context";
 import { useAgentChat } from "@/features/chats/agent-chat-context";
+import { AgentResults } from "@/features/chats/AgentResults";
 import { AgentReplyMenu } from "@/features/chats/AgentReplyMenu";
 import { AdviceFold } from "@/features/chats/AdviceFold";
 import {
@@ -721,14 +722,29 @@ function ReplyActions({
           })
       : undefined;
   // An Agent's own Chat keeps an answer's actions behind one control.
-  if (agent.discussion || agent.homeAgentId)
-    return (
+  if (agent.discussion || agent.homeAgentId) {
+    const { results } = agent;
+    const menu = (
       <AgentReplyMenu
         text={item.text}
         onSave={readOnly ? undefined : () => actions.saveAsDocument(item)}
         onQuote={quote}
       />
     );
+    return results?.answerId === item.id ? (
+      <AgentResults
+        discussionId={results.discussionId}
+        conclusion={item.text}
+        readOnly={readOnly}
+        onReview={results.open}
+        onOpenTicket={results.openTicket}
+      >
+        {menu}
+      </AgentResults>
+    ) : (
+      menu
+    );
+  }
   return (
     <div className="turn-actions-bar">
       <CopyButton

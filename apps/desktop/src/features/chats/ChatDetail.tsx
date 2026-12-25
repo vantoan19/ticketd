@@ -765,11 +765,15 @@ function Conversation({
   homeAgentId,
   quote,
   onDiscussion,
+  discussionId,
+  openResultTicket,
 }: {
   chatAgents: ChatAgents | undefined;
   homeAgentId: string | undefined;
   quote: ReactNode;
   onDiscussion: (() => void) | undefined;
+  discussionId: string | undefined;
+  openResultTicket: (reference: string) => void;
   snapshot: ChatSnapshot;
   items: TranscriptItem[];
   parts: TranscriptPart[];
@@ -1156,12 +1160,26 @@ function Conversation({
       })
     : {};
   const paused = issue.paused ?? (discussion ? agentParts.paused : undefined);
+  let newestAnswer: string | undefined;
+  if (discussion)
+    for (const item of items)
+      if (item.kind === "response" && item.state === "complete")
+        newestAnswer = item.id;
   // Only a discussion's Chat adds to what its Agent parts read.
   const agentChat = discussion
     ? {
         ...agentParts.value,
         discussion,
         paused,
+        results:
+          discussionId && onDiscussion && newestAnswer
+            ? {
+                discussionId,
+                answerId: newestAnswer,
+                open: onDiscussion,
+                openTicket: openResultTicket,
+              }
+            : undefined,
         contextSlot,
         setContextSlot,
       }
@@ -2501,6 +2519,7 @@ export const ChatDetail = memo(function ChatDetail({
   homeAgentId,
   quote,
   onDiscussion,
+  discussionId,
   besideTicket,
   onInspectingChange,
   onNewChat,
@@ -2543,6 +2562,8 @@ export const ChatDetail = memo(function ChatDetail({
   quote?: ReactNode;
   /** Back to the discussion this Chat answers. */
   onDiscussion?: (() => void) | undefined;
+  /** The discussion this Chat answers. */
+  discussionId?: string | undefined;
 }) {
   const client = useChatClient();
   const { requestChat } = useChatRequests();
@@ -3818,6 +3839,8 @@ export const ChatDetail = memo(function ChatDetail({
               homeAgentId={homeAgentId}
               quote={quote}
               onDiscussion={onDiscussion}
+              discussionId={discussionId}
+              openResultTicket={openTicketFromChat}
               composerBridge={composerBridge}
               onNewChat={onNewChat ?? (() => requestChat({ kind: "new" }))}
               visible={visible}
