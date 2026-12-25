@@ -4,4 +4,8 @@ export type DeckRun = {
 /**
  * A line break inside a paragraph is `\n`.
  */
-text: string, size: number, bold: boolean, italic: boolean, underline: boolean, color: string, font: string | null, };
+text: string, size: number, bold: boolean, italic: boolean, underline: boolean,
+/**
+ * Space added after each letter; negative draws them closer.
+ */
+spacing: number, color: string, font: string | null, };
