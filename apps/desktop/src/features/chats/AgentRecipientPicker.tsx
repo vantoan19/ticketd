@@ -55,7 +55,7 @@ export function AgentRecipientPicker({
           <DesktopIcon name="ChevronDown" size={14} data-icon="inline-end" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="max-w-80">
+      <DropdownMenuContent align="start" className="w-80">
         {choices?.map((agent) => (
           <DropdownMenuItem key={agent.id} onSelect={() => onPick(agent)}>
             <span className="truncate">{agent.name}</span>
