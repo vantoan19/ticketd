@@ -5,6 +5,7 @@
 //! directly linked to a named record may be continued. Related work and word matches are
 //! suggestions a person chooses from. Only saved Artifacts, references and the links
 //! between records are read: never a Chat, its messages or its private Files.
+//! Archived Artifacts are left out unless a target names one.
 //!
 //! Every list here is read whole. A lookup that could not cover its scope never reports
 //! a unique match or an empty one.
@@ -145,6 +146,8 @@ struct Saved {
     title: String,
     summary: Option<String>,
     artifact_type: ArtifactType,
+    /// Out of ordinary search. An explicit target still reaches it.
+    archived: bool,
 }
 
 impl Saved {
@@ -182,7 +185,7 @@ impl Saved {
 fn saved(tx: &Connection, id: &str) -> Result<Option<Saved>, Error> {
     Ok(tx
         .query_row(
-            "SELECT id, title, summary, type FROM artifacts WHERE id=?1",
+            "SELECT id, title, summary, type, archived FROM artifacts WHERE id=?1",
             [id],
             saved_row,
         )
@@ -195,6 +198,7 @@ fn saved_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Saved> {
         title: row.get(1)?,
         summary: row.get(2)?,
         artifact_type: artifacts::artifact_type(row, 3)?,
+        archived: row.get(4)?,
     })
 }
 
@@ -467,11 +471,11 @@ fn alike(a: &str, b: &str) -> bool {
 fn matching_words(tx: &Connection, query: &[String]) -> Result<Vec<(Saved, String)>, Error> {
     let all = tx
         .prepare(
-            "SELECT id, title, summary, type,
+            "SELECT id, title, summary, type, archived,
                     (SELECT group_concat(tag_name, ' ') FROM artifact_tags WHERE artifact_id=artifacts.id)
-             FROM artifacts",
+             FROM artifacts WHERE NOT archived",
         )?
-        .query_map([], |row| Ok((saved_row(row)?, row.get::<_, Option<String>>(4)?)))?
+        .query_map([], |row| Ok((saved_row(row)?, row.get::<_, Option<String>>(5)?)))?
         .collect::<Result<Vec<_>, _>>()?;
     let mut found = Vec::new();
     for (artifact, tags) in all {
@@ -520,6 +524,9 @@ fn searched(
             missing.push(id.clone());
             continue;
         };
+        if artifact.archived {
+            continue;
+        }
         let records = records.join(" and ");
         if compatible(&artifact) {
             let reason = format!("linked directly to {records}");
@@ -570,6 +577,7 @@ fn searched(
     };
     for (id, reason) in related(tx, named)? {
         match saved(tx, &id)? {
+            Some(artifact) if artifact.archived => {}
             Some(artifact) => add(artifact.matched(tx, ArtifactMatchKind::Related, reason)?),
             None => missing.push(id),
         }
@@ -590,9 +598,11 @@ fn searched(
             "related work links an Artifact that is not in this Workspace yet",
         )
     } else if query.is_empty()
-        && tx.query_row("SELECT EXISTS(SELECT 1 FROM artifacts)", [], |row| {
-            row.get(0)
-        })?
+        && tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM artifacts WHERE NOT archived)",
+            [],
+            |row| row.get(0),
+        )?
     {
         (
             ArtifactLookupOutcome::Incomplete,

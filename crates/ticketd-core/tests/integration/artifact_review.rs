@@ -40,6 +40,7 @@ impl Desk {
                     primary: Some("a.txt".into()),
                     agent: Some("lead".into()),
                     alternative_of: None,
+                    note: None,
                 },
             )
             .unwrap()
@@ -60,6 +61,7 @@ impl Desk {
                     members,
                     primary: None,
                     agent: Some("lead".into()),
+                    note: None,
                 },
             )
             .unwrap()

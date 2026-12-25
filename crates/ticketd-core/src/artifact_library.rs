@@ -10,14 +10,15 @@ use std::{
     path::Path,
 };
 
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ArtifactType, Error, RecordOrigin, Workspace, artifacts,
+    Artifact, ArtifactType, Error, RecordOrigin, Workspace, artifacts,
     format::{ChangeToken::Moves, Storage, Table, named::Migration},
     read_scope,
     sync::{RecordKind, capture},
+    write_scope,
 };
 
 pub(crate) const STORAGE: Storage = Storage {
@@ -160,6 +161,8 @@ pub struct ArtifactLibraryEntry {
     /// A member's contents are not on this computer.
     pub incomplete: bool,
     pub member_count: u32,
+    /// The member name that opens first, and the filename it was saved from.
+    pub primary: String,
     pub primary_filename: String,
     pub thumbnail: Option<ArtifactThumbnail>,
 }
@@ -227,6 +230,7 @@ fn entries(tx: &Connection, files: &Path) -> Result<Vec<ArtifactLibraryEntry>, E
                     unresolved: false,
                     incomplete: false,
                     member_count: 0,
+                    primary: String::new(),
                     primary_filename: String::new(),
                     thumbnail: None,
                 },
@@ -262,7 +266,7 @@ fn entries(tx: &Connection, files: &Path) -> Result<Vec<ArtifactLibraryEntry>, E
 
     let mut statement = tx.prepare(
         "SELECT a.id, m.name = v.primary_member, m.attachment_id, m.payload_id, m.filename,
-                m.size_bytes
+                m.size_bytes, v.primary_member
          FROM artifacts a
          JOIN artifact_versions v ON v.id = a.current_version_id
          JOIN artifact_members m ON m.version_id = v.id
@@ -284,6 +288,7 @@ fn entries(tx: &Connection, files: &Path) -> Result<Vec<ArtifactLibraryEntry>, E
         entry.member_count += 1;
         entry.incomplete |= !here;
         if primary {
+            entry.primary = row.get(6)?;
             entry.primary_filename.clone_from(&filename);
         }
         if here && pictures(&filename) && (primary || entry.thumbnail.is_none()) {
@@ -464,6 +469,35 @@ fn searchable(entry: &ArtifactLibraryEntry) -> String {
 }
 
 impl Workspace {
+    /// Set an Artifact aside or bring it back. Nothing else about it changes: versions,
+    /// tags, acceptances, links and favorites stay, and its links still open.
+    pub fn set_artifact_archived(&mut self, id: &str, archived: bool) -> Result<Artifact, Error> {
+        write_scope::run(&self.connection, |tx| {
+            artifacts::read_artifact(tx, id, None)?;
+            tx.execute(
+                "UPDATE artifacts SET archived=?2 WHERE id=?1 AND archived<>?2",
+                params![id, archived],
+            )?;
+            artifacts::read_artifact(tx, id, None)
+        })
+    }
+
+    /// Set or clear the person's own mark.
+    pub fn set_artifact_favorite(&mut self, id: &str, favorite: bool) -> Result<Artifact, Error> {
+        write_scope::run(&self.connection, |tx| {
+            artifacts::read_artifact(tx, id, None)?;
+            tx.execute(
+                if favorite {
+                    "INSERT OR IGNORE INTO artifact_favorites(artifact_id) VALUES (?1)"
+                } else {
+                    "DELETE FROM artifact_favorites WHERE artifact_id=?1"
+                },
+                [id],
+            )?;
+            artifacts::read_artifact(tx, id, None)
+        })
+    }
+
     /// One page of the library, newest change first. Each Artifact appears once.
     pub fn artifact_library(
         &self,

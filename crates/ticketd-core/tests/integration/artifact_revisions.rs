@@ -83,6 +83,7 @@ fn new_artifact(members: Vec<NewArtifactMember>) -> NewArtifact {
         primary: Some("a.txt".into()),
         agent: Some("lead".into()),
         alternative_of: None,
+        note: None,
     }
 }
 
@@ -92,6 +93,7 @@ fn revision(expected: &str, members: Vec<NewArtifactMember>) -> ArtifactRevision
         members,
         primary: None,
         agent: Some("lead".into()),
+        note: None,
     }
 }
 

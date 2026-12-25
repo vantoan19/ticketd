@@ -118,6 +118,12 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Artifact version** is one complete handoff of an **Artifact**. It fixes the set of member **Files**, each member's contents and role, and the choice of primary preview. A pin identifies the version someone reviewed even after a later handoff becomes current.
 
+**Version note** is one optional line saved with an **Artifact version**, saying what it changes. It never changes.
+
+**Archived Artifact**: An **Artifact** set aside from the library's ordinary views and from Agent lookup. It keeps its history, links and marks, and can be reactivated.
+
+**Favorite**: The person's own mark on an **Artifact**, kept on their computers. It says nothing about approval.
+
 **Artifact reference** is a link from a Ticket, Plan, Document, Activity or evidence item to an **Artifact**. It either follows the current **Artifact version** or pins one. It belongs only to the record that made it.
 
 **Artifact acceptance** is a record that a person or Agent accepted one exact **Artifact version**, and when. It is optional, never moves to another version, and is separate from any tag.

@@ -37,6 +37,7 @@ fn design(members: Vec<NewArtifactMember>, primary: &str) -> NewArtifact {
         primary: Some(primary.into()),
         agent: Some("lead".into()),
         alternative_of: None,
+        note: None,
     }
 }
 

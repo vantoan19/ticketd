@@ -10,10 +10,12 @@ use uuid::Uuid;
 
 use crate::{Attachment, AttachmentHome, AttachmentKind, Error, Workspace};
 
+mod artifact_preview;
 pub(crate) mod authorization;
 mod snapshot_stamp;
 mod standalone;
 mod zip_bundle;
+pub use artifact_preview::ArtifactHtmlSession;
 use standalone::StandaloneHtml;
 use zip_bundle::{BAD_ZIP, CHANGED_ZIP, LiveZipBundle, ZipBundle};
 

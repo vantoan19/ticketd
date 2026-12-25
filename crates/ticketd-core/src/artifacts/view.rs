@@ -5,8 +5,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use crate::{
-    Artifact, ArtifactLookup, ArtifactMatchKind, ArtifactRevision, ArtifactSave,
-    ArtifactSource, ArtifactType, AttachmentHome, Error, NewArtifactMember, Workspace,
+    Artifact, ArtifactLookup, ArtifactMatchKind, ArtifactRevision, ArtifactSave, ArtifactSource,
+    ArtifactType, AttachmentHome, Error, NewArtifactMember, Workspace,
     artifact_links::ArtifactReference,
 };
 

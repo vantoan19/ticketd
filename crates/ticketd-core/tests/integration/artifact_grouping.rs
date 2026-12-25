@@ -369,6 +369,7 @@ fn undo_keeps_an_artifact_that_was_revised_or_edited_since() {
                 }],
                 primary: None,
                 agent: None,
+                note: None,
             },
         )
         .unwrap();

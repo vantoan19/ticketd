@@ -67,6 +67,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::DocumentSearchResult,
         core::DocumentPatch,
         core::Attachment,
+        core::ArtifactDesignStatus,
         core::TicketFile,
         core::PlanTicketFiles,
         core::AttachmentRevision,

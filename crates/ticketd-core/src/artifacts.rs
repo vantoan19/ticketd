@@ -18,16 +18,21 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    Attachment, AttachmentKind, AttachmentPurgeState, Error, RecordOrigin, Workspace,
-    artifact_heads, attachment_revisions, attachments, backup, backup_archive,
+    ArtifactLibraryQuery, Attachment, AttachmentKind, AttachmentPurgeState, Error, RecordOrigin,
+    Workspace, artifact_heads, attachment_revisions, attachments, backup, backup_archive,
     format::{ChangeToken::Moves, Storage, Table, named::Migration},
     provenance::{self, Kind},
     tags, write_scope,
 };
 
+pub(crate) mod design;
 pub(crate) mod release;
 mod review;
 pub(crate) mod view;
+pub use design::{
+    ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, DesignDestination, DesignFlow,
+    DesignScreen, DesignState,
+};
 pub use release::{
     ArtifactCleanup, ArtifactCleanupStatus, ArtifactKeptMember, ArtifactProtection,
     ArtifactProtectionCode, ArtifactRelease, ArtifactReleaseOutcome, ArtifactReleaseStatus,
@@ -198,6 +203,8 @@ pub struct NewArtifact {
     pub agent: Option<String>,
     /// Make this a separate alternative that started from another Artifact's version.
     pub alternative_of: Option<ArtifactStart>,
+    /// One line about the first version. It never changes.
+    pub note: Option<String>,
 }
 
 /// One version of one Artifact.
@@ -216,6 +223,8 @@ pub struct ArtifactRevision {
     /// When omitted, the starting version's primary if it is still a member.
     pub primary: Option<String>,
     pub agent: Option<String>,
+    /// One line about the change. It never changes, and it alone adds no version.
+    pub note: Option<String>,
 }
 
 /// A change to the Artifact itself. It never adds a version.
@@ -257,6 +266,8 @@ pub struct ArtifactHistoryEntry {
     pub predecessor_id: Option<String>,
     pub starting_version_id: Option<String>,
     pub restored_from_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     pub origin: RecordOrigin,
     pub current: bool,
     /// False for a submission that current does not descend from.
@@ -294,6 +305,9 @@ pub struct ArtifactVersion {
     /// the first version of an alternative.
     pub starting_version_id: Option<String>,
     pub restored_from_id: Option<String>,
+    /// The short change note saved with the version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     pub origin: RecordOrigin,
     pub primary: String,
     pub members: Vec<ArtifactMember>,
@@ -313,6 +327,12 @@ pub struct Artifact {
     pub alternative_of: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Out of the library's ordinary views. Links to it still open.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub archived: bool,
+    /// The person's own mark.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub favorite: bool,
     /// Present while offline saves compete. `current_version_id` and, when no version
     /// was asked for, `version` then hold the base the contenders share.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -348,6 +368,7 @@ pub struct ArtifactListing {
 const TITLE_LIMIT: usize = 1000;
 const SUMMARY_LIMIT: usize = 4000;
 const ROLE_LIMIT: usize = 100;
+const NOTE_LIMIT: usize = 200;
 /// Marks a File folder published by a save that has not committed yet.
 const PENDING_MARKER: &str = ".ticketd-artifact-pending";
 
@@ -364,6 +385,8 @@ struct SaveRequest {
     artifact_type: ArtifactType,
     primary: String,
     agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
     members: Vec<RequestMember>,
 }
 
@@ -483,6 +506,13 @@ fn one_line(value: &str, what: &str, limit: usize) -> Result<String, Error> {
         )));
     }
     Ok(value.to_owned())
+}
+
+/// An empty note is no note.
+fn normalize_note(note: Option<String>) -> Result<Option<String>, Error> {
+    note.filter(|note| !note.trim().is_empty())
+        .map(|note| one_line(&note, "the note", NOTE_LIMIT))
+        .transpose()
 }
 
 fn normalize_summary(summary: Option<String>) -> Result<Option<String>, Error> {
@@ -632,6 +662,7 @@ impl Workspace {
         }
         new.title = one_line(&new.title, "the title", TITLE_LIMIT)?;
         new.summary = normalize_summary(new.summary)?;
+        new.note = normalize_note(new.note)?;
         let primary = normalize_members(&mut new.members, new.primary.as_deref(), None)?;
         let start = new.alternative_of.as_ref();
         let mut request = SaveRequest {
@@ -643,6 +674,7 @@ impl Workspace {
             artifact_type: new.artifact_type,
             primary: primary.clone(),
             agent: new.agent.clone(),
+            note: new.note.clone(),
             members: request_members(&new.members)?,
         };
         // Held through commit: File contents cannot be replaced or purged while members
@@ -670,6 +702,7 @@ impl Workspace {
                 predecessor_id: None,
                 starting_version_id: start.map(|start| start.version_id.clone()),
                 restored_from_id: None,
+                note: new.note.clone(),
                 origin: origin.clone(),
                 primary: primary.clone(),
                 members,
@@ -683,6 +716,8 @@ impl Workspace {
                 current_version_id: version.id.clone(),
                 alternative_of: start.map(|start| start.artifact_id.clone()),
                 tags: Vec::new(),
+                archived: false,
+                favorite: false,
                 unresolved: None,
                 version,
             };
@@ -715,6 +750,7 @@ impl Workspace {
         if request_id.trim().is_empty() {
             return Err(Error::EmptyRequestId);
         }
+        revision.note = normalize_note(revision.note)?;
         let _files = self.attachment_backup_lock()?;
         // Versions never change, so the starting set can be read before the write.
         let expected = revision.expected_version_id.clone();
@@ -733,6 +769,7 @@ impl Workspace {
             artifact_type: ArtifactType::default(),
             primary: primary.clone(),
             agent: revision.agent.clone(),
+            note: revision.note.clone(),
             members: request_members(&revision.members)?,
         };
         if let Some(outcome) = self.replay_save(request_id, &revision.members, &mut request)? {
@@ -792,6 +829,7 @@ impl Workspace {
                 predecessor_id: Some(expected.clone()),
                 starting_version_id: Some(expected.clone()),
                 restored_from_id: None,
+                note: revision.note.clone(),
                 origin,
                 primary: primary.clone(),
                 members,
@@ -874,6 +912,7 @@ impl Workspace {
                 number: current.version.number + 1,
                 predecessor_id: Some(expected_version_id.to_owned()),
                 starting_version_id: Some(expected_version_id.to_owned()),
+                note: None,
                 restored_from_id: Some(version_id.to_owned()),
                 origin: RecordOrigin::capture(tx, time, agent, Some("Artifact"))?,
                 primary: source.primary.clone(),
@@ -946,7 +985,7 @@ impl Workspace {
             let current = artifact.current_version_id;
             let unresolved = artifact.unresolved.is_some();
             let mut statement = tx.prepare(
-                "SELECT id, number, predecessor_id, starting_version_id, restored_from_id, origin
+                "SELECT id, number, predecessor_id, starting_version_id, restored_from_id, origin, note
                  FROM artifact_versions WHERE artifact_id=?1 ORDER BY rowid",
             )?;
             let mut entries = statement
@@ -960,6 +999,7 @@ impl Workspace {
                         starting_version_id: row.get(3)?,
                         restored_from_id: row.get(4)?,
                         origin: json_column(row, 5)?,
+                        note: row.get(6)?,
                         in_current_history: false,
                         acceptances: Vec::new(),
                         latest_accepted: false,
@@ -1111,7 +1151,7 @@ impl Workspace {
     }
 
     /// The exact stored bytes of a member, checked against its digest.
-    fn open_member(&self, member: &ArtifactMember) -> Result<File, Error> {
+    pub(crate) fn open_member(&self, member: &ArtifactMember) -> Result<File, Error> {
         let missing =
             |reason: String| invalid(format!("member '{}' is unavailable: {reason}", member.name));
         let mut file = attachments::read_attachment(&self.connection, &member.file_id)?;
@@ -1215,40 +1255,28 @@ impl Workspace {
         crate::read_scope::run(&self.connection, |tx| read_artifact(tx, id, version))
     }
 
-    /// Newest first.
+    /// The library without archived Artifacts, newest change first.
     pub fn artifacts(&self, limit: u32, offset: u32) -> Result<Vec<ArtifactListing>, Error> {
-        crate::read_scope::run(&self.connection, |tx| {
-            let mut statement = tx.prepare(
-                "SELECT a.id, a.title, a.summary, a.type, a.current_version_id, v.number,
-                        v.primary_member,
-                        (SELECT count(*) FROM artifact_members m WHERE m.version_id = v.id)
-                 FROM artifacts a JOIN artifact_versions v ON v.id = a.current_version_id
-                 ORDER BY a.rowid DESC LIMIT ?1 OFFSET ?2",
-            )?;
-            statement
-                .query_map(params![limit.min(1000), offset], |row| {
-                    Ok(ArtifactListing {
-                        id: row.get(0)?,
-                        title: row.get(1)?,
-                        summary: row.get(2)?,
-                        artifact_type: artifact_type(row, 3)?,
-                        current_version_id: row.get(4)?,
-                        number: row.get(5)?,
-                        primary: row.get(6)?,
-                        member_count: row.get(7)?,
-                        unresolved: false,
-                    })
-                })?
-                .collect::<Result<Vec<_>, _>>()?
-                .into_iter()
-                .map(|mut listing| {
-                    listing.unresolved = !artifact_heads::heads(tx, &listing.id)?
-                        .contenders
-                        .is_empty();
-                    Ok(listing)
-                })
-                .collect::<Result<_, Error>>()
-        })
+        let page = self.artifact_library(&ArtifactLibraryQuery {
+            limit,
+            offset,
+            ..ArtifactLibraryQuery::default()
+        })?;
+        Ok(page
+            .entries
+            .into_iter()
+            .map(|entry| ArtifactListing {
+                id: entry.id,
+                title: entry.title,
+                summary: entry.summary,
+                artifact_type: entry.artifact_type,
+                current_version_id: entry.current_version_id,
+                number: entry.number,
+                primary: entry.primary,
+                member_count: entry.member_count,
+                unresolved: entry.unresolved,
+            })
+            .collect())
     }
 
     /// Write every member of a version into a new folder, named by member name. Nothing is
@@ -1431,8 +1459,8 @@ pub(crate) fn insert_version(
     version: &ArtifactVersion,
 ) -> Result<(), Error> {
     tx.execute(
-        "INSERT INTO artifact_versions(id, artifact_id, number, predecessor_id, primary_member, origin, starting_version_id, restored_from_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO artifact_versions(id, artifact_id, number, predecessor_id, primary_member, origin, starting_version_id, restored_from_id, note)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             version.id,
             artifact_id,
@@ -1441,7 +1469,8 @@ pub(crate) fn insert_version(
             version.primary,
             serde_json::to_string(&version.origin)?,
             version.starting_version_id,
-            version.restored_from_id
+            version.restored_from_id,
+            version.note
         ],
     )?;
     for (position, member) in version.members.iter().enumerate() {
@@ -1484,9 +1513,10 @@ pub(crate) fn read_artifact(
     id: &str,
     version: Option<&str>,
 ) -> Result<Artifact, Error> {
-    let (title, summary, artifact_type, origin, current_version_id, alternative_of) = tx
+    let (title, summary, artifact_type, origin, current_version_id, alternative_of, marks) = tx
         .query_row(
-            "SELECT title, summary, type, origin, current_version_id, alternative_of_id
+            "SELECT title, summary, type, origin, current_version_id, alternative_of_id,
+                    archived, EXISTS(SELECT 1 FROM artifact_favorites WHERE artifact_id=?1)
              FROM artifacts WHERE id=?1",
             [id],
             |row| {
@@ -1497,6 +1527,7 @@ pub(crate) fn read_artifact(
                     json_column(row, 3)?,
                     row.get::<_, String>(4)?,
                     row.get(5)?,
+                    (row.get(6)?, row.get(7)?),
                 ))
             },
         )
@@ -1535,6 +1566,8 @@ pub(crate) fn read_artifact(
         current_version_id,
         alternative_of,
         tags,
+        archived: marks.0,
+        favorite: marks.1,
         unresolved,
         version,
     })
@@ -1548,7 +1581,7 @@ pub(crate) fn read_version(
     let mut version = tx
         .query_row(
             "SELECT id, number, predecessor_id, origin, primary_member, starting_version_id,
-                    restored_from_id
+                    restored_from_id, note
              FROM artifact_versions WHERE artifact_id=?1 AND id=?2",
             [id, version_id],
             |row| {
@@ -1560,6 +1593,7 @@ pub(crate) fn read_version(
                     primary: row.get(4)?,
                     starting_version_id: row.get(5)?,
                     restored_from_id: row.get(6)?,
+                    note: row.get(7)?,
                     members: Vec::new(),
                 })
             },

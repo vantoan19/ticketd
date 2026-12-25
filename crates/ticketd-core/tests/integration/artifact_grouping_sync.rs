@@ -199,9 +199,11 @@ enum Work {
     Tag,
     Alternative,
     Release,
+    Archive,
+    Favorite,
 }
 
-const WORK: [Work; 9] = [
+const WORK: [Work; 11] = [
     Work::Revise,
     Work::Link,
     Work::Pin,
@@ -211,6 +213,8 @@ const WORK: [Work; 9] = [
     Work::Tag,
     Work::Alternative,
     Work::Release,
+    Work::Archive,
+    Work::Favorite,
 ];
 
 fn work(world: &mut World<'_>, desk: usize, artifact: &str, kind: Work) {
@@ -230,6 +234,7 @@ fn work(world: &mut World<'_>, desk: usize, artifact: &str, kind: Work) {
                         members: vec![member],
                         primary: Some("note.txt".into()),
                         agent: None,
+                        note: None,
                     },
                 )
                 .unwrap();
@@ -292,6 +297,12 @@ fn work(world: &mut World<'_>, desk: usize, artifact: &str, kind: Work) {
                 .release_artifact_versions("release", artifact, &[first], None)
                 .unwrap();
         }
+        Work::Archive => {
+            workspace.set_artifact_archived(artifact, true).unwrap();
+        }
+        Work::Favorite => {
+            workspace.set_artifact_favorite(artifact, true).unwrap();
+        }
         Work::Alternative => {
             workspace
                 .save_artifact(
@@ -307,6 +318,7 @@ fn work(world: &mut World<'_>, desk: usize, artifact: &str, kind: Work) {
                             artifact_id: artifact.into(),
                             version_id: current.version.id,
                         }),
+                        note: None,
                     },
                 )
                 .unwrap();
