@@ -213,35 +213,6 @@
   line-height: var(--text-ui-line);
   white-space: normal;
 }
-.agent-column [data-slot="switch"] {
-  width: 32px;
-  height: 28px;
-}
-.agent-column [data-slot="switch-track"] {
-  width: 30px;
-  height: 18px;
-}
-.agent-column [data-slot="switch-track"] {
-  box-shadow: 0 0 0 1px var(--input);
-}
-.agent-column [data-state="checked"] > [data-slot="switch-track"] {
-  background: var(--primary);
-  box-shadow: none;
-}
-.agent-column [data-slot="switch-thumb"] {
-  width: 14px;
-  height: 14px;
-  background: var(--control-boundary);
-  box-shadow: none;
-}
-.agent-column [data-slot="switch-thumb"][data-state="checked"] {
-  background: var(--primary-foreground);
-}
-.agent-column
-  [data-slot="switch"][data-state="checked"]
-  [data-slot="switch-thumb"] {
-  translate: 12px;
-}
 .agent-column .agent-standing [data-slot="status-dot"] {
   --status-dot-size: 8px;
 }
@@ -1313,12 +1284,19 @@
 [data-management-pane]
   .flow-panel-section
   :is(.ui-button, [role="combobox"], input, textarea) {
-  min-height: 28px;
   padding: 0 8px;
   gap: 8px;
   border-radius: var(--radius);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+/* A finger keeps the 44px target. */
+@media (pointer: fine) {
+  [data-management-pane]
+    .flow-panel-section
+    :is(.ui-button, [role="combobox"], input, textarea) {
+    min-height: 28px;
+  }
 }
 [data-management-pane]
   .flow-panel-section
@@ -1398,40 +1376,6 @@
 [data-management-pane] > .detail-header [role="radio"] {
   gap: 8px;
 }
-[data-management-pane] > .detail-header [data-slot="switch"] {
-  width: 32px;
-  min-width: 32px;
-  height: 28px;
-}
-[data-management-pane] > .detail-header [data-slot="switch-track"] {
-  width: 30px;
-  height: 18px;
-  padding: 2px;
-  background: var(--well);
-  box-shadow: 0 0 0 1px var(--input);
-}
-[data-management-pane] > .detail-header [data-slot="switch-thumb"] {
-  width: 14px;
-  height: 14px;
-  translate: none;
-  transform: translateX(0);
-  box-shadow: none;
-}
-[data-management-pane]
-  > .detail-header
-  [data-state="checked"]
-  [data-slot="switch-track"] {
-  background: var(--primary);
-  box-shadow: none;
-}
-[data-management-pane]
-  > .detail-header
-  [data-state="checked"]
-  [data-slot="switch-thumb"] {
-  background: var(--primary-foreground);
-  translate: 12px;
-}
-
 /* The marks of the runs list, and a state that is never cut before its
    Automation's name. */
 .auto-runs .chat-row-mark [data-slot="status-dot"] {
@@ -1457,8 +1401,10 @@
 [data-management-pane] .flow-panel-section .flow-panel-note {
   grid-column: 1 / -1;
 }
+/* The recovery switch sits in a taller row. */
 [data-management-pane] .auto-recovery [data-slot="switch"] {
   justify-self: end;
+  height: 32px;
 }
 [data-management-pane] .flow-condition {
   grid-template-columns: 76px minmax(0, 1fr) 24px;
@@ -1471,6 +1417,15 @@
   padding-top: 0;
   border-top: 0;
   margin-top: -8px;
+}
+
+/* The header's switch keeps its off thumb while setup still holds it. */
+.chats-workspace
+  .auto-editor
+  > .detail-header
+  [data-slot="switch"][data-state="unchecked"]:disabled
+  [data-slot="switch-thumb"] {
+  background: var(--control-boundary);
 }
 [data-management-pane] .flow-condition {
   align-items: start;
@@ -1634,39 +1589,6 @@
   font-weight: 400;
 }
 
-/* The recovery switch is the header's small switch. */
-[data-management-pane] .auto-recovery [data-slot="switch"] {
-  width: 32px;
-  min-width: 32px;
-  height: 32px;
-}
-[data-management-pane] .auto-recovery [data-slot="switch-track"] {
-  width: 30px;
-  height: 18px;
-  padding: 2px;
-  background: var(--well);
-  box-shadow: 0 0 0 1px var(--input);
-}
-[data-management-pane] .auto-recovery [data-slot="switch-thumb"] {
-  width: 14px;
-  height: 14px;
-  translate: none;
-  box-shadow: none;
-}
-[data-management-pane]
-  .auto-recovery
-  [data-state="checked"]
-  [data-slot="switch-track"] {
-  background: var(--primary);
-  box-shadow: none;
-}
-[data-management-pane]
-  .auto-recovery
-  [data-state="checked"]
-  [data-slot="switch-thumb"] {
-  background: var(--primary-foreground);
-  translate: 12px;
-}
 /* Stacked in a column, a choice keeps its own height. */
 [data-management-pane] .flow-condition-value > * {
   flex: none;
@@ -1740,13 +1662,4 @@
     right: 16px;
     bottom: 12px;
   }
-}
-
-/* The header's switch keeps its off thumb while setup still holds it. */
-.chats-workspace
-  .auto-editor
-  > .detail-header
-  [data-slot="switch"][data-state="unchecked"]:disabled
-  [data-slot="switch-thumb"] {
-  background: var(--control-boundary);
 }

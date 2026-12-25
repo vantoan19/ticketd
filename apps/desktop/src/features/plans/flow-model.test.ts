@@ -157,7 +157,9 @@ test("a card says what it waits for, or what it unlocks", () => {
   const why = (reference: string) => flowWhy(whole.byReference.get(reference)!);
 
   expect(why("T-A1")).toBe("Unlocks 2 tickets");
-  expect(why("T-A2")).toBe("Can start now");
+  expect(flowWhy({ ...whole.byReference.get("T-A2")!, group: "Ready" })).toBe(
+    "Can start now",
+  );
   const blocker = {
     reference: "T-X1",
     title: "Outside",
@@ -174,4 +176,12 @@ test("a card says what it waits for, or what it unlocks", () => {
       waitsOn: [blocker, { ...blocker, reference: "T-X2" }],
     }),
   ).toBe("Needs T-X1 +1");
+});
+
+test("a Todo ticket its source holds is not Ready and cannot start", () => {
+  // Neither Ready nor Blocked.
+  const item = map([["T-A1"], [], []], []).byReference.get("T-A1")!;
+
+  expect(item.group).toBe("Held by source");
+  expect(flowWhy(item)).toBe("No open blockers");
 });

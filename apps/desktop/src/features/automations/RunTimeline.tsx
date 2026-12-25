@@ -98,13 +98,20 @@ export function RunTimeline({
   /** "2 of 3" for an agent's step whose name comes up again. */
   const rounds = new Map<string, string>();
   const agentSteps = new Map<string, string[]>();
+  // Said once a name has come up again. Counted in the definition, so a round not
+  // reached yet is in the total.
+  const reached = new Map<string, number>();
   for (const { step_id } of run.steps) {
     const name = card(step_id)?.title;
-    if (name && steps.get(step_id)?.kind === "run_agent")
-      agentSteps.set(name, [...(agentSteps.get(name) ?? []), step_id]);
+    if (name) reached.set(name, (reached.get(name) ?? 0) + 1);
   }
-  for (const ids of agentSteps.values())
-    if (ids.length > 1)
+  for (const { id, kind } of steps.values()) {
+    const name = card(id)?.title;
+    if (name && kind === "run_agent")
+      agentSteps.set(name, [...(agentSteps.get(name) ?? []), id]);
+  }
+  for (const [name, ids] of agentSteps)
+    if ((reached.get(name) ?? 0) > 1)
       ids.forEach((id, at) => rounds.set(id, `${at + 1} of ${ids.length}`));
   const title = run.ticket?.title ?? run.definition.name;
   const total = took(run.started_at, run.ended_at);

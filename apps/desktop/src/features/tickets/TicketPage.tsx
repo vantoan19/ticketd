@@ -747,7 +747,6 @@ export function TicketPage({
           <TicketPeek
             select={select}
             revision={revision}
-            onOpen={openFromPeek}
             properties={properties(undefined, true)}
             beforeTitle={beforeTitle}
           >
@@ -820,7 +819,10 @@ export function TicketPage({
         ))}
       </div>
       {!peeking && rail && (
-        <aside className="ticket-detail-rail" aria-label="Ticket details">
+        <aside
+          className="ticket-detail-rail q-scroll"
+          aria-label="Ticket details"
+        >
           {active ? (
             <>
               <LinkedWork

@@ -940,7 +940,7 @@ export function TicketList({
           const down = event.key === "ArrowDown" || event.key === "j";
           const next = items[index + (down ? 1 : -1)];
           focusTicket(next);
-          if (!isSelectable && currentSelected && next) openRow(next.reference);
+          if (currentSelected && next) openRow(next.reference);
         } else if (event.key === "Home" || event.key === "End") {
           event.preventDefault();
           focusTicket(event.key === "Home" ? items[0] : items.at(-1));

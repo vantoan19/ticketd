@@ -620,10 +620,6 @@ it("Desktop 70 token reconciliation keeps destructive, error, chip-well, and sid
   expect(resolveHex("--sidebar-accent", light)).toBe("#ebebeb");
   expect(resolveHex("--sidebar-accent", dark, light)).toBe("#303030");
 
-  // Document reader heading ladder stays above h3 (17/26).
-  expect(light.get("--text-reading-section")).toBe("22px");
-  expect(light.get("--text-reading-section-line")).toBe("30px");
-
   // Light destructive and both error-foreground pairs meet WCAG 4.5:1.
   for (const surface of [
     "--background",

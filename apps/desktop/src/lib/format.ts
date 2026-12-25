@@ -11,6 +11,7 @@
  * - `formatTime` for clock times in transcripts (OS locale, 12/24h).
  * - `formatDateTime` for the exact local time in a tooltip.
  * - `listTime` for a list row's time: "23:43", "Mon", "25 Nov", then "25 Nov 2025".
+ * - `dayLabel` for a day heading: "Today", "Yesterday", then "Tuesday 22 December".
  */
 
 // Making a formatter costs far more than using one, and a list formats hundreds of dates.
@@ -179,6 +180,27 @@ export function listTime(
     },
     locale,
   );
+}
+
+/** A day heading: "Today", "Yesterday", then the weekday and date, by the local
+ *  calendar, with the year only when it is not this year. */
+export function dayLabel(
+  timestamp: string,
+  now = Date.now(),
+  locale?: string,
+): string {
+  const then = new Date(timestamp);
+  const today = new Date(now);
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (then.toDateString() === today.toDateString()) return "Today";
+  if (then.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return then.toLocaleDateString(locale, {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    ...(then.getFullYear() !== today.getFullYear() ? { year: "numeric" } : {}),
+  });
 }
 
 /** Local clock time when `retryAfter` is still in the future, or null once past/unset. */

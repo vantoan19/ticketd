@@ -249,7 +249,7 @@ export const SubAgentRow = memo(function SubAgentRow({
           </span>
           {running && (
             <span className="chat-row-icon" aria-hidden="true">
-              {branch?.approval ? (
+              {branch?.approval || branch?.question ? (
                 <StatusDot tone="attention" size={6} />
               ) : (
                 <Spinner size={12} />

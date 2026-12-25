@@ -2249,6 +2249,29 @@ test("a question takes an option by key inside the request, or a typed answer", 
   expect(items.filter((item) => item.kind === "user")).toEqual([]);
 });
 
+test("the message box leaves a question alone while another card shows", async () => {
+  const client = await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [
+      {
+        id: "a-1",
+        at,
+        kind: "request",
+        request: "approval",
+        title: "Codex wants to run a command",
+        options: [{ id: "allow", label: "Allow once" }],
+        free_text: false,
+        state: "pending",
+      },
+      question,
+    ]),
+  );
+  const answer = vi.spyOn(client, "answer");
+  expect(screen.queryByLabelText("Answer, or pick above")).toBeNull();
+  fireEvent.click(button("Next request"));
+  expect(await screen.findByLabelText("Answer, or pick above")).toBeTruthy();
+  expect(answer).not.toHaveBeenCalled();
+});
+
 test.each([false, true])(
   "Chat navigation keeps text on its original answer or message route (typed before the question: %s)",
   async (beforeQuestion) => {
@@ -2791,7 +2814,7 @@ test("failures say exactly what stopped the Chat and how to recover", async () =
     within(screen.getByRole("list", { name: "Chats" })).getByRole("button", {
       name: /^Limiter/,
     }).textContent,
-  ).toContain("Failed\u00a0· Codex reached your usage limit");
+  ).toContain("Usage limit reached");
 
   act(() =>
     client.patch("c1", {
@@ -8799,4 +8822,19 @@ test("ChatsView reads single-scope lists through listChats without calling listA
   await screen.findByRole("button", { name: /^Archived Chat/ });
   expect(listChats).toHaveBeenCalledWith("archived");
   expect(listAttentionChats).not.toHaveBeenCalled();
+});
+
+test("the Chat you answered keeps its row under Needs you until another is opened", async () => {
+  await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [question]),
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "Needs you" }));
+
+  fireEvent.click(await screen.findByRole("button", { name: /^Fail open/ }));
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: /^Fail open/ })).toBeNull(),
+  );
+
+  const list = within(screen.getByRole("list", { name: "Chats" }));
+  expect(list.getByRole("button", { name: /^Limiter/ })).toBeTruthy();
 });

@@ -1450,10 +1450,11 @@ test("switching to Plan Flow highlights the open ticket and Escape closes it fro
 
   // Visible again: Escape from the Flow pane (outside #detail) closes the ticket.
   act(() => handle.show!(true));
-  card.focus();
   fireEvent.keyDown(card, { key: "Escape" });
   await waitFor(() => expect(handle.workspace?.selected).toBeNull());
   expect(card.getAttribute("aria-pressed")).toBe("true");
+  // Closing gives the keyboard back to its card.
+  expect(document.activeElement).toBe(card);
 });
 
 test("narrow Plan view switch after returning from a ticket stays on the chosen view instead of reopening the ticket", async () => {

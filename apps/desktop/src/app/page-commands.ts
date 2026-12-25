@@ -14,6 +14,7 @@ export function pageCommands<T>() {
     };
   };
   return {
+    get: () => current,
     set(next: T | null) {
       current = next;
       for (const listener of listeners) listener();

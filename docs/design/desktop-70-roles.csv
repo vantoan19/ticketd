@@ -82,9 +82,9 @@ text-reading-line,Merge,--text-reading-line,Keep,Retain the independent producti
 text-reading-heading,Keep,--text-reading-heading,Keep,Production name retained
 text-reading-heading-line,Replace,--text-reading-heading-line,Replace,Use the approved value under the existing name
 text-reading-heading-tracking,Keep,--text-reading-heading-tracking,Keep,Production name retained
-text-reading-section,Merge,--text-reading-section,Keep,Document sections use the 22/30 heading role
-text-reading-section-line,Merge,--text-reading-section-line,Keep,Document sections use the 22/30 heading role
-text-reading-section-tracking,Replace,--text-reading-section-tracking,Replace,Use the approved value under the existing name
+text-reading-section,Retire,—,Retire treatment,No production use; the token is deleted
+text-reading-section-line,Retire,—,Retire treatment,No production use; the token is deleted
+text-reading-section-tracking,Retire,—,Retire treatment,No production use; the token is deleted
 text-reading-subsection,Keep,--text-reading-subsection,Keep,Production name retained
 text-reading-subsection-line,Keep,--text-reading-subsection-line,Keep,Production name retained
 text-reading-subsection-tracking,Keep,--text-reading-subsection-tracking,Keep,Production name retained
@@ -125,7 +125,7 @@ text-section,Keep,--text-section,Keep,Production name retained
 background,Merge,--background,Keep,Retain the independent production role
 stage-background,Merge,--background,Alias,--stage-background remains a compatibility name
 card,Merge,--card,Keep,Retain the independent production role
-card-hover,Keep,--card-hover,Keep,Production name retained
+card-hover,Retire,—,Retire treatment,No production use; the token is deleted
 well,Merge,--well,Keep,Retain the independent production role
 well-tray,Merge,--well,Alias,--well-tray remains a compatibility name
 well-ring,Keep,--well-ring,Keep,Production name retained
@@ -155,7 +155,7 @@ tag-solid-foreground,Keep,--tag-solid-foreground,Keep,Production name retained
 seg-done,Keep,--seg-done,Keep,Production name retained
 seg-review,Keep,--seg-review,Keep,Production name retained
 seg-progress,Keep,--seg-progress,Keep,Production name retained
-shadow-panel,Replace,--shadow-panel,Replace,Use the approved value under the existing name
+shadow-panel,Retire,—,Retire treatment,No production use; the token is deleted
 shadow-card,Replace,--shadow-card,Replace,Use the approved value under the existing name
 shadow-card-lift,Keep,--shadow-card-lift,Keep,Production name retained
 shadow-tray,Keep,--shadow-tray,Keep,Production name retained
@@ -169,7 +169,7 @@ surface,Merge,--background,Alias,--surface remains a compatibility name
 recessed,Merge,--well,Alias,--recessed remains a compatibility name
 segmented-track,Merge,--well,Alias,--segmented-track remains a compatibility name
 segmented-thumb,Merge,--segmented-thumb,Keep,Retain the independent production role
-footer-band,Merge,--well,Alias,--footer-band remains a compatibility name
+footer-band,Retire,—,Retire treatment,No production use; the token is deleted
 shadow-segmented-thumb,Merge,--shadow-segmented-thumb,Keep,Retain the independent production role
 workspace-band,Merge,--background,Alias,--workspace-band remains a compatibility name
 foreground,Merge,--foreground,Keep,Retain the independent production role
@@ -193,6 +193,7 @@ ctx-target,Keep,--ctx-target,Keep,Production name retained
 input-focus,Merge,--ring,Alias,--input-focus remains a compatibility name
 interactive,Keep,--interactive,Keep,Production name retained
 link-foreground,Keep,--link-foreground,Keep,Production name retained
+quiet-link-foreground,Add,--quiet-link-foreground,Add,A link inside reading text or a form
 destructive,Keep,--destructive,Keep,Reconciled to #991b1b light / #ff7a7f dark per Desktop 70 foundations and roles.csv
 window-close,Keep,--window-close,Keep,Production name retained
 window-close-foreground,Keep,--window-close-foreground,Keep,Production name retained
@@ -200,7 +201,7 @@ error-surface,Merge,--error-surface,Keep,Retain the independent production role
 error-foreground,Keep,--error-foreground,Keep,Decoupled from --destructive to match r-bad (#b52729 light / #ff9087 dark)
 popover,Merge,--popover,Keep,Retain the independent production role
 scrim-soft,Merge,--scrim-soft,Keep,Retain the independent production role
-scrim-blur,Replace,--scrim-blur,Replace,Use the approved value under the existing name
+scrim-blur,Retire,—,Retire treatment,The scrim no longer blurs; the token is deleted
 popover-foreground,Merge,--foreground,Alias,--popover-foreground remains a compatibility name
 hover,Merge,--hover,Keep,Retain the independent production role
 tooltip,Keep,--tooltip,Keep,Production name retained
@@ -233,7 +234,7 @@ icon-positive,Keep,--icon-positive,Keep,Production name retained
 icon-caution,Keep,--icon-caution,Keep,Production name retained
 violet,Keep,--violet,Keep,Production name retained
 teal,Keep,--teal,Keep,Production name retained
-pink,Keep,--pink,Keep,Production name retained
+pink,Retire,—,Retire treatment,No production use; the token is deleted
 focus-ring,Retire,--ring,Retire treatment,Compatibility reads retain the two-layer shadow and keyboard focus uses an outline with --ring
 dur-1,Keep,--dur-1,Keep,Production name retained
 dur-2,Keep,--dur-2,Keep,Production name retained

@@ -368,7 +368,7 @@ function PlanIndexRows({
       )}
       <ul
         ref={list}
-        className={loading ? undefined : "plan-index-list"}
+        className={loading ? undefined : "plan-index-list q-scroll"}
         hidden={loading}
         role="list"
         aria-label={archived ? "Archived Plans" : "Active Plans"}

@@ -385,7 +385,7 @@ function PlanFileGroup({
 }) {
   const [open, setOpen] = useState(false);
   const shown = open ? children : children.slice(0, across * rows);
-  const hidden = children.length - shown.length;
+  const more = children.length - across * rows;
   return (
     <>
       <li className="plan-record-file-group">
@@ -393,10 +393,16 @@ function PlanFileGroup({
         <Count>{children.length}</Count>
       </li>
       {shown}
-      {hidden > 0 && (
+      {more > 0 && (
         <li className="plan-record-file-more">
-          <Button variant="ghost" size="quiet" onClick={() => setOpen(true)}>
-            Show {hidden.toLocaleString("en-US")} more
+          {/* Stays once pressed, so the keyboard keeps its place. */}
+          <Button
+            variant="ghost"
+            size="quiet"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            {open ? "Show fewer" : `Show ${more.toLocaleString("en-US")} more`}
           </Button>
         </li>
       )}

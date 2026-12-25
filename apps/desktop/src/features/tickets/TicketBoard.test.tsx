@@ -11,6 +11,7 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Profiler } from "react";
 import { App } from "@/app/App";
+import { ticketAgentFixtures } from "@/features/chats/ticket-agent-fixtures";
 import { ChatClientContext } from "@/features/chats/client";
 import {
   createHostChatClient,
@@ -3377,4 +3378,76 @@ test("board cards show a raster cover image caption and count only when cover_im
     "2 images",
   );
   expect(withoutImage.querySelector(".board-card-media")).toBeNull();
+  // A card with pictures says which key looks at them.
+  expect(
+    withImage
+      .querySelector("[data-board-reference]")!
+      .getAttribute("aria-keyshortcuts"),
+  ).toContain("Space");
+});
+
+test("a card that waits for a person comes first in its column", async () => {
+  saved = [ticket(1), ticket(2), ticket(3)];
+  const defaultInvoke = bridge.invoke.getMockImplementation()!;
+  const [agent] = ticketAgentFixtures().two;
+  bridge.invoke.mockImplementation((command: string, args?: never) =>
+    command === "chat_overview"
+      ? Promise.resolve({
+          needs_you: 1,
+          unread: 0,
+          app_icon: 0,
+          working: 1,
+          ticket_agents: [
+            ["3", [{ ...agent, question: { id: "q", summary: "Skip?" } }]],
+          ],
+        })
+      : command === "chat_harness_catalog"
+        ? Promise.resolve([])
+        : defaultInvoke(command, args),
+  );
+  const client = createHostChatClient({
+    ...tauriBridge(),
+    listen: async () => () => {},
+  });
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  await settle();
+  await showBoard();
+
+  expect(
+    Array.from(
+      screen
+        .getByRole("region", { name: "Todo column" })
+        .querySelectorAll("[data-board-reference]"),
+      (card) => card.getAttribute("data-board-reference"),
+    ),
+  ).toEqual(["T-KQ3", "T-KQ1", "T-KQ2"]);
+});
+
+test("leaving a card clears its blocker trace after the blocker is gone", async () => {
+  saved = [
+    {
+      ...ticket(1),
+      availability: "Blocked",
+      prerequisites: [{ ...ticket(2, "In progress"), unresolved: true }],
+    },
+    ticket(2, "In progress"),
+  ];
+  render(<App />);
+  await settle();
+  await showBoard();
+  const board = screen.getByRole("region", { name: "Ticket status board" });
+  const card = () => screen.getByRole("button", { name: /T-KQ1.*Ticket 1/ });
+  fireEvent.pointerEnter(card(), { pointerType: "mouse" });
+  expect(board.getAttribute("data-relations")).toBe("ticket");
+
+  saved = [ticket(1), saved[1]!];
+  await chooseStatus("T-KQ2", "Done");
+  await settle();
+  fireEvent.pointerLeave(card(), { pointerType: "mouse" });
+
+  expect(board.getAttribute("data-relations")).toBeNull();
 });

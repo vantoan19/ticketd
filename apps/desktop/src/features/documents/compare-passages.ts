@@ -64,6 +64,11 @@ function matches(from: string[], to: string[]): Map<number, number> {
 
 const HEADING = /^(#{2,6}) +(.*)$/;
 
+const SIDES = { both: 0, draft: 1, saved: 2 };
+/** Passages both changed lead, then the draft's: the first ones keep the person's text. */
+export const bySide = (one: Passage, other: Passage) =>
+  SIDES[one.side] - SIDES[other.side];
+
 /** Where `after` says something `before` did not: the offset of every new block,
  * and how many places they make (blocks next to each other under one heading are one change). */
 export function changedBlocks(
@@ -131,14 +136,20 @@ export function compareMarkdown(
     shown.slice(0, 1).forEach(enter);
     const name = open.at(-1)?.text ?? "Opening text";
     under.add(name);
-    const text = (part: string[]) =>
-      part.filter((block) => !HEADING.test(block)).join("\n\n");
+    // A heading both sides have is the passage's place; a renamed one is its change.
+    const text = (part: string[], other: string[]) =>
+      part
+        .filter(
+          (block) => !HEADING.test(block) || (!whole && !other.includes(block)),
+        )
+        .map((block) => HEADING.exec(block)?.[2] ?? block)
+        .join("\n\n");
     passages.push({
       side,
       trail: open.slice(0, -1).map((heading) => heading.text),
       name,
-      saved: text(c),
-      draft: text(a),
+      saved: text(c, a),
+      draft: text(a, c),
       ...(whole && { added: shown.length - 1 }),
     });
     taken.forEach(enter);
@@ -172,9 +183,7 @@ export function compareMarkdown(
     m = mEnd + 1;
     t = tEnd + 1;
   }
-  passages.sort(
-    (one, other) => Number(other.side === "both") - Number(one.side === "both"),
-  );
+  passages.sort(bySide);
   return {
     passages,
     merged: merged.join("\n\n") + (saved.endsWith("\n") ? "\n" : ""),

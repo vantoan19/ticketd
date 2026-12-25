@@ -30,7 +30,7 @@ const development = new Set([
   "features/markdown/PlatePrototype.tsx",
   "features/chats/fixtures.ts",
 ]);
-const cleanupOwner = "T-UB916";
+const cleanupOwner = "cleanup";
 
 function foundations(files, report) {
   const source = desktop + "styles.css";
@@ -70,7 +70,7 @@ function foundations(files, report) {
   return {
     level: 0,
     name: levels[0],
-    owner: "T-UB870",
+    owner: "foundations",
     source,
     example:
       report.rows.find((row) => row.section === "Foundations")?.id ?? null,
@@ -220,7 +220,7 @@ export function buildInventory(entries, files, report, checkout) {
     if (catalogRow && level === null)
       uncertain.push({
         source,
-        owner: "T-UB872",
+        owner: "catalog",
         reason: "Shared family needs a reviewed owner and level.",
       });
 
@@ -248,7 +248,7 @@ export function buildInventory(entries, files, report, checkout) {
     )[0];
     const owner =
       decision?.owner ??
-      (catalogRow ? "T-UB872" : local.split("/").slice(0, 2).join("/"));
+      (catalogRow ? "catalog" : local.split("/").slice(0, 2).join("/"));
     const preferred = preferredExamples[key];
     const recommendation = evidence?.exampleGap
       ? null
@@ -369,7 +369,7 @@ export function buildInventory(entries, files, report, checkout) {
     const counterparts = sources.split(" ").map((name) => ({
       name,
       source: handoffSources.get(name)?.source ?? null,
-      owner: handoffSources.get(name)?.owner ?? "T-UB872",
+      owner: handoffSources.get(name)?.owner ?? "catalog",
     }));
     const example = reference(story) ?? null;
     return {
@@ -377,7 +377,7 @@ export function buildInventory(entries, files, report, checkout) {
       name,
       counterparts,
       example,
-      ...(!example && { missingExample: story, owner: "T-UB872" }),
+      ...(!example && { missingExample: story, owner: "catalog" }),
     };
   });
   const observed = {
@@ -429,8 +429,8 @@ export function buildInventory(entries, files, report, checkout) {
         ),
       ),
       observedAdditions: [
-        "S02 added DesktopIcon and a canonical Icons story. The Icons example demonstrates named actions and works alongside Choice List as usage coverage.",
-        "S09 added PaperWait as the sustained first-read illustration under the Waiting example. It shares the existing waiting policy and example family.",
+        "DesktopIcon came with a canonical Icons story. The Icons example demonstrates named actions and works alongside Choice List as usage coverage.",
+        "PaperWait came as the sustained first-read illustration under the Waiting example. It shares the existing waiting policy and example family.",
         "Popover added its pane-edge state without claiming a second approved reference.",
       ],
       equivalentCoverage:

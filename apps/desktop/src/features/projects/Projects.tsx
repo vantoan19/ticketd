@@ -4,6 +4,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { m } from "motion/react";
 import { Presence } from "@/components/ui/motion";
@@ -110,6 +111,40 @@ function reportFailure(
     ...(retry &&
       failure.action === "retry" && { action: { label: "Retry", run: retry } }),
   });
+}
+
+/** Checkouts a project shows before "Show N more". */
+const FIRST_CHECKOUTS = 8;
+
+function CheckoutList({
+  name,
+  paths,
+  row,
+}: {
+  name: string;
+  paths: string[];
+  row: (path: string) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const more = paths.length - FIRST_CHECKOUTS;
+  return (
+    <ul className="checkout-list" aria-label={`Checkouts of ${name}`}>
+      {(open ? paths : paths.slice(0, FIRST_CHECKOUTS)).map(row)}
+      {more > 0 && (
+        <li>
+          <Button
+            type="button"
+            variant="ghost"
+            size="quiet"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            {open ? "Show fewer" : `Show ${more} more`}
+          </Button>
+        </li>
+      )}
+    </ul>
+  );
 }
 
 /** One checkout: its path (muted, shortened in the middle) and its actions. */
@@ -804,11 +839,10 @@ export function Projects({
                                   </Button>
                                 </p>
                               ) : (
-                                <ul
-                                  className="checkout-list"
-                                  aria-label={`Checkouts of ${item.name}`}
-                                >
-                                  {item.paths.map((path) => (
+                                <CheckoutList
+                                  name={item.name}
+                                  paths={item.paths}
+                                  row={(path) => (
                                     <CheckoutRow
                                       key={path}
                                       path={path}
@@ -819,8 +853,8 @@ export function Projects({
                                           void removeCheckout(item, path),
                                       })}
                                     />
-                                  ))}
-                                </ul>
+                                  )}
+                                />
                               )}
                             </SettingsSection>
                           </div>

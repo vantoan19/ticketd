@@ -70,6 +70,7 @@ import {
   folderLabel,
   lineCount,
 } from "@/features/chats/model";
+import { cutName } from "@/features/chats/files";
 import {
   fileCounts,
   fileKind,
@@ -183,13 +184,6 @@ const firstRows = <T,>(rows: T[], all: boolean) =>
   all || rows.length <= FILE_ROWS + 1 ? rows : rows.slice(0, FILE_ROWS);
 
 const baseName = (path: string) => path.split(/[/\\]/).at(-1) || path;
-
-/** A long file name is cut in its middle, so it keeps its ending. */
-function cutName(name: string) {
-  if (name.length <= 25) return name;
-  const tail = (name.match(/(\.\w+)+$/)?.[0].length ?? 0) + 5;
-  return `${name.slice(0, 24 - tail)}…${name.slice(-tail)}`;
-}
 
 const RailRecordRow = memo(function RailRecordRow({
   record,

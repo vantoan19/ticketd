@@ -1092,3 +1092,17 @@ test("shows project placeholders while loading and never No projects yet while l
     vi.useRealTimers();
   }
 });
+
+test("shows eight checkouts, then the rest on request", () => {
+  const paths = Array.from({ length: 11 }, (_, n) => `/src/tree-${n}`);
+  render(<Projects {...props} projects={[{ ...project, paths }]} />);
+  expand();
+  const list = screen.getByRole("list", { name: "Checkouts of Original" });
+  const shown = () => list.querySelectorAll('[data-slot="path-text"]').length;
+  expect(shown()).toBe(8);
+
+  fireEvent.click(within(list).getByRole("button", { name: "Show 3 more" }));
+  expect(shown()).toBe(11);
+  fireEvent.click(within(list).getByRole("button", { name: "Show fewer" }));
+  expect(shown()).toBe(8);
+});

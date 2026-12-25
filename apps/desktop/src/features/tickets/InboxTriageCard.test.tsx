@@ -720,3 +720,25 @@ test("6D slim review triage strips Open checks prose from the preview summary", 
   ).toBeTruthy();
   expect(screen.queryByText(/Verify macOS build/)).toBeNull();
 });
+
+test("a report that could not load says why and is announced", async () => {
+  bridge.invoke.mockImplementation(async (command: string) => {
+    if (command === "latest_review_report")
+      throw { code: "failed", message: "the disk is full" };
+    return [];
+  });
+  render(
+    card(
+      entry({
+        kind: "status",
+        from_value: "In progress",
+        to_value: "In review",
+      }),
+      ticket(false, { status: "In review", status_history_number: 42 }),
+    ),
+  );
+
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Couldn't");
+  expect(within(alert).getByRole("button", { name: "Details" })).toBeTruthy();
+});

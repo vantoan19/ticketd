@@ -745,9 +745,11 @@ test("the list is one Tab stop and arrows, J/K, Home and End move within it", ()
   expect(document.activeElement).toBe(rows()[1]);
   expect(stops()).toEqual([rows()[1]]);
   expect(onSelectMany).toHaveBeenCalledExactlyOnceWith(["T-KQ2", "T-KQ3"]);
-  expect(onOpen).not.toHaveBeenCalled();
+  // Beside an open ticket the arrows and J/K open the next one; Home and End do not.
+  expect(onOpen.mock.calls).toEqual([["T-KQ3"], ["T-KQ2"]]);
   fireEvent.keyDown(rows()[1]!, { key: "Enter" });
-  expect(onOpen).toHaveBeenCalledExactlyOnceWith("T-KQ2");
+  expect(onOpen).toHaveBeenCalledTimes(3);
+  expect(onOpen).toHaveBeenLastCalledWith("T-KQ2");
 });
 
 test("focus-only arrows move the Tab stop without rebuilding the list", async () => {

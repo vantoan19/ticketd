@@ -18,6 +18,7 @@ import {
 } from "react";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { Card, CardFooter } from "@/components/ui/card";
+import { FailureAlert } from "@/components/ui/failure-alert";
 import { StatusDot } from "@/components/ui/status-dot";
 import {
   Popover,
@@ -43,6 +44,7 @@ import {
   ariaKeyShortcuts,
 } from "@/lib/shortcuts";
 import { reviewCheckSummary } from "./acceptance-section";
+import { BlockerList } from "./BlockerList";
 import { Snooze } from "./Inbox";
 import { useInboxTriage } from "./inbox-triage-context";
 import { useInboxAttention, type Attention } from "./use-inbox-attention";
@@ -689,12 +691,11 @@ function InboxTriage({
           </Button>
         )}
         {activeReview && reviewReport.failure && (
-          <div className="inbox-triage-evidence">
-            <span>{reviewReport.failure.title}</span>
-            <Button variant="link" size="inline" onClick={reviewReport.retry}>
-              Retry report
-            </Button>
-          </div>
+          <FailureAlert
+            size="compact"
+            failure={reviewReport.failure}
+            onRetry={reviewReport.retry}
+          />
         )}
         {ticketReason && (
           <p className="inbox-triage-reason" data-slot="triage-reason">
@@ -889,25 +890,23 @@ function InboxBlockersPopover({
       </PopoverTrigger>
       <PopoverContent align="start" aria-label="Blockers" variant="form-footer">
         <PopoverBody>
-          <ul className="ticket-blockers-list">
-            {blockers.map((row) => (
-              <li key={row.reference} className="ticket-blocker-row">
-                <RailRow
-                  icon={<StatusIcon status={row.status} decorative />}
-                  disabled={!onOpenTicket}
-                  onClick={() => {
-                    setOpen(false);
-                    onOpenTicket?.(row.reference);
-                  }}
-                >
-                  <span>
-                    {row.reference} {row.title}
-                  </span>
-                  <span className="text-muted-foreground"> · {row.status}</span>
-                </RailRow>
-              </li>
-            ))}
-          </ul>
+          <BlockerList rows={blockers}>
+            {(row) => (
+              <RailRow
+                icon={<StatusIcon status={row.status} decorative />}
+                disabled={!onOpenTicket}
+                onClick={() => {
+                  setOpen(false);
+                  onOpenTicket?.(row.reference);
+                }}
+              >
+                <span>
+                  {row.reference} {row.title}
+                </span>
+                <span className="text-muted-foreground"> · {row.status}</span>
+              </RailRow>
+            )}
+          </BlockerList>
           <p className="text-muted-foreground">
             {ofTotal(openCount, blockers.length)} still open
           </p>

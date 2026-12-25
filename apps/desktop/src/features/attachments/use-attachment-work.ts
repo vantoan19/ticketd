@@ -7,7 +7,11 @@ import { applyAttachmentOpens } from "./attachment-opens";
 import {
   attachmentEntryIds,
   attachmentListEntries,
+  attachmentStackIds,
 } from "./attachment-list-entries";
+
+/** A Plan shows its first rows, then one line with the number of files left. */
+const FIRST = 8;
 
 export function useAttachmentWork(
   active: boolean,
@@ -84,6 +88,8 @@ export function useAttachmentWork(
     rows: applyAttachmentOpens(unusedPage.rows, openedHere),
   };
   const filtered = Boolean(tagFilter || fileType !== "all");
+  /** Groups the person has asked to see in full. */
+  const [whole, setWhole] = useState<ReadonlySet<string>>(() => new Set());
   // The same objects until the work changes, so rows can skip a redraw.
   const contents = useMemo(
     () =>
@@ -101,6 +107,23 @@ export function useAttachmentWork(
             ),
           })),
         );
+        // One row left over is shown: "Show 1 more" would take the same line.
+        const long = entries.length > FIRST + 1;
+        const shortEntries = long ? entries.slice(0, FIRST) : entries;
+        const moreLeft = long
+          ? entries
+              .slice(FIRST)
+              .reduce(
+                (sum, entry) =>
+                  sum +
+                  ("id" in entry
+                    ? entry.compact
+                      ? entry.compact.members.length
+                      : entry.files.length
+                    : 1),
+                0,
+              )
+          : 0;
         return {
           ...group,
           files,
@@ -118,14 +141,22 @@ export function useAttachmentWork(
               0,
             ),
           entries,
+          long,
+          shortEntries,
+          moreLeft,
         };
       }),
     [work, openedHere, filtered],
   );
-  const groups = contents.map((group) => ({
-    ...group,
-    open: folds.isOpen(group.id),
-  }));
+  const groups = contents.map((group) => {
+    const all = whole.has(group.id);
+    return {
+      ...group,
+      shown: group.long && !all ? group.shortEntries : group.entries,
+      more: group.long ? { all, left: group.moreLeft } : null,
+      open: folds.isOpen(group.id),
+    };
+  });
   const visibleFiles = [
     ...groups.flatMap((group) => (group.open ? group.files : [])),
     ...finished.rows,
@@ -136,7 +167,7 @@ export function useAttachmentWork(
     ...groups.flatMap((group) => [
       group.id,
       ...(group.open
-        ? attachmentEntryIds(group.entries, folds.isOpen, renderedMembers)
+        ? attachmentEntryIds(group.shown, folds.isOpen, renderedMembers)
         : []),
     ]),
     ...(finishedCount > 0
@@ -156,7 +187,27 @@ export function useAttachmentWork(
         ]
       : []),
   ];
+  const toggleWhole = (id: string) =>
+    setWhole((ids) => {
+      const next = new Set(ids);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  /** Unfolds the group that hides one of these rows, so it can take the focus. */
+  const reveal = (rows: readonly (string | undefined)[]) => {
+    const holds = (entry: (typeof groups)[number]["entries"][number]) =>
+      ("id" in entry
+        ? [entry.id, ...attachmentStackIds(entry)]
+        : [entry.attachment.id]
+      ).some((id) => rows.includes(id));
+    const hidden = groups.find(({ entries, shown }) =>
+      entries.slice(shown.length).some(holds),
+    );
+    if (hidden) toggleWhole(hidden.id);
+  };
   return {
+    toggleWhole,
+    reveal,
     work,
     isCurrent: currentCounts,
     failure: read.failure,

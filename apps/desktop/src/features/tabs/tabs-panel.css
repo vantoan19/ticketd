@@ -854,7 +854,7 @@
   align-items: center;
   gap: 8px;
   min-height: 40px;
-  padding: 0 4px 0 16px;
+  padding: 0 8px 0 16px;
   background: var(--surface);
   box-shadow: inset 0 -1px 0 var(--group-hairline);
 }

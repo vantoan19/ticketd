@@ -49,6 +49,7 @@ function mount(over: {
   reload?: () => void;
   plans?: { id: string; name: string; archived: boolean }[];
   signal?: FakeChangeSignal;
+  projects?: { id: string; name: string; paths: string[] }[];
 }) {
   const attention = {
     entries: Array.from({ length: over.unread ?? 0 }, (_, id) => ({
@@ -74,7 +75,7 @@ function mount(over: {
     project: "all",
     plan: "",
   };
-  const projects: [] = [];
+  const projects = (over.projects ?? []) as never;
   const plans = over.plans ?? [];
   const renderUi = () => (
     <TestReads {...(over.signal && { signal: over.signal })}>
@@ -184,4 +185,16 @@ test("a change that leaves its Plans unchanged does not draw it again, and a rea
   done = 3;
   await act(async () => signal.change());
   expect(await screen.findByText("3/4")).toBeTruthy();
+});
+
+test("Show more keeps a narrow window's navigation open", () => {
+  mount({
+    projects: ["Shop", "Studio", "Press", "Office", "Home"].map((name) => ({
+      id: name,
+      name,
+      paths: [],
+    })),
+  });
+  const more = screen.getByRole("button", { name: /^Show \d+ more$/ });
+  expect(more.getAttribute("data-sidebar-dismiss")).toBe("false");
 });

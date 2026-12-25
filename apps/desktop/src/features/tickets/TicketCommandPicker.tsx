@@ -1,6 +1,6 @@
 import { useReminderTime } from "./use-reminder-time";
 import "./properties.css";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { ChoiceList, type Choice } from "@/components/ui/choice-list";
 import { Button } from "@/components/ui/button";
@@ -9,10 +9,7 @@ import {
   PopoverAnchor,
   PopoverBody,
   PopoverContent,
-  PopoverDescription,
   PopoverFooter,
-  PopoverHeader,
-  PopoverTitle,
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { useTicketCommands } from "@/app/use-ticket-commands";
@@ -55,13 +52,6 @@ export function TicketCommandPicker({
   const [custom, setCustom] = useState(false);
   const [draft, setDraft] = useState("");
   const [occurrence, setOccurrence] = useState("");
-  const [planMove, setPlanMove] = useState<{ id: string; name: string } | null>(
-    null,
-  );
-  const cancelMove = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    if (planMove) cancelMove.current?.focus({ preventScroll: true });
-  }, [planMove]);
   const returnFocus = useRef<HTMLElement | null>(null);
   function setOpen(next: boolean) {
     setOwnOpen(next);
@@ -69,7 +59,6 @@ export function TicketCommandPicker({
     if (!next) {
       setQuery("");
       setCustom(false);
-      setPlanMove(null);
     }
   }
   const actions = useTicketCommands({
@@ -87,12 +76,7 @@ export function TicketCommandPicker({
   const time = useReminderTime(draft, occurrence);
   const instants = time.instants;
   function choose(value: string) {
-    if (scope === "Plan" && ticket.plan_id && value !== ticket.plan_id) {
-      const destination = actions.options.find(
-        (option) => option.value === value,
-      );
-      if (destination) setPlanMove({ id: value, name: destination.label });
-    } else if (scope === "Plan" && value === (ticket.plan_id ?? "")) {
+    if (scope === "Plan" && value === (ticket.plan_id ?? "")) {
       setOpen(false);
     } else if (scope === "Reminder" && value === "custom") {
       setCustom(true);
@@ -151,9 +135,10 @@ export function TicketCommandPicker({
           )}
         </span>
         <PopoverContent
-          variant={custom || planMove ? "form-footer" : "constrained-list"}
+          variant={custom ? "form-footer" : "constrained-list"}
           data-pin-search={scope === "Tags" || undefined}
           align="start"
+          data-choices=""
           aria-label={`${scope} choices`}
           onFocusOutside={(event) => {
             const target = event.detail.originalEvent.target;
@@ -172,51 +157,7 @@ export function TicketCommandPicker({
           <span className="sr-only" role="status">
             {scope} of {ticket.reference}
           </span>
-          {planMove ? (
-            <>
-              <PopoverBody>
-                <PopoverHeader>
-                  <PopoverTitle>
-                    {planMove.id
-                      ? "Move to another Plan?"
-                      : "Remove from Plan?"}
-                  </PopoverTitle>
-                  <PopoverDescription>
-                    {ticket.reference} will no longer appear in{" "}
-                    {plans.find((plan) => plan.id === ticket.plan_id)?.name ??
-                      ticket.plan_id}
-                    .{planMove.id && ` It will appear in ${planMove.name}.`}
-                  </PopoverDescription>
-                </PopoverHeader>
-                {actionError}
-              </PopoverBody>
-              <PopoverFooter
-                trailing={
-                  <>
-                    <Button
-                      ref={cancelMove}
-                      type="button"
-                      size="compact"
-                      variant="ghost"
-                      disabled={actions.pending}
-                      onClick={() => setOpen(false)}
-                    >
-                      Cancel
-                    </Button>
-                    <Button
-                      type="button"
-                      size="compact"
-                      busy={actions.pending}
-                      disabled={actions.blocked}
-                      onClick={() => void actions.apply(planMove.id)}
-                    >
-                      {planMove.id ? "Move ticket" : "Remove from Plan"}
-                    </Button>
-                  </>
-                }
-              />
-            </>
-          ) : custom ? (
+          {custom ? (
             <>
               <PopoverBody>
                 <div className="grid gap-3">
@@ -347,7 +288,7 @@ export function TicketCommandPicker({
               })}
             />
           )}
-          {!custom && !planMove && actionError}
+          {!custom && actionError}
         </PopoverContent>
       </Popover>
       {actions.duplicate && (

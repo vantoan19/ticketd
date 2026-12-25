@@ -1500,8 +1500,13 @@ button.web-source-pill {
   right: 2px;
   width: 20px;
   height: 20px;
-  min-height: 20px;
   opacity: 0;
+}
+/* A finger keeps the 44px target. */
+@media (pointer: fine) {
+  .chat-attachments > li[data-image] > button {
+    min-height: 20px;
+  }
 }
 .chat-attachments > li[data-image]:is(:hover, :focus-within) > button {
   opacity: 1;
@@ -2622,8 +2627,13 @@ button.web-source-pill {
 .chat-new .chat-chips .ui-button {
   gap: 8px;
   height: 28px;
-  min-height: 28px;
   padding-inline: 8px;
+}
+/* A finger keeps the 44px target. */
+@media (pointer: fine) {
+  .chat-new .chat-chips .ui-button {
+    min-height: 28px;
+  }
 }
 .chat-new .chat-chips .ui-button svg {
   width: 14px;
@@ -4802,11 +4812,16 @@ button.web-source-pill {
   line-height: var(--text-caption-line);
 }
 .ui-popover[aria-label="Branch from"] [role="option"] {
-  min-height: 28px;
   padding: 4px 8px;
   border-radius: var(--radius);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+/* A finger keeps the 44px target. */
+@media (pointer: fine) {
+  .ui-popover[aria-label="Branch from"] [role="option"] {
+    min-height: 28px;
+  }
 }
 .ui-popover[aria-label="Branch from"] [role="option"] span {
   font-size: inherit;

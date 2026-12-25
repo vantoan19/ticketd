@@ -458,12 +458,17 @@
   align-items: center;
 }
 .record-tab-ticket-body .detail-document .ticket-context-line .rail-row {
-  min-height: 28px;
   padding: 0 8px;
   gap: 8px;
   border-radius: var(--radius);
   color: var(--icon-foreground);
   font-size: var(--text-ui);
+}
+/* A finger keeps the 44px target. */
+@media (pointer: fine) {
+  .record-tab-ticket-body .detail-document .ticket-context-line .rail-row {
+    min-height: 28px;
+  }
 }
 .record-tab-ticket-body .ticket-context-line .rail-row[aria-label^="Status"] {
   background: var(--recessed);
@@ -641,9 +646,18 @@
   .ticket-context-add
   button {
   height: 24px;
-  min-height: 24px;
   width: 16px;
-  min-width: 16px;
+}
+/* A finger keeps the 44px target. */
+@media (pointer: fine) {
+  .record-tab-ticket-body
+    .detail-document
+    .ticket-context-line
+    .ticket-context-add
+    button {
+    min-height: 24px;
+    min-width: 16px;
+  }
 }
 .record-tab-ticket-body
   .detail-document
@@ -845,12 +859,17 @@
 }
 .plan-workspace .record-tab-ticket-body .ticket-decision-lip .ui-button {
   height: 28px;
-  min-height: 28px;
   gap: 8px;
   padding-inline: 8px;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   box-shadow: none;
+}
+/* A finger keeps the 44px target. */
+@media (pointer: fine) {
+  .plan-workspace .record-tab-ticket-body .ticket-decision-lip .ui-button {
+    min-height: 28px;
+  }
 }
 .plan-workspace .record-tab-ticket-body .ticket-decision-lip kbd {
   padding: 0;

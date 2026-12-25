@@ -3674,8 +3674,8 @@ async fn a_typed_failure_notices_and_reported_settings_reach_a_view_opened_after
         submissions: Vec::new(),
     })
     .await;
-    // A failed turn waits for the person until they have seen it.
-    assert_eq!(f.chats.overview().unwrap().needs_you, 1);
+    // A usage limit ends by itself, so it waits for nobody.
+    assert_eq!(f.chats.overview().unwrap().needs_you, 0);
 
     let (opened, _) = f.open(&id).await;
     let shown = opened.snapshot.chat.problem.unwrap();
@@ -3690,7 +3690,7 @@ async fn a_typed_failure_notices_and_reported_settings_reach_a_view_opened_after
     assert_eq!(
         f.chats.overview().unwrap().needs_you,
         0,
-        "opening it saw it"
+        "nor does opening it"
     );
     f.chats.close(opened.subscription);
 
@@ -10370,6 +10370,39 @@ async fn follow_up_sent_while_a_setting_is_pending_queues_once_when_the_turn_sta
     });
     assert!(!steered, "nothing entered the running Turn");
     assert_eq!(f.submitted(), ["first", "second"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_question_with_one_choice_also_takes_written_words() {
+    let f = Fixture::new().await;
+    let id = f.chats.create(f.input("Plan")).await.unwrap().chat_id;
+    settle().await;
+    f.emit(EventKind::InteractionRequested(InteractionRequest {
+        request: NativeRequestId::new("one"),
+        turn: Some(turn()),
+        owner: None,
+        item: None,
+        kind: InteractionKind::Question {
+            questions: vec![ticketd_chat_host::Question {
+                id: "where".to_owned(),
+                prompt: "Where?".to_owned(),
+                options: vec![choice("Here", None), choice("There", None)],
+                multi_select: false,
+            }],
+        },
+        detail: None,
+    }))
+    .await;
+    let (opened, _seen) = f.open(&id).await;
+    let item = opened
+        .snapshot
+        .items
+        .iter()
+        .find(|item| matches!(item, Item::Request { .. }))
+        .unwrap();
+    let item = serde_json::to_value(item).unwrap();
+    assert_eq!(item["free_text"], true);
+    assert_eq!(item["options"][1]["id"], "There");
 }
 
 #[tokio::test(start_paused = true)]

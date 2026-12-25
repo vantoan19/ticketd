@@ -1145,10 +1145,14 @@ test("groups 2+ image and PDF sent attachments into .rich-media-grid and opens P
   ).toBeTruthy();
 });
 
-test("a message that was never sent offers Send again, and Edit puts it back in the box", async () => {
-  await show([
+test("a message that was never sent is sent once from the queue, and Edit takes it out", async () => {
+  const client = await show([
     {
-      chat: chatState({ id: "c1", title: "Limiter" }),
+      chat: chatState({
+        id: "c1",
+        title: "Limiter",
+        queue: [{ id: "u1", text: "Which orders used a gift card?" }],
+      }),
       items: [
         {
           id: "u1",
@@ -1160,9 +1164,40 @@ test("a message that was never sent offers Send again, and Edit puts it back in 
       ],
     },
   ]);
-  expect(button("Send again")).toBeTruthy();
+  const sendNow = vi
+    .spyOn(client, "sendQueuedNow")
+    .mockReturnValue(new Promise<void>(() => {}));
+  const edit = vi.spyOn(client, "editQueued");
+  const send = vi.spyOn(client, "send");
+  // A second press while the first is on its way sends nothing more.
+  fireEvent.click(button("Send again"));
+  fireEvent.click(button("Send again"));
+  expect(sendNow.mock.calls).toEqual([["c1", "u1"]]);
+  expect(send).not.toHaveBeenCalled();
   fireEvent.click(button("Edit"));
-  expect(
-    screen.getByDisplayValue("Which orders used a gift card?"),
-  ).toBeTruthy();
+  await waitFor(() => expect(edit).toHaveBeenCalledWith("c1", "u1"));
+});
+
+test("a queued message names its files to the keyboard", async () => {
+  await show([
+    {
+      chat: chatState({
+        id: "c1",
+        title: "Limiter",
+        queue: [
+          {
+            id: "q1",
+            text: "Check these",
+            attachments: [
+              { id: "a", name: "refund.pdf", media_type: "application/pdf" },
+              { id: "b", name: "phone.png", media_type: "image/png" },
+            ],
+          },
+        ],
+      }),
+    },
+  ]);
+  const row = screen.getByRole("group", { name: "Check these" });
+  const files = document.getElementById(row.getAttribute("aria-describedby")!);
+  expect(files?.textContent).toBe("2 files: refund.pdf, phone.png");
 });

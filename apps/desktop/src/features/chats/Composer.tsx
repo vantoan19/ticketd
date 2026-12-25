@@ -47,15 +47,6 @@ type Submit = (
 
 const NO_TOKENS: Token[] = [];
 
-/**
- * The message box and its control row. The send button's word comes from
- * `controls`; the text is kept until the action it was typed for succeeds, so
- * a refused send never loses what was written. Enter does what the button
- * says (Queue while a turn runs), Shift+Enter adds a line, and Cmd/Ctrl+Enter
- * steers the running turn where the harness can: the draft, or with an empty
- * box the top queued message (`onSteerHead`).
- * Stop shows whenever `onStop` is given, whatever is typed.
- */
 function isImage<T extends { state: string }>(
   item: T,
 ): item is T & { state: "ready"; content: ChatAttachmentInput } {
@@ -78,6 +69,15 @@ function fileFacts({ name, dataUrl }: ChatAttachmentInput, size?: number) {
   ].join(" · ");
 }
 
+/**
+ * The message box and its control row. The send button's word comes from
+ * `controls`; the text is kept until the action it was typed for succeeds, so
+ * a refused send never loses what was written. Enter does what the button
+ * says (Queue while a turn runs), Shift+Enter adds a line, and Cmd/Ctrl+Enter
+ * steers the running turn where the harness can: the draft, or with an empty
+ * box the top queued message (`onSteerHead`).
+ * Stop shows whenever `onStop` is given, whatever is typed.
+ */
 export function Composer({
   placeholder,
   controls,

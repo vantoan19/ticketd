@@ -22,7 +22,6 @@
 }
 .ticket-detail .detail-scroll {
   scrollbar-gutter: auto;
-  scrollbar-width: none;
 }
 .ticket-detail .detail-scroll::-webkit-scrollbar {
   display: none;
@@ -229,7 +228,6 @@
   background: var(--surface);
   overflow: hidden auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
 }
 .ticket-rail-properties {
   display: grid;

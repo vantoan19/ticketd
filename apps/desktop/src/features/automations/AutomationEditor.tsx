@@ -613,6 +613,7 @@ export function AutomationEditor({
           <span aria-hidden="true">Failure path</span>
           <Switch
             aria-label="Failure path"
+            size="compact"
             aria-describedby={`${headingId}-failure-path`}
             checked={stepPaths(step).on_failure != null}
             onCheckedChange={(on) => setFailurePath(step.id, on)}
@@ -731,6 +732,7 @@ export function AutomationEditor({
             <label className="auto-on">
               <Switch
                 aria-label="On for this desktop"
+                size="compact"
                 {...(left > 0 && { "aria-describedby": `${headingId}-left` })}
                 ref={onSwitch}
                 checked={automation.enabled}

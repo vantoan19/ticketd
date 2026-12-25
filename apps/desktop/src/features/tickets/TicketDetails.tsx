@@ -66,7 +66,6 @@ type InboxTarget = { reference: string; id: string; key: number };
 
 /** Hidden pages kept besides the selected one; any page holding a draft is kept too. */
 const RECENT_PAGES = 3;
-// Keeps the 232px smart-sticky rail on Tight 1024px windows (after the folded sidebar).
 
 /** Two ways to arrive at a note (the Inbox, a backlink); the later one wins. */
 function newest(

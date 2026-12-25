@@ -1234,6 +1234,8 @@ export interface MarkdownEditorProps {
   recoveryOwner?: string;
   /** Current ticket context ranks related files; it never changes reference ownership. */
   attachmentTicketReference?: string | null | undefined;
+  /** Added to the editable box, for a host where it is the part that scrolls. */
+  contentClassName?: string;
 }
 
 /** Controlled draft editor. Persistence and external-update decisions belong to its caller. */
@@ -1256,6 +1258,7 @@ export function MarkdownEditor({
   onEscape,
   recoveryOwner = label,
   attachmentTicketReference = null,
+  contentClassName,
 }: MarkdownEditorProps) {
   const recovery = useDraftRecovery();
   // The workspace band reports a failure to protect drafts once for the whole
@@ -2201,7 +2204,11 @@ export function MarkdownEditor({
               }
               onCompositionStart={closeSlash}
               onMouseDown={closeSlash}
-              className="rich-document"
+              className={
+                contentClassName
+                  ? `rich-document ${contentClassName}`
+                  : "rich-document"
+              }
               onKeyDown={keyDown}
               onPaste={(event) => {
                 if (readOnly) return;

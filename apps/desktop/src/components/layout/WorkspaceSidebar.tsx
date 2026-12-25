@@ -5,7 +5,7 @@ import { ArrivingGroup } from "./ArrivingGroup";
 import { FoldingGroup } from "./FoldingGroup";
 import { useFoldedRows, useMoreBelow, useRecentFirst } from "./use-folded-rows";
 import { useInboxBadge } from "@/features/tickets/use-inbox-attention";
-import { useSyncStatus } from "@/features/sync/sync-status";
+import { GROUPED_CONFLICTS, useSyncStatus } from "@/features/sync/sync-status";
 import {
   DesktopIcon,
   type DesktopIconName,
@@ -298,7 +298,11 @@ function MoreRow({
       data-slot="sidebar-menu-item"
       data-key={label + waiting}
     >
-      <SidebarMenuButton aria-expanded={open} onClick={onToggle}>
+      <SidebarMenuButton
+        aria-expanded={open}
+        data-sidebar-dismiss="false"
+        onClick={onToggle}
+      >
         <DesktopIcon name={open ? "ChevronUp" : "ChevronDown"} />{" "}
         <span className="sidebar-label">{label}</span>
         {!open && waiting > 0 && (
@@ -417,7 +421,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   };
   // Many records changed on two computers wait as one group in the Inbox.
   const conflictGroup =
-    (useSyncStatus().status?.needs_review?.length ?? 0) > 3 ? 1 : 0;
+    (useSyncStatus().status?.needs_review?.length ?? 0) > GROUPED_CONFLICTS
+      ? 1
+      : 0;
   const needsCount = (attention?.needsCount ?? 0) + conflictGroup;
   const unread = (counts?.unread_inbox ?? 0) > 0;
   const inboxLabel = needsCount

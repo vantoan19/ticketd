@@ -548,6 +548,7 @@ function RecoveredCreateTicketDialog({
                 recoveryOwner="new-ticket"
                 label="Description"
                 placeholder="Add a description or type / for blocks"
+                contentClassName="q-scroll"
                 readOnly={fieldsLocked}
                 // The quick-composer chrome: its controls are always in
                 // place, so focusing the field never moves the form (C-04).

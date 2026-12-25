@@ -71,7 +71,7 @@ button.ticket-tag-icon-only[data-state$="open"] {
   background: var(--hover);
 }
 button.ticket-tag-icon-only:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: 1px;
 }
 /* The visible icon is a sibling of the row or card button so it can be
@@ -156,7 +156,7 @@ button.ticket-tag-icon-only:focus-visible {
   border: 0;
 }
 .ui-badge-ticket-tag:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: 1px;
 }
 @media (forced-colors: active) {
@@ -241,7 +241,7 @@ button.ticket-more-tags:is([data-state="open"], :hover)::before {
   background: var(--accent);
 }
 button.ticket-more-tags:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: -2px;
 }
 .ui-popover[data-variant="tag-overflow"] {
@@ -293,7 +293,7 @@ button.ticket-more-tags:focus-visible {
   box-shadow: var(--shadow-tray);
 }
 .ticket-tags-overflow-btn:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: 1px;
 }
 .ticket-context-line .ui-badge-ticket-tag.ui-badge[data-tag-size="property"] {

@@ -143,6 +143,7 @@ export const interruptionSchema = z.enum(["stopped", "quit", "unconfirmed"]);
 export const rankSchema = z.enum([
   "approval",
   "question",
+  "blocked",
   "working",
   "failed",
   /** The turn ended cleanly while finite background tasks still run. */
@@ -899,6 +900,8 @@ export const transcriptItemSchema = z.discriminatedUnion("kind", [
     message: z.string().nullish(),
     /** With `sub_agents_stopped`: how many sub-agents it stopped ("You stopped 2 sub-agents."). */
     count: z.number().int().positive().nullish(),
+    /** A turn that failed at the provider's usage limit. */
+    usage_limit: z.boolean().optional(),
   }),
   z.object({
     ...item,

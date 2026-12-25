@@ -901,7 +901,7 @@ test("the overview counts Chats that need the person and Chats at work", async (
   });
 });
 
-test("the count takes uncertain delivery and failures, not a sign-in step alone", async () => {
+test("the count takes uncertain delivery, failures and a missing sign-in", async () => {
   const chat = (id: string, over: object) => ({
     chat: chatState({ id, title: id, ...over }),
   });
@@ -918,12 +918,18 @@ test("the count takes uncertain delivery and failures, not a sign-in step alone"
       chat("idle", {}),
     ],
   });
-  expect((await client.overview()).needs_you).toBe(4);
+  expect((await client.overview()).needs_you).toBe(5);
   const counted = (await client.listChats("active"))
     .filter((row) => row.needs_you)
     .map((row) => row.id);
-  // An install failure that stopped a turn counts until seen (spec 21.3).
-  expect(counted.sort()).toEqual(["failed", "install", "lost", "uncertain"]);
+  // A Chat that cannot go on until the person signs in or installs waits for them.
+  expect(counted.sort()).toEqual([
+    "failed",
+    "install",
+    "lost",
+    "sign-in",
+    "uncertain",
+  ]);
 });
 
 test("quitting stops working Chats and says why in their history", async () => {

@@ -269,7 +269,7 @@
 [aria-labelledby="projects-heading"] .projects-unassigned .ui-button {
   height: 24px;
   min-height: 24px;
-  color: var(--ring);
+  color: var(--quiet-link-foreground);
 }
 .project-checkouts {
   padding: 20px 0 40px 52px;
@@ -529,7 +529,7 @@
   .ui-button {
   height: 24px;
   min-height: 24px;
-  color: var(--ring);
+  color: var(--quiet-link-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }

@@ -257,7 +257,7 @@ test("full width shows one set of labelled properties and returns them to the co
 });
 
 test.each([true, false])(
-  "reviewing a Plan move keeps the original Plan until confirmed (rail: %s)",
+  "a Plan picked from the property moves at once and can be tried again (rail: %s)",
   async (rail) => {
     const item = { ...ticket, plan_id: "plan" };
     const defaultInvoke = bridge.invoke.getMockImplementation()!;
@@ -275,28 +275,14 @@ test.each([true, false])(
     const property = await screen.findByRole("button", {
       name: "Plan: Launch",
     });
-    async function choose() {
-      fireEvent.click(property);
-      fireEvent.click(await screen.findByRole("option", { name: "No Plan" }));
-      return screen.findByRole("button", { name: "Remove from Plan" });
-    }
-    await choose();
-    expect(
-      screen.getByText("T-KQ1 will no longer appear in Launch."),
-    ).toBeTruthy();
-    expect(save).not.toHaveBeenCalled();
-    const cancel = screen.getByRole("button", { name: "Cancel" });
-    await waitFor(() => expect(document.activeElement).toBe(cancel));
-    fireEvent.click(cancel);
-    await waitFor(() => expect(document.activeElement).toBe(property));
-    expect(save).not.toHaveBeenCalled();
-
-    fireEvent.click(await choose());
+    fireEvent.click(property);
+    fireEvent.click(await screen.findByRole("option", { name: "No Plan" }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(property.isConnected).toBe(true);
     fail = false;
-    fireEvent.click(screen.getByRole("button", { name: "Remove from Plan" }));
+    // The picker stays open on a failure, so the same choice is one press away.
+    fireEvent.click(screen.getByRole("option", { name: "No Plan" }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(property.isConnected).toBe(false));
   },
@@ -935,6 +921,39 @@ test("the context line reads Status, Project / Plan, blockers, subtickets, tags,
     "Evidence…",
     "File…",
     "Document…",
+  ]);
+});
+
+test("finished blockers fold into one row while others are open", async () => {
+  const blocker = (reference: string, status: string) => ({
+    reference,
+    title: { text: `Work on ${reference}` },
+    status,
+    trashed: false,
+    unresolved: status !== "Done",
+  });
+  prerequisites = [
+    blocker("T-KQ3", "Done"),
+    blocker("T-KQ4", "Todo"),
+    blocker("T-KQ5", "Done"),
+  ];
+  renderDetails();
+  const context = screen.getByRole("group", { name: "Ticket properties" });
+  fireEvent.click(
+    await within(context).findByRole("button", { name: "Blocked by T-KQ4" }),
+  );
+  const dialog = await screen.findByRole("dialog", { name: "Blockers" });
+  const items = () =>
+    within(dialog)
+      .getAllByRole("listitem")
+      .map((item) => item.textContent);
+  expect(items()).toEqual(["T-KQ4 Work on T-KQ4 · Todo", "2 done"]);
+  fireEvent.click(within(dialog).getByRole("button", { name: "2 done" }));
+  expect(items()).toEqual([
+    "T-KQ4 Work on T-KQ4 · Todo",
+    "2 done",
+    "T-KQ3 Work on T-KQ3 · Done",
+    "T-KQ5 Work on T-KQ5 · Done",
   ]);
 });
 

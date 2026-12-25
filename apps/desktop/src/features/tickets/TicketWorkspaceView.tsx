@@ -449,7 +449,7 @@ export function TicketWorkspaceView({
       if (dependenciesOpen) {
         // The Flow keeps its own selection: focus goes back to that card.
         workspaceRef.current
-          ?.querySelector<HTMLElement>('.plan-flow [aria-pressed="true"]')
+          ?.querySelector<HTMLElement>('.plan-map-card[aria-pressed="true"]')
           ?.focus({ preventScroll: true });
       } else if (overviewPlan) {
         const row = reference
@@ -1069,7 +1069,7 @@ export function TicketWorkspaceView({
       document.activeElement === document.body
     ) {
       workspaceRef.current
-        ?.querySelector<HTMLElement>('.plan-flow [aria-pressed="true"]')
+        ?.querySelector<HTMLElement>('.plan-map-card[aria-pressed="true"]')
         ?.focus({ preventScroll: true });
     }
   }, [
@@ -1580,6 +1580,7 @@ export function TicketWorkspaceView({
             <PlanDetailsSidebar
               plan={scopedPlan}
               view={planState.view}
+              failed={Boolean(planState.loadError)}
               showLatestUpdate={!overviewPlan}
               onOpenFile={openPlanAttachmentInTabs}
               onOpenTicket={openTicketFromPlan}

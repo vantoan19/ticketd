@@ -157,7 +157,7 @@ export function PlanSteps({
       {folds && (
         <li data-fold="" data-done="">
           <CircleCheck size={14} aria-hidden />
-          {/* A plain button: the design draws the words as the target. */}
+          {/* A plain button, so the words are the target and keep the row's type. */}
           <button
             type="button"
             aria-expanded={unfolded}

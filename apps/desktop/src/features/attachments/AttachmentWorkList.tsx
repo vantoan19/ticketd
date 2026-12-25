@@ -1,9 +1,4 @@
-import {
-  useDeferredValue,
-  useLayoutEffect,
-  useState,
-  type ReactNode,
-} from "react";
+import { useDeferredValue, useLayoutEffect, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { GroupHeader, PagedGroupBody } from "@/components/ui/grouped-list";
 import type { GroupedListItemProps } from "@/components/ui/use-grouped-list";
@@ -25,49 +20,12 @@ function firstScreen(groups: WorkView["groups"]): WorkView["groups"] {
     if (room <= 0) return [];
     room -= 1;
     if (!group.open) return [group];
-    const entries = group.entries.slice(0, room);
-    room -= entries.length;
-    return [{ ...group, entries }];
+    const shown = group.shown.slice(0, room);
+    room -= shown.length;
+    const truncated = shown.length < group.shown.length;
+    return [{ ...group, shown, more: truncated ? null : group.more }];
   });
 }
-
-/** A Plan shows its first rows, then one line with the number of files left. */
-const FIRST = 8;
-
-function filesIn(entry: AttachmentListEntry) {
-  if (!("id" in entry)) return 1;
-  return entry.compact ? entry.compact.members.length : entry.files.length;
-}
-
-function FoldedRows({
-  entries,
-  render,
-}: {
-  entries: readonly AttachmentListEntry[];
-  render: (entries: readonly AttachmentListEntry[]) => ReactNode;
-}) {
-  const [all, setAll] = useState(false);
-  if (entries.length <= FIRST + 1) return render(entries);
-  const left = entries
-    .slice(FIRST)
-    .reduce((sum, entry) => sum + filesIn(entry), 0);
-  return (
-    <>
-      {render(all ? entries : entries.slice(0, FIRST))}
-      <div className="attachment-more">
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-expanded={all}
-          onClick={() => setAll(!all)}
-        >
-          {all ? "Show fewer" : `Show ${left.toLocaleString("en-US")} more`}
-        </Button>
-      </div>
-    </>
-  );
-}
-
 export function AttachmentWorkList({
   view,
   item,
@@ -97,7 +55,8 @@ export function AttachmentWorkList({
   const groups = complete ? view.groups : firstScreen(view.groups);
   return (
     <>
-      {groups.map(({ plan, id, open, count, entries, folded_count }) => {
+      {groups.map((group) => {
+        const { plan, id, open, count, shown, more, folded_count } = group;
         const label = plan?.name ?? "Open tickets";
         return (
           <section
@@ -115,10 +74,23 @@ export function AttachmentWorkList({
             />
             {open &&
               (folded_count === undefined ? (
-                <FoldedRows
-                  entries={entries}
-                  render={(shown) => renderRows(shown, label)}
-                />
+                <>
+                  {renderRows(shown, label)}
+                  {more && (
+                    <div className="attachment-more">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-expanded={more.all}
+                        onClick={() => view.toggleWhole(id)}
+                      >
+                        {more.all
+                          ? "Show fewer"
+                          : `Show ${more.left.toLocaleString("en-US")} more`}
+                      </Button>
+                    </div>
+                  )}
+                </>
               ) : view.failure ? null : (
                 <div data-loading-file-rows="">
                   <FilesListLoading count={2} label={`Loading ${label}`} />

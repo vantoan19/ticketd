@@ -1644,7 +1644,17 @@ export function AttachmentPreviewPane({
         preview={preview}
         sidePanel={
           details.shown ? (
-            <PreviewDetails preview={preview} onClose={details.toggle} />
+            <PreviewDetails
+              preview={preview}
+              onClose={() => {
+                // The X goes with the panel: hand focus back so the file's keys keep working.
+                const opener = paneRef.current?.querySelector<HTMLElement>(
+                  `button[aria-keyshortcuts="${ariaKeyShortcuts("attachments-details")}"]`,
+                );
+                (opener ?? heading.current)?.focus({ preventScroll: true });
+                details.toggle();
+              }}
+            />
           ) : null
         }
         renaming={renaming}

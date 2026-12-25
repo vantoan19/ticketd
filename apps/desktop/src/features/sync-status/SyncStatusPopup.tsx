@@ -331,6 +331,12 @@ export function SyncStatusPopup({
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           popup.current?.focus();
+          // The card opens on the first problem from the top. A narrow window
+          // keeps the list, which the card would cover.
+          const problem = rows.find(
+            (row) => row.urgency === "attention" && row.card,
+          );
+          if (!narrow && problem) setActiveId(problem.id);
         }}
         onEscapeKeyDown={(event) => {
           if (!isInside(card.current, document.activeElement)) return;

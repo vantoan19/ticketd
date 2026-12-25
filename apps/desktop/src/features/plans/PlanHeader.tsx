@@ -462,23 +462,16 @@ export function PlanHeader({
                           onOpenGraph: () => openGraph(plan.id),
                         }),
                         extra: controls && (
-                          <>
-                            {controls && (
-                              <DropdownMenuItem
-                                onSelect={() => {
-                                  afterMenu.current = "options";
-                                  onShowTicketView();
-                                  setOptionsOpen(true);
-                                }}
-                              >
-                                <DesktopIcon
-                                  name="SlidersHorizontal"
-                                  size={14}
-                                />
-                                Filter and display…
-                              </DropdownMenuItem>
-                            )}
-                          </>
+                          <DropdownMenuItem
+                            onSelect={() => {
+                              afterMenu.current = "options";
+                              onShowTicketView();
+                              setOptionsOpen(true);
+                            }}
+                          >
+                            <DesktopIcon name="SlidersHorizontal" size={14} />
+                            Filter and display…
+                          </DropdownMenuItem>
                         ),
                         rename: {
                           disabled: pending,

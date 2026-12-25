@@ -116,14 +116,14 @@ import {
 import { useRecordSyncState } from "@/features/sync/record-sync";
 import "./documents.css";
 
+// Its Markdown reader is the editor's, loaded only when two versions are compared.
+const CompareDialog = lazy(() => import("./CompareDialog"));
+
 /**
  * A Document reads in the workspace; Capture uses the shared shell's floating
  * card variant. Save state stays in the header, context in the footer, and a
  * failed save keeps the same editor and recovery decisions in place.
  */
-// Its Markdown reader is the editor's, loaded only when two versions are compared.
-const CompareDialog = lazy(() => import("./CompareDialog"));
-
 function DocumentSurface({
   capture,
   compact = false,
@@ -1065,7 +1065,7 @@ function RecoveredDocumentEditor({
     // Links change when other Documents or tickets are edited, not only this one.
     refreshLinksRef.current();
     const polled = id.current;
-    void documents
+    return documents
       .version(polled)
       .then(async (version) => {
         // Only fetch the body when the stored Document actually changed.
@@ -2341,7 +2341,10 @@ function RecoveredDocumentEditor({
           id={reader.id}
           subtitle={heading}
           onClose={() => setHistoryOpen(false)}
-          onRestored={refreshStored}
+          // Their own restore is not news to them.
+          onRestored={() =>
+            void refreshStored()?.then(() => setOpenedBody(null))
+          }
         />
       )}
       {sideDetails && (
@@ -2409,7 +2412,10 @@ function RecoveredDocumentEditor({
           }}
         >
           {(linkedPlans.length > 0 || linkedTickets.length > 0) && (
-            <section aria-label="Linked" className="document-rail-linked">
+            <section
+              aria-label="Linked"
+              className="document-rail-linked q-scroll"
+            >
               <h2>Linked</h2>
               <LinkedItems
                 limited
@@ -2438,11 +2444,18 @@ function RecoveredDocumentEditor({
             >
               Next change
             </Button>
+            <IconButton
+              label="Dismiss changes"
+              size="icon-compact"
+              onClick={() => setOpenedBody(null)}
+            >
+              <DesktopIcon name="X" />
+            </IconButton>
           </div>
         </div>
       )}
       <div
-        className="document-main"
+        className="document-main q-scroll"
         ref={setScroller}
         data-rail={
           (!compact && railRoom && !sideDetails && scroller) || undefined
