@@ -54,6 +54,7 @@
         "brief": {
           "source": "main_agent"
         },
+        "background": true,
         "capabilities": {
           "brief": false,
           "text": true,
@@ -82,6 +83,7 @@
         "brief": {
           "source": "sub_agent"
         },
+        "background": true,
         "capabilities": {
           "brief": false,
           "text": true,

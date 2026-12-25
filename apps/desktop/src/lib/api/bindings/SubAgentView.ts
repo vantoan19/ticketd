@@ -28,4 +28,8 @@ detail?: string,
 /**
  * The finished sub-agent's last complete answer, when reported.
  */
-result?: string, started_at: string, ended_at?: string, runs: number, current_step?: string, steps_count: number, files_changed: number, usage?: SubAgentUsage, brief?: BriefView, capabilities: SubAgentCapabilities, linked_tickets: Array<SubAgentLinkedTicket>, };
+result?: string, started_at: string, ended_at?: string, runs: number, current_step?: string, steps_count: number, files_changed: number, usage?: SubAgentUsage, brief?: BriefView,
+/**
+ * Whether it runs in the background (so the main agent can keep working beside it).
+ */
+background: boolean, capabilities: SubAgentCapabilities, linked_tickets: Array<SubAgentLinkedTicket>, };

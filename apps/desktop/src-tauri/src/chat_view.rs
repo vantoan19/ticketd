@@ -823,6 +823,9 @@ pub struct SubAgentView {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub brief: Option<BriefView>,
+    /// Whether it runs in the background (so the main agent can keep working beside it).
+    #[serde(default)]
+    pub background: bool,
     pub capabilities: SubAgentCapabilities,
     #[serde(default)]
     pub linked_tickets: Vec<SubAgentLinkedTicket>,
@@ -3007,6 +3010,7 @@ fn sub_agent_view(
                 "main_agent"
             },
         }),
+        background: record.background,
         capabilities,
         linked_tickets: linked_tickets.to_vec(),
     })
@@ -7549,6 +7553,13 @@ mod tests {
             // While the turn that started them still runs, it is the turn that works.
             let no_turn = (running > 0 && name != "in_turn").then_some(false);
             assert_eq!(state.turn_running, no_turn, "{name}");
+            // SubAgentView exposes background so the UI keeps "Working for…" while background sub-agents run in-turn.
+            let backgrounds: Vec<bool> = state
+                .sub_agents
+                .iter()
+                .map(|agent| agent.background)
+                .collect();
+            assert_eq!(backgrounds, vec![true, true, true], "{name}");
         }
     }
 

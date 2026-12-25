@@ -1242,7 +1242,7 @@ export function turnStatus(
   // Work goes on after the reply: said once, never each sub-agent's start or end.
   if (isLive(chat) && chat.turn_running === false && chat.sub_agents) {
     const n = runningAgents({ sub_agents: chat.sub_agents });
-    if (n > 0) return `${n} ${n === 1 ? "sub-agent" : "sub-agents"} running`;
+    if (n > 0) return `${n} ${n === 1 ? "sub-agent" : "sub-agents"} working`;
   }
   if (chat.activity === "working") return "Working";
   if (chat.activity === "waiting") return "Waiting for you";

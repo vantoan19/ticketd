@@ -269,7 +269,7 @@ test("sub-agents, background tasks and the Plan have one pill each above the com
   ).toBeTruthy();
   expect(running.classList.contains("chat-running")).toBe(true);
   const strip = within(running).getByRole("button", {
-    name: "2 sub-agents running",
+    name: "2 sub-agents working",
   });
   const taskPill = within(running).getByRole("button", {
     name: /Watch the deploy log/,
