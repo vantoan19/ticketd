@@ -85,8 +85,8 @@ function WorktreeChoices({
   return (
     <DropdownMenuGroup aria-label={label}>
       <GroupLabel count={worktrees.length}>{label}</GroupLabel>
-      {worktrees
-        .toSorted((a, b) => lastUse(a) - lastUse(b))
+      {[...worktrees]
+        .sort((a, b) => lastUse(a) - lastUse(b))
         .map((worktree) => {
           const shown = withoutVerbatim(worktree.path);
           return (
