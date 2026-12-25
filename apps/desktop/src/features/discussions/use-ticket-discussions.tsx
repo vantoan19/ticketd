@@ -53,7 +53,7 @@ export function useTicketDiscussions({
     [comment, ticketId],
   );
   const whole = openWhole && (
-    <Button type="button" variant="paper" size="control" onClick={openWhole}>
+    <Button type="button" variant="edge" size="control" onClick={openWhole}>
       <DesktopIcon name="MessageSquare" />
       Discuss whole Ticket
     </Button>

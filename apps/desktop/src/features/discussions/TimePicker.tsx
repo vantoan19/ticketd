@@ -37,7 +37,7 @@ export function TimePicker({
   };
   return (
     <div className="document-discussions-target">
-      <Button type="button" variant="paper" size="control" onClick={pick}>
+      <Button type="button" variant="edge" size="control" onClick={pick}>
         <DesktopIcon name="MapPin" />
         Use current time
       </Button>
@@ -46,7 +46,7 @@ export function TimePicker({
           <span className="document-discussion-author">
             At {formatTime(value)}
           </span>
-          <Button type="button" variant="paper" size="control" onClick={end}>
+          <Button type="button" variant="edge" size="control" onClick={end}>
             End range here
           </Button>
           <IconButton

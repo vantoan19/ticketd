@@ -27,6 +27,7 @@ export function MoveDialog({
       open={open}
       onOpenChange={onOpenChange}
       title="Move discussion"
+      variant="centered"
       size="sm"
       primaryLabel="Attach here"
       blockedReason={selection ? null : "Select the new text first."}
@@ -34,7 +35,7 @@ export function MoveDialog({
       footerLeading={
         <Button
           type="button"
-          variant="ghost"
+          variant="ghost-foreground"
           size="control"
           onClick={() => void move(null)}
         >

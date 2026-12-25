@@ -197,7 +197,7 @@ export function usePreviewPlaces({
         <div className="document-discussions-target">
           <Button
             type="button"
-            variant="paper"
+            variant="edge"
             size="control"
             aria-pressed={picking}
             onClick={() => {

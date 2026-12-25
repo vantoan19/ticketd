@@ -264,7 +264,7 @@ export function useFileDiscussions({
   const pickRegion = picture && (
     <Button
       type="button"
-      variant="paper"
+      variant="edge"
       size="control"
       aria-pressed={picking}
       onClick={() => setPicking(!picking)}
@@ -293,7 +293,7 @@ export function useFileDiscussions({
             onViewRevision && (
               <Button
                 type="button"
-                variant="paper"
+                variant="edge"
                 size="control"
                 onClick={() => {
                   if (pinned.revision_id) onViewRevision(pinned.revision_id);
@@ -308,7 +308,7 @@ export function useFileDiscussions({
               {preview.controls}
               <Button
                 type="button"
-                variant="paper"
+                variant="edge"
                 size="control"
                 disabled={!to}
                 title={

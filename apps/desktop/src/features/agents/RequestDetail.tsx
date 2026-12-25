@@ -300,7 +300,7 @@ function Approval({
         {request.options.map((option) => (
           <Button
             key={option.id}
-            variant={option === primary ? "default" : "paper"}
+            variant={option === primary ? "default" : "edge"}
             size="sm"
             busy={sending !== null}
             onClick={() => submit({ option_id: option.id })}
