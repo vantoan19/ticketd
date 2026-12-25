@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Cloud, Cylinder, ExternalLink, RefreshCw, Unlink } from "lucide-react";
+import { ExternalLink, Unlink } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { ChoiceTile, ChoiceTiles } from "@/components/ui/choice-tiles";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { FieldError } from "@/components/ui/field";
@@ -175,7 +176,11 @@ function StatusRow({ status }: { status: SyncStatus }) {
         <SettingsRow
           leading={
             <SettingsRowTile>
-              {s3 ? <Cylinder size={20} /> : <Cloud size={20} />}
+              {s3 ? (
+                <DesktopIcon name="Database" size={18} />
+              ) : (
+                <DesktopIcon name="Cloud" size={18} />
+              )}
             </SettingsRowTile>
           }
           title={<StatusLabel tone={row.tone}>{row.label}</StatusLabel>}
@@ -593,7 +598,7 @@ function Options({
                   void check.run(syncApi.syncNow, "check for changes")
                 }
               >
-                <RefreshCw aria-hidden="true" />
+                <DesktopIcon name="RefreshCw" size="inherit" />
                 {check.busy ? "Checking…" : "Check now"}
               </Button>
             </SavedField>

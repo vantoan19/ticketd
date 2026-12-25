@@ -8,8 +8,8 @@
 .diff-stage-path,
 .diff-stage-stats {
   font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
   font-variant-numeric: tabular-nums;
 }
 
@@ -128,4 +128,12 @@
   line-height: var(--text-meta-line);
   font-variant-numeric: tabular-nums;
   font-weight: 400;
+}
+
+.diff-line-row,
+.diff-file-header,
+.diff-hunk-header,
+.diff-no-newline {
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
 }

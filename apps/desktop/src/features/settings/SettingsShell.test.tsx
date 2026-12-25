@@ -204,7 +204,7 @@ test("every page opens with its title and one job line, and no page says changes
   render(<Settings />);
   await act(async () => {});
   const jobs: [string, string][] = [
-    ["Appearance", "How ticketd looks on this computer."],
+    ["Appearance", "Choose a theme and how tickets open on this computer."],
     ["Attention", "What reaches your Inbox, and when ticketd notifies you."],
     [
       "Terminal",
@@ -529,6 +529,40 @@ test("Settings leaves Cmd+F to the focused dialog", async () => {
   expect(document.activeElement).toBe(editor);
 });
 
+test("the narrow Settings search shows results in its sheet until the user opens one", async () => {
+  onPlatform("Win32");
+  vi.spyOn(window, "matchMedia").mockImplementation(
+    (query: string) =>
+      ({
+        matches: query === "(max-width: 767px)",
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }) as unknown as MediaQueryList,
+  );
+  render(<Settings initial="about" />);
+  await act(async () => {});
+  fireEvent.keyDown(window, { key: "f", ctrlKey: true });
+  const sheet = await screen.findByRole("dialog", { name: "Settings" });
+  fireEvent.change(field(), { target: { value: "unmatchable" } });
+  expect(await within(sheet).findByText("No results.")).toBeTruthy();
+  fireEvent.keyDown(field(), { key: "Enter" });
+  expect(field()).toBeTruthy();
+  fireEvent.keyDown(field(), { key: "Escape" });
+  expect(field()).toHaveProperty("value", "");
+  expect(within(sheet).getByRole("button", { name: "About" })).toBeTruthy();
+  fireEvent.change(field(), { target: { value: "ticket" } });
+  const appearance = await within(sheet).findByRole("link", {
+    name: /Open tickets.*Appearance/,
+  });
+  fireEvent.click(appearance);
+  expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
+  await screen.findByRole("heading", { level: 1, name: "Appearance" });
+  await vi.waitFor(() =>
+    expect(found()?.textContent).toContain("Open tickets"),
+  );
+});
+
 test("typing in the search field shows the results in place of the page and selects no entry", async () => {
   render(<Settings initial="about" />);
   await act(async () => {});
@@ -651,12 +685,13 @@ test("clearing the search field returns to the page the search came from", async
   await screen.findByRole("heading", { level: 1, name: "Attention" });
 });
 
-test("the search field has no clear button; Escape is the way out", async () => {
+test("the search field can be cleared with a button", async () => {
   render(<Settings initial="attention" />);
   await act(async () => {});
   fireEvent.change(field(), { target: { value: "backup" } });
   await screen.findByRole("heading", { name: /settings? match/ });
-  expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  expect((field() as HTMLInputElement).value).toBe("");
 });
 
 test("SettingsNav truncates a long Back to origin label on one line", () => {

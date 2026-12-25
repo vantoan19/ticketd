@@ -8,6 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { setPreference } from "@/lib/preferences";
 import { Visibility } from "@/lib/workspace-reads";
@@ -106,7 +107,7 @@ const summary = {
   updated_at: memberChangedAt,
   latest_activity_at: memberChangedAt,
 };
-test("a Plan row shows progress and nonzero status words instead of its purpose", async () => {
+test("a Plan row shows purpose, progress and nonzero status words", async () => {
   bridge.invoke.mockImplementation(async (command: string) => {
     if (command === "show_plan")
       return {
@@ -120,14 +121,14 @@ test("a Plan row shows progress and nonzero status words instead of its purpose"
   const open = vi.fn();
   list(false, [launch], { onOpen: open });
   const rows = await screen.findByRole("list", { name: "Active Plans" });
-  expect(await within(rows).findByText("3 of 5")).toBeTruthy();
+  expect(await within(rows).findByText("3 of 5 done")).toBeTruthy();
   expect(within(rows).getByText("1 in review · 1 ready")).toBeTruthy();
-  expect(within(rows).queryByText(launch.purpose)).toBeNull();
+  expect(within(rows).getByText(launch.purpose)).toBeTruthy();
   const row = within(rows).getByRole("button", {
     name: "Open Plan Launch",
     description: /Needs attention.*1 in review · 1 ready/i,
   });
-  expect(row.textContent?.trim()).toBe("Open plan");
+  expect(row.textContent?.trim()).toBe("");
   const footer = row.closest('[data-slot="card-footer"]');
   expect(footer?.querySelector("time")).toMatchObject({
     dateTime: memberChangedAt,
@@ -155,6 +156,30 @@ test("New Plan names the Plan in a dialog, then opens it", async () => {
   fireEvent.click(create);
   await waitFor(() => expect(open).toHaveBeenCalledWith("new"));
   expect(bridge.invoke).toHaveBeenCalledWith("create_plan", { name: "Docs" });
+});
+
+test("arrow keys move between Plan cards and Enter opens the focused Plan", async () => {
+  const docs = { ...launch, id: "docs", name: "Docs" };
+  bridge.invoke.mockImplementation(
+    async (command: string, args: { id: string }) =>
+      command === "show_plan"
+        ? { plan: args.id === launch.id ? launch : docs, counts, members: [] }
+        : null,
+  );
+  const open = vi.fn();
+  const user = userEvent.setup();
+  list(false, [launch, docs], { onOpen: open });
+  const first = await screen.findByRole("button", { name: "Open Plan Launch" });
+  const second = screen.getByRole("button", { name: "Open Plan Docs" });
+
+  first.focus();
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(second);
+  await user.keyboard("{ArrowDown}{ArrowUp}");
+  expect(document.activeElement).toBe(first);
+  expect(open).not.toHaveBeenCalled();
+  await user.keyboard("{ArrowDown}{Enter}");
+  expect(open.mock.calls).toEqual([[docs.id]]);
 });
 
 test("reactivating an archived Plan says so and offers Undo", async () => {
@@ -375,7 +400,7 @@ test("Plan row loading shows progress once ready and a failed refresh keeps the 
     });
     expect(screen.getByText("Couldn't load Plan details.")).toBeTruthy();
     expect(screen.getByText("1 in review")).toBeTruthy();
-    expect(screen.getByText("0 of 1")).toBeTruthy();
+    expect(screen.getByText("0 of 1 done")).toBeTruthy();
     const failedReads = bridge.invoke.mock.calls.length;
     page.rerender(plansPage(false, plans, {}, signal, true));
     page.rerender(plansPage(false, plans, {}, signal));

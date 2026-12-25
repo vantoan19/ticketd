@@ -9,23 +9,14 @@ import {
   useState,
 } from "react";
 import {
-  ArrowLeft,
-  Bell,
-  Bot,
   CircleStop,
   Clock,
   Copy,
-  Ellipsis,
-  Maximize2,
-  Minimize2,
   Pencil,
   Play,
-  Split,
-  SquarePen,
   Trash2,
   Unlink,
-  X,
-} from "lucide-react";
+} from "@/lib/icons";
 import {
   Alert,
   AlertActions,
@@ -33,6 +24,7 @@ import {
   AlertTitle,
 } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureState } from "@/components/ui/failure-alert";
 import {
@@ -598,7 +590,7 @@ export function AutomationEditor({
       <StepPanel
         key={step.id}
         title="Run agent"
-        icon={<Bot size={16} aria-hidden />}
+        icon={<DesktopIcon name="Bot" />}
         onClose={closePanel}
         onDelete={() => setDeletingStep(step.id)}
       >
@@ -618,12 +610,27 @@ export function AutomationEditor({
           }}
           onFail={onFail}
         />
+        <div className="flow-panel-section auto-recovery">
+          <span aria-hidden="true">Failure path</span>
+          <Switch
+            aria-label="Failure path"
+            size="compact"
+            aria-describedby={`${headingId}-failure-path`}
+            checked={stepPaths(step).on_failure != null}
+            onCheckedChange={(on) => setFailurePath(step.id, on)}
+          />
+          <p id={`${headingId}-failure-path`} className="flow-panel-note">
+            {stepPaths(step).on_failure != null
+              ? "Steps on this path run only if the agent step fails."
+              : "A failure stops the run and asks for your attention."}
+          </p>
+        </div>
       </StepPanel>
     ) : step?.kind === "change_ticket" ? (
       <StepPanel
         key={step.id}
         title="Change ticket"
-        icon={<SquarePen size={16} aria-hidden />}
+        icon={<DesktopIcon name="SquarePen" />}
         onClose={closePanel}
         onDelete={() => setDeletingStep(step.id)}
       >
@@ -637,7 +644,7 @@ export function AutomationEditor({
       <StepPanel
         key={step.id}
         title="Notify me"
-        icon={<Bell size={16} aria-hidden />}
+        icon={<DesktopIcon name="Bell" />}
         onClose={closePanel}
         onDelete={() => setDeletingStep(step.id)}
       >
@@ -660,7 +667,7 @@ export function AutomationEditor({
       <StepPanel
         key={step.id}
         title="If"
-        icon={<Split size={16} aria-hidden />}
+        icon={<DesktopIcon name="Split" />}
         onClose={closePanel}
         onDelete={() => setDeletingStep(step.id)}
       >
@@ -675,7 +682,8 @@ export function AutomationEditor({
   return (
     <section
       ref={section}
-      className="ticket-detail chat-pane"
+      className="ticket-detail chat-pane auto-editor"
+      data-management-pane="automation"
       aria-labelledby={headingId}
       onBlur={commit}
     >
@@ -683,7 +691,7 @@ export function AutomationEditor({
         <div className="detail-title-group">
           {single && (
             <IconButton label="Back to Automations" onClick={onReturn}>
-              <ArrowLeft aria-hidden />
+              <DesktopIcon name="ArrowLeft" />
             </IconButton>
           )}
           <h2 id={headingId} className="chat-head-title" tabIndex={-1}>
@@ -733,6 +741,7 @@ export function AutomationEditor({
             <label className="auto-on">
               <Switch
                 aria-label="On for this desktop"
+                size="compact"
                 {...(left > 0 && { "aria-describedby": `${headingId}-left` })}
                 ref={onSwitch}
                 checked={automation.enabled}
@@ -752,7 +761,7 @@ export function AutomationEditor({
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <IconButton label="Automation actions">
-                <Ellipsis aria-hidden />
+                <DesktopIcon name="Ellipsis" />
               </IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" aria-label="Automation actions">
@@ -777,17 +786,17 @@ export function AutomationEditor({
           </DropdownMenu>
           {expanded ? (
             <IconButton label="Show beside the list" onClick={onReturn}>
-              <Minimize2 aria-hidden />
+              <DesktopIcon name="Minimize2" />
             </IconButton>
           ) : (
             !single && (
               <IconButton label="Expand Automation" onClick={onExpand}>
-                <Maximize2 aria-hidden />
+                <DesktopIcon name="Maximize2" />
               </IconButton>
             )
           )}
           <IconButton label="Close Automation" onClick={onClose}>
-            <X aria-hidden />
+            <DesktopIcon name="X" />
           </IconButton>
         </div>
       </div>

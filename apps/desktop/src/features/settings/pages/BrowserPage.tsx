@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Trash2, X } from "lucide-react";
+import { Trash2, X } from "@/features/settings/icons";
 import { Button } from "@/components/ui/button";
 import { ChoiceTile, ChoiceTiles } from "@/components/ui/choice-tiles";
 import { IconButton } from "@/components/ui/icon-button";
@@ -229,7 +229,12 @@ export function BrowserPage({
           </p>
         ) : (
           sites.map(([host, list]) => (
-            <SettingsSection key={host} title={host} level={3}>
+            <SettingsSection
+              key={host}
+              className="browser-site"
+              title={host}
+              level={3}
+            >
               <SettingsList>
                 {list.map((decision) => (
                   <SettingsRow

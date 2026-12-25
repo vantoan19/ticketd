@@ -1,5 +1,6 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useId, useRef, useState } from "react";
-import { Plus, RefreshCw, Unlink } from "lucide-react";
+import { Plus, RefreshCw, Unlink } from "@/features/settings/icons";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
@@ -35,6 +36,7 @@ export function GithubRepositories({
   onChanged: () => void;
   projectSetup?: {
     repository: string;
+    projectId: string;
     onSaved: () => void;
     onCancel: () => void;
   };
@@ -46,6 +48,11 @@ export function GithubRepositories({
   const projectHostState = hosts.find(
     ({ host }) => host.toLowerCase() === projectHost,
   )?.state;
+  const projectSite = integration.project_sites_without_rules?.find(
+    ({ project, host }) =>
+      project.id === projectSetup?.projectId &&
+      host.toLowerCase() === projectHost,
+  );
   const addingForProject =
     !!projectSetup && (!projectHostState || projectHostState === "connected");
   const [editing, setEditing] = useState<string | null>(null);
@@ -80,7 +87,7 @@ export function GithubRepositories({
       className="github-repositories"
       caption={
         last
-          ? `Refreshed ${relativeDateTime(last, now)}, then every 5 minutes while ticketd is open.`
+          ? `Refreshed ${relativeDateTime(last, now)}. Checks every 5 minutes while ticketd is open.`
           : repositories.length || integration.has_tracked_tickets
             ? "Refreshes every 5 minutes while ticketd is open."
             : "No repositories added."
@@ -119,6 +126,7 @@ export function GithubRepositories({
               key={repository.repository}
               repository={repository}
               activeLogin={repository.project_login ?? host?.login}
+              host={host}
               editing={editing === repository.repository}
               now={now}
               onToggle={() =>
@@ -160,9 +168,7 @@ export function GithubRepositories({
               disabled={!!projectSetup && !addingForProject}
               onClick={() => setAdding(true)}
             >
-              <span className="text-(length:--text-meta) font-normal">
-                Add a repository
-              </span>
+              Add a repository
             </button>
           }
         />
@@ -183,6 +189,7 @@ export function GithubRepositories({
           knownRepositories={repositories}
           knownHosts={hosts}
           {...(projectSetup && { initialRepository: projectSetup.repository })}
+          {...(projectSite && { projectSite })}
           onCancel={() => {
             setAdding(false);
             projectSetup?.onCancel();
@@ -214,6 +221,7 @@ export function GithubRepositories({
 function RepositoryRow({
   repository,
   activeLogin,
+  host,
   editing,
   now,
   onToggle,
@@ -222,6 +230,7 @@ function RepositoryRow({
 }: {
   repository: GithubRepository;
   activeLogin: string | null | undefined;
+  host: GithubIntegration["hosts"][number] | undefined;
   editing: boolean;
   now: number;
   onToggle: () => void;
@@ -239,6 +248,12 @@ function RepositoryRow({
   return (
     <>
       <SettingsRow
+        className="github-repository-row"
+        leading={
+          <span className="github-add-icon github-row-chevron">
+            <DesktopIcon name="ChevronRight" />
+          </span>
+        }
         title={
           <button
             ref={toggle}
@@ -281,6 +296,7 @@ function RepositoryRow({
           <GithubRepositoryEditor
             repository={repository}
             knownRepositories={[]}
+            knownHosts={host ? [host] : []}
             returnFocus={toggle}
             onSavingChange={setSaving}
             onCancel={() => closeEditor(onToggle)}

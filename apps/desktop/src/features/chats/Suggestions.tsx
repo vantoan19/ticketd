@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Inbox } from "lucide-react";
+import { Inbox } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { Item } from "@/components/ui/item";
 import { Reference } from "@/components/ui/reference";

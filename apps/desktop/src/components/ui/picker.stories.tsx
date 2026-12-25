@@ -101,7 +101,7 @@ const meta = {
       },
     },
   },
-  args: { disabled: false, stacked: true, tiles: "default" },
+  args: { disabled: false, stacked: true, tiles: "rows" },
   argTypes: {
     tiles: { control: "radio", options: ["default", "preview", "rows"] },
   },
@@ -130,7 +130,7 @@ export const CustomSelect: Story = {
     <div className="flex w-72 max-w-full items-center justify-between gap-3 text-sm">
       <span>Frequency</span>
       <Select defaultValue="weekly" disabled={disabled}>
-        <SelectTrigger aria-label="Frequency" size="sm" variant="ghost">
+        <SelectTrigger aria-label="Frequency" size="compact" variant="ghost">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>

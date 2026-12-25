@@ -4,7 +4,7 @@
  * what pins it.
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { X } from "lucide-react";
+import { X } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import type { HtmlPlacing } from "@/features/attachments/HtmlStage";

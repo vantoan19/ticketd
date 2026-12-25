@@ -1,3 +1,4 @@
+import { MidName } from "@/features/chats/MidName";
 import {
   useCallback,
   useImperativeHandle,
@@ -7,13 +8,23 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { AtSign, File, Paperclip, RotateCcw, Square, X } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  AtSign,
+  TriangleAlert,
+  File,
+  LoaderCircle,
+  Paperclip,
+  RotateCcw,
+  Square,
+  X,
+} from "@/lib/icons";
+import { formatSize } from "@/features/attachments/format-size";
 import { IconButton } from "@/components/ui/icon-button";
 import type { LinkRef } from "@/features/chats/client";
 import { linksOf, type Token } from "@/features/chats/composer-mentions";
@@ -52,6 +63,28 @@ type Submit = (
 ) => Promise<SaveResult>;
 
 const NO_TOKENS: Token[] = [];
+
+function isImage<T extends { state: string }>(
+  item: T,
+): item is T & { state: "ready"; content: ChatAttachmentInput } {
+  return (
+    item.state === "ready" &&
+    (item as T & { content: ChatAttachmentInput }).content.dataUrl.startsWith(
+      "data:image/",
+    )
+  );
+}
+
+/** "PDF · 96 KB": the kind its name says and the size of what will be sent. */
+function fileFacts({ name, dataUrl }: ChatAttachmentInput, size?: number) {
+  const dot = name.lastIndexOf(".");
+  const data = dataUrl.slice(dataUrl.indexOf(",") + 1);
+  const bytes = size ?? Math.floor((data.replace(/=+$/, "").length * 3) / 4);
+  return [
+    ...(dot > 0 ? [name.slice(dot + 1).toUpperCase()] : []),
+    formatSize(bytes),
+  ].join(" · ");
+}
 
 /**
  * The message box and its control row. The send button's word comes from
@@ -387,54 +420,57 @@ export function Composer({
         </div>
       )}
       {items.length > 0 && (
-        <ul
-          className="flex flex-wrap gap-2 px-3 pt-2"
-          aria-label="Message attachments"
-        >
+        <ul className="chat-attachments" aria-label="Message attachments">
           {items.map((item) => (
             <li
               key={item.id}
-              className="flex min-w-0 items-center gap-2 rounded-md border px-2 py-1 text-xs"
+              data-image={isImage(item) ? "" : undefined}
+              data-failed={item.state === "failed" ? "" : undefined}
             >
-              {item.state === "ready" &&
-                (item.content.dataUrl.startsWith("data:image/") ? (
-                  <img
-                    className="h-12 w-16 rounded-sm object-contain"
-                    src={item.content.dataUrl}
-                    alt={item.name}
-                  />
-                ) : (
-                  <File
-                    className="size-4 shrink-0 text-muted-foreground"
-                    aria-hidden
-                  />
-                ))}
-              <span className="truncate">{item.name}</span>
-              {item.state === "capturing" && (
-                <span role="status">Capturing…</span>
+              {isImage(item) ? (
+                <img src={item.content.dataUrl} alt={item.name} />
+              ) : item.state === "capturing" ? (
+                <LoaderCircle className="chat-spin" aria-hidden />
+              ) : item.state === "failed" ? (
+                <TriangleAlert aria-hidden />
+              ) : (
+                <File aria-hidden />
               )}
-              {item.state === "failed" && (
-                <>
-                  <span role="alert">{item.error}</span>
-                  {item.source ? (
-                    <IconButton
-                      type="button"
-                      variant="ghost"
-                      size="icon-compact"
-                      label={`Retry ${item.name}`}
-                      disabled={busy}
-                      onClick={() => {
-                        if (!draft.locked()) attachments.retry(item.id);
-                      }}
-                    >
-                      <RotateCcw aria-hidden />
-                    </IconButton>
-                  ) : item.dropped ? (
-                    <span>Drop the file again to retry.</span>
-                  ) : (
-                    <span>Paste the screenshot again to retry.</span>
+              <span className="chat-attached">
+                <MidName name={item.name} className="chat-attached-name" />
+                <small>
+                  {item.state === "capturing" && (
+                    <span role="status">
+                      {item.size === undefined
+                        ? "Reading…"
+                        : `Reading ${formatSize(item.size)}…`}
+                    </span>
                   )}
-                </>
+                  {item.state === "failed" && (
+                    <span role="alert">{item.error}</span>
+                  )}
+                  {item.state === "failed" &&
+                    !item.source &&
+                    !item.overLimit &&
+                    (item.dropped
+                      ? " Drop the file again to retry."
+                      : " Paste the screenshot again to retry.")}
+                  {item.state === "ready" && fileFacts(item.content, item.size)}
+                </small>
+              </span>
+              {item.state === "failed" && item.source && !item.overLimit && (
+                <IconButton
+                  type="button"
+                  variant="ghost"
+                  size="icon-compact"
+                  label={`Retry ${item.name}`}
+                  disabled={busy}
+                  onClick={() => {
+                    if (!draft.locked()) attachments.retry(item.id);
+                  }}
+                >
+                  <RotateCcw aria-hidden />
+                </IconButton>
               )}
               <IconButton
                 type="button"
@@ -494,6 +530,13 @@ export function Composer({
       <div className="chat-composer-row">
         {leading}
         <div className="chat-composer-end">
+          {items.length > files.length && (
+            <span className="chat-send-wait">
+              {items.length - files.length === 1
+                ? "1 file isn’t ready"
+                : `${items.length - files.length} files aren’t ready`}
+            </span>
+          )}
           {beforeStop}
           {answeredBy && !unavailable && (
             <ContextList

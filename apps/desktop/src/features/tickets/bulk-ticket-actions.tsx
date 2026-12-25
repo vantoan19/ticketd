@@ -8,7 +8,7 @@ import {
   Tag,
   Trash2,
   X,
-} from "lucide-react";
+} from "@/lib/icons";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { useOwnerEndingGuard } from "@/features/tabs/owner-ending";

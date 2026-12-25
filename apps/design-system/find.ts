@@ -86,7 +86,12 @@ function guidance(title: string) {
   return "docs/design/layout-and-motion.md";
 }
 
-type Family = { id: string | null; source: string | null; parts: string[] };
+type Family = {
+  id: string | null;
+  source: string | null;
+  parts: string[];
+  tests?: string[];
+};
 function componentKey(value: string) {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, "");
 }
@@ -103,7 +108,23 @@ export function recommendations(
       row.parts.some((name) => componentKey(name) === key) &&
       entries.some((entry) => entry.id === row.id && approved(entry)),
   );
-  const search = words(query);
+  const partName = family?.parts.find((name) => componentKey(name) === key);
+  const search = words(partName ?? query);
+  const phrase = search.join(" ");
+  // When lookup names a public part, prefer an approved story that explicitly
+  // teaches that part and points to its production source over a usage example.
+  const ownerExample = family?.source
+    ? entries.find(
+        (entry) =>
+          approved(entry) &&
+          entry.tags.includes("source:" + family.source) &&
+          entry.tags.some(
+            (tag) =>
+              tag.startsWith("intent-") &&
+              words(tag.slice(7)).join(" ") === phrase,
+          ),
+      )
+    : undefined;
   const docs = new Map(
     entries
       .filter((entry) => entry.type === "docs")
@@ -116,12 +137,14 @@ export function recommendations(
         .filter((tag) => tag.startsWith("intent-"))
         .map((tag) => tag.slice(7).replaceAll("-", " "));
       const story = sourcePath(importPath);
-      const part = family?.id === id ? family : null;
-      const component = componentPath
-        ? sourcePath(componentPath)
-        : story.startsWith("apps/desktop/")
-          ? story.replace(".stories.tsx", ".tsx")
-          : undefined;
+      const part = (ownerExample?.id ?? family?.id) === id ? family : null;
+      const component =
+        tags.find((tag) => tag.startsWith("source:"))?.slice(7) ??
+        (componentPath
+          ? sourcePath(componentPath)
+          : story.startsWith("apps/desktop/")
+            ? story.replace(".stories.tsx", ".tsx")
+            : undefined);
       const terms = [
         ...title.split("/"),
         name,
@@ -133,14 +156,11 @@ export function recommendations(
       ].filter(Boolean);
       const termsAsWords = terms.map(words);
       const all = termsAsWords.flat();
-      if (
-        !part &&
-        !search.every((token) => all.some((word) => word.startsWith(token)))
-      )
-        return [];
-      const exact = termsAsWords.some(
-        (term) => term.join(" ") === search.join(" "),
+      const matches = search.every((token) =>
+        all.some((word) => word.startsWith(token)),
       );
+      if (!part && !matches) return [];
+      const exact = termsAsWords.some((term) => term.join(" ") === phrase);
       const score = part
         ? 3
         : exact
@@ -149,6 +169,16 @@ export function recommendations(
             ? 1
             : 0;
       const doc = docs.get(title);
+      const checks = [
+        ...new Set([
+          ...tags
+            .filter((tag) => tag.startsWith("check:"))
+            .map((tag) => tag.slice(6)),
+          ...families
+            .filter((row) => row.id === id)
+            .flatMap((row) => row.tests ?? []),
+        ]),
+      ];
       return [
         {
           score,
@@ -163,6 +193,7 @@ export function recommendations(
             docs: doc ? "http://127.0.0.1:6006/?path=/docs/" + doc : undefined,
             story,
             component: part?.source ?? component,
+            checks: checks.length ? checks : undefined,
             guidance: guidance(title),
           },
         },

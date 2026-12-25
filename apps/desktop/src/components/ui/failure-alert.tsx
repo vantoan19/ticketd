@@ -5,7 +5,6 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { Check, ChevronRight, Copy, TriangleAlert } from "lucide-react";
 import { cn } from "cn";
 import {
   Alert,
@@ -14,6 +13,7 @@ import {
   AlertTitle,
 } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   Popover,
@@ -51,6 +51,11 @@ export function FailureDetails({
   const id = useId();
   const { copied, error, copy } = useCopy();
   if (!details) return null;
+  const chevron = (
+    <span className={cn("inline-flex", open && "rotate-90")}>
+      <DesktopIcon name="ChevronRight" size="inherit" />
+    </span>
+  );
   const trigger = iconOnly ? (
     <IconButton
       type="button"
@@ -62,7 +67,7 @@ export function FailureDetails({
         onClick: () => setOpen((value) => !value),
       })}
     >
-      <ChevronRight aria-hidden className={open ? "rotate-90" : undefined} />
+      {chevron}
     </IconButton>
   ) : (
     <Button
@@ -75,7 +80,7 @@ export function FailureDetails({
         onClick: () => setOpen((value) => !value),
       })}
     >
-      <ChevronRight aria-hidden className={open ? "rotate-90" : undefined} />
+      {chevron}
       Details
     </Button>
   );
@@ -108,9 +113,9 @@ export function FailureDetails({
               onClick={() => void copy("Details", details)}
             >
               {copied ? (
-                <Check aria-hidden="true" />
+                <DesktopIcon name="Check" size={14} />
               ) : (
-                <Copy aria-hidden="true" />
+                <DesktopIcon name="Copy" size={14} />
               )}
               {copied ? "Copied" : "Copy details"}
             </Button>
@@ -130,7 +135,11 @@ export function FailureDetails({
             size="sm"
             onClick={() => void copy("Details", details)}
           >
-            {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
+            {copied ? (
+              <DesktopIcon name="Check" size={14} />
+            ) : (
+              <DesktopIcon name="Copy" size={14} />
+            )}
             {copied ? "Copied" : "Copy details"}
           </Button>
           {error && (
@@ -231,7 +240,6 @@ export function FailureAlert({
  * A region that could not load: in place of its content, an alert icon,
  * "Couldn't load {things}", the plain cause, Retry and Details. It never claims
  * the region is empty. `inline` is one caption line for a section or rail row.
- * TODO(R2.1): adopt the shared IconTile once EmptyState gains it.
  */
 export function FailureState({
   failure,
@@ -284,7 +292,7 @@ export function FailureState({
       className={cn("ui-failure-state", className)}
     >
       <span aria-hidden="true" className="ui-failure-state-icon">
-        <TriangleAlert />
+        <DesktopIcon name="TriangleAlert" size={20} />
       </span>
       <p className="ui-failure-state-title">{failure.title}</p>
       <p className="ui-failure-state-sentence">{failure.sentence}</p>

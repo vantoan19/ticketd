@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
-import { ArrowUpRight, MessageSquare, Paperclip } from "lucide-react";
+import { ArrowUpRight, MessageSquare, Paperclip } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
 import { Disclosure } from "@/components/ui/disclosure";
@@ -120,7 +120,11 @@ export function PlanOverviewSections({
     },
   ];
   const rows = (items: readonly WorkItem[]) => (
-    <ul className="plan-overview-ticket-rows" role="list">
+    <FoldedRows
+      selectedAt={items.findIndex(
+        ({ ticket }) => ticket.reference === selected,
+      )}
+    >
       {items.map((item) => (
         <PlanOverviewRow
           key={item.ticket.reference}
@@ -144,7 +148,7 @@ export function PlanOverviewSections({
           live={liveWork.get(item.ticket.reference)}
         />
       ))}
-    </ul>
+    </FoldedRows>
   );
 
   const everyTicketDone =
@@ -185,6 +189,40 @@ export function PlanOverviewSections({
       </WorkSection>
     );
   });
+}
+
+/** Eight tickets of a group first; a single extra one is shown, not folded. */
+function FoldedRows({
+  selectedAt,
+  children,
+}: {
+  selectedAt: number;
+  children: ReactNode[];
+}) {
+  const [all, setAll] = useState(false);
+  const rest = children.length > 9 ? children.length - 8 : 0;
+  // The open ticket's row never hides.
+  const open = all || selectedAt >= 8;
+  return (
+    <>
+      <ul className="plan-overview-ticket-rows" role="list">
+        {open || !rest ? children : children.slice(0, 8)}
+      </ul>
+      {rest > 0 && (
+        <div className="plan-overview-more">
+          <Button
+            type="button"
+            variant="ghost"
+            size="quiet"
+            aria-expanded={open}
+            onClick={() => setAll(!open)}
+          >
+            {open ? "Show fewer" : `Show ${rest.toLocaleString("en-US")} more`}
+          </Button>
+        </div>
+      )}
+    </>
+  );
 }
 
 function WorkSection({
@@ -371,7 +409,11 @@ function PlanOverviewRow({
           <Reference>{ticket.reference}</Reference>{" "}
           <span className="plan-overview-row-title">{ticket.title}</span>
           {meta && (
-            <span className="plan-overview-row-meta" id={metaId}>
+            <span
+              className="plan-overview-row-meta"
+              id={metaId}
+              data-blocker={blocker ? "" : undefined}
+            >
               {meta}
             </span>
           )}

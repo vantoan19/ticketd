@@ -6,7 +6,7 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
-import { ChevronRight, ChevronUp, LoaderCircle, Square } from "lucide-react";
+import { ChevronRight, ChevronUp, LoaderCircle, Square } from "@/lib/icons";
 import { CrossfadeText } from "@/components/ui/motion";
 import { IconButton } from "@/components/ui/icon-button";
 import {
@@ -15,12 +15,13 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Reference } from "@/components/ui/reference";
+import { StatusDot } from "@/components/ui/status-dot";
 import type { SubAgent } from "@/features/chats/client";
 import { duration } from "@/features/chats/model";
 import { SubAgentTicketAnchors } from "@/features/chats/SubAgentRow";
 import {
   runningTree,
-  runningWords,
+  stripWords,
   STRIP_OPENER,
 } from "@/features/chats/sub-agents";
 import { useNow } from "@/features/chats/use-now";
@@ -68,11 +69,14 @@ function useNoteLeaving(heldRef: RefObject<StripFocus>) {
  */
 export function SubAgentStrip({
   agents,
+  waiting,
   onOpen,
   onStop,
   heldRef,
 }: {
   agents: readonly SubAgent[];
+  /** The sub-agents that wait for the person, by id, with what each waits for. */
+  waiting: ReadonlyMap<string, string>;
   onOpen: (agent: SubAgent) => void;
   onStop: (agent: SubAgent) => void;
   /** Filled in when focus was in a part of the strip as it left; the strip or its Chat then hands focus on. */
@@ -99,9 +103,16 @@ export function SubAgentStrip({
   });
   const [first] = tree;
   if (!first) return null;
+  // Those that wait for the person come first in the list.
+  const waits = tree.filter(({ agent }) => waiting.has(agent.id));
+  const listed = [
+    ...waits.map(({ agent }) => ({ agent, depth: 0 })),
+    ...tree.filter(({ agent }) => !waiting.has(agent.id)),
+  ];
   if (tree.length === 1) {
     const { agent } = first;
-    const time = clock(agent, now);
+    const needs = waiting.get(agent.id);
+    const time = needs ? "" : clock(agent, now);
     const primaryTicket = agent.linked_tickets?.[0];
     return (
       <button
@@ -109,21 +120,27 @@ export function SubAgentStrip({
         type="button"
         className="chat-plan-pill chat-subagent-pill"
         data-sub-agent={STRIP_OPENER}
-        aria-label={`${agent.title}, working${time && `, ${time}`}${primaryTicket ? `, ${primaryTicket.reference} ${primaryTicket.status}` : ""}`}
+        aria-label={`${agent.title}, ${needs ?? "working"}${time && `, ${time}`}${primaryTicket ? `, ${primaryTicket.reference} ${primaryTicket.status}` : ""}`}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => onOpen(agent)}
       >
         <span className="chat-plan-pill-icon" aria-hidden="true">
-          <LoaderCircle className="chat-spin chat-plan-pill-mark" />
+          {needs ? (
+            <span className="chat-plan-pill-mark">
+              <StatusDot tone="attention" size={6} />
+            </span>
+          ) : (
+            <LoaderCircle className="chat-spin chat-plan-pill-mark" />
+          )}
           <ChevronRight className="chat-chevron" />
         </span>
         <span className="chat-plan-pill-count">{agent.title}</span>
-        {time && (
+        {(needs || time) && (
           <>
             <span className="chat-plan-pill-separator" aria-hidden="true">
               ·
             </span>
-            <span className="chat-plan-pill-now">{time}</span>
+            <span className="chat-plan-pill-now">{needs ?? time}</span>
           </>
         )}
         {primaryTicket && (
@@ -169,7 +186,9 @@ export function SubAgentStrip({
             <ChevronUp className="chat-chevron" />
           </span>
           <span className="chat-plan-pill-count" aria-live="polite">
-            <CrossfadeText>{runningWords(tree.length)}</CrossfadeText>
+            <CrossfadeText>
+              {stripWords(tree.length, waits.length)}
+            </CrossfadeText>
           </span>
         </button>
       </PopoverTrigger>
@@ -183,7 +202,7 @@ export function SubAgentStrip({
         onKeyDown={move}
       >
         <ul className="chat-subagent-list">
-          {tree.map(({ agent, depth }) => (
+          {listed.map(({ agent, depth }) => (
             <li
               key={agent.id}
               ref={noteLeaving}
@@ -203,10 +222,16 @@ export function SubAgentStrip({
                 }}
               >
                 <span className="chat-row-icon" aria-hidden="true">
-                  <LoaderCircle size={12} className="chat-spin" />
+                  {waiting.has(agent.id) ? (
+                    <StatusDot tone="attention" size={6} />
+                  ) : (
+                    <LoaderCircle size={12} className="chat-spin" />
+                  )}
                 </span>
                 <span className="chat-subagent-title">{agent.title}</span>
-                <span className="chat-subagent-time">{clock(agent, now)}</span>
+                <span className="chat-subagent-time">
+                  {waiting.get(agent.id) ?? clock(agent, now)}
+                </span>
               </button>
               <SubAgentTicketAnchors
                 tickets={agent.linked_tickets ?? []}

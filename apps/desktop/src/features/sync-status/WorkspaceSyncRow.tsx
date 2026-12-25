@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Database, RefreshCw, Settings, TriangleAlert } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { formatSize } from "@/features/attachments/format-size";
@@ -94,6 +94,9 @@ function useWorkspaceDetails(visible: boolean) {
   return details?.binding === binding ? details : null;
 }
 
+/** How many waiting changes the card names before it counts the rest. */
+const SHOWN_UPLOADS = 3;
+
 /** Workspace settings and the sidebar use the same status and recovery rules. */
 export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
   const { status, openSettings, openReview } = useSyncStatus();
@@ -111,11 +114,16 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
   const identity = {
     id: "workspace-sync",
     name,
-    icon: provider === "s3" ? <Database /> : driveIcon,
+    icon:
+      provider === "s3" ? (
+        <DesktopIcon name="Database" size="inherit" />
+      ) : (
+        driveIcon
+      ),
   };
   const settingsLink = {
     label: "Settings",
-    icon: <Settings aria-hidden="true" />,
+    icon: <DesktopIcon name="Settings" size="inherit" />,
     onClick: () => openSettings(),
   };
   if (!status)
@@ -225,7 +233,7 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
     : offline
       ? "Waiting"
       : progress
-        ? `${actionText} ${progress.done} of ${progress.total}`
+        ? `${progress.done.toLocaleString("en-US")} of ${progress.total.toLocaleString("en-US")}`
         : working && uploading && waiting
           ? `Uploading ${changes(waiting)}…`
           : working && downloading
@@ -240,7 +248,13 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
   const primary: SyncStatusCard["primary"] = canReview
     ? {
         label: "Review",
-        icon: <TriangleAlert data-icon="inline-start" aria-hidden="true" />,
+        icon: (
+          <DesktopIcon
+            name="TriangleAlert"
+            size="inherit"
+            data-icon="inline-start"
+          />
+        ),
         onClick: openReview,
         closeOnSelect: true,
       }
@@ -270,7 +284,13 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
         ? undefined
         : {
             label: "Sync now",
-            icon: <RefreshCw data-icon="inline-start" aria-hidden="true" />,
+            icon: (
+              <DesktopIcon
+                name="RefreshCw"
+                size="inherit"
+                data-icon="inline-start"
+              />
+            ),
             onClick: syncNow,
             busy: working,
           };
@@ -280,6 +300,7 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
       : "Open in AWS console";
   const folderLink =
     !activeUpload &&
+    !status.recovery &&
     status.folder &&
     (provider === "google_drive" || details?.console)
       ? {
@@ -294,7 +315,7 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
         settingsLink,
         {
           label: "Sync now",
-          icon: <RefreshCw aria-hidden="true" />,
+          icon: <DesktopIcon name="RefreshCw" size="inherit" />,
           onClick: syncNow,
           closeOnSelect: false,
           busy: working,
@@ -327,7 +348,10 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
       ? [
           {
             label: "Checks",
-            value: `Every ${details.settings.poll_interval_secs} s`,
+            value:
+              status.recovery === "authorization_expired"
+                ? "Paused until you sign in"
+                : `Every ${details.settings.poll_interval_secs} s`,
           },
         ]
       : []),
@@ -337,8 +361,13 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
     : 0;
   const progressCount =
     progress &&
-    `${progress.done} of ${progress.total} ${first ? "files" : "changes"}`;
+    `${progress.done.toLocaleString("en-US")} of ${progress.total.toLocaleString("en-US")} ${first ? "files" : "changes"}`;
   const pending = status.pending_uploads.length > 0;
+  // While sync is stopped the card gives the waiting count once and no list.
+  const stopped = needsAttention && !!recovery;
+  const countInDescription =
+    status.recovery === "authorization_expired" ||
+    status.recovery === "storage_full";
   const shownFailure = failure ?? (activeUpload ? null : linkFailure);
   const description = canReview
     ? state.description
@@ -415,7 +444,7 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
           {downloading && (
             <p>{formatSize(status.attachment_downloads.bytes_left)} left</p>
           )}
-          {waiting > 0 && (
+          {waiting > 0 && !(stopped && countInDescription) && (
             <section
               className="sync-status-card-list"
               aria-label="Pending uploads"
@@ -425,23 +454,31 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
                   ? "Up next"
                   : `${changes(waiting)} waiting to upload`}
               </p>
-              {pending && (
+              {pending && !stopped && (
                 <ul>
-                  {status.pending_uploads.map((item) => (
-                    <li key={item.id}>
-                      <span>
-                        {item.reference
-                          ? `${item.reference} ${item.title}`
-                          : item.title}
-                      </span>
-                      <span>
-                        {item.kind === "attachment" &&
-                        item.size_bytes !== undefined
-                          ? formatSize(item.size_bytes)
-                          : KINDS[item.kind]}
-                      </span>
+                  {status.pending_uploads
+                    .slice(0, SHOWN_UPLOADS)
+                    .map((item) => (
+                      <li key={item.id}>
+                        <span>
+                          {item.reference
+                            ? `${item.reference} ${item.title}`
+                            : item.title}
+                        </span>
+                        <span>
+                          {item.kind === "attachment" &&
+                          item.size_bytes !== undefined
+                            ? formatSize(item.size_bytes)
+                            : KINDS[item.kind]}
+                        </span>
+                      </li>
+                    ))}
+                  {waiting > SHOWN_UPLOADS && (
+                    <li className="sync-more">
+                      and {(waiting - SHOWN_UPLOADS).toLocaleString("en-US")}{" "}
+                      more
                     </li>
-                  ))}
+                  )}
                 </ul>
               )}
             </section>

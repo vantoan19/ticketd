@@ -111,7 +111,7 @@ test("the header count is one child, so a changed number crossfades", async () =
   expect(count?.parentElement?.textContent).toContain("2 chats");
 });
 
-test("Chats keep creation order within each group as attention and work change", async () => {
+test("a Chat that waits comes first, running Chats keep creation order, and settled ones go by last change", async () => {
   const client = createMockChatClient({
     chats: [
       {
@@ -177,8 +177,8 @@ test("Chats keep creation order within each group as attention and work change",
   expect(older.textContent).toContain("Approval needed");
   expect(placement()).toEqual([
     "Needs you & Active",
-    "Newer",
     "Older",
+    "Newer",
     "Settled",
     "Newest",
   ]);
@@ -188,15 +188,15 @@ test("Chats keep creation order within each group as attention and work change",
     "Needs you & Active",
     "Older",
     "Settled",
-    "Newest",
     "Newer",
+    "Newest",
   ]);
 
   await act(async () => client.patch("newer", { activity: "working" }));
   expect(placement()).toEqual([
     "Needs you & Active",
-    "Newer",
     "Older",
+    "Newer",
     "Settled",
     "Newest",
   ]);

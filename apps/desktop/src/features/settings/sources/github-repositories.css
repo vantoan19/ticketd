@@ -4,7 +4,10 @@
 }
 
 .ui-icon-tile .github-mark {
-  width: 16px;
+  width: 18px;
+}
+.settings-page-header .ui-icon-tile .github-mark {
+  width: 20px;
 }
 
 /* The name is the keyboard stop. Its hit area reaches the rest of the row,
@@ -38,14 +41,162 @@
 .github-add-icon {
   display: inline-flex;
   width: 16px;
-  color: var(--muted-foreground);
+  color: var(--icon-foreground);
 }
 .github-repository-editor {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 0 16px 16px;
+  padding: 0 16px 12px;
+}
+.github-repository-editor > .settings-list-row-description {
+  margin: -6px 0 0 28px;
 }
 .github-repository-editor + .settings-list-row {
   box-shadow: inset 0 1px 0 var(--group-hairline);
+}
+
+/* The heading and its note read as one block; Refresh sits beside both. */
+.github-repositories > [data-slot="section-header"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.github-repositories > [data-slot="section-header"] > small {
+  grid-column: 1;
+}
+.github-repositories
+  > [data-slot="section-header"]
+  > [data-slot="section-header-actions"] {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+.github-repository-row .github-row-chevron {
+  align-self: center;
+}
+.github-repository-row:has([aria-expanded="true"]) .github-row-chevron {
+  rotate: 90deg;
+}
+.github-repositories .github-repository-row {
+  gap: 12px;
+}
+
+/* Adding a repository and linking one to a Project: each label sits beside
+   its field. */
+.ui-dialog:has(.github-add-fields) {
+  width: min(560px, calc(100vw - 32px));
+}
+:is(.github-add-fields, .source-link-fields) {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+:is(.github-add-fields, .source-link-fields) [data-slot="field-group"] {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 12px;
+}
+:is(.github-add-fields, .source-link-fields) [data-slot="field"] {
+  display: grid;
+  flex-basis: auto;
+  grid-template-columns: 136px minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 8px;
+}
+:is(.github-add-fields, .source-link-fields) [data-slot="field"] > * {
+  grid-column: 2;
+  min-width: 0;
+}
+:is(.github-add-fields, .source-link-fields)
+  [data-slot="field"]
+  > [data-slot="field-label"] {
+  grid-column: 1;
+  grid-row: 1;
+}
+:is(.github-add-fields, .source-link-fields)
+  [data-slot="field"]
+  > input.ui-input {
+  padding-inline: 12px;
+}
+.ui-dialog:has(:is(.github-add-fields, .source-link-fields))
+  .dialog-shell-footer {
+  background: var(--surface);
+  gap: 8px;
+  padding: 12px 16px;
+  border: 0;
+  box-shadow: inset 0 1px 0 var(--border);
+}
+.ui-dialog:has(:is(.github-add-fields, .source-link-fields))
+  .dialog-shell-note {
+  min-width: 0;
+  text-align: start;
+}
+.source-link-fields [data-slot="field"] {
+  grid-template-columns: 74px minmax(0, 1fr);
+}
+@media (width < 640px) {
+  :is(.github-add-fields, .source-link-fields) [data-slot="field"] {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+.github-repository-editor [data-slot="field-group"] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.github-repository-editor [data-slot="field"] input.ui-input:not([role]) {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+@media (width < 640px) {
+  .github-repository-editor [data-slot="field-group"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.github-repository-editor [data-slot="field"] {
+  gap: 4px;
+}
+
+/* Narrow: Remove… stays at the row's end, Refresh now on the heading's line,
+   and the open editor lines up with the row above it. */
+@media (width < 640px) {
+  .github-repositories > [data-slot="section-header"] > small {
+    grid-column: 1 / -1;
+  }
+  .github-repositories
+    > [data-slot="section-header"]
+    > [data-slot="section-header-actions"] {
+    grid-row: 1;
+  }
+  .settings-page
+    .github-repositories
+    .settings-list-row.github-repository-row:not([data-variant="stacked"]) {
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 12px;
+  }
+  .settings-page
+    .github-repositories
+    .settings-list-row.github-repository-row:not([data-variant="stacked"])
+    > .settings-list-row-main {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .github-repository-editor {
+    padding-inline: 12px;
+  }
+  .settings-page[data-github]
+    .settings-list
+    .settings-list-row:not([data-variant="stacked"]) {
+    column-gap: 12px;
+  }
+  .ui-dialog:has(.github-add-fields) .dialog-shell-note:not(:empty) {
+    flex: 1 1 100%;
+  }
+  .settings-page[data-github]
+    .settings-list-row-trailing
+    > .ui-button[data-variant="outline"]:first-child {
+    margin-inline-start: 0;
+  }
 }

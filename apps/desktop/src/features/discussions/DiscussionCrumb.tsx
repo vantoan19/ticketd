@@ -1,5 +1,5 @@
 /** The way back from a discussion's Chat to the passage or File location it is about. */
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import type { ChatSource } from "@/lib/api/agent-requests";
 import { SOURCE_WORDS, useOpenSource } from "./open-source";

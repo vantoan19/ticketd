@@ -1,6 +1,6 @@
 /** Choosing the moment or range a comment is about, from where the player is. */
 import { useState } from "react";
-import { X } from "lucide-react";
+import { X } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { formatTime, type TimeSpan } from "./media-time";

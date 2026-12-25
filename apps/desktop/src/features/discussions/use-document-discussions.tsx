@@ -3,7 +3,7 @@
  * commented passages. Writing a comment starts no Chat.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { MessageSquare, X } from "lucide-react";
+import { MessageSquare, X } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";

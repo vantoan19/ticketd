@@ -48,7 +48,7 @@ function pixels(actual, expected, description) {
 async function buttonStyle(locator, variant) {
   assert.equal(await locator.getAttribute("data-variant"), variant);
   assert.equal(await locator.getAttribute("data-size"), "sm");
-  pixels((await box(locator)).height, 32, variant + " small button height");
+  pixels((await box(locator)).height, 28, variant + " small button height");
   const shadow = await locator.evaluate(
     (node) => getComputedStyle(node).boxShadow,
   );
@@ -96,54 +96,19 @@ async function editor(page, name) {
   return dialog;
 }
 
-async function captureBackdropBlurs(page) {
-  // A hard edge above the dialog tests painted pixels, even when the browser
-  // reports support for a blur it cannot render.
-  const root = page.locator("#root");
-  await root.evaluate((node) => {
-    const probe = document.createElement("div");
-    probe.id = "modal-capture-blur-probe";
-    probe.style.cssText =
-      "position: fixed; left: calc(50% - 48px); top: 12px; width: 96px; height: 64px;" +
-      "z-index: 49; pointer-events: none; background: linear-gradient(90deg, black 50%, white 50%);";
-    node.append(probe);
-  });
-  try {
-    const edge = await page.screenshot({
-      clip: { x: width / 2 - 24, y: 44, width: 48, height: 1 },
-      scale: "css",
-      animations: "disabled",
-    });
-    const samples = await page.evaluate(async (png) => {
-      const image = new window.Image();
-      image.src = "data:image/png;base64," + png;
-      await image.decode();
-      const canvas = document.createElement("canvas");
-      canvas.width = image.width;
-      canvas.height = image.height;
-      const context = canvas.getContext("2d");
-      context.drawImage(image, 0, 0);
-      const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
-      return [4, 20, 27, 43].map((x) => data[x * 4]);
-    }, edge.toString("base64"));
-    const [left, nearLeft, nearRight, right] = samples;
-    assert(
-      right - left > 100 &&
-        nearLeft - left > 12 &&
-        nearRight > nearLeft &&
-        right - nearRight > 12,
-      `Modal Capture paints a blurred edge (dark to light samples: ${samples.join(", ")})`,
-    );
-    assert.equal(
-      await root.evaluate((node) => getComputedStyle(node).filter),
-      "blur(8px)",
-      "Modal Capture background blur",
-    );
-  } finally {
-    await root
-      .locator("#modal-capture-blur-probe")
-      .evaluate((node) => node.remove());
-  }
+async function captureBackdropDims(page) {
+  // The overlay only dims: the workspace behind Capture stays sharp.
+  assert.deepEqual(
+    await page
+      .locator('[data-slot="dialog-overlay"][data-surface="modal-capture"]')
+      .evaluate((node) => [
+        getComputedStyle(node).backdropFilter,
+        getComputedStyle(node).backgroundColor !== "rgba(0, 0, 0, 0)",
+        getComputedStyle(document.getElementById("root")).filter,
+      ]),
+    ["none", true, "none"],
+    "Modal Capture dims without a blur",
+  );
 }
 
 async function focusedEditorFrame(page, dialog, capture) {
@@ -196,7 +161,7 @@ async function rows(menu, role, names) {
   for (const name of names)
     pixels(
       (await box(named(menu, role, name))).height,
-      32,
+      28,
       name + " menu row height",
     );
 }
@@ -263,7 +228,7 @@ async function settings(page, section) {
   await fontSmoothing(title);
 }
 
-async function instructionsLayout(page, guideRowHeight) {
+async function instructionsLayout(page) {
   if (width !== 1280) return;
   const scroller = page.locator(".settings-page");
   const instructions = scroller
@@ -275,48 +240,91 @@ async function instructionsLayout(page, guideRowHeight) {
   const topics = named(instructions, "region", "For specific work");
   const guideBounds = await box(guide);
   const topicBounds = await box(topics);
-  pixels(header.width, 640, "Settings content measure");
+  pixels(header.width, 768, "Settings content measure");
   pixels(
     header.x + header.width / 2,
     (await box(scroller)).x + contentWidth / 2,
     "Settings column centre in the scroll area",
   );
   const panelBar = await box(instructions.locator(".settings-panel-bar"));
-  pixels(header.y - panelBar.y - panelBar.height, 36, "Settings top padding");
-  pixels(guideBounds.y - header.y - header.height, 32, "Guide section gap");
+  pixels(header.y - panelBar.y - panelBar.height, 64, "Settings top padding");
+  pixels(guideBounds.y - header.y - header.height, 40, "Guide section gap");
   pixels(
     topicBounds.y - guideBounds.y - guideBounds.height,
-    32,
+    48,
     "Topics section gap",
   );
   for (const section of [guide, topics]) {
-    const sectionHeader = await box(
-      section.locator('[data-slot="section-header"]'),
-    );
+    const sectionHeader = section.locator('[data-slot="section-header"]');
+    const sectionHeading = await box(sectionHeader.getByRole("heading"));
+    const sectionBounds = await box(sectionHeader);
     const list = await box(section.locator(".settings-list"));
+    pixels(sectionHeading.x, header.x, "Settings section heading alignment");
     pixels(list.x, header.x, "Settings list alignment");
     pixels(list.width, header.width, "Settings list measure");
     pixels(
-      list.y - sectionHeader.y - sectionHeader.height,
+      list.y - sectionBounds.y - sectionBounds.height,
       12,
       "Settings list gap",
     );
   }
   pixels(
     (await box(guide.locator(".settings-list-row"))).height,
-    guideRowHeight,
+    70,
     "Guide row height",
   );
   const topicRows = topics.locator(".settings-list-row");
   assert.equal(await topicRows.count(), 6);
   for (const row of await topicRows.all()) {
-    pixels((await box(row)).height, 64, "Topic row height");
+    pixels((await box(row)).height, 70, "Topic row height");
   }
 }
 
 async function openNavigation(page) {
   if (narrow)
     await page.getByRole("button", { name: /^Open navigation/ }).click();
+}
+
+async function windowsCaption(page, capture) {
+  // Windows has its own 32px title strip; the workspace starts under it.
+  const strip = await box(page.locator(".window-bar"));
+  pixels(strip.x, 0, "The title strip starts at the left edge");
+  pixels(strip.y, 0, "The title strip is at the top of the window");
+  pixels(strip.width, width, "The title strip crosses the window");
+  pixels(strip.height, 32, "The title strip is 32px high");
+  const caption = await box(page.locator(".window-controls"));
+  pixels(caption.y, 0, "Caption buttons start at the top");
+  pixels(caption.height, strip.height, "Caption buttons fill the strip");
+  pixels(caption.x + caption.width, width, "Caption reaches the right edge");
+  pixels(
+    (await box(page.locator(".workspace"))).y,
+    strip.height,
+    "The workspace starts under the strip",
+  );
+  await heading(page, "All tickets").waitFor();
+  await openNavigation(page);
+  await page
+    .getByRole("navigation", { name: "Workspace views" })
+    .getByRole("button", { name: /^Chats\b/ })
+    .click();
+  if (narrow) await button(page, "New Chat").click();
+  const header = page.locator("[data-chat-header]");
+  const row = await box(header);
+  pixels(row.height, 48, "The Chat header is 48px tall");
+  assert(row.y >= strip.height, "The strip leaves the Chat header clear");
+  await capture("windows-caption");
+  if (narrow) await button(page, "Back to Chats").click();
+  await openNavigation(page);
+  await page.getByRole("button", { name: /^Files\b/ }).click();
+  const files = page.locator(".attachment-list-pane header");
+  const bar = await box(files);
+  pixels(bar.height, 48, "The Files header is 48px tall");
+  assert(bar.y >= strip.height, "The strip leaves the Files header clear");
+  for (const action of ["Search files", "More library actions", "Add files"]) {
+    const rect = await box(button(files, action));
+    assert(rect.y >= strip.height, "Caption leaves " + action + " clear");
+  }
+  await capture("windows-caption-files");
 }
 
 async function emptyInstructions(page, capture) {
@@ -326,7 +334,7 @@ async function emptyInstructions(page, capture) {
   await text(page, "No workflow guide yet").waitFor();
   await button(page, "Write a guide").waitFor();
   await capture("I-Empty");
-  await instructionsLayout(page, 78);
+  await instructionsLayout(page);
 
   const group = named(page, "region", "Workflow guide");
   const guide = named(page, "dialog", "Workflow guide");
@@ -404,7 +412,7 @@ async function currentInstructions(page, capture, release) {
   const newGuide = button(group, "New guide");
   await text(group, "Everyday workflow").waitFor();
   await capture("I-Try");
-  await instructionsLayout(page, 64);
+  await instructionsLayout(page);
   const sectionHeader = group.locator('[data-slot="section-header"]');
   await buttonStyle(button(sectionHeader, "New guide"), "ghost");
 
@@ -478,7 +486,7 @@ async function currentInstructions(page, capture, release) {
   await text(guide, "Ticket types").waitFor();
   await capture("I-Guide-popup");
   await editor(page, "Workflow guide");
-  await captureBackdropBlurs(page);
+  await captureBackdropDims(page);
   await dot(guide);
   await focusedEditorFrame(page, guide, capture);
   await button(guide, "Edit Markdown source").click();
@@ -630,16 +638,21 @@ async function documentsAndChat(page, capture) {
     const listHeader = listView.locator(".documents-list-head .ui-pane-header");
     const docBar = page.locator(".document-bar");
     await sameLine(listHeader, docBar, "Documents list and reader headers");
-    assert.equal(
-      await listView.evaluate(
-        (node) => getComputedStyle(node).borderRightWidth,
-      ),
-      "1px",
+    assert.match(
+      await listView.evaluate((node) => getComputedStyle(node).boxShadow),
+      / -1px 0px 0px 0px inset$/,
       "Documents full-height divider between headers",
     );
+    // The reader bar draws its hairline as an inset shadow, the list header as
+    // a border: the same colour on the same pixel row.
+    const rule = await listHeader.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return [style.borderBottomWidth, style.borderBottomColor];
+    });
+    assert.equal(rule[0], "1px", "The Documents list header has a hairline");
     assert.equal(
       await docBar.evaluate((node) => getComputedStyle(node).boxShadow),
-      await listHeader.evaluate((node) => getComputedStyle(node).boxShadow),
+      rule[1] + " 0px -1px 0px 0px inset",
       "Documents header hairlines align without a 1px step",
     );
   }
@@ -660,7 +673,7 @@ async function documentsAndChat(page, capture) {
   await openGuide.waitFor();
   await capture("I-New-chat");
   if (width === 1280)
-    pixels((await box(popup)).width, 280, "New Chat guide popover width");
+    pixels((await box(popup)).width, 320, "New Chat guide popover width");
   await text(
     popup,
     "Workflow guide, sent with your first message. It isn't shown in the Chat.",
@@ -775,17 +788,26 @@ async function assertProjectTopics(scope, preview, modeButton, editButton) {
   const mode = await box(button(scope, modeButton));
   const edit = await box(button(scope, editButton));
   const name = await box(text(scope, "Tickets"));
-  pixels(copy.x, name.x, "The topic preview starts at the title");
-  pixels(
-    copy.x + copy.width,
-    edit.x + edit.width,
-    "The topic preview spans the row",
-  );
-  assert(
-    mode.x + mode.width <= edit.x &&
-      copy.y >= Math.max(mode.y + mode.height, edit.y + edit.height),
-    "The mode stays beside or below the topic name, with Edit on the right and the preview below both",
-  );
+  if (copy.y < name.y + name.height) {
+    // A wide list reads in one row: name, preview, mode, Edit.
+    pixels(copy.x, name.x + 90, "The topic preview follows the name column");
+    assert(
+      copy.x + copy.width <= mode.x && mode.x + mode.width <= edit.x,
+      "The preview, mode and Edit stay in that order",
+    );
+  } else {
+    pixels(copy.x, name.x, "The topic preview starts at the title");
+    pixels(
+      copy.x + copy.width,
+      edit.x + edit.width,
+      "The topic preview spans the row",
+    );
+    assert(
+      mode.x + mode.width <= edit.x &&
+        copy.y >= Math.max(mode.y + mode.height, edit.y + edit.height),
+      "The mode stays beside or below the topic name, with Edit on the right and the preview below both",
+    );
+  }
 }
 
 async function projectInstructions(page, capture) {
@@ -1079,7 +1101,7 @@ async function projectInstructions(page, capture) {
   await page.getByRole("option", { name: /Billing/ }).click();
   await button(page, "Guide: None · Billing").click();
   const popover = named(page, "dialog", "Workflow guide");
-  await text(popover, "Set for Billing (from linked Project)").waitFor();
+  await text(popover, "Billing · Matched by linked Project").waitFor();
   await capture("Project-New-chat");
 }
 
@@ -1198,7 +1220,14 @@ async function filteredList(page, capture) {
   await chips.waitFor();
   const header = page.locator("#list header").first();
   // The chip row sits under the header's line and draws no line of its own.
-  const under = (await box(header)).y + (await box(header)).height;
+  // A narrow List keeps the Availability shortcuts in a strip under its
+  // header; the chips follow whichever line is last.
+  let under = (await box(header)).y + (await box(header)).height;
+  const shortcuts = await box(page.locator("#list .ticket-availability"));
+  if (shortcuts.y >= under) {
+    pixels(shortcuts.height, 36, "Availability strip height");
+    under += shortcuts.height;
+  }
   pixels((await box(chips)).y, under, "Filter row under the header line");
   assert.equal(
     await chips.evaluate((node) => getComputedStyle(node).boxShadow),
@@ -1257,7 +1286,7 @@ async function planOverviewTicket(page, capture) {
   await planViewSwitch(page).waitFor();
   await capture("H-Overview");
   if (narrow) {
-    await named(page, "radiogroup", "Show")
+    await named(page, "radiogroup", "Overview section")
       .getByRole("radio", { name: /^Tickets/ })
       .click();
   }
@@ -1336,7 +1365,7 @@ async function chatWithTicket(page, capture) {
   await button(tabsPanel, "Open T-HL1 as main view").waitFor({
     state: "hidden",
   });
-  await text(tabsPanel, "No tabs yet").waitFor();
+  await tabsPanel.waitFor({ state: "hidden" });
   if (!narrow) {
     await heading(page, "Discuss the first ticket").waitFor();
   }
@@ -1389,6 +1418,7 @@ try {
   browser = await browserType.launch();
   for (const theme of ["light", "dark"]) {
     for (const scenario of [
+      windowsCaption,
       emptyInstructions,
       currentInstructions,
       documentsAndChat,
@@ -1431,7 +1461,7 @@ try {
           await page.clock.install({ time });
         else await page.clock.setFixedTime(time);
         await context.addInitScript(
-          ({ theme, empty, projects, plan }) => {
+          ({ theme, empty, projects, plan, customCaption }) => {
             localStorage.setItem(
               "ticketd.preferences",
               JSON.stringify({
@@ -1440,11 +1470,17 @@ try {
                 firstRunComplete: true,
               }),
             );
-            window.instructionsFixture = { empty, projects, plan };
+            window.instructionsFixture = {
+              empty,
+              projects,
+              plan,
+              customCaption,
+            };
           },
           {
             theme,
             empty: scenario === emptyInstructions,
+            customCaption: scenario === windowsCaption,
             projects: scenario === projectInstructions,
             plan: [
               planHeaders,

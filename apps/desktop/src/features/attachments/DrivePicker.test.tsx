@@ -132,7 +132,7 @@ test("shared picker selects Drive references without changing local upload desti
   render(<AttachmentPicker open onOpenChange={vi.fn()} onPick={picked} />);
   fireEvent.click(screen.getByRole("radio", { name: "Google Drive" }));
   expect(
-    await screen.findByText(/only the files you choose are shared/),
+    await screen.findByText(/Link only the files you choose/),
   ).toBeTruthy();
   fireEvent.click(
     screen.getByRole("button", { name: "Choose in Google Drive" }),
@@ -235,7 +235,9 @@ test.each(["inline", "library"])(
         { wrapper: TestReads },
       );
     }
-    expect(await screen.findByText(/Current source content/)).toBeTruthy();
+    expect(
+      await screen.findByText(/Open the latest version in Google Drive/),
+    ).toBeTruthy();
     expect(await screen.findByText("Google Docs")).toBeTruthy();
     expect(screen.getByText("Size unknown")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Export file" })).toBeNull();

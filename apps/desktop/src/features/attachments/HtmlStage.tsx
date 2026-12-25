@@ -9,15 +9,7 @@ import {
   useState,
   type Ref,
 } from "react";
-import {
-  ChevronDown,
-  ChevronUp,
-  RotateCw,
-  Search,
-  X,
-  ZoomIn,
-  ZoomOut,
-} from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
@@ -726,7 +718,7 @@ function HtmlReport({
         >
           <div className="attachment-report-find-controls">
             <span className="view-bar-search">
-              <Search aria-hidden="true" />
+              <DesktopIcon name="Search" />
               <Input
                 ref={findInput}
                 className="h-7"
@@ -753,7 +745,7 @@ function HtmlReport({
               disabled={!matches?.total}
               onClick={() => step(-1)}
             >
-              <ChevronUp />
+              <DesktopIcon name="ChevronUp" />
             </IconButton>
             <IconButton
               label="Next match"
@@ -761,14 +753,14 @@ function HtmlReport({
               disabled={!matches?.total}
               onClick={() => step(1)}
             >
-              <ChevronDown />
+              <DesktopIcon name="ChevronDown" />
             </IconButton>
             <IconButton
               label="Close find"
               size="icon-compact"
               onClick={closeFind}
             >
-              <X />
+              <DesktopIcon name="X" />
             </IconButton>
           </div>
         </div>
@@ -867,7 +859,7 @@ function HtmlReport({
           <div className="m-auto flex w-full max-w-md min-w-0 flex-col gap-4 rounded-(--radius-panel) bg-(--surface) p-4 sm:p-6">
             <h3
               id={externalLinkTitle}
-              className="text-(length:--text-title) leading-(--text-title-line) font-semibold"
+              className="text-(length:--text-title) leading-(--text-title-line) font-medium"
             >
               Open external link?
             </h3>
@@ -921,7 +913,7 @@ function HtmlReport({
               disabled={smaller === scale}
               onClick={() => setManualZoom(smaller)}
             >
-              <ZoomOut />
+              <DesktopIcon name="ZoomOut" />
             </IconButton>
             <Tooltip content="Actual size (100%)">
               <Button
@@ -939,7 +931,7 @@ function HtmlReport({
               disabled={larger === scale}
               onClick={() => setManualZoom(larger)}
             >
-              <ZoomIn />
+              <DesktopIcon name="ZoomIn" />
             </IconButton>
             <Button
               variant="ghost"
@@ -967,7 +959,7 @@ function HtmlReport({
                   if (!closeFind()) openFind(event.currentTarget);
                 }}
               >
-                <Search aria-hidden="true" data-icon="inline-start" />
+                <DesktopIcon name="Search" data-icon="inline-start" />
                 <span>Find</span>
               </Button>
             </Tooltip>
@@ -976,7 +968,7 @@ function HtmlReport({
               size="icon-compact"
               onClick={renewPage}
             >
-              <RotateCw aria-hidden="true" />
+              <DesktopIcon name="RotateCw" />
             </IconButton>
           </ViewBarGroup>
         </ViewBar>

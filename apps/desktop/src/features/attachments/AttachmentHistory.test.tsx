@@ -158,7 +158,7 @@ test("a long history folds older automatic revisions and keeps named versions an
   ).toBeTruthy();
   expect(within(list).getByText("1 revision expired")).toBeTruthy();
   expect(within(list).queryByText("Older editor")).toBeNull();
-  const group = within(list).getByRole("button", { name: /14 revisions/ });
+  const group = within(list).getByRole("button", { name: /14 versions/ });
   expect(group.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(group);
   const rows = within(list).getAllByRole("button", { name: /Older editor/ });
@@ -170,7 +170,7 @@ test("a long history folds older automatic revisions and keeps named versions an
   fireEvent.click(group);
   expect(within(list).queryByText("Older editor")).toBeNull();
 
-  expect(screen.getByText(/Revisions expire 30 days/)).toBeTruthy();
+  expect(screen.getByText(/Unmarked revisions expire 30 days/)).toBeTruthy();
   const keep = screen.getByRole("button", { name: "Keep this version…" });
   fireEvent.click(keep);
   expect(onKeep).toHaveBeenCalledWith(keep);

@@ -3,7 +3,7 @@
  * one discussion, owned by the spec, wherever it is read from.
  */
 import { useId, useEffect, useRef, useState } from "react";
-import { MessageSquare } from "lucide-react";
+import { MessageSquare } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { useChatFeature } from "@/features/chats/use-chats";

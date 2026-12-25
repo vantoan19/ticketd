@@ -6,16 +6,8 @@
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
-/* The loading rule: nothing for the loading delay, then a fade in. */
-.board-column-note[data-loading] {
-  animation: skeleton-appear var(--dur-enter) var(--ease-out)
-    var(--dur-loading-delay) both;
-}
-.board-column-note[data-loading][data-immediate] {
-  animation: skeleton-appear var(--dur-enter) var(--ease-out) both;
-}
 .board-column-fold {
-  border-radius: var(--radius);
+  border-radius: inherit;
   color: var(--muted-foreground);
 }
 .board-column-fold:hover {
@@ -23,31 +15,143 @@
   color: var(--foreground);
 }
 .board-column-fold:focus-visible {
+  background: var(--accent);
+  color: var(--foreground);
   outline: 2px solid var(--ring);
-  outline-offset: -2px;
+  outline-offset: 1px;
 }
 .board-column-fold-label {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   font-weight: 500;
+}
+.board-column-fold [data-slot="count"] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-card-well.board-column[data-folded] {
+  border: 1px solid var(--border);
+  box-shadow: none;
 }
 .board-column-header {
   color: var(--muted-foreground);
 }
 .board-column-header h2 {
   color: var(--foreground);
-  font-size: var(--text-ui);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   font-weight: 500;
 }
-.board-column-header > span {
-  font-size: var(--text-caption);
+.board-column-header > [data-slot="count"] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
-@media (hover: hover) and (pointer: fine) {
-  .board-column-actions {
-    opacity: 0;
-  }
-  .board-column:hover .board-column-actions,
-  .board-column-actions:focus-within {
-    opacity: 1;
-  }
+.board-column-header > .status-glyph[data-status="In progress"] {
+  color: var(--icon-progress);
+}
+.board-column-header > .status-glyph[data-status="In review"] {
+  color: var(--icon-review);
+}
+.board-column-header > .status-glyph[data-status="Done"] {
+  color: var(--icon-positive);
+}
+[data-slot="popover-content"]:has(> .board-unlocks-content) {
+  border-radius: var(--radius-panel);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.board-unlocks-content > :first-child {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.board-unlocks-content > p {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.board-unlocks-group + .board-unlocks-group {
+  border-top: 1px solid var(--hairline);
+}
+.board-unlocks-row {
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.board-unlocks-row:hover {
+  background: var(--hover);
+}
+.board-unlocks-row small {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.board-unlocks-row strong {
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.ui-button-card {
+  border-radius: var(--radius-card);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.board-card-container:where(:hover, :has(.board-card-look:focus-visible))
+  > [data-board-reference] {
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.board-card-container > [data-board-reference]:hover,
+.board-card-container:has(.board-card-look:hover) > [data-board-reference] {
+  box-shadow: inset 0 0 0 1.5px var(--foreground);
+}
+.board-card-container > [data-board-reference][aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--foreground);
+}
+.board-card-media {
+  border-radius: var(--radius);
+  background: var(--recessed);
+  color: var(--muted-foreground);
+}
+.board-card-look {
+  border-radius: var(--tag-radius);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  font-weight: 400;
+  line-height: var(--text-caption-line);
+  cursor: pointer;
+}
+.board-card-look:is(:hover, :focus-visible) {
+  color: var(--foreground);
+}
+.board-card-look:is(:hover, :focus-visible) .board-card-media-name {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.board-card-look:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.board-card-expand {
+  border-radius: var(--radius-segment);
+  background: var(--popover);
+  color: var(--foreground);
+  box-shadow: var(--shadow-menu);
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.board-card-state:has(> [data-slot="status-dot"]) {
+  color: var(--icon-caution);
+}
+.board-card-status [data-slot="button"] {
+  color: var(--muted-foreground);
+}
+.board-card-status [data-slot="button"]:is(:hover, [data-state="open"]) {
+  color: var(--foreground);
+}
+.board-card-state:has(
+  > [data-slot="status-dot"]:is([data-tone="blocked"], [data-tone="unread"])
+) {
+  color: var(--muted-foreground);
 }
 .board-column-refused {
   white-space: nowrap;
@@ -57,8 +161,8 @@
 }
 .board-column-note {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 /* The hairline and the ring fade in and out as the pointer crosses columns. */
 .board-column-body,
@@ -94,9 +198,10 @@
 }
 .board-card-title {
   color: var(--foreground);
-  font-size: var(--text-ui);
-  font-weight: 400;
-  line-height: var(--text-ui-line);
+  font-size: var(--text-row);
+  font-weight: 500;
+  line-height: var(--text-row-line);
+  text-wrap: pretty;
 }
 .board-card-footer,
 .board-card-meta {
@@ -104,13 +209,18 @@
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
+:is(:root[data-theme="dark"], [data-theme-preview="dark"])
+  :is(.board-card-tags, .board-card-top)
+  .ui-badge-ticket-tag.ui-badge:not(
+    [data-tag-look="outline"],
+    [data-tag-look="tint"],
+    [data-tag-look="solid"]
+  ) {
+  background: var(--accent);
+}
 .board-card-state,
 .board-card-context {
   white-space: nowrap;
-}
-.board-card-footer {
-  background-color: color-mix(in srgb, var(--card), var(--footer-band) 45%);
-  border-radius: 0 0 var(--radius-card) var(--radius-card);
 }
 .board-card-state .harness-mark {
   flex: none;
@@ -128,14 +238,11 @@
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
-.ticket-workspace[data-peek]::after {
-  background: var(--scrim-soft);
-  backdrop-filter: blur(2px);
-}
 .ticket-workspace[data-peek] :is(#detail, [data-view-id="detail"]) {
-  border-radius: var(--radius-panel) 0 0 var(--radius-panel);
   background: var(--surface);
-  box-shadow: var(--shadow-modal);
+}
+.ticket-workspace[data-peek] .ticket-detail {
+  border-inline-start: 1px solid var(--border);
 }
 
 /* Picking a card up: the lift shadow and a 2% scale, no tilt. */
@@ -245,4 +352,31 @@
   .board-card-failure .ui-failure-inline-separator {
     display: none;
   }
+}
+.board-skeleton-card {
+  border-radius: var(--radius-card);
+  background: var(--card);
+  box-shadow: var(--shadow-border-base);
+}
+.board-skeleton-card [data-slot="skeleton"] {
+  border-radius: var(--tag-radius);
+}
+.board-card-meta .ticket-agent-signal[data-waiting] .ticket-agent-signal-label {
+  color: var(--icon-caution);
+}
+.board-card-meta .ticket-agent-signal[data-waiting] {
+  color: var(--icon-caution);
+}
+.ticket-list .board-card-container > [data-board-reference]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.board-unlocks-row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.board-card-container
+  .board-card-status
+  [data-slot="button"][data-state="open"] {
+  background: var(--recessed);
 }

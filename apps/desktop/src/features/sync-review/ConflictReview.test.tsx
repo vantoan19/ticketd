@@ -95,7 +95,7 @@ test("this desktop's value is preselected and saving keeps it", async () => {
       .getByRole("radio", { name: "Description from this desktop" })
       .getAttribute("aria-checked"),
   ).toBe("true");
-  expect(screen.getByText("Studio desktop")).toBeTruthy();
+  expect(screen.getAllByText("Studio desktop").length).toBeGreaterThan(0);
   expect(syncReview.conflict).toHaveBeenCalledWith({
     kind: "ticket",
     id: "guid-12",
@@ -362,7 +362,7 @@ test("values that changed during the review are loaded again and nothing is save
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
   expect((await screen.findByRole("alert")).textContent).toContain(
-    "changed while you were reviewing",
+    "changed during review",
   );
   // The other side's new value is shown, and the choice made on the old one is gone.
   const local = await screen.findByRole("radio", {
@@ -384,13 +384,112 @@ test("values that changed during the review are loaded again and nothing is save
   );
 });
 
+test("a value that changed loses its pick and an unchanged one keeps it", async () => {
+  const second = {
+    ...conflict.fields[0]!,
+    field: "title",
+    local: "Mine",
+    remote: "Theirs",
+  };
+  const fields = [conflict.fields[0]!, second];
+  vi.mocked(syncReview.conflict).mockResolvedValue({ ...conflict, fields });
+  vi.mocked(syncReview.resolve).mockRejectedValueOnce(
+    new BridgeFailure("review_changed", "the values to review changed"),
+  );
+  open();
+  fireEvent.click(
+    await screen.findByRole("radio", {
+      name: "Status from Studio desktop: Done",
+    }),
+  );
+  fireEvent.click(
+    screen.getByRole("radio", { name: "Title from Studio desktop: Theirs" }),
+  );
+  vi.mocked(syncReview.conflict).mockResolvedValue({
+    ...conflict,
+    fields: [{ ...fields[0]!, remote: "Canceled" }, second],
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await screen.findByRole("radio", {
+    name: "Status from Studio desktop: Canceled",
+  });
+  expect(
+    screen
+      .getByRole("radio", { name: "Title from Studio desktop: Theirs" })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
+  expect(
+    screen
+      .getByRole("radio", { name: "Status from this desktop: In review" })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
+});
+
+test("a failed refresh keeps the proposed description and requires refreshing the comparison before saving", async () => {
+  vi.mocked(syncReview.resolve).mockRejectedValueOnce(
+    new BridgeFailure("review_changed", "the values to review changed"),
+  );
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "Edit instead" }));
+  const draft = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edited description",
+  });
+  fireEvent.change(draft, { target: { value: "Allow 7 failed attempts" } });
+  vi.mocked(syncReview.conflict).mockRejectedValueOnce(
+    new BridgeFailure("failed", "the storage is unavailable"),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  const refresh = await screen.findByRole("button", {
+    name: "Refresh comparison",
+  });
+  expect(draft.value).toBe("Allow 7 failed attempts");
+  expect(
+    screen.getByRole("radio", { name: "Description from Studio desktop" }),
+  ).toBeTruthy();
+  expect(onResolved).not.toHaveBeenCalled();
+
+  const later = "2026-11-11T19:02:00Z";
+  vi.mocked(syncReview.conflict).mockResolvedValueOnce({
+    ...conflict,
+    fields: [
+      {
+        ...conflict.fields[1]!,
+        remote: "Allow 12 failed attempts",
+        detected_at: later,
+      },
+    ],
+  });
+  fireEvent.click(refresh);
+  const save = await screen.findByRole("button", { name: "Save" });
+  expect(syncReview.resolve).toHaveBeenCalledTimes(1);
+  expect(draft.value).toBe("Allow 7 failed attempts");
+  expect(screen.getByText("12")).toBeTruthy();
+  fireEvent.click(save);
+  await waitFor(() => expect(onResolved).toHaveBeenCalled());
+  expect(syncReview.resolve).toHaveBeenLastCalledWith(
+    { kind: "ticket", id: "guid-12" },
+    [
+      {
+        field: "body",
+        choice: "edited",
+        value: "Allow 7 failed attempts",
+        detected_at: later,
+      },
+    ],
+    expect.any(String),
+  );
+});
+
 test("a review whose values were all settled meanwhile says so and offers nothing to save", async () => {
   vi.mocked(syncReview.resolve).mockRejectedValueOnce(
     new BridgeFailure("review_changed", "the values to review changed"),
   );
   open();
   await screen.findByRole("radio", { name: /Status from this desktop/ });
-  vi.mocked(syncReview.conflict).mockRejectedValue(new Error("not found"));
+  vi.mocked(syncReview.conflict).mockRejectedValue(
+    new BridgeFailure("not_found", "the conflict was settled"),
+  );
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
   expect((await screen.findByRole("alert")).textContent).toContain(
@@ -570,3 +669,31 @@ test.each([
     );
   },
 );
+
+test("values that changed on one record leave the picks on another", async () => {
+  const other = { ...conflict, id: "guid-13", reference: "T-KQ13" };
+  vi.mocked(syncReview.conflicts).mockResolvedValue([
+    summary,
+    { ...summary, id: other.id, reference: other.reference },
+  ]);
+  vi.mocked(syncReview.conflict).mockImplementation(async ({ id }) =>
+    id === other.id ? other : conflict,
+  );
+  vi.mocked(syncReview.resolve).mockRejectedValueOnce(
+    new BridgeFailure("review_changed", "the values to review changed"),
+  );
+  open();
+  const done = { name: "Status from Studio desktop: Done" };
+  fireEvent.click(await screen.findByRole("radio", done));
+  fireEvent.click(await screen.findByRole("button", { name: "Next record" }));
+  await screen.findByText("2 of 2");
+  fireEvent.click(await screen.findByRole("radio", done));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "Previous record" }));
+
+  await screen.findByText("1 of 2");
+  expect(
+    (await screen.findByRole("radio", done)).getAttribute("aria-checked"),
+  ).toBe("true");
+});

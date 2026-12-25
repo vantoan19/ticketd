@@ -11,31 +11,16 @@ import {
   type Ref,
 } from "react";
 import {
-  ArrowLeft,
-  Bookmark,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
   CircleAlert,
-  CloudDownload,
-  Download,
-  Ellipsis,
-  ExternalLink,
-  History,
-  GitMerge,
-  Link,
   Maximize2,
   Minimize2,
-  PanelsTopLeft,
-  PanelLeft,
-  PanelRight,
-  Pencil,
-  RefreshCw,
-  RotateCcw,
-  X,
-} from "lucide-react";
+} from "@/lib/icons";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import {
@@ -121,7 +106,7 @@ function exportButton(
       disabled={busy || blocked !== null}
       onClick={() => exportFile(preview, file)}
     >
-      <Download />
+      <DesktopIcon name="Download" />
     </IconButton>
   );
   return blocked ? (
@@ -350,7 +335,7 @@ export function PreviewHeader({
   const [copyTarget, setCopyTarget] = useState<string>();
   const copyFeedback =
     link === copyTarget ? (copied ? "Copied link" : copyError) : "";
-  const MoreIcon = copyFeedback ? (copied ? Check : CircleAlert) : Ellipsis;
+  const MoreIcon = copyFeedback ? (copied ? Check : CircleAlert) : null;
   const exportBlocked = storedBlocked(preview);
   const canRestore = Boolean(file?.quarantined) && !preview.gone;
   const notDownloaded = preview.stored?.state === "not_downloaded";
@@ -436,7 +421,7 @@ export function PreviewHeader({
       aria-pressed={history.shown}
       onClick={history.toggle}
     >
-      <History />
+      <DesktopIcon name="History" />
     </IconButton>
   );
   const openLabel = external ? "Open in Drive" : "Open file";
@@ -465,7 +450,7 @@ export function PreviewHeader({
             size="icon-compact"
             onClick={toggleWidth}
           >
-            <PanelLeft />
+            <DesktopIcon name="PanelLeft" />
           </IconButton>
         ) : pane && !paneWidth ? (
           <IconButton
@@ -475,7 +460,7 @@ export function PreviewHeader({
             aria-keyshortcuts={ariaKeyShortcuts("attachments-back")}
             onClick={onClose}
           >
-            <ArrowLeft />
+            <DesktopIcon name="ArrowLeft" />
           </IconButton>
         ) : undefined
       }
@@ -546,7 +531,7 @@ export function PreviewHeader({
                   size="icon-compact"
                   onClick={toggleWidth}
                 >
-                  <Maximize2 />
+                  <DesktopIcon name="Maximize2" />
                 </IconButton>
               </span>
             )}
@@ -589,7 +574,7 @@ export function PreviewHeader({
                 key={link}
                 text={link}
                 label="Copy link"
-                icon={<Link />}
+                icon={<DesktopIcon name="Link" />}
                 size="icon-compact"
               />
             )}
@@ -602,7 +587,7 @@ export function PreviewHeader({
                 aria-pressed={details.shown}
                 onClick={details.toggle}
               >
-                <PanelRight />
+                <DesktopIcon name="PanelRight" />
               </IconButton>
             )}
             {!managedViewer && historyButton}
@@ -616,7 +601,7 @@ export function PreviewHeader({
                   aria-haspopup="dialog"
                   onClick={(event) => onOpenViewer(event.currentTarget)}
                 >
-                  <PanelsTopLeft aria-hidden="true" data-icon="inline-start" />
+                  <DesktopIcon name="PanelsTopLeft" data-icon="inline-start" />
                   <span>Open viewer</span>
                 </Button>
               </Tooltip>
@@ -633,7 +618,7 @@ export function PreviewHeader({
                     aria-keyshortcuts={ariaKeyShortcuts("attachments-more")}
                     disabled={busy}
                   >
-                    <MoreIcon />
+                    {MoreIcon ? <MoreIcon /> : <DesktopIcon name="Ellipsis" />}
                   </IconButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
@@ -646,7 +631,7 @@ export function PreviewHeader({
                         )}
                         onSelect={() => position.step(-1)}
                       >
-                        <ChevronLeft aria-hidden="true" />
+                        <DesktopIcon name="ChevronLeft" />
                         Previous file
                       </DropdownMenuItem>
                       <DropdownMenuItem
@@ -654,14 +639,14 @@ export function PreviewHeader({
                         aria-keyshortcuts={ariaKeyShortcuts("attachments-next")}
                         onSelect={() => position.step(1)}
                       >
-                        <ChevronRight aria-hidden="true" />
+                        <DesktopIcon name="ChevronRight" />
                         Next file
                       </DropdownMenuItem>
                     </>
                   )}
                   {narrowViewer && home && onOpenHome && (
                     <DropdownMenuItem onSelect={() => onOpenHome(home)}>
-                      <PanelLeft aria-hidden="true" />
+                      <DesktopIcon name="PanelLeft" />
                       Browse files in{" "}
                       {home.kind === "ticket" ? home.reference : home.title}
                     </DropdownMenuItem>
@@ -673,7 +658,7 @@ export function PreviewHeader({
                       aria-keyshortcuts={ariaKeyShortcuts("attachments-open")}
                       onSelect={open}
                     >
-                      <ExternalLink aria-hidden="true" />
+                      <DesktopIcon name="ExternalLink" />
                       Open file
                       <DropdownMenuShortcut aria-hidden="true">
                         {shortcutLabel("attachments-open")}
@@ -686,7 +671,7 @@ export function PreviewHeader({
                       reason={exportBlocked}
                       onSelect={() => exportFile(preview, file)}
                     >
-                      <Download aria-hidden="true" />
+                      <DesktopIcon name="Download" />
                       Export file
                     </DropdownMenuItem>
                   )}
@@ -697,7 +682,7 @@ export function PreviewHeader({
                       )}
                       onSelect={details.toggle}
                     >
-                      <PanelRight aria-hidden="true" />
+                      <DesktopIcon name="PanelRight" />
                       {details.shown ? "Hide details" : "Show details"}
                       <DropdownMenuShortcut aria-hidden="true">
                         {shortcutLabel("attachments-details")}
@@ -710,19 +695,19 @@ export function PreviewHeader({
                         void copy("link", link).then(() => setCopyTarget(link))
                       }
                     >
-                      <Link aria-hidden="true" />
+                      <DesktopIcon name="Link" />
                       Copy link
                     </DropdownMenuItem>
                   )}
                   {!historical && !info?.merged_into && (
                     <DropdownMenuItem onSelect={rename}>
-                      <Pencil aria-hidden="true" />
+                      <DesktopIcon name="Pencil" />
                       Rename…
                     </DropdownMenuItem>
                   )}
                   {onReplaceContent && (
                     <DropdownMenuItem onSelect={onReplaceContent}>
-                      <RefreshCw aria-hidden="true" />
+                      <DesktopIcon name="RefreshCw" />
                       Replace…
                     </DropdownMenuItem>
                   )}
@@ -733,20 +718,20 @@ export function PreviewHeader({
                           onKeepContent(actionsTrigger.current);
                       }}
                     >
-                      <Bookmark aria-hidden="true" />
+                      <DesktopIcon name="Bookmark" />
                       Keep this version…
                     </DropdownMenuItem>
                   )}
                   {onMergeContent && (
                     <DropdownMenuItem onSelect={onMergeContent}>
-                      <GitMerge aria-hidden="true" />
+                      <DesktopIcon name="GitMerge" />
                       Merge into another file…
                     </DropdownMenuItem>
                   )}
                   {/* While the file is missing the stage offers Replace itself. */}
                   {replace && (
                     <DropdownMenuItem onSelect={replace}>
-                      <RefreshCw aria-hidden="true" />
+                      <DesktopIcon name="RefreshCw" />
                       {onReplaceContent ? "Replace linked file…" : "Replace…"}
                     </DropdownMenuItem>
                   )}
@@ -756,7 +741,7 @@ export function PreviewHeader({
                         preview.downloadManually("download the file")
                       }
                     >
-                      <CloudDownload aria-hidden="true" />
+                      <DesktopIcon name="CloudDownload" />
                       Download
                     </DropdownMenuItem>
                   )}
@@ -773,7 +758,7 @@ export function PreviewHeader({
                         })
                       }
                     >
-                      <RotateCcw aria-hidden="true" />
+                      <DesktopIcon name="RotateCcw" />
                       Restore
                     </DropdownMenuItem>
                   )}
@@ -810,7 +795,7 @@ export function PreviewHeader({
                 disabled={busy}
                 onClick={rename}
               >
-                <Pencil aria-hidden="true" />
+                <DesktopIcon name="Pencil" />
               </IconButton>
             )}
             {sizeButton &&
@@ -827,7 +812,7 @@ export function PreviewHeader({
             {!pane &&
               close(
                 <IconButton label="Close" size="icon-compact" onClick={onClose}>
-                  <X />
+                  <DesktopIcon name="X" />
                 </IconButton>,
               )}
           </span>

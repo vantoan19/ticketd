@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { GitMerge } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { RadioGroup } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
@@ -16,6 +16,8 @@ import {
 import { AttachmentThumbnail } from "./AttachmentThumbnail";
 import { fileType } from "./file-words";
 import { formatSize } from "./format-size";
+import "./file-dialog.css";
+import "./file-review-dialogs.css";
 
 type MergeTarget = Pick<AttachmentSearchResult, "attachment" | "owner_label">;
 
@@ -120,9 +122,13 @@ export function MergeAttachmentDialog({
         if (!shown && !busy) onClose();
       }}
       title="Merge into another file"
-      description={`${source.display_name} becomes an older version of the file you pick. Links to it keep working.`}
+      description={
+        <span data-file-dialog="merge">
+          {`${source.display_name} becomes an older version of the file you pick. Links to it keep working.`}
+        </span>
+      }
       primaryLabel="Merge"
-      primaryIcon={<GitMerge />}
+      primaryIcon={<DesktopIcon name="GitMerge" size={14} />}
       submitShortcut
       blockedReason={busy ? "Merging…" : selected ? null : "Choose a file."}
       initialFocus={search}
@@ -173,7 +179,7 @@ export function MergeAttachmentDialog({
         )}
         {Boolean(matching?.candidates?.length) && (
           <RadioGroup.Root
-            className="q-scroll flex max-h-64 flex-col gap-0.5 overflow-y-auto rounded-lg border border-border p-1"
+            className="file-choice-list q-scroll max-h-64 overflow-y-auto"
             aria-label="Matching files"
             orientation="vertical"
             value={selected?.id ?? ""}
@@ -194,32 +200,24 @@ export function MergeAttachmentDialog({
                   key={target.id}
                   asChild
                   variant={selected?.id === target.id ? "secondary" : "ghost"}
-                  size="xs"
-                  className="h-14 min-h-14 justify-start"
+                  size="compact-wrap"
                 >
                   <RadioGroup.Item value={target.id}>
                     <span
                       aria-hidden="true"
-                      className="merge-attachment-dialog-radio grid size-4 shrink-0 place-items-center rounded-full border border-muted-foreground"
-                    >
-                      <RadioGroup.Indicator className="size-1.5 rounded-full bg-background" />
-                    </span>
-                    <AttachmentThumbnail file={target} />
-                    <span className="flex min-w-0 flex-1 flex-col items-start font-normal">
-                      <span className="truncate max-w-full">
-                        {target.display_name}
-                      </span>
-                      <span className="max-w-full truncate text-xs text-muted-foreground">
+                      className="merge-attachment-dialog-radio file-choice-radio"
+                    />
+                    <AttachmentThumbnail file={target} size="row" />
+                    <span className="file-choice-name">
+                      <span>{target.display_name}</span>
+                      <span>
                         {owner_label && <>{owner_label} · </>}
                         {fileType(target.original_filename).word} ·{" "}
                         {formatSize(target.size_bytes)}
                       </span>
                     </span>
                     {target.added_at && (
-                      <time
-                        dateTime={target.added_at}
-                        className="shrink-0 self-end text-xs text-muted-foreground"
-                      >
+                      <time dateTime={target.added_at}>
                         {compactAgo(target.added_at)}
                       </time>
                     )}

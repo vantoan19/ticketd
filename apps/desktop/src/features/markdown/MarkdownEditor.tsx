@@ -118,35 +118,9 @@ import {
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { writeClipboard } from "@/lib/clipboard";
 import {
-  ArrowDown,
-  ArrowUp,
-  Bold as BoldIcon,
-  Code,
-  Copy,
-  Download,
-  Italic as ItalicIcon,
-  Link,
-  List,
-  ListChecks,
-  ListOrdered,
-  MoreHorizontal,
-  FileCode2,
-  Paperclip,
-  Plus,
-  Eye,
-  Heading1,
-  Heading2,
-  Heading3,
-  Pilcrow,
-  Quote,
-  SquareCode,
-  Minus,
-  Table,
-  Trash2,
-  Workflow,
-  Strikethrough,
-} from "lucide-react";
-import type { LucideIcon } from "lucide-react";
+  DesktopIcon,
+  type DesktopIconName,
+} from "@/components/ui/desktop-icon";
 import { MermaidDiagram } from "./MermaidDiagram";
 import { BlockHeader } from "./BlockHeader";
 import { EditorImage } from "./InlineImage";
@@ -191,19 +165,19 @@ function SourceLoading({ value }: SourceEditorProps) {
 }
 
 /** The icon each block in the slash menu wears (P3: every row has one). */
-const blockIcons: Record<string, LucideIcon> = {
-  p: Pilcrow,
-  h1: Heading1,
-  h2: Heading2,
-  h3: Heading3,
-  ul: List,
-  ol: ListOrdered,
-  task: ListChecks,
-  blockquote: Quote,
-  code_block: SquareCode,
-  hr: Minus,
-  table: Table,
-  mermaid: Workflow,
+const blockIcons: Record<string, DesktopIconName> = {
+  p: "Pilcrow",
+  h1: "Heading1",
+  h2: "Heading2",
+  h3: "Heading3",
+  ul: "List",
+  ol: "ListOrdered",
+  task: "ListChecks",
+  blockquote: "Quote",
+  code_block: "SquareCode",
+  hr: "Minus",
+  table: "Table",
+  mermaid: "Workflow",
 };
 
 const CODE_LANGUAGES = [
@@ -362,7 +336,7 @@ function Element(props: PlateElementProps) {
                   });
                 }}
               >
-                <Eye aria-hidden="true" />
+                <DesktopIcon name="Eye" />
               </button>
             </Tooltip>
             {preview && (
@@ -448,7 +422,7 @@ function Diagram(props: PlateElementProps) {
               value={source}
               readOnly={readOnly}
               editable={!readOnly}
-              aria-label="Mermaid source"
+              contentLabel="Mermaid source"
               onChange={(next) => {
                 const path = editor.api.findPath(props.element);
                 if (!readOnly && path && next !== source)
@@ -654,20 +628,23 @@ function LinkForm({ onDone }: { onDone: () => void }) {
 function LinkButton({
   open,
   onOpenChange,
+  size,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  size?: "icon-compact";
 }) {
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
         <IconButton
           type="button"
+          size={size}
           label="Link"
           shortcut="⌘K"
           onMouseDown={keepFocus}
         >
-          <Link />
+          <DesktopIcon name="Link" />
         </IconButton>
       </PopoverTrigger>
       <PopoverContent align="start" variant="form-footer" aria-label="Link">
@@ -720,7 +697,7 @@ function SessionFormatting({
           onMouseDown={keepFocus}
           onClick={() => toggleHeading(editor)}
         >
-          <Heading2 />
+          <DesktopIcon name="Heading2" />
         </IconButton>
         <IconButton
           type="button"
@@ -729,7 +706,7 @@ function SessionFormatting({
           onMouseDown={keepFocus}
           onClick={mark("bold")}
         >
-          <BoldIcon />
+          <DesktopIcon name="LetterB" />
         </IconButton>
         <IconButton
           type="button"
@@ -738,7 +715,7 @@ function SessionFormatting({
           onMouseDown={keepFocus}
           onClick={mark("italic")}
         >
-          <ItalicIcon />
+          <DesktopIcon name="Italic" />
         </IconButton>
         <LinkButton open={linkOpen} onOpenChange={setLinkOpen} />
         <IconButton
@@ -747,7 +724,7 @@ function SessionFormatting({
           onMouseDown={keepFocus}
           onClick={() => insert(editor, "ul")}
         >
-          <List />
+          <DesktopIcon name="List" />
         </IconButton>
         <IconButton
           type="button"
@@ -755,7 +732,7 @@ function SessionFormatting({
           onMouseDown={keepFocus}
           onClick={() => insert(editor, "ol")}
         >
-          <ListOrdered />
+          <DesktopIcon name="ListOrdered" />
         </IconButton>
         <IconButton
           type="button"
@@ -763,7 +740,7 @@ function SessionFormatting({
           onMouseDown={keepFocus}
           onClick={mark("code")}
         >
-          <Code />
+          <DesktopIcon name="Code" />
         </IconButton>
       </span>
     );
@@ -776,7 +753,7 @@ function SessionFormatting({
         onMouseDown={keepFocus}
         onClick={mark("bold")}
       >
-        <BoldIcon />
+        <DesktopIcon name="LetterB" size={14} />
       </IconButton>
       <IconButton
         type="button"
@@ -785,7 +762,7 @@ function SessionFormatting({
         onMouseDown={keepFocus}
         onClick={mark("italic")}
       >
-        <ItalicIcon />
+        <DesktopIcon name="Italic" size={14} />
       </IconButton>
       {!floating && (
         <>
@@ -795,7 +772,7 @@ function SessionFormatting({
             onMouseDown={keepFocus}
             onClick={() => insert(editor, "ul")}
           >
-            <List />
+            <DesktopIcon name="List" />
           </IconButton>
           <IconButton
             type="button"
@@ -803,7 +780,7 @@ function SessionFormatting({
             onMouseDown={keepFocus}
             onClick={() => insert(editor, "task")}
           >
-            <ListChecks />
+            <DesktopIcon name="ListChecks" />
           </IconButton>
         </>
       )}
@@ -815,7 +792,7 @@ function SessionFormatting({
           onMouseDown={keepFocus}
           onClick={onAttach}
         >
-          <Paperclip />
+          <DesktopIcon name="Paperclip" />
         </IconButton>
       )}
       <DropdownMenu onOpenChange={onMenuOpenChange}>
@@ -825,7 +802,7 @@ function SessionFormatting({
             label="More formatting"
             onMouseDown={keepFocus}
           >
-            <MoreHorizontal />
+            <DesktopIcon name="MoreHorizontal" />
           </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
@@ -833,16 +810,16 @@ function SessionFormatting({
             <>
               <DropdownMenuGroup>
                 <DropdownMenuItem onSelect={() => insert(editor, "ul")}>
-                  <List aria-hidden="true" />
+                  <DesktopIcon name="List" />
                   Bullet list
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => insert(editor, "task")}>
-                  <ListChecks aria-hidden="true" />
+                  <DesktopIcon name="ListChecks" />
                   Checklist
                 </DropdownMenuItem>
                 {onAttach && (
                   <DropdownMenuItem onSelect={onAttach}>
-                    <Paperclip aria-hidden="true" />
+                    <DesktopIcon name="Paperclip" />
                     Insert attachment
                   </DropdownMenuItem>
                 )}
@@ -852,15 +829,15 @@ function SessionFormatting({
           )}
           <DropdownMenuGroup>
             <DropdownMenuItem onSelect={() => toggleHeading(editor)}>
-              <Heading2 aria-hidden="true" />
+              <DesktopIcon name="Heading2" />
               Heading
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={mark("code")}>
-              <Code aria-hidden="true" />
+              <DesktopIcon name="Code" />
               Inline code
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={mark("strikethrough")}>
-              <Strikethrough aria-hidden="true" />
+              <DesktopIcon name="Strikethrough" />
               Strikethrough
               <DropdownMenuShortcut>⌘⇧X</DropdownMenuShortcut>
             </DropdownMenuItem>
@@ -868,12 +845,12 @@ function SessionFormatting({
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
             <DropdownMenuItem onSelect={() => moveBlock(editor, -1)}>
-              <ArrowUp aria-hidden="true" />
+              <DesktopIcon name="ArrowUp" />
               Move block up
               <DropdownMenuShortcut>⌥↑</DropdownMenuShortcut>
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => moveBlock(editor, 1)}>
-              <ArrowDown aria-hidden="true" />
+              <DesktopIcon name="ArrowDown" />
               Move block down
               <DropdownMenuShortcut>⌥↓</DropdownMenuShortcut>
             </DropdownMenuItem>
@@ -883,11 +860,11 @@ function SessionFormatting({
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
                 <DropdownMenuItem onSelect={() => insertTableRow(editor)}>
-                  <Plus aria-hidden="true" />
+                  <DesktopIcon name="Plus" />
                   Add row
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => insertTableColumn(editor)}>
-                  <Plus aria-hidden="true" />
+                  <DesktopIcon name="Plus" />
                   Add column
                 </DropdownMenuItem>
               </DropdownMenuGroup>
@@ -897,14 +874,14 @@ function SessionFormatting({
                   variant="destructive"
                   onSelect={() => deleteRow(editor)}
                 >
-                  <Trash2 aria-hidden="true" />
+                  <DesktopIcon name="Trash2" />
                   Delete row
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   variant="destructive"
                   onSelect={() => deleteColumn(editor)}
                 >
-                  <Trash2 aria-hidden="true" />
+                  <DesktopIcon name="Trash2" />
                   Delete column
                 </DropdownMenuItem>
               </DropdownMenuGroup>
@@ -919,11 +896,18 @@ function SessionFormatting({
 }
 
 /**
- * Formatting for a quick composer (Activity, Capture, New ticket): a small bar
- * over the selected text, never a docked toolbar. It opens only while text is
+ * Formatting for a quick composer (Activity, Capture, New ticket) and a Document:
+ * a small bar over the selected text, never a docked toolbar. It opens only while text is
  * selected in the focused editor and never takes focus from it.
  */
-function SelectionBubble({ focused }: { focused: boolean }) {
+function SelectionBubble({
+  focused,
+  reading,
+}: {
+  focused: boolean;
+  /** Over a Document's text, where the bar is set 4px around its buttons. */
+  reading: boolean;
+}) {
   const editor = useEditorRef();
   const [linkOpen, setLinkOpen] = useState(false);
   const expanded = useEditorSelector(
@@ -965,6 +949,7 @@ function SelectionBubble({ focused }: { focused: boolean }) {
           role="toolbar"
           aria-label="Selection formatting"
           className="editor-bubble"
+          data-document-selection={reading || undefined}
         >
           <IconButton
             type="button"
@@ -975,7 +960,7 @@ function SelectionBubble({ focused }: { focused: boolean }) {
             onMouseDown={keepFocus}
             onClick={mark("bold")}
           >
-            <BoldIcon aria-hidden="true" />
+            <DesktopIcon name="LetterB" size={14} />
           </IconButton>
           <IconButton
             type="button"
@@ -986,7 +971,7 @@ function SelectionBubble({ focused }: { focused: boolean }) {
             onMouseDown={keepFocus}
             onClick={mark("italic")}
           >
-            <ItalicIcon aria-hidden="true" />
+            <DesktopIcon name="Italic" size={14} />
           </IconButton>
           <IconButton
             type="button"
@@ -996,7 +981,7 @@ function SelectionBubble({ focused }: { focused: boolean }) {
             onMouseDown={keepFocus}
             onClick={mark("strikethrough")}
           >
-            <Strikethrough aria-hidden="true" />
+            <DesktopIcon name="Strikethrough" size={14} />
           </IconButton>
           <IconButton
             type="button"
@@ -1006,14 +991,18 @@ function SelectionBubble({ focused }: { focused: boolean }) {
             onMouseDown={keepFocus}
             onClick={mark("code")}
           >
-            <Code aria-hidden="true" />
+            <DesktopIcon name="Code" size={14} />
           </IconButton>
           <span
             data-slot="bar-divider"
             className="editor-bubble-divider"
             aria-hidden="true"
           />
-          <LinkButton open={linkOpen} onOpenChange={setLinkOpen} />
+          <LinkButton
+            size="icon-compact"
+            open={linkOpen}
+            onOpenChange={setLinkOpen}
+          />
         </span>
       </PopoverContent>
     </Popover>
@@ -1040,7 +1029,10 @@ function SlashMenu({
 }) {
   const virtual = useMemo(
     () => ({
-      current: { getBoundingClientRect: () => anchor ?? new DOMRect() },
+      // The menu follows the caret, past the "/" and whatever is typed after it.
+      current: {
+        getBoundingClientRect: () => caretRect() ?? anchor ?? new DOMRect(),
+      },
     }),
     [anchor],
   );
@@ -1054,6 +1046,7 @@ function SlashMenu({
       <PopoverAnchor virtualRef={virtual} />
       <PopoverContent
         variant="compact-list"
+        updatePositionStrategy="always"
         side="bottom"
         align="start"
         onEscapeKeyDown={(event) => {
@@ -1066,13 +1059,13 @@ function SlashMenu({
         onOpenAutoFocus={(event) => event.preventDefault()}
         onCloseAutoFocus={(event) => event.preventDefault()}
       >
-        <div className="editor-caption px-2 py-1">
-          Blocks matching “{query}”
+        <div className="editor-caption">
+          {query ? `Blocks matching “${query}”` : "Insert block"}
         </div>
         <div id={id} role="listbox" aria-label="Insert block">
           {choices.length ? (
             choices.map(([type, title], position) => {
-              const Icon = blockIcons[type] ?? Pilcrow;
+              const icon = blockIcons[type] ?? "Pilcrow";
               return (
                 <div
                   key={type}
@@ -1084,7 +1077,7 @@ function SlashMenu({
                   onMouseDown={keepFocus}
                   onClick={() => onChoose(type)}
                 >
-                  <Icon aria-hidden="true" />
+                  <DesktopIcon name={icon} />
                   <span className="flex-1">{title}</span>
                   <span className="editor-caption">
                     {
@@ -1241,6 +1234,8 @@ export interface MarkdownEditorProps {
   recoveryOwner?: string;
   /** Current ticket context ranks related files; it never changes reference ownership. */
   attachmentTicketReference?: string | null | undefined;
+  /** Added to the editable box, for a host where it is the part that scrolls. */
+  contentClassName?: string;
 }
 
 /** Controlled draft editor. Persistence and external-update decisions belong to its caller. */
@@ -1263,6 +1258,7 @@ export function MarkdownEditor({
   onEscape,
   recoveryOwner = label,
   attachmentTicketReference = null,
+  contentClassName,
 }: MarkdownEditorProps) {
   const recovery = useDraftRecovery();
   // The workspace band reports a failure to protect drafts once for the whole
@@ -1891,14 +1887,14 @@ export function MarkdownEditor({
           );
         }}
       >
-        <Copy aria-hidden="true" />
+        <DesktopIcon name="Copy" />
         Copy Markdown
       </DropdownMenuItem>
       <DropdownMenuItem
         disabled={markdownExport.busy}
         onSelect={() => void markdownExport.run()}
       >
-        <Download aria-hidden="true" />
+        <DesktopIcon name="Download" />
         Export Markdown with files…
       </DropdownMenuItem>
     </DropdownMenuGroup>
@@ -1931,7 +1927,7 @@ export function MarkdownEditor({
         onMouseDown={keepFocus}
         onClick={toggleSource}
       >
-        <FileCode2 aria-hidden="true" />
+        <DesktopIcon name="FileCodeCorner" size={14} />
         Markdown
       </Button>
     ) : (
@@ -1942,7 +1938,7 @@ export function MarkdownEditor({
         onMouseDown={keepFocus}
         onClick={toggleSource}
       >
-        <FileCode2 />
+        <DesktopIcon name="FileCodeCorner" />
       </IconButton>
     ));
   const attach = !readOnly && showAttachmentButton && (
@@ -1952,7 +1948,7 @@ export function MarkdownEditor({
       onMouseDown={keepFocus}
       onClick={beginAttachment}
     >
-      <Paperclip />
+      <DesktopIcon name="Paperclip" />
     </IconButton>
   );
   /** The editor's controls, in the host's reserved row or under the text. */
@@ -1976,7 +1972,7 @@ export function MarkdownEditor({
                       label="More formatting"
                       onMouseDown={keepFocus}
                     >
-                      <MoreHorizontal />
+                      <DesktopIcon name="MoreHorizontal" />
                     </IconButton>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
@@ -2208,7 +2204,11 @@ export function MarkdownEditor({
               }
               onCompositionStart={closeSlash}
               onMouseDown={closeSlash}
-              className="rich-document"
+              className={
+                contentClassName
+                  ? `rich-document ${contentClassName}`
+                  : "rich-document"
+              }
               onKeyDown={keyDown}
               onPaste={(event) => {
                 if (readOnly) return;
@@ -2297,9 +2297,14 @@ export function MarkdownEditor({
               }}
             />
           </AttachmentProtection.Provider>
-          {!readOnly && chrome === "compact" && (
-            <SelectionBubble focused={focused} />
-          )}
+          {!readOnly &&
+            (chrome === "compact" ||
+              (chrome === "floating" && label === "Document")) && (
+              <SelectionBubble
+                focused={focused}
+                reading={chrome === "floating"}
+              />
+            )}
           {(chrome === "compact" || readOnly) && controls(null)}
           {slash && !readOnly && (
             <SlashMenu

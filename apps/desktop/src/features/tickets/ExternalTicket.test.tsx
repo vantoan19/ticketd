@@ -395,7 +395,10 @@ test("an externally owned description is a read-only source card without editing
   const card = screen.getByRole("region", {
     name: "Description from GitHub, read-only",
   });
-  expect(within(card).getByText("Read-only")).toBeTruthy();
+  expect(
+    within(card).getByRole("button", { name: "Explain read-only description" })
+      .textContent,
+  ).toContain("Read-only on GitHub");
   expect(within(card).getByText("Described on GitHub")).toBeTruthy();
   expect(
     within(card).getByRole("link", { name: "Edit on GitHub" }),

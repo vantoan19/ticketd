@@ -1,3 +1,4 @@
+import { MidName } from "@/features/chats/MidName";
 import { failureText } from "@/lib/api/describe-failure";
 import { useWaitingDelay } from "@/lib/waiting";
 import {
@@ -10,14 +11,7 @@ import {
   type KeyboardEvent,
   type Ref,
 } from "react";
-import {
-  Bot,
-  File,
-  FileText,
-  Folder,
-  FolderKanban,
-  Layers,
-} from "lucide-react";
+import { Bot, File, FileText, Folder, FolderKanban, Layers } from "@/lib/icons";
 import { Reference } from "@/components/ui/reference";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {
@@ -174,18 +168,18 @@ function OptionLabel({ option }: { option: Option }) {
   if (pick.kind === "path") {
     const parts = pick.text.split("/");
     const name = parts.pop() ?? pick.text;
-    // LIVE-20: a nested file sits under its folder, one step in per level.
-    const nested = { marginLeft: Math.min(parts.length, 4) * 12 };
     return (
       <>
         {option.group === "folder" ? (
-          <Folder size={14} aria-hidden style={nested} />
+          <Folder size={14} aria-hidden />
         ) : (
-          <File size={14} aria-hidden style={nested} />
+          <File size={14} aria-hidden />
         )}
-        <span className="chat-menu-title">{name}</span>
+        <MidName name={name} className="chat-menu-title" />
         {parts.length > 0 && (
-          <span className="chat-menu-detail">{parts.join("/")}</span>
+          <span className="chat-menu-detail">
+            <bdo dir="ltr">{parts.join("/")}</bdo>
+          </span>
         )}
       </>
     );
@@ -683,6 +677,11 @@ export function ComposerField({
               <li key={group.name} role="presentation">
                 <div className="chat-menu-group" aria-hidden="true">
                   {group.name}
+                  {group.items.length > 0 && (
+                    <span className="chat-menu-count">
+                      {group.items.length}
+                    </span>
+                  )}
                 </div>
                 <ul role="group" aria-label={group.name}>
                   {group.items.map(({ option, index }) => (

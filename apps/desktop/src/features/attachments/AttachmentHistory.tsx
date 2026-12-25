@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bookmark, ChevronRight, Circle, History, Minus } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { WaitingGate } from "@/components/ui/waiting";
@@ -103,7 +103,7 @@ function timeline(
   yesterday: Date,
 ): TimelineRow[] {
   const rows: TimelineRow[] = [];
-  const long = revisions.length > 12;
+  const long = revisions.length > 8;
   for (const revision of revisions) {
     const date = savedDate(revision);
     const month = date && [date.getFullYear(), date.getMonth()].join("-");
@@ -136,11 +136,7 @@ function rangeLabel(revisions: AttachmentRevision[], wholeMonth: boolean) {
   const end = dates.at(-1);
   if (!start || !end) return "Earlier";
   const now = new Date();
-  if (
-    wholeMonth &&
-    end.getFullYear() === now.getFullYear() &&
-    end.getMonth() !== now.getMonth()
-  )
+  if (wholeMonth && end.getFullYear() === now.getFullYear())
     return monthName.format(end);
   const dateFormat =
     start.getFullYear() === now.getFullYear() &&
@@ -170,7 +166,11 @@ function HistoryEntry({
   const label = revision.current
     ? "Current version"
     : (revision.label ?? (original ? "Original upload" : (time ?? "Revision")));
-  const Icon = revision.current ? Circle : revision.label ? Bookmark : History;
+  const icon = revision.current
+    ? "Circle"
+    : revision.label
+      ? "Bookmark"
+      : "History";
   return (
     <div className="attachment-history-entry">
       {heading && (
@@ -186,7 +186,7 @@ function HistoryEntry({
         }
         onClick={() => onSelect(revision)}
       >
-        <Icon aria-hidden="true" data-icon="inline-start" />
+        <DesktopIcon name={icon} data-icon="inline-start" />
         <span>
           <span>{label}</span>
           {!!revision.merged_source?.tags.length && (
@@ -230,7 +230,7 @@ function OlderHistory({
     revisions.some((revision) => revision.id === selected),
   );
   return (
-    <div className="attachment-history-entry">
+    <div className="attachment-history-entry attachment-history-month">
       <Button
         variant="ghost"
         aria-expanded={open}
@@ -239,10 +239,12 @@ function OlderHistory({
         <span className="grow">
           <span>{rangeLabel(revisions, true)}</span>
           <span className="text-xs text-muted-foreground">
-            {revisions.length} revisions
+            {revisions.length === 1
+              ? "1 version"
+              : `${revisions.length} versions`}
           </span>
         </span>
-        <ChevronRight aria-hidden="true" data-icon="inline-end" />
+        <DesktopIcon name="ChevronRight" data-icon="inline-end" />
       </Button>
       {open && (
         <div className="attachment-history-folded">
@@ -422,14 +424,14 @@ export function AttachmentHistory({
           }
           return (
             <div key={row.revisions[0].id}>
-              {day !== previousDay && (
+              {row.kind === "gap" && day !== previousDay && (
                 <h3 className="attachment-history-day text-xs text-muted-foreground">
                   {day}
                 </h3>
               )}
               {row.kind === "gap" ? (
                 <div className="attachment-history-gap text-muted-foreground">
-                  <Minus aria-hidden="true" size={16} />
+                  <DesktopIcon name="Minus" size={16} />
                   <span>
                     <span>{rangeLabel(row.revisions, false)}</span>
                     <span className="text-xs">
@@ -466,7 +468,7 @@ export function AttachmentHistory({
                 ]
                   .filter(Boolean)
                   .join(" ")
-              : "Revisions expire 30 days after they’re replaced."}
+              : "Unmarked revisions expire 30 days after replacement."}
           </p>
           {(keep || restore) && (
             <div>

@@ -14,6 +14,7 @@ import {
 } from "@/features/sync-status/AgentUsageSummary";
 import { UsageDialog, UsageButton } from "@/features/sync-status/UsageDialog";
 import { useAgentUsage } from "@/features/sync-status/agent-usage";
+import { PickerUsageLeft } from "./PickerUsageLeft";
 import { agentPageId } from "@/features/settings/settings-sections";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import {
@@ -27,19 +28,16 @@ import {
   type ReactNode,
 } from "react";
 import {
-  ArrowLeft,
   ChevronDown,
   Folder,
   GitBranch,
   LoaderCircle,
-  Maximize2,
   UserRound,
-  Minimize2,
   RefreshCw,
-  X,
-} from "lucide-react";
+} from "@/lib/icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -576,7 +574,11 @@ export function NewChat({
       },
       (reason: unknown) => {
         if (current)
-          setCatalogFailure(chatFailure(reason, "list Codex accounts"));
+          setCatalogFailure(
+            chatFailure(reason, "list Codex accounts", undefined, {
+              readable: true,
+            }),
+          );
       },
     );
     return () => {
@@ -811,7 +813,7 @@ export function NewChat({
         <div className="detail-title-group">
           {!crumb && single && !expanded && !beside && (
             <IconButton label="Back to Chats" onClick={onReturn}>
-              <ArrowLeft aria-hidden />
+              <DesktopIcon name="ArrowLeft" />
             </IconButton>
           )}
           {crumb}
@@ -825,18 +827,18 @@ export function NewChat({
           {!beside &&
             (expanded ? (
               <IconButton label="Show beside the list" onClick={onReturn}>
-                <Minimize2 aria-hidden />
+                <DesktopIcon name="Minimize2" />
               </IconButton>
             ) : (
               !single && (
                 <IconButton label="Expand Chat" onClick={onExpand}>
-                  <Maximize2 aria-hidden />
+                  <DesktopIcon name="Maximize2" />
                 </IconButton>
               )
             ))}
           {!resting && !beside && (
             <IconButton label="Close New Chat" onClick={onClose}>
-              <X aria-hidden />
+              <DesktopIcon name="X" />
             </IconButton>
           )}
         </div>
@@ -904,6 +906,21 @@ export function NewChat({
                     options={offered}
                     pick={pick}
                     onPick={choosePick}
+                    footer={
+                      codex &&
+                      accountAgent?.status === "ready" &&
+                      accountAgent.supports_usage && (
+                        <PickerUsageLeft
+                          reading={usage.reading(accountAgent)}
+                          now={usage.now}
+                          model={usageModel}
+                          onView={(button) => {
+                            detailsOpener.current = button;
+                            setUsageView(accountId ?? "system");
+                          }}
+                        />
+                      )
+                    }
                     notice={(id, selectHarness) => {
                       const other = pickerHarnesses.find(
                         (item) => item.id === id,
@@ -1363,9 +1380,11 @@ export function NewChat({
             {/* Suggestions or the harness's notice, never both: the notice's
               actions come next in Tab order. */}
             {found.length > 0 &&
-              (!codex || accountAgent?.status !== "ready") && (
+              (!codex || accountAgent?.status !== "ready") &&
+              (Boolean(accountId) ||
+                Boolean(harness && !codex && harness.usable)) && (
                 <div
-                  className="chat-fine flex items-center gap-2 aria-hidden:invisible"
+                  className="chat-fine chat-new-usage-row flex items-center gap-2 aria-hidden:invisible"
                   aria-hidden={accountsOpen}
                 >
                   {accountId && (

@@ -1,17 +1,18 @@
-import { Fragment, useId, useRef, useState } from "react";
 import {
-  ArrowUpRight,
-  GitPullRequest,
-  Link2,
-  MoreHorizontal,
-  Pencil,
-  Plus,
-  Trash2,
-} from "lucide-react";
+  Fragment,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
+import { Link2, MoreHorizontal, Pencil, Trash2 } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
-import { DialogShell } from "@/components/ui/dialog-shell";
+import { EvidenceEditor } from "@/features/tickets/EvidenceEditor";
+import { useEvidenceDraft } from "@/features/tickets/use-evidence-draft";
 import { ExternalLinkMenu } from "@/components/ui/record-link-menu";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Disclosure } from "@/components/ui/disclosure";
 import {
   DropdownMenu,
@@ -21,19 +22,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { FailureAlert } from "@/components/ui/failure-alert";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { IconButton } from "@/components/ui/icon-button";
-import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { SectionHeader } from "@/components/ui/section-header";
-import { Textarea } from "@/components/ui/textarea";
 import { Time } from "@/components/ui/time";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useStatusLine } from "@/components/ui/use-status-line";
@@ -49,7 +39,6 @@ import {
   evidenceIcons,
   saveFailure,
   typeNames,
-  valueLabels,
 } from "@/features/tickets/evidence-model";
 import { evidenceOriginParts } from "@/features/tickets/record-origin";
 import { useSources } from "@/features/settings/sources/use-sources";
@@ -60,7 +49,6 @@ import {
 import {
   client,
   type Evidence as EvidenceRecord,
-  type EvidenceInput,
   type LinkedPullRequest,
 } from "@/lib/api/client";
 import type { PlanRecord } from "@/lib/api/plan-records";
@@ -72,12 +60,6 @@ import { planEvidenceRestRead } from "../plan-reads";
 import { useInRecordTab } from "@/features/tabs/record-tab-context";
 import "@/features/tickets/evidence.css";
 
-const blank: EvidenceInput = {
-  kind: "pull_request",
-  name: "",
-  value: "",
-  editing_agent: null,
-};
 const shown = 4;
 
 /**
@@ -91,6 +73,7 @@ export function PlanEvidence({
   evidence,
   folded,
   addRequest,
+  addTrigger,
   onChanged,
 }: {
   planId: string;
@@ -99,22 +82,19 @@ export function PlanEvidence({
   folded: boolean;
   /** Bump to open Add evidence from outside the section. */
   addRequest: number;
+  addTrigger?: RefObject<HTMLButtonElement | null>;
   onChanged: () => void;
 }) {
   const { entries: sources } = useSources();
   const statusLine = useStatusLine();
   const inTab = useInRecordTab();
   const evidenceHistory = useEvidenceHistory();
-  const formId = useId();
   const [expanded, setExpanded] = useState(false);
-  const [composing, setComposing] = useState(false);
-  const [editing, setEditing] = useState<EvidenceRecord | null>(null);
-  const [draft, setDraft] = useState<EvidenceInput>(blank);
+  const [allLinks, setAllLinks] = useState(false);
+  const editor = useEvidenceDraft();
+  const { draft, editing, setDialogError, composing, setComposing } = editor;
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<FailureDescription | null>(null);
-  const [dialogError, setDialogError] = useState<FailureDescription | null>(
-    null,
-  );
   const busy = useRef(false);
   const request = useRef<{ key: string; id: string } | null>(null);
   function requestId(key: string) {
@@ -122,7 +102,7 @@ export function PlanEvidence({
       request.current = { key, id: crypto.randomUUID() };
     return request.current.id;
   }
-  const [seenRequest, setSeenRequest] = useState(addRequest);
+  const seenRequest = useRef(addRequest);
   const trigger = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   // The record carries one bounded page; expanding reads the rest and keeps prior rows if a refresh fails.
@@ -158,33 +138,25 @@ export function PlanEvidence({
     : [];
   const items = [...evidence.items, ...extraItems];
   const links = evidence.pull_requests;
+  // Three pull requests first; a single extra one is shown rather than folded.
+  const foldedLinks = links.length > 4 ? links.length - 3 : 0;
   const total = evidence.total;
 
-  function startAdding() {
-    returnFocus.current = trigger.current;
-    setEditing(null);
-    setDraft(blank);
-    setDialogError(null);
-    setComposing(true);
+  function startAdding(opener: HTMLElement | null) {
+    returnFocus.current = opener;
+    editor.add();
   }
-  if (seenRequest !== addRequest) {
-    setSeenRequest(addRequest);
-    setEditing(null);
-    setDraft(blank);
-    setDialogError(null);
-    setComposing(true);
-  }
+  const openFromQuietRow = useEffectEvent(() =>
+    startAdding(addTrigger?.current ?? null),
+  );
+  useEffect(() => {
+    if (seenRequest.current === addRequest) return;
+    seenRequest.current = addRequest;
+    openFromQuietRow();
+  }, [addRequest]);
   function startEditing(item: EvidenceRecord, opener: HTMLElement | null) {
     returnFocus.current = opener;
-    setEditing(item);
-    setDraft({
-      kind: item.kind,
-      name: item.name,
-      value: item.value,
-      editing_agent: item.editing_agent,
-    });
-    setDialogError(null);
-    setComposing(true);
+    editor.edit(item);
   }
   async function save() {
     if (busy.current) return;
@@ -197,9 +169,7 @@ export function PlanEvidence({
       else await plansClient.addEvidence(planId, draft, id);
       request.current = null;
       setComposing(false);
-      setEditing(null);
-      setDraft(blank);
-      setDialogError(null);
+      editor.discard();
       onChanged();
     } catch (reason) {
       setDialogError(saveFailure(reason, Boolean(editing)));
@@ -262,7 +232,7 @@ export function PlanEvidence({
       >
         <div className="pull-request-heading">
           <span className="evidence-kind-icon text-muted-foreground">
-            <GitPullRequest aria-hidden="true" />
+            <DesktopIcon name="GitPullRequest" />
           </span>
           <ExternalLinkMenu
             href={url}
@@ -282,7 +252,7 @@ export function PlanEvidence({
                   }
                 >
                   <span className="truncate">{first.name}</span>
-                  <ArrowUpRight data-icon="inline-end" />
+                  <DesktopIcon name="ArrowUpRight" data-icon="inline-end" />
                 </Button>
               </Tooltip>
             </span>
@@ -450,9 +420,9 @@ export function PlanEvidence({
                 type="button"
                 variant="ghost"
                 size="quiet"
-                onClick={startAdding}
+                onClick={(event) => startAdding(event.currentTarget)}
               >
-                <Plus data-icon="inline-start" aria-hidden="true" />
+                <DesktopIcon name="Plus" size={14} data-icon="inline-start" />
                 Add
               </Button>
             }
@@ -469,8 +439,25 @@ export function PlanEvidence({
           )}
           {links.length > 0 && (
             <ul className="pull-request-list linked-pull-requests">
-              {links.map(pullRequestRow)}
+              {(allLinks || !foldedLinks ? links : links.slice(0, 3)).map(
+                pullRequestRow,
+              )}
             </ul>
+          )}
+          {foldedLinks > 0 && (
+            <div className="plan-record-more">
+              <Button
+                type="button"
+                variant="ghost"
+                size="quiet"
+                aria-expanded={allLinks}
+                onClick={() => setAllLinks(!allLinks)}
+              >
+                {allLinks
+                  ? "Show fewer"
+                  : `Show ${foldedLinks.toLocaleString("en-US")} more`}
+              </Button>
+            </div>
           )}
           {items.length > 0 && (
             <ol className="evidence-list">{items.slice(0, shown).map(row)}</ol>
@@ -500,96 +487,17 @@ export function PlanEvidence({
           )}
         </section>
       )}
-      <DialogShell
-        open={composing}
-        onOpenChange={setComposing}
-        onCancel={() => {
-          setDraft(blank);
-          setEditing(null);
-          setDialogError(null);
-        }}
-        title={editing ? "Edit evidence" : "Add evidence"}
-        description={
-          editing
-            ? "Change this record."
-            : "Record a pull request, commit, branch, worktree, or verification for this Plan."
-        }
-        primaryLabel={editing ? "Save evidence" : "Add evidence"}
-        submitShortcut
-        blockedReason={
-          !draft.name.trim()
-            ? "Add a name to continue."
-            : !draft.value.trim()
-              ? "Add the evidence to continue."
-              : pending
-                ? "Saving…"
-                : null
-        }
-        onSubmit={() => void save()}
+      <EvidenceEditor
+        editor={editor}
+        owner="Plan"
+        pending={pending}
         returnFocus={returnFocus}
-      >
-        {dialogError && <FailureAlert size="compact" failure={dialogError} />}
-        <fieldset disabled={pending}>
-          <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor={`${formId}-type`}>Type</FieldLabel>
-              <Select
-                value={draft.kind}
-                onValueChange={(value) => {
-                  if (value in typeNames)
-                    setDraft((previous) => ({
-                      ...previous,
-                      kind: value as EvidenceInput["kind"],
-                    }));
-                }}
-              >
-                <SelectTrigger id={`${formId}-type`} className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {Object.entries(typeNames).map(([key, label]) => (
-                      <SelectItem key={key} value={key}>
-                        {label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field>
-              <FieldLabel htmlFor={`${formId}-name`}>Name</FieldLabel>
-              <Input
-                id={`${formId}-name`}
-                required
-                placeholder="e.g. Integration branch"
-                value={draft.name}
-                onChange={(event) => {
-                  const name = event.target.value;
-                  setDraft((previous) => ({ ...previous, name }));
-                }}
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor={`${formId}-value`}>
-                {valueLabels[draft.kind]}
-              </FieldLabel>
-              <Textarea
-                id={`${formId}-value`}
-                className={
-                  draft.kind === "pull_request" ? "min-h-20" : undefined
-                }
-                required
-                value={draft.value}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  setDraft((previous) => ({ ...previous, value }));
-                }}
-              />
-            </Field>
-          </FieldGroup>
-        </fieldset>
-      </DialogShell>
+        resolveReturnFocus={() => {
+          if (returnFocus.current?.isConnected) return returnFocus.current;
+          return folded ? (addTrigger?.current ?? null) : trigger.current;
+        }}
+        onSave={() => void save()}
+      />
     </>
   );
 }

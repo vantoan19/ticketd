@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type Viewport } from "@xyflow/react";
-import { Unlink } from "lucide-react";
+import { Unlink } from "@/lib/icons";
 import "@xyflow/react/dist/style.css";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
@@ -359,15 +359,15 @@ export function ContextGraph({
         caption={stateLine(preview)}
         headingRef={previewHeading}
       />
-      {/* The centre's own connections are the map and the list; the panel
-          lists another item's, so nothing is said twice. */}
-      {preview.id === graph.center && (
+      {/* In the list the centre's connections are the list itself, so the
+          panel says only how many there are. */}
+      {preview.id === graph.center && view === "list" && (
         <p className="cgraph-caption" data-inline="">
-          {connections} {connections === 1 ? "connection" : "connections"} shown{" "}
-          {view === "graph" ? "on the map" : "in the list"}.
+          {connections} {connections === 1 ? "connection" : "connections"} shown
+          in the list.
         </p>
       )}
-      {preview.id !== graph.center &&
+      {(preview.id !== graph.center || view === "graph") &&
         labelledConnections(preview.id, graph).map((row) => (
           <GraphPanelSection
             key={row.label}
@@ -431,9 +431,16 @@ export function ContextGraph({
         title="Graph"
         count={
           // The centred item, then how much is drawn: "T-FV1 · 5 tickets".
+          // The return crumb often names the item already.
           centerNode && (
             <Count>
-              <span className="cgraph-subject">
+              <span
+                className="cgraph-subject"
+                data-same={
+                  (centerNode.ticket_reference ?? centerNode.label) ===
+                    backLabel || undefined
+                }
+              >
                 {centerNode.ticket_reference ?? centerNode.label}
               </span>
               {showDependencies

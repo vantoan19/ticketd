@@ -4,7 +4,8 @@
 
 .settings-tag-usage {
   display: grid;
-  grid-template-columns: 4rem 6rem 3.5rem;
+  grid-template-columns: 88px 104px 64px;
+  white-space: nowrap;
   align-items: baseline;
   gap: 0.5rem;
 }
@@ -44,4 +45,112 @@
 .dialog-shell-form:has(.tag-scope-fields) .dialog-shell-note {
   min-width: 0;
   text-align: left;
+}
+
+/* The tag scope dialog, as Desktop 73 draws it. */
+.ui-dialog:has(.tag-scope-fields) .dialog-shell-body {
+  padding: 16px;
+}
+.ui-dialog:has(.tag-scope-fields) [data-slot="dialog-shell-header"] {
+  gap: 4px;
+  padding: 16px 48px 0 16px;
+}
+.ui-dialog:has(.tag-scope-fields) .dialog-shell-footer {
+  gap: 8px;
+  padding: 12px 16px;
+}
+.ui-dialog:has(.tag-scope-fields)
+  .dialog-shell-form
+  > .absolute:has(.ui-button) {
+  top: 14px;
+  right: 12px;
+}
+.tag-scope-fields legend {
+  margin-bottom: 8px;
+}
+.tag-scope-fields fieldset {
+  gap: 8px;
+}
+.tag-scope-fields label {
+  gap: 8px;
+  min-height: 28px;
+  padding-inline: 8px;
+}
+.tag-scope-fields label input {
+  width: 14px;
+  height: 14px;
+}
+.tag-scope-fields .ticket-tag-review-row {
+  grid-template-columns: 72px minmax(0, 1fr);
+  padding: 8px 12px;
+}
+@media (min-width: 640px) {
+  .tag-scope-fields .ticket-tag-review-row {
+    grid-template-columns: 72px minmax(0, 1fr) 240px;
+  }
+}
+.settings-tag-usage {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has(.tag-scope-fields) .dialog-shell-form > .absolute > .ui-button {
+  width: 32px;
+  height: 32px;
+}
+/* A tag's own page draws its mark at the header tile's size. */
+.settings-page-header .ticket-tag-marker svg {
+  width: 20px;
+  height: 20px;
+}
+.settings-page-header .ticket-tag-marker {
+  width: 20px;
+  height: 20px;
+}
+
+/* A long vocabulary: a search over every group and each group's most used. */
+.settings-page .tags-find {
+  position: relative;
+  display: block;
+  margin-top: 24px;
+}
+.settings-page .tags-find > svg {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  width: 16px;
+  height: 16px;
+  color: var(--icon-foreground);
+  pointer-events: none;
+}
+.settings-page .tags-find > .ui-input {
+  width: 100%;
+  height: 36px;
+  padding-inline: 36px 12px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.tags-count {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+}
+.tags-unused {
+  grid-column: 1 / -1;
+}
+.settings-section [role="group"][aria-label^="Applies to"] .ui-badge {
+  border-radius: var(--radius-pill);
+}
+
+/* The tag's picture row keeps its picker at the end of the line. */
+@container cfg-column (312px <= width < 485px) {
+  .settings-page
+    .settings-page-column
+    .settings-list-row:has(
+      .settings-list-row-trailing input[aria-label="Choose a tag image"]
+    ) {
+    flex-wrap: nowrap;
+    align-items: center;
+  }
 }

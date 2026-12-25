@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
@@ -18,6 +18,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { useFieldAssociation } from "@/components/ui/use-field-association";
 import { FolderPicker } from "@/features/projects/FolderPicker";
 import { useProjectRemoteDetection } from "@/features/projects/use-project-remote-detection";
 import { client, type Project } from "@/lib/api/client";
@@ -55,10 +56,7 @@ export function ProjectFormDialog({
   resolveReturnFocus?: () => HTMLElement | null;
   onSaved: (project: Project) => void;
 }) {
-  const nameId = useId();
-  const remoteId = useId();
-  const remoteErrorId = useId();
-  const remoteMismatchId = useId();
+  const nameField = useFieldAssociation();
   const scope = project?.id ?? "";
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const opening = useMemo(
@@ -97,12 +95,10 @@ export function ProjectFormDialog({
     Boolean(savedRemote) &&
     checkoutRemotes.length > 0 &&
     !checkoutRemotes.some((remote) => remote.toLowerCase() === savedRemote);
-  const remoteDescription = [
-    remoteError && remoteErrorId,
-    remoteMismatch && remoteMismatchId,
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const remoteField = useFieldAssociation({
+    description: remoteMismatch,
+    invalid: Boolean(remoteError),
+  });
   const remote =
     draft?.remote ??
     initialRemote ??
@@ -123,7 +119,7 @@ export function ProjectFormDialog({
       opening,
       busy,
       failure: staleRepository ? failure : null,
-      remoteError: "",
+      remoteError: change.name !== undefined ? remoteError : "",
     });
   }
 
@@ -182,6 +178,7 @@ export function ProjectFormDialog({
 
   return (
     <DialogShell
+      size="sm"
       open={open}
       onOpenChange={onOpenChange}
       {...(onExitComplete && { onExitComplete })}
@@ -230,7 +227,7 @@ export function ProjectFormDialog({
       }
       onSubmit={() => void save()}
     >
-      <FieldGroup>
+      <FieldGroup data-project-form="">
         {!project && (
           <FolderPicker
             label="Repository folder"
@@ -242,11 +239,11 @@ export function ProjectFormDialog({
           />
         )}
         <Field data-disabled={busy || undefined}>
-          <FieldLabel htmlFor={nameId}>
+          <FieldLabel {...nameField.label}>
             {project ? "Project name" : "Name"}
           </FieldLabel>
           <Input
-            id={nameId}
+            {...nameField.control}
             value={name}
             placeholder="e.g. Desktop app"
             autoComplete="off"
@@ -258,23 +255,21 @@ export function ProjectFormDialog({
           data-invalid={Boolean(remoteError) || undefined}
           data-disabled={busy || undefined}
         >
-          <FieldLabel htmlFor={remoteId}>Project remote</FieldLabel>
+          <FieldLabel {...remoteField.label}>Project remote</FieldLabel>
           <Input
-            id={remoteId}
+            {...remoteField.control}
             value={remote}
             placeholder="host/owner/name"
             autoComplete="off"
             disabled={busy}
             readOnly={lockRemote}
-            aria-invalid={Boolean(remoteError) || undefined}
-            aria-describedby={remoteDescription || undefined}
             onChange={(event) => edit({ remote: event.target.value })}
           />
           {remoteError && (
-            <FieldError id={remoteErrorId}>{remoteError}</FieldError>
+            <FieldError {...remoteField.error}>{remoteError}</FieldError>
           )}
           {remoteMismatch && (
-            <Alert id={remoteMismatchId} tone="attention" role="status">
+            <Alert {...remoteField.description} tone="attention" role="status">
               <AlertTitle>
                 Checkout remotes differ from the saved Project remote.
               </AlertTitle>

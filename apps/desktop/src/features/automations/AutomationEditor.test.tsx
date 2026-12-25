@@ -221,9 +221,11 @@ test("a simple Automation is built from a trigger card and one +, each set up in
   const stepPanel = await screen.findByRole("complementary", {
     name: "Run agent",
   });
-  await choose(
-    within(stepPanel).getByRole("button", { name: "Agent" }),
-    /Triage/,
+  fireEvent.keyDown(within(stepPanel).getByRole("button", { name: "Agent" }), {
+    key: "Enter",
+  });
+  fireEvent.click(
+    await screen.findByRole("menuitemradio", { name: /^Triage/ }),
   );
   // The panel says what the chosen agent may do.
   expect(
@@ -254,6 +256,16 @@ test("a simple Automation is built from a trigger card and one +, each set up in
         .textContent,
     ).toContain("Claude Code · in web-app"),
   );
+  fireEvent.keyDown(
+    within(stepPanel).getByRole("button", { name: "Agent: Triage" }),
+    { key: "Enter" },
+  );
+  expect(
+    await screen.findByRole("menuitemradio", {
+      name: /^Triage/,
+      checked: true,
+    }),
+  ).toBeTruthy();
 });
 
 test("Cancel closes the new agent sheet without creating or assigning an agent", async () => {
@@ -592,9 +604,9 @@ test("a list row shows the name, On or Off, and the tag that starts it; a row th
   const [on, off] = within(
     screen.getByRole("list", { name: "Automations" }),
   ).getAllByRole("button");
-  expect(on?.textContent).toBe("Triage new ticketsOnready-for-triage");
+  expect(on?.textContent).toBe("Triage new ticketsready-for-triageOn");
   expect(on?.hasAttribute("data-off")).toBe(false);
-  expect(off?.textContent).toBe("New AutomationOffno trigger yet");
+  expect(off?.textContent).toBe("New Automationno trigger yetOff");
   expect(off?.hasAttribute("data-off")).toBe(true);
 });
 

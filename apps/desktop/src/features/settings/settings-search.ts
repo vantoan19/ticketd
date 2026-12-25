@@ -101,21 +101,19 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   {
     title: "Keep running in tray when closing the window",
     description:
-      "Closing the main window hides it instead of quitting. Active background work still stays in the tray even when this is off.",
+      "Closing the window hides ticketd. Active work always stays in the tray.",
     keywords: "tray background close window hide quit",
     section: "quick-capture",
   },
   {
     title: "Open Quick Capture",
-    description:
-      "Works from any application. Also listed under Help › Keyboard shortcuts.",
+    description: "Works in any app. Also listed in Help › Keyboard shortcuts.",
     keywords: "global shortcut hotkey keybinding quick capture ticket document",
     section: "quick-capture",
   },
   {
     title: "Screen Recording permission",
-    description:
-      "Needed on macOS to capture regions or windows from other apps into Quick Capture.",
+    description: "Required on macOS to capture windows and selected regions.",
     keywords:
       "screenshot screen capture permission privacy macos system settings",
     section: "quick-capture",

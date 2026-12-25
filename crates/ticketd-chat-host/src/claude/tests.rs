@@ -390,7 +390,7 @@ async fn output_keeps_flowing_while_a_permission_or_question_waits_for_its_answe
         seen(&mut events).await,
         [
             "resolved 7-1 Answered",
-            "question 7-2 Which scope? \"Which scope?\" [\"Small\", \"Large\"]",
+            "question 7-2 Which scope? \"Which scope?\" [\"Small: Only this file\", \"Large: The whole folder\"]",
         ]
     );
 

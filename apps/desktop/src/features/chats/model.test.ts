@@ -1,13 +1,19 @@
 import { expect, test, vi } from "vitest";
 import type {
   ChatSnapshot,
+  ChatStatus,
+  LinkedRecord,
   RecordChange,
   Step,
   TranscriptItem,
 } from "@/features/chats/client";
 import {
   applyChange,
+  firstLinks,
   firstNew,
+  markerText,
+  orderedLinks,
+  rowStatus,
   unseenFrom,
   receiptLine,
   turns,
@@ -958,6 +964,111 @@ test("a stopped turn names how it ended, counts what did not finish, and keeps i
   expect(rowWords(turn!)).toEqual(["Run npm run db:migrate, Not finished"]);
 });
 
+test("a usage limit ends a turn as a stop, and a quit says how to go on", () => {
+  const ended = (reason: "failed" | "quit", message?: string) =>
+    turnsOf(
+      turns(
+        [
+          you("u1", at),
+          timing(reason, "2026-11-10T10:00:40Z"),
+          did("s1", ran("npm test", "done")),
+          { id: "t1", at: "", kind: "marker", reason, turn_id: "t1", message },
+        ],
+        chatState({
+          id: "c1",
+          title: "Limiter",
+          problem: reason === "failed" ? { kind: "usage_limit" } : null,
+        }),
+      ),
+    )[0]!;
+  // The marker says it was the limit, whatever the provider's words are.
+  const worded = turnsOf(
+    turns(
+      [
+        you("u1", at),
+        timing("failed", "2026-11-10T10:00:40Z"),
+        did("s1", ran("npm test", "done")),
+        {
+          id: "t1",
+          at: "",
+          kind: "marker",
+          reason: "failed",
+          turn_id: "t1",
+          message: "Try again later.",
+          usage_limit: true,
+        },
+      ],
+      chatState({
+        id: "c1",
+        title: "Limiter",
+        problem: { kind: "usage_limit" },
+      }),
+    ),
+  )[0]!;
+  expect(worded.label).toBe("Stopped after 40s");
+  const limit = ended("failed");
+  expect(limit.label).toBe("Stopped after 40s");
+  expect(markerText(limit.marker!, "Codex", false)).toBe(
+    "Stopped at your usage limit. Edits already made are kept.",
+  );
+  expect(markerText(ended("quit").marker!, "Codex", false)).toBe(
+    "Stopped when ticketd quit. Edits already made are kept. Send a message to go on.",
+  );
+});
+
+test("a Chats row names the step while it stops, and when a usage limit ends", () => {
+  const now = new Date(2026, 10, 10, 10, 0).getTime();
+  const status = {
+    rank: "working",
+    word: "Stopping",
+    detail: null,
+  } as ChatStatus;
+  expect(
+    rowStatus({ status, current_step: "Running npm test" }, now),
+  ).toMatchObject({ word: "Stopping", detail: "Running npm test" });
+  const failed = { rank: "failed", word: "Failed", detail: "x" } as ChatStatus;
+  const resets = new Date(2026, 10, 10, 11, 54).getTime() / 1000;
+  const held = rowStatus({ status: failed, limit_resets_at: resets }, now);
+  expect(held.word).toMatch(/^Limit until 11:54/);
+  expect(held.detail).toBeNull();
+  // Once it has reset, the row says how the Chat ended again.
+  expect(
+    rowStatus({ status: failed, limit_resets_at: resets }, resets * 1000 + 1),
+  ).toBe(failed);
+});
+
+test("linked records list tickets by status first, and fold after six", () => {
+  const ticket = (id: string, status: string): LinkedRecord => ({
+    kind: "ticket",
+    id,
+    reference: id,
+    title: id,
+    status,
+  });
+  const links = [
+    { kind: "plan", id: "p", title: "p" } as const,
+    ticket("a", "Done"),
+    ticket("b", "Done"),
+    ticket("c", "Todo"),
+    ticket("d", "In progress"),
+    { kind: "document", id: "doc", title: "doc" } as const,
+  ];
+  // The Chat's own ticket stays first whatever its status.
+  expect(orderedLinks(links).map((link) => link.id)).toEqual([
+    "a",
+    "d",
+    "c",
+    "b",
+    "doc",
+    "p",
+  ]);
+  const many = (count: number) =>
+    Array.from({ length: count }, (_, n) => ticket(`t${n}`, "Todo"));
+  expect(firstLinks(many(7), false)).toHaveLength(7);
+  expect(firstLinks(many(26), false)).toHaveLength(6);
+  expect(firstLinks(many(26), true)).toHaveLength(26);
+});
+
 test("an unconfirmed stop stays open, says so, and running rows read Not confirmed", () => {
   const [turn] = turnsOf(
     turns(
@@ -1084,10 +1195,10 @@ test("an unseen Chat opened for the first time marks its last ended turn New", (
 
 test("a stop that was not confirmed is one notice, and Stop itself is the retry", () => {
   expect(noticeOf({ kind: "stop_unconfirmed" })).toEqual({
-    tone: "attention",
+    tone: "neutral",
     title: "Stop not confirmed",
-    body: "Codex may still be running.",
-    actions: [],
+    body: "ticketd asked Codex to stop and got no answer. It may still be running and changing files. Nothing new is sent until it stops.",
+    actions: ["stop"],
   });
 });
 

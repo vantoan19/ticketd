@@ -156,9 +156,15 @@ fn latest_update(reference: String) -> Result<Option<LatestUpdate>, BridgeFailur
 }
 
 #[tauri::command]
-fn latest_review_report(reference: String) -> Result<Option<LatestUpdate>, BridgeFailure> {
+fn latest_review_report(
+    reference: String,
+    expected_status_history_number: Option<i64>,
+) -> Result<Option<LatestUpdate>, BridgeFailure> {
     open_workspace()
-        .and_then(|workspace| workspace.latest_review_report(&reference))
+        .and_then(|workspace| match expected_status_history_number {
+            Some(number) => workspace.inbox_review_report(&reference, number),
+            None => workspace.latest_review_report(&reference),
+        })
         .map_err(BridgeFailure::from)
 }
 

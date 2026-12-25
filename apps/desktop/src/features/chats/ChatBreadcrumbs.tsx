@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Bot, ChevronDown } from "lucide-react";
+import { Bot, ChevronDown } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,

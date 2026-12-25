@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { History } from "lucide-react";
+import { History } from "@/lib/icons";
 import { IconButton } from "@/components/ui/icon-button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { ChangeHistory } from "@/features/agents/ChangeHistory";

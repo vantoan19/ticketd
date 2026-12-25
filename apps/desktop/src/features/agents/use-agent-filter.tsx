@@ -3,7 +3,7 @@
  * filters, so a Chat shared by several Agents keeps one row and one unread state.
  */
 import { useCallback, useEffect, useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown } from "@/lib/icons";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {

@@ -145,6 +145,7 @@ export const interruptionSchema = z.enum(["stopped", "quit", "unconfirmed"]);
 export const rankSchema = z.enum([
   "approval",
   "question",
+  "blocked",
   "working",
   "failed",
   /** The turn ended cleanly while finite background tasks still run. */
@@ -244,6 +245,8 @@ export const chatSummarySchema = z.object({
    */
   quiet_tasks: z.number().int().nonnegative().optional(),
   current_step: z.string().optional(),
+  /** When the usage limit behind this Chat resets, in seconds since the Unix epoch. */
+  limit_resets_at: z.number().optional(),
   muted: z.boolean(),
   sub_agent: linkedSubAgentSchema.optional(),
   pinned: z.boolean().optional(),
@@ -450,6 +453,16 @@ const requestOptionSchema = z.object({
   description: z.string().nullish(),
   warning: z.string().nullish(),
 });
+
+/** One part of a question that has several, or that allows several answers. */
+const requestPartSchema = z.object({
+  id: z.string(),
+  prompt: z.string(),
+  /** Empty when the answer is written. */
+  options: z.array(requestOptionSchema),
+  multi_select: z.boolean(),
+});
+export type RequestPart = z.infer<typeof requestPartSchema>;
 
 /**
  * `turn_id`: the turn that owns the item, when one does (a sub-agent's run is a
@@ -842,6 +855,8 @@ export const transcriptItemSchema = z.discriminatedUnion("kind", [
     reason: z.string().nullish(),
     options: z.array(requestOptionSchema),
     free_text: z.boolean().default(false),
+    /** A pending question's parts, when one choice or one text cannot answer it. */
+    parts: z.array(requestPartSchema).nullish(),
     state: z.enum(["pending", "answered", "expired"]),
     /** For an answered request: "You allowed this once". */
     outcome: z.string().nullish(),
@@ -886,6 +901,8 @@ export const transcriptItemSchema = z.discriminatedUnion("kind", [
     message: z.string().nullish(),
     /** With `sub_agents_stopped`: how many sub-agents it stopped ("You stopped 2 sub-agents."). */
     count: z.number().int().positive().nullish(),
+    /** A turn that failed at the provider's usage limit. */
+    usage_limit: z.boolean().optional(),
   }),
   z.object({
     ...item,
@@ -1353,7 +1370,10 @@ export const suggestionSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type Suggestion = z.infer<typeof suggestionSchema>;
-export type RequestAnswer = { option_id: string } | { text: string };
+export type RequestAnswer =
+  | { option_id: string }
+  | { text: string }
+  | { answers: { question_id: string; values: string[] }[] };
 export type HistorySelection =
   | { kind: "none" }
   | { kind: "last_response" }

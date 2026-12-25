@@ -1,10 +1,8 @@
+import { createElement, type AriaAttributes } from "react";
 import {
-  CheckCheck,
-  FolderGit2,
-  GitBranch,
-  GitCommitHorizontal,
-  GitPullRequest,
-} from "lucide-react";
+  DesktopIcon,
+  type DesktopIconName,
+} from "@/components/ui/desktop-icon";
 import { toFailure } from "@/lib/api/bridge-failure";
 import {
   describeFailure,
@@ -12,12 +10,25 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 
+/** The desktop set's drawing for each type, at 16px unless a row asks for 14. */
+function drawn(name: DesktopIconName) {
+  return ({
+    className,
+    size = 16,
+  }: {
+    className?: string;
+    size?: 14 | 16;
+    "aria-hidden"?: AriaAttributes["aria-hidden"];
+  }) =>
+    createElement(DesktopIcon, { name, size, ...(className && { className }) });
+}
+
 export const evidenceIcons = {
-  pull_request: GitPullRequest,
-  commit: GitCommitHorizontal,
-  branch: GitBranch,
-  worktree: FolderGit2,
-  verification: CheckCheck,
+  pull_request: drawn("GitPullRequest"),
+  commit: drawn("GitCommitHorizontal"),
+  branch: drawn("GitBranch"),
+  worktree: drawn("FolderGit2"),
+  verification: drawn("CheckCheck"),
 };
 
 /** One name per type, in the rows and in the dialog (DB-26). */

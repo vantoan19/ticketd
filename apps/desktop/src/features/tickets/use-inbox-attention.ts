@@ -13,8 +13,9 @@ export type Attention = AttentionContext & {
   loading: boolean;
   error: FailureDescription | null;
   reload: () => void;
+  reviewHistoryNumbers?: ReadonlyMap<string, number>;
   readLatest?: (isCurrentVisit: () => boolean) => Promise<Attention>;
-  restoreReview?: (entry: Entry) => Promise<void>;
+  restoreReview?: (entry: Entry, statusHistoryNumber: number) => Promise<void>;
 };
 export const InboxAttentionContext = createContext<Attention | null>(null);
 export const useInboxAttention = () => useContext(InboxAttentionContext);

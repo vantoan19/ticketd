@@ -1,7 +1,7 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal, type ITheme, type ITerminalOptions } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { CircleAlert, EyeOff, Folder, RotateCw } from "lucide-react";
+import { ArrowDown, CircleAlert, EyeOff, Folder, RotateCw } from "@/lib/icons";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureDetails } from "@/components/ui/failure-alert";
@@ -25,9 +25,12 @@ import { formatTerminalFolder } from "./terminal-tab-format";
 import { readTerminalTheme, readTerminalTypography } from "./terminal-theme";
 import { notifyOwnerTerminalsChanged } from "./use-owner-terminals";
 import "./terminal-tab.css";
+import { watchNewLines } from "./watch-new-lines";
 
 const DEFAULT_COLS = 80;
 const DEFAULT_ROWS = 24;
+/** How many lines of each shell are kept to scroll back through. */
+const SCROLLBACK = 10_000;
 
 export interface XtermHandle {
   readonly cols: number;
@@ -42,6 +45,9 @@ export interface XtermHandle {
   paste(text: string): void;
   onData(listener: (data: string) => void): () => void;
   attachCustomKeyEventHandler(handler: (event: KeyboardEvent) => boolean): void;
+  /** Tells how many lines came in below since the person scrolled up. */
+  watchNewLines?(listener: (lines: number) => void): () => void;
+  scrollToBottom?(): void;
   registerOsc133Handler(handler: (payload: string) => void): () => void;
   dispose(): void;
 }
@@ -55,7 +61,7 @@ function createBrowserXtermHandle(
   container: HTMLElement,
   options: ITerminalOptions,
 ): XtermHandle {
-  const terminal = new Terminal(options);
+  const terminal = new Terminal({ ...options, scrollback: SCROLLBACK });
   const fitAddon = new FitAddon();
   terminal.loadAddon(fitAddon);
   terminal.open(container);
@@ -111,6 +117,12 @@ function createBrowserXtermHandle(
     },
     attachCustomKeyEventHandler(handler) {
       terminal.attachCustomKeyEventHandler(handler);
+    },
+    watchNewLines(listener) {
+      return watchNewLines(terminal, listener);
+    },
+    scrollToBottom() {
+      terminal.scrollToBottom();
     },
     registerOsc133Handler(handler) {
       const disposable = terminal.parser.registerOscHandler(133, (payload) => {
@@ -195,6 +207,7 @@ export function TerminalTabView({
   const [info, setInfo] = useState<TerminalInfo | null>(null);
   const [spawnError, setSpawnError] = useState<FailureDescription | null>(null);
   const [restarting, setRestarting] = useState(false);
+  const [newLines, setNewLines] = useState(0);
 
   const ownerKind = owner.kind;
   const ownerId = owner.id;
@@ -453,6 +466,8 @@ export function TerminalTabView({
       return true;
     });
 
+    const disposeNewLines = xterm.watchNewLines?.(setNewLines);
+
     const disposeData = xterm.onData((data) => {
       const current = infoRef.current;
       if (!current || current.status.kind !== "running") return;
@@ -507,6 +522,7 @@ export function TerminalTabView({
       themeObserver?.disconnect();
       disposeOsc();
       disposeData();
+      disposeNewLines?.();
       xterm.dispose();
       handleRef.current = null;
     };
@@ -544,20 +560,31 @@ export function TerminalTabView({
     setSpawnError(null);
     const generation = ++generationRef.current;
     autoClosedIdRef.current = null;
-    xterm?.reset();
     const size = xterm
       ? xterm.fit()
       : { cols: DEFAULT_COLS, rows: DEFAULT_ROWS };
     lastSizeRef.current = size;
 
     try {
+      let resetPending = true;
+      // Keep the previous output until the bridge starts the replacement shell.
+      const resetOutput = () => {
+        if (!resetPending) return;
+        resetPending = false;
+        xterm?.reset();
+      };
       const restarted = await client.restart(
         current.id,
         size.cols,
         size.rows,
-        (event) => handleStreamEvent(generation, event),
+        (event) => {
+          if (generation !== generationRef.current) return;
+          resetOutput();
+          handleStreamEvent(generation, event);
+        },
       );
       if (generation !== generationRef.current) return;
+      resetOutput();
       notifyInfo(restarted, false);
       notifyOwnerTerminalsChanged({ kind: ownerKind, id: ownerId });
       xterm?.focus();
@@ -587,7 +614,25 @@ export function TerminalTabView({
         className="terminal-stage"
         data-terminal-surface=""
         onMouseDown={() => handleRef.current?.focus()}
-      />
+      >
+        {newLines > 0 && (
+          <Button
+            type="button"
+            variant="outline"
+            size="compact"
+            data-term-latest=""
+            aria-label={`Go to the latest line, ${newLines} new`}
+            onMouseDown={(event) => event.stopPropagation()}
+            onClick={() => {
+              handleRef.current?.scrollToBottom?.();
+              handleRef.current?.focus();
+            }}
+          >
+            <ArrowDown aria-hidden="true" />
+            {newLines === 1 ? "1 new line" : `${newLines} new lines`}
+          </Button>
+        )}
+      </div>
       {spawnError ? (
         <div className="term-end" role="alert">
           <CircleAlert size={15} aria-hidden="true" />
@@ -602,7 +647,11 @@ export function TerminalTabView({
             type="button"
             variant="outline"
             size="compact"
-            onClick={() => void connectSession(infoRef.current?.id)}
+            onClick={() =>
+              void (exitedCode === null
+                ? connectSession(infoRef.current?.id)
+                : handleRestart())
+            }
           >
             <RotateCw size={13} aria-hidden="true" />
             <span>Retry</span>
@@ -612,7 +661,8 @@ export function TerminalTabView({
         <div className="term-end" role="status">
           <CircleAlert size={15} aria-hidden="true" />
           <span className="term-end-message">
-            Shell exited with code {exitedCode}
+            The shell stopped with code {exitedCode}. Its output is kept until
+            you restart it.
           </span>
           <span className="term-end-spacer" />
           <Button

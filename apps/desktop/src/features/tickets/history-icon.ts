@@ -1,14 +1,14 @@
+import type { LucideIcon } from "lucide-react";
 import {
   Circle,
   FileText,
   GitBranch,
-  Link2,
   Layers,
+  Link2,
   Package,
   ShieldCheck,
   Trash2,
-  type LucideIcon,
-} from "lucide-react";
+} from "@/lib/icons";
 import { statusIcons } from "./status-icons";
 
 /** The badge icon for a recorded change of `kind`; a status change shows its new status. */

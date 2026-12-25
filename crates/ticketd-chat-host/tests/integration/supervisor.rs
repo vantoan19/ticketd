@@ -10194,7 +10194,12 @@ mod background {
             }),
         ))
         .await;
-        assert_eq!(status(&f).await.rank, Rank::Failed);
+        // Not masked as Monitoring; a usage limit asks nothing of the person.
+        let limited = status(&f).await;
+        assert_eq!(
+            (limited.rank, limited.word.as_str()),
+            (Rank::Idle, "Usage limit reached")
+        );
 
         let g = running(&[("sh", BackgroundTaskKind::Command)]).await;
         g.emit(end("sh", BackgroundTaskOutcome::Failed)).await;

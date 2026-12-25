@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Lightbulb, SquarePen } from "lucide-react";
+import { Bot, Lightbulb, SquarePen } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
 import { EmptyState } from "@/components/ui/empty-state";

@@ -4,7 +4,7 @@ use ticketd_core::{
     BatchOperation, Chat, ChatLink, ChatLinkKind, ChatListFilter, ChatSuggestion, ChatSummary,
     FolderChat, InboxAttention, InboxEntry, NewChat, PrerequisiteCounts, ReminderState,
     ReviewState, Status, Ticket, TicketFilter, TicketOrder, TicketPatch, TicketRow,
-    TicketWithUpdate, Workspace, WorkspaceGuard, WorkspaceSession,
+    TicketWithUpdate, Workspace, WorkspaceGuard, WorkspaceSession, WriteRequest, WriteResult,
 };
 
 /// Ticket `n` of the seeded Workspace, as listed.
@@ -44,17 +44,10 @@ fn attention_the_old_way(workspace: &Workspace) -> InboxAttention {
             break;
         }
     }
-    let agent_review = |entry: &InboxEntry| {
-        entry.kind == "status"
-            && entry.to_value == "In review"
-            && entry
-                .editing_agent
-                .as_deref()
-                .is_some_and(|agent| agent != "local-person")
-    };
+    let is_review = |entry: &InboxEntry| entry.kind == "status" && entry.to_value == "In review";
     let mut reviewed: Vec<String> = entries
         .iter()
-        .filter(|entry| agent_review(entry))
+        .filter(|entry| is_review(entry))
         .map(|entry| entry.reference.clone())
         .collect();
     reviewed.sort();
@@ -63,6 +56,9 @@ fn attention_the_old_way(workspace: &Workspace) -> InboxAttention {
         .into_iter()
         .map(|reference| ReviewState {
             status: workspace.show_ticket(&reference).unwrap().status,
+            status_history_number: None,
+            current_review_entry_id: None,
+            current_review_transition: None,
             latest_status_change: workspace
                 .ticket_history(&reference)
                 .unwrap()
@@ -129,6 +125,12 @@ fn urgent_entries<'a>(attention: &'a InboxAttention, now: &str) -> Vec<&'a Inbox
 }
 
 fn sorted_attention(mut attention: InboxAttention) -> InboxAttention {
+    // The former reads could not bind the visible transition to its write guard.
+    for review in &mut attention.reviews {
+        review.status_history_number = None;
+        review.current_review_entry_id = None;
+        review.current_review_transition = None;
+    }
     attention
         .reviews
         .sort_by(|a, b| a.reference.cmp(&b.reference));
@@ -313,6 +315,10 @@ fn inbox_attention_decides_what_needs_the_person_as_the_inbox_did() {
         Status::InReview,
         Some("agent"),
     );
+    let first_review_number = workspace
+        .show_ticket(&reference(5))
+        .unwrap()
+        .status_history_number;
     agent_status(
         &mut workspace,
         &reference(5),
@@ -340,6 +346,18 @@ fn inbox_attention_decides_what_needs_the_person_as_the_inbox_did() {
         .unwrap();
 
     let attention = workspace.inbox_attention().unwrap();
+    let second_review = attention
+        .reviews
+        .iter()
+        .find(|review| review.reference == reference(5))
+        .unwrap();
+    let current_ticket = workspace.show_ticket(&reference(5)).unwrap();
+    assert!(current_ticket.status_history_number.is_some());
+    assert_ne!(second_review.status_history_number, first_review_number);
+    assert_eq!(
+        second_review.status_history_number,
+        current_ticket.status_history_number
+    );
     let old = attention_the_old_way(&workspace);
     assert_eq!(
         sorted_attention(attention.clone()),
@@ -356,6 +374,354 @@ fn inbox_attention_decides_what_needs_the_person_as_the_inbox_did() {
             (reference(5), "status".to_owned()),
             (reference(1), "status".to_owned()),
         ]
+    );
+}
+
+#[test]
+#[allow(clippy::unwrap_used)] // A broken fixture fails the test.
+fn inbox_attention_binds_only_a_proven_current_review_in_history_number_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("review-identity.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let reference = workspace.create_ticket("Review twice").unwrap().reference;
+    agent_status(&mut workspace, &reference, Status::InProgress, None);
+    workspace.set_following(&reference, true).unwrap();
+    agent_status(&mut workspace, &reference, Status::InReview, None);
+    let current_review = |workspace: &Workspace| {
+        let review = workspace
+            .inbox_attention()
+            .unwrap()
+            .reviews
+            .into_iter()
+            .find(|state| state.reference == reference)
+            .unwrap();
+        serde_json::to_value(review).unwrap()
+    };
+    let initial_id = workspace.inbox_attention().unwrap().entries[0].id;
+    assert_eq!(
+        current_review(&workspace)["current_review_entry_id"],
+        serde_json::json!(initial_id)
+    );
+
+    workspace.act_as_local_person().unwrap();
+    agent_status(&mut workspace, &reference, Status::InProgress, None);
+    agent_status(&mut workspace, &reference, Status::InReview, None);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let tied = "2020-01-01T09:00:00Z";
+    db.execute(
+        "UPDATE ticket_history SET timestamp = ?1 WHERE to_value = 'In review'",
+        [tied],
+    )
+    .unwrap();
+    db.execute("UPDATE inbox_entries SET timestamp = ?1", [tied])
+        .unwrap();
+    assert!(current_review(&workspace)["current_review_entry_id"].is_null());
+    assert!(
+        current_review(&workspace)["current_review_transition"].is_null(),
+        "the indistinguishable raw transitions cannot both identify an Undo"
+    );
+
+    agent_status(&mut workspace, &reference, Status::InProgress, None);
+    agent_status(&mut workspace, &reference, Status::InReview, Some("agent"));
+    db.execute(
+        "UPDATE ticket_history SET timestamp = '2019-01-01T09:00:00Z'
+         WHERE number = (SELECT MAX(number) FROM ticket_history)",
+        [],
+    )
+    .unwrap();
+    let active_id = workspace.inbox_attention().unwrap().entries[0].id;
+    assert_eq!(
+        current_review(&workspace)["current_review_entry_id"],
+        serde_json::json!(active_id)
+    );
+    assert_eq!(
+        current_review(&workspace)["status_history_number"],
+        serde_json::json!(
+            workspace
+                .show_ticket(&reference)
+                .unwrap()
+                .status_history_number
+        )
+    );
+    db.execute(
+        "DELETE FROM ticket_history WHERE number = (
+            SELECT MIN(number) FROM ticket_history WHERE to_value = 'In review'
+         )",
+        [],
+    )
+    .unwrap();
+    assert!(current_review(&workspace)["current_review_entry_id"].is_null());
+}
+
+#[test]
+#[allow(clippy::unwrap_used)] // A broken fixture fails the test.
+fn inbox_attention_can_prove_a_current_review_after_following_resumes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("followed-review.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let reference = workspace.create_ticket("Followed later").unwrap().reference;
+    agent_status(
+        &mut workspace,
+        &reference,
+        Status::InProgress,
+        Some("agent"),
+    );
+    agent_status(&mut workspace, &reference, Status::InReview, Some("agent"));
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute(
+        "UPDATE ticket_history SET timestamp = '2020-01-01T09:00:00Z'",
+        [],
+    )
+    .unwrap();
+    agent_status(
+        &mut workspace,
+        &reference,
+        Status::InProgress,
+        Some("agent"),
+    );
+    workspace.set_following(&reference, true).unwrap();
+    agent_status(&mut workspace, &reference, Status::InReview, Some("agent"));
+    let attention = workspace.inbox_attention().unwrap();
+    assert_eq!(attention.entries.len(), 1);
+    let entry = attention.entries[0].id;
+    assert_eq!(attention.reviews[0].current_review_entry_id, Some(entry));
+
+    // Both cycles may share a timestamp or the earlier cycle may have a later clock.
+    for earlier in ["2020-01-01T09:00:00Z", "2021-01-01T09:00:00Z"] {
+        db.execute(
+            "UPDATE ticket_history SET timestamp = CASE WHEN number < 3 THEN ?1 ELSE '2020-01-01T09:00:00Z' END",
+            [earlier],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE workspace_events SET at = CASE WHEN id < 4 THEN ?1 ELSE '2020-01-01T09:00:00Z' END",
+            [earlier],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE inbox_entries SET timestamp = '2020-01-01T09:00:00Z'",
+            [],
+        )
+        .unwrap();
+        let attention = workspace.inbox_attention().unwrap();
+        assert_eq!(attention.reviews[0].current_review_entry_id, Some(entry));
+    }
+
+    let events = workspace.workspace_events_after(0, 20).unwrap();
+    assert_eq!(
+        events.last().unwrap().current,
+        Some(serde_json::json!({"status": "In review"}))
+    );
+    db.execute("DELETE FROM workspace_events", []).unwrap();
+    let attention = workspace.inbox_attention().unwrap();
+    assert_eq!(attention.reviews[0].current_review_entry_id, None);
+}
+
+#[test]
+fn inbox_attention_report_survives_undo_send_back() {
+    assert_inbox_attention_report_survives_undo(true);
+}
+
+#[test]
+fn inbox_attention_report_survives_undo_done() {
+    assert_inbox_attention_report_survives_undo(false);
+}
+
+#[allow(clippy::unwrap_used)] // A broken fixture fails the test.
+fn assert_inbox_attention_report_survives_undo(send_back: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("undo-review.sqlite3")).unwrap();
+    let reference = workspace
+        .create_ticket("Undo a decision")
+        .unwrap()
+        .reference;
+    let review_number = |workspace: &Workspace| {
+        workspace
+            .inbox_attention()
+            .unwrap()
+            .reviews
+            .into_iter()
+            .find(|review| review.reference == reference)
+            .unwrap()
+            .status_history_number
+            .unwrap()
+    };
+    let complete = |expected_status_history_number| WriteRequest::ChangeTicket {
+        reference: reference.clone(),
+        patch: TicketPatch {
+            status: Some(Status::Done),
+            expected_status: Some(Status::InReview),
+            expected_status_history_number: Some(expected_status_history_number),
+            ..Default::default()
+        },
+    };
+    workspace.set_following(&reference, true).unwrap();
+    agent_status(
+        &mut workspace,
+        &reference,
+        Status::InProgress,
+        Some("agent"),
+    );
+    let report = workspace
+        .add_activity_with_details(&reference, "Authored report", Some("agent"), None, None)
+        .unwrap();
+    agent_status(&mut workspace, &reference, Status::InReview, Some("agent"));
+    let original = review_number(&workspace);
+    workspace.act_as_local_person().unwrap();
+    let decision = if send_back {
+        WriteRequest::SendBack {
+            reference: reference.clone(),
+            brief: "Decision feedback".into(),
+            expected_status_history_number: original,
+        }
+    } else {
+        complete(original)
+    };
+    let outcome = workspace.write(Some("decision"), decision).unwrap();
+    workspace
+        .add_activity_with_details(&reference, "After the decision", Some("agent"), None, None)
+        .unwrap();
+    let undo = match outcome {
+        WriteResult::SendBack(_) => WriteRequest::UndoSendBack {
+            reference: reference.clone(),
+            send_request_id: "decision".into(),
+        },
+        WriteResult::Ticket(done) => WriteRequest::ChangeTicket {
+            reference: reference.clone(),
+            patch: TicketPatch {
+                status: Some(Status::InReview),
+                expected_status: Some(Status::Done),
+                expected_status_history_number: done.status_history_number,
+                ..Default::default()
+            },
+        },
+        other => unreachable!("unexpected decision: {other:?}"),
+    };
+    workspace.write(Some("undo"), undo).unwrap();
+    let restored = review_number(&workspace);
+    assert_ne!(restored, original);
+    assert!(
+        workspace
+            .inbox_review_report(&reference, original)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        workspace
+            .inbox_review_report(&reference, restored)
+            .unwrap()
+            .map(|update| update.activity_id),
+        Some(report.id),
+        "send_back = {send_back}"
+    );
+    assert!(matches!(
+        workspace.write(None, complete(original)),
+        Err(ticketd_core::Error::TicketChanged(_))
+    ));
+    assert!(
+        matches!(workspace.write(None, complete(restored)), Ok(WriteResult::Ticket(ticket)) if ticket.status == Status::Done)
+    );
+}
+
+#[test]
+#[allow(clippy::unwrap_used)] // A broken fixture fails the test.
+fn inbox_attention_report_uses_the_current_cycle_without_changing_the_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("review-report.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let reference = workspace
+        .create_ticket("Separate review cycles")
+        .unwrap()
+        .reference;
+    agent_status(
+        &mut workspace,
+        &reference,
+        Status::InProgress,
+        Some("old-agent"),
+    );
+    let earlier = workspace
+        .add_activity_with_details(&reference, "Earlier review", Some("old-agent"), None, None)
+        .unwrap();
+    agent_status(
+        &mut workspace,
+        &reference,
+        Status::InReview,
+        Some("old-agent"),
+    );
+    let first = workspace
+        .show_ticket(&reference)
+        .unwrap()
+        .status_history_number
+        .unwrap();
+    assert_eq!(
+        workspace
+            .inbox_review_report(&reference, first)
+            .unwrap()
+            .unwrap()
+            .activity_id,
+        earlier.id
+    );
+
+    agent_status(
+        &mut workspace,
+        &reference,
+        Status::InProgress,
+        Some("new-agent"),
+    );
+    agent_status(
+        &mut workspace,
+        &reference,
+        Status::InReview,
+        Some("new-agent"),
+    );
+    let second = workspace
+        .show_ticket(&reference)
+        .unwrap()
+        .status_history_number
+        .unwrap();
+    assert!(
+        workspace
+            .inbox_review_report(&reference, first)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        workspace
+            .inbox_review_report(&reference, second)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        workspace
+            .latest_review_report(&reference)
+            .unwrap()
+            .unwrap()
+            .activity_id,
+        earlier.id
+    );
+
+    let current = workspace
+        .add_activity_with_details(
+            &reference,
+            "This review only",
+            Some("new-agent"),
+            None,
+            None,
+        )
+        .unwrap();
+    let db = rusqlite::Connection::open(path).unwrap();
+    db.execute(
+        "UPDATE activities SET reported_at = '2019-01-01T00:00:00Z' WHERE id = ?1",
+        [&current.id],
+    )
+    .unwrap();
+    assert_eq!(
+        workspace
+            .inbox_review_report(&reference, second)
+            .unwrap()
+            .unwrap()
+            .activity_id,
+        current.id
     );
 }
 
@@ -460,6 +826,7 @@ fn inbox_attention_matches_visible_history_after_synced_status_change() {
         .unwrap();
     assert_eq!(review.status, Status::InReview);
     assert_eq!(review.latest_status_change.as_ref(), Some(&public_latest));
+    assert!(review.status_history_number.is_none());
     assert_eq!(
         sorted_attention(attention),
         sorted_attention(attention_the_old_way(receiver))
@@ -783,6 +1150,7 @@ fn a_ticket_row_says_what_the_full_ticket_says_without_its_body() {
                                 .count(),
                         },
                         publication_pending: ticket.publication.is_some(),
+                        cover_image: None,
                         first_unresolved: ticket
                             .prerequisites
                             .iter()

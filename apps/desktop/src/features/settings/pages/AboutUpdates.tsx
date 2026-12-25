@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { Download, RefreshCw, RotateCw } from "lucide-react";
+import { Download, RefreshCw, RotateCw } from "@/features/settings/icons";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -192,7 +192,7 @@ export function AboutUpdates() {
         <SettingsListFooter actions={action}>
           <div className="flex flex-wrap items-center gap-x-2">
             <div className="min-w-0 wrap-anywhere" role="status">
-              <div className="flex items-center gap-2 font-mono">
+              <div className="about-update-title flex items-center gap-2 font-mono">
                 {state.status === "ready" && <StatusDot tone="unread" />}
                 <span>{title}</span>
               </div>

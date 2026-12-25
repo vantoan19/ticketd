@@ -269,6 +269,22 @@ test("adding Tickets to a Plan shows the change on the page", async () => {
   await waitFor(() => expect(page()).toContain("plan-1"));
 });
 
+test("the Plan picker identifies a move before choosing a ticket whose Plan name is unavailable", async () => {
+  stored = { ...ticket, plan_id: "other-plan" };
+  render(
+    <TestOpenTicket ticket={stored}>
+      <AddToPlan />
+    </TestOpenTicket>,
+  );
+  fireEvent.change(
+    screen.getByPlaceholderText("Search tickets by title or reference"),
+    { target: { value: "source" } },
+  );
+
+  const candidate = await screen.findByRole("option", { name: /Source/ });
+  expect(candidate.textContent).toContain("In another Plan");
+  expect(reads("bulk_change")).toBe(0);
+});
 function Sources() {
   const workspace = useTicketWorkspace(vi.fn(), vi.fn());
   return (

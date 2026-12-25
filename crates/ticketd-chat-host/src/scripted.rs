@@ -501,7 +501,17 @@ pub(crate) fn brief(kind: &EventKind) -> String {
                 let question = &questions[0];
                 format!(
                     "question {} {} {:?} {:?}",
-                    request.request.0, question.id, question.prompt, question.options
+                    request.request.0,
+                    question.id,
+                    question.prompt,
+                    question
+                        .options
+                        .iter()
+                        .map(|option| match &option.description {
+                            Some(description) => format!("{}: {description}", option.label),
+                            None => option.label.clone(),
+                        })
+                        .collect::<Vec<_>>()
                 )
             }
         },

@@ -298,28 +298,210 @@ pub(crate) fn latest_review_report(
     conn: &Connection,
     ticket: &str,
 ) -> Result<Option<LatestUpdate>, Error> {
-    // A new review cycle begins when the ticket leaves review or is reopened.
-    // Progress in this cycle can carry a partial report, but it must not hide
-    // a finished attempt or an ordinary report from the same cycle.
+    let report = eligible_review_report(
+        conn,
+        "a.reported_at > COALESCE((
+             SELECT h.timestamp FROM visible_ticket_history h
+             WHERE h.ticket_id = ?1 AND h.kind = 'status'
+               AND h.from_value IN ('In review', 'Done', 'Canceled', 'Duplicate')
+             ORDER BY h.timestamp DESC, h.number DESC LIMIT 1
+         ), '')",
+        [ticket],
+    )?;
+    match report {
+        Some(report) => Ok(Some(report)),
+        None => latest(conn, ticket),
+    }
+}
+
+/// The Inbox may show a report only inside the proven current review cycle.
+pub(crate) fn inbox_review_report(
+    conn: &Connection,
+    ticket: &str,
+    review_number: i64,
+) -> Result<Option<LatestUpdate>, Error> {
+    let Some((boundary, undone_intervals)) = review_event_window(conn, ticket, review_number)?
+    else {
+        return Ok(None);
+    };
+    eligible_review_report(
+        conn,
+        "((?2 = 0 AND ?3 = '[]') OR a.id IN (
+             SELECT json_extract(e.current, '$.id') FROM workspace_events e
+             WHERE e.ticket_id = ?1 AND e.type = 'activity.created'
+               AND e.id > ?2 AND e.actor != 'workspace_sync'
+               AND NOT EXISTS (SELECT 1 FROM json_each(?3) undone
+                   WHERE e.id BETWEEN json_extract(undone.value, '$[0]') AND json_extract(undone.value, '$[1]'))
+         ))",
+        params![ticket, boundary, serde_json::to_string(&undone_intervals)?],
+    )
+}
+
+type ReviewEventWindow = (i64, Vec<(i64, i64)>);
+
+fn review_event_window(
+    conn: &Connection,
+    ticket: &str,
+    review_number: i64,
+) -> Result<Option<ReviewEventWindow>, Error> {
+    let mut history = conn.prepare_cached(
+        "SELECT number, from_value, to_value FROM ticket_history
+         WHERE ticket_id = ?1 AND kind = 'status' ORDER BY number",
+    )?;
+    let status_row = |row: &rusqlite::Row<'_>| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    };
+    let history = history
+        .query_map([ticket], status_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    if history.last().is_none_or(|row| row.0 != review_number) {
+        return Ok(None);
+    }
+
+    let mut cycle = history.as_slice();
+    let mut undos = Vec::new();
+    while let [earlier @ .., original, decision, restored] = cycle
+        && original.2 == "In review"
+        && decision.1 == "In review"
+        && decision.2 == restored.1
+        && restored.2 == "In review"
+        && matches!(decision.2.as_str(), "Done" | "In progress")
+        && confirmed_review_undo(conn, ticket, original.0, decision.0, restored.0)?
+    {
+        undos.push((decision.0, restored.0));
+        cycle = &cycle[..earlier.len() + 1];
+    }
+    let reset = cycle.iter().rfind(|row| {
+        matches!(
+            row.1.as_str(),
+            "In review" | "Done" | "Canceled" | "Duplicate"
+        )
+    });
+    if reset.is_none() {
+        // A synced origin can supply history that has no local raw row.
+        let imported_reset: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM visible_ticket_history
+                WHERE ticket_id = ?1 AND kind = 'status' AND number < 0
+                  AND from_value IN ('In review', 'Done', 'Canceled', 'Duplicate'))",
+            [ticket],
+            |row| row.get(0),
+        )?;
+        if imported_reset {
+            return Ok(None);
+        }
+        if undos.is_empty() {
+            return Ok(Some((0, Vec::new())));
+        }
+    }
+    let mut events = conn.prepare_cached(
+        "SELECT id, json_extract(previous, '$.status'), json_extract(current, '$.status')
+         FROM workspace_events WHERE ticket_id = ?1 AND type = 'ticket.status_changed'
+         ORDER BY id",
+    )?;
+    let events = events
+        .query_map([ticket], status_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    // The event log and raw history each order transitions without wall clocks.
+    // Each boundary event must match the same history row in both directions,
+    // even when the event log has missing or expired rows.
+    let mut forward = history.iter();
+    let mut earliest_matches = Vec::with_capacity(events.len());
+    for event in &events {
+        let Some(row) = forward.find(|row| row.1 == event.1 && row.2 == event.2) else {
+            return Ok(None);
+        };
+        earliest_matches.push(row.0);
+    }
+    if earliest_matches.last() != Some(&review_number) {
+        return Ok(None);
+    }
+    let mut backward = history.iter().rev();
+    let mut boundaries = std::collections::HashMap::new();
+    for (earliest, event) in earliest_matches.into_iter().zip(events.iter()).rev() {
+        let Some(row) = backward.find(|row| row.1 == event.1 && row.2 == event.2) else {
+            return Ok(None);
+        };
+        if row.0 == earliest {
+            boundaries.insert(row.0, event.0);
+        }
+    }
+    let start = match reset {
+        Some(reset) => boundaries.get(&reset.0).copied(),
+        None => Some(0),
+    };
+    let undone_intervals = undos
+        .into_iter()
+        .map(|(decision, restored)| {
+            Some((*boundaries.get(&decision)?, *boundaries.get(&restored)?))
+        })
+        .collect::<Option<Vec<_>>>();
+    Ok(start.zip(undone_intervals))
+}
+
+fn confirmed_review_undo(
+    conn: &Connection,
+    ticket: &str,
+    original: i64,
+    decision: i64,
+    restored: i64,
+) -> Result<bool, Error> {
+    // The guarded inverse of Move to Done and the dedicated Undo Send back both
+    // save receipts. A bare transition back into review starts another cycle.
+    Ok(conn.prepare_cached(
+        "SELECT EXISTS (
+            SELECT 1 FROM request_outcomes undo
+            WHERE json_extract(undo.outcome, '$.value.id') = ?1
+              AND json_extract(undo.outcome, '$.value.status_history_number') = ?4
+              AND (
+                (json_extract(undo.request, '$.operation') = 'undo_send_back' AND EXISTS (
+                    SELECT 1 FROM request_outcomes sent
+                    WHERE sent.id = json_extract(undo.request, '$.send_request_id')
+                      AND json_extract(sent.request, '$.expected_status_history_number') = ?2
+                      AND json_extract(sent.outcome, '$.value.status_history_number') = ?3
+                      AND json_extract(sent.outcome, '$.value.ticket.id') = ?1
+                )) OR (
+                    json_extract(undo.request, '$.operation') = 'change_ticket'
+                    AND json_extract(undo.request, '$.patch.status') = 'In review'
+                    AND json_extract(undo.request, '$.patch.expected_status') = 'Done'
+                    AND json_extract(undo.request, '$.patch.expected_status_history_number') = ?3
+                    AND EXISTS (
+                        SELECT 1 FROM request_outcomes done
+                        WHERE json_extract(done.outcome, '$.value.id') = ?1
+                          AND json_extract(done.outcome, '$.value.status_history_number') = ?3
+                          AND json_extract(done.request, '$.operation') = 'change_ticket'
+                          AND json_extract(done.request, '$.patch.status') = 'Done'
+                          AND json_extract(done.request, '$.patch.expected_status') = 'In review'
+                          AND json_extract(done.request, '$.patch.expected_status_history_number') = ?2
+                    )
+                )
+              )
+        )",
+    )?.query_row(params![ticket, original, decision, restored], |row| row.get(0))?)
+}
+
+fn eligible_review_report(
+    conn: &Connection,
+    within_cycle: &str,
+    parameters: impl rusqlite::Params,
+) -> Result<Option<LatestUpdate>, Error> {
+    // A work start or partial progress should not hide a finished or ordinary report.
     let origin = provenance::projection(Kind::Activity, "a.id", "a.ticket_id");
-    let report = conn
+    Ok(conn
         .query_row(
             &format!("SELECT a.id, a.brief, a.reported_at, a.updated_at, a.editing_agent, a.supporting_document_id, {origin}
              FROM activities a
-             WHERE a.ticket_id = ?1
-               AND a.reported_at > COALESCE((
-                   SELECT h.timestamp FROM visible_ticket_history h
-                   WHERE h.ticket_id = ?1 AND h.kind = 'status'
-                     AND h.from_value IN ('In review', 'Done', 'Canceled', 'Duplicate')
-                   ORDER BY h.timestamp DESC, h.number DESC LIMIT 1
-               ), '')
+             WHERE a.ticket_id = ?1 AND {within_cycle}
                AND NOT EXISTS (
                    SELECT 1 FROM record_origins o
                    WHERE o.kind = 'activity' AND o.record_id = a.id AND o.ticket_id = a.ticket_id
                      AND o.work_action IN ('start', 'progress')
                )
              ORDER BY a.reported_at DESC, a.id DESC LIMIT 1"),
-            [ticket],
+            parameters,
             |row| {
                 Ok(LatestUpdate {
                     activity_id: row.get(0)?,
@@ -332,11 +514,7 @@ pub(crate) fn latest_review_report(
                 })
             },
         )
-        .optional()?;
-    match report {
-        Some(report) => Ok(Some(report)),
-        None => latest(conn, ticket),
-    }
+        .optional()?)
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]

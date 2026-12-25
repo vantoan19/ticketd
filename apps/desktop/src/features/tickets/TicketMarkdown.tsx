@@ -54,7 +54,9 @@ export function TicketReference({
       </RecordLink>
     </RecordChipMenu>
   ) : (
-    <RecordLink reference={reference} gone />
+    <RecordLink reference={reference} gone>
+      {target === null ? "(unavailable)" : null}
+    </RecordLink>
   );
 }
 

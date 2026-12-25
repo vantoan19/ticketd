@@ -10,7 +10,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { ChevronDown, ChevronUp, ZoomIn, ZoomOut } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
@@ -449,7 +449,7 @@ function PdfPages({
               disabled={page <= 1}
               onClick={() => jump(page - 1)}
             >
-              <ChevronUp aria-hidden="true" />
+              <DesktopIcon name="ChevronUp" />
             </IconButton>
             <span className="view-bar-page">
               <Input
@@ -480,7 +480,7 @@ function PdfPages({
               disabled={page >= pages.length}
               onClick={() => jump(page + 1)}
             >
-              <ChevronDown aria-hidden="true" />
+              <DesktopIcon name="ChevronDown" />
             </IconButton>
           </ViewBarGroup>
         )}
@@ -490,7 +490,7 @@ function PdfPages({
             shortcut="-"
             onClick={() => changeZoom(stepZoom(scale, -1))}
           >
-            <ZoomOut aria-hidden="true" />
+            <DesktopIcon name="ZoomOut" />
           </IconButton>
           <span className="view-bar-value">{Math.round(scale * 100)}%</span>
           <IconButton
@@ -498,7 +498,7 @@ function PdfPages({
             shortcut="+"
             onClick={() => changeZoom(stepZoom(scale, 1))}
           >
-            <ZoomIn aria-hidden="true" />
+            <DesktopIcon name="ZoomIn" />
           </IconButton>
           <Button
             variant="ghost"

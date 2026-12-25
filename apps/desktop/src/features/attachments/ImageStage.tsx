@@ -6,7 +6,7 @@ import {
   type CSSProperties,
   type RefObject,
 } from "react";
-import { ZoomIn, ZoomOut } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import type { StageFile } from "./stage-source";
@@ -214,7 +214,7 @@ export function ImageStage({
               shortcut="-"
               onClick={() => changeZoom(stepZoom(scale, -1))}
             >
-              <ZoomOut aria-hidden="true" />
+              <DesktopIcon name="ZoomOut" />
             </IconButton>
             <span className="view-bar-value">{Math.round(scale * 100)}%</span>
             <IconButton
@@ -223,7 +223,7 @@ export function ImageStage({
               shortcut="+"
               onClick={() => changeZoom(stepZoom(scale, 1))}
             >
-              <ZoomIn aria-hidden="true" />
+              <DesktopIcon name="ZoomIn" />
             </IconButton>
             <Button
               variant="ghost"

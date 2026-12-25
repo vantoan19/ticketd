@@ -20,6 +20,12 @@
      restyles a container's whole subtree each time it resizes. */
   contain: inline-size layout style;
 }
+.ticket-detail .detail-scroll {
+  scrollbar-gutter: auto;
+}
+.ticket-detail .detail-scroll::-webkit-scrollbar {
+  display: none;
+}
 .detail-scroll > .detail-content:not([data-rail]) > .detail-document {
   --ticket-document-padding: max(
     0px,
@@ -28,54 +34,245 @@
     )
   );
   padding-inline: var(--ticket-document-padding);
-  max-width: calc(640px + 2 * var(--ticket-document-padding));
+  max-width: calc(
+    var(--ticket-prose-measure) + 2 * var(--ticket-document-padding)
+  );
 }
-:where(.ticket-detail[data-width~="max-480"]) .detail-scroll {
+:where(.ticket-detail[data-width~="max-519"]) .detail-scroll {
   --ticket-document-gutter: 16px;
 }
 .detail-content[data-rail] {
-  --ticket-rail-inset: 32px;
-  --ticket-rail-bottom: 96px;
-  grid-template-columns: minmax(0, 640px) clamp(232px, 22vw, 260px);
-  justify-content: center;
-  gap: clamp(24px, 4vw, 56px);
-  padding-inline: clamp(20px, 3vw, 32px);
+  grid-template-columns: minmax(0, 1fr) var(--record-inspector-width);
 }
-@media (max-width: 1180px) {
-  .detail-content[data-rail] {
-    --ticket-rail-inset: 28px;
-    --ticket-rail-bottom: 84px;
-    grid-template-columns: minmax(0, 640px) 232px;
-    gap: 28px;
-    padding-inline: 24px;
-  }
+/* The reading column: 720px of text, 48px between its sections. */
+.ticket-detail .detail-document {
+  --ticket-section-gap: 48px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.ticket-detail .detail-scroll > .detail-content > .detail-document:not(.grid) {
+  max-width: calc(720px + 2 * 32px);
+  padding: 48px 32px 80px;
 }
 .detail-content[data-rail] .detail-document {
-  padding-block: var(--ticket-rail-inset) var(--ticket-rail-bottom);
-  padding-inline: 0;
+  grid-area: 1 / 1;
+}
+.ticket-detail
+  .detail-document
+  :is(.editor-body, .activity, .evidence-section, .source-conversation),
+.ticket-detail .detail-document > .detail-connected:not(:empty) {
+  margin-block-start: var(--ticket-section-gap);
+}
+.ticket-detail .detail-document .ticket-files {
+  margin-block-start: 0;
+}
+.ticket-detail .detail-document .ui-section-header[data-variant="compact"] {
+  gap: 8px;
+  min-height: 28px;
+}
+.ticket-detail
+  .detail-document
+  .ui-section-header[data-variant="compact"]
+  > h2 {
+  gap: 8px;
+  font-size: var(--text-reading);
+  font-weight: 500;
+  line-height: var(--text-reading-line);
+  letter-spacing: normal;
+}
+.ticket-detail
+  .detail-document
+  .ui-section-header[data-variant="compact"]
+  > h2
+  > [data-slot="count"] {
+  height: auto;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.ticket-detail[data-width~="max-719"] .detail-document {
+  --ticket-section-gap: 32px;
+  --text-ticket-title: var(--text-ticket-title-compact);
+  --text-ticket-title-line: var(--text-ticket-title-compact-line);
+}
+.ticket-detail[data-width~="max-719"] .detail-document .ticket-decision-card {
+  margin-top: 16px;
+}
+.ticket-detail[data-width~="max-719"] .detail-document .ticket-context-line {
+  margin-top: 8px;
+}
+.ticket-detail[data-width~="max-719"]
+  .detail-scroll
+  > .detail-content
+  > .detail-document:not(.grid) {
+  padding: 24px 24px 80px;
+}
+/* The narrowest page packs its property chips and keeps the title's room. */
+.ticket-detail[data-width~="max-519"] .detail-document .ticket-context-line {
+  --context-gap: 4px;
+}
+.ticket-detail .detail-document .editor-title textarea {
+  min-height: 32px;
+}
+.ticket-detail[data-width~="max-519"]
+  .detail-document
+  .ticket-context-line
+  .ui-badge-ticket-tag.ui-badge[data-tag-size="property"] {
+  padding-inline: 8px;
+  gap: 4px;
+}
+.ticket-detail[data-width~="max-519"]
+  .detail-scroll
+  > .detail-content
+  > .detail-document:not(.grid) {
+  padding: 16px 16px 80px;
+}
+/* Section actions: one quiet 28px control each. */
+.ticket-detail
+  .detail-document
+  .ui-section-header
+  [data-slot="section-header-actions"] {
+  gap: 8px;
+}
+.ticket-detail .detail-document .ui-section-header .ui-button,
+.ticket-detail .detail-document .ticket-description-edit .ui-button {
+  height: 28px;
+  min-height: 28px;
+  gap: 4px;
+  padding-inline: 8px;
+  color: var(--icon-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.ticket-detail .detail-document [data-slot="segmented-control"] button {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.ticket-detail
+  .detail-document
+  [data-slot="segmented-control"]
+  button[aria-checked="true"] {
+  color: var(--foreground);
+}
+/* Proof rows stand between two rules, so the tray needs no more room. */
+.ticket-detail
+  .detail-document
+  :is(.evidence-section, .activity)
+  > .ui-section-header {
+  margin-block-end: 12px;
+}
+.ticket-detail .detail-document [data-slot="segmented-control"] {
+  gap: 2px;
+  height: 28px;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--radius);
+  box-shadow: none;
+}
+.ticket-detail
+  .detail-document
+  [data-slot="segmented-control"]
+  :is(button, [data-slot="glide"]) {
+  height: 24px;
+  min-height: 24px;
+  border-radius: calc(var(--radius) - 1px);
+}
+.ticket-detail-rail .ticket-rail-chat-row .linked-chats-line {
+  color: var(--foreground);
+  line-height: var(--text-ui-line);
+}
+.ticket-detail-rail .linked-work .ui-count {
+  font-family: inherit;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ticket-detail-rail .ticket-rail-property .ui-badge {
+  font-weight: 400;
+}
+.ticket-detail .detail-document .activity-composer {
+  min-height: 40px;
+  padding: 0;
+}
+.ticket-detail-rail .linked-work .ui-reference {
+  font-family: inherit;
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--text-caption-line);
+}
+@media (pointer: fine) {
+  .ticket-detail-rail
+    .ticket-rail-property
+    .rail-row:has(.ticket-context-tags) {
+    min-height: 28px;
+  }
 }
 .ticket-detail-rail {
+  grid-area: 1 / 2;
   position: sticky;
-  top: 20px;
+  top: 0;
   align-self: start;
   display: grid;
-  gap: 16px;
+  align-content: start;
+  gap: 0;
+  height: var(--ticket-scroll-height, 100%);
   min-width: 0;
-  margin-top: var(--ticket-rail-inset);
-  padding: 0 2px 2px;
-  overflow: visible;
+  padding: 0 8px 24px;
+  border-inline-start: 1px solid var(--border);
+  background: var(--surface);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
 }
 .ticket-rail-properties {
   display: grid;
-  gap: 1px;
-  padding: 8px 8px 6px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  min-width: 0;
+  padding-block: 12px;
+}
+.ticket-type-value {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-height: 28px;
+  padding-inline: 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ticket-type-value > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ticket-type-value svg {
+  color: var(--icon-foreground);
+}
+.ticket-context-line .ticket-type-value {
+  padding-inline: 4px;
+}
+.ticket-rail-property-list:not([hidden]) {
+  display: grid;
+  gap: 2px;
+}
+.ticket-rail-properties-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--control-height);
 }
 .ticket-rail-property {
   display: grid;
-  grid-template-columns: 74px minmax(0, 1fr);
+  grid-template-columns: 80px minmax(0, 1fr);
   align-items: start;
   min-width: 0;
-  padding-inline: 2px;
+  padding-inline-start: 8px;
 }
 .ticket-rail-label {
   display: flex;
@@ -86,8 +283,8 @@
   min-height: 28px;
   width: 100%;
   margin: 0;
-  padding-inline: 7px;
-  gap: 6px;
+  padding-inline: 8px;
+  gap: 8px;
   text-align: start;
   white-space: nowrap;
 }
@@ -108,7 +305,13 @@
 }
 .ticket-rail-property .ticket-tags-row {
   width: 100%;
-  padding-inline-start: 7px;
+  align-items: flex-start;
+  row-gap: 0;
+}
+.ticket-rail-property .ticket-tags-overflow-btn {
+  min-height: 22px;
+  margin-bottom: 4px;
+  font-variant-numeric: normal;
 }
 .ticket-rail-property .ticket-tags-row > .ticket-command-anchor {
   min-width: 0;
@@ -122,6 +325,9 @@
   padding-block: 3px;
   padding-inline: 0;
   white-space: normal;
+}
+.ticket-rail-property .rail-row-value:has(.ticket-context-tags) {
+  overflow: visible;
 }
 .ticket-rail-chat-row {
   position: relative;
@@ -141,8 +347,9 @@
   min-width: 0;
 }
 .ticket-rail-chat-icon {
+  display: grid;
   position: absolute;
-  inset-inline-start: 7px;
+  inset-inline-start: 8px;
   width: 14px;
   height: 14px;
   pointer-events: none;
@@ -155,8 +362,8 @@
   justify-content: flex-start;
   width: 100%;
   min-height: 28px;
-  gap: 6px;
-  padding-inline: 27px 7px;
+  gap: 8px;
+  padding-inline: 30px 8px;
 }
 .ticket-rail-property
   .ticket-rail-chat-row
@@ -170,10 +377,10 @@
   inset-inline-start: 8px;
 }
 .ticket-context-line .ticket-rail-chat-row [data-slot="dropdown-menu-trigger"] {
-  height: 26px;
-  min-height: 26px;
-  gap: 5px;
-  padding-inline: 26px 8px;
+  height: 28px;
+  min-height: 28px;
+  gap: 8px;
+  padding-inline: 28px 8px;
 }
 .ticket-context-line
   .ticket-rail-chat-row
@@ -181,18 +388,8 @@
   > svg:last-child {
   display: none;
 }
-.ticket-rail-add {
-  display: flex;
-  margin-top: 6px;
-  padding-top: 5px;
-  margin-inline-start: 0;
-}
-.ticket-rail-add > button {
-  width: 100%;
-  justify-content: start;
-  height: 26px;
-  padding-inline: 7px;
-  gap: 5px;
+.ticket-rail-field .rail-row-trailing {
+  margin-inline-start: auto;
 }
 .ticket-rail-property > .ticket-rail-label {
   grid-column: 1;
@@ -216,23 +413,39 @@
   }
 }
 .ticket-detail-rail .reference-row[data-density="rail"] {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-items: start;
+  gap: 2px 4px;
+  min-height: 0;
   margin-inline: 0;
-  padding-inline-start: 0;
+  padding: 6px 4px 6px 8px;
+}
+.ticket-detail-rail .reference-row[data-density="rail"] .reference-row-title {
+  grid-area: 2 / 2 / 3 / -1;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-align: start;
+  white-space: normal;
+}
+.ticket-detail-rail .reference-row[data-density="rail"] .reference-row-action {
+  grid-area: 1 / 3;
+  margin-block: -4px;
 }
 .ticket-detail-rail > :is(.ticket-outline, .linked-work) {
   min-width: 0;
-  padding-inline: 4px;
+  padding: 12px 0;
 }
 .ticket-detail-rail .linked-work > .ui-section-header {
-  min-height: 24px;
-  margin-block-end: 8px;
+  min-height: var(--control-height);
 }
 .ticket-detail-rail
   .linked-work
   :is(.linked-work-disclosure, .linked-work-fold) {
   > [data-slot="disclosure"] > .ui-disclosure-trigger {
-    min-height: 24px;
-    gap: 5px;
+    min-height: 30px;
+    gap: 8px;
+    padding-inline: 8px;
 
     @media (pointer: coarse) {
       min-height: 44px;
@@ -252,7 +465,9 @@
     padding-inline-start: 0;
   }
 }
-.ticket-detail-rail .linked-work .linked-work-note {
+/* The count beside a group's name shows; the sentences under it are for
+   screen readers. */
+.ticket-detail-rail .linked-work .linked-work-note:not(.mention-count) {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -268,37 +483,43 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-height: var(--control-height);
 }
 .ticket-outline ul {
   display: grid;
-  margin: 8px 0 0;
-  padding-inline-start: 0;
+  gap: 1px;
+  margin: 0 0 0 13px;
+  padding-inline-start: 6px;
   list-style-type: none;
 }
 .ticket-outline li {
   position: relative;
 }
-.ticket-outline li[data-subsection] .ui-button {
-  padding-inline-start: 20px;
+.ticket-detail-rail
+  :is(.ticket-outline-header, .linked-work > .ui-section-header) {
+  min-height: 30px;
 }
-.ticket-outline .ui-button {
+.ticket-outline li[data-subsection] .ui-button {
+  padding-inline-start: 24px;
+}
+.ticket-outline-body .ui-button {
   display: block;
   width: 100%;
   height: auto;
-  min-height: 24px;
-  padding: 3px 8px 3px 11px;
+  min-height: 30px;
+  padding: 6px 8px;
   text-align: start;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.ticket-outline > .ui-button {
+.ticket-outline-body > .ui-button {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   width: auto;
-  margin-top: 4px;
-  padding: 3px 6px;
+  margin: 4px 0 0;
+  padding: 0 8px;
 }
 .ticket-blocker-row {
   display: flex;
@@ -306,6 +527,26 @@
 }
 .ticket-blocker-row .rail-row {
   min-width: 0;
+}
+.ui-popover[data-blockers] {
+  width: min(440px, calc(100vw - 24px));
+}
+.ui-popover[data-blockers] .ticket-blocker-row .rail-row {
+  min-height: 30px;
+}
+.ui-popover[data-blockers] p {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+/* A remove cross keeps its place and shows for the row you are on. */
+@media (hover: hover) {
+  .ticket-blocker-row > [data-slot="button"]:not(.rail-row) {
+    opacity: 0;
+  }
+  .ticket-blocker-row:is(:hover, :focus-within)
+    > [data-slot="button"]:not(.rail-row) {
+    opacity: 1;
+  }
 }
 .ticket-follow-slot {
   display: inline-flex;
@@ -322,13 +563,13 @@
   margin-bottom: 10px;
 }
 .ticket-context-line {
-  --context-gap: 6px;
-  --context-add-width: 27px;
+  --context-gap: 8px;
+  --context-add-width: 28px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--context-gap);
-  margin: 14px 0 0;
+  margin: 12px 0 0;
 }
 @media (pointer: coarse) {
   .ticket-context-line {
@@ -342,7 +583,7 @@
   max-width: 100%;
 }
 /* Leave room for status and blockers when the assignment name runs long. */
-:where(.ticket-detail[data-width~="max-480"])
+:where(.ticket-detail[data-width~="max-519"])
   .ticket-context-line:has([data-linked-work-blockers])
   .ticket-context-property:has(.ticket-context-assignment) {
   max-width: 40%;
@@ -368,23 +609,22 @@
   align-self: flex-end;
 }
 .ticket-context-add [data-slot="dropdown-menu-trigger"] {
-  height: 26px;
+  height: 28px;
   width: var(--context-add-width);
-  padding-inline: 7px;
-  gap: 5px;
+  padding-inline: 0;
 }
 .ticket-context-add [data-slot="dropdown-menu-trigger"] > svg {
-  width: 13px;
-  height: 13px;
+  width: 16px;
+  height: 16px;
 }
 .ticket-context-line .rail-row {
   width: auto;
   max-width: 100%;
-  height: 26px;
-  min-height: 26px;
+  height: 28px;
+  min-height: 28px;
   margin: 0;
   padding-inline: 8px;
-  gap: 5px;
+  gap: 8px;
   white-space: nowrap;
 }
 .ticket-context-line .rail-row:has(.ticket-context-tags) {
@@ -447,15 +687,6 @@
 .ticket-closing-line {
   margin-top: 8px;
 }
-.detail-document .editor-body {
-  margin-top: 24px;
-}
-.detail-document .ticket-decision-card ~ .editor-body {
-  margin-top: 32px;
-}
-.detail-document .ticket-decision-card ~ .editor-body:has(.source-description) {
-  margin-top: 16px;
-}
 .list-position {
   display: flex;
   align-items: center;
@@ -500,15 +731,39 @@
 }
 .take-ownership-effects {
   display: grid;
-  grid-template-columns: 62px minmax(0, 1fr);
-  gap: 8px 12px;
+  grid-template-columns: 80px minmax(0, 1fr);
+  gap: 12px 8px;
+  margin: 0;
+  padding: 12px;
+  border-radius: var(--radius-card);
+  background: var(--recessed);
+}
+.take-ownership-effects dt {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+/* Take ownership: the design's width and spacing. */
+.ui-dialog:has(.take-ownership-effects) {
+  width: min(500px, calc(100vw - 32px));
+}
+.dialog-shell-body:has(> .take-ownership-effects) {
+  gap: 12px;
+}
+.take-ownership-effects + .source-caption {
+  margin: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.take-ownership-effects dd {
   margin: 0;
 }
 .source-caption {
   margin: 8px 0 0;
 }
 
-.source-link:where(:not([data-slot="button"])) .source-link-icon {
+.source-link:where(:not([data-slot="button"])) > [data-glyph="ExternalLink"] {
   width: 12px;
   height: 12px;
   flex: none;
@@ -517,6 +772,7 @@
   max-width: 240px;
 }
 .source-title-trigger {
+  min-height: inherit;
   display: block;
   width: 100%;
   overflow-wrap: anywhere;
@@ -582,6 +838,7 @@
 /* A ticket in a Tab: a 12px muted chevron after the status shows it opens a
    menu, with 8px before the next property. */
 .ticket-context-line .rail-row .ticket-context-chevron {
+  display: grid;
   width: 12px;
   height: 12px;
   margin-inline-start: 1px;
@@ -589,4 +846,383 @@
 }
 .ticket-context-line .rail-row:has(.ticket-context-chevron) {
   padding-inline-end: 2px;
+}
+.ticket-rail-property .ticket-tags-row .ticket-context-tags {
+  gap: 4px;
+}
+.ticket-rail-property .ticket-tags-row .ui-badge-ticket-tag.ui-badge {
+  padding: 3px 8px;
+}
+.ticket-rail-property .ticket-tags-row .rail-row:has(.ticket-context-tags) {
+  padding-block: 4px;
+}
+.ticket-rail-property .ticket-tags-row .ticket-tags-overflow-btn {
+  padding-inline: 8px;
+  border-radius: var(--radius);
+  font-weight: 400;
+}
+.ticket-rail-add {
+  display: contents;
+}
+.ticket-detail-rail .linked-work .ui-section-header h2 > .ui-button,
+.ticket-detail-rail .ticket-rail-heading > .ui-button {
+  gap: 8px;
+  padding-inline-start: 8px;
+}
+.ticket-detail-rail .ticket-rail-properties-header,
+.ticket-detail-rail .linked-work .ui-section-header {
+  padding-inline-end: 2px;
+}
+.ticket-detail-rail
+  .linked-work
+  .ui-section-header
+  [data-slot="section-header-actions"]
+  .ui-button {
+  width: 28px;
+  height: 28px;
+}
+.ticket-detail-rail .linked-work .ui-disclosure-trigger .ui-count {
+  font-variant-numeric: normal;
+}
+
+/* The preview's own headings: the description, and Activity folded under one
+   ruled row that says what opening it does. */
+.ticket-peek-heading {
+  margin-bottom: 4px;
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  font-weight: 500;
+}
+.ticket-detail .detail-document .ticket-peek-activity {
+  margin-block-start: var(--ticket-section-gap);
+}
+.ticket-peek-activity > [data-slot="disclosure"] > .ui-disclosure-trigger {
+  display: flex;
+  flex-direction: row-reverse;
+  gap: 4px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 0;
+  border-top: 1px solid var(--header-boundary);
+  border-radius: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  color: var(--icon-foreground);
+}
+.ticket-peek-activity
+  > [data-slot="disclosure"]
+  > .ui-disclosure-trigger
+  > span {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+}
+.ticket-peek-activity
+  > [data-slot="disclosure"]
+  > .ui-disclosure-trigger
+  > svg {
+  width: 14px;
+  height: 14px;
+  rotate: 90deg;
+}
+.ticket-peek-activity .ticket-peek-activity-name {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  font-weight: 500;
+  color: var(--foreground);
+}
+.ticket-peek-activity
+  > [data-slot="disclosure"]
+  > .ui-disclosure-trigger[aria-expanded="true"] {
+  min-height: 36px;
+  height: 36px;
+}
+.ticket-peek-activity
+  > [data-slot="disclosure"]
+  > .ui-disclosure-trigger[aria-expanded="true"]
+  .ticket-peek-activity-name {
+  visibility: hidden;
+}
+.ticket-peek-activity + .detail-connected {
+  row-gap: 16px;
+  border-top: 1px solid var(--header-boundary);
+}
+.ticket-detail .detail-document .linked-work .ui-section-header > h2 {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  font-weight: 500;
+}
+.ticket-detail
+  .detail-document
+  .ticket-peek-activity
+  + .detail-connected:not(:empty) {
+  margin-block-start: 0;
+  padding-block-start: 12px;
+}
+.ticket-detail
+  .detail-document
+  .ticket-peek-activity
+  + .detail-connected
+  .evidence-section {
+  margin-block-start: 0;
+}
+.ticket-peek-activity
+  + .detail-connected
+  :is(.linked-work-disclosure, .linked-work-fold)
+  > [data-slot="disclosure"]
+  > .ui-disclosure-trigger {
+  min-height: 30px;
+}
+.ticket-detail .detail-document .linked-work > .ui-section-header {
+  margin-block-end: 4px;
+}
+.ticket-detail
+  .detail-document
+  .linked-work
+  .reference-row[data-density="list"] {
+  padding-inline-end: 10px;
+}
+:where(.ticket-detail[data-width~="max-519"])
+  .detail-document
+  .linked-work
+  .reference-row
+  .reference-row-caption {
+  display: none;
+}
+.ticket-detail .detail-document .linked-work .reference-row-caption {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ticket-context-line .ui-badge-ticket-tag.ui-badge[data-tag-size] {
+  gap: 8px;
+  height: 28px;
+  min-height: 28px;
+  padding-inline: 8px;
+  border-radius: var(--radius);
+  color: var(--foreground);
+  font-weight: 400;
+}
+.ticket-context-line .linked-chats-line {
+  color: var(--foreground);
+}
+.ticket-detail[data-width~="max-719"] .detail-document .detail-title {
+  min-height: 32px;
+}
+.ticket-detail .detail-document .linked-work :is(.linked-work-note, .ui-count) {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ticket-detail .detail-document .linked-work .reference-row-title {
+  font-weight: 500;
+}
+.ticket-detail .detail-document .linked-work .ui-section-header > h2 {
+  letter-spacing: normal;
+}
+.ticket-detail .detail-document .linked-work .ui-disclosure-trigger .ui-count {
+  font-variant-numeric: normal;
+}
+.ticket-peek-activity
+  > [data-slot="disclosure"]
+  > .ui-expand
+  > .ui-expand-body
+  > .ui-disclosure-body {
+  padding: 0;
+}
+.ticket-detail .detail-document .ticket-peek-activity .activity {
+  margin-block-start: 0;
+}
+.detail-header .ticket-header-title.ticket-header-title {
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.ticket-detail
+  .detail-document
+  .ticket-peek-activity:has(> [data-slot] > [aria-expanded="true"])
+  + .detail-connected:not(:empty) {
+  margin-block-start: 16px;
+}
+/* A field whose picker is open holds the pressed fill; the rail's tags and a
+   Todo status keep the text ink. */
+.ticket-rail-property .rail-row[data-state="open"],
+.ticket-rail-property
+  .rail-row[data-state="open"]
+  .ui-badge-ticket-tag.ui-badge {
+  background: var(--accent);
+}
+.ticket-rail-property
+  .ticket-tags-row
+  .ui-badge-ticket-tag.ui-badge[data-tag-size] {
+  color: var(--foreground);
+}
+.ticket-rail-property .rail-row .status-glyph[data-status="Todo"] {
+  color: var(--foreground);
+}
+.ui-menu:is([aria-label="Add property"], [aria-label="Add ticket property"]) {
+  min-width: calc(var(--spacing) * 48);
+}
+.activity [data-slot="empty-state"] p {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.activity > [data-slot="empty-state"] {
+  margin-block-start: calc(var(--spacing) * 2);
+}
+.ticket-rail-property
+  .ticket-rail-chat-row
+  [data-slot="dropdown-menu-trigger"]
+  > svg:last-child {
+  opacity: 1;
+}
+.duplicate-leave-reference {
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ui-dialog:has(.duplicate-leave-reference) .dialog-shell-footer {
+  border-top-color: var(--header-boundary);
+}
+.ticket-rail-property .rail-row .status-glyph[data-status="Duplicate"] {
+  color: var(--foreground);
+}
+/* A card at the top already says, or sits beside, what the ticket waits for. */
+.ticket-editor:has(.ticket-decision-card) .ticket-wait {
+  display: none;
+}
+.ticket-wait {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin-block-start: 24px;
+  padding: 12px 16px;
+  border-radius: var(--radius-card);
+  background: var(--recessed);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-align: start;
+}
+.ticket-wait > svg:first-child {
+  color: var(--error-foreground);
+}
+.ticket-wait > svg:last-child {
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+}
+.ticket-wait-text {
+  display: grid;
+  gap: 2px;
+}
+.ticket-wait-text strong {
+  font-weight: 500;
+}
+.ticket-wait:hover .ticket-wait-text > span {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ticket-detail-rail .ticket-outline-header .ticket-outline-count {
+  padding-inline-end: 8px;
+  color: var(--muted-foreground);
+}
+.ticket-detail
+  .detail-document
+  .linked-work
+  :is(.linked-work-disclosure, .linked-work-fold)
+  .ui-disclosure-trigger {
+  min-height: 30px;
+  padding-block: 6px;
+}
+.inbox-triage-context .font-medium {
+  color: var(--foreground);
+}
+/* The edit bar sits under the reading column, not under the rail. */
+.ticket-detail:has(.detail-content[data-rail]:not([hidden]))
+  .floating-edit-position {
+  inset-inline-end: calc(var(--record-inspector-width) + 12px);
+}
+.ticket-detail .floating-edit-bar {
+  gap: 4px;
+  padding: 5px;
+}
+.ticket-detail :is(.floating-edit-status, .floating-edit-tools):empty {
+  display: none;
+}
+.ticket-detail .floating-edit-status {
+  width: auto;
+  padding-inline: 4px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ticket-detail .floating-edit-status:empty + .floating-edit-tools {
+  border-inline-start: 0;
+  padding-inline-start: 0;
+}
+.ticket-detail .floating-edit-bar [data-slot="button"] {
+  gap: 4px;
+}
+.ticket-detail .floating-edit-bar [data-slot="button"][data-size="sm"] {
+  padding-inline: 8px;
+}
+.ticket-detail .ticket-description-editing {
+  margin-bottom: 20px;
+}
+.ticket-detail .floating-edit-bar .ui-button-key-hint {
+  min-width: 0;
+  padding: 0;
+  font-family: inherit;
+  font-weight: 500;
+}
+/* A narrow edit bar leaves the key hint out. */
+:where(.ticket-detail[data-width~="max-519"])
+  .floating-edit-bar
+  .ui-button-key-hint {
+  display: none;
+}
+.ticket-detail-rail .linked-work .ui-disclosure-trigger .mention-count {
+  margin-inline-start: 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.take-ownership-effects + .source-caption .source-number {
+  color: var(--foreground);
+}
+
+.ticket-source-state [data-slot="status-dot"],
+.ui-dialog:has(.take-ownership-effects) [data-slot="status-dot"] {
+  --status-dot-size: 8px;
+}
+.ui-dialog:has(.take-ownership-effects),
+.ui-dialog:has(.duplicate-leave-reference) {
+  top: min(12vh, 104px);
+}
+.ui-dialog:has(.take-ownership-effects)
+  .dialog-shell-form
+  > div:has(> [aria-label="Close"]),
+.ui-dialog:has(.duplicate-leave-reference)
+  .dialog-shell-form
+  > div:has(> [aria-label="Close"]) {
+  top: 14px;
+}
+.ui-dialog:has(.take-ownership-effects) .dialog-shell-footer,
+.ui-dialog:has(.duplicate-leave-reference) .dialog-shell-footer {
+  border-block-start-color: var(--border);
+  background: var(--popover);
+}
+.ticket-detail .ticket-notices .ui-notice,
+.ticket-detail .ticket-notices .ui-notice.ui-notice-card {
+  border-radius: calc(var(--radius) + 3px);
+}
+.ticket-detail .ticket-notices .ui-notice-description code {
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+.ui-dialog:has(.take-ownership-effects) .source-number {
+  font-variant-numeric: tabular-nums;
+}
+.take-ownership-effects dd {
+  text-wrap: pretty;
+}
+/* A narrow ticket drops the row captions. */
+.ticket-detail[data-width~="max-519"] .linked-work .reference-row-caption {
+  display: none;
 }

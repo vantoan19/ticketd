@@ -1,4 +1,4 @@
-import { FileText, Layers } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 
 /**
@@ -12,7 +12,8 @@ export function KindIcon({
   kind: string;
   status?: string | null | undefined;
 }) {
-  if (kind === "plan") return <Layers aria-hidden="true" />;
-  if (kind === "document") return <FileText aria-hidden="true" />;
+  if (kind === "plan") return <DesktopIcon name="Layers" size="inherit" />;
+  if (kind === "document")
+    return <DesktopIcon name="FileText" size="inherit" />;
   return <StatusIcon status={status || "Todo"} size={16} decorative />;
 }

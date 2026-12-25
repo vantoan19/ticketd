@@ -6,7 +6,14 @@ import {
   useState,
   type Ref,
 } from "react";
-import { Ellipsis, LogIn, Plus, Star, Trash2, UserRound } from "lucide-react";
+import {
+  Ellipsis,
+  LogIn,
+  Plus,
+  Star,
+  Trash2,
+  UserRound,
+} from "@/features/settings/icons";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -36,7 +43,11 @@ import {
 } from "@/features/chats/use-codex-sign-in";
 import { UsageDialog } from "@/features/sync-status/UsageDialog";
 import { CodexAccountUsage } from "@/features/sync-status/AgentUsageSummary";
-import { useAgentUsage } from "@/features/sync-status/agent-usage";
+import {
+  tightestUsage,
+  useAgentUsage,
+  visibleUsageWindows,
+} from "@/features/sync-status/agent-usage";
 import {
   namedAccountAgent,
   useAgentChecks,
@@ -243,6 +254,36 @@ export function CodexSystemLogin({
       </DropdownMenuItem>
     );
   };
+  // Nearly used up, the default account names the one with the most left.
+  function mostLeftLine(isDefault: boolean): string | null {
+    if (!isDefault) return null;
+    const left = (status: HarnessStatus | undefined) => {
+      const window =
+        status?.status === "ready"
+          ? tightestUsage(visibleUsageWindows(usage.reading(status), usage.now))
+          : undefined;
+      return window ? 100 - window.used_percent : null;
+    };
+    const chosen = defaultAccount
+      ? namedAccountAgent(defaultAccount, profiles)
+      : agent;
+    const remaining = left(chosen);
+    if (remaining === null || remaining >= 10) return null;
+    const best = [
+      { name: "System login", left: left(agent) },
+      ...accounts.map(({ id, name }) => ({
+        name,
+        left: left(namedAccountAgent(id, profiles)),
+      })),
+    ].reduce<{ name: string; left: number } | null>(
+      (most, entry) =>
+        entry.left !== null && entry.left > (most?.left ?? remaining)
+          ? { name: entry.name, left: entry.left }
+          : most,
+      null,
+    );
+    return best ? `Nearly used up. “${best.name}” has the most left.` : null;
+  }
   const systemMenu = button === "Sign in again";
   const showMeters =
     agent?.supports_usage ||
@@ -316,7 +357,7 @@ export function CodexSystemLogin({
           className="codex-account-row"
           leading={
             <SettingsRowTile>
-              <UserRound />
+              <UserRound size={18} />
             </SettingsRowTile>
           }
           title={
@@ -326,7 +367,11 @@ export function CodexSystemLogin({
             />
           }
           description={
-            message ? <span role="status">{message}</span> : "Signed in"
+            message ? (
+              <span role="status">{message}</span>
+            ) : (
+              (mostLeftLine(defaultAccount === null) ?? "Signed in")
+            )
           }
           detail={
             ready && !message ? (
@@ -391,6 +436,9 @@ export function CodexSystemLogin({
             key={account.id}
             account={account}
             usage={meter(account)}
+            signedIn={
+              mostLeftLine(defaultAccount === account.id) ?? "Signed in"
+            }
             readiness={profiles.get(account.id)?.status ?? undefined}
             isDefault={defaultAccount === account.id}
             defaultAction={defaultAction(account)}
@@ -511,7 +559,9 @@ function NamedCodexAccount({
   onButton,
   usage,
   readiness,
+  signedIn,
 }: {
+  signedIn: string;
   account: CodexAccount;
   usage: React.ReactNode;
   readiness: HarnessStatus | undefined;
@@ -551,7 +601,7 @@ function NamedCodexAccount({
       className="codex-account-row"
       leading={
         <SettingsRowTile>
-          <UserRound aria-hidden />
+          <UserRound size={18} aria-hidden />
         </SettingsRowTile>
       }
       title={<AccountTitle name={account.name} isDefault={isDefault} />}
@@ -559,7 +609,7 @@ function NamedCodexAccount({
         phase !== "idle" && phase !== "signed_in" ? (
           <span role="status">{namedAccountFeedback[phase]}</span>
         ) : ready ? (
-          "Signed in"
+          signedIn
         ) : undefined
       }
       detail={

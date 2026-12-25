@@ -1,0 +1,125 @@
+/* The workflow guide opened as a dialog: the shared Document editor under a 48px
+   title bar, with the guide's own reading size. */
+.ui-dialog:has([data-slot="dialog-title-icon"].lucide-book-open-text) {
+  .dialog-shell-compact-header {
+    height: 48px;
+    min-height: 48px;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--border);
+    background: none;
+    box-shadow: none;
+  }
+
+  .dialog-shell-compact-actions {
+    top: 10px;
+    right: 12px;
+    align-self: center;
+    gap: 2px;
+    height: 28px;
+
+    :is(button, .editor-controls, .editor-controls > button) {
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      color: var(--icon-foreground);
+    }
+  }
+
+  [data-slot="dialog-title"] {
+    font-size: var(--text-reading);
+    line-height: var(--text-reading-line);
+  }
+
+  .dialog-shell-body {
+    padding: 16px;
+  }
+
+  .document-main {
+    gap: 8px;
+    background: none;
+  }
+
+  .document-main [data-variant="capture-title"] {
+    height: 32px;
+    font-size: var(--text-ticket-title-compact);
+    line-height: var(--text-ticket-title-compact-line);
+    letter-spacing: -0.02em;
+  }
+
+  .document-meta {
+    margin-top: -2px;
+    color: var(--muted-foreground);
+    font-size: var(--text-ui);
+    line-height: var(--text-ui-line);
+
+    button {
+      height: 24px;
+      color: var(--foreground);
+      font-size: var(--text-ui);
+      line-height: var(--text-ui-line);
+    }
+  }
+
+  .document-main .document-body {
+    margin-top: 8px;
+  }
+
+  .slate-editor {
+    color: var(--foreground);
+    font-size: var(--text-body);
+    line-height: var(--text-body-line);
+
+    :is(h1, h2, h3, h4) {
+      font-size: var(--text-body);
+      line-height: var(--text-body-line);
+      letter-spacing: 0;
+    }
+  }
+
+  .dialog-shell-footer {
+    min-height: 48px;
+    padding: 12px 16px;
+    border-top: 1px solid var(--hairline);
+    background: none;
+    box-shadow: none;
+  }
+
+  :is(.dialog-shell-note, .document-status) {
+    font-size: var(--text-ui);
+    line-height: var(--text-ui-line);
+  }
+
+  kbd {
+    font-family: inherit;
+    font-size: var(--text-caption);
+    font-weight: 500;
+    line-height: var(--text-caption-line);
+  }
+}
+
+/* The guide keeps a dialog's corner and shadow on the capture surface. */
+.ui-dialog[data-surface]:has(
+    [data-slot="dialog-title-icon"].lucide-book-open-text
+  ) {
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-modal);
+}
+.ui-dialog[data-surface]:has(
+    [data-slot="dialog-title-icon"].lucide-book-open-text
+  )
+  .dialog-shell-footer {
+  border-top-color: var(--group-hairline);
+}
+
+/* Narrow: the title and its actions share the bar, so both draw its line. */
+@media (max-width: 480px) {
+  .ui-dialog[data-surface="modal-capture"]:has(
+      [data-slot="dialog-title-icon"].lucide-book-open-text
+    )
+    .dialog-shell-compact-actions {
+    top: 0;
+    height: 48px;
+    padding: 0 12px 0 0;
+    border-bottom: 1px solid var(--border);
+  }
+}

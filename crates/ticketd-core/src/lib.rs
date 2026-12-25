@@ -138,8 +138,8 @@ mod relationships;
 pub use relationships::RelationshipKind;
 mod search;
 pub use search::{
-    ActiveTicket, Availability, PrerequisiteCounts, SourcePill, TicketFilter, TicketOrder,
-    TicketRow, TicketTagGroupFilter,
+    ActiveTicket, Availability, BoardCardImage, PrerequisiteCounts, SourcePill, TicketFilter,
+    TicketOrder, TicketRow, TicketTagGroupFilter,
 };
 mod sync_files;
 pub use sync_files::{MissingTarget, SyncKind, SyncPart, SyncPartKind, SyncRecord, SyncValue};
@@ -1675,6 +1675,24 @@ impl Workspace {
         self.read(|_| {
             let id = relationships::id(&self.connection, reference)?;
             activities::latest_review_report(&self.connection, &id)
+        })
+    }
+
+    /// Read only a report proven to belong to the specified current Inbox review.
+    pub fn inbox_review_report(
+        &self,
+        reference: &str,
+        review_number: i64,
+    ) -> Result<Option<LatestUpdate>, Error> {
+        self.read(|_| {
+            let ticket = self.show_ticket(reference)?;
+            if ticket.trashed
+                || ticket.status != Status::InReview
+                || ticket.status_history_number != Some(review_number)
+            {
+                return Ok(None);
+            }
+            activities::inbox_review_report(&self.connection, &ticket.id, review_number)
         })
     }
 

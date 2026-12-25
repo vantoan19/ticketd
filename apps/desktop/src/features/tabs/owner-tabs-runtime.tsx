@@ -1,4 +1,4 @@
-import { Globe, LoaderCircle } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   useCallback,
   useEffect,
@@ -402,6 +402,21 @@ export function useOwnerTabsRuntime({
     [apiOwner, setHiddenOnTab, terminalClient],
   );
 
+  /** The Document tabs whose text failed to save. */
+  const [unsaved, setUnsaved] = useState<Record<string, boolean>>({});
+  const setTabUnsaved = useCallback(
+    (key: string, next: boolean) =>
+      setUnsaved((previous) =>
+        Boolean(previous[key]) === next
+          ? previous
+          : { ...previous, [key]: next },
+      ),
+    [],
+  );
+
+  /** The Browser tabs whose page waits for an answer. */
+  const [browserAsks, setBrowserAsks] = useState<Record<string, boolean>>({});
+
   const handleBrowserTabChange = useCallback(
     (tab: BrowserOwnerTab, change: BrowserTabMetadataChange) => {
       if (change.loading !== undefined) {
@@ -442,6 +457,7 @@ export function useOwnerTabsRuntime({
         const hidden = Boolean(tab.hiddenFromAgents);
         return {
           preview: false,
+          listState: failed ? "Failed" : running ? "Running" : undefined,
           icon: (
             <TerminalTabIcon
               running={running}
@@ -474,14 +490,16 @@ export function useOwnerTabsRuntime({
           .filter(Boolean)
           .join(" · ");
         return {
+          ...(browserAsks[tab.key] && { mark: "asks" as const }),
+          ...(browserLoading[tab.key] && { listState: "Loading" }),
           icon: browserLoading[tab.key] ? (
-            <LoaderCircle
-              size={16}
-              className="animate-spin"
-              aria-hidden="true"
-            />
+            <span className="contents">
+              <span className="inline-flex animate-spin">
+                <DesktopIcon name="LoaderCircle" size={15} />
+              </span>
+            </span>
           ) : (
-            <Globe size={15} aria-hidden="true" />
+            <DesktopIcon name="Globe" size={15} />
           ),
           ...(tooltip && { tooltip, tooltipAlways: true }),
         };
@@ -489,6 +507,7 @@ export function useOwnerTabsRuntime({
       return undefined;
     },
     [
+      browserAsks,
       browserLoading,
       defaultFolder,
       handleToggleTerminalHidden,
@@ -543,6 +562,13 @@ export function useOwnerTabsRuntime({
           onOpenNewTab={(url) => openBrowser(url, { keep: true })}
           onKeepPreview={() => store.keep(tab.key)}
           onTabChange={(change) => handleBrowserTabChange(tab, change)}
+          onAsksChange={(asking) =>
+            setBrowserAsks((previous) =>
+              Boolean(previous[tab.key]) === asking
+                ? previous
+                : { ...previous, [tab.key]: asking },
+            )
+          }
         />
       );
     }
@@ -564,6 +590,8 @@ export function useOwnerTabsRuntime({
   );
 
   return {
+    unsaved,
+    setTabUnsaved,
     tabItem,
     renderStage,
     newTabControl,

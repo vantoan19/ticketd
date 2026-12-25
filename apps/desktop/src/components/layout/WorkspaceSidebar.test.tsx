@@ -38,6 +38,7 @@ function mount(over: {
   requestChat?: (request: unknown) => void;
   unread?: number;
   reload?: () => void;
+  projects?: { id: string; name: string; paths: string[] }[];
 }) {
   const attention = {
     entries: Array.from({ length: over.unread ?? 0 }, (_, id) => ({
@@ -63,7 +64,7 @@ function mount(over: {
               counts={null}
               hasTickets
               setView={(over.setView ?? vi.fn()) as never}
-              projects={[]}
+              projects={(over.projects ?? []) as never}
               plans={[]}
               scope={vi.fn()}
               setCreating={over.setCreating ?? vi.fn()}
@@ -111,4 +112,29 @@ test("Inbox's Mark all as read is unavailable with nothing unread", () => {
       .getByRole("menuitem", { name: /Mark all as read/ })
       .getAttribute("aria-disabled"),
   ).toBe("true");
+});
+
+test("renders the Desktop 70 wordmark, search jump hint, and section hierarchy", () => {
+  const { container } = mount({});
+  const wordmark = container.querySelector(".sidebar-wordmark");
+  expect(wordmark?.textContent).toBe("ticketd_");
+  expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "New ticket" })).toBeTruthy();
+  const jump = screen.getByRole("button", { name: "Search or jump to…" });
+  expect(jump.querySelector(".ui-button-key-hint")?.textContent).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Projects" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Plans" })).toBeTruthy();
+  expect(screen.getByText("Context").className).toContain("sidebar-heading");
+});
+
+test("Show more keeps a narrow window's navigation open", () => {
+  mount({
+    projects: ["Shop", "Studio", "Press", "Office", "Home"].map((name) => ({
+      id: name,
+      name,
+      paths: [],
+    })),
+  });
+  const more = screen.getByRole("button", { name: /^Show \d+ more$/ });
+  expect(more.getAttribute("data-sidebar-dismiss")).toBe("false");
 });

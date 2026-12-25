@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   ArrowLeft,
-  BookmarkPlus,
+  Brain,
   History,
   SlidersHorizontal,
   SquarePen,
-} from "lucide-react";
+} from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -259,7 +259,7 @@ function Remember({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <IconButton label="Remember something" title="Remember something">
-          <BookmarkPlus aria-hidden />
+          <Brain aria-hidden />
         </IconButton>
       </PopoverTrigger>
       <PopoverContent align="start">

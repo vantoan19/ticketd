@@ -31,12 +31,15 @@ function MiddleTruncated({ path }: { path: string }) {
 export function PathText({
   path,
   layout = "stacked",
+  tooltip = path,
 }: {
   path: string;
   layout?: "stacked" | "inline" | "folder";
+  /** The whole path, when `path` names only the part worth reading. */
+  tooltip?: string;
 }) {
   const shown = homeRelative(path);
-  const full = withoutVerbatim(path);
+  const full = withoutVerbatim(tooltip);
   let content;
   if (layout === "stacked") {
     const separator = shown.includes("\\") && !shown.includes("/") ? "\\" : "/";

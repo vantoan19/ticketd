@@ -28,6 +28,10 @@ import {
 } from "@/features/documents/navigation";
 import type { DocumentCommands } from "@/features/documents/Documents";
 import { DOCUMENTS_PLACE_KEY } from "@/features/documents/documents-place";
+import {
+  FILES_PLACE_KEY,
+  freshFilesPlace,
+} from "@/features/attachments/files-place";
 import type { AttachmentCommands } from "@/features/attachments/AttachmentLibrary";
 import {
   initialSettingsPage,
@@ -63,7 +67,13 @@ import {
   ticketScopeOf,
 } from "@/features/tickets/tickets-place";
 import { useReminderNotifications } from "@/features/tickets/useReminderNotifications";
-import { setPreference, usePreferences, useThemeSync } from "@/lib/preferences";
+import {
+  rememberOpened,
+  setPreference,
+  usePreferences,
+  useSidebarFolded,
+  useThemeSync,
+} from "@/lib/preferences";
 import { useInputModality } from "@/lib/input-modality";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { ReturnCrumb, ShellSlotProvider } from "@/components/ui/list-header";
@@ -519,7 +529,7 @@ function AppContent() {
     id: string;
     key: number;
   } | null>(null);
-  const { sidebarCollapsed } = usePreferences();
+  const sidebarFolded = useSidebarFolded();
   // The window opening, and a workspace switch, play the launch cascade; coming
   // back to the window does not.
   const workspaceRoot = useRef<HTMLDivElement>(null);
@@ -619,7 +629,7 @@ function AppContent() {
   const [creating, setCreating] = useState(false);
   // The status a group's Add action asked for; the sidebar's New ticket has none.
   const [createStatus, setCreateStatus] = useState<string | undefined>();
-  const createTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const createTriggerRef = useRef<HTMLElement | null>(null);
   // Create ticket from selection: the passage the dialog starts with.
   const [createSeed, setCreateSeed] = useState<{
     key: number;
@@ -718,6 +728,12 @@ function AppContent() {
     navigation,
   } = workspace;
   const ticketsKey = ticketScopeKey(navigation);
+  // The sidebar lists the Projects and Plans opened here most recently first.
+  useEffect(() => {
+    if (view !== "tickets") return;
+    for (const id of [navigation.project, navigation.plan])
+      if (id && id !== "all" && id !== "unlinked") rememberOpened(id);
+  }, [view, navigation.project, navigation.plan]);
   // The place on screen, for the way back a jump or link leaves.
   const placeName =
     view === "tickets" ? workspace.scopeName : destinationName(view);
@@ -1383,7 +1399,7 @@ function AppContent() {
                       onOpenPage={setSettingsSection}
                       needsPageRef={needsPageRef}
                     >
-                      <SidebarProvider open={!sidebarCollapsed}>
+                      <SidebarProvider open={!sidebarFolded}>
                         <StatusLineBoundary>
                           <a
                             className="skip-link"
@@ -1397,10 +1413,12 @@ function AppContent() {
                           </a>
                           <StatusLineRegion host={{ current: contentPanel }}>
                             <UpdatePrompt
-                              // About already shows the update inline.
+                              // About already shows the update inline. While nothing
+                              // can be saved, the card waits for the Retry.
                               suppressed={
-                                view === "settings" &&
-                                settingsSection === "about"
+                                (view === "settings" &&
+                                  settingsSection === "about") ||
+                                editingBlockedReason(workspaceProblem) !== null
                               }
                             />
                             <PageZoomStatus zoom={pageZoom} />
@@ -1565,10 +1583,7 @@ function AppContent() {
                                     return;
                                   if (kind === "ticket") {
                                     createTriggerRef.current =
-                                      paletteReturn.current instanceof
-                                      HTMLButtonElement
-                                        ? paletteReturn.current
-                                        : null;
+                                      paletteReturn.current;
                                     setCreateStatus(undefined);
                                     setCreating(true);
                                   } else if (kind === "plan") {
@@ -1606,6 +1621,29 @@ function AppContent() {
                                       }
                                     : null
                                 }
+                                openFile={(file) => {
+                                  // Files reads its place only when it opens.
+                                  if (
+                                    view === "attachments" &&
+                                    graphOrigin === null &&
+                                    attachmentCommands
+                                  ) {
+                                    attachmentCommands.show(file);
+                                    return;
+                                  }
+                                  nav.places.remember(
+                                    "attachments",
+                                    FILES_PLACE_KEY,
+                                    {
+                                      ...(nav.places.recall(
+                                        "attachments",
+                                        FILES_PLACE_KEY,
+                                      ) ?? freshFilesPlace),
+                                      open: file,
+                                    },
+                                  );
+                                  nav.goTo("attachments");
+                                }}
                                 ticket={(reference, trashed) => {
                                   const from = placeName;
                                   nav.openRecord("tickets", {
@@ -2245,6 +2283,9 @@ function AppContent() {
                                           active={view === "inbox"}
                                           preserveSelection={preserveInbox}
                                           onSelectionChange={setInboxSelection}
+                                          onDismiss={() =>
+                                            nav.places.forget("inbox", "inbox")
+                                          }
                                         >
                                           <TicketWorkspaceView
                                             key={`tickets:${recoveryGeneration}`}
@@ -2313,9 +2354,7 @@ function AppContent() {
                                                   active={view === "inbox"}
                                                   revision={revision}
                                                   selected={workspace.selected}
-                                                  onBrowse={() =>
-                                                    nav.goTo("tickets")
-                                                  }
+                                                  onBrowse={() => goTo("all")}
                                                   select={(
                                                     reference,
                                                     noteId,

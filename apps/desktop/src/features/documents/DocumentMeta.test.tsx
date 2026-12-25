@@ -113,3 +113,23 @@ it("shows Created and Updated in Details as a date and a time, not a weekday", (
   // A date and a time: more than a bare weekday.
   for (const text of shown) expect(text).toMatch(/\d.*\d/);
 });
+
+it("lists open linked tickets before finished ones in Details", () => {
+  const { container } = render(
+    <DocumentDetails
+      document={{ origin_brief: null, origin_ticket: null, kept: false }}
+      createdAt="2026-11-01T09:05:00Z"
+      updatedAt="2026-11-02T17:30:00Z"
+      plans={[]}
+      tickets={[
+        { reference: "T-AB1", title: "Old", status: "Done", open: false },
+        { reference: "T-AB2", title: "New", status: "Todo", open: true },
+      ]}
+    />,
+  );
+  expect(
+    [...container.querySelectorAll("button")].map(
+      (button) => button.textContent,
+    ),
+  ).toEqual(["T-AB2 New", "T-AB1 Old"]);
+});

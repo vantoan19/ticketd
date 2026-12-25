@@ -2,31 +2,13 @@ import { m } from "motion/react";
 import { arrival, departure, rowTokens } from "@/components/ui/row-motion";
 import { ArrivingGroup } from "./ArrivingGroup";
 import { FoldingGroup } from "./FoldingGroup";
+import { useFoldedRows, useMoreBelow, useRecentFirst } from "./use-folded-rows";
 import { useInboxAttention } from "@/features/tickets/use-inbox-attention";
+import { GROUPED_CONFLICTS, useSyncStatus } from "@/features/sync/sync-status";
 import {
-  Inbox,
-  CirclePlay,
-  ListTodo,
-  MessageSquarePlus,
-  MessagesSquare,
-  Bot,
-  Workflow,
-  Trash2,
-  SquarePen,
-  ArrowUpRight,
-  CheckCheck,
-  Folder,
-  Layers,
-  FileText,
-  Paperclip,
-  Network,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Rows3,
-  Search,
-  LoaderCircle,
-  X,
-} from "lucide-react";
+  DesktopIcon,
+  type DesktopIconName,
+} from "@/components/ui/desktop-icon";
 import { plansClient, type PlanCounts } from "@/lib/api/plans";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { PlanRing } from "@/features/plans/PlanProgress";
@@ -55,6 +37,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { formatCount } from "@/lib/format";
 import { CrossfadeText, Presence } from "@/components/ui/motion";
 import { Tooltip } from "@/components/ui/tooltip";
 import { IconButton } from "@/components/ui/icon-button";
@@ -63,26 +46,26 @@ import { StatusDot } from "@/components/ui/status-dot";
 import type { Project } from "@/lib/api/client";
 import type { SidebarCounts } from "@/lib/api/counts";
 import {
+  cloneElement,
+  isValidElement,
   useContext,
   useEffect,
   useId,
   useState,
-  type ComponentType,
   type ReactElement,
   type ReactNode,
   type RefObject,
 } from "react";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
-import { setPreference, usePreferences } from "@/lib/preferences";
+import { setPreference, useSidebarFolded } from "@/lib/preferences";
 import { SidebarSettingsButton } from "@/components/layout/SidebarSettingsButton";
 import { SidebarSyncStatus } from "@/features/sync-status/SidebarSyncStatus";
 import { useChatFeature } from "@/features/chats/use-chats";
-import { Button } from "@/components/ui/button";
+import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { inboxClient } from "@/lib/api/inbox";
 import { useInboxAction } from "@/features/tickets/use-inbox-action";
-import { Kbd } from "@/components/ui/kbd";
 import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 
@@ -141,7 +124,7 @@ function SidebarNavRows({
   return (
     <>
       <Item onSelect={onOpen}>
-        <ArrowUpRight aria-hidden="true" />
+        <DesktopIcon name="ArrowUpRight" />
         Open
         <Shortcut>↵</Shortcut>
       </Item>
@@ -162,12 +145,25 @@ function SidebarNavRows({
 /** A secondary, trailing count; it is part of the row's name for assistive technology. */
 function SidebarCount({ value }: { value: number }) {
   if (value === 0) return null;
+  const exact = value.toLocaleString("en-US");
+  const short = formatCount(value);
   return (
     <>
       {" "}
-      <span className="sidebar-count">
-        <CrossfadeText>{String(value)}</CrossfadeText>
-      </span>
+      <Tooltip content={exact} disabled={short === exact}>
+        <span className="sidebar-count">
+          {short === exact ? (
+            <CrossfadeText>{short}</CrossfadeText>
+          ) : (
+            <>
+              <span aria-hidden="true">
+                <CrossfadeText>{short}</CrossfadeText>
+              </span>
+              <span className="sr-only">{exact}</span>
+            </>
+          )}
+        </span>
+      </Tooltip>
     </>
   );
 }
@@ -219,12 +215,12 @@ type GroupEntry = {
  */
 function GroupMenu({
   label,
-  icon: Icon,
+  icon,
   entries,
   manage,
 }: {
   label: string;
-  icon: ComponentType<{ size?: number; "aria-hidden"?: boolean }>;
+  icon: DesktopIconName;
   entries: GroupEntry[];
   manage: { label: string; current: boolean; onSelect: () => void };
 }) {
@@ -239,11 +235,15 @@ function GroupMenu({
               isActive={!!current || manage.current}
               aria-label={name}
             >
-              <Icon size={16} aria-hidden />
+              <DesktopIcon name={icon} />
             </SidebarMenuButton>
           </DropdownMenuTrigger>
         </Tooltip>
-        <DropdownMenuContent side="right" align="start">
+        <DropdownMenuContent
+          side="right"
+          align="start"
+          data-menu="sidebar-group"
+        >
           <DropdownMenuLabel>{label}</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={current?.key ?? ""}>
             {entries.map((entry) => (
@@ -252,14 +252,18 @@ function GroupMenu({
                 value={entry.key}
                 onSelect={entry.onSelect}
               >
-                {entry.icon}
+                {/* A menu row draws its icon at 14px; the row's is 16px. */}
+                {isValidElement<{ size: number }>(entry.icon) &&
+                entry.icon.type === DesktopIcon
+                  ? cloneElement(entry.icon, { size: 14 })
+                  : entry.icon}
                 {entry.label}
               </DropdownMenuRadioItem>
             ))}
           </DropdownMenuRadioGroup>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={manage.onSelect}>
-            <Rows3 aria-hidden />
+            <DesktopIcon name="Rows3" size={14} />
             {manage.label}
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -268,13 +272,52 @@ function GroupMenu({
   );
 }
 
+/** "Show 22 more" at the end of a long group; "Show fewer" once it is open. */
+function MoreRow({
+  open,
+  hidden,
+  waiting,
+  onToggle,
+}: {
+  open: boolean;
+  hidden: number;
+  /** Hidden Plans with work to review. */
+  waiting: number;
+  onToggle: () => void;
+}) {
+  const label = open ? "Show fewer" : `Show ${hidden} more`;
+  return (
+    <li
+      className="sidebar-more group/menu-item relative"
+      data-slot="sidebar-menu-item"
+      data-key={label + waiting}
+    >
+      <SidebarMenuButton
+        aria-expanded={open}
+        data-sidebar-dismiss="false"
+        onClick={onToggle}
+      >
+        <DesktopIcon name={open ? "ChevronUp" : "ChevronDown"} />{" "}
+        <span className="sidebar-label">{label}</span>
+        {!open && waiting > 0 && (
+          <>
+            <Tooltip content={`${waiting} of these Plans have work to review`}>
+              <span className="sidebar-count" aria-hidden="true">
+                <StatusDot tone="attention" size={6} />
+                {waiting}
+              </span>
+            </Tooltip>
+            <span className="sr-only">, {waiting} with work to review</span>
+          </>
+        )}
+      </SidebarMenuButton>
+    </li>
+  );
+}
+
 /** The project glyph; dashed for "No project", the tickets that have none. */
 const projectIcon = (unlinked = false) => (
-  <Folder
-    size={16}
-    aria-hidden="true"
-    {...(unlinked && { style: { strokeDasharray: "2.5 2.5" } })}
-  />
+  <DesktopIcon name={unlinked ? "FolderDashed" : "Folder"} />
 );
 
 export type View =
@@ -330,7 +373,7 @@ export function WorkspaceSidebar({
     planId?: string,
   ) => void;
   setCreating: (value: boolean) => void;
-  createTriggerRef: RefObject<HTMLButtonElement | null>;
+  createTriggerRef: RefObject<HTMLElement | null>;
   /** Says a sidebar choice could not be saved; "" once one saves again. */
   onError: (message: string) => void;
   /** Refreshes Projects after one is edited or archived from its menu. */
@@ -341,9 +384,9 @@ export function WorkspaceSidebar({
   const view: View | null = workspaceGraphOpen ? null : viewName;
   // The close button and its Sheet must switch layouts together.
   const { isMobile } = useSidebar();
-  const { sidebarCollapsed } = usePreferences();
+  const sidebarFolded = useSidebarFolded();
   // The sheet below 768px is never collapsed to icons.
-  const collapsed = !isMobile && sidebarCollapsed;
+  const collapsed = !isMobile && sidebarFolded;
   const openGraph = useContext(ContextGraphNavigation);
   const change = useWorkspaceChange();
   const [planProgress, setPlanProgress] = useState<Record<string, PlanCounts>>(
@@ -401,7 +444,12 @@ export function WorkspaceSidebar({
       },
     );
   };
-  const needsCount = attention?.needsCount ?? 0;
+  // Many records changed on two computers wait as one group in the Inbox.
+  const conflictGroup =
+    (useSyncStatus().status?.needs_review?.length ?? 0) > GROUPED_CONFLICTS
+      ? 1
+      : 0;
+  const needsCount = (attention?.needsCount ?? 0) + conflictGroup;
   const unread = (counts?.unread_inbox ?? 0) > 0;
   const inboxLabel = needsCount
     ? `Inbox, ${needsCount} ${needsCount === 1 ? "needs" : "need"} you`
@@ -424,8 +472,9 @@ export function WorkspaceSidebar({
   const chatsLabel = ["Chats", ...chatCounts].join(" · ");
   const chatsName = ["Chats", ...chatCounts].join(", ");
   const projectRowTokens = rowTokens();
+  const recentFirst = useRecentFirst();
   const projectEntries: GroupEntry[] = [
-    ...projects
+    ...recentFirst(projects)
       .filter((project) => !project.archived)
       .map((p) => ({
         key: p.id,
@@ -460,7 +509,7 @@ export function WorkspaceSidebar({
     );
   };
   const planScopeDescription = useId();
-  const planEntries: GroupEntry[] = plans
+  const planEntries: GroupEntry[] = recentFirst(plans)
     .filter((plan) => !plan.archived)
     .map((plan) => {
       const progress = planProgress[plan.id];
@@ -471,7 +520,7 @@ export function WorkspaceSidebar({
         icon: progress ? (
           <PlanRing name={plan.name} counts={progress} decorative />
         ) : (
-          <Layers size={16} aria-hidden="true" />
+          <DesktopIcon name="Layers" />
         ),
         count: progress
           ? `${progress.done}/${progress.todo + progress.in_progress + progress.in_review + progress.done}`
@@ -480,6 +529,22 @@ export function WorkspaceSidebar({
         onSelect: () => scope("all", "all", plan.id),
       };
     });
+  const { setBody, more: moreBelow } = useMoreBelow();
+  const projectFold = useFoldedRows("projects");
+  const planFold = useFoldedRows("plans");
+  // "No project" goes with the hidden rows of a long list.
+  const listed = projectEntries.length - 1;
+  const projectsLong = listed > projectFold.limit;
+  // One more row is shown: "Show 1 more" would take the same line.
+  const planLong = planEntries.length > planFold.limit + 1;
+  const projectHidden = (entry: GroupEntry, index: number) =>
+    projectsLong &&
+    !projectFold.open &&
+    !entry.active &&
+    (index >= projectFold.limit || entry.key === "unlinked");
+  const planHidden = (entry: GroupEntry, index: number) =>
+    planLong && !planFold.open && !entry.active && index >= planFold.limit;
+  const hiddenPlans = planEntries.filter(planHidden);
   // Ended as Needs attention, and not yet run again, taken over or dismissed.
   const runsWaiting = counts?.runs_needing_you ?? 0;
   const automationsLabel =
@@ -495,6 +560,7 @@ export function WorkspaceSidebar({
         className="sidebar"
         data-responsive-navigation="navigation"
         data-collapsed={collapsed || undefined}
+        data-more-below={moreBelow || undefined}
         closeOnAction
       >
         <SidebarHeader
@@ -513,16 +579,16 @@ export function WorkspaceSidebar({
                 label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
                 onClick={() =>
                   onError(
-                    setPreference("sidebarCollapsed", !collapsed)
+                    setPreference("sidebar", collapsed ? "open" : "folded")
                       ? ""
                       : "Couldn't save the sidebar state. This window can't store preferences right now.",
                   )
                 }
               >
                 {collapsed ? (
-                  <PanelLeftOpen aria-hidden="true" />
+                  <DesktopIcon name="PanelLeftOpen" />
                 ) : (
-                  <PanelLeftClose aria-hidden="true" />
+                  <DesktopIcon name="PanelLeftClose" />
                 )}
               </IconButton>
             )}
@@ -543,13 +609,13 @@ export function WorkspaceSidebar({
                   setCreating(true);
                 }}
               >
-                <SquarePen aria-hidden="true" />
+                <DesktopIcon name="SquarePen" />
               </Button>
             </Tooltip>
             {isMobile && (
               <SheetClose asChild>
                 <IconButton label="Close navigation" tooltipSide="bottom">
-                  <X aria-hidden="true" />
+                  <DesktopIcon name="X" />
                 </IconButton>
               </SheetClose>
             )}
@@ -566,14 +632,17 @@ export function WorkspaceSidebar({
                 aria-keyshortcuts={ariaKeyShortcuts("command-palette")}
                 onClick={(event) => onOpenPalette(event.currentTarget)}
               >
-                <Search aria-hidden="true" />
+                <DesktopIcon name="Search" />
                 <span className="sidebar-label">Search or jump to…</span>
-                <Kbd aria-hidden="true">{shortcutLabel("command-palette")}</Kbd>
+                <ButtonKeyHint>
+                  {shortcutLabel("command-palette")}
+                </ButtonKeyHint>
               </SidebarMenuButton>
             </Tooltip>
           </div>
         </SidebarHeader>
         <SidebarContent
+          ref={setBody}
           className="sidebar-body"
           data-responsive-navigation="navigation"
         >
@@ -586,7 +655,7 @@ export function WorkspaceSidebar({
                   onOpen={() => setView("inbox")}
                   action={{
                     label: "Mark all as read",
-                    icon: <CheckCheck aria-hidden="true" />,
+                    icon: <DesktopIcon name="CheckCheck" />,
                     run: markAllRead,
                     disabled: unreadEntries.length === 0,
                     ...(unreadEntries.length === 0 && {
@@ -600,7 +669,7 @@ export function WorkspaceSidebar({
                     aria-label={inboxLabel}
                     onClick={() => setView("inbox")}
                   >
-                    <Inbox size={16} />{" "}
+                    <DesktopIcon name="Inbox" />{" "}
                     <span className="sidebar-label">Inbox</span>
                     {(needsCount > 0 || unread) && (
                       <span className="sidebar-count" aria-hidden="true">
@@ -628,7 +697,7 @@ export function WorkspaceSidebar({
                   onOpen={() => scope("all")}
                   action={{
                     label: "New ticket",
-                    icon: <SquarePen aria-hidden="true" />,
+                    icon: <DesktopIcon name="SquarePen" />,
                     run: () => {
                       if (createDisabledReason) return;
                       createTriggerRef.current = null;
@@ -650,7 +719,7 @@ export function WorkspaceSidebar({
                     tooltip="All tickets"
                     onClick={() => scope("all")}
                   >
-                    <ListTodo size={16} />{" "}
+                    <DesktopIcon name="ListTodo" />{" "}
                     <span className="sidebar-label">All tickets</span>
                     {counts?.total !== undefined && (
                       <SidebarCount value={counts.total} />
@@ -664,7 +733,7 @@ export function WorkspaceSidebar({
                   tooltip="Ready"
                   onClick={() => scope("ready")}
                 >
-                  <CirclePlay size={16} />{" "}
+                  <DesktopIcon name="CirclePlay" />{" "}
                   <span className="sidebar-label">Ready</span>
                   {counts && <SidebarCount value={counts.ready} />}
                 </SidebarMenuButton>
@@ -689,7 +758,7 @@ export function WorkspaceSidebar({
                   onOpen={() => setView("chats")}
                   action={{
                     label: "New Chat",
-                    icon: <MessageSquarePlus aria-hidden="true" />,
+                    icon: <DesktopIcon name="MessageSquarePlus" />,
                     run: () => chat.requestChat({ kind: "new" }),
                   }}
                 >
@@ -699,15 +768,14 @@ export function WorkspaceSidebar({
                     aria-label={chatsName}
                     onClick={() => setView("chats")}
                   >
-                    <MessagesSquare size={16} />{" "}
+                    <DesktopIcon name="MessagesSquare" />{" "}
                     <span className="sidebar-label">Chats</span>
                     {(working > 0 || unreadChats > 0) && (
                       <span className="sidebar-count" aria-hidden="true">
                         {working > 0 && (
-                          <LoaderCircle
-                            className="sidebar-working animate-spin"
-                            aria-hidden="true"
-                          />
+                          <span className="sidebar-working animate-spin">
+                            <DesktopIcon name="LoaderCircle" />
+                          </span>
                         )}
                         {working > 0 && <span>{working}</span>}
                         {unreadChats > 0 && (
@@ -724,7 +792,7 @@ export function WorkspaceSidebar({
                   tooltip="Agents"
                   onClick={() => setView("agents")}
                 >
-                  <Bot size={16} />{" "}
+                  <DesktopIcon name="Bot" />{" "}
                   <span className="sidebar-label">Agents</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
@@ -735,11 +803,11 @@ export function WorkspaceSidebar({
                   aria-label={automationsLabel}
                   onClick={() => setView("automations")}
                 >
-                  <Workflow size={16} />{" "}
+                  <DesktopIcon name="Workflow" />{" "}
                   <span className="sidebar-label">Automations</span>
                   {runsWaiting > 0 && (
                     <span className="sidebar-count" aria-hidden="true">
-                      <StatusDot tone="attention" />
+                      <StatusDot tone="attention" size={6} />
                       <span>{runsWaiting}</span>
                     </span>
                   )}
@@ -760,7 +828,10 @@ export function WorkspaceSidebar({
           </span>
           <div className="sidebar-scroll">
             <ArrivingGroup present={projects.length > 0 || hasTickets}>
-              <SidebarGroup className="sidebar-group">
+              <SidebarGroup
+                className="sidebar-group"
+                data-open={(projectsLong && projectFold.open) || undefined}
+              >
                 <FoldingGroup
                   collapsed={collapsed}
                   rail={
@@ -768,7 +839,7 @@ export function WorkspaceSidebar({
                       <SidebarMenu>
                         <GroupMenu
                           label="Projects"
-                          icon={Folder}
+                          icon="Folder"
                           entries={projectEntries}
                           manage={{
                             label: "All projects",
@@ -792,9 +863,10 @@ export function WorkspaceSidebar({
                   <nav aria-label="Project scopes" className="sidebar-nav">
                     <SidebarMenu>
                       <Presence initial={false}>
-                        {projectEntries.map((entry) => (
+                        {projectEntries.map((entry, index) => (
                           <ProjectSidebarItem
                             key={entry.key}
+                            hidden={projectHidden(entry, index)}
                             {...arrival(0, { space: true }, projectRowTokens)}
                             {...departure({ space: true }, projectRowTokens)}
                           >
@@ -815,13 +887,24 @@ export function WorkspaceSidebar({
                           </ProjectSidebarItem>
                         ))}
                       </Presence>
+                      {projectsLong && (
+                        <MoreRow
+                          open={projectFold.open}
+                          hidden={projectEntries.filter(projectHidden).length}
+                          waiting={0}
+                          onToggle={projectFold.toggle}
+                        />
+                      )}
                     </SidebarMenu>
                   </nav>
                 </FoldingGroup>
               </SidebarGroup>
             </ArrivingGroup>
             <ArrivingGroup present={plans.length > 0 || hasTickets}>
-              <SidebarGroup className="sidebar-group">
+              <SidebarGroup
+                className="sidebar-group"
+                data-open={(planLong && planFold.open) || undefined}
+              >
                 <FoldingGroup
                   collapsed={collapsed}
                   rail={
@@ -829,7 +912,7 @@ export function WorkspaceSidebar({
                       <SidebarMenu>
                         <GroupMenu
                           label="Plans"
-                          icon={Layers}
+                          icon="Layers"
                           entries={planEntries}
                           manage={{
                             label: "All Plans",
@@ -848,8 +931,11 @@ export function WorkspaceSidebar({
                   />
                   <nav aria-label="Plan scopes" className="sidebar-nav">
                     <SidebarMenu>
-                      {planEntries.map((entry) => (
-                        <SidebarMenuItem key={entry.key}>
+                      {planEntries.map((entry, index) => (
+                        <SidebarMenuItem
+                          key={entry.key}
+                          hidden={planHidden(entry, index)}
+                        >
                           <PlanRowMenu
                             plan={{
                               id: entry.key,
@@ -901,6 +987,17 @@ export function WorkspaceSidebar({
                           </PlanRowMenu>
                         </SidebarMenuItem>
                       ))}
+                      {planLong && (
+                        <MoreRow
+                          open={planFold.open}
+                          hidden={hiddenPlans.length}
+                          waiting={
+                            hiddenPlans.filter((entry) => entry.reviewCount)
+                              .length
+                          }
+                          onToggle={planFold.toggle}
+                        />
+                      )}
                     </SidebarMenu>
                   </nav>
                 </FoldingGroup>
@@ -916,7 +1013,7 @@ export function WorkspaceSidebar({
                       tooltip="Documents"
                       onClick={() => setView("documents")}
                     >
-                      <FileText size={16} />{" "}
+                      <DesktopIcon name="FileText" />{" "}
                       <span className="sidebar-label">Documents</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
@@ -926,7 +1023,7 @@ export function WorkspaceSidebar({
                       tooltip="Files"
                       onClick={() => setView("attachments")}
                     >
-                      <Paperclip size={16} />{" "}
+                      <DesktopIcon name="Paperclip" />{" "}
                       <span className="sidebar-label">Files</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
@@ -937,7 +1034,7 @@ export function WorkspaceSidebar({
                         tooltip="Workspace graph"
                         onClick={() => openGraph?.("__workspace__")}
                       >
-                        <Network size={16} />{" "}
+                        <DesktopIcon name="Network" />{" "}
                         <span className="sidebar-label">Workspace graph</span>
                       </SidebarMenuButton>
                     </SidebarMenuItem>
@@ -970,7 +1067,7 @@ export function WorkspaceSidebar({
               }
               onClick={() => scope("trash")}
             >
-              <Trash2 aria-hidden="true" />
+              <DesktopIcon name="Trash2" />
             </IconButton>
             <SidebarSyncStatus />
           </nav>

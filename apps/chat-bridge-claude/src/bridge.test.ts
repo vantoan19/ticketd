@@ -1406,6 +1406,15 @@ describe("permissions and questions", () => {
         ],
         multiSelect: false,
       },
+      {
+        question: "Which sections?",
+        header: "Sections",
+        options: [
+          { label: "Intro", description: "First" },
+          { label: "Summary", description: "Last" },
+        ],
+        multiSelect: true,
+      },
     ];
     const ask = fake.askPermission("AskUserQuestion", { questions });
     await settle();
@@ -1432,11 +1441,23 @@ describe("permissions and questions", () => {
       cmd: "respond",
       generation: 1,
       request_id: request?.request_id,
-      decision: { kind: "answer", answers: { "Which format?": "Summary" } },
+      decision: {
+        kind: "answer",
+        answers: {
+          "Which format?": "Summary",
+          "Which sections?": ["Intro", "Summary"],
+        },
+      },
     });
     expect(await ask.result).toEqual({
       behavior: "allow",
-      updatedInput: { questions, answers: { "Which format?": "Summary" } },
+      updatedInput: {
+        questions,
+        answers: {
+          "Which format?": "Summary",
+          "Which sections?": "Intro, Summary",
+        },
+      },
     });
   });
 

@@ -17,6 +17,13 @@ The ticketd icon (`apps/desktop/src-tauri/app-icon.svg` and the website's
 `apps/docs/src/art/brand/`) draws its `td` letters from Geist outlines.
 Include that text when distributing the fonts.
 
+## Desktop icons
+
+The approved desktop icon family adapts Lucide Icons (ISC License). Its source
+set includes drawings derived from Cole Bemis’s Feather project (MIT License).
+The [Lucide and Feather notices](apps/desktop/public/notices/desktop-icons.txt)
+are bundled in the desktop and component catalog at `notices/desktop-icons.txt`.
+
 ## shadcn/ui
 
 The desktop's UI primitives include adapted shadcn/ui components, as documented

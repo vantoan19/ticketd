@@ -12,24 +12,34 @@ const DELAY_MS = 150;
 /**
  * Looks tickets up for a picker as the person types: the core's search plus an
  * exact reference such as T-KQ12, de-duplicated and trimmed to a short list.
- * `accept` says which tickets may be offered at all.
+ * `accept` says which tickets may be offered at all. Draft blockers also offer
+ * blank-query suggestions and keep the full search page.
  */
 export function useTicketSearch(
   query: string,
   open: boolean,
   accept: (ticket: Ticket) => boolean,
+  { includeEmpty = false, limit = MATCHES } = {},
 ) {
-  const [found, setFound] = useState<{ query: string; items: Ticket[] }>({
-    query: "",
-    items: [],
-  });
-  const [resolvedQuery, setResolvedQuery] = useState("");
-  const [failure, setFailure] = useState<FailureDescription | null>(null);
-  const [attempt, setAttempt] = useState(0);
+  const text = query.trim();
+  const enabled = open && (includeEmpty || text !== "");
+  // Returning to the same text or retrying starts a fresh lookup.
+  const [request, setRequest] = useState({ text, enabled, limit });
+  if (
+    request.text !== text ||
+    request.enabled !== enabled ||
+    request.limit !== limit
+  )
+    setRequest({ text, enabled, limit });
+  const [answer, setAnswer] = useState<{
+    request: typeof request;
+    items: Ticket[];
+    failure: FailureDescription | null;
+  } | null>(null);
   const keep = useEffectEvent(accept);
   useEffect(() => {
-    const text = query.trim();
-    if (!open || !text) return;
+    const { text, enabled, limit } = request;
+    if (!enabled) return;
     let active = true;
     const timer = window.setTimeout(() => {
       const lookups: Promise<Ticket[]>[] = [
@@ -47,10 +57,9 @@ export function useTicketSearch(
         (lists) => {
           if (!active) return;
           const seen = new Set<string>();
-          setResolvedQuery(text);
-          setFailure(null);
-          setFound({
-            query: text,
+          setAnswer({
+            request,
+            failure: null,
             items: lists
               .flat()
               .filter(
@@ -59,14 +68,16 @@ export function useTicketSearch(
                   !seen.has(item.reference) &&
                   seen.add(item.reference),
               )
-              .slice(0, MATCHES),
+              .slice(0, limit),
           });
         },
         (reason: unknown) => {
-          if (active) {
-            setResolvedQuery(text);
-            setFailure(describeFailure(reason, "search tickets"));
-          }
+          if (active)
+            setAnswer({
+              request,
+              items: [],
+              failure: describeFailure(reason, "search tickets"),
+            });
         },
       );
     }, DELAY_MS);
@@ -74,19 +85,14 @@ export function useTicketSearch(
       active = false;
       window.clearTimeout(timer);
     };
-  }, [query, open, attempt]);
+  }, [request]);
+  const current = answer?.request === request ? answer : null;
+  const failure = current?.failure ?? null;
   return {
-    pending: open && query.trim() !== "" && resolvedQuery !== query.trim(),
-    results: found.query === query.trim() ? found.items : [],
-    error:
-      resolvedQuery === query.trim() && failure
-        ? `${failure.title}. ${failure.sentence}`
-        : "",
-    failure: resolvedQuery === query.trim() ? failure : null,
-    retry: () => setAttempt((count) => count + 1),
-    reset() {
-      setFound({ query: "", items: [] });
-      setFailure(null);
-    },
+    pending: enabled && !current,
+    results: current?.items ?? [],
+    error: failure ? `${failure.title}. ${failure.sentence}` : "",
+    failure,
+    retry: () => setRequest((previous) => ({ ...previous })),
   };
 }

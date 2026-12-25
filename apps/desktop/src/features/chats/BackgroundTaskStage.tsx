@@ -14,8 +14,8 @@ import {
   LoaderCircle,
   Square,
   Unplug,
-  WrapText,
-} from "lucide-react";
+  TextWrap,
+} from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
@@ -170,7 +170,6 @@ function TaskLog({
   const [stopFailure, setStopFailure] = useState<FailureDescription>();
   const Icon = KIND_ICONS[task.kind];
   const command = task.command ?? "";
-  const mono = !task.title || task.title === command;
   const title = task.title || command;
   const spinning = running && !isPersistent(task);
   const ended = task.ended_at ? new Date(task.ended_at) : null;
@@ -196,14 +195,12 @@ function TaskLog({
               <Icon size={16} />
             )}
           </span>
-          <h3 className="task-log-title" data-mono={mono ? "" : undefined}>
-            {title}
-          </h3>
+          <h3 className="task-log-title">{title}</h3>
           {task.stoppable && (
             <Button
               type="button"
               variant="ghost-destructive"
-              size="compact-caption"
+              size="compact"
               aria-label="Stop task"
               disabled={stopping && running}
               onClick={stop}
@@ -261,18 +258,18 @@ function TaskLog({
           <Button
             type="button"
             variant="ghost"
-            size="compact-caption"
+            size="compact"
             aria-label="Wrap"
             aria-pressed={wrap}
             onClick={() => setWrap(!wrap)}
           >
-            <WrapText aria-hidden />
+            <TextWrap aria-hidden />
             <span className="task-log-label">Wrap</span>
           </Button>
           <Button
             type="button"
             variant="ghost"
-            size="compact-caption"
+            size="compact"
             aria-label="Copy output"
             onClick={() => void copy("Output", text)}
           >

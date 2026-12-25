@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import { Copy, Pin, Trash2 } from "lucide-react";
+import { DesktopIcon } from "./desktop-icon";
 import { Button } from "./button";
 import {
   DropdownMenu,
@@ -38,13 +38,13 @@ function ReportMenu({
             Report actions
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align={align}>
+        <DropdownMenuContent align={align} indicators={showOptions}>
           <DropdownMenuItem onSelect={() => setOutcome("Report pinned")}>
-            <Pin />
+            <DesktopIcon name="Pin" size={14} />
             Pin report
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => setOutcome("Copy created")}>
-            <Copy />
+            <DesktopIcon name="Copy" size={14} />
             Duplicate report
           </DropdownMenuItem>
           <DropdownMenuSeparator />
@@ -86,7 +86,7 @@ function ReportMenu({
             variant="destructive"
             onSelect={() => setOutcome("Moved to Trash")}
           >
-            <Trash2 />
+            <DesktopIcon name="Trash2" size={14} />
             Move to Trash
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -106,13 +106,13 @@ const meta = {
         component: [
           "Group related actions in a menu. Place destructive actions last and describe why a row is unavailable.",
           "Enter opens the menu. Use arrow keys to move between enabled items, Enter to choose and Escape to return to the trigger. Give a lone action its own Button. Use a Popover for fields.",
-          "Enable showOptions to explore keyboard selection. Space toggles Show totals without closing the menu. Right Arrow opens Sort rows. Enter commits a single choice and returns focus to the trigger.",
+          "Right Arrow opens Sort rows. Escape returns to Sort rows, then Escape again returns to Report actions. Enter commits a choice.",
           "[DropdownMenu source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/dropdown-menu.tsx) · [Production example](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/projects/Projects.tsx)",
         ].join("\n\n"),
       },
     },
   },
-  args: { align: "end", locked: true, showOptions: false },
+  args: { align: "end", locked: true, showOptions: true },
   argTypes: {
     align: { control: "inline-radio", options: ["start", "center", "end"] },
   },

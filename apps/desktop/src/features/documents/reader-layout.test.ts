@@ -15,23 +15,10 @@ const rule = (selector: string) => {
   return bodies.join("\n");
 };
 
-it("gives the reader's scrollbar its room and the left gutter the same, so the column stays centred", () => {
-  const main = rule(".document-main");
-  // `scroll`, so a Document too short to scroll keeps the room too; WebKit ignores
-  // `scrollbar-gutter: stable` then, and leaves the left gutter out of a flex container.
-  expect(main).toContain("overflow-y: scroll");
-  expect(main).toMatch(
-    /padding-inline: calc\(72px \+ var\(--scrollbar-size\)\) 72px/,
-  );
-});
-
-it("hangs the rail from a track no wider than the column, so nothing makes the reader scroll sideways", () => {
-  const track = rule(".document-rail-track");
-  expect(track).toContain("width: var(--rail-column)");
-  expect(css).not.toContain("rail-reserve");
-  expect(rule(".document-rail")).toContain(
-    "left: calc(100% + var(--rail-gap))",
-  );
+it("sets the reader's rail beside the scrolling page and centres the column in what is left", () => {
+  expect(rule(".document-rail")).toContain("position: absolute");
+  expect(rule(".document-rail")).toContain("width: 300px");
+  expect(css).toContain("padding-right: calc(32px + var(--rail-width))");
 });
 
 it("keeps 72px between the text and the ticks' hover area, which ends 12px from the edge", () => {
@@ -41,14 +28,13 @@ it("keeps 72px between the text and the ticks' hover area, which ends 12px from 
   );
 });
 
-it("keeps a folded row on one line: only the group name sets a wrap mode, never the folded summary or the page", () => {
+it("keeps a folded row on one line: no rule sets a wrap mode on the folded summary or the page", () => {
   // `text-wrap` is a shorthand that also sets text-wrap-mode, which would cancel the row's nowrap.
   expect(rule(".markdown-document .folded-summary")).not.toContain("text-wrap");
   expect(rule(".context-view-wrapper > .cgraph-page")).not.toContain(
     "text-wrap",
   );
-  expect(css.match(/text-wrap:/g)).toHaveLength(1);
-  expect(rule(".documents-group-name")).toContain("text-wrap: wrap");
+  expect(css).not.toContain("text-wrap:");
   expect(
     rule(
       ".document-workspace .document-body .markdown-document > [data-folded]",
@@ -74,12 +60,6 @@ it("shrinks the return button within its crumb when its label and the title comp
   expect(rule(".document-return .document-crumb-name")).toContain(
     "text-overflow: ellipsis",
   );
-});
-
-it("puts the full-width rail 100px down at rest and 28px under the bar once the reader scrolls", () => {
-  // The scroller's 36px padding minus 16 leaves the track 20px under the bar; the rail adds 8.
-  expect(rule(".document-rail-track")).toContain("top: -16px");
-  expect(rule(".document-rail")).toContain("top: 8px");
 });
 
 it("scrolls the Documents list under its header, which spans the pane", () => {

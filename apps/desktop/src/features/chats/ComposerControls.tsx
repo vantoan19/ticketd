@@ -15,7 +15,7 @@ import {
   LoaderCircle,
   Shield,
   ShieldOff,
-} from "lucide-react";
+} from "@/lib/icons";
 import { RadioGroup } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import {
@@ -233,6 +233,7 @@ export function HarnessPicker({
   openFromComposer,
   inputRef,
   held = false,
+  footer,
 }: {
   /**
    * A model or effort change waits for the turn to end: a small clock in the
@@ -271,6 +272,8 @@ export function HarnessPicker({
   openFromComposer?: PickerOpeners["model"] | undefined;
   /** Where focus returns after the popover closes: the message box. */
   inputRef: RefObject<HTMLTextAreaElement | null>;
+  /** A last line for the harness in use: how little of its plan is left. */
+  footer?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
@@ -426,9 +429,8 @@ export function HarnessPicker({
               </span>
             ) : modelLabel ? (
               <span className="chat-control-label">{modelLabel}</span>
-            ) : (
-              loading &&
-              (waitingModels ? (
+            ) : loading ? (
+              waitingModels ? (
                 <span
                   className="chat-skeleton chat-control-skeleton"
                   aria-hidden
@@ -438,7 +440,11 @@ export function HarnessPicker({
                   className="block shrink-0 chat-control-skeleton"
                   aria-hidden
                 />
-              ))
+              )
+            ) : (
+              <span className="chat-control-label" data-harness-name="">
+                {harness?.name ?? harnessId}
+              </span>
             )}
             {/* The bars stand in for the word only when the composer is narrow. */}
             {bars && <EffortGlyph {...bars} />}
@@ -625,6 +631,7 @@ export function HarnessPicker({
               </>
             )}
           </div>
+          {tab?.id === harnessId && footer}
         </div>
       </PopoverContent>
     </Popover>
@@ -937,6 +944,7 @@ export function NewChatControls({
   onOpenChange,
   inputRef,
   openers,
+  footer,
 }: {
   harnesses: HarnessStatus[];
   harnessId: string | null;
@@ -949,6 +957,7 @@ export function NewChatControls({
   onOpenChange?: (open: boolean) => void;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   openers: PickerOpeners;
+  footer?: ReactNode;
 }) {
   if (!harnessId) return <CheckingHarnesses />;
   const harness = harnesses.find((item) => item.id === harnessId);
@@ -979,6 +988,7 @@ export function NewChatControls({
         onOpenChange={onOpenChange}
         inputRef={inputRef}
         openFromComposer={openers.model}
+        footer={footer}
       />
       {permission?.changeable && (
         <PermissionPicker

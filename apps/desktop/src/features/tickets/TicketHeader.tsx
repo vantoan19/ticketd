@@ -1,26 +1,14 @@
 import { useFollow } from "./use-follow";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { TicketAgentHeader } from "./TicketAgent";
 import { formatDateTime, relativeDateTime } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
-import {
-  Bell,
-  ChevronDown,
-  ChevronUp,
-  Download,
-  Eye,
-  EyeOff,
-  FileText,
-  History,
-  Link2,
-  Maximize2,
-  Minimize2,
-  MoreHorizontal,
-  X,
-} from "lucide-react";
+import { Link2 } from "@/lib/icons";
 import { MainObjectHeaderControls } from "@/features/tabs/MainObjectWorkspace";
 import { StatusIcon } from "./StatusIcon";
+import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   PaneHeader,
@@ -95,6 +83,7 @@ export function TicketHeader({
   onReturn,
   onClose,
   onOpenGraph,
+  onOpenTicket,
   position = null,
   outsideResults = false,
   onAdjacent,
@@ -144,6 +133,8 @@ export function TicketHeader({
   onClose: () => void;
   /** Opens the ticket's graph; without it the menu leaves the entry out. */
   onOpenGraph?: () => void;
+  /** Opens the full ticket from a Board side preview. */
+  onOpenTicket?: (() => void) | undefined;
   /** A ticket that is the main object has a Tabs panel; its toggle ends the header. */
   tabsOpen?: boolean | undefined;
   tabsRunningTerminal?: boolean | undefined;
@@ -343,6 +334,7 @@ export function TicketHeader({
                     label="Copy reference"
                     text={selected}
                     shortcutId="ticket-copy-reference"
+                    icon={<DesktopIcon name="Copy" size={14} />}
                   />
                 </span>
               )}
@@ -408,7 +400,13 @@ export function TicketHeader({
                             <span className="sr-only">{positionText}</span>
                           </>
                         ) : (
-                          "–"
+                          <span
+                            className="ticket-position-count"
+                            data-empty=""
+                            aria-hidden="true"
+                          >
+                            –
+                          </span>
                         )}
                       </span>
                     </Tooltip>
@@ -427,7 +425,7 @@ export function TicketHeader({
                             onAdjacent(-1);
                           }}
                         >
-                          <ChevronUp />
+                          <DesktopIcon name="ChevronUp" />
                         </IconButton>
                         <IconButton
                           label={nextLabel}
@@ -444,7 +442,7 @@ export function TicketHeader({
                             onAdjacent(1);
                           }}
                         >
-                          <ChevronDown />
+                          <DesktopIcon name="ChevronDown" />
                         </IconButton>
                       </>
                     )}
@@ -460,7 +458,7 @@ export function TicketHeader({
                       label="Ticket actions"
                       disabled={trash.pending}
                     >
-                      <MoreHorizontal />
+                      <DesktopIcon name="MoreHorizontal" />
                     </IconButton>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent
@@ -504,7 +502,7 @@ export function TicketHeader({
                           )
                         }
                       >
-                        <FileText aria-hidden="true" />
+                        <DesktopIcon name="FileText" size="inherit" />
                         Copy as Markdown
                       </DropdownMenuItem>
                       <CopyForAgentRow
@@ -533,9 +531,9 @@ export function TicketHeader({
                                 onSelect={() => void follow.toggle()}
                               >
                                 {follow.following ? (
-                                  <EyeOff aria-hidden="true" />
+                                  <DesktopIcon name="EyeOff" size="inherit" />
                                 ) : (
-                                  <Eye aria-hidden="true" />
+                                  <DesktopIcon name="Eye" size="inherit" />
                                 )}
                                 <span className="flex min-w-0 flex-col">
                                   {follow.following ? "Unfollow" : "Follow"}
@@ -556,7 +554,7 @@ export function TicketHeader({
                                 }
                                 onSelect={openReminder}
                               >
-                                <Bell aria-hidden="true" />
+                                <DesktopIcon name="Bell" size="inherit" />
                                 Remind me…
                                 {remindKey && (
                                   <DropdownMenuShortcut>
@@ -576,14 +574,14 @@ export function TicketHeader({
                         <OpenInGraphRow onSelect={onOpenGraph} />
                       )}
                       <DropdownMenuItem onSelect={() => setHistoryOpen(true)}>
-                        <History aria-hidden="true" />
+                        <DesktopIcon name="RotateCcwClock" size="inherit" />
                         History…
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         disabled={exporter.busy}
                         onSelect={() => void exporter.run()}
                       >
-                        <Download aria-hidden="true" />
+                        <DesktopIcon name="Download" size="inherit" />
                         Export Markdown with files…
                       </DropdownMenuItem>
                       {/* Only once a source that publishes is set up: without one
@@ -624,17 +622,33 @@ export function TicketHeader({
             )}
             {selected && (
               <div className="detail-actions">
+                {ticket && onOpenTicket && (
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant="secondary"
+                    data-open-ticket=""
+                    onClick={onOpenTicket}
+                  >
+                    Open ticket
+                    <DesktopIcon
+                      name="Maximize2"
+                      size={14}
+                      data-icon="inline-end"
+                    />
+                  </Button>
+                )}
                 {ticket && !compact && (
                   <span className="ticket-header-divider" aria-hidden="true" />
                 )}
                 {expanded ? (
                   <IconButton label="Show beside the list" onClick={onReturn}>
-                    <Minimize2 />
+                    <DesktopIcon name="Minimize2" />
                   </IconButton>
-                ) : (
+                ) : onOpenTicket ? null : (
                   <span className="expand-ticket">
                     <IconButton label="Expand ticket" onClick={onExpand}>
-                      <Maximize2 />
+                      <DesktopIcon name="Maximize2" />
                     </IconButton>
                   </span>
                 )}
@@ -645,7 +659,7 @@ export function TicketHeader({
                     aria-keyshortcuts="Escape"
                     onClick={onClose}
                   >
-                    <X />
+                    <DesktopIcon name="X" />
                   </IconButton>
                 )}
                 {onToggleTabs && (
