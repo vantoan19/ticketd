@@ -787,16 +787,20 @@ test("a working run opens on its running step and counts the rounds still to com
         name: VERIFY.name,
         trigger: VERIFY.trigger,
         conditions: [],
-        steps: [agent!, { ...agent!, id: "verify-2" }],
+        steps: [
+          agent!,
+          { ...agent!, id: "verify-2" },
+          { ...agent!, id: "verify-3" },
+        ],
       },
-      steps: [reached("verify", "running")],
+      steps: [reached("verify", "completed"), reached("verify-2", "running")],
     }),
   ];
   await openRun();
 
   const entry = within(screen.getByRole("list", { name: "Steps reached" }))
     .getAllByRole("button")
-    .find((button) => button.textContent?.includes("Verifier"));
+    .find((button) => button.textContent?.includes("Running"));
   expect(entry?.getAttribute("aria-current")).toBe("step");
-  expect(entry?.textContent).toContain("1 of 2");
+  expect(entry?.textContent).toContain("2 of 3");
 });
