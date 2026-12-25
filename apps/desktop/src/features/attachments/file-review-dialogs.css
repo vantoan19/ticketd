@@ -268,7 +268,7 @@
   width: 16px;
   height: 16px;
   border: 1.5px solid var(--control-boundary);
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
   background: var(--background);
 }
 [role="radio"][aria-checked="true"] .file-choice-radio {
