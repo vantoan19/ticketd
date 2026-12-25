@@ -819,5 +819,9 @@ describe("the desktop Chat client", () => {
     expect(seen).toHaveBeenCalledTimes(1);
     expect(seen).toHaveBeenCalledWith(snapshot);
     stop?.();
+
+    const stopUnavailable = unavailableChatClient.onHarnessSnapshot?.(seen);
+    expect(typeof stopUnavailable).toBe("function");
+    stopUnavailable?.();
   });
 });

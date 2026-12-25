@@ -490,6 +490,7 @@ test("switching from a command list to Codex turns commands off until the person
     id: "fixture-harness",
     name: "Fixture Harness",
     mark_id: "fixture-mark",
+    supports_profiles: false,
     editing_agent_aliases: [],
     unattended: null,
     permissions: [],

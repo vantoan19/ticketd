@@ -323,7 +323,7 @@ export const harnessInfoSchema = z.object({
   id: z.string(),
   name: z.string(),
   mark_id: z.string(),
-  supports_profiles: z.boolean().optional(),
+  supports_profiles: z.boolean(),
   editing_agent_aliases: z.array(z.string()),
   unattended: z
     .object({
@@ -1829,7 +1829,8 @@ export const unavailableChatClient: ChatClient = new Proxy({} as ChatClient, {
       method === "subscribeOverview" ||
       method === "onQuitRequested" ||
       method === "onOpenRequested" ||
-      method === "onHarnessReadiness"
+      method === "onHarnessReadiness" ||
+      method === "onHarnessSnapshot"
     )
       return () => () => {};
     return async () => {

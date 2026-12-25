@@ -1395,6 +1395,7 @@ export function createMockChatClient(
         id,
         name,
         mark_id: mark_id ?? id,
+        supports_profiles: id === "codex",
         editing_agent_aliases:
           id === "claude-code" ? ["claude", id, "claude code"] : [id],
         unattended: {

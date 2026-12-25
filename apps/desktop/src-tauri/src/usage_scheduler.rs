@@ -163,31 +163,30 @@ pub(crate) async fn run_scheduler<F, S, R, U>(
     }
 
     loop {
+        // Stay suspended while quitting or restoring so a cancelled Windows installer
+        // handoff (`cancel_quit`) resumes automatic refreshes when woken.
+        let active = host.serving().is_ok() && is_active();
+        let retry_live = active && chats.sync_live_profiles(&host);
         focus_wake.borrow_and_update();
         wake.borrow_and_update();
         activity.borrow_and_update();
 
-        // Stay suspended while quitting or restoring so a cancelled Windows installer
-        // handoff (`cancel_quit`) resumes automatic refreshes when woken.
-        let deadline = match host.serving() {
-            Err(_) => None,
-            Ok(()) if is_active() => {
-                let now = Instant::now();
-                if now >= startup_ready_at {
-                    startup_done = true;
-                }
-                let retry_live = chats.sync_live_profiles(&host);
-                let mut next = monitor.tick_due(now, startup_done).await;
-                if !startup_done && monitor.has_ready_usage_targets() {
-                    next = Some(next.map_or(startup_ready_at, |cur| cur.min(startup_ready_at)));
-                }
-                if retry_live {
-                    let retry_at = now + READINESS_RETRY_DELAY;
-                    next = Some(next.map_or(retry_at, |cur| cur.min(retry_at)));
-                }
-                next
+        let deadline = if active {
+            let now = Instant::now();
+            if now >= startup_ready_at {
+                startup_done = true;
             }
-            Ok(()) => None,
+            let mut next = monitor.tick_due(now, startup_done).await;
+            if !startup_done && monitor.has_ready_usage_targets() {
+                next = Some(next.map_or(startup_ready_at, |cur| cur.min(startup_ready_at)));
+            }
+            if retry_live {
+                let retry_at = now + READINESS_RETRY_DELAY;
+                next = Some(next.map_or(retry_at, |cur| cur.min(retry_at)));
+            }
+            next
+        } else {
+            None
         };
 
         let received = tokio::select! {

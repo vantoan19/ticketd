@@ -54,6 +54,7 @@ impl HarnessUsageUpdate {
 #[derive(Clone)]
 pub struct TargetUsageSnapshot {
     pub generation: u64,
+    pub(super) login_epoch: u64,
     pub observation: u64,
     pub usage: HarnessUsage,
     /// Last successful reading retained for up to 15 minutes when the latest
@@ -102,6 +103,7 @@ impl CachedUsageEntry {
     ) -> TargetUsageSnapshot {
         TargetUsageSnapshot {
             generation,
+            login_epoch: self.login_epoch,
             observation,
             usage: self.usage.clone(),
             previous: retained_previous

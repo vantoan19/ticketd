@@ -1791,3 +1791,101 @@ async fn check_installations_invalidates_replaced_fingerprint_and_focus_refresh_
         TargetState::Pending
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn usage_update_preserves_login_epoch_and_non_combined_probe_refreshes_expired_usage() {
+    let mut raw = ScriptedMonitorAdapter::new(&CODEX);
+    raw.combines = false;
+    *raw.next_usage.lock().unwrap() = Some(reported_usage("id-1", "Session", 10.0, 100, None));
+    let adapter = Arc::new(raw);
+    let monitor = Arc::new(HarnessMonitor::new(
+        vec![adapter.clone()],
+        Arc::new(Locator::in_memory()),
+    ));
+    let sys = HarnessTarget::system("codex");
+
+    // Probe readiness + usage (first readiness bumps login_epoch above 0).
+    let snap = monitor.probe_target(sys, false, true).await;
+    assert_eq!(adapter.inspect_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(adapter.usage_calls.load(Ordering::SeqCst), 1);
+    let update = snap.usage_update().expect("usage update");
+    assert!(
+        monitor.usage_login_is_current(&update),
+        "usage_update() must carry the slot's real login_epoch, not 0"
+    );
+
+    // Repeating probe_target(false, true) while both caches are fresh reuses both.
+    let _ = monitor.probe_target(sys, false, true).await;
+    assert_eq!(adapter.inspect_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(adapter.usage_calls.load(Ordering::SeqCst), 1);
+
+    // Advancing past USAGE_CACHE_TTL (3m) refreshes ONLY usage, not readiness.
+    *adapter.next_usage.lock().unwrap() = Some(reported_usage("id-1", "Session", 45.0, 300, None));
+    advance(USAGE_CACHE_TTL).await;
+    let refreshed = monitor.probe_target(sys, false, true).await;
+    assert_eq!(adapter.inspect_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(adapter.usage_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(refreshed.usage.unwrap().usage.windows[0].used_percent, 45.0);
+
+    // Advancing past READINESS_TTL (15m): tick_due must recheck readiness ONLY without firing
+    // a parallel usage probe against the expired readiness entry.
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let started = Arc::new(tokio::sync::Notify::new());
+    let hold = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    struct ToggleInspectAdapter {
+        inner: Arc<ScriptedMonitorAdapter>,
+        hold: Arc<std::sync::atomic::AtomicBool>,
+        gate: Arc<tokio::sync::Notify>,
+        started: Arc<tokio::sync::Notify>,
+    }
+    #[async_trait]
+    impl HarnessAdapter for ToggleInspectAdapter {
+        fn harness(&self) -> Harness {
+            self.inner.harness()
+        }
+        fn combines_readiness_and_usage(&self) -> bool {
+            false
+        }
+        async fn inspect(&self) -> Inspection {
+            if self.hold.load(Ordering::SeqCst) {
+                self.started.notify_one();
+                self.gate.notified().await;
+            }
+            installed("1.0.0", LoginState::SignedIn)
+        }
+        async fn read_usage(&self) -> HarnessUsage {
+            self.inner.read_usage().await
+        }
+        async fn open(&self, request: OpenRequest) -> Result<OpenedRuntime, Problem> {
+            self.inner.open(request).await
+        }
+    }
+    let inner2 = Arc::new(ScriptedMonitorAdapter::new(&CODEX));
+    *inner2.next_usage.lock().unwrap() = Some(reported_usage("id-2", "Session", 20.0, 500, None));
+    let m2 = Arc::new(HarnessMonitor::new(
+        vec![Arc::new(ToggleInspectAdapter {
+            inner: inner2.clone(),
+            hold: hold.clone(),
+            gate: gate.clone(),
+            started: started.clone(),
+        })],
+        Arc::new(Locator::in_memory()),
+    ));
+    let _ = m2.probe_target(sys, false, true).await;
+    assert_eq!(inner2.usage_calls.load(Ordering::SeqCst), 1);
+
+    advance(READINESS_TTL).await;
+    hold.store(true, Ordering::SeqCst);
+    let _ = m2.tick_due(Instant::now(), true).await;
+    started.notified().await;
+    assert_eq!(
+        inner2.usage_calls.load(Ordering::SeqCst),
+        1,
+        "tick_due must not trigger usage while readiness is expired/rechecking"
+    );
+    gate.notify_waiters();
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    let _ = m2.tick_due(Instant::now(), true).await;
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    assert_eq!(inner2.usage_calls.load(Ordering::SeqCst), 2);
+}

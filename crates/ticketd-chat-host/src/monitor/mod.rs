@@ -94,7 +94,7 @@ impl HarnessSnapshot {
             harness_id: self.target.harness_id,
             account_id: self.target.profile_id,
             generation: entry.generation,
-            login_epoch: 0,
+            login_epoch: entry.login_epoch,
             observation: entry.observation,
             usage: entry.usage.clone(),
             previous: entry.previous.clone(),
@@ -166,13 +166,7 @@ struct InstallationCheck {
 struct RunningReadiness {
     generation: u64,
     install_check_id: Option<u64>,
-    with_usage: bool,
     reply: watch::Sender<Option<HarnessSnapshot>>,
-}
-
-struct QueuedReadiness {
-    reply: watch::Sender<Option<HarnessSnapshot>>,
-    with_usage: bool,
 }
 
 struct CachedOptionsEntry {
@@ -215,7 +209,7 @@ struct TargetSlot {
     readiness_gen: u64,
     checked_inspection: Option<(Inspection, Instant)>,
     readiness_running: Option<RunningReadiness>,
-    readiness_queued: Option<QueuedReadiness>,
+    readiness_queued: Option<watch::Sender<Option<HarnessSnapshot>>>,
     readiness_force: Option<Weak<()>>,
     observed_version: Option<String>,
     usage_binding: Option<UsageBinding>,
@@ -896,7 +890,6 @@ impl HarnessMonitor {
                 })
             )
             && self.usage_generation(target) == snapshot.usage_generation
-            && (force || snapshot.usage.is_none())
         {
             let _ = self.read_usage(target, force).await;
             return self.snapshot(target).unwrap_or(snapshot);
@@ -1007,28 +1000,18 @@ impl HarnessMonitor {
                         .is_some_and(|current| Arc::ptr_eq(&current, token))
                 });
                 if let Some(running) = &slot.readiness_running {
-                    let upgrade_to_usage = !running.with_usage
-                        && with_usage
-                        && !adapter.combines_readiness_and_usage()
-                        && adapter.harness().supports_usage;
-                    if !upgrade_to_usage
-                        && (force.is_none() || (same_force && slot.readiness_queued.is_none()))
-                    {
+                    if force.is_none() || (same_force && slot.readiness_queued.is_none()) {
                         running.reply.subscribe()
                     } else {
                         slot.readiness_force = force.as_ref().map(Arc::downgrade);
-                        let queued = slot
-                            .readiness_queued
-                            .get_or_insert_with(|| QueuedReadiness {
-                                reply: watch::channel(None).0,
-                                with_usage,
-                            });
-                        queued.with_usage |= with_usage;
-                        queued.reply.subscribe()
+                        slot.readiness_queued
+                            .get_or_insert_with(|| watch::channel(None).0)
+                            .subscribe()
                     }
                 } else if let Some((insp, next_at)) = &slot.checked_inspection
                     && (same_force || (force.is_none() && now < *next_at))
                     && (!with_usage
+                        || !adapter.combines_readiness_and_usage()
                         || slot.usage_cached.is_some()
                         || !adapter.harness().supports_usage
                         || !matches!(
@@ -1047,7 +1030,6 @@ impl HarnessMonitor {
                     slot.readiness_running = Some(RunningReadiness {
                         generation,
                         install_check_id: None,
-                        with_usage,
                         reply: sender,
                     });
                     let monitor = Arc::clone(self);
@@ -1055,13 +1037,7 @@ impl HarnessMonitor {
                     let force_clone = force.clone();
                     tokio::spawn(async move {
                         monitor
-                            .run_readiness_worker(
-                                target,
-                                adapter,
-                                generation,
-                                force_clone,
-                                with_usage,
-                            )
+                            .run_readiness_worker(target, adapter, generation, force_clone)
                             .await;
                     });
                     receiver
@@ -1076,12 +1052,7 @@ impl HarnessMonitor {
         }
     }
 
-    pub fn trigger_readiness(
-        self: &Arc<Self>,
-        target: HarnessTarget,
-        force: bool,
-        with_usage: bool,
-    ) {
+    pub fn trigger_readiness(self: &Arc<Self>, target: HarnessTarget, force: bool) {
         let Some(adapter) = self.adapter(target.harness_id) else {
             return;
         };
@@ -1101,13 +1072,12 @@ impl HarnessMonitor {
         slot.readiness_running = Some(RunningReadiness {
             generation,
             install_check_id: None,
-            with_usage,
             reply: sender,
         });
         let monitor = Arc::clone(self);
         tokio::spawn(async move {
             monitor
-                .run_readiness_worker(target, adapter, generation, force_token, with_usage)
+                .run_readiness_worker(target, adapter, generation, force_token)
                 .await;
         });
     }
@@ -1118,9 +1088,7 @@ impl HarnessMonitor {
         adapter: Arc<dyn HarnessAdapter>,
         generation: u64,
         mut force: Option<Arc<()>>,
-        with_usage: bool,
     ) {
-        let _ = with_usage;
         let mut drop_guard = ActivityOnDrop::new(self.probe_activity.clone(), self.wake.clone());
         loop {
             let (probe, fp_before) = self
@@ -1337,17 +1305,13 @@ impl HarnessMonitor {
                 if let Some(running) = slot.readiness_running.take() {
                     running.reply.send_replace(Some(snapshot));
                 }
-                if let Some(queued) = slot.readiness_queued.take() {
+                if let Some(queued_reply) = slot.readiness_queued.take() {
                     slot.readiness_running = Some(RunningReadiness {
                         generation,
                         install_check_id: None,
-                        with_usage: queued.with_usage,
-                        reply: queued.reply,
+                        reply: queued_reply,
                     });
-                    Some((
-                        slot.readiness_force.as_ref().and_then(Weak::upgrade),
-                        queued.with_usage,
-                    ))
+                    Some(slot.readiness_force.as_ref().and_then(Weak::upgrade))
                 } else {
                     None
                 }
@@ -1366,7 +1330,7 @@ impl HarnessMonitor {
             }
 
             match next_queued {
-                Some((next_force, _next_with_usage)) => {
+                Some(next_force) => {
                     drop_guard =
                         ActivityOnDrop::new(self.probe_activity.clone(), self.wake.clone());
                     force = next_force;
@@ -2577,6 +2541,7 @@ impl HarnessMonitor {
                     if slot.paused || slot.removed {
                         continue;
                     }
+                    let mut readiness_fresh = false;
                     if slot.readiness_running.is_none() {
                         match slot
                             .checked_inspection
@@ -2584,6 +2549,7 @@ impl HarnessMonitor {
                             .map(|(_, deadline)| *deadline)
                         {
                             Some(deadline) if now < deadline => {
+                                readiness_fresh = true;
                                 next = Some(next.map_or(deadline, |cur| cur.min(deadline)));
                             }
                             _ => {
@@ -2594,22 +2560,20 @@ impl HarnessMonitor {
                                 slot.readiness_running = Some(RunningReadiness {
                                     generation,
                                     install_check_id: None,
-                                    with_usage: false,
                                     reply: sender,
                                 });
                                 let monitor = Arc::clone(self);
                                 let adapter = Arc::clone(&adapter);
                                 tokio::spawn(async move {
                                     monitor
-                                        .run_readiness_worker(
-                                            target, adapter, generation, None, false,
-                                        )
+                                        .run_readiness_worker(target, adapter, generation, None)
                                         .await;
                                 });
                             }
                         }
                     }
-                    if adapter.harness().supports_usage
+                    if readiness_fresh
+                        && adapter.harness().supports_usage
                         && !matches!(slot.usage_executable, Some(UsageExecutable::Invalidated))
                         && matches!(
                             slot.checked_inspection,
