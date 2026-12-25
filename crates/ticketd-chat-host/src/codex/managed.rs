@@ -150,10 +150,20 @@ pub struct ManagedCodex {
 
 impl ManagedCodex {
     pub fn local() -> Option<Self> {
-        let folders = directories::BaseDirs::new()?;
-        Some(Self::at(
-            folders.data_local_dir().join("ticketd/agents/codex"),
-        ))
+        #[cfg(feature = "perf-lab")]
+        {
+            Some(Self::at(
+                PathBuf::from(std::env::var_os("TICKETD_PERF_HOME")?)
+                    .join("local/ticketd/agents/codex"),
+            ))
+        }
+        #[cfg(not(feature = "perf-lab"))]
+        {
+            let folders = directories::BaseDirs::new()?;
+            Some(Self::at(
+                folders.data_local_dir().join("ticketd/agents/codex"),
+            ))
+        }
     }
 
     pub(super) fn at(root: PathBuf) -> Self {

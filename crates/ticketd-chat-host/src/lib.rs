@@ -4,6 +4,11 @@
 //! write workspace storage and never decide queue policy; the supervisor does both
 //! through core workflows.
 
+#[cfg(all(feature = "perf-lab", not(debug_assertions), not(ticketd_perf_lab)))]
+compile_error!(
+    "the `perf-lab` feature cannot be enabled in a release build without `--cfg ticketd_perf_lab`"
+);
+
 mod antigravity;
 mod attachment_input;
 pub mod attention;

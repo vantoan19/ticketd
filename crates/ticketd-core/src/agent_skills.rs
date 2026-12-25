@@ -289,16 +289,54 @@ pub fn refresh_unedited(
         .collect()
 }
 
+fn resolve_user_home(perf_home: Option<std::ffi::OsString>) -> std::io::Result<PathBuf> {
+    #[cfg(feature = "perf-lab")]
+    {
+        perf_home
+            .filter(|value| !value.to_string_lossy().trim().is_empty())
+            .map(PathBuf::from)
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorKind::NotFound,
+                    "TICKETD_PERF_HOME must be set for perf-lab builds",
+                )
+            })
+    }
+    #[cfg(not(feature = "perf-lab"))]
+    {
+        let _ = perf_home;
+        directories::BaseDirs::new()
+            .map(|dirs| dirs.home_dir().to_path_buf())
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, "cannot find your home folder"))
+    }
+}
+
 /// The user's home folder.
 pub fn user_home() -> std::io::Result<PathBuf> {
-    directories::BaseDirs::new()
-        .map(|dirs| dirs.home_dir().to_path_buf())
-        .ok_or_else(|| Error::new(ErrorKind::NotFound, "cannot find your home folder"))
+    resolve_user_home(std::env::var_os("TICKETD_PERF_HOME"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn user_home_resolution_respects_perf_lab_isolation() {
+        let isolated = std::ffi::OsString::from("/tmp/perflab/home");
+        let with_override = resolve_user_home(Some(isolated.clone()));
+        #[cfg(feature = "perf-lab")]
+        {
+            assert_eq!(with_override.ok(), Some(PathBuf::from(&isolated)));
+            assert!(resolve_user_home(None).is_err());
+            assert!(resolve_user_home(Some(std::ffi::OsString::from("   "))).is_err());
+        }
+        #[cfg(not(feature = "perf-lab"))]
+        {
+            // Default builds ignore TICKETD_PERF_HOME and resolve the normal user home.
+            let default_home = resolve_user_home(None).ok();
+            assert_eq!(with_override.ok(), default_home);
+        }
+    }
 
     #[test]
     fn states_follow_who_wrote_the_copy_and_whether_it_changed() {
