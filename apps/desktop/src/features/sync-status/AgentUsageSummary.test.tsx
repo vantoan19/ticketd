@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { createMockChatClient } from "@/features/chats/mock-client";
-import { AgentUsageSummary } from "./AgentUsageSummary";
+import { AgentUsageSummary, UsageProblemCard } from "./AgentUsageSummary";
 import type { HarnessUsage, UsageReading } from "./agent-usage";
 
 afterEach(cleanup);
@@ -215,4 +215,35 @@ test("keeps stale capacity labelled after a failed refresh", async () => {
   expect(screen.getByText("Stale · Refresh failed")).toBeTruthy();
   expect(screen.getByText("75% left")).toBeTruthy();
   expect(screen.queryByRole("progressbar")).toBeNull();
+});
+
+test("UsageProblemCard renders a reached limit in the unified waiting card", async () => {
+  const reached = {
+    ...reported,
+    windows: [
+      {
+        label: "Weekly",
+        scope: "account" as const,
+        used_percent: 100,
+        resets_at: whenRead + 3600,
+      },
+    ],
+  };
+  const { container } = render(
+    <UsageProblemCard
+      agent={await readyAgent()}
+      reading={{ ...reading, answer: reached, observation: reached }}
+      model="other-v1"
+      now={whenRead * 1000}
+    />,
+  );
+  const card = container.querySelector<HTMLElement>('[data-wait-card="usage"]');
+  expect(card).not.toBeNull();
+  expect(
+    card?.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
+  ).not.toBeNull();
+  expect(card?.textContent).toContain("Reported limit reached");
+  expect(card?.querySelector(".chat-request-age")?.textContent).toContain(
+    "Resets",
+  );
 });
