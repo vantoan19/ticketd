@@ -20,6 +20,7 @@ import {
   ariaKeyShortcuts,
 } from "@/lib/shortcuts";
 import { emptyCopy } from "@/lib/empty-copy";
+import { GROUPED_CONFLICTS } from "@/features/sync/sync-status";
 import {
   useContext,
   useEffect,
@@ -541,8 +542,6 @@ function SyncRow({
 }
 
 const CONFLICT_GROUP = "Changed on two computers";
-/** More than this many conflicts make their own group, showing the newest. */
-const GROUPED_CONFLICTS = 3;
 const slug = (group: string) => group.replaceAll(" ", "-").toLowerCase();
 
 /**

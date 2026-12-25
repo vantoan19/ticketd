@@ -25,6 +25,7 @@ import { formatTerminalFolder } from "./terminal-tab-format";
 import { readTerminalTheme, readTerminalTypography } from "./terminal-theme";
 import { notifyOwnerTerminalsChanged } from "./use-owner-terminals";
 import "./terminal-tab.css";
+import { watchNewLines } from "./watch-new-lines";
 
 const DEFAULT_COLS = 80;
 const DEFAULT_ROWS = 24;
@@ -118,30 +119,7 @@ function createBrowserXtermHandle(
       terminal.attachCustomKeyEventHandler(handler);
     },
     watchNewLines(listener) {
-      // Where the output ended when the person scrolled up; null at the bottom.
-      let seen: number | null = null;
-      let told = 0;
-      const check = () => {
-        const buffer = terminal.buffer.active;
-        if (buffer.viewportY >= buffer.baseY) seen = null;
-        else seen ??= buffer.baseY;
-        const added = seen === null ? 0 : buffer.baseY - seen;
-        if (added !== told) listener((told = added));
-      };
-      const disposables = [
-        terminal.onScroll(check),
-        terminal.onWriteParsed(check),
-      ];
-      // A wheel or scrollbar scroll does not reach `onScroll`.
-      const viewport = terminal.element?.querySelector(".xterm-viewport");
-      const later = () => requestAnimationFrame(check);
-      viewport?.addEventListener("scroll", later);
-      terminal.element?.addEventListener("wheel", later);
-      return () => {
-        disposables.forEach((item) => item.dispose());
-        viewport?.removeEventListener("scroll", later);
-        terminal.element?.removeEventListener("wheel", later);
-      };
+      return watchNewLines(terminal, listener);
     },
     scrollToBottom() {
       terminal.scrollToBottom();
