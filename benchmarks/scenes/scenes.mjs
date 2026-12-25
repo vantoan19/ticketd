@@ -81,8 +81,6 @@ const clickElement = async (page, selector, startsWith = null, index = 0) => {
         return (
           r.width > 0 &&
           r.height > 0 &&
-          r.bottom > 0 &&
-          r.top < innerHeight &&
           el.checkVisibility({
             opacityProperty: false,
             visibilityProperty: true,
@@ -531,7 +529,7 @@ export async function runInteractScene({
         "Open a Chat" + suffix,
         "click",
         clickPoint("li.chat-row-item button.ui-item", null, i % 2 ? 1 : 3),
-        `L.some(".chat-part, .chat-steps")`,
+        `L.some(".chat-foldline, .chat-part, .chat-steps")`,
         1400,
       );
       await go(
@@ -582,6 +580,45 @@ export async function runInteractScene({
   } finally {
     await app.stop();
   }
+}
+
+/**
+ * Counts unique completed scripted-agent steps delivered over a `chat_open` channel.
+ */
+export function countDeliveredPerfSteps(records) {
+  const completed = new Set();
+  const visit = (entry) => {
+    if (!entry) return;
+    if (Array.isArray(entry)) {
+      for (const child of entry) visit(child);
+      return;
+    }
+    if (typeof entry !== "object") return;
+    const unwrapped = entry.msg ?? entry;
+    if (!unwrapped || typeof unwrapped !== "object") return;
+    const item = unwrapped.kind === "item" ? unwrapped.item : unwrapped;
+    if (!item || typeof item !== "object") return;
+    if (item.kind === "steps" && Array.isArray(item.steps)) {
+      for (const step of item.steps) {
+        if (step?.state !== "done") continue;
+        const text = `${step.command ?? ""} ${step.target ?? ""}`;
+        const match = /\becho (\d+) synthetic payload\b/.exec(text);
+        if (match) completed.add(`step-${match[1]}`);
+      }
+      return;
+    }
+    if (
+      typeof item.id === "string" &&
+      item.id.includes("perf-1-") &&
+      item.state === "done"
+    ) {
+      completed.add(item.id);
+    }
+  };
+  for (const record of records ?? []) {
+    visit(record);
+  }
+  return completed.size;
 }
 
 /**
@@ -671,30 +708,10 @@ export async function runSavingHerdScene({
     if (done?.error) throw new Error(`perf_agent failed: ${done.error}`);
     await sleep(2500);
 
-    const delivered = await page.evaluate(() => {
-      const completed = new Set();
-      const visit = (entry) => {
-        if (!entry) return;
-        if (Array.isArray(entry)) {
-          for (const child of entry) visit(child);
-          return;
-        }
-        if (typeof entry !== "object") return;
-        const item = entry.kind === "item" ? entry.item : entry;
-        if (
-          item &&
-          typeof item.id === "string" &&
-          item.id.includes("perf-1-") &&
-          item.state === "done"
-        ) {
-          completed.add(item.id);
-        }
-      };
-      for (const record of window.__herdGot ?? []) {
-        visit(record?.msg);
-      }
-      return completed.size;
-    });
+    const rawMessages = await page.evaluate(() =>
+      (window.__herdGot ?? []).map((record) => record?.msg),
+    );
+    const delivered = countDeliveredPerfSteps(rawMessages);
 
     const logFiles = fs
       .globSync("**/logs/ticketd.*log", { cwd: app.home })

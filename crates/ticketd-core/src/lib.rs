@@ -160,6 +160,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(any(not(feature = "perf-lab"), debug_assertions))]
 use directories::ProjectDirs;
 use rusqlite::{Connection, OpenFlags, params};
 use serde::{Deserialize, Serialize};
@@ -1779,6 +1780,7 @@ pub(crate) fn perf_lab_home_from(value: Option<std::ffi::OsString>) -> Option<st
 }
 
 /// Where this device's real default workspace lives, ignoring `TICKETD_TEST_WORKSPACE`.
+#[cfg(any(not(feature = "perf-lab"), debug_assertions))]
 fn os_default_workspace_path() -> Result<std::path::PathBuf, Error> {
     let dirs = ProjectDirs::from("", "", "ticketd").ok_or(Error::NoDataDirectory)?;
     Ok(dirs.data_dir().join("workspace.sqlite3"))

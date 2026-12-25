@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { dropRunDir } from "./app.mjs";
 import { generateWorkspace } from "./generate-workspace.mjs";
 import { evaluateResults, renderComparisonTable } from "./goals.mjs";
 import {
@@ -17,7 +18,7 @@ import { ALL_SCENES, runSceneByName } from "./scenes.mjs";
 
 export const DEFAULT_SCENES = ALL_SCENES.filter((s) => s !== "syncspin");
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const opts = {
     aName: "main",
     aExe: null,
@@ -30,6 +31,7 @@ function parseArgs(argv) {
     scale: 1,
     seed: 20261225,
     workspaceDir: null,
+    bWorkspaceDir: null,
     outDir: null,
     busyThreshold: DEFAULT_BUSY_THRESHOLD_CORES,
     loadSampleSeconds: 3,
@@ -86,6 +88,9 @@ function parseArgs(argv) {
       case "--workspace":
         opts.workspaceDir = path.resolve(next());
         break;
+      case "--b-workspace":
+        opts.bWorkspaceDir = path.resolve(next());
+        break;
       case "--out":
         opts.outDir = path.resolve(next());
         break;
@@ -131,6 +136,7 @@ function usage() {
     "  --scale <1|3>             Synthetic Workspace size multiplier (default: 1)",
     "  --seed <int>              PRNG seed for deterministic Workspace generation",
     "  --workspace <dir>         Reuse an existing generated Workspace directory",
+    "  --b-workspace <dir>       Reuse a separate generated Workspace for build B (cross-migration runs)",
     "  --out <dir>               Directory to write results.json and summary.txt",
     "  --busy-threshold <cores>  Host CPU core threshold for quietness (default: 1.0)",
     "  --keep-workspace          Do not delete the generated temporary Workspace",
@@ -165,14 +171,16 @@ export async function main(argv = process.argv.slice(2)) {
   const ownedWorkspace = !opts.workspaceDir;
   const workspaceDir =
     opts.workspaceDir ?? path.join(isolatedRoot, "workspace");
+  let ownedBWorkspace = false;
+  let workspaceBDir = opts.bWorkspaceDir;
 
   try {
-    let manifest;
+    let manifestA;
     const manifestPath = path.join(workspaceDir, "manifest.json");
     if (opts.workspaceDir && fs.existsSync(manifestPath)) {
-      manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+      manifestA = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
       console.log(
-        `Reusing generated Workspace at ${workspaceDir} (scale ${manifest.scale}x).`,
+        `Reusing generated Workspace at ${workspaceDir} (scale ${manifestA.scale}x).`,
       );
     } else {
       const cliPath = opts.aCli ?? opts.bCli;
@@ -184,7 +192,7 @@ export async function main(argv = process.argv.slice(2)) {
       console.log(
         `Generating synthetic ${opts.scale}x Workspace at ${workspaceDir}...`,
       );
-      manifest = await generateWorkspace({
+      manifestA = await generateWorkspace({
         outDir: workspaceDir,
         cliPath,
         scale: opts.scale,
@@ -192,8 +200,63 @@ export async function main(argv = process.argv.slice(2)) {
         writeFiles: true,
       });
       console.log(
-        `Generated ${manifest.counts.tickets} tickets, ${manifest.counts.documents} Documents, ${manifest.counts.attachments} files (${manifest.counts.quarantinedAttachments} quarantined), ${manifest.counts.chats} Chats (busiest: ${manifest.counts.busiestChatSteps} steps, ${manifest.counts.busiestChatSubAgentSteps} sub-agent).`,
+        `Generated ${manifestA.counts.tickets} tickets, ${manifestA.counts.documents} Documents, ${manifestA.counts.attachments} files (${manifestA.counts.quarantinedAttachments} quarantined), ${manifestA.counts.chats} Chats (busiest: ${manifestA.counts.busiestChatSteps} steps, ${manifestA.counts.busiestChatSubAgentSteps} sub-agent).`,
       );
+    }
+
+    let manifestB = manifestA;
+    if (opts.bWorkspaceDir) {
+      const bManifestPath = path.join(opts.bWorkspaceDir, "manifest.json");
+      if (fs.existsSync(bManifestPath)) {
+        manifestB = JSON.parse(fs.readFileSync(bManifestPath, "utf8"));
+        console.log(
+          `Reusing build B Workspace at ${opts.bWorkspaceDir} (scale ${manifestB.scale}x).`,
+        );
+      } else {
+        if (!opts.bCli) {
+          throw new Error(
+            "Provide --b-cli when --b-workspace does not contain a manifest.json yet.",
+          );
+        }
+        console.log(
+          `Generating synthetic ${opts.scale}x build B Workspace at ${opts.bWorkspaceDir}...`,
+        );
+        manifestB = await generateWorkspace({
+          outDir: opts.bWorkspaceDir,
+          cliPath: opts.bCli,
+          scale: opts.scale,
+          seed: opts.seed,
+          writeFiles: true,
+        });
+      }
+    } else if (
+      ownedWorkspace &&
+      opts.aCli &&
+      opts.bCli &&
+      opts.aCli !== opts.bCli &&
+      !opts.generateOnly
+    ) {
+      ownedBWorkspace = true;
+      workspaceBDir = path.join(isolatedRoot, "workspace-b");
+      console.log(
+        `Generating matching synthetic ${opts.scale}x build B Workspace at ${workspaceBDir} (sharing attachments)...`,
+      );
+      manifestB = await generateWorkspace({
+        outDir: workspaceBDir,
+        cliPath: opts.bCli,
+        scale: opts.scale,
+        seed: opts.seed,
+        writeFiles: false,
+      });
+      const srcAtt = `${manifestA.workspacePath}.attachments`;
+      const dstAtt = `${manifestB.workspacePath}.attachments`;
+      if (fs.existsSync(srcAtt) && !fs.existsSync(dstAtt)) {
+        fs.symlinkSync(
+          fs.realpathSync(srcAtt),
+          dstAtt,
+          process.platform === "win32" ? "junction" : "dir",
+        );
+      }
     }
 
     if (opts.generateOnly) {
@@ -229,12 +292,36 @@ export async function main(argv = process.argv.slice(2)) {
       const order =
         round % 2 === 1
           ? [
-              { side: "a", name: opts.aName, exe: opts.aExe, cli: opts.aCli },
-              { side: "b", name: opts.bName, exe: opts.bExe, cli: opts.bCli },
+              {
+                side: "a",
+                name: opts.aName,
+                exe: opts.aExe,
+                cli: opts.aCli,
+                manifest: manifestA,
+              },
+              {
+                side: "b",
+                name: opts.bName,
+                exe: opts.bExe,
+                cli: opts.bCli,
+                manifest: manifestB,
+              },
             ]
           : [
-              { side: "b", name: opts.bName, exe: opts.bExe, cli: opts.bCli },
-              { side: "a", name: opts.aName, exe: opts.aExe, cli: opts.aCli },
+              {
+                side: "b",
+                name: opts.bName,
+                exe: opts.bExe,
+                cli: opts.bCli,
+                manifest: manifestB,
+              },
+              {
+                side: "a",
+                name: opts.aName,
+                exe: opts.aExe,
+                cli: opts.aCli,
+                manifest: manifestA,
+              },
             ];
 
       for (const scene of opts.scenes) {
@@ -246,8 +333,8 @@ export async function main(argv = process.argv.slice(2)) {
             exe: build.exe,
             cli: build.cli,
             isolatedRoot,
-            sourceWorkspace: manifest.workspacePath,
-            manifest,
+            sourceWorkspace: build.manifest.workspacePath,
+            manifest: build.manifest,
             runLabel: `r${round}-${build.side}`,
           });
           recordMetrics(build.side, result.metrics);
@@ -268,7 +355,7 @@ export async function main(argv = process.argv.slice(2)) {
       aName: opts.aName,
       bName: opts.bName,
       rounds: opts.rounds,
-      scale: manifest.scale,
+      scale: manifestA.scale,
       hostLoad,
       metrics,
     });
@@ -277,21 +364,31 @@ export async function main(argv = process.argv.slice(2)) {
 
     if (opts.outDir) {
       fs.mkdirSync(opts.outDir, { recursive: true });
+      const payload = {
+        evaluated,
+        hostLoad,
+        loadSamples,
+        manifest: manifestA,
+        ...(manifestB !== manifestA ? { bManifest: manifestB } : {}),
+        rawRuns,
+      };
       fs.writeFileSync(
         path.join(opts.outDir, "results.json"),
-        JSON.stringify(
-          { evaluated, hostLoad, loadSamples, manifest, rawRuns },
-          null,
-          2,
-        ),
+        JSON.stringify(payload, null, 2),
       );
       fs.writeFileSync(path.join(opts.outDir, "summary.txt"), `${table}\n`);
     }
   } finally {
-    if (ownedWorkspace && !opts.keepWorkspace) {
-      fs.rmSync(isolatedRoot, { recursive: true, force: true });
-    } else if (opts.keepWorkspace) {
+    if (ownedWorkspace && opts.keepWorkspace) {
       console.log(`Kept generated Workspace at ${workspaceDir}`);
+      if (ownedBWorkspace && workspaceBDir) {
+        console.log(`Kept generated build B Workspace at ${workspaceBDir}`);
+      }
+    } else {
+      if (ownedBWorkspace && workspaceBDir) {
+        dropRunDir(workspaceBDir);
+      }
+      fs.rmSync(isolatedRoot, { recursive: true, force: true });
     }
   }
 }

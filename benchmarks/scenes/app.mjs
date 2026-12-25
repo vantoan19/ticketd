@@ -167,7 +167,7 @@ export function copyRunWorkspace({
       hardLinkTree(srcAtt, dstAtt);
     } else {
       fs.symlinkSync(
-        srcAtt,
+        fs.realpathSync(srcAtt),
         dstAtt,
         process.platform === "win32" ? "junction" : "dir",
       );

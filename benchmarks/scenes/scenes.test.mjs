@@ -18,8 +18,11 @@ import {
   verifyIsolatedPath,
 } from "./app.mjs";
 import { generateWorkspace } from "./generate-workspace.mjs";
-import { DEFAULT_SCENES } from "./run.mjs";
-import { SYNC_SPIN_TARGET_SELECTOR } from "./scenes.mjs";
+import { DEFAULT_SCENES, parseArgs } from "./run.mjs";
+import {
+  SYNC_SPIN_TARGET_SELECTOR,
+  countDeliveredPerfSteps,
+} from "./scenes.mjs";
 
 test("goals: defines all eleven specification goals", () => {
   assert.equal(SPEC_GOALS.length, 11);
@@ -145,6 +148,12 @@ test("run: default scenes include rpwaits and exclude opt-in syncspin", () => {
   assert.ok(!DEFAULT_SCENES.includes("syncspin"));
 });
 
+test("run: parseArgs resolves --b-workspace for cross-migration runs", () => {
+  const opts = parseArgs(["--b-workspace", "tmp/ws-b"]);
+  assert.equal(opts.bWorkspaceDir, path.resolve("tmp/ws-b"));
+  assert.ok(DEFAULT_SCENES.includes("rpwaits"));
+});
+
 test("scenes: SYNC_SPIN_TARGET_SELECTOR targets direct-child glyph or svg, never nested svg", () => {
   assert.equal(
     SYNC_SPIN_TARGET_SELECTOR,
@@ -156,6 +165,52 @@ test("scenes: SYNC_SPIN_TARGET_SELECTOR targets direct-child glyph or svg, never
   for (const part of parts) {
     assert.doesNotMatch(part, /\[data-sync-status-trigger\]\s+svg$/);
   }
+});
+
+test("scenes: countDeliveredPerfSteps counts unique completed steps inside ChatChange items", () => {
+  const delivered = countDeliveredPerfSteps([
+    {
+      seq: 1,
+      kind: "item",
+      item: {
+        kind: "steps",
+        steps: [
+          {
+            state: "running",
+            command: "git status --short; echo 0 synthetic payload data",
+          },
+          {
+            state: "done",
+            command: "git status --short; echo 1 synthetic payload data",
+          },
+        ],
+      },
+    },
+    {
+      seq: 2,
+      kind: "item",
+      item: {
+        kind: "steps",
+        steps: [
+          {
+            state: "done",
+            command: "git status --short; echo 0 synthetic payload data",
+          },
+          {
+            state: "done",
+            command: "git status --short; echo 1 synthetic payload data",
+          },
+          {
+            state: "done",
+            target: "echo 2 synthetic payload data",
+          },
+        ],
+      },
+    },
+    { seq: 3, kind: "chat", chat: { id: "c1" } },
+    { kind: "item", item: { id: "perf-1-legacy-9", state: "done" } },
+  ]);
+  assert.equal(delivered, 4);
 });
 
 test("app: parsePosixPsOutput walks process tree and classifies WebView roles", () => {
@@ -290,6 +345,57 @@ test("generator: produces deterministic, zero-real-data Workspace with valid for
         fk.length,
         0,
         `foreign key errors: ${JSON.stringify(fk.slice(0, 5))}`,
+      );
+
+      const validToolStates = new Set([
+        "running",
+        "completed",
+        "failed",
+        "declined",
+        "unknown",
+      ]);
+      const toolStates = db
+        .prepare("SELECT DISTINCT state FROM chat_tools")
+        .all()
+        .map((r) => r.state);
+      assert.ok(toolStates.length > 0, "expected generated chat_tools rows");
+      for (const state of toolStates) {
+        assert.ok(
+          validToolStates.has(state),
+          `invalid chat_tools.state: ${state}`,
+        );
+      }
+
+      const validTurnOrigins = new Set(["harness", "ticketd"]);
+      const turnOrigins = db
+        .prepare(
+          "SELECT DISTINCT origin_by FROM chat_turns WHERE origin_by IS NOT NULL",
+        )
+        .all()
+        .map((r) => r.origin_by);
+      for (const origin of turnOrigins) {
+        assert.ok(
+          validTurnOrigins.has(origin),
+          `invalid chat_turns.origin_by: ${origin}`,
+        );
+      }
+
+      const queuedUserMessages = db
+        .prepare(
+          `SELECT COUNT(*) AS count FROM chat_messages m
+           WHERE m.role = 'user' AND m.sub_agent_id IS NULL
+             AND NOT EXISTS (
+               SELECT 1 FROM chat_submission_attempts a
+               WHERE a.message_id = m.id
+                 AND (a.delivery IN ('possible', 'acknowledged', 'uncertain')
+                      OR a.turn_id IS NOT NULL OR a.decision = 'discarded')
+             )`,
+        )
+        .get();
+      assert.equal(
+        queuedUserMessages.count,
+        0,
+        "generated user messages should have acknowledged submission attempts",
       );
 
       const ticketRows = db

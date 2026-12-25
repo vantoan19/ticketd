@@ -43,9 +43,10 @@ const env = {
 };
 
 console.log(`Building frontend + bridge in ${repoDir}...`);
+const isWin = process.platform === "win32";
 execFileSync(
-  process.platform === "win32" ? "npm.cmd" : "npm",
-  ["run", "build"],
+  isWin ? (process.env.ComSpec ?? "cmd.exe") : "npm",
+  isWin ? ["/d", "/s", "/c", "npm.cmd", "run", "build"] : ["run", "build"],
   {
     cwd: repoDir,
     stdio: "inherit",
@@ -53,23 +54,34 @@ execFileSync(
   },
 );
 
-const cargoArgs = ["build", "--locked"];
-if (profile !== "debug") cargoArgs.push("--profile", profile);
-cargoArgs.push(
-  "-p",
-  "ticketd-cli",
-  "-p",
-  "ticketd-desktop",
-  "--features",
-  "perf-lab",
-);
-
+const profileArgs = profile !== "debug" ? ["--profile", profile] : [];
 console.log(`Building perf-lab binaries (${profile}) in ${repoDir}...`);
-execFileSync("cargo", cargoArgs, {
-  cwd: repoDir,
-  stdio: "inherit",
-  env,
-});
+execFileSync(
+  "cargo",
+  [
+    "build",
+    "--locked",
+    ...profileArgs,
+    "-p",
+    "ticketd-cli",
+    "--features",
+    "perf-lab",
+  ],
+  { cwd: repoDir, stdio: "inherit", env },
+);
+execFileSync(
+  "cargo",
+  [
+    "build",
+    "--locked",
+    ...profileArgs,
+    "-p",
+    "ticketd-desktop",
+    "--features",
+    "perf-lab,tauri/custom-protocol",
+  ],
+  { cwd: repoDir, stdio: "inherit", env },
+);
 
 const targetBase = process.env.CARGO_TARGET_DIR
   ? path.resolve(process.env.CARGO_TARGET_DIR)

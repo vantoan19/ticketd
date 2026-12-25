@@ -769,10 +769,13 @@ export async function generateWorkspace({
       "INSERT INTO chat_sessions (id, chat_id, position, native_session_id, origin, started_at) VALUES (?, ?, ?, ?, 'new', ?)",
     );
     const insertTurn = db.prepare(
-      "INSERT INTO chat_turns (id, chat_id, position, native_turn_id, state, detail, problem, problem_resets_at, ending, started_at, ended_at, origin_by, origin_sub_agent) VALUES (?, ?, ?, ?, 'completed', NULL, NULL, NULL, 'completed', ?, ?, 'user', NULL)",
+      "INSERT INTO chat_turns (id, chat_id, position, native_turn_id, state, detail, problem, problem_resets_at, ending, started_at, ended_at, origin_by, origin_sub_agent) VALUES (?, ?, ?, ?, 'completed', NULL, NULL, NULL, 'completed', ?, ?, NULL, NULL)",
     );
     const insertMessage = db.prepare(
       "INSERT INTO chat_messages (id, chat_id, position, role, text, complete, turn_id, sub_agent_id, created_at, editing, requires_link_context, note, queue_position, native_sub_agent_run_id) VALUES (?, ?, ?, ?, ?, 1, ?, NULL, ?, 0, 0, NULL, NULL, NULL)",
+    );
+    const insertSubmissionAttempt = db.prepare(
+      "INSERT INTO chat_submission_attempts (id, chat_id, message_id, intent, delivery, turn_id, detail, decision, recorded_at) VALUES (?, ?, ?, 'new_turn', 'acknowledged', ?, NULL, NULL, ?)",
     );
     const insertSubAgent = db.prepare(
       "INSERT INTO chat_sub_agents (id, chat_id, native_id, parent_native_id, tool_id, background, payload, created_at) VALUES (?, ?, ?, NULL, ?, 0, ?, ?)",
@@ -781,7 +784,7 @@ export async function generateWorkspace({
       "INSERT INTO chat_sub_agent_runs (id, chat_id, sub_agent_id, position, run, native_run_id, turn_id, state, stopped_by, stop_reason, detail, started_at, ended_at, tool_id, terminal_only) VALUES (?, ?, ?, ?, ?, ?, ?, 'completed', NULL, NULL, NULL, ?, ?, ?, 0)",
     );
     const insertTool = db.prepare(
-      "INSERT INTO chat_tools (id, chat_id, position, turn_id, sub_agent_id, name, input, state, output, output_truncated, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'succeeded', ?, 0, ?)",
+      "INSERT INTO chat_tools (id, chat_id, position, turn_id, sub_agent_id, name, input, state, output, output_truncated, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'completed', ?, 0, ?)",
     );
     const insertStepWindow = db.prepare(
       "INSERT INTO chat_step_windows (tool_id, chat_id, history_start, activities_start, history_end, activities_end, link_obs_start, link_obs_end, writes) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?)",
@@ -874,12 +877,20 @@ export async function generateWorkspace({
         turnIds.push(turnId);
 
         const userPos = nextPos();
+        const userMessageId = genUuid(rng);
         insertMessage.run(
-          genUuid(rng),
+          userMessageId,
           chatId,
           userPos,
           "user",
           `Run synthetic ticket batch ${t + 1} for ${title}.`,
+          turnId,
+          startedAt,
+        );
+        insertSubmissionAttempt.run(
+          genUuid(rng),
+          chatId,
+          userMessageId,
           turnId,
           startedAt,
         );

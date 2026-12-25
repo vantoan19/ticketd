@@ -34,6 +34,7 @@ On macOS/Linux, omit the `.exe` suffix.
 - `--rounds <N>` — number of alternating rounds (default: `3`).
 - `--scale <1|3>` — synthetic Workspace size multiplier (default: `1`; pass `--scale 3` for a three-times-larger Workspace).
 - `--workspace <dir>` — reuse an existing generated Workspace directory instead of regenerating it.
+- `--b-workspace <dir>` — reuse a separate generated Workspace for build B (useful when comparing across a Workspace migration; when generating fresh with distinct `--a-cli` and `--b-cli`, `run.mjs` automatically initializes a matching side-B Workspace sharing attachments).
 - `--out <dir>` — write `results.json` and `summary.txt` to a directory.
 - `--busy-threshold <cores>` — host CPU core threshold above which the run is flagged as noisy (default: `1.0`).
 - `--generate-only` — generate the synthetic Workspace and print its manifest without launching the desktop app.
