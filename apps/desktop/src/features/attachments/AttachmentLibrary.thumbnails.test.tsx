@@ -26,6 +26,18 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
 
+const drawn = vi.hoisted(() => ({ rows: [] as string[] }));
+vi.mock("./AttachmentRow", async (original) => {
+  const real = await original<typeof import("./AttachmentRow")>();
+  return {
+    ...real,
+    AttachmentRow: (props: Parameters<typeof real.AttachmentRow>[0]) => {
+      drawn.rows.push(props.row.attachment.id);
+      return real.AttachmentRow(props);
+    },
+  };
+});
+
 // Let the real adapter parse and render through the PDF.js boundary in jsdom.
 const { getDocument } = vi.hoisted(() => ({ getDocument: vi.fn() }));
 vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
@@ -240,6 +252,81 @@ test("pictures wait for the viewport and update when a visible file finishes dow
   });
   fireEvent.load(next);
   expect(next.hidden).toBe(false);
+});
+
+test("a storage check draws no row again but the one still waiting for its picture", async () => {
+  const near = watchViewport();
+  library([
+    screenshot("shown", "Visible screenshot"),
+    screenshot("waits", "New screenshot"),
+    screenshot("far", "Offscreen screenshot"),
+  ]);
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
+      <AttachmentLibrary />
+    </TestReads>,
+  );
+  const picture = async (name: string) => {
+    const row = await screen.findByRole("button", { name });
+    act(() => near.get(name)?.());
+    return within(row).findByRole("presentation", { hidden: true });
+  };
+  fireEvent.load(await picture("Visible screenshot"));
+  await picture("New screenshot");
+  vi.mocked(invoke).mockClear();
+  drawn.rows.length = 0;
+  await act(async () => signal.change());
+  expect(invoke).toHaveBeenCalledWith("attachment_availability", {
+    ids: ["shown", "waits", "far"],
+  });
+  expect(new Set(drawn.rows)).toEqual(new Set(["waits"]));
+});
+
+test("a hidden Files page does not read thumbnails until it is shown again", async () => {
+  const near = watchViewport();
+  library([
+    screenshot("shown", "Visible screenshot"),
+    screenshot("far", "Offscreen screenshot"),
+  ]);
+  const files = (active: boolean) => (
+    <TestReads>
+      <AttachmentLibrary active={active} />
+    </TestReads>
+  );
+  const view = render(files(true));
+  const shownRow = await screen.findByRole("button", {
+    name: "Visible screenshot",
+  });
+  const offscreenRow = screen.getByRole("button", {
+    name: "Offscreen screenshot",
+  });
+  act(() => near.get("Visible screenshot")?.());
+  fireEvent.load(
+    await within(shownRow).findByRole("presentation", { hidden: true }),
+  );
+  vi.mocked(invoke).mockClear();
+
+  view.rerender(files(false));
+  act(() => near.get("Offscreen screenshot")?.());
+  await act(async () => {});
+  expect(invoke).not.toHaveBeenCalledWith(
+    "attachment_preview",
+    expect.objectContaining({ id: "far" }),
+  );
+  expect(
+    within(offscreenRow).queryByRole("presentation", { hidden: true }),
+  ).toBeNull();
+
+  view.rerender(files(true));
+  const loaded = await within(offscreenRow).findByRole("presentation", {
+    hidden: true,
+  });
+  expect(loaded).toBeTruthy();
+  expect(invoke).toHaveBeenCalledWith(
+    "attachment_preview",
+    expect.objectContaining({ id: "far" }),
+  );
 });
 
 test("a failed Files storage check keeps the visible thumbnail and leaves a newly visible row unread", async () => {

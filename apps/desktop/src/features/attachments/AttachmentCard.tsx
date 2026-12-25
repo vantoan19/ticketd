@@ -9,7 +9,7 @@ import { FileIcon } from "./AttachmentThumbnail";
 import { FileCard, FileCardExcerpt, ReportCardStill } from "./FileCard";
 import { useMissing } from "./attachment-missing";
 import { useDriveType, type DriveType } from "./drive-type";
-import { useStill } from "./attachment-still";
+import { stillKind, useStill } from "./attachment-still";
 import { useNearViewport } from "./use-near-viewport";
 
 /** The tile's word: the extension (`LOG`, `P12`), with `↗` for a Drive reference. */
@@ -94,7 +94,10 @@ export function AttachmentCard({
   action?: ReactNode;
   width?: number | undefined;
 }) {
-  const [ref, near] = useNearViewport<HTMLDivElement>();
+  // A report's still is a live page of several MB: it goes when the card is far away.
+  const [ref, near] = useNearViewport<HTMLDivElement>(
+    stillKind(file) === "html",
+  );
   const here =
     storageKnown && (storage === undefined || storage.state === "downloaded");
   const still = useStill(

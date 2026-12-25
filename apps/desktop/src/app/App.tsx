@@ -226,6 +226,7 @@ const PREFETCHED = [
   CommandPalette,
   Inbox,
   Documents,
+  AttachmentLibrary,
   PlanList,
   Projects,
   SettingsView,
@@ -1247,6 +1248,8 @@ function AppContent() {
   const projectsMounted = useVisited(projectsShown);
   const documentsMounted = useVisited(view === "documents" || capture);
   const chatsMounted = useVisited(view === "chats");
+  const filesShown = view === "attachments" && graphOrigin === null;
+  const filesMounted = useVisited(filesShown);
   // Whether, not which: moving between Chats must not draw the whole app again.
   const [chatOpen, setChatOpen] = useState(false);
   const noteOpenChat = useCallback(
@@ -1978,19 +1981,30 @@ function AppContent() {
                                             })}
                                           />
                                         )}
-                                      {view === "attachments" &&
-                                        graphOrigin === null && (
-                                          <AttachmentLibrary
-                                            places={nav.places}
-                                            onCommandsChange={
-                                              attachmentCommands.set
-                                            }
-                                            onOpenPlan={(id) => {
-                                              scope("all", "all", id);
-                                              nav.goTo("tickets");
-                                            }}
-                                          />
-                                        )}
+                                      {filesMounted && (
+                                        <div
+                                          className="management-host"
+                                          hidden={!filesShown}
+                                        >
+                                          <Kept
+                                            key={`files:${launches}`}
+                                            shown={filesShown}
+                                            asLeft
+                                          >
+                                            <AttachmentLibrary
+                                              active={filesShown}
+                                              places={nav.places}
+                                              onCommandsChange={
+                                                attachmentCommands.set
+                                              }
+                                              onOpenPlan={(id) => {
+                                                scope("all", "all", id);
+                                                nav.goTo("tickets");
+                                              }}
+                                            />
+                                          </Kept>
+                                        </div>
+                                      )}
                                       {projectsMounted && (
                                         <div
                                           className="management-host"

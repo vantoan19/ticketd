@@ -212,6 +212,13 @@
   margin: 0;
   padding: 0 8px;
 }
+/* Rows out of view skip layout and paint, as Ticket rows do. Their heights differ, so the
+   list keeps its place only while the same rows stay: Files stays mounted between visits. */
+.attachment-rows > li {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 64px;
+  overflow-clip-margin: 8px;
+}
 .attachment-mrow.ui-item,
 .attachment-stack-header.ui-item {
   position: relative;

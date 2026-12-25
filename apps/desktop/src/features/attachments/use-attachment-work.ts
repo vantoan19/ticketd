@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { LibraryTagFilter } from "@/lib/api/library-tag-filter";
 import { useGroupFolds } from "@/components/ui/use-grouped-list";
 import type { AttachmentBrowseType } from "@/lib/api/attachments";
@@ -83,40 +83,49 @@ export function useAttachmentWork(
     ...unusedPage,
     rows: applyAttachmentOpens(unusedPage.rows, openedHere),
   };
-  const groups = (work?.groups ?? []).map((group) => {
-    const id = group.plan ? `plan:${group.plan.id}` : "open-tickets";
-    const files = applyAttachmentOpens(group.files, openedHere);
-    const entries = attachmentListEntries(
-      files,
-      id,
-      group.stacks.map((stack) => ({
-        ...stack,
-        filtered: Boolean(tagFilter || fileType !== "all"),
-        unread: stack.members.some(
-          ({ id, unread }) => unread && !openedHere.has(id),
-        ),
-      })),
-    );
-    return {
-      ...group,
-      files,
-      id,
-      open: folds.isOpen(id),
-      count:
-        group.folded_count ??
-        entries.reduce(
-          (count, entry) =>
-            count +
-            ("id" in entry
-              ? entry.compact
-                ? entry.compact.members.length
-                : entry.files.length
-              : 1),
-          0,
-        ),
-      entries,
-    };
-  });
+  const filtered = Boolean(tagFilter || fileType !== "all");
+  // The same objects until the work changes, so rows can skip a redraw.
+  const contents = useMemo(
+    () =>
+      (work?.groups ?? []).map((group) => {
+        const id = group.plan ? `plan:${group.plan.id}` : "open-tickets";
+        const files = applyAttachmentOpens(group.files, openedHere);
+        const entries = attachmentListEntries(
+          files,
+          id,
+          group.stacks.map((stack) => ({
+            ...stack,
+            filtered,
+            unread: stack.members.some(
+              ({ id, unread }) => unread && !openedHere.has(id),
+            ),
+          })),
+        );
+        return {
+          ...group,
+          files,
+          id,
+          count:
+            group.folded_count ??
+            entries.reduce(
+              (count, entry) =>
+                count +
+                ("id" in entry
+                  ? entry.compact
+                    ? entry.compact.members.length
+                    : entry.files.length
+                  : 1),
+              0,
+            ),
+          entries,
+        };
+      }),
+    [work, openedHere, filtered],
+  );
+  const groups = contents.map((group) => ({
+    ...group,
+    open: folds.isOpen(group.id),
+  }));
   const visibleFiles = [
     ...groups.flatMap((group) => (group.open ? group.files : [])),
     ...finished.rows,

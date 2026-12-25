@@ -18,6 +18,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { IDBFactory } from "fake-indexeddb";
+import { Kept } from "@/components/layout/Kept";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 import { AttachmentCleanup } from "./AttachmentCleanup";
@@ -280,37 +281,40 @@ test("searching from Quarantine keeps its scope and recovery actions", async () 
   expect(screen.getByRole("menuitem", { name: "Restore" })).toBeTruthy();
 });
 
+function mockActionableTrace() {
+  const file = {
+    id: "actionable",
+    display_name: "Actionable trace",
+    original_filename: "trace.log",
+    kind: "local_snapshot",
+    locator: "actionable/bytes/trace.log",
+    size_bytes: 20,
+  };
+  mockFileViewReads(async (command) => {
+    if (command === "browse_attachments")
+      return [attachmentBrowseFixture(file, "text")];
+    if (command === "attachment_preview")
+      return {
+        attachment: file,
+        status: "available",
+        media_type: null,
+        message: null,
+        can_open: true,
+        text_excerpt: { text: "Trace", truncated: false },
+        usage: { total: 0, entries: [], legacy_drafts_pending: false },
+      };
+    if (command === "record_attachment_open") return "2026-11-28T12:45:00.000Z";
+    return bridgeDefault(command);
+  });
+}
+
 test.each([
   { action: "Open", role: "heading", name: "Actionable trace" },
   { action: "Rename…", role: "textbox", name: "Display name" },
 ])(
   "a Files row restores focus on Escape and gives $action focus to the preview",
   async ({ action, role, name }) => {
-    const file = {
-      id: "actionable",
-      display_name: "Actionable trace",
-      original_filename: "trace.log",
-      kind: "local_snapshot",
-      locator: "actionable/bytes/trace.log",
-      size_bytes: 20,
-    };
-    mockFileViewReads(async (command) => {
-      if (command === "browse_attachments")
-        return [attachmentBrowseFixture(file, "text")];
-      if (command === "attachment_preview")
-        return {
-          attachment: file,
-          status: "available",
-          media_type: null,
-          message: null,
-          can_open: true,
-          text_excerpt: { text: "Trace", truncated: false },
-          usage: { total: 0, entries: [], legacy_drafts_pending: false },
-        };
-      if (command === "record_attachment_open")
-        return "2026-11-28T12:45:00.000Z";
-      return bridgeDefault(command);
-    });
+    mockActionableTrace();
 
     render(<AttachmentLibrary />, { wrapper: TestReads });
     fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
@@ -347,6 +351,32 @@ test.each([
     }
   },
 );
+
+test("Files keeps its rows and open file while hidden, and does not start a rename again", async () => {
+  mockActionableTrace();
+  const files = (shown: boolean) => (
+    <Kept shown={shown} asLeft>
+      <AttachmentLibrary active={shown} />
+    </Kept>
+  );
+  const { rerender } = render(files(true), { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
+  const row = await screen.findByRole("button", { name: "Actionable trace" });
+  fireEvent.contextMenu(row);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
+  await screen.findByRole("textbox", { name: "Display name" });
+
+  rerender(files(false));
+  expect(screen.queryByRole("textbox", { name: "Display name" })).toBeNull();
+  expect(
+    screen.queryByRole("heading", { name: "Actionable trace" }),
+  ).toBeNull();
+
+  rerender(files(true));
+  await screen.findByRole("heading", { name: "Actionable trace" });
+  expect(screen.queryByRole("textbox", { name: "Display name" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Actionable trace" })).toBe(row);
+});
 
 test("a rejected cleanup keeps its review and original request identity for explicit retry", async () => {
   const file = {
