@@ -140,11 +140,13 @@ pub(super) fn recovery_proof(id: Uuid, identity: &str) -> String {
 
 impl CodexAccounts {
     pub fn local() -> Option<Self> {
-        Some(Self {
-            root: directories::BaseDirs::new()?
-                .data_local_dir()
-                .join("ticketd/agents/codex/accounts"),
-        })
+        #[cfg(feature = "perf-lab")]
+        let root = ticketd_core::perf_lab_home()?.join("local/ticketd/agents/codex/accounts");
+        #[cfg(not(feature = "perf-lab"))]
+        let root = directories::BaseDirs::new()?
+            .data_local_dir()
+            .join("ticketd/agents/codex/accounts");
+        Some(Self { root })
     }
 
     #[cfg(test)]

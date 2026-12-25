@@ -9,6 +9,7 @@ import { ArrowUpRight, CircleDashed, CircleX, LoaderCircle } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Disclosure } from "@/components/ui/disclosure";
+import { Spinner } from "@/components/ui/spinner";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Time } from "@/components/ui/time";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -390,7 +391,11 @@ function CheckRow({
         className="w-fit min-w-0 max-w-full justify-start"
         onClick={() => openLink(url)}
       >
-        {CheckIcon && (
+        {group === "running" && !stale ? (
+          <span className="pull-request-check-icon inline-flex">
+            <Spinner data-icon="inline-start" />
+          </span>
+        ) : CheckIcon ? (
           <CheckIcon
             aria-hidden="true"
             data-icon="inline-start"
@@ -398,7 +403,7 @@ function CheckRow({
             className="pull-request-check-icon"
             data-stale={stale ? "" : undefined}
           />
-        )}
+        ) : null}
         <span className="whitespace-normal wrap-anywhere text-start">
           {check.name}
         </span>

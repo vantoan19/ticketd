@@ -44,7 +44,6 @@ import {
   FileText,
   Globe,
   Info,
-  LoaderCircle,
   MessageSquare,
   MessageSquarePlus,
   MessageSquareText,
@@ -63,6 +62,7 @@ import {
   useWebLinkNavigation,
 } from "@/features/tabs/web-link-routing";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import type { ChatHistoryRead } from "@/features/chats/use-chats";
 import { BackgroundTaskBadge } from "./BackgroundTaskBadge";
@@ -1168,13 +1168,7 @@ export const StepRow = memo(function StepRow({
         // names give way before the verb and the outcome do.
         (!step.ticketd?.length && words.parts.some((part) => part.code))
       }
-      icon={
-        running ? (
-          <LoaderCircle size={12} className="chat-spin" />
-        ) : (
-          <Icon size={16} />
-        )
-      }
+      icon={running ? <Spinner size={12} /> : <Icon size={16} />}
     >
       {words.parts.map((part, index) => {
         const file = part.code
@@ -2324,7 +2318,7 @@ function WorkingLine({
       {spinner && (
         // In the step rows' 16px icon box, so the words start where theirs do.
         <span className="chat-row-icon" aria-hidden="true">
-          <LoaderCircle size={12} className="chat-spin" />
+          <Spinner size={12} />
         </span>
       )}
       <Words shimmer={spinner}>
@@ -2451,8 +2445,11 @@ export function EarlierMessages({
         {history.loading ? "Loading earlier messages…" : ""}
       </div>
       {history.loading && (
-        <div className="chat-history-loading" aria-hidden="true">
-          <LoaderCircle size={20} className="chat-spin text-muted-foreground" />
+        <div
+          className="chat-history-loading text-muted-foreground"
+          aria-hidden="true"
+        >
+          <Spinner size={20} />
         </div>
       )}
       {history.error && (
@@ -2619,6 +2616,7 @@ export function Transcript({
     () => JSON.parse(linksKey) as { links: LinkedRecord[]; trashed: string[] },
     [linksKey],
   );
+  const visible = useContext(ChatPresentationVisible);
   const arrivals = useArrivals(
     chat.id,
     parts.flatMap((part) =>
@@ -2631,7 +2629,7 @@ export function Transcript({
           ? [part.item.id]
           : [],
     ),
-    chat.catching_up,
+    chat.catching_up || !visible,
   );
   // Only sub-agents run after the reply: the strip is the live signal, not a working line.
   const turnOn = turnRuns(chat);

@@ -34,8 +34,8 @@ use crate::background_task_output::{self, Source as OutputSource, TaskOutput};
 use crate::chat_reports::{self, HarnessOptionsView, SettingChangeView};
 use crate::chat_view::HarnessFound;
 use crate::chat_view::{
-    self, ChatState, FreshHistory, Item, LinkedRecord, ProjectRef, Queued, Summary, Surroundings,
-    Tracker, harness_name,
+    self, ChatState, FreshHistory, Item, LinkedRecord, OlderSteps, ProjectRef, Queued, Summary,
+    Surroundings, Tracker, harness_name,
 };
 use crate::command_dispatch::blocking;
 use crate::folder_probe;
@@ -847,7 +847,11 @@ fn linked_ticket(
     title: String,
 ) -> Result<LinkedRecord, ticketd_core::Error> {
     Ok(LinkedRecord::Ticket {
-        status: status_name(workspace.show_ticket(&reference)?.status)?,
+        status: workspace
+            .ticket_status_of(&id)?
+            .map(status_name)
+            .transpose()?
+            .unwrap_or_default(),
         id,
         reference,
         title,
@@ -1282,12 +1286,44 @@ struct View {
     /// Last known Workspace data, also used to project live state during contention.
     around: Surroundings,
     around_stale: bool,
+    saving: Saving,
+}
+
+/// A save shorter than this is not told: the view would show nothing for it.
+const SLOW_SAVE: Duration = Duration::from_millis(300);
+
+/// Whether a save has lasted long enough to tell the view. A save that never ends, such as
+/// one that fails, becomes slow once.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Saving {
+    No,
+    Since(Instant),
+    Slow,
+}
+
+impl Saving {
+    fn now(self, saving: bool) -> Self {
+        match self {
+            _ if !saving => Self::No,
+            Self::No => Self::Since(Instant::now()),
+            same => same,
+        }
+    }
+
+    /// When the save becomes slow, unless it already is.
+    fn slow_at(self) -> Option<Instant> {
+        match self {
+            Self::Since(began) => Some(began + SLOW_SAVE),
+            Self::No | Self::Slow => None,
+        }
+    }
 }
 
 /// The overview's rows as last built, kept between wakes.
 #[derive(Default)]
 struct BuiltRows {
-    /// The change sequence they were built at.
+    /// The workspace and the change sequence they were built at.
+    workspace: String,
     sequence: i64,
     projects: Arc<Vec<Project>>,
     rows: HashMap<String, BuiltRow>,
@@ -1298,6 +1334,21 @@ struct BuiltRow {
     live: ChatLive,
     checked: Option<String>,
     summary: Summary,
+}
+
+/// What each Chat's latest history says for its row, kept until the Chat is written again.
+/// What a row takes from outside its Chat, such as a linked ticket's status, is not here.
+#[derive(Default)]
+struct RowHistories {
+    /// The workspace and the change sequence the kept histories are current at.
+    workspace: String,
+    sequence: i64,
+    kept: HashMap<String, Arc<RowHistory>>,
+}
+
+struct RowHistory {
+    tracker: Tracker,
+    latest_turn: Option<String>,
 }
 
 #[derive(Default)]
@@ -1356,6 +1407,7 @@ pub struct Chats {
     /// Signals the desktop harness usage scheduler when focus or host state moves.
     usage_wake: watch::Sender<u64>,
     built_rows: Mutex<BuiltRows>,
+    row_histories: Mutex<RowHistories>,
     projects: watch::Sender<Arc<Vec<Project>>>,
     /// How often this service borrowed the workspace, for tests that bound it.
     #[cfg(test)]
@@ -1363,6 +1415,9 @@ pub struct Chats {
     /// How many list rows were built from history.
     #[cfg(test)]
     rows_built: AtomicU64,
+    /// How many Chat histories were read from SQLite to build list rows.
+    #[cfg(test)]
+    row_histories_read: AtomicU64,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -1435,11 +1490,14 @@ impl Chats {
             live_profiles: Mutex::default(),
             usage_wake: watch::channel(0).0,
             built_rows: Mutex::default(),
+            row_histories: Mutex::default(),
             projects: watch::channel(Arc::new(Vec::new())).0,
             #[cfg(test)]
             workspace_uses: AtomicU64::new(0),
             #[cfg(test)]
             rows_built: AtomicU64::new(0),
+            #[cfg(test)]
+            row_histories_read: AtomicU64::new(0),
         })
     }
 
@@ -1621,7 +1679,6 @@ impl Chats {
         // Views read a new snapshot: their cursors belong to the replaced records.
         lock(&self.feeds).clear();
         lock(&self.checked).clear();
-        *lock(&self.built_rows) = BuiltRows::default();
         reconciled
     }
 
@@ -1986,7 +2043,55 @@ impl Chats {
         Ok(summaries)
     }
 
-    /// One Chat's list row, read from its latest history.
+    fn row_history(&self, workspace: &Workspace, chat_id: &str) -> Outcome<Arc<RowHistory>> {
+        // Read first: a write after it is caught by the next call.
+        let (generation, sequence) = workspace.chat_change_cursor()?;
+        {
+            let mut histories = lock(&self.row_histories);
+            if histories.workspace != generation {
+                *histories = RowHistories {
+                    workspace: generation.clone(),
+                    sequence,
+                    kept: HashMap::new(),
+                };
+            } else if histories.sequence < sequence {
+                if !histories.kept.is_empty() {
+                    for (changed, _) in workspace.chats_changed_since(histories.sequence)? {
+                        histories.kept.remove(&changed);
+                    }
+                }
+                histories.sequence = sequence;
+            }
+            if let Some(kept) = histories.kept.get(chat_id) {
+                return Ok(kept.clone());
+            }
+        }
+        #[cfg(test)]
+        self.row_histories_read.fetch_add(1, Ordering::SeqCst);
+        let snapshot = workspace.chat_snapshot(chat_id, SUMMARY_ITEMS)?;
+        // The sub-agents too: a row names the one that asks for approval.
+        let mut tracker = Tracker::from_snapshot(&snapshot.items, &snapshot.sub_agents)
+            .with_background_tasks(&snapshot.background_tasks);
+        // A long turn's own record can lie outside the window; the row still says it.
+        let turn = workspace.chat_latest_turn(chat_id)?;
+        let latest_turn = turn.as_ref().map(|turn| turn.id.clone());
+        if let Some(turn) = turn {
+            tracker.note(&ChatItem::Turn(turn));
+        }
+        tracker.release_for_row();
+        let history = Arc::new(RowHistory {
+            tracker,
+            latest_turn,
+        });
+        let mut histories = lock(&self.row_histories);
+        // Another pass may have moved on while this history was read.
+        if histories.workspace == generation && histories.sequence == sequence {
+            histories.kept.insert(chat_id.to_owned(), history.clone());
+        }
+        Ok(history)
+    }
+
+    /// One Chat's list row: its latest history, with what is outside the Chat read fresh.
     fn summary(
         &self,
         workspace: &Workspace,
@@ -1996,23 +2101,16 @@ impl Chats {
     ) -> Outcome<Summary> {
         #[cfg(test)]
         self.rows_built.fetch_add(1, Ordering::SeqCst);
-        let snapshot = workspace.chat_snapshot(&chat.id, SUMMARY_ITEMS)?;
-        // The sub-agents too: a row names the one that asks for approval.
-        let mut tracker = Tracker::from_snapshot(&snapshot.items, &snapshot.sub_agents)
-            .with_background_tasks(&snapshot.background_tasks);
+        let history = self.row_history(workspace, &chat.id)?;
+        let mut tracker = std::borrow::Cow::Borrowed(&history.tracker);
         // A request still waiting keeps its asker, however much history came after it.
-        for request in live_requests_outside(workspace, &chat.id, live, &snapshot.items)? {
-            tracker.note(&request);
+        for request in live_requests_outside(workspace, &chat.id, live, &[])? {
+            tracker.to_mut().note(&request);
         }
-        // A long turn's own record can lie outside the window; the row still says it.
-        let turn = workspace.chat_latest_turn(&chat.id)?;
-        let tracked_main_turn = match &turn {
-            Some(turn) => workspace.main_turn_has_ticket_work(&chat.id, &turn.id)?,
+        let tracked_main_turn = match &history.latest_turn {
+            Some(turn) => workspace.main_turn_has_ticket_work(&chat.id, turn)?,
             None => false,
         };
-        if let Some(turn) = turn {
-            tracker.note(&ChatItem::Turn(turn));
-        }
         let mut summary = chat_view::summary(
             chat,
             live,
@@ -2048,12 +2146,17 @@ impl Chats {
         let projects = self.projects.borrow().clone();
         let projects_changed = !Arc::ptr_eq(&built.projects, &projects);
         // Read first: a write after it is caught by the next call.
-        let sequence = workspace.chat_change_sequence()?;
-        let changed: HashSet<String> = workspace
-            .chats_changed_since(built.sequence)?
-            .into_iter()
-            .map(|(chat_id, _)| chat_id)
-            .collect();
+        let (generation, sequence) = workspace.chat_change_cursor()?;
+        if built.workspace != generation {
+            built.rows.clear();
+        }
+        // With no row kept there is none to drop.
+        let changed: HashSet<String> = if built.rows.is_empty() {
+            HashSet::new()
+        } else {
+            let changed = workspace.chats_changed_since(built.sequence)?;
+            changed.into_iter().map(|(chat_id, _)| chat_id).collect()
+        };
         let users = folder_users(&workspace)?;
         let trashed = workspace.list_chats(ChatListFilter::Trashed)?;
         let mut kept = HashMap::new();
@@ -2086,6 +2189,7 @@ impl Chats {
         let rows = users.iter().map(&mut row).collect::<Outcome<Vec<_>>>()?;
         let trashed = trashed.iter().map(&mut row).collect::<Outcome<Vec<_>>>()?;
         *built = BuiltRows {
+            workspace: generation,
             sequence,
             projects,
             rows: kept,
@@ -2723,7 +2827,10 @@ impl Chats {
             view.around = around;
             view.around_stale = false;
         }
-        chat_view::chat_state(&view.chat, &view.live, &view.tracker, &view.around)
+        view.tracker.tally_steps(&view.chat);
+        let mut state = chat_view::chat_state(&view.chat, &view.live, &view.tracker, &view.around);
+        state.saving_history &= view.saving == Saving::Slow;
+        state
     }
 
     /// Attaches a view: a snapshot now, then every change after it through `sink`,
@@ -2760,15 +2867,10 @@ impl Chats {
             Err(failure) => return Err(failure.clone()),
         };
         let around_stale = stored.is_none();
-        // Older sub-agent tools are a Workspace read; a busy Workspace leaves them for the
-        // next view refresh rather than blocking the live attach.
-        if let (Some(workspace), Some(before)) = (
-            stored,
-            history_start.filter(|_| !attached.snapshot.sub_agents.is_empty()),
-        ) {
-            tracker.older_sub_agent_tools =
-                workspace.chat_sub_agent_tools_before(chat_id, before)?;
-        }
+        // The Steps sub-agents ran before this history only add to counts, so the feed reads
+        // them once the view has its answer.
+        tracker.steps_unread_before = history_start
+            .filter(|_| attached.snapshot.earlier && !attached.snapshot.sub_agents.is_empty());
         let around = if let Some(workspace) = stored {
             let mut around = surroundings(
                 workspace,
@@ -2849,7 +2951,10 @@ impl Chats {
             chat.seen_through = updated.seen_through;
             chat.marked_unread = updated.marked_unread;
         }
-        let state = chat_view::chat_state(&chat, &attached.live, &tracker, &around);
+        tracker.tally_steps(&chat);
+        let mut state = chat_view::chat_state(&chat, &attached.live, &tracker, &around);
+        let saving = Saving::No.now(attached.live.saving);
+        state.saving_history = false;
         let view = View {
             id,
             chat,
@@ -2869,6 +2974,7 @@ impl Chats {
             sent,
             around,
             around_stale,
+            saving,
         };
         let chats = self.clone();
         tokio::spawn(async move {
@@ -2980,7 +3086,8 @@ impl Chats {
         // projection context from records already held by the view, plus that page.
         let mut all: Vec<_> = view.records.values().collect();
         all.sort_unstable_by_key(|record| (record.position(), record.id()));
-        view.tracker.include_earlier(all, view.history_start);
+        let start_at = view.history_start;
+        view.tracker.include_earlier(all, start_at);
         let fresh = self.fresh(&view.chat.id);
         let mut lent = None;
         let items: Vec<_> = prefix
@@ -3052,8 +3159,55 @@ impl Chats {
         lock(&self.feeds).retain(|_, feed| feed.chat_id != chat_id);
     }
 
+    /// The Steps sub-agents ran before a position. Only counts wait for them, so a
+    /// Workspace that cannot be read now is asked again.
+    async fn older_steps(self: &Arc<Self>, chat: Chat, before: i64) -> OlderSteps {
+        let mut logged_failure = false;
+        loop {
+            let (chats, chat_copy) = (Arc::clone(self), chat.clone());
+            let read = blocking(move || -> Outcome<_> {
+                let tools = chats
+                    .workspace()?
+                    .chat_sub_agent_tools_before(&chat_copy.id, before)?;
+                Ok(OlderSteps::read(tools, &chat_copy))
+            });
+            match read.await {
+                Ok(Ok(steps)) => {
+                    if logged_failure {
+                        tracing::info!(
+                            chat_id = %chat.id,
+                            "reading older sub-agent step counts recovered"
+                        );
+                    }
+                    return steps;
+                }
+                Ok(Err(failure)) => {
+                    if !logged_failure {
+                        tracing::warn!(
+                            chat_id = %chat.id,
+                            error_kind = failure.code,
+                            "reading older sub-agent step counts failed; retrying"
+                        );
+                        logged_failure = true;
+                    }
+                    tokio::time::sleep(SEEN_RETRY_INTERVAL).await;
+                }
+                Err(join_error) => {
+                    let panicked =
+                        matches!(join_error, tauri::Error::JoinError(err) if err.is_panic());
+                    tracing::error!(
+                        chat_id = %chat.id,
+                        panicked,
+                        "reading older sub-agent step counts stopped; counts stay unknown"
+                    );
+                    return std::future::pending().await;
+                }
+            }
+        }
+    }
+
     async fn feed(
-        &self,
+        self: &Arc<Self>,
         mut view: View,
         mut subscription: Subscription,
         mut projects: watch::Receiver<Arc<Vec<Project>>>,
@@ -3069,14 +3223,21 @@ impl Chats {
         let mut retry_seen =
             tokio::time::interval_at(Instant::now() + SEEN_RETRY_INTERVAL, SEEN_RETRY_INTERVAL);
         retry_seen.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // Waited for only while some are unread.
+        let unread_before = view.tracker.steps_unread_before.unwrap_or_default();
+        let older_steps = self.older_steps(view.chat.clone(), unread_before);
+        tokio::pin!(older_steps);
         loop {
             enum Update {
                 Chat(Option<ChatUpdate>),
                 Projects,
                 Workspace,
                 Earlier(EarlierPage),
+                OlderSteps(OlderSteps),
+                SlowSave,
             }
             let pending = *view.seen_retry.borrow();
+            let slow_save = view.saving.slow_at();
             let update = tokio::select! {
                 update = subscription.next() => Update::Chat(update),
                 Ok(()) = projects.changed() => Update::Projects,
@@ -3084,6 +3245,10 @@ impl Chats {
                 // Closed by the view (nobody is listening) or asked to resync.
                 _ = &mut resynced => Update::Chat(None),
                 Some(page) = earlier.recv() => Update::Earlier(page),
+                steps = &mut older_steps, if view.tracker.steps_unread_before.is_some() =>
+                    Update::OlderSteps(steps),
+                () = async { tokio::time::sleep_until(slow_save.unwrap_or_else(Instant::now)).await },
+                    if slow_save.is_some() => Update::SlowSave,
                 Ok(()) = view.seen_retry.changed() => {
                     retry_seen.reset();
                     continue;
@@ -3127,6 +3292,15 @@ impl Chats {
                 Update::Projects => {
                     let projects = projects.borrow_and_update().clone();
                     refresh_project_surroundings(&mut view.around, &view.chat, &projects);
+                    Vec::new()
+                }
+                Update::SlowSave => {
+                    view.saving = Saving::Slow;
+                    Vec::new()
+                }
+                Update::OlderSteps(steps) => {
+                    let start = view.history_start;
+                    view.tracker.include_older_steps(steps, start);
                     Vec::new()
                 }
                 Update::Workspace => {
@@ -3273,6 +3447,7 @@ impl Chats {
                 }
                 Update::Chat(Some(ChatUpdate::Live(live))) => {
                     let before = std::mem::replace(&mut view.live, *live);
+                    view.saving = view.saving.now(view.live.saving);
                     // Codex reports its context after every model call, stamped with the
                     // time; nothing the records show depends on it.
                     let context_only = before != view.live

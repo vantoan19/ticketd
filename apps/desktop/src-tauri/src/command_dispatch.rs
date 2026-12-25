@@ -74,7 +74,30 @@ const COMMAND_FAMILIES: &[CommandFamily] = &[
 ];
 
 pub(super) fn invoke_handler() -> impl Fn(Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
-    dispatch(COMMAND_FAMILIES)
+    #[cfg(feature = "perf-lab")]
+    {
+        let base = dispatch(COMMAND_FAMILIES);
+        let perf: fn(Invoke<tauri::Wry>) -> bool =
+            tauri::generate_handler![crate::perf_agent::perf_agent];
+        move |invoke| {
+            if invoke.message.command() == "perf_agent" {
+                if !is_trusted_ipc_webview(invoke.message.webview().label())
+                    || !window_may_call(invoke.message.webview().label(), "perf_agent")
+                {
+                    invoke
+                        .resolver
+                        .reject("This window may not call that command.");
+                    return true;
+                }
+                return perf(invoke);
+            }
+            base(invoke)
+        }
+    }
+    #[cfg(not(feature = "perf-lab"))]
+    {
+        dispatch(COMMAND_FAMILIES)
+    }
 }
 
 /// Run blocking desktop work without occupying the async executor.
@@ -326,6 +349,24 @@ mod tests {
                 registered.contains(name),
                 "{name} is not a registered command"
             );
+        }
+    }
+
+    #[test]
+    fn perf_agent_command_is_excluded_from_default_builds() {
+        let registered: Vec<&str> = COMMAND_FAMILIES
+            .iter()
+            .flat_map(|(names, _)| names.iter().map(|&(name, _)| name))
+            .collect();
+        assert!(!registered.contains(&"perf_agent"));
+        #[cfg(not(feature = "perf-lab"))]
+        {
+            const { assert!(!cfg!(feature = "perf-lab")) };
+        }
+        #[cfg(feature = "perf-lab")]
+        {
+            assert!(window_may_call("main", "perf_agent"));
+            assert!(!window_may_call("scratch-browser-1", "perf_agent"));
         }
     }
 }

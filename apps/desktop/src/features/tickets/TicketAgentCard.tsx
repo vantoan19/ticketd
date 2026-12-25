@@ -8,7 +8,8 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
-import { ArrowUpRight, History, LoaderCircle, X } from "@/lib/icons";
+import { ArrowUpRight, History, X } from "@/lib/icons";
+import { Spinner } from "@/components/ui/spinner";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";
@@ -24,7 +25,7 @@ import {
 } from "@/features/chats/client";
 import { stepWords } from "@/features/chats/model";
 import { agentName, type TicketAgent } from "@/features/chats/ticket-agents";
-import { useChat, useChatFeature } from "@/features/chats/use-chats";
+import { useChat, useChatRequests } from "@/features/chats/use-chats";
 import type { LatestUpdate } from "@/lib/api/progress";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { Elapsed, TicketAgentsLabel } from "./TicketAgentsLabel";
@@ -221,7 +222,7 @@ function CompactReviewRibbon({
   onOpenUpdate: (id: string) => void;
   onDismiss: (id: string) => Promise<void>;
 }) {
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const [dismissing, setDismissing] = useState<string | null>(null);
   async function dismiss(id: string) {
     setDismissing(id);
@@ -260,10 +261,7 @@ function CompactReviewRibbon({
               {interrupted ? (
                 <StatusDot tone="attention" size={6} />
               ) : (
-                <LoaderCircle
-                  className="size-3 shrink-0 motion-safe:animate-spin"
-                  aria-hidden="true"
-                />
+                <Spinner size={12} aria-hidden="true" />
               )}
               <span className="ticket-review-ribbon-who">
                 {agentName(tracked)}
@@ -360,10 +358,7 @@ function CompactReviewRibbon({
           aria-atomic="true"
           className="ticket-review-ribbon-main"
         >
-          <LoaderCircle
-            className="size-3 shrink-0 motion-safe:animate-spin"
-            aria-hidden="true"
-          />
+          <Spinner size={12} aria-hidden="true" />
           {first ? (
             <TicketAgentsLabel
               agents={state.agents}
@@ -418,7 +413,7 @@ function TrackedWork({
   onOpenUpdate: (id: string) => void;
   onDismiss: (id: string) => Promise<void>;
 }) {
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const [dismissing, setDismissing] = useState<string | null>(null);
   const interrupted = work.state === "interrupted";
   async function dismiss(id: string) {
@@ -442,12 +437,7 @@ function TrackedWork({
               <Time value={agent.started_at} />
             </span>
             <span className="ticket-decision-line ticket-work-trailing">
-              {!interrupted && (
-                <LoaderCircle
-                  className="size-3 motion-safe:animate-spin"
-                  aria-hidden="true"
-                />
-              )}
+              {!interrupted && <Spinner size={12} aria-hidden="true" />}
               {interrupted ? "Interrupted" : "Working"}
             </span>
           </div>

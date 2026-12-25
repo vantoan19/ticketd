@@ -19,7 +19,7 @@ import {
   startPick,
 } from "@/features/chats/harness-selection";
 import { HarnessMark } from "@/features/chats/HarnessMark";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import {
   useAgentChecks,
   useHarnessOptions,
@@ -396,7 +396,7 @@ function CodexChatStart({
 }
 
 function OpenNewChat({ harnessId }: { harnessId: string }) {
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   return (
     <Button
       type="button"

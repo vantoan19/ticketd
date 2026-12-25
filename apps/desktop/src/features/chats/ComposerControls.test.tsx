@@ -607,7 +607,7 @@ test("HarnessPicker shows stale cold-paint copy, warning/limit trigger badges, a
   expect(
     screen
       .getByRole("button", { name: "Refresh models" })
-      .querySelector(".chat-spin"),
+      .querySelector(".ui-spin"),
   ).not.toBeNull();
   // Model selection stays non-blocking while stale confirming runs.
   fireEvent.click(screen.getByRole("radio", { name: "Sonnet 5.6" }));

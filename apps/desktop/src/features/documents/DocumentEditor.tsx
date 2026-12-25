@@ -82,7 +82,13 @@ import { DocumentPicker } from "@/features/tickets/DocumentPicker";
 import { SavedItemTagPicker } from "@/features/tags/SavedItemTagPicker";
 import { useLibraryTagDisplay } from "@/features/tags/library-tags";
 import { useSavedItemTagGroupChange } from "@/features/tags/saved-item-tag-group-change";
-import { skip, updateRead, useRead, useWrote } from "@/lib/workspace-reads";
+import {
+  skip,
+  updateRead,
+  useRead,
+  useVisible,
+  useWrote,
+} from "@/lib/workspace-reads";
 import { documentLinkMarkdown } from "./document-link";
 import { documentRowRead } from "./document-row-read";
 import { documents, type Document, type DocumentSummary } from "./api";
@@ -92,8 +98,8 @@ import { readingMinutes } from "./reading-time";
 import { DocumentDetails } from "./DocumentDetails";
 import { FirstFew, LinkedItems } from "./DocumentLinked";
 import {
+  useLatchedWorkspaceChange,
   useOnWorkspaceChange,
-  useWorkspaceChange,
 } from "@/lib/workspace-change";
 import { DocumentNavigation, PlanNavigation } from "./navigation";
 import { z } from "zod";
@@ -431,8 +437,10 @@ function RecoveredDocumentEditor({
   const [recovered] = useState(() =>
     recovery.read(recoveryOwner, recoverySchema),
   );
-  // Referenced tickets shown inside the Document (their Trash state) follow workspace changes.
-  const workspaceRevision = useWorkspaceChange();
+  // Referenced tickets shown inside the Document (their Trash state) follow workspace changes while shown.
+  const visible = useVisible();
+  const followWorkspace = active && visible;
+  const workspaceRevision = useLatchedWorkspaceChange(followWorkspace);
   const [focusRequest, setFocusRequest] = useState(0);
   const refocusEditor = () => setFocusRequest((value) => value + 1);
   const [writing, setWriting] = useState(capture || recovered !== null);

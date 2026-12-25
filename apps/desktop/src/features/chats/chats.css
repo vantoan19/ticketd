@@ -311,7 +311,7 @@
   align-items: center;
 }
 .chat-status > [data-slot="status-dot"],
-.chat-status > svg {
+.chat-status > :is(svg, .ui-spin) {
   flex: none;
   margin-right: 6px;
 }
@@ -1461,7 +1461,7 @@ button.web-source-pill {
   height: 48px;
   padding: 0 8px 0 12px;
 }
-.chat-attachments > li > svg {
+.chat-attachments > li > :is(svg, .ui-spin) {
   flex: none;
   width: 16px;
   height: 16px;
@@ -2145,7 +2145,7 @@ button.web-source-pill {
   width: 14px;
   height: 14px;
 }
-.chat-tray-whisper .chat-plan-pill-icon > svg {
+.chat-tray-whisper .chat-plan-pill-icon svg {
   width: 14px;
   height: 14px;
 }
@@ -4203,13 +4203,13 @@ button.web-source-pill {
   height: 16px;
 }
 
-[data-chat-rail] .rail-row-icon > svg {
+[data-chat-rail] .rail-row-icon svg {
   display: block;
   width: 14px;
   height: 14px;
 }
 
-[data-chat-rail] .rail-list .rail-row-icon > svg {
+[data-chat-rail] .rail-list .rail-row-icon svg {
   width: 16px;
   height: 16px;
 }
@@ -4619,7 +4619,7 @@ button.web-source-pill {
   margin-left: 0;
 }
 
-.chat-pane[data-width~="max-460"] .chat-head-status > span {
+.chat-pane[data-width~="max-460"] .chat-head-status > span:not(.ui-spin) {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -4627,9 +4627,7 @@ button.web-source-pill {
   clip-path: inset(50%);
 }
 
-.chat-head-status > svg {
-  width: 12px;
-  height: 12px;
+.chat-head-status > .ui-spin {
   color: var(--muted-foreground);
 }
 

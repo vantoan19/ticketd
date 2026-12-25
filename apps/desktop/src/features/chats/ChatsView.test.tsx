@@ -4387,7 +4387,7 @@ test("while a turn runs its steps show as they start, and the working line only 
   noButton(/Worked/);
   const running = button("Running npm test");
   expect(running.textContent).toBe("Running npm test · 12s");
-  expect(running.querySelector(".chat-spin")).toBeTruthy();
+  expect(running.querySelector(".ui-spin")).toBeTruthy();
   expect(working()).toBeUndefined();
   act(() =>
     client.push(
@@ -7322,7 +7322,7 @@ test("a change held for the turn's end shows the new value with a clock, never s
   );
   const trigger = button("Codex, model Sonnet 5, from your next message");
   expect(trigger.textContent).toBe("Sonnet 5");
-  expect(trigger.querySelector(".chat-spin")).toBeNull();
+  expect(trigger.querySelector(".ui-spin")).toBeNull();
   // Marked by a clock, not by words beside the trigger (CH-19).
   expect(trigger.querySelector(".chat-control-held")).not.toBeNull();
   expect(screen.queryByText(/from your next message/i)).toBeNull();
@@ -7983,7 +7983,7 @@ test("between steps, while words stream, the one live line says Writing", async 
   expect(working()).toMatch(/^Writing/);
   // Its clock counts from when it appeared, not from the turn's start.
   expect(working()).not.toMatch(/for/);
-  expect(document.querySelectorAll(".chat-scroll .chat-spin")).toHaveLength(1);
+  expect(document.querySelectorAll(".chat-scroll .ui-spin")).toHaveLength(1);
 });
 
 test("New Chat resolves the first-message guide again as Project links change", async () => {
@@ -8456,7 +8456,7 @@ test("opening a Chat shows its known title and a quiet centered spinner until it
   const opening = screen.getByRole("status", { name: "Opening the Chat" });
   expect(opening.getAttribute("aria-busy")).toBe("true");
   expect(within(opening).getByText("Opening the Chat…")).toBeTruthy();
-  expect(opening.querySelector(".chat-spin")).not.toBeNull();
+  expect(opening.querySelector(".ui-spin")).not.toBeNull();
 
   await act(async () => reading.resolve(snapshot));
 

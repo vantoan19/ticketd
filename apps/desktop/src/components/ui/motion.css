@@ -73,29 +73,62 @@
   }
 }
 
-/* Shimmer: a band lighter than the words travels through them. It is the
-   text's own colour mixed toward white, so it reads lighter in both themes
-   whatever the text colour (a fixed grey was darker than the text in dark). */
+/* Spinner: 36 steps a turn, so the screen is drawn again 36 times a second, not at its full rate. */
+.ui-spin {
+  display: inline-flex;
+  flex: none;
+  will-change: transform;
+  animation: ui-spin var(--dur-spin) steps(36) infinite;
+}
+@keyframes ui-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Shimmer: a band lighter than the words travels through them. A window with soft
+   edges slides across while the lit copy inside it slides back by as much, so the
+   words stay still. Both are transforms, which the browser moves without drawing the
+   page again. The light is the text's own colour mixed toward white, so it reads
+   lighter in both themes whatever the text colour. */
 .ui-shimmer {
-  background: linear-gradient(
+  --shimmer-light: color-mix(in srgb, currentcolor, white 60%);
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  overflow: clip;
+  vertical-align: bottom;
+}
+.ui-shimmer-window,
+.ui-shimmer-window::before {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  will-change: transform;
+}
+.ui-shimmer-window {
+  pointer-events: none;
+  user-select: none;
+  /* Where it rests when nothing moves it: outside the words. */
+  transform: translateX(-150%);
+  mask-image: linear-gradient(
     90deg,
-    currentcolor 0%,
-    currentcolor 40%,
-    color-mix(in srgb, currentcolor, white 60%) 50%,
-    currentcolor 60%,
-    currentcolor 100%
+    transparent 25%,
+    black 50%,
+    transparent 75%
   );
-  background-size: 250% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: ui-shimmer var(--dur-shimmer) linear infinite;
+  animation: ui-shimmer var(--dur-shimmer) steps(45) infinite;
+}
+.ui-shimmer-window::before {
+  content: attr(data-words);
+  color: var(--shimmer-light);
+  animation: ui-shimmer var(--dur-shimmer) steps(45) infinite reverse;
 }
 @keyframes ui-shimmer {
   from {
-    background-position: 150% 0;
+    transform: translateX(-150%);
   }
   to {
-    background-position: -50% 0;
+    transform: translateX(150%);
   }
 }

@@ -20,8 +20,8 @@ type Known = { chatId: string; known: Set<string>; fresh: Set<string> };
 
 /**
  * Keys the transcript has shown so far, told apart into history and arrivals.
- * `replaying` is true while the host replays history: everything is known, and
- * nothing is an arrival.
+ * `replaying` is true while the host replays history, and for what was missed while
+ * the Chat was hidden: everything is known, and nothing is an arrival.
  */
 export function useArrivals(
   chatId: string,

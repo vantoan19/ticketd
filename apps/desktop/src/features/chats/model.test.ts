@@ -1,15 +1,18 @@
 import { expect, test, vi } from "vitest";
-import type {
-  ChatSnapshot,
-  ChatStatus,
-  LinkedRecord,
-  RecordChange,
-  Step,
-  TranscriptItem,
+import {
+  subAgentSchema,
+  type ChatSnapshot,
+  type ChatStatus,
+  type LinkedRecord,
+  type RecordChange,
+  type Step,
+  type SubAgent,
+  type TranscriptItem,
 } from "@/features/chats/client";
 import {
   applyChange,
   firstLinks,
+  reopened,
   firstNew,
   markerText,
   orderedLinks,
@@ -76,6 +79,75 @@ test("an item change replaces the item with the same id and appends a new one", 
     "u2",
   ]);
   expect((next as ChatSnapshot).items[0]).toMatchObject({ text: "Done." });
+});
+
+test("a chat state change keeps unchanged nested fields reference-stable", () => {
+  const before = snapshot();
+  const base = {
+    ...before,
+    chat: {
+      ...before.chat,
+      links: [
+        {
+          kind: "ticket" as const,
+          id: "t1",
+          reference: "T-1",
+          title: "Ticket one",
+          status: "In progress",
+        },
+      ],
+      sub_agents: [
+        subAgentSchema.parse({
+          id: "a1",
+          title: "Researcher",
+          status: "completed",
+          started_at: at,
+          steps_count: 3,
+          files_changed: 1,
+        }),
+      ],
+    },
+  };
+  const incoming = structuredClone(base.chat);
+  incoming.title = "Renamed";
+  const next = applyChange(base, {
+    seq: base.cursor + 1,
+    kind: "chat",
+    chat: incoming,
+  });
+  expect(next).not.toBe("resync");
+  const updated = next as ChatSnapshot;
+  expect(updated.chat.title).toBe("Renamed");
+  expect(updated.chat.links).toBe(base.chat.links);
+  expect(updated.chat.sub_agents).toBe(base.chat.sub_agents);
+  expect(updated.chat.folder).toBe(base.chat.folder);
+  expect(updated.chat.harness).toBe(base.chat.harness);
+});
+
+test("a reopened Chat keeps the sub-agent counts on show until they are counted again", () => {
+  const agent = (id: string, steps_count?: number, files_changed?: number) =>
+    subAgentSchema.parse({
+      id,
+      title: id,
+      status: "completed",
+      started_at: at,
+      ...(steps_count !== undefined && { steps_count }),
+      ...(files_changed !== undefined && { files_changed }),
+    });
+  const chat = (...sub_agents: SubAgent[]): ChatSnapshot => ({
+    chat: { ...chatState({ id: "c1", title: "Limiter" }), sub_agents },
+    items: [],
+    cursor: 9,
+  });
+  const counts = reopened(
+    chat(agent("early", 12, 3), agent("late", 4, 1)),
+    chat(agent("early"), agent("late", 5, 2), agent("new")),
+  ).chat.sub_agents.map((item) => [item.steps_count, item.files_changed]);
+  expect(counts).toEqual([
+    [12, 3],
+    [5, 2],
+    [undefined, undefined],
+  ]);
 });
 
 test("a gap in the sequence, or a resync marker, asks for a fresh snapshot", () => {
@@ -680,19 +752,29 @@ test("a usage limit says when it resets, or says that the provider did not", () 
   );
 });
 
-test("CH-34: a reset time reads in the computer's own clock, as message times do", () => {
+test("CH-34: a reset time reads in the computer's own clock, as message times do", async () => {
+  const at = new Date(2026, 10, 12, 15, 0).getTime() / 1000;
+  const day = shortDay(at);
   // A computer set to a 24-hour clock: only the default locale says 15:00.
-  const clock = vi
-    .spyOn(Date.prototype, "toLocaleTimeString")
-    .mockImplementation(function (this: Date, locale) {
-      return locale === undefined ? "15:00" : "3:00 PM";
-    });
+  const Real = Intl.DateTimeFormat;
+  const clock = vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function (
+    locale,
+    options,
+  ) {
+    if (!options?.hour) return new Real(locale, options);
+    return { format: () => (locale === undefined ? "15:00" : "3:00 PM") };
+  } as typeof Intl.DateTimeFormat);
+  vi.resetModules(); // formatters are kept once made
   try {
-    const at = new Date(2026, 10, 12, 15, 0).getTime() / 1000;
-    const told = noticeOf({ kind: "usage_limit", resets_at: at }).body;
-    expect(told).toContain(`resets on ${shortDay(at)} at 15:00.`);
+    const { problemNotice: notice } = await import("./model");
+    const told = notice(
+      hostProblem({ kind: "usage_limit", resets_at: at }, "Codex"),
+      "Codex",
+    ).body;
+    expect(told).toContain(`resets on ${day} at 15:00.`);
   } finally {
     clock.mockRestore();
+    vi.resetModules();
   }
 });
 

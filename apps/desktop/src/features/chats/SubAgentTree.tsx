@@ -7,13 +7,8 @@ import {
   type SetStateAction,
 } from "react";
 import { flushSync } from "react-dom";
-import {
-  Bot,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  LoaderCircle,
-} from "@/lib/icons";
+import { Bot, Check, ChevronDown, ChevronRight } from "@/lib/icons";
+import { Spinner } from "@/components/ui/spinner";
 import { RadioGroup } from "radix-ui";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -294,7 +289,7 @@ function Branch({
             {review ? (
               <StatusDot tone="attention" size={6} />
             ) : agent.status === "running" ? (
-              <LoaderCircle className="chat-spin" aria-hidden />
+              <Spinner aria-hidden />
             ) : agent.status === "completed" ? (
               <Check aria-hidden />
             ) : (
@@ -592,7 +587,7 @@ export function SubAgentTree({
             >
               <span className="rail-row-icon" aria-hidden="true">
                 {working ? (
-                  <LoaderCircle className="chat-spin" aria-hidden />
+                  <Spinner aria-hidden />
                 ) : (
                   <HarnessMark
                     harness={chat.harness.id}

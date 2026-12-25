@@ -25,7 +25,17 @@ workspace = true
 [build-dependencies]
 tauri-build.workspace = true
 
+[features]
+# Opt-in local speed-scene harness: scripted agent + strict isolation. Never enabled by
+# default and blocked in release builds unless `--cfg ticketd_perf_lab` is passed.
+perf-lab = [
+    "dep:ticketd-test-support",
+    "ticketd-core/perf-lab",
+    "ticketd-chat-host/perf-lab",
+]
+
 [dependencies]
+ticketd-test-support = { workspace = true, features = ["chat"], optional = true }
 tauri.workspace = true
 tauri-plugin-opener.workspace = true
 tauri-plugin-dialog.workspace = true

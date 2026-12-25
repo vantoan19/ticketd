@@ -38,13 +38,13 @@ import {
   ChevronDown,
   Folder,
   GitBranch,
-  LoaderCircle,
   UserRound,
   RefreshCw,
 } from "@/lib/icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { Spinner } from "@/components/ui/spinner";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -1452,10 +1452,7 @@ export function NewChat({
                     onClick={recheckHarnesses}
                   >
                     {checks.forcing ? (
-                      <LoaderCircle
-                        aria-hidden
-                        className="motion-safe:animate-spin"
-                      />
+                      <Spinner aria-hidden />
                     ) : (
                       <RefreshCw aria-hidden />
                     )}
@@ -1496,7 +1493,7 @@ export function NewChat({
             >
               {startingWorktree ? (
                 <>
-                  <LoaderCircle size={12} className="chat-spin" aria-hidden />
+                  <Spinner size={12} aria-hidden />
                   {preparedWorktree || pendingCreate?.request.worktree_id
                     ? "Starting the Chat…"
                     : "Creating worktree…"}

@@ -1,12 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import {
-  ArrowLeft,
-  Check,
-  ChevronDown,
-  GitBranch,
-  LoaderCircle,
-  X,
-} from "@/lib/icons";
+import { ArrowLeft, Check, ChevronDown, GitBranch, X } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -14,6 +7,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { PopoverFooter } from "@/components/ui/popover-footer";
+import { Spinner } from "@/components/ui/spinner";
 import { StatusDot } from "@/components/ui/status-dot";
 import type {
   ChatState,
@@ -35,7 +29,7 @@ function statusSummary(status: SubAgent["status"]): {
     case "running":
       return {
         label: "Running",
-        icon: <LoaderCircle size={14} className="chat-spin" aria-hidden />,
+        icon: <Spinner size={14} aria-hidden />,
       };
     case "completed":
       return {
@@ -155,7 +149,9 @@ export function SubAgentHeaderContext({
             <p className="chat-subagent-pop-meta tabular-nums">
               Depth L{depth}
               {Number.isFinite(elapsed) ? ` · ${duration(elapsed)}` : ""}
-              {` · ${plural(agent.steps_count, "step")}`}
+              {agent.steps_count === undefined
+                ? ""
+                : ` · ${plural(agent.steps_count, "step")}`}
             </p>
             {(!chat.folder.missing || branchName) && (
               <p className="chat-pop-branch">

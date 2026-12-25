@@ -4,6 +4,7 @@ import { FileText } from "lucide-react";
 import { Button } from "./button";
 import { Progress, ProgressKey } from "./progress";
 import { Skeleton } from "./skeleton";
+import { Spinner } from "./spinner";
 import { LoadingRows } from "./loading-rows";
 import { StatusLabel } from "./status-label";
 import { StatusDot, type StatusDotTone } from "./status-dot";
@@ -64,6 +65,7 @@ const meta = {
     Progress,
     ProgressKey,
     Skeleton,
+    Spinner,
     LoadingRows,
     StatusLabel,
     StatusDot,
@@ -75,7 +77,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Required — name the bar and write its count beside it. Keep status words next to dots. Default — use a still Skeleton for a pending read and announce the group once; a page or list uses LoadingRows in its real row height. Reserve Ready and Blocked for tickets. [Source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/progress.tsx) · [Related example](./?path=/story/components-status-line--undo)",
+          "Required — name the bar and write its count beside it. Keep status words next to dots. Default — use a still Skeleton for a pending read and announce the group once; a page or list uses LoadingRows in its real row height. Turn a Spinner beside the words for work that is running. Reserve Ready and Blocked for tickets. [Source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/progress.tsx) · [Related example](./?path=/story/components-status-line--undo)",
       },
     },
   },
@@ -142,6 +144,16 @@ function LoadingReport() {
 export const Loading: Story = {
   tags: ["canonical", "manifest", "intent-skeleton", "intent-loading"],
   render: () => <LoadingReport />,
+};
+
+export const Running: Story = {
+  tags: ["canonical", "manifest", "intent-spinner"],
+  render: () => (
+    <div role="status" className="flex items-center gap-2 text-sm">
+      <Spinner />
+      Publishing reports…
+    </div>
+  ),
 };
 
 export const PageRows: Story = {
