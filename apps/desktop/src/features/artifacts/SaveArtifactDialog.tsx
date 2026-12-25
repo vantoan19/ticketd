@@ -188,6 +188,10 @@ export function SaveArtifactDialog({
         <label className="artifact-field">
           Artifact title
           <Input
+            placeholder={
+              options?.continuations[0] &&
+              `${options.continuations[0].title} alternative`
+            }
             value={title}
             onChange={(event) => setTitle(event.target.value)}
           />

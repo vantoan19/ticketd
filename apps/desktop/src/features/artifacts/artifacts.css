@@ -1,5 +1,6 @@
 /* Artifacts (Desktop 73): library, viewer and details side by side. */
 .artifacts-page {
+  position: relative;
   display: flex;
   flex: 1;
   min-width: 0;
@@ -54,9 +55,6 @@
   box-shadow: var(--shadow-menu);
   z-index: 20;
 }
-.artifacts-page[data-narrow] {
-  position: relative;
-}
 .artifacts-count {
   color: var(--muted-foreground);
   font-size: var(--text-ui);
@@ -93,8 +91,11 @@
   flex: 1;
   min-width: 0;
   height: 28px;
+  padding: 0;
   border: 0;
+  border-radius: initial;
   outline: 0;
+  box-shadow: none;
   background: transparent;
   color: var(--foreground);
   font: inherit;
@@ -114,6 +115,7 @@
   flex: none;
   width: 1px;
   height: 16px;
+  margin-inline: 2px;
   background: var(--input);
 }
 .artifact-pick {
@@ -337,8 +339,32 @@
   height: 48px;
   padding: 0 12px 0 16px;
   border-bottom: 1px solid var(--border);
+  background: var(--background);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+.artifact-bar-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.artifact-bar-button:hover {
+  background: var(--hover);
+}
+.artifact-bar-button.is-version {
+  gap: 4px;
+  background: var(--recessed);
+  color: var(--muted-foreground);
 }
 .artifact-member-bar > :last-child {
   margin-inline-start: auto;
@@ -402,6 +428,7 @@
 }
 .artifact-info-title p {
   margin: 2px 0 0;
+  text-wrap: wrap;
   color: var(--muted-foreground);
 }
 .artifact-section {
@@ -419,7 +446,7 @@
   gap: 8px;
   width: 100%;
   min-height: 30px;
-  padding: 0 8px;
+  padding: 0;
   border: 0;
   background: transparent;
   color: var(--foreground);
@@ -551,4 +578,15 @@
   flex-direction: column;
   gap: 8px;
   font-weight: 500;
+}
+
+/* Source of one File: the design's diff type and gutter in the shared text viewer. */
+.artifact-member .attachment-text {
+  padding-block: 24px;
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
+}
+.artifact-member .attachment-text-line {
+  --text-gutter: 68px;
+  min-height: var(--text-diff-line);
 }

@@ -1,4 +1,3 @@
-import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
@@ -32,37 +31,35 @@ function VersionPicker({
   const now = useNow();
   const versions = useRead(artifactVersionsRead, open ? view.id : skip);
   return (
-    <span className="artifact-version">
-      <DropdownMenu open={open} onOpenChange={onOpenChange}>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="ghost"
-            size="compact"
-            aria-label={`Version ${view.number}`}
-          >
-            v{view.number}
-            <DesktopIcon name="ChevronDown" size={12} />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start">
-          <DropdownMenuRadioGroup
-            value={view.version_id}
-            onValueChange={(id) =>
-              onVersion(id === view.current_version_id ? null : id)
-            }
-          >
-            {versions.value?.map((version) => (
-              <DropdownMenuRadioItem key={version.id} value={version.id}>
-                v{version.number} · {version.saved_by ?? "You"} ·{" "}
-                {compactAgo(version.saved_at, now)}
-                {version.current && " · Current"}
-                {version.approved && " · Approved"}
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </span>
+    <DropdownMenu open={open} onOpenChange={onOpenChange}>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          className="artifact-bar-button is-version"
+          aria-label={`Version ${view.number}`}
+        >
+          v{view.number}
+          <DesktopIcon name="ChevronDown" size={12} />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        <DropdownMenuRadioGroup
+          value={view.version_id}
+          onValueChange={(id) =>
+            onVersion(id === view.current_version_id ? null : id)
+          }
+        >
+          {versions.value?.map((version) => (
+            <DropdownMenuRadioItem key={version.id} value={version.id}>
+              v{version.number} · {version.saved_by ?? "You"} ·{" "}
+              {compactAgo(version.saved_at, now)}
+              {version.current && " · Current"}
+              {version.approved && " · Approved"}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -117,7 +114,6 @@ export function ArtifactViewer({
               label={
                 view.favorite ? "Remove from favorites" : "Add to favorites"
               }
-              aria-pressed={view.favorite}
               onClick={onFavorite}
             >
               <DesktopIcon name="Star" />
@@ -154,14 +150,14 @@ export function ArtifactViewer({
             <span>
               {file.name} · v{view.number}
             </span>
-            <Button
-              variant="ghost"
-              size="compact"
+            <button
+              type="button"
+              className="artifact-bar-button"
               onClick={() => onMember(null)}
             >
               <DesktopIcon name="ArrowLeft" />
               {view.artifact_type === "design" ? "Design" : "Preview"}
-            </Button>
+            </button>
           </div>
           <ArtifactFilePreview file={file} />
         </div>

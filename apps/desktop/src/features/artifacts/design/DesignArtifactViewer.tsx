@@ -1,10 +1,11 @@
 import { ArtifactFilePreview } from "../ArtifactFilePreview";
+import { primaryFile } from "../primary-file";
 import type { ArtifactViewerProps } from "../viewers";
 import { DesignViewer } from "./DesignViewer";
 
 /** The Design viewer in the Artifact page's slot, with the ordinary preview behind it. */
 export function DesignArtifactViewer({ view }: ArtifactViewerProps) {
-  const primary = view.files.find((file) => file.primary) ?? view.files[0];
+  const primary = primaryFile(view);
   return (
     <DesignViewer
       artifactId={view.id}

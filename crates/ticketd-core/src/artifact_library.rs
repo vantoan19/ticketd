@@ -194,9 +194,11 @@ fn pictures(filename: &str) -> bool {
         .extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {
-            ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif"]
-                .iter()
-                .any(|picture| extension.eq_ignore_ascii_case(picture))
+            [
+                "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif", "pdf",
+            ]
+            .iter()
+            .any(|picture| extension.eq_ignore_ascii_case(picture))
         })
 }
 
@@ -293,7 +295,7 @@ fn entries(tx: &Connection, files: &Path) -> Result<Vec<ArtifactLibraryEntry>, E
         }
         if here && pictures(&filename) && (primary || entry.thumbnail.is_none()) {
             entry.thumbnail = Some(ArtifactThumbnail {
-                target: artifacts::view::member_target(&tx, &attachment_id, &payload_id, "")?,
+                target: artifacts::view::member_target(tx, &attachment_id, &payload_id, "")?,
                 attachment_id,
                 locator,
             });

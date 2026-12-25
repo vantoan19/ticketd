@@ -12,9 +12,12 @@ const PICTURE = /\.(png|jpe?g|gif|webp|bmp|svg|pdf)$/i;
 export function ArtifactThumb({
   type,
   thumbnail,
+  primary,
 }: {
   type: ArtifactType;
   thumbnail: ThumbSource;
+  /** The name of the primary File, for the mark of a plain file without a picture. */
+  primary: string | undefined;
 }) {
   const filename = thumbnail?.locator.split("/").pop();
   const file: Attachment | null =
@@ -35,7 +38,7 @@ export function ArtifactThumb({
       ) : (
         <DesktopIcon
           name={
-            type === "file" && filename ? fileIcon(filename) : typeIcons[type]
+            type === "file" && primary ? fileIcon(primary) : typeIcons[type]
           }
           size={20}
         />

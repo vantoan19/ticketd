@@ -95,6 +95,15 @@ export function DesignCanvas(props: CanvasProps) {
   useEffect(() => {
     if (scale) onScale(scale);
   }, [onScale, scale]);
+  const measured = size.width > 0;
+  // A large Design opens on the lane of the current flow.
+  useEffect(() => {
+    const mat = scroller.current;
+    const lane = mat?.querySelector<HTMLElement>(`[data-flow="${flow ?? ""}"]`);
+    if (mat && lane && lanes && measured)
+      mat.scrollTop =
+        lane.offsetTop - mat.clientHeight / 2 + lane.clientHeight / 2;
+  }, [flow, lanes, measured]);
   // Keeps the chosen frame in view in a row or lane wider than the mat.
   useEffect(() => {
     const mat = scroller.current;
@@ -105,7 +114,7 @@ export function DesignCanvas(props: CanvasProps) {
     if (inner.left < outer.left || inner.right > outer.right)
       mat.scrollLeft +=
         inner.left + inner.width / 2 - (outer.left + outer.width / 2);
-    if (inner.top < outer.top || inner.bottom > outer.bottom)
+    if (!lanes && (inner.top < outer.top || inner.bottom > outer.bottom))
       mat.scrollTop +=
         inner.top + inner.height / 2 - (outer.top + outer.height / 2);
   }, [selected, flow, scale, lanes]);
@@ -165,7 +174,7 @@ export function DesignCanvas(props: CanvasProps) {
           <Fragment key={item.id}>
             {index > 0 && (
               <li className="design-connector" aria-hidden="true">
-                <DesktopIcon name="ArrowRight" size={14} />
+                <DesktopIcon name="ArrowRight" />
               </li>
             )}
             <Card
