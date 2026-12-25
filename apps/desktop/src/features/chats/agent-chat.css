@@ -762,6 +762,11 @@
   color: var(--muted-foreground);
 }
 .agent-results > form {
+  display: flex;
+  flex-wrap: wrap;
   align-self: stretch;
   gap: 8px;
+}
+.agent-results > form > :not(button) {
+  flex-basis: 100%;
 }
