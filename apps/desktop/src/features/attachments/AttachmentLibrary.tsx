@@ -292,8 +292,17 @@ function Library({
   const returnTo = useRef<readonly (string | undefined)[] | "search" | null>(
     null,
   );
+  /** Set once Current work is read: it unfolds the group holding the row to return to. */
+  const revealRow = useRef<(rows: readonly (string | undefined)[]) => void>(
+    () => {},
+  );
   const closePreview = useCallback(() => {
     if (!selection) return;
+    revealRow.current([
+      selection.openingRow,
+      selection.anchor,
+      selection.stackId,
+    ]);
     returnTo.current =
       selection.kind === "sheet"
         ? [selection.stackId, selection.anchor, selection.openingRow]
@@ -465,6 +474,9 @@ function Library({
     groupedByTag,
     Boolean(openedContactSet || sheet),
   );
+  useLayoutEffect(() => {
+    revealRow.current = current.reveal;
+  });
   const browse = useBrowseFiles(
     { fileType, sort, quarantined, tagFilter },
     showBrowse && readNavigator,

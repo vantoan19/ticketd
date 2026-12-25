@@ -343,3 +343,39 @@ it("puts group headers in the list's roving order beside the rows", async () => 
     ).length,
   ).toBe(3);
 });
+
+it("keeps a Document from past the fold listed after it closes, with the focus", async () => {
+  const rows = Array.from({ length: 12 }, (_, index) =>
+    row(`${index + 1}`, `Brief ${index + 1}`),
+  );
+  vi.mocked(documents.currentWork).mockResolvedValue(
+    work({ groups: [{ plan: null, documents: rows }] }),
+  );
+  vi.mocked(documents.open).mockResolvedValue({
+    id: "11",
+    title: "Brief 11",
+    body: "Text",
+    created_at: "now",
+    updated_at: "now",
+    trashed: false,
+  });
+  render(
+    <Documents
+      active
+      capture={false}
+      onCaptureClose={vi.fn()}
+      currentTicket={null}
+      onOpenTicket={vi.fn()}
+      onOpenPlan={vi.fn()}
+      target={{ id: "11", key: 1 }}
+    />,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Back to Documents" }),
+  );
+  await waitFor(() =>
+    expect(document.activeElement?.getAttribute("data-document-row")).toBe(
+      "11",
+    ),
+  );
+});

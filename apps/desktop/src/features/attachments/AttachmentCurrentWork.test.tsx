@@ -1182,3 +1182,35 @@ test.each(["current", "recent"] as const)(
     );
   },
 );
+
+test("a row folded away is not the keyboard's stop, and closing its file brings it back", async () => {
+  const files = Array.from({ length: 12 }, (_, index) =>
+    row(`Trace ${index + 1}`),
+  );
+  mockFileViewReads(async (command, args) => {
+    if (command === "current_work_attachments")
+      return {
+        current: files.length,
+        groups: [{ plan, files }],
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+      };
+    return bridgeDefault(command, args);
+  });
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  fireEvent.click(await screen.findByRole("button", { name: "Show 4 more" }));
+  fireEvent.click(screen.getByRole("button", { name: "Trace 12" }));
+  const fewer = screen.getByRole("button", { name: "Show fewer" });
+  fireEvent.click(fewer);
+  const list = screen.getByRole("region", { name: "Files" });
+  expect(list.querySelector("[tabindex='0']")).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("heading", { name: "Trace 12" }), {
+    key: "Escape",
+  });
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Trace 12" }),
+    ),
+  );
+});

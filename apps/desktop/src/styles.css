@@ -91,9 +91,6 @@
   --text-reading-heading-tracking: -0.2px;
   /* The Document reader's heading ladder (DESIGN.md section 3): sections,
      subsections, and a body-size bold for lower levels. */
-  --text-reading-section: 22px;
-  --text-reading-section-line: 30px;
-  --text-reading-section-tracking: -0.014em;
   --text-reading-subsection: 17px;
   --text-reading-subsection-line: 26px;
   --text-reading-subsection-tracking: -0.2px;
@@ -146,7 +143,6 @@
   --background: #ffffff;
   --stage-background: var(--background);
   --card: #ffffff;
-  --card-hover: #fbfbfb;
   --well: #f5f5f5;
   --well-tray: var(--well);
   --well-ring: #0000000f;
@@ -186,7 +182,6 @@
   --seg-done: #171717;
   --seg-review: #707070;
   --seg-progress: #b8b8b8;
-  --shadow-panel: none;
   --shadow-card: 0 0 0 1px var(--input);
   --shadow-card-lift:
     0 0 0 1px #00000014, 0 12px 28px -8px #00000033, 0 4px 8px -4px #0000001a;
@@ -201,7 +196,6 @@
   --recessed: var(--well);
   --segmented-track: var(--recessed);
   --segmented-thumb: var(--surface);
-  --footer-band: var(--recessed);
   --shadow-segmented-thumb:
     0 0 0 1px #0000000c, 0 1px 2px #0000000d, 0 2px 6px #0000000d;
   --workspace-band: var(--surface);
@@ -309,7 +303,6 @@
      Notify me (DESIGN.md section 2). */
   --violet: #7820bc;
   --teal: #067a6e;
-  --pink: #ea3e83;
   /* Compatibility-only shadow. Draw keyboard focus with an outline and --ring. */
   --focus-ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--ring);
   --dur-1: 80ms;
@@ -552,7 +545,6 @@
   --background: #101010;
   --stage-background: var(--background);
   --card: #222222;
-  --card-hover: #2c2c2c;
   --well: #232323;
   --well-tray: var(--well);
   --well-ring: #ffffff1d;
@@ -566,7 +558,6 @@
   --seg-review: #a3a3a3;
   --seg-progress: #595959;
   --ctx-target: #0072f52e;
-  --shadow-panel: none;
   --shadow-card: 0 0 0 1px var(--input);
   --shadow-card-lift:
     0 0 0 1px #ffffff2e, 0 16px 32px -8px #000000b3, 0 4px 10px -4px #00000080;
@@ -608,7 +599,6 @@
   --recessed: var(--well);
   --segmented-track: var(--recessed);
   --segmented-thumb: #424242;
-  --footer-band: var(--recessed);
   --shadow-segmented-thumb: inset 0 0 0 1px #ffffff12, 0 1px 3px #0003;
   --workspace-band: var(--surface);
   --foreground: #f4f4f4;
@@ -654,7 +644,6 @@
   --positive-surface: #102f28;
   --violet: #cf9eff;
   --teal: #45dec5;
-  --pink: #ea3e83;
   --syntax-keyword: #d2a8ff;
   --syntax-string: #a5d6ff;
   --syntax-number: #79c0ff;
@@ -860,7 +849,6 @@
 :is(
   .ticket-detail
     :is(
-      .tk65,
       .ticket-outline button,
       .ticket-context-line button,
       .ticket-rail-properties button,
@@ -869,7 +857,7 @@
   :is([aria-labelledby="plan-index-heading"], .plan-header, .plan-overview)
     :is(button, [tabindex], input),
   .settings-page :is(.ui-input, .ui-button, [role="switch"], [role="radio"]),
-  .ui-dialog:not([data-file-dialog]) :is(.ui-button, [role="switch"])
+  .ui-dialog :is(.ui-button, [role="switch"])
 ):focus-visible {
   outline-offset: 1px;
 }
@@ -1506,10 +1494,7 @@ body:has([data-slot="dialog-overlay"])
   padding: var(--menu-inset);
 }
 /* The filter menu and a card's status menu sit a pixel closer to their edge. */
-[data-slot="dropdown-menu-content"]:is(
-  [aria-label^="Change status of"],
-  :has([data-slot="dropdown-menu-sub-trigger"] > .lucide-circle-dashed)
-) {
+[data-slot="dropdown-menu-content"][data-menu-inset="tight"] {
   --menu-inset: 4px;
 }
 [data-slot="dropdown-menu-separator"] {
@@ -2761,12 +2746,14 @@ html[data-window-bar] {
   /* The scrollbar uses the sidebar's right gutter, so the rows keep their width. */
   margin-right: -9px;
   scroll-padding-block: 6px;
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
+  --scrollbar-size: 9px;
 }
-.sidebar-body:is(:hover, :focus-within) {
-  scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent)
-    transparent;
+/* Quiet like `.q-scroll`: no thumb until the sidebar is in use. */
+.sidebar-body::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb-idle) padding-box;
+}
+.sidebar-body:is(:hover, :focus-within)::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb-hover) padding-box;
 }
 .sidebar-footer {
   flex: none;
@@ -5235,13 +5222,13 @@ kbd,
 }
 /* A ticket property's picker (Status, Tags, Plan, Project): 250px, the search
    field above rows that share its edges. */
-.ui-popover[data-variant="constrained-list"][aria-label$=" choices"] {
+.ui-popover[data-variant="constrained-list"][data-choices] {
   width: min(250px, calc(100vw - 24px));
 }
-.ui-popover[aria-label$=" choices"] [data-slot="command"] {
+.ui-popover[data-choices] [data-slot="command"] {
   gap: 4px;
 }
-.ui-popover[aria-label$=" choices"] [data-slot="command-group"] {
+.ui-popover[data-choices] [data-slot="command-group"] {
   padding: 0;
 }
 
@@ -5490,7 +5477,7 @@ kbd,
   .document-body
   :is(.markdown-document, .rich-document)
   .ui-record-link {
-  color: var(--ring);
+  color: var(--link-foreground);
   text-decoration: underline;
   text-underline-offset: 3px;
   text-decoration-thickness: 1px;

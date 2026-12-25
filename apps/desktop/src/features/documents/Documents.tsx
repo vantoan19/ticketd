@@ -702,11 +702,14 @@ export function Documents({
     });
   /** Groups and result parts the person has asked to see in full. */
   const [wholeLists, setWholeLists] = useState<ReadonlySet<string>>(new Set());
+  /** Stays listed after closing, so its row is there to take the focus. */
+  const [lastClosed, setLastClosed] = useState<string | null>(null);
+  const kept = selected?.id ?? lastClosed;
   /** A long list shows its first rows; the open Document is never left out. */
   const firstRows = (key: string, items: DocumentSummary[]) =>
     items.length <= FIRST_ROWS + 1 ||
     wholeLists.has(key) ||
-    items.slice(FIRST_ROWS).some((doc) => doc.id === selected?.id)
+    items.slice(FIRST_ROWS).some((doc) => doc.id === kept)
       ? items
       : items.slice(0, FIRST_ROWS);
   const showMore = (key: string, items: DocumentSummary[]) => {
@@ -2021,6 +2024,7 @@ export function Documents({
           }
           onClose={() => {
             focusAfterClose.current = selected.id;
+            setLastClosed(selected.id);
             setSelected(null);
             onDocumentClose?.();
           }}

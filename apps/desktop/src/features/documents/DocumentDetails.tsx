@@ -1,4 +1,5 @@
 import { FirstFew } from "./DocumentLinked";
+import { openFirst } from "./linked-order";
 import { Button } from "@/components/ui/button";
 import { formatDateTime } from "@/lib/format";
 import type { Document, DocumentSummary } from "./api";
@@ -57,7 +58,7 @@ export function DocumentDetails({
         <>
           <dt className="knowledge-detail-tickets">Linked tickets</dt>
           <dd className="knowledge-detail-tickets">
-            <FirstFew items={tickets}>
+            <FirstFew items={openFirst(tickets)}>
               {(shown) =>
                 shown.map((ticket) => (
                   <Button
