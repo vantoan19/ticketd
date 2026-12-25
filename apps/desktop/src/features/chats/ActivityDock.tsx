@@ -1,3 +1,4 @@
+import { useAgentProfile } from "@/features/chats/agent-chat-context";
 import {
   useCanSendQueued,
   useAskedAgent,
@@ -729,6 +730,16 @@ function Request({
   );
 }
 
+/** Who a queued message is for, by the handle once the profile is read. */
+function AgentNote({ agent }: { agent: { id: string; name: string } }) {
+  const { handle } = useAgentProfile(agent);
+  return (
+    <span className="chat-queue-note">
+      {handle ? `@${handle}` : `To ${agent.name}`}
+    </span>
+  );
+}
+
 function QueueCard({
   queued,
   canSendNow,
@@ -798,10 +809,10 @@ function QueueCard({
           tabIndex={0}
         >
           <span className="chat-queue-main">
+            {asked && <AgentNote agent={asked} />}
             <span id={textId} className="chat-queue-text">
               {queued.text || fileNames}
             </span>
-            {asked && <span className="chat-queue-note">To {asked.name}</span>}
             {queued.editing && <span className="chat-queue-note">Editing</span>}
             {!queued.editing && queued.refused_steer && (
               <span className="chat-queue-note">

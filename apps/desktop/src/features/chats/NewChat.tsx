@@ -73,6 +73,7 @@ import {
   SCRATCH_FOLDER,
 } from "@/features/chats/ChatFolderChoices";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
+import { AgentChatContext } from "@/features/chats/agent-chat-context";
 import { Composer } from "@/features/chats/Composer";
 import { useWaitingDelay } from "@/lib/waiting";
 import { useWorkspaceChange } from "@/lib/workspace-change";
@@ -887,208 +888,218 @@ export function NewChat({
                   event.preventDefault();
               }}
             >
-              <Composer
-                key={composerKey}
-                autoFocus={!resting}
-                inputRef={input}
-                placeholder={
-                  home
-                    ? `Message ${home.name}…`
-                    : "Describe a task or ask a question"
-                }
-                draft={draft}
-                onText={(text) => {
-                  if (before && text !== before.prompt) setBefore(null);
-                  if (text.trim() && pickedHarness && !selectedHarness) {
-                    setHarnessId(pickedHarness);
-                    if (codex && accountId !== undefined)
-                      setAccountPick(accountId);
+              <AgentChatContext value={{ homeAgentId: home?.agentId }}>
+                <Composer
+                  key={composerKey}
+                  autoFocus={!resting}
+                  inputRef={input}
+                  placeholder={
+                    home
+                      ? `Message ${home.name}…`
+                      : "Describe a task or ask a question"
                   }
-                }}
-                mentions={mentions}
-                context={homeContext}
-                above={
-                  <ComposerQuotes quotes={quotes} onRemove={removeQuote} />
-                }
-                controls={(text, hasAttachments) => ({
-                  send: "start",
-                  enabled:
-                    ready &&
-                    (!worktreeEnabled ||
-                      Boolean(worktreeOptions?.branch.trim())) &&
-                    (text.trim() !== "" || hasAttachments),
-                })}
-                leading={
-                  <NewChatControls
-                    harnesses={pickerHarnesses}
-                    harnessId={pickedHarness ?? null}
-                    onHarness={(id) => {
-                      if (id !== harness?.id) setRestoredPick(null);
-                      setHarnessId(id);
-                      rememberHarness(id);
-                    }}
-                    options={offered}
-                    pick={pick}
-                    onPick={choosePick}
-                    footer={
-                      codex &&
-                      accountAgent?.status === "ready" &&
-                      accountAgent.supports_usage && (
-                        <PickerUsageLeft
-                          reading={usage.reading(accountAgent)}
-                          now={usage.now}
-                          model={usageModel}
-                          onView={(button) => {
-                            detailsOpener.current = button;
-                            setUsageView(accountId ?? "system");
-                          }}
-                        />
-                      )
+                  draft={draft}
+                  onText={(text) => {
+                    if (before && text !== before.prompt) setBefore(null);
+                    if (text.trim() && pickedHarness && !selectedHarness) {
+                      setHarnessId(pickedHarness);
+                      if (codex && accountId !== undefined)
+                        setAccountPick(accountId);
                     }
-                    notice={(id, selectHarness) => {
-                      const other = pickerHarnesses.find(
-                        (item) => item.id === id,
-                      );
-                      const fallback = pickerHarnesses.find(
-                        (item) => item.usable,
-                      );
-                      return (
-                        other?.problem && (
-                          <ProblemNotice
-                            flat
-                            inPicker
-                            problem={other.problem}
-                            harness={other.name}
-                            alternativeAction={
-                              fallback && (
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="compact"
-                                  onClick={() => selectHarness(fallback.id)}
-                                >
-                                  Use {fallback.name}
-                                </Button>
-                              )
-                            }
-                            onAction={recheckHarnesses}
+                  }}
+                  mentions={mentions}
+                  context={homeContext}
+                  above={
+                    <ComposerQuotes quotes={quotes} onRemove={removeQuote} />
+                  }
+                  controls={(text, hasAttachments) => ({
+                    send: "start",
+                    enabled:
+                      ready &&
+                      (!worktreeEnabled ||
+                        Boolean(worktreeOptions?.branch.trim())) &&
+                      (text.trim() !== "" || hasAttachments),
+                  })}
+                  leading={
+                    <NewChatControls
+                      harnesses={pickerHarnesses}
+                      harnessId={pickedHarness ?? null}
+                      onHarness={(id) => {
+                        if (id !== harness?.id) setRestoredPick(null);
+                        setHarnessId(id);
+                        rememberHarness(id);
+                      }}
+                      options={offered}
+                      pick={pick}
+                      onPick={choosePick}
+                      footer={
+                        codex &&
+                        accountAgent?.status === "ready" &&
+                        accountAgent.supports_usage && (
+                          <PickerUsageLeft
+                            reading={usage.reading(accountAgent)}
+                            now={usage.now}
+                            model={usageModel}
+                            onView={(button) => {
+                              detailsOpener.current = button;
+                              setUsageView(accountId ?? "system");
+                            }}
                           />
                         )
-                      );
-                    }}
-                    onOpenChange={setPickerOpen}
-                    inputRef={input}
-                    openers={openers}
-                  />
-                }
-                beforeStop={
-                  !preparedWorktree &&
-                  folder &&
-                  (branchChoices || worktreeEnabled) &&
-                  worktreeOptions && (
-                    <WorktreeToggle
-                      options={worktreeOptions}
-                      enabled={worktreeEnabled}
-                      disabled={saving}
-                      onToggle={(enabled) =>
-                        setWorktreeDraft({
-                          folder,
-                          enabled,
-                          options: worktreeOptions,
-                        })
                       }
+                      notice={(id, selectHarness) => {
+                        const other = pickerHarnesses.find(
+                          (item) => item.id === id,
+                        );
+                        const fallback = pickerHarnesses.find(
+                          (item) => item.usable,
+                        );
+                        return (
+                          other?.problem && (
+                            <ProblemNotice
+                              flat
+                              inPicker
+                              problem={other.problem}
+                              harness={other.name}
+                              alternativeAction={
+                                fallback && (
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="compact"
+                                    onClick={() => selectHarness(fallback.id)}
+                                  >
+                                    Use {fallback.name}
+                                  </Button>
+                                )
+                              }
+                              onAction={recheckHarnesses}
+                            />
+                          )
+                        );
+                      }}
+                      onOpenChange={setPickerOpen}
+                      inputRef={input}
+                      openers={openers}
                     />
-                  )
-                }
-                onSend={async (typed, mentioned, attachments, _, excluded) => {
-                  if (!ready || !harness) return;
-                  const quoted = quotedMessage(quotes, typed);
-                  const message = compose?.message(quoted) ?? quoted;
-                  const target = {
-                    folder: selectedWorktree?.path ?? folder,
-                    ...(selectedWorktree && {
-                      worktree_id: selectedWorktree.id,
-                    }),
-                    ...(worktreeEnabled &&
-                      worktreeOptions && {
-                        new_worktree: {
-                          base_ref: worktreeOptions.base_ref,
-                          branch: worktreeOptions.branch.trim(),
+                  }
+                  beforeStop={
+                    !preparedWorktree &&
+                    folder &&
+                    (branchChoices || worktreeEnabled) &&
+                    worktreeOptions && (
+                      <WorktreeToggle
+                        options={worktreeOptions}
+                        enabled={worktreeEnabled}
+                        disabled={saving}
+                        onToggle={(enabled) =>
+                          setWorktreeDraft({
+                            folder,
+                            enabled,
+                            options: worktreeOptions,
+                          })
+                        }
+                      />
+                    )
+                  }
+                  onSend={async (
+                    typed,
+                    mentioned,
+                    attachments,
+                    _,
+                    excluded,
+                  ) => {
+                    if (!ready || !harness) return;
+                    const quoted = quotedMessage(quotes, typed);
+                    const message = compose?.message(quoted) ?? quoted;
+                    const target = {
+                      folder: selectedWorktree?.path ?? folder,
+                      ...(selectedWorktree && {
+                        worktree_id: selectedWorktree.id,
+                      }),
+                      ...(worktreeEnabled &&
+                        worktreeOptions && {
+                          new_worktree: {
+                            base_ref: worktreeOptions.base_ref,
+                            branch: worktreeOptions.branch.trim(),
+                          },
+                        }),
+                    };
+                    const requestInput = {
+                      harness_id: harness.id,
+                      ...(accountId && { codex_account_id: accountId }),
+                      // Mentioned and quoted records link with the first message (21.4).
+                      links: firstMessageLinks(mentioned),
+                      message,
+                      ...(attachments && { attachments }),
+                      ...(home && {
+                        home: {
+                          agent_id: home.agentId,
+                          replaces: home.replaces,
+                          ...(excluded && { excluded }),
                         },
                       }),
-                  };
-                  const requestInput = {
-                    harness_id: harness.id,
-                    ...(accountId && { codex_account_id: accountId }),
-                    // Mentioned and quoted records link with the first message (21.4).
-                    links: firstMessageLinks(mentioned),
-                    message,
-                    ...(attachments && { attachments }),
-                    ...(home && {
-                      home: {
-                        agent_id: home.agentId,
-                        replaces: home.replaces,
-                        ...(excluded && { excluded }),
-                      },
-                    }),
-                  };
-                  const previous = draft.snapshot().pendingCreate;
-                  // An unchanged request can reconcile its original create after
-                  // a probe changes the choices. Edited requests use today's pick.
-                  if (
-                    previous &&
-                    restored &&
-                    draft.repeatsRequest(
-                      JSON.stringify({
-                        ...requestInput,
-                        ...target,
-                        ...pickParameters(restored),
-                      }),
-                    )
-                  ) {
-                    await create(previous);
-                    return;
-                  }
-                  // The first turn runs on what the picker shows (LIVE-7).
-                  const selectedInput = {
-                    ...requestInput,
-                    // An edit is a new command. Reuse the prepared checkout instead
-                    // of requesting a second checkout on the branch it already owns.
-                    ...(preparedWorktree
-                      ? {
-                          folder: preparedWorktree.path,
-                          worktree_id: preparedWorktree.id,
-                        }
-                      : target),
-                    ...pickParameters(pick),
-                  };
-                  const request = {
-                    command_id: draft.requestId(JSON.stringify(selectedInput)),
-                    ...selectedInput,
-                  };
-                  const { text, tokens, items } = draft.snapshot();
-                  const pending: PendingCreate = {
-                    request,
-                    links,
-                    quotes,
-                    options: offered,
-                    pick,
-                    submitted: { text, tokens, items },
-                    failure: null,
-                  };
-                  if (preparedWorktree) {
-                    setFolderChoice({
-                      path: preparedWorktree.path,
-                      worktree: preparedWorktree,
-                    });
-                    setWorktreeDraft(null);
-                  }
-                  draft.setPendingCreate(pending);
-                  setRestoredPick({ harnessId: harness.id, pick });
-                  setFailure(null);
-                  await create(pending);
-                }}
-              />
+                    };
+                    const previous = draft.snapshot().pendingCreate;
+                    // An unchanged request can reconcile its original create after
+                    // a probe changes the choices. Edited requests use today's pick.
+                    if (
+                      previous &&
+                      restored &&
+                      draft.repeatsRequest(
+                        JSON.stringify({
+                          ...requestInput,
+                          ...target,
+                          ...pickParameters(restored),
+                        }),
+                      )
+                    ) {
+                      await create(previous);
+                      return;
+                    }
+                    // The first turn runs on what the picker shows (LIVE-7).
+                    const selectedInput = {
+                      ...requestInput,
+                      // An edit is a new command. Reuse the prepared checkout instead
+                      // of requesting a second checkout on the branch it already owns.
+                      ...(preparedWorktree
+                        ? {
+                            folder: preparedWorktree.path,
+                            worktree_id: preparedWorktree.id,
+                          }
+                        : target),
+                      ...pickParameters(pick),
+                    };
+                    const request = {
+                      command_id: draft.requestId(
+                        JSON.stringify(selectedInput),
+                      ),
+                      ...selectedInput,
+                    };
+                    const { text, tokens, items } = draft.snapshot();
+                    const pending: PendingCreate = {
+                      request,
+                      links,
+                      quotes,
+                      options: offered,
+                      pick,
+                      submitted: { text, tokens, items },
+                      failure: null,
+                    };
+                    if (preparedWorktree) {
+                      setFolderChoice({
+                        path: preparedWorktree.path,
+                        worktree: preparedWorktree,
+                      });
+                      setWorktreeDraft(null);
+                    }
+                    draft.setPendingCreate(pending);
+                    setRestoredPick({ harnessId: harness.id, pick });
+                    setFailure(null);
+                    await create(pending);
+                  }}
+                />
+              </AgentChatContext>
             </div>
             <div className="chat-chips">
               <div className="flex min-w-0 max-w-full items-center gap-1">

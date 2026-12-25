@@ -10,8 +10,8 @@ export type AgentChat = {
   homeAgentId?: string | undefined;
   /** What each addressed message supplied, by message ID. */
   references?: ReadonlyMap<string, MessageReferences> | undefined;
-  /** What was asked of other Agents, by the answer's turn item ID. */
-  adviceByTurn?: ReadonlyMap<string, Advice[]> | undefined;
+  /** What was asked of other Agents, by the first item of the answer. */
+  adviceByAnswer?: ReadonlyMap<string, Advice[]> | undefined;
   /** Reads the advice again after the person acted on it. */
   onAdviceChange?: (() => void) | undefined;
 };

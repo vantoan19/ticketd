@@ -12,8 +12,9 @@ import {
 import type { Advice } from "@/lib/api/advice";
 
 /**
- * Advice by the answer it belongs under: the first turn after the message it was
- * asked for. A message with no turn yet keeps its advice for the end.
+ * Advice by the answer it belongs under, keyed by the first item of the turn
+ * that answered the message it was asked for. A message with nothing after it
+ * yet keeps its advice for the end.
  */
 function placeAdvice(items: readonly TranscriptItem[], advice: Advice[]) {
   const byMessage = new Map<string, Advice[]>();
@@ -22,18 +23,18 @@ function placeAdvice(items: readonly TranscriptItem[], advice: Advice[]) {
     if (group) group.push(each);
     else byMessage.set(each.lead_message_id, [each]);
   }
-  const byTurn = new Map<string, Advice[]>();
+  const byAnswer = new Map<string, Advice[]>();
   let message: string | undefined;
   for (const item of items) {
     if (item.kind === "user") message = item.id;
-    const found = message && byMessage.get(message);
-    if (item.kind === "turn" && found && message) {
-      byTurn.set(item.id, found);
+    if (item.kind === "user" || item.kind === "turn" || !message) continue;
+    const found = byMessage.get(message);
+    if (found) {
+      byAnswer.set(item.id, found);
       byMessage.delete(message);
-      message = undefined;
     }
   }
-  return { byMessage, byTurn };
+  return { byMessage, byAnswer };
 }
 
 export function useAgentChatParts(
@@ -58,7 +59,7 @@ export function useAgentChatParts(
       agents,
       homeAgentId,
       references: new Map(references?.map((each) => [each.message_id, each])),
-      adviceByTurn: placed.byTurn,
+      adviceByAnswer: placed.byAnswer,
       onAdviceChange: reload,
     }),
     // `reload` only asks for another read, so an older one does the same.
@@ -73,7 +74,7 @@ export function useAgentChatParts(
       "The Agent",
   });
   // What needs the person, and what has no answer to sit under yet.
-  const open = [...placed.byTurn.values(), ...placed.byMessage.values()];
+  const open = [...placed.byAnswer.values(), ...placed.byMessage.values()];
   const trail = open.map((group) => {
     const [first] = group;
     if (!first) return null;

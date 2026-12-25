@@ -1830,9 +1830,9 @@ const TurnView = memo(function TurnView({
 }) {
   const density = useTranscriptDetail();
   const answering = useAskedAgent(...turn.ids);
-  const { adviceByTurn, onAdviceChange = noop } = useAgentChat();
+  const { adviceByAnswer, onAdviceChange = noop } = useAgentChat();
   const asked = turn.ids
-    .map((id) => adviceByTurn?.get(id))
+    .map((id) => adviceByAnswer?.get(id))
     .find((found) => found !== undefined);
   const key = `${chatId}:${turn.key}`;
   const [toggled, setToggled] = useState(() =>
@@ -2052,8 +2052,9 @@ const TurnView = memo(function TurnView({
         </div>
       )}
       {/* A finished turn with no work shows its time on a quiet line, where its
-          work line would be. */}
-      {(!work || summaryOnly) &&
+          work line would be. An Agent's answer has it beside the name. */}
+      {!answering &&
+        (!work || summaryOnly) &&
         !turn.live &&
         turn.started &&
         turnClock(turn.started) && (

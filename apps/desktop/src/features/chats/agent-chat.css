@@ -26,8 +26,11 @@
 .agent-author .chat-turn-time {
   margin-inline-start: auto;
 }
-.chat-turn-unit[data-agent] > :not(.agent-author) {
+.chat-turn-unit[data-agent] > :not(.agent-author, .agent-exchange) {
   padding-inline-start: 32px;
+}
+.chat-turn-unit[data-agent] > .agent-exchange {
+  margin-inline-start: 32px;
 }
 /* The author line carries the turn's one time, and its name replaces the app's. */
 .chat-turn-unit[data-agent] > :not(.agent-author) .chat-turn-time,
@@ -255,11 +258,13 @@
 .chat-new[data-home] {
   padding-block: 32px 16px;
 }
-.chat-new[data-home] > div {
+.chat-new[data-home] > div:first-child {
   flex: 1;
   gap: 0;
 }
 .agent-intro {
+  flex: 1;
+  justify-content: center;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -294,4 +299,10 @@
 .agent-intro .agent-starts {
   justify-content: center;
   margin-top: 16px;
+}
+
+.agent-asked-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }

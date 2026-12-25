@@ -10,6 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { StatusDot } from "@/components/ui/status-dot";
 import { AgentFace } from "@/features/agents/AgentFace";
 import { useAgentProfile } from "@/features/chats/agent-chat-context";
 import { useChatFeature } from "@/features/chats/use-chats";
@@ -177,7 +178,10 @@ export function AdviceFold({
           {PENDING.has(each.state) ? (
             <Spinner />
           ) : (
-            <span className="agent-asked-state">{STATE[each.state]}</span>
+            <span className="agent-asked-state">
+              <StatusDot tone="attention" />
+              {STATE[each.state]}
+            </span>
           )}
           {RETRY.has(each.state) && (
             <Button
