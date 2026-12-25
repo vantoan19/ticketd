@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 import { m, useIsPresent } from "motion/react";
+import { EXIT_VARIANT, INSTANT_EXIT } from "@/components/layout/page-leave";
 import { Appear } from "@/components/ui/motion";
 import { spring } from "@/lib/motion-tokens";
 import { useArrived } from "@/features/chats/use-arrivals";
@@ -62,16 +63,21 @@ export function Space({
 }) {
   const Box = as === "li" ? m.li : m.div;
   const present = useIsPresent();
+  const normalExit = {
+    height: 0,
+    overflow: "clip",
+    transition: { height: spring("smooth") },
+  };
   return (
     <Box
       data-space=""
       {...(className && { className })}
       {...(!present && { "data-leaving": "" })}
       animate={{ height: "auto", transitionEnd: { overflow: "visible" } }}
-      exit={{
-        height: 0,
-        overflow: "clip",
-        transition: { height: spring("smooth") },
+      exit={EXIT_VARIANT}
+      variants={{
+        [EXIT_VARIANT]: (custom: unknown) =>
+          custom === INSTANT_EXIT ? {} : normalExit,
       }}
     >
       {children}

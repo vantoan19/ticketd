@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MoreTags } from "@/features/tickets/RowTags";
-import { observeTagLine } from "@/features/tickets/tag-line-observer";
+import { observeTagLine, skipped } from "@/features/tickets/tag-line-observer";
 import { TicketTagPill } from "@/features/tickets/TicketTagPill";
 import type { TicketTagDisplay } from "@/features/tickets/ticket-tag-display";
 import "./library-row-tags.css";
@@ -98,7 +98,7 @@ export function LibraryRowTags({
           : next,
       );
     };
-    refit();
+    if (!skipped(box)) refit();
     if (typeof ResizeObserver === "undefined") return;
     const releaseBox = observeTagLine(box, refit);
     const releaseSamples = observeTagLine(labels, refit);

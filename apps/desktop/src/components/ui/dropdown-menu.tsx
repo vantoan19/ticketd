@@ -9,6 +9,7 @@ import { useOverlayBoundary } from "@/components/ui/overlay-boundary";
 import { scrollHost } from "@/components/ui/scroll-host";
 import { HighlightGroup } from "@/components/ui/highlight-group";
 import { RowHighlight } from "@/components/ui/row-highlight";
+import { useOnPageHide } from "@/components/layout/page-leave";
 import "./menu.css";
 
 /** Whether this menu level reserves the indicator column on every row (see context-menu.tsx). */
@@ -16,10 +17,45 @@ const IndicatorColumn = React.createContext(false);
 /** Room for the 14px indicator plus its 8px gap: keys and meta end 30px from the row edge. */
 const reserve = "pr-7.5";
 
+/** Consumes the flag set when a menu closes because its enclosing page hid. */
+const ConsumePageHideClose = React.createContext<(() => boolean) | null>(null);
+
 function DropdownMenu({
+  open: controlled,
+  defaultOpen = false,
+  onOpenChange,
+  children,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />;
+  const [own, setOwn] = React.useState(defaultOpen);
+  const open = controlled ?? own;
+  const closedByPageHideRef = React.useRef(false);
+  const consumePageHideClose = React.useCallback(() => {
+    if (!closedByPageHideRef.current) return false;
+    closedByPageHideRef.current = false;
+    return true;
+  }, []);
+  const change = (next: boolean) => {
+    if (next) closedByPageHideRef.current = false;
+    if (controlled === undefined) setOwn(next);
+    onOpenChange?.(next);
+  };
+  useOnPageHide(open, () => {
+    closedByPageHideRef.current = true;
+    change(false);
+  });
+  return (
+    <ConsumePageHideClose value={consumePageHideClose}>
+      <DropdownMenuPrimitive.Root
+        data-slot="dropdown-menu"
+        open={open}
+        onOpenChange={change}
+        {...props}
+      >
+        {children}
+      </DropdownMenuPrimitive.Root>
+    </ConsumePageHideClose>
+  );
 }
 
 function DropdownMenuPortal({
@@ -70,6 +106,7 @@ function DropdownMenuContent({
 }) {
   const contentRef = useClosingOverlayRef(ref);
   const boundary = useOverlayBoundary();
+  const consumePageHideClose = React.useContext(ConsumePageHideClose);
   const group = React.useId();
   return (
     <DropdownMenuPrimitive.Portal>
@@ -86,6 +123,10 @@ function DropdownMenuContent({
         )}
         {...props}
         onCloseAutoFocus={(event) => {
+          if (consumePageHideClose?.()) {
+            event.preventDefault();
+            return;
+          }
           onCloseAutoFocus?.(event);
           if (!event.defaultPrevented) preserveNewerFocus(event);
         }}
