@@ -37,7 +37,7 @@ export function CsvSheet({
     <>
       <div
         ref={scroller}
-        className="attachment-sheet"
+        className="attachment-sheet q-scroll"
         role="region"
         tabIndex={0}
         aria-label={`Table of ${name}, ${rows.length.toLocaleString()} rows and ${head.length} columns`}

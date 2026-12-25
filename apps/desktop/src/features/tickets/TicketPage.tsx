@@ -813,7 +813,10 @@ export function TicketPage({
         ))}
       </div>
       {!peeking && rail && (
-        <aside className="ticket-detail-rail" aria-label="Ticket details">
+        <aside
+          className="ticket-detail-rail q-scroll"
+          aria-label="Ticket details"
+        >
           {active ? (
             <>
               <LinkedWork

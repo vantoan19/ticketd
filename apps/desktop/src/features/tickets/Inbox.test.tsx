@@ -1758,3 +1758,56 @@ test("an entry that arrives under the pointer waits behind a button in the heade
   expect(await screen.findByText("Ticket 2")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Show 1 new item." })).toBeNull();
 });
+
+test("a pointer resting on the Inbox before it loads holds nothing back", async () => {
+  store = [entry({ id: 1 })];
+  const view = render(
+    <Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />,
+  );
+  fireEvent.pointerEnter(view.container.querySelector(".inbox")!);
+  expect(await screen.findByText("Ticket 1")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /new item/ })).toBeNull();
+});
+
+test("an open ticket keeps its row as updates arrive, and held ones stay held", async () => {
+  store = [entry({ id: 1 })];
+  const view = (revision: number) => (
+    <InboxTriageProvider active>
+      <Inbox revision={revision} select={vi.fn()} onBrowse={vi.fn()} />
+    </InboxTriageProvider>
+  );
+  const { rerender } = render(view(0));
+  const inbox = (await screen.findByText("Ticket 1")).closest(".inbox")!;
+  fireEvent.pointerEnter(inbox);
+  store = [entry({ id: 2 }), ...store];
+  rerender(view(1));
+  await screen.findByRole("button", { name: "Show 1 new item." });
+
+  fireEvent.click(screen.getByRole("button", { name: /T-KQ1.*Ticket 1/ }));
+  fireEvent.pointerLeave(inbox);
+  expect(screen.queryByText("Ticket 2")).toBeNull();
+
+  // A newer update of the open ticket takes over its row.
+  store = [entry({ id: 3, reference: "T-KQ1", title: "Newer" }), ...store];
+  rerender(view(2));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Show 2 new items." }),
+  );
+  const newer = await screen.findByText("Newer");
+  expect(newer.closest(".inbox-entry")?.getAttribute("aria-current")).toBe(
+    "true",
+  );
+});
+
+test("a page is fifty rows, however many updates each row holds", async () => {
+  store = Array.from({ length: 120 }, (_, i) =>
+    entry({ id: 200 - i, reference: `T-KQ${i % 60}` }),
+  );
+  render(<Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />);
+  await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(50));
+  expect(screen.getByRole("heading", { name: /^Updates\s*120$/ })).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Show 10 more Inbox entries" }),
+  );
+  await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(60));
+});

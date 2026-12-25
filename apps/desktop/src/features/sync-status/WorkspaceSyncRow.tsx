@@ -361,6 +361,11 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
     progress &&
     `${progress.done.toLocaleString("en-US")} of ${progress.total.toLocaleString("en-US")} ${first ? "files" : "changes"}`;
   const pending = status.pending_uploads.length > 0;
+  // While sync is stopped the card gives the waiting count once and no list.
+  const stopped = needsAttention && !!recovery;
+  const countInDescription =
+    status.recovery === "authorization_expired" ||
+    status.recovery === "storage_full";
   const shownFailure = failure ?? (activeUpload ? null : linkFailure);
   const description = canReview
     ? state.description
@@ -437,7 +442,7 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
           {downloading && (
             <p>{formatSize(status.attachment_downloads.bytes_left)} left</p>
           )}
-          {waiting > 0 && (
+          {waiting > 0 && !(stopped && countInDescription) && (
             <section
               className="sync-status-card-list"
               aria-label="Pending uploads"
@@ -447,7 +452,7 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
                   ? "Up next"
                   : `${changes(waiting)} waiting to upload`}
               </p>
-              {pending && (
+              {pending && !stopped && (
                 <ul>
                   {status.pending_uploads
                     .slice(0, SHOWN_UPLOADS)

@@ -138,6 +138,7 @@ export function TicketCommandPicker({
           variant={custom ? "form-footer" : "constrained-list"}
           data-pin-search={scope === "Tags" || undefined}
           align="start"
+          data-choices=""
           aria-label={`${scope} choices`}
           onFocusOutside={(event) => {
             const target = event.detail.originalEvent.target;

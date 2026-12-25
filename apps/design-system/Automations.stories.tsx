@@ -82,8 +82,8 @@ const meta = {
       description: {
         component: [
           "In Runs, open the completed run on T-HL1. The Release tester step failed, and the run completed via its failure path. Use Up and Down in the execution timeline and Enter to inspect a step. Escape returns to the opener. Back to runs restores the same row. At narrow widths the run replaces its list.",
-          "This preview uses the desktop Automations screen with a read-only synthetic history from A24. Use the App checks for sidebar navigation, the editor, and taking over an agent's Chat.",
-          "[Automations screen](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/automations/AutomationsView.tsx) · [Run presentation](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/automations/RunView.tsx) · [Editor and branches (A23)](ticketd://ticket/T-UB907) · [App run and Chat takeover (A24)](ticketd://ticket/T-UB908)",
+          "This preview uses the desktop Automations screen with a read-only synthetic history. Use the App checks for sidebar navigation, the editor, and taking over an agent's Chat.",
+          "[Automations screen](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/automations/AutomationsView.tsx) · [Run presentation](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/automations/RunView.tsx)",
         ].join("\n\n"),
       },
     },

@@ -421,6 +421,40 @@ describe("BrowserTabView", () => {
     });
   });
 
+  it("hides the native page behind the waiting line and counts each load from zero", async () => {
+    vi.useFakeTimers();
+    const { client } = createMockBrowserClient();
+    render(
+      <TooltipProvider>
+        <BrowserTabView
+          tabId="browser-1"
+          owner={OWNER}
+          initialUrl="https://slow.example.com"
+          active
+          browserSupported
+          client={client}
+        />
+      </TooltipProvider>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(document.querySelector(".browser-wait")?.textContent).toBe(
+      "Waiting for slow.example.com · 10s",
+    );
+    expect(client.setVisible).toHaveBeenLastCalledWith("browser-1", false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Address" }));
+    const address = screen.getByRole("textbox", { name: "Address" });
+    fireEvent.change(address, { target: { value: "other.example.com" } });
+    await act(async () => {
+      fireEvent.submit(address.closest("form")!);
+    });
+    expect(document.querySelector(".browser-wait")).toBeNull();
+    expect(client.setVisible).toHaveBeenLastCalledWith("browser-1", true);
+    vi.useRealTimers();
+  });
+
   it("integrates overlay screenshot-swap coordinator when ticketd dialogs and nested menus overlap", async () => {
     const { client } = createMockBrowserClient();
     const frames = createManualFrames();

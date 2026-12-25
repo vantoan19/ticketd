@@ -173,22 +173,34 @@ export function ConflictReview({
   /** Shows the values as they are now, after a save found them changed. */
   async function reload() {
     try {
-      setConflict(await syncReview.conflict({ kind, id }));
+      const fresh = await syncReview.conflict({ kind, id });
+      setConflict(fresh);
       setRefreshRequired(false);
-      // A side was picked on a value that is no longer the one shown.
-      // Other records keep theirs.
-      const here = (key: string) => key.startsWith(`${record}:`);
+      // A side was picked on a value that is no longer the one shown. Other
+      // values, and other records, keep their picks.
+      const stale = new Set(
+        (conflict?.fields ?? [])
+          .filter(
+            (old) =>
+              !fresh.fields.some(
+                (now) =>
+                  now.field === old.field &&
+                  now.local === old.local &&
+                  now.remote === old.remote &&
+                  now.detected_at === old.detected_at,
+              ),
+          )
+          .map(({ field }) => `${record}:${field}`),
+      );
       setChoices((made) =>
         Object.fromEntries(
           Object.entries(made).filter(
-            ([key, choice]) => !here(key) || choice === "edited",
+            ([key, choice]) => choice === "edited" || !stale.has(key),
           ),
         ),
       );
       // Every edit is kept above, so the person is told it survived.
-      const edited = Object.entries(choices).some(
-        ([key, choice]) => here(key) && choice === "edited",
-      );
+      const edited = Object.values(choices).includes("edited");
       setError(
         `The values changed during review. ${edited ? "Your edit is still here. " : ""}Check both versions and save again.`,
       );

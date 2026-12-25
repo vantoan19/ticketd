@@ -98,10 +98,11 @@ export function RunTimeline({
   /** "2 of 3" for an agent's step whose name comes up again. */
   const rounds = new Map<string, string>();
   const agentSteps = new Map<string, string[]>();
-  for (const { step_id } of run.steps) {
-    const name = card(step_id)?.title;
-    if (name && steps.get(step_id)?.kind === "run_agent")
-      agentSteps.set(name, [...(agentSteps.get(name) ?? []), step_id]);
+  // Counted in the definition, so a round not reached yet is in the total.
+  for (const { id, kind } of steps.values()) {
+    const name = card(id)?.title;
+    if (name && kind === "run_agent")
+      agentSteps.set(name, [...(agentSteps.get(name) ?? []), id]);
   }
   for (const ids of agentSteps.values())
     if (ids.length > 1)

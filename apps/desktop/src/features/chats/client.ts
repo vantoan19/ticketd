@@ -143,6 +143,7 @@ export const interruptionSchema = z.enum(["stopped", "quit", "unconfirmed"]);
 export const rankSchema = z.enum([
   "approval",
   "question",
+  "blocked",
   "working",
   "failed",
   /** The turn ended cleanly while finite background tasks still run. */

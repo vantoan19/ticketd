@@ -16,6 +16,10 @@ import { needsYou } from "@/features/chats/model";
 import { useChatFeature, useChatList } from "@/features/chats/use-chats";
 import { PlanNavigation } from "@/features/documents/navigation";
 import { attachments, type Attachment } from "@/lib/api/attachments";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
 import type { PlanCounts } from "@/lib/api/plans";
 import { compactAgo } from "@/lib/format";
 import { plainText } from "@/lib/plain-text";
@@ -154,9 +158,17 @@ export function ChatResults({
 
 export function FileResults({
   query,
+  attempt,
+  onFailure,
   openFile,
 }: {
   query: string;
+  /** Goes up when the person asks for the search again. */
+  attempt: number;
+  /** The palette shows a failed search beside its other failed lookups. */
+  onFailure: (
+    failed: { query: string; failure: FailureDescription } | null,
+  ) => void;
   openFile: (file: Attachment) => void;
 }) {
   const [found, setFound] = useState<{ query: string; files: Attachment[] }>();
@@ -166,13 +178,21 @@ export function FileResults({
     const search = window.setTimeout(() => {
       void attachments.searchFiles(query.trim(), "all", ROWS, "all").then(
         (result) => {
-          if (active)
-            setFound({
-              query,
-              files: result.names.map((row) => row.attachment).slice(0, ROWS),
-            });
+          if (!active) return;
+          onFailure(null);
+          setFound({
+            query,
+            files: result.names.map((row) => row.attachment).slice(0, ROWS),
+          });
         },
-        () => active && setFound({ query, files: [] }),
+        (reason: unknown) => {
+          if (!active) return;
+          onFailure({
+            query,
+            failure: describeFailure(reason, "search Files"),
+          });
+          setFound({ query, files: [] });
+        },
       );
     }, 150);
     const wait = window.setTimeout(() => setSlow(query), 650);
@@ -181,7 +201,7 @@ export function FileResults({
       window.clearTimeout(search);
       window.clearTimeout(wait);
     };
-  }, [query]);
+  }, [query, attempt, onFailure]);
   const answered = found?.query === query;
   if (answered ? found.files.length === 0 : slow !== query) return null;
   return (

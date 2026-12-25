@@ -44,6 +44,10 @@ export function useSyncNavigation(navigation: SyncNavigation) {
   useEffect(() => setNavigation(navigation));
 }
 
+/** More than this many records to review make their own group in the Inbox,
+ * which the sidebar counts as one. */
+export const GROUPED_CONFLICTS = 3;
+
 /** How many changes wait to upload; the list may hold only the first of them. */
 export function pendingCount(
   status: Pick<SyncStatus, "pending_uploads" | "pending_total">,

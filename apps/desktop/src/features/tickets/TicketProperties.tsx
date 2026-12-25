@@ -243,6 +243,7 @@ export function PropertyPicker({
       <PopoverContent
         align="end"
         variant="list"
+        data-choices=""
         aria-label={`${label} choices`}
       >
         <ChoiceList

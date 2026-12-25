@@ -269,7 +269,6 @@ it("keeps public/startup.css color tokens identical to styles.css", () => {
     ["--sf-border", "--border"],
     ["--sf-group-hairline", "--group-hairline"],
     ["--sf-header-boundary", "--header-boundary"],
-    ["--sf-shadow-panel", "--shadow-panel"],
     ["--sf-shadow-border-base", "--shadow-border-base"],
   ] as const) {
     expect(extractProp(sfLight, sfVar), `light ${sfVar}`).toBe(

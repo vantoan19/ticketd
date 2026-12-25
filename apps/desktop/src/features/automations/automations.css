@@ -1313,12 +1313,19 @@
 [data-management-pane]
   .flow-panel-section
   :is(.ui-button, [role="combobox"], input, textarea) {
-  min-height: 28px;
   padding: 0 8px;
   gap: 8px;
   border-radius: var(--radius);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+/* A finger keeps the 44px target. */
+@media (pointer: fine) {
+  [data-management-pane]
+    .flow-panel-section
+    :is(.ui-button, [role="combobox"], input, textarea) {
+    min-height: 28px;
+  }
 }
 [data-management-pane]
   .flow-panel-section
