@@ -1,0 +1,54 @@
+/* A revision in an Artifact's thread: its button, its version and its dialog. */
+.artifact-result-waiting,
+.artifact-discussions .discussion-words > div:has(> button) {
+  margin-top: 12px;
+}
+.artifact-result {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-align: left;
+}
+.artifact-result:hover {
+  background: var(--accent);
+}
+.artifact-result > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.artifact-result-note,
+.discussion-words p.artifact-result-note,
+.artifact-result-waiting p {
+  margin-top: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.artifact-revise {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.artifact-revise p {
+  margin: 0;
+}
+.artifact-revise p + p {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  color: var(--muted-foreground);
+}
+.artifact-revise b {
+  font-weight: 500;
+}

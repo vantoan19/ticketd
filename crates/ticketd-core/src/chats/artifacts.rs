@@ -81,6 +81,39 @@ pub struct ArtifactOriginChat {
     pub title: Option<String>,
 }
 
+/// The turn a Chat's command belongs to: the one of the command that ran it when the
+/// harness names commands, else the turn now running, else the latest one (a command left
+/// running in the background).
+fn turn_of(
+    connection: &Connection,
+    chat: &str,
+    call: Option<&str>,
+) -> Result<Option<String>, Error> {
+    Ok(connection
+        .query_row(
+            "SELECT COALESCE(
+                (SELECT turn_id FROM chat_tools
+                 WHERE chat_id = ?1 AND ?2 IS NOT NULL
+                   AND (id = ?2 OR substr(id, -length(?2) - 1) = ':' || ?2)
+                 ORDER BY position DESC LIMIT 1),
+                (SELECT id FROM chat_turns WHERE chat_id = ?1
+                 ORDER BY state = 'active' DESC, position DESC LIMIT 1))",
+            params![chat, call],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten())
+}
+
+/// The Chat and turn whose Agent is writing on this connection, when a Chat's harness
+/// runs the command; none for the person.
+pub(crate) fn writing_turn(connection: &Connection) -> Result<Option<(String, String)>, Error> {
+    let Some((chat, call)) = receipt::writer(connection)? else {
+        return Ok(None);
+    };
+    Ok(turn_of(connection, &chat, call.as_deref())?.map(|turn| (chat, turn)))
+}
+
 /// Credit a version saved on this connection to its Chat, in the save's transaction.
 /// The CLI run by a Chat's harness names the Chat; a person's save of a private Chat
 /// file names it through that member.
@@ -100,26 +133,9 @@ pub(crate) fn saved(
     let Some(chat) = chat else {
         return Ok(());
     };
-    let call = writer.as_ref().and_then(|(_, call)| call.as_deref());
-    // The turn of the command that saved it when the harness names commands, else the
-    // turn now running, else the latest one (a command left running in the background).
-    let turn: Option<String> = if writer.is_some() {
-        connection
-            .query_row(
-                "SELECT COALESCE(
-                    (SELECT turn_id FROM chat_tools
-                     WHERE chat_id = ?1 AND ?2 IS NOT NULL
-                       AND (id = ?2 OR substr(id, -length(?2) - 1) = ':' || ?2)
-                     ORDER BY position DESC LIMIT 1),
-                    (SELECT id FROM chat_turns WHERE chat_id = ?1
-                     ORDER BY state = 'active' DESC, position DESC LIMIT 1))",
-                params![chat, call],
-                |row| row.get(0),
-            )
-            .optional()?
-            .flatten()
-    } else {
-        None
+    let turn = match &writer {
+        Some((_, call)) => turn_of(connection, chat, call.as_deref())?,
+        None => None,
     };
     connection.execute(
         "INSERT OR IGNORE INTO chat_artifact_versions(version_id, chat_id, turn_id, saved_at)

@@ -8,30 +8,44 @@
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
+use crate::format::{
+    ChangeToken::Unchanged, Storage, Table, add_column_if_missing, named::Migration,
+};
 use crate::{
     AgentRequest, ChangeBaseline, ChangeCheck, ChangeTarget, DiscussionOutcome,
     DiscussionOutcomeKind, DiscussionSourceKind, Error, NewAgentRequest, Workspace,
 };
 
+/// An Artifact request whose save met a newer current version keeps that draft here
+/// until the person decides.
+const DRAFTS: Migration = Migration {
+    id: "change_requests.artifact_drafts",
+    requires: &["change_requests.create"],
+    apply: |tx| add_column_if_missing(tx, "discussion_change_requests", "draft_version_id", "TEXT"),
+    tables: &[],
+};
+
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
-    migrations: &[Migration {
-        id: "change_requests.create",
-        requires: &["participation.create"],
-        apply: |tx| {
-            tx.execute_batch(
-                "CREATE TABLE IF NOT EXISTS discussion_change_requests (
+    migrations: &[
+        Migration {
+            id: "change_requests.create",
+            requires: &["participation.create"],
+            apply: |tx| {
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS discussion_change_requests (
                    request_id TEXT NOT NULL PRIMARY KEY, baseline TEXT NOT NULL);",
-            )?;
-            Ok(())
+                )?;
+                Ok(())
+            },
+            tables: &[Table::omitted(
+                "discussion_change_requests",
+                "what this device's requests are compared with",
+                Unchanged,
+            )],
         },
-        tables: &[Table::omitted(
-            "discussion_change_requests",
-            "what this device's requests are compared with",
-            Unchanged,
-        )],
-    }],
+        DRAFTS,
+    ],
 };
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -74,6 +88,15 @@ impl Workspace {
                     return Err(Error::ChangeTargetNotAvailable);
                 }
             }
+            if let ChangeTarget::Artifact { id, .. } = &baseline.target {
+                let source = workspace
+                    .discussion(&request.discussion_id, 1, 0)?
+                    .discussion
+                    .source;
+                if source.kind != DiscussionSourceKind::Artifact || source.id != *id {
+                    return Err(Error::ChangeTargetNotAvailable);
+                }
+            }
             // Saved first: the context approved with the request names the target.
             workspace.connection.execute(
                 "INSERT INTO discussion_change_requests (request_id, baseline) VALUES (?1, ?2)",
@@ -101,8 +124,12 @@ impl Workspace {
         let mut changes = Vec::new();
         for request in self.agent_requests(discussion_id)? {
             if let Some(baseline) = self.change_baseline(&request.id)? {
+                let check = match &baseline.target {
+                    ChangeTarget::Artifact { .. } => self.artifact_request_check(&request.id)?,
+                    _ => self.check_change(&baseline)?,
+                };
                 changes.push(ChangeRequest {
-                    check: self.check_change(&baseline)?,
+                    check,
                     target: baseline.target,
                     request,
                 });
@@ -179,6 +206,18 @@ pub(crate) fn instruction(target: &ChangeTarget) -> String {
             format!("Edit the Document `{id}` with `ticketd document` commands. Read it first.")
         }
         ChangeTarget::Folder { path } => format!("Make the change in the folder {path:?}."),
+        ChangeTarget::Artifact { id, version_id } => {
+            return format!(
+                "The person asks for one revision of the Artifact `{id}`, starting from version \
+                 `{version_id}`. Read it with `ticketd artifact show {id} --version {version_id}`, \
+                 then save the complete result in this turn with `ticketd artifact revise {id} \
+                 --expect {version_id}`. Only that save answers the request, and it answers it \
+                 once. Keep `--expect {version_id}` even if a newer version is current: your \
+                 save is then kept aside for the person to decide. If the saved Files already \
+                 contain the change, run the same command without changing them; no version is \
+                 added. If you cannot make the change, say why and save nothing."
+            );
+        }
     };
     format!(
         "The person asks for a change.\n{place}\nticketd reads that target itself to see what \

@@ -688,7 +688,7 @@ const OUTCOME: &[Field] = &[
     ("action", Type::Name, true),
     (
         "kind",
-        Type::Choice(&["ticket", "document", "implementation"]),
+        Type::Choice(&["ticket", "document", "implementation", "artifact"]),
         true,
     ),
     ("target", Type::Name, true),

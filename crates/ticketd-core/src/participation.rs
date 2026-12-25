@@ -238,7 +238,7 @@ fn one(connection: &Connection, id: &str) -> Result<Option<Stored>, Error> {
 
 /// The saved Chat input of a request: the host records it under the request's ID, or
 /// under the ID of the latest resume.
-fn input_of(connection: &Connection, request_id: &str) -> Result<Option<String>, Error> {
+pub(crate) fn input_of(connection: &Connection, request_id: &str) -> Result<Option<String>, Error> {
     let command: Option<String> = connection
         .query_row(
             "SELECT resume_command FROM agent_requests WHERE id = ?1",

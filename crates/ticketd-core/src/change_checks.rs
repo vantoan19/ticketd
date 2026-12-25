@@ -26,6 +26,12 @@ pub enum ChangeTarget {
     Folder {
         path: PathBuf,
     },
+    /// A new version of an Artifact, started from one exact version. Only the Agent the
+    /// request is addressed to delivers it, by saving during that request's turn.
+    Artifact {
+        id: String,
+        version_id: String,
+    },
 }
 
 /// The target as it was when the change was requested.
@@ -40,6 +46,8 @@ enum Seen {
     Document(String),
     /// None means the folder could not be read; a result there cannot be confirmed.
     Folder(Option<FolderState>),
+    /// The result is recorded by the save that delivers it, so nothing is compared.
+    Artifact,
 }
 
 /// The last commit and the files that differed from it, by the fingerprint of each.
@@ -66,6 +74,16 @@ pub enum ChangeCheck {
         committed: Vec<String>,
         uncommitted: Vec<String>,
     },
+    /// The requested version was saved.
+    ArtifactSaved {
+        artifact_id: String,
+        version_id: String,
+        number: u32,
+    },
+    /// The Agent submitted what was already saved, so no version was added.
+    ArtifactUnchanged,
+    /// Current moved on: the Agent's save is kept beside it for the person to decide.
+    ArtifactStale { draft_version_id: String },
     /// The target cannot be read, so no result can be confirmed.
     Unverifiable { reason: String },
 }
@@ -220,6 +238,10 @@ impl Workspace {
             seen: match target {
                 ChangeTarget::Document { id } => Seen::Document(self.document_revision(id)?),
                 ChangeTarget::Folder { path } => Seen::Folder(folder_state(path)),
+                ChangeTarget::Artifact { id, version_id } => {
+                    self.artifact(id, Some(version_id))?;
+                    Seen::Artifact
+                }
             },
         })
     }
@@ -231,6 +253,8 @@ impl Workspace {
             (ChangeTarget::Folder { path }, Seen::Folder(state)) => {
                 return Ok(check_folder(path, state.as_ref()));
             }
+            // `change_requests` reads what the save recorded.
+            (ChangeTarget::Artifact { .. }, Seen::Artifact) => return Ok(ChangeCheck::Unchanged),
             _ => {
                 return Ok(ChangeCheck::Unverifiable {
                     reason: "what was recorded does not match the target".into(),

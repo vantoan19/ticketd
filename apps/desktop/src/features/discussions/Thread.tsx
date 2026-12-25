@@ -76,6 +76,7 @@ export function Thread({
   location,
   issue,
   aboveComposer,
+  replies,
   onResolved,
   onSaved,
   onOpenTicket,
@@ -99,6 +100,11 @@ export function Thread({
   issue?: PinnedIssue | null | undefined;
   /** What the source adds over the box the person writes in. */
   aboveComposer?: ReactNode;
+  /** What the source adds under one message, or with no entry under them all. */
+  replies?: (
+    entry: DiscussionEntry | null,
+    requests: AgentRequest[],
+  ) => ReactNode;
   /** Keeps a discussion on screen once it is resolved. */
   onResolved: () => void;
   onSaved: () => void;
@@ -421,9 +427,11 @@ export function Thread({
             {requests
               .filter((request) => request.answer_entry_id === entry.id)
               .map(advice)}
+            {replies?.(entry, requests)}
           </Message>
         ))}
       </ol>
+      {replies?.(null, requests)}
       {next !== null && (
         <Button type="button" variant="ghost" size="control" onClick={more}>
           More replies
