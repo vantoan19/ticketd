@@ -160,6 +160,8 @@ pub struct DeckRun {
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
+    /// Space added after each letter; negative draws them closer.
+    pub spacing: f64,
     pub color: String,
     pub font: Option<String>,
 }
@@ -429,6 +431,7 @@ struct RunStyle {
     bold: Option<bool>,
     italic: Option<bool>,
     underline: Option<bool>,
+    spacing: Option<f64>,
     color: Option<String>,
     font: Option<String>,
 }
@@ -437,6 +440,9 @@ impl RunStyle {
     fn apply(&mut self, properties: &Node, theme: &Theme) {
         if let Some(size) = properties.number("sz") {
             self.size = Some(size / 100.0 * PIXELS_PER_POINT);
+        }
+        if let Some(spacing) = properties.number("spc") {
+            self.spacing = Some(spacing / 100.0 * PIXELS_PER_POINT);
         }
         let flag = |name| properties.attr(name).map(|v| v == "1" || v == "true");
         self.bold = flag("b").or(self.bold);
@@ -1173,6 +1179,7 @@ fn drawn_run(text: String, style: &RunStyle, shrink: f64) -> DeckRun {
         bold: style.bold.unwrap_or(false),
         italic: style.italic.unwrap_or(false),
         underline: style.underline.unwrap_or(false),
+        spacing: style.spacing.unwrap_or(0.0) * shrink,
         color: style.color.clone().unwrap_or_else(|| "#000000".into()),
         font: style.font.clone(),
     }

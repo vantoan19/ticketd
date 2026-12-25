@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 import type { ArtifactType, ArtifactView } from "@/lib/api/artifacts";
+import { SpreadsheetArtifact } from "./spreadsheet-artifact";
 
 export interface ArtifactViewerProps {
   view: ArtifactView;
@@ -8,4 +9,6 @@ export interface ArtifactViewerProps {
 /** The viewer of each type. A type without one shows its primary File's preview. */
 export const artifactViewers: Partial<
   Record<ArtifactType, ComponentType<ArtifactViewerProps>>
-> = {};
+> = {
+  spreadsheet: SpreadsheetArtifact,
+};
