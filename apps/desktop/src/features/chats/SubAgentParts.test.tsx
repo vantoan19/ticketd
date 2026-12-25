@@ -269,7 +269,7 @@ test("a sub-agent approval title matching its name is shown once and remains a l
   ).toBeTruthy();
 });
 
-test("an owned approval uses the status row and keeps the harness's command and choices", async () => {
+test("an owned approval renders the unified waiting card above the sub-agent foot", async () => {
   const approval = fixtures().approval;
   const client = await open({
     ...approval,
@@ -290,7 +290,23 @@ test("an owned approval uses the status row and keeps the harness's command and 
   const footer = screen.getByRole("region", {
     name: "Sub-agent status and actions",
   });
-  expect(within(card).getByText("Needs approval")).toBeTruthy();
+  const foot = footer.querySelector<HTMLElement>(".chat-subagent-foot")!;
+  expect(foot).not.toBeNull();
+  expect(card.contains(foot)).toBe(false);
+  expect(
+    Boolean(
+      card.compareDocumentPosition(foot) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ),
+  ).toBe(true);
+  expect(
+    card.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
+  ).not.toBeNull();
+  expect(
+    [...card.querySelectorAll(".chat-request-age")].some((el) =>
+      /^Asked /.test(el.textContent?.trim() ?? ""),
+    ),
+  ).toBe(true);
+  expect(within(foot).getByText("Needs approval")).toBeTruthy();
   expect(
     footer.querySelector('[role="status"][aria-live="polite"]')?.textContent,
   ).toBe("Needs approval");
@@ -299,7 +315,7 @@ test("an owned approval uses the status row and keeps the harness's command and 
     within(card).getByRole("button", { name: "Copy command" }),
   ).toBeTruthy();
   expect(
-    within(card).getByRole("button", {
+    within(foot).getByRole("button", {
       name: "Stop Check limiter test coverage",
     }),
   ).toBeTruthy();
@@ -342,14 +358,53 @@ test.each(["Stop", "Steer"])(
     act(() =>
       client.push(fixture.chat.id, { ...ownedApproval, owner: "sa-refunds" }),
     );
-    const card = await footer.findByRole("group", {
+    await footer.findByRole("group", {
       name: /Update the refund calls wants to run/,
     });
+    const foot = within(
+      footer
+        .getByRole("button", { name: label })
+        .closest<HTMLElement>(".chat-subagent-foot")!,
+    );
     expect(document.activeElement).toBe(
-      within(card).getByRole("button", { name: label }),
+      foot.getByRole("button", { name: label }),
     );
   },
 );
+
+test("clicking a sub-agent's name in a waiting question title opens that sub-agent", async () => {
+  const base = fixtures().approval;
+  await open({
+    ...base,
+    items: (base.items ?? []).map((item) =>
+      item.kind === "request"
+        ? {
+            ...item,
+            request: "question",
+            title: "Which approach should we take?",
+            subject: undefined,
+            command: undefined,
+            options: [
+              { id: "a", label: "Option A" },
+              { id: "b", label: "Option B" },
+            ],
+          }
+        : item,
+    ),
+  });
+  const card = await screen.findByRole("group", {
+    name: /Check limiter test coverage.*Which approach/,
+  });
+  fireEvent.click(
+    within(card).getByRole("button", { name: "Check limiter test coverage" }),
+  );
+  expect(
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Check limiter test coverage",
+    }),
+  ).toBeTruthy();
+});
 
 test("in another sub-agent's view a line says who needs you, and Review goes there", async () => {
   await open(fixtures().approval);
@@ -457,8 +512,10 @@ test("after a restart the tray says what happens next, neutrally", async () => {
   expect(notice.textContent).toContain(
     "Your next message tells Claude Code, which can resume them.",
   );
-  // Nothing waits for the person: no attention dot, no buttons.
-  expect(notice.querySelector('[data-slot="status-dot"]')).toBeNull();
+  // Unified waiting card first line: amber dot on the notice, no buttons.
+  expect(
+    notice.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
+  ).not.toBeNull();
   expect(within(notice).queryByRole("button")).toBeNull();
   expect(
     screen.getAllByRole("button", { name: /^Sub-agent .*contact lost/ }),

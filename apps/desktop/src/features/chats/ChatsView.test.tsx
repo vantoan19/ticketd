@@ -2798,7 +2798,13 @@ test("failures say exactly what stopped the Chat and how to recover", async () =
     ),
   );
   const notice = screen.getByRole("alert");
+  expect(
+    notice.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
+  ).not.toBeNull();
   expect(notice.textContent).toContain("Codex reached your usage limit");
+  expect(notice.querySelector(".chat-request-age")?.textContent).toBe(
+    "Resets on Nov 12 at 3:00 PM",
+  );
   expect(notice.textContent).toContain(
     "It resets on Nov 12 at 3:00 PM. The last turn stopped there; your work so far is kept.",
   );
@@ -2826,11 +2832,15 @@ test("failures say exactly what stopped the Chat and how to recover", async () =
     }),
   );
   const sandbox = await screen.findByText("Codex can't run commands here");
-  expect(sandbox.closest("[data-tone]")?.getAttribute("data-tone")).toBe(
-    "error",
-  );
+  const sandboxAlert = sandbox.closest("[data-tone]");
+  expect(sandboxAlert?.getAttribute("data-tone")).toBe("error");
+  expect(
+    sandboxAlert?.querySelector(
+      '[data-slot="status-dot"][data-tone="attention"]',
+    ),
+  ).not.toBeNull();
   // #387 M18: the harness's message ends as a sentence before ticketd's.
-  expect(sandbox.parentElement?.textContent).toContain(
+  expect(sandboxAlert?.textContent).toContain(
     "setup refresh had errors. ticketd won't lower its permissions",
   );
   expect(button(/Sandbox help/)).toBeTruthy();
@@ -2841,8 +2851,9 @@ test("failures say exactly what stopped the Chat and how to recover", async () =
     }),
   );
   expect(
-    (await screen.findByText("Codex stopped with an error")).parentElement
-      ?.textContent,
+    (await screen.findByText("Codex stopped with an error")).closest(
+      '[data-slot="alert"]',
+    )?.textContent,
   ).toContain(
     "The process exited with code 1. What it finished before that is kept; the turn is not complete.",
   );
@@ -4264,8 +4275,9 @@ test("a failure message without a full stop still ends its sentence", async () =
     }),
   );
   expect(
-    (await screen.findByText("Codex stopped with an error")).parentElement
-      ?.textContent,
+    (await screen.findByText("Codex stopped with an error")).closest(
+      '[data-slot="alert"]',
+    )?.textContent,
   ).toContain(
     "The Claude bridge did not answer open within 30 seconds. What it finished before that is kept;",
   );
@@ -6116,14 +6128,28 @@ test("a saved Chat recovers its original account and refocuses its draft", async
   fireEvent.change(draft, { target: { value: "Keep my next question" } });
   expect(await screen.findByText("Work needs sign-in")).toBeTruthy();
   expect(screen.getAllByText("Prior response").length).toBeGreaterThan(0);
-  const notice = within(screen.getByRole("alert"));
+  const noticeEl = screen.getByRole("alert");
+  expect(noticeEl.className).not.toContain("ui-notice-callout");
+  expect(
+    noticeEl.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
+  ).not.toBeNull();
+  const notice = within(noticeEl);
+  const newChat = notice.getByRole("button", { name: "New Chat" });
   const signInAgain = notice.getByRole("button", { name: "Sign in again" });
-  signInAgain.focus();
+  expect(
+    noticeEl
+      .querySelector('[data-slot="alert-actions-leading"]')
+      ?.contains(newChat),
+  ).toBe(true);
+  expect(
+    noticeEl
+      .querySelector('[data-slot="alert-actions-trailing"]')
+      ?.contains(signInAgain),
+  ).toBe(true);
+  expect(signInAgain.getAttribute("data-variant")).toBe("default");
+  newChat.focus();
   await user.tab();
-  expect(document.activeElement).toBe(
-    notice.getByRole("button", { name: "New Chat" }),
-  );
-  await user.tab({ shift: true });
+  expect(document.activeElement).toBe(signInAgain);
   await user.keyboard("{Enter}");
   await waitFor(() => expect(document.activeElement).toBe(draft));
   expect((draft as HTMLTextAreaElement).value).toBe("Keep my next question");
@@ -7264,8 +7290,8 @@ test("CH-12: Expand keeps New Chat's links and harness check, and the list stays
   expect(linked()).not.toBeNull();
 });
 
-test("the notice, the request and the message box are one tray; options carry no number badge", async () => {
-  await open(
+test("the notice, the request and the message box are one tray with unified waiting card headers and numbered options", async () => {
+  const client = await open(
     one(
       {
         id: "c1",
@@ -7276,22 +7302,47 @@ test("the notice, the request and the message box are one tray; options carry no
       [question],
     ),
   );
+  const answer = vi.spyOn(client, "answer");
   const request = await screen.findByRole("group", {
     name: /Redis is unreachable/,
   });
   const tray = request.closest<HTMLElement>(".chat-tray")!;
   expect(tray).not.toBeNull();
   expect(within(tray).getByText(/^It didn't say when it resets/)).toBeTruthy();
-  expect(within(tray).getByLabelText(/^Answer/)).toBeTruthy();
-  // A usage limit ends by itself, so its title has no attention dot (CH-35).
+  const box = within(tray).getByLabelText(/^Answer/);
+  // Usage limits and questions share the amber dot first line.
   expect(
-    within(tray).getByRole("alert").querySelector('[data-slot="status-dot"]'),
-  ).toBeNull();
+    within(tray)
+      .getByRole("alert")
+      .querySelector('[data-slot="status-dot"][data-tone="attention"]'),
+  ).not.toBeNull();
+  expect(
+    request.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
+  ).not.toBeNull();
+  expect(
+    [...request.querySelectorAll(".chat-request-age")].some((el) =>
+      /^Asked /.test(el.textContent?.trim() ?? ""),
+    ),
+  ).toBe(true);
   const option = within(tray).getByRole("button", { name: /^Fail open/ });
-  expect(option.textContent).toBe(
-    "Fail openLet logins through and log a warning",
-  );
+  expect(
+    option.querySelector('[data-slot="button-key-hint"]')?.textContent,
+  ).toBe("1");
   expect(option.getAttribute("aria-keyshortcuts")).toBe("1");
+  const closed = within(tray).getByRole("button", { name: /^Fail closed/ });
+  expect(
+    closed.querySelector('[data-slot="button-key-hint"]')?.textContent,
+  ).toBe("2");
+  // Typing a digit in the message box never answers the waiting card.
+  box.focus();
+  fireEvent.keyDown(box, { key: "1" });
+  expect(answer).not.toHaveBeenCalled();
+  // Pressing a digit while the card itself has focus selects that choice.
+  request.focus();
+  fireEvent.keyDown(request, { key: "2" });
+  await waitFor(() =>
+    expect(answer).toHaveBeenCalledWith("c1", "q-1", { option_id: "closed" }),
+  );
 });
 
 const workflowGuide = {

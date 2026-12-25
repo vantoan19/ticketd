@@ -192,6 +192,7 @@ import {
   stopWords,
   turnRuns,
   problemNotice,
+  resetTime,
   requestLabel,
   turns,
   turnStatus,
@@ -218,6 +219,7 @@ import {
 import { useChat, useChatFeature } from "@/features/chats/use-chats";
 import { SubAgentView } from "@/features/chats/SubAgentView";
 import { RestartNotice } from "@/features/chats/SubAgentNotices";
+import { WaitingCardHead } from "@/features/chats/WaitingCard";
 import { SubAgentStrip, type StripFocus } from "@/features/chats/SubAgentStrip";
 import { BackgroundTaskPill } from "@/features/chats/BackgroundTaskPill";
 import {
@@ -341,9 +343,21 @@ export function ProblemNotice({
     leadingActions.length > 0 ||
     trailingActions.length > 0 ||
     Boolean(alternativeAction || error);
+  const limitReset =
+    problem.kind === "usage_limit" ? resetTime(problem.resets_at) : "";
   const content = (
     <>
-      <AlertTitle>{notice.title}</AlertTitle>
+      {inPicker ? (
+        <AlertTitle>{notice.title}</AlertTitle>
+      ) : (
+        <WaitingCardHead
+          as="div"
+          dataSlot="alert-title"
+          className="ui-notice-title"
+          title={notice.title}
+          time={limitReset ? `Resets ${limitReset}` : undefined}
+        />
+      )}
       <AlertDescription>
         <NoticeText
           text={notice.body}
@@ -370,7 +384,17 @@ export function ProblemNotice({
     </>
   );
   return (
-    <Alert tone={notice.tone} flat={flat}>
+    <Alert
+      tone={notice.tone}
+      flat={flat}
+      data-wait-card={
+        inPicker
+          ? undefined
+          : problem.kind === "usage_limit"
+            ? "limit"
+            : "notice"
+      }
+    >
       {inPicker ? (
         <div className="chat-harness-notice-content">{content}</div>
       ) : (
@@ -851,58 +875,59 @@ function Conversation({
     accountMissing && activeAccount?.can_restore ? id : undefined;
   const accountName = activeAccount?.name ?? "System login";
   const accountNotice = recoverAccount ? (
-    <Alert presentation="callout" size="compact" data-chat-account-recovery="">
-      <div className="chat-account-recovery-copy wrap-anywhere">
-        <AlertTitle>
-          <StatusDot tone="attention" size={7} />
-          {restoreChatId
+    <Alert data-chat-account-recovery="" data-wait-card="notice">
+      <WaitingCardHead
+        as="div"
+        dataSlot="alert-title"
+        className="ui-notice-title"
+        title={
+          restoreChatId
             ? `${accountName} is missing on this device`
             : accountMissing
               ? `${accountName} was removed`
-              : `${accountName} needs sign-in`}
-        </AlertTitle>
-        <AlertDescription>
-          {recovery.phase !== "idle" && recovery.phase !== "signed_in"
-            ? codexSignInFeedback[recovery.phase]
-            : restoreChatId
-              ? "Sign in with the original Codex account to restore access to this Chat in this Workspace. Your history and draft stay here."
-              : accountMissing
-                ? "This Chat keeps its history and draft. Start a new Chat to use a different account."
-                : `Sign in to ${accountName} to continue. Your draft stays here.`}
-        </AlertDescription>
-      </div>
-      <AlertActions>
-        {(!accountMissing || restoreChatId || recovery.busy) && (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={recovery.busy && !recovery.canCancel}
-            onClick={() => {
-              if (recovery.canCancel) void recovery.cancel();
-              else void recovery.signIn(undefined, accountId, restoreChatId);
-            }}
-          >
-            {recovery.busy
-              ? "Cancel sign-in"
-              : restoreChatId
-                ? "Restore account"
-                : recovery.phase === "idle" || recovery.phase === "signed_in"
-                  ? "Sign in again"
-                  : "Retry sign-in"}
-          </Button>
-        )}
-        {onNewChat && (
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost-foreground"
-            onClick={onNewChat}
-          >
-            New Chat
-          </Button>
-        )}
-      </AlertActions>
+              : `${accountName} needs sign-in`
+        }
+      />
+      <AlertDescription>
+        {recovery.phase !== "idle" && recovery.phase !== "signed_in"
+          ? codexSignInFeedback[recovery.phase]
+          : restoreChatId
+            ? "Sign in with the original Codex account to restore access to this Chat in this Workspace. Your history and draft stay here."
+            : accountMissing
+              ? "This Chat keeps its history and draft. Start a new Chat to use a different account."
+              : `Sign in to ${accountName} to continue. Your draft stays here.`}
+      </AlertDescription>
+      <AlertActions
+        leading={
+          onNewChat ? (
+            <Button type="button" size="sm" variant="ghost" onClick={onNewChat}>
+              New Chat
+            </Button>
+          ) : undefined
+        }
+        trailing={
+          !accountMissing || restoreChatId || recovery.busy ? (
+            <Button
+              type="button"
+              size="sm"
+              variant={recovery.busy ? "outline" : "default"}
+              disabled={recovery.busy && !recovery.canCancel}
+              onClick={() => {
+                if (recovery.canCancel) void recovery.cancel();
+                else void recovery.signIn(undefined, accountId, restoreChatId);
+              }}
+            >
+              {recovery.busy
+                ? "Cancel sign-in"
+                : restoreChatId
+                  ? "Restore account"
+                  : recovery.phase === "idle" || recovery.phase === "signed_in"
+                    ? "Sign in again"
+                    : "Retry sign-in"}
+            </Button>
+          ) : undefined
+        }
+      />
     </Alert>
   ) : null;
   const cancelPicking = () => {

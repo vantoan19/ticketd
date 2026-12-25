@@ -1,5 +1,4 @@
 import {
-  useCallback,
   useId,
   useLayoutEffect,
   useRef,
@@ -117,15 +116,15 @@ export function SubAgentTray({
   const other = pending.find((request) => request.owner !== agent.id);
   const running = agent.status === "running";
   const stoppable = running && agent.capabilities.stop;
-  const approval = own[0]?.request === "approval";
   const question = own[0]?.request === "question";
-  const status = approval
-    ? "Needs approval"
-    : question
-      ? "Question"
-      : agent.status === "completed" && !agent.capabilities.end
-        ? "Ended with the turn"
-        : OUTCOME[agent.status];
+  const status =
+    own[0]?.request === "approval"
+      ? "Needs approval"
+      : question
+        ? "Question"
+        : agent.status === "completed" && !agent.capabilities.end
+          ? "Ended with the turn"
+          : OUTCOME[agent.status];
   const Icon = question ? MessageCircleQuestionMark : STATUS_ICON[agent.status];
   const detail =
     running && !own[0]
@@ -135,28 +134,6 @@ export function SubAgentTray({
         : undefined;
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState<FailureDescription | null>(null);
-  const focusedAction = useRef<string | undefined>(undefined);
-  const actionRef = useCallback((button: HTMLButtonElement | null) => {
-    if (!button) return;
-    // Approval moves these same actions into the request header. Keep the
-    // person's focus on the equivalent action through that change.
-    if (focusedAction.current === button.type) {
-      focusedAction.current = undefined;
-      if (document.activeElement === document.body)
-        button.focus({ preventScroll: true });
-    }
-    return () => {
-      if (document.activeElement === button)
-        focusedAction.current = button.type;
-    };
-  }, []);
-  useLayoutEffect(() => {
-    if (
-      (focusedAction.current === "button" && !stoppable) ||
-      (focusedAction.current === "submit" && !directInput)
-    )
-      focusedAction.current = undefined;
-  }, [stoppable, directInput]);
   const acted = useRef<{ kind: "stop" | "send"; element: Element } | null>(
     null,
   );
@@ -191,7 +168,6 @@ export function SubAgentTray({
     : "";
   const stopButton = stoppable && (
     <Button
-      ref={actionRef}
       type="button"
       variant="ghost"
       size="compact"
@@ -224,7 +200,6 @@ export function SubAgentTray({
       {stopButton}
       {directInput && (
         <Button
-          ref={actionRef}
           type="submit"
           form={formId}
           variant={running ? "secondary" : "default"}
@@ -246,7 +221,7 @@ export function SubAgentTray({
   );
   const wayOn =
     !actions && chat.retention !== "trashed" ? WAY_ON[agent.status] : undefined;
-  const statusFoot = !approval && (
+  const statusFoot = (
     <div className="chat-subagent-foot">
       <span className="chat-subagent-foot-words">
         <Icon
@@ -290,7 +265,6 @@ export function SubAgentTray({
           asker={{ agents: chat.sub_agents }}
           answerDrafts={answerDrafts}
           questionDrafts={drafts}
-          approvalHeading={{ label: "Needs approval", actions }}
           lead={
             other && (
               <section className="chat-needs-elsewhere">

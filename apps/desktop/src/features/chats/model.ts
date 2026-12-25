@@ -1878,7 +1878,7 @@ const shortDay = (date: Date) =>
  * computer's own format, as every clock time in the app reads (CH-34), from
  * seconds since the epoch; "" when there is none.
  */
-function resetTime(seconds: number | null | undefined): string {
+export function resetTime(seconds: number | null | undefined): string {
   if (seconds == null) return "";
   const at = new Date(seconds * 1000);
   if (Number.isNaN(at.getTime())) return "";
