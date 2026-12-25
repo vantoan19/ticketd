@@ -135,3 +135,28 @@ test("arrow keys move between tabs, and unsaved edits are asked about first", as
     tab: "memory",
   });
 });
+
+test("preferences for one's own Chats are saved from the More menu", async () => {
+  render(
+    <TestReads>
+      <ProfilePage agent={agent} agents={[agent]} tab="profile" go={go} />
+    </TestReads>,
+  );
+  fireEvent.keyDown(screen.getByRole("button", { name: "Agent actions" }), {
+    key: "Enter",
+  });
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Preferences…" }),
+  );
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Preferences for Reviewer" }),
+  );
+  fireEvent.change(dialog.getByLabelText("Preferences"), {
+    target: { value: "Be brief." },
+  });
+  fireEvent.click(dialog.getByRole("button", { name: "Save preferences" }));
+
+  await waitFor(() =>
+    expect(JSON.stringify(bridge.calls)).toContain('"preferences":"Be brief."'),
+  );
+});

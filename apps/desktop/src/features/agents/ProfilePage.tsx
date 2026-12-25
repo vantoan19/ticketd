@@ -111,6 +111,14 @@ export function ProfilePage({
       }
       actions={
         <>
+          {/* Before History, which stays at the edge as drawn. */}
+          <DeleteAgent
+            agent={agent}
+            onDeleted={() => {
+              form.reset();
+              go({ page: "directory" });
+            }}
+          />
           {edits(tab) && history.revisions.length > 0 && (
             <Button
               variant="ghost-foreground"
@@ -121,13 +129,6 @@ export function ProfilePage({
               History
             </Button>
           )}
-          <DeleteAgent
-            agent={agent}
-            onDeleted={() => {
-              form.reset();
-              go({ page: "directory" });
-            }}
-          />
         </>
       }
     >
@@ -192,6 +193,7 @@ export function ProfilePage({
         />
       )}
       <DialogShell
+        variant="centered"
         size="sm"
         open={leaving !== null}
         onOpenChange={(next) => !next && setLeaving(null)}
