@@ -156,7 +156,7 @@
   --sheet-ring: #00000012;
   --track: #e8e8e8;
   --placeholder: #686868;
-  --faint: #8f8f8f;
+  --faint: #888888;
   /* Workspace ticket tag markers, tinted fills and shared solid fills. */
   --tag-red-mark: #e5484d;
   --tag-red-glyph: #cd4148;
@@ -561,7 +561,7 @@
   --sheet-ring: #ffffff25;
   --track: #343434;
   --placeholder: #aaaaaa;
-  --faint: #8e8e8e;
+  --faint: #888888;
   --seg-done: #f5f5f5;
   --seg-review: #a3a3a3;
   --seg-progress: #595959;
