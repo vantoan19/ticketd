@@ -54,6 +54,17 @@ export function useAgentChatParts(
     () => placeAdvice(items, advice ?? []),
     [items, advice],
   );
+  // Cut off by something other than the person's own Stop.
+  const stopped = [...items]
+    .reverse()
+    .find((item) => item.kind === "marker")?.reason;
+  const cutOff = chat.activity === "interrupted" && stopped !== "stopped";
+  // Who the running turn answers, by name.
+  const lastInput = [...items].reverse().find((item) => item.kind === "user");
+  const running = involved
+    ? (chatAgents?.inputs.find((input) => input.message_id === lastInput?.id)
+        ?.agent_name ?? chatAgents?.answering?.name)
+    : undefined;
   const value = useMemo<AgentChat>(
     () => ({
       agents,
@@ -61,10 +72,11 @@ export function useAgentChatParts(
       references: new Map(references?.map((each) => [each.message_id, each])),
       adviceByAnswer: placed.byAnswer,
       onAdviceChange: reload,
+      cutOff,
     }),
     // `reload` only asks for another read, so an older one does the same.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [agents, homeAgentId, references, placed],
+    [agents, homeAgentId, references, placed, cutOff],
   );
   const lead = (each: Advice) => ({
     id: each.lead_agent_id,
@@ -73,11 +85,6 @@ export function useAgentChatParts(
       chatAgents?.answering?.name ??
       "The Agent",
   });
-  // Cut off by something other than the person's own Stop.
-  const cutOff =
-    chat.activity === "interrupted" &&
-    [...items].reverse().find((item) => item.kind === "marker")?.reason !==
-      "stopped";
   // What needs the person, and what has no answer to sit under yet.
   const open = [...placed.byAnswer.values(), ...placed.byMessage.values()];
   const trail = open.map((group) => {
@@ -96,10 +103,15 @@ export function useAgentChatParts(
           advice={group}
           lead={lead(first)}
           interrupted={cutOff}
+          quit={stopped === "quit"}
           onChange={reload}
         />
       </div>
     );
   });
-  return { value, trail: open.length ? <>{trail}</> : undefined };
+  return {
+    value,
+    running,
+    trail: open.length ? <>{trail}</> : undefined,
+  };
 }

@@ -12,6 +12,8 @@ export type AgentChat = {
   references?: ReadonlyMap<string, MessageReferences> | undefined;
   /** What was asked of other Agents, by the first item of the answer. */
   adviceByAnswer?: ReadonlyMap<string, Advice[]> | undefined;
+  /** The answer was cut off, not stopped by the person. */
+  cutOff?: boolean | undefined;
   /** Reads the advice again after the person acted on it. */
   onAdviceChange?: (() => void) | undefined;
 };

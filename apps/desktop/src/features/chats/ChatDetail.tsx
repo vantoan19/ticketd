@@ -1843,6 +1843,7 @@ function Conversation({
                           historyControl
                         )
                       }
+                      workingName={agentParts.running}
                       trail={
                         chatAgents?.followed_by?.length ? (
                           <>
@@ -2118,15 +2119,22 @@ function Conversation({
                       retryRef={retrySend}
                       key={id}
                       inputRef={messageBox}
-                      placeholderFor={(name) =>
-                        composerPlaceholder(
+                      placeholderFor={(name) => {
+                        const words = composerPlaceholder(
                           chat,
                           answering,
                           denied && pending.length === 0,
                           hasImages,
                           name,
-                        )
-                      }
+                        );
+                        const plain =
+                          words === `Message ${name}` ||
+                          words === `Queue for ${name}`;
+                        if (!plain) return words;
+                        return lastInput
+                          ? `Reply to ${name}…`
+                          : `Message ${name}…`;
+                      }}
                       placeholder={composerPlaceholder(
                         chat,
                         answering,
@@ -2521,15 +2529,9 @@ export function ChatDetail({
     id,
     [...(chat?.queue.map((queued) => queued.id) ?? []), items?.length].join(),
   );
-  // Who the header names: whoever the latest message was for.
-  const lastMessage = lastOf(items ?? [], (item) => item.kind === "user");
-  const headerAgent =
-    chatAgents?.inputs.find((input) => input.message_id === lastMessage?.id)
-      ?.agent_id ?? chatAgents?.answering?.id;
-  const headerHandle =
-    headerAgent === chatAgents?.answering?.id
-      ? chatAgents?.answering?.handle
-      : chatAgents?.choices.find((agent) => agent.id === headerAgent)?.handle;
+  // Who the header names: the Agent words with no recipient go to, which is who
+  // the composer shows until the person picks another.
+  const headerHandle = chatAgents?.answering?.handle;
   const backgroundTasks = chat?.background_tasks;
   const harnessName = chat?.harness.name ?? "";
   const taskContext = useMemo<BackgroundTasks>(

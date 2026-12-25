@@ -39,7 +39,7 @@ export function AgentRecipientPicker({
       <DropdownMenuTrigger asChild>
         <Button
           type="button"
-          variant="ghost"
+          variant="ghost-foreground"
           size="sm"
           className="max-w-2/5 min-w-0 shrink-0"
           disabled={disabled}

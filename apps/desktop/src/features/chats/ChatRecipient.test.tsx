@@ -24,9 +24,11 @@ import { StatusLineRegion } from "@/components/ui/status-line";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 
+/** What the reads beside a transcript answer, by command; nothing otherwise. */
+const reads = vi.hoisted(() => new Map<string, unknown>());
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: async (command: string) =>
-    command === "workspace_change_token" ? 1 : [],
+    command === "workspace_change_token" ? 1 : (reads.get(command) ?? []),
 }));
 Element.prototype.scrollIntoView = () => {};
 window.ResizeObserver = class {
@@ -44,6 +46,7 @@ Object.defineProperty(window, "matchMedia", {
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  reads.clear();
 });
 
 const reviewer = {
@@ -356,4 +359,87 @@ test("asks an Agent on another app in a new Chat, and a retry asks the same one"
     message: "Write it up",
   });
   expect(send).not.toHaveBeenCalled();
+});
+
+const exchange: MockChat = {
+  chat: chatState({ id: "c1", title: "Checkout" }),
+  items: [
+    {
+      id: "u1",
+      at,
+      kind: "user",
+      text: "Is it safe?",
+      delivery: "delivered",
+      turn_id: "t1",
+    },
+    {
+      id: "r1",
+      at,
+      kind: "response",
+      text: "It can charge twice.",
+      state: "complete",
+      turn_id: "t1",
+    },
+  ],
+};
+
+test("names in the header the Agent the message box is set to", async () => {
+  const payments = {
+    id: "agent-payments",
+    name: "Payments",
+    handle: "payments",
+  };
+  await open(
+    exchange,
+    [{ message_id: "u1", agent_id: payments.id, agent_name: payments.name }],
+    { choices: [reviewer, payments], answering: reviewer },
+  );
+  expect(
+    await screen.findByRole("button", {
+      name: "Sending to Reviewer. Choose an Agent",
+    }),
+  ).toBeTruthy();
+  expect(
+    screen.getByText("@reviewer", { selector: ".chat-recipient" }),
+  ).toBeTruthy();
+});
+
+test("counts the Agents asked at once by how they stand", async () => {
+  const advice = (id: string, state: string, answer: string | null) => ({
+    id,
+    lead_chat_id: "c1",
+    lead_message_id: "u1",
+    discussion_request_id: null,
+    lead_agent_id: reviewer.id,
+    adviser_id: `agent-${id}`,
+    adviser_name: id,
+    question: "Is the key kept?",
+    chat_id: null,
+    attempt: 1,
+    state,
+    answer,
+    stop_unconfirmed: false,
+    with_next_message: false,
+  });
+  reads.set("chat_advice", [
+    advice("Payments", "answered", "Yes."),
+    advice("Tax", "timed_out", null),
+    advice("Docs", "asking", null),
+  ]);
+  await open(exchange, [input("u1")], { answering: reviewer });
+  expect(await screen.findByText("Reviewer asked 3 Agents")).toBeTruthy();
+  expect(screen.getByText("1 no reply · 1 working · 1 replied")).toBeTruthy();
+});
+
+test("lists under a message what it supplied to the Agent", async () => {
+  reads.set("chat_message_references", [
+    {
+      message_id: "u1",
+      agent_id: reviewer.id,
+      items: [{ section_id: memory.id, kind: "memory", memory: memory.body }],
+    },
+  ]);
+  await open(exchange, [input("u1")]);
+  const summary = await screen.findByText("Message references");
+  expect(summary.closest("details")?.textContent).toContain(memory.body);
 });

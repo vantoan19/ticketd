@@ -2581,6 +2581,7 @@ export function Transcript({
   contentRef,
   lead,
   trail,
+  workingName,
   readOnly: readOnlyView = false,
 }: {
   /** A view that only reads (a sub-agent's): nothing in it saves or sends. */
@@ -2595,6 +2596,8 @@ export function Transcript({
   lead?: ReactNode;
   /** After the last part: how a sub-agent ended. */
   trail?: ReactNode;
+  /** The saved Agent the running turn answers, named on its working line. */
+  workingName?: string | undefined;
   /** Set while picking history; holds the chosen message ids. */
   picked?: ReadonlySet<string> | undefined;
   pickDisabled?: boolean;
@@ -2903,14 +2906,21 @@ export function Transcript({
                             label="Writing"
                             fromShown
                           />
-                        ) : agentsRun ? null : chat.doing ? ( // The main agent only waits on sub-agents: their rows spin and the strip counts them, so no second line.
+                        ) : agentsRun ? null : chat.doing && // The main agent only waits on sub-agents: their rows spin and the strip counts them, so no second line.
+                          !(workingName && chat.doing.label === "Working") ? (
                           <WorkingLine
                             label={chat.doing.label}
                             since={chat.doing.since}
                             items={items}
                           />
                         ) : (
-                          <WorkingLine label="Working…" />
+                          <WorkingLine
+                            label={
+                              workingName
+                                ? `${workingName} is working…`
+                                : "Working…"
+                            }
+                          />
                         )}
                       </BetweenSteps>
                     ) : (

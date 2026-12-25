@@ -12,7 +12,10 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { StatusDot } from "@/components/ui/status-dot";
 import { AgentFace } from "@/features/agents/AgentFace";
-import { useAgentProfile } from "@/features/chats/agent-chat-context";
+import {
+  useAgentChat,
+  useAgentProfile,
+} from "@/features/chats/agent-chat-context";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { adviceClient, type Advice } from "@/lib/api/advice";
 import {
@@ -122,8 +125,12 @@ export function AdviceFold({
 }) {
   const leadName = useAgentProfile(lead).name;
   const { failure, run } = useAdviceAction(onChange);
+  const { cutOff } = useAgentChat();
   const [only] = advice;
   if (!only) return null;
+  // A reply the cut-off answer never used.
+  const state =
+    cutOff && only.state === "answered" ? "Saved reply" : STATE[only.state];
   if (advice.length === 1)
     return (
       <details className="agent-exchange">
@@ -132,7 +139,7 @@ export function AdviceFold({
           <span>
             {leadName} asked {only.adviser_name}
           </span>
-          {STATE[only.state] && <small>{STATE[only.state]}</small>}
+          {state && <small>{state}</small>}
           {PENDING.has(only.state) && <Spinner />}
           <DesktopIcon name="ChevronDown" size={14} />
         </summary>
@@ -226,12 +233,15 @@ export function AdviceCard({
   advice,
   lead,
   interrupted,
+  quit,
   onChange,
 }: {
   advice: Advice[];
   lead: Lead;
   /** The lead's own answer was cut off and waits for the person. */
   interrupted: boolean;
+  /** It was cut off because ticketd closed. */
+  quit: boolean;
   onChange: () => void;
 }) {
   const leadName = useAgentProfile(lead).name;
@@ -257,7 +267,7 @@ export function AdviceCard({
         {retry
           ? `${leadName} carries on without it. Ask again to try once more.`
           : saved
-            ? `${leadName} stopped before it finished. Resume to use the saved reply.`
+            ? `${leadName} stopped ${quit ? "when ticketd closed" : "before it finished"}. Resume to use the saved reply.`
             : `${leadName} stopped before ${only.adviser_name} replied. Resume to ask again.`}
       </AlertDescription>
       <AlertActions>

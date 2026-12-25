@@ -796,7 +796,7 @@ function QueueCard({
           aria-describedby={fileCount ? filesId : undefined}
           tabIndex={0}
         >
-          <span className="chat-queue-main">
+          <span className="chat-queue-main" data-to={asked ? "" : undefined}>
             {asked && <AgentNote agent={asked} />}
             <span id={textId} className="chat-queue-text">
               {queued.text || fileNames}
