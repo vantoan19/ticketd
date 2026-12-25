@@ -22,7 +22,7 @@
   width: 18px;
   height: 18px;
   padding: 1px;
-  border-radius: 5px;
+  --agent-face-radius: var(--radius-segment);
   margin-inline: -1px;
 }
 .agent-face[data-size="20"] {
@@ -225,7 +225,7 @@
   flex: none;
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: var(--recessed);
   color: var(--icon-foreground);
 }
