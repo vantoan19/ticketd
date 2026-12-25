@@ -8,8 +8,9 @@ use std::{
 use rusqlite::Connection;
 use ticketd_core::{
     Artifact, ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptFinish, ArtifactAttemptReason,
-    ArtifactAttemptState, ArtifactAttemptTarget, ArtifactRevision, ArtifactSaveStatus,
-    ArtifactSource, ArtifactType, NewArtifact, NewArtifactAttempt, NewArtifactMember, Workspace,
+    ArtifactAttemptState, ArtifactAttemptTarget, ArtifactLibraryQuery, ArtifactRevision,
+    ArtifactSaveStatus, ArtifactSource, ArtifactType, NewArtifact, NewArtifactAttempt,
+    NewArtifactMember, Workspace,
 };
 
 const SCREENS: usize = 12;
@@ -253,6 +254,7 @@ fn a_failed_save_is_recorded_and_save_again_stores_only_what_is_missing() {
         Some(ArtifactAttemptReason::SaveFailed)
     );
     assert!(detail.attempt.error.unwrap().contains("disk is full"));
+    assert!(detail.attempt.error_code.is_some());
     assert_eq!(detail.attempt.done, 8);
     assert!(detail.files.iter().all(|file| file.missing.is_none()));
     assert_eq!(desk.folders(), folders);
@@ -417,4 +419,25 @@ fn a_restored_workspace_keeps_the_screens_and_calls_the_attempt_unfinished() {
         b"<p>screen 1</p>"
     );
     assert!(session.read(&copy, "s9.html").is_err());
+}
+
+#[test]
+fn the_library_lists_an_attempt_by_the_query_its_artifact_matches() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.eight(&mut workspace, &artifact);
+    let listed = |workspace: &Workspace, text: &str, author: Option<&str>| {
+        workspace
+            .artifact_library_attempts(&ArtifactLibraryQuery {
+                text: text.into(),
+                author: author.map(str::to_owned),
+                ..ArtifactLibraryQuery::default()
+            })
+            .unwrap()
+    };
+
+    let found = listed(&workspace, "checkout", Some("designer"));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].attempt.id, id);
+    assert_eq!(found[0].entry.as_ref().unwrap().id, artifact.id);
+    assert!(listed(&workspace, "lookbook", None).is_empty());
 }
