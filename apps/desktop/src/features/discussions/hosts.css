@@ -12,3 +12,8 @@
   font-size: var(--text-row);
   line-height: var(--text-row-line);
 }
+
+/* The design leaves 16px between a Ticket's words and the button about the whole of it. */
+.ticket-discuss-whole:not(:empty) {
+  margin-top: 16px;
+}

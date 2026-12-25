@@ -841,7 +841,7 @@ export function TicketPage({
         {!peeking && discussions.button && (
           <div className="ticket-discussions">
             {!discussionSlot && <div>{discussions.button}</div>}
-            <div>{discussions.whole}</div>
+            <div className="ticket-discuss-whole">{discussions.whole}</div>
             {!rail && discussions.panel}
           </div>
         )}
