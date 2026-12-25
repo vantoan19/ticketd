@@ -7,13 +7,14 @@ import { artifactVersionsRead } from "../artifact-reads";
 import type { HistoryDialog } from "./HistoryDialogs";
 import "./history.css";
 
-/** Says the viewer shows another version than the current one, and leads back. */
+/** Says that current waits for a choice, or that the viewer shows another version. */
 export function EarlierVersion({
   view,
   narrow,
   historyOpen,
   onVersion,
   onDialog,
+  onChoose,
 }: {
   view: ArtifactView;
   /** A narrow page has no room for the panel beside the viewer. */
@@ -21,10 +22,24 @@ export function EarlierVersion({
   historyOpen: boolean;
   onVersion: (version: string | null) => void;
   onDialog: (dialog: HistoryDialog) => void;
+  /** Leads to the choice where the header does not. */
+  onChoose?: (() => void) | undefined;
 }) {
   const versions = useRead(artifactVersionsRead, view.id);
-  if (view.unresolved || view.version_id === view.current_version_id)
-    return null;
+  if (view.unresolved) {
+    if (!onChoose || !versions.value) return null;
+    const waiting = versions.value.filter((each) => each.contender).length;
+    const base = versions.value.find((each) => each.shared_base);
+    return (
+      <div className="version-strip">
+        {`${waiting} handoffs started from v${base?.number}`}
+        <Button variant="link" size="inline" onClick={onChoose}>
+          Choose one
+        </Button>
+      </div>
+    );
+  }
+  if (view.version_id === view.current_version_id) return null;
   const shown = versions.value?.find((each) => each.id === view.version_id);
   const incomplete = view.files.some((file) => file.missing !== null);
   return (
