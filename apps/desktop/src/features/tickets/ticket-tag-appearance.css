@@ -304,6 +304,8 @@ button.ticket-more-tags:focus-visible {
 .ticket-context-line .ticket-tags-overflow-btn {
   height: 26px;
   padding: 0 8px;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-tray);
 }
 .ui-popover[data-variant="tag-overflow"][data-tag-columns="2"] {
   width: 320px;

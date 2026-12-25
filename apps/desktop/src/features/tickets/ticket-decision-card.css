@@ -65,6 +65,10 @@
   margin-inline-start: -8px;
   min-width: 0;
 }
+/* A long proof name is cut so that Reply stays on its line. */
+.ticket-latest-actions .ticket-report-proof:not([data-review]) {
+  flex: 1 1 120px;
+}
 /* One proof, one line: a check, "name · value", and a mark that it opens. */
 .ticket-decision-card .ticket-latest-actions .ticket-report-proof .ui-button {
   height: 28px;
@@ -271,6 +275,15 @@
   min-height: 40px;
   display: grid;
   align-items: center;
+}
+
+/* The narrow card's ribbon covers the card's own border. */
+:where(.ticket-detail[data-width~="max-519"])
+  .ticket-decision-sheet
+  > .ticket-review-ribbon {
+  margin-block-start: calc(-1px - var(--ticket-sheet-top));
+  margin-inline: calc(-2px - var(--ticket-sheet-inline));
+  padding-inline: calc(var(--ticket-sheet-inline) + 2px);
 }
 
 .ticket-review-ribbon-body {
@@ -519,6 +532,15 @@
   .ui-button[data-variant="default"]
   kbd {
   color: var(--primary-foreground);
+}
+/* A footer that also counts what is left keeps its buttons at one weight. */
+.ticket-decision-card
+  .ticket-decision-lip:has(.ticket-report-meta)
+  .ui-button[data-variant="default"] {
+  font-weight: 400;
+}
+.ticket-decision-card .ticket-report-meta .ui-button > svg {
+  color: var(--muted-foreground);
 }
 .ticket-decision-card .ticket-review-ribbon-actions .ui-button kbd {
   color: var(--disabled-foreground);
