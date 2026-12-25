@@ -365,6 +365,11 @@
 .agent-row:is(:hover, :focus-within) {
   background: var(--hover);
 }
+/* The fill takes the place of the hairlines around it. */
+.agent-row:is(:hover, :focus-within)::before,
+.agent-row:is(:hover, :focus-within) + .agent-row::before {
+  border-color: transparent;
+}
 .agent-row > [data-slot="button"]:hover {
   background: var(--accent);
 }
@@ -468,6 +473,7 @@
   height: 30px;
 }
 .agent-row:is(:hover, :focus-within) .agent-row-launch {
+  background: var(--segmented-thumb);
   box-shadow: var(--shadow-paper-button);
 }
 .agent-section-head:has(+ .agent-recents) {
