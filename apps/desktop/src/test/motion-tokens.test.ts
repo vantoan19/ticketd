@@ -96,7 +96,7 @@ it.each(primitiveCss)("%s takes its timing only from the tokens", (file) => {
 
 it("a skeleton shows a sheen on the sheen token", () => {
   const skeleton =
-    /\.ui-skeleton\s*\{([^}]*)\}/.exec(
+    /\.ui-skeleton::after\s*\{([^}]*)\}/.exec(
       stylesheet("components/ui/patterns.css"),
     )?.[1] ?? "";
   expect(skeleton).toContain("var(--dur-sheen)");

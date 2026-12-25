@@ -264,7 +264,7 @@
   .ticket-agent-signal-label {
   color: var(--icon-caution);
 }
-.plan-map .plan-map-meta .ticket-agent-signal .chat-spin {
+.plan-map .plan-map-meta .ticket-agent-signal .ui-spin {
   width: 12px;
   height: 12px;
 }

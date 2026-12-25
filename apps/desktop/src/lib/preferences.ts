@@ -201,10 +201,26 @@ export function setPreference<K extends keyof Preferences>(
   return true;
 }
 
-/** Remembers that a Project or Plan was opened, for the sidebar's order. */
+/**
+ * Remembers that a Project or Plan was opened, for the sidebar's order on the
+ * next launch. Writes quietly without notifying `usePreferences()` subscribers
+ * because nothing sorts live on `sidebarOpened`, so opening a Plan does not
+ * trigger a second full-app draw.
+ */
 export function rememberOpened(id: string) {
-  const { sidebarOpened } = getSnapshot();
-  setPreference("sidebarOpened", { ...sidebarOpened, [id]: Date.now() });
+  const current = getSnapshot();
+  const next: Preferences = {
+    ...current,
+    sidebarOpened: { ...current.sidebarOpened, [id]: Date.now() },
+  };
+  try {
+    const raw = JSON.stringify(next);
+    localStorage.setItem(STORAGE_KEY, raw);
+    snapshotRaw = raw;
+    snapshot = next;
+  } catch {
+    // Best-effort sidebar ordering; ignore storage failures.
+  }
 }
 
 /** Keep the Done disclosure usable for this session when storage fails. */

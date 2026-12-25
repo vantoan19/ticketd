@@ -1980,6 +1980,50 @@ fn discovery_keeps_bytes_on_invalid_manifest_and_never_registers_inside_a_read_s
     );
 }
 
+#[test]
+fn saves_and_file_reads_do_not_wait_for_the_upload_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let ticket = workspace.create_ticket("Before").unwrap();
+    publish_interrupted_upload(&mut workspace, &path, "late", "late.txt", b"late");
+    let lock = std::fs::File::options()
+        .write(true)
+        .open(attachments_root(&path).join(".uploads.lock"))
+        .unwrap();
+    fs2::FileExt::lock_exclusive(&lock).unwrap();
+    // Holds the lock as a restore point does. A call that waits is let go in the end, and told.
+    let (finish, finished) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        let waited = finished.recv_timeout(std::time::Duration::from_secs(10));
+        drop(lock);
+        waited
+    });
+
+    workspace
+        .write(
+            Some("rename"),
+            ticketd_core::WriteRequest::ChangeTicket {
+                reference: ticket.reference,
+                patch: ticketd_core::TicketPatch {
+                    title: Some("During".into()),
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+    let query = ticketd_core::AttachmentQuery::default();
+    assert!(workspace.search_attachments(&query).unwrap().is_empty());
+    let _ = finish.send(());
+    assert_eq!(
+        holder.join().unwrap(),
+        Ok(()),
+        "a save or a read waited for the upload lock"
+    );
+    // What was left unregistered meanwhile is not lost.
+    assert_eq!(workspace.search_attachments(&query).unwrap().len(), 1);
+}
+
 #[allow(clippy::unwrap_used)] // Test observers fail the calling test.
 fn observer(path: &std::path::Path) -> rusqlite::Connection {
     rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap()

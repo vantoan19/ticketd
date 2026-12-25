@@ -59,6 +59,10 @@ test-restore-sync = []
 # Reads and populates the cross-process empty Workspace template from TICKETD_TEST_TEMPLATE_DB.
 # For tests only; never enabled in production builds.
 test-template-db = []
+# Opt-in local speed-scene harness hooks: strictly isolates Workspace, home, and lock paths
+# to TICKETD_TEST_WORKSPACE / TICKETD_PERF_HOME. Blocked in release builds unless explicitly
+# opted in with `--cfg ticketd_perf_lab`.
+perf-lab = []
 
 [dev-dependencies]
 ticketd-test-support = { workspace = true, features = ["source", "workspace"] }

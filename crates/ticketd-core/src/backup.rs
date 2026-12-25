@@ -464,8 +464,12 @@ fn save_snapshot_packed_inner(
     }
     .map_err(|e| crate::path_error("destination folder", parent, e))?;
     let mut destination = Connection::open(staged.path())?;
+    // Walking thousands of folders takes seconds, so it comes before writers are held.
+    let mut files = crate::backup_archive::retained_file_inventory(root)?;
+    #[cfg(test)]
+    tests::after_inventory();
     // Byte-restoring reference writes take only the SQLite writer lock. Freeze them
-    // while pinning the database snapshot and capturing the matching file inventory.
+    // while pinning the database snapshot and matching the file inventory to it.
     let barrier_started = Instant::now();
     let barrier = if let Some(path) = source.path().filter(|path| !path.is_empty()) {
         let barrier = Connection::open(path)?;
@@ -475,11 +479,11 @@ fn save_snapshot_packed_inner(
     } else {
         None
     };
-    let (files, barrier_ms, copy_ms) = crate::read_scope::run(source, |snapshot| {
+    let (barrier_ms, copy_ms) = crate::read_scope::run(source, |snapshot| {
         // BEGIN DEFERRED alone does not pin a snapshot. Read before letting writers
         // through, then let them commit in WAL mode while copying its older pages.
         snapshot.query_row("SELECT count(*) FROM main.sqlite_schema", [], |_| Ok(()))?;
-        let files = crate::backup_archive::retained_file_inventory(root)?;
+        crate::backup_archive::follow_undo(&mut files)?;
         drop(barrier);
         let barrier_ms = crate::elapsed_ms(barrier_started);
         // The copy saved before a migration is made while the migration holds the Workspace
@@ -492,7 +496,7 @@ fn save_snapshot_packed_inner(
             matches!(packing, Packing::Linked(_)),
         )?;
         let copy_ms = crate::elapsed_ms(copy_started);
-        Ok((files, barrier_ms, copy_ms))
+        Ok((barrier_ms, copy_ms))
     })?;
     if check_schema {
         crate::source::forget_connections(&destination)?;
@@ -578,7 +582,14 @@ mod tests {
     use rusqlite::backup::Progress;
 
     thread_local! {
+        static AFTER_INVENTORY: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
         static DURING_COPY: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn after_inventory() {
+        if let Some(write) = AFTER_INVENTORY.take() {
+            write();
+        }
     }
 
     pub(super) fn after_copy_step(progress: Progress) {
@@ -693,6 +704,111 @@ mod tests {
             .query_row("SELECT count(*) FROM chat_notices", [], |row| row.get(0))
             .unwrap();
         assert_eq!(notices, 0, "the copy must retain the earlier snapshot");
+    }
+
+    #[test]
+    fn a_backup_lists_its_files_before_it_holds_writers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let workspace = Workspace::open(&path).unwrap();
+        let writer = Workspace::open(&path).unwrap();
+        writer.connection.execute_batch("BEGIN IMMEDIATE").unwrap();
+        // This folder cannot be listed. Holding writers first would wait for `writer` instead,
+        // and fail because the database is busy.
+        let root = dir.path().join("not-a-folder");
+        std::fs::write(&root, b"").unwrap();
+        let backup = dir.path().join("backup.sqlite3");
+        let result = save_snapshot(&workspace.connection, &root, &backup, false);
+        assert!(matches!(result, Err(Error::Directory(_))), "{result:?}");
+    }
+
+    #[test]
+    fn a_file_restored_after_the_listing_is_backed_up_from_its_new_place() {
+        use crate::backup_archive::{follow_undo, retained_file_inventory};
+        let dir = tempfile::tempdir().unwrap();
+        let place = |file: &str, state: &str| dir.path().join(file).join(state);
+        for file in ["restored", "still-removed"] {
+            std::fs::create_dir_all(place(file, "quarantine")).unwrap();
+            std::fs::write(place(file, "quarantine").join("a.txt"), file).unwrap();
+        }
+        let mut files = retained_file_inventory(dir.path()).unwrap();
+        std::fs::rename(place("restored", "quarantine"), place("restored", "bytes")).unwrap();
+        follow_undo(&mut files).unwrap();
+        files.sort();
+        let mut expected = retained_file_inventory(dir.path()).unwrap();
+        expected.sort();
+        assert_eq!(files, expected);
+    }
+
+    #[test]
+    fn a_restore_point_includes_a_file_restored_by_undo_after_listing_and_restores_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        workspace
+            .connection
+            .pragma_update(None, "journal_mode", "WAL")
+            .unwrap();
+        let file = workspace
+            .import_attachment_bytes("upload-undo", "report.txt", b"restored bytes", |_, _| true)
+            .unwrap();
+        workspace.quarantine_attachment(&file.id).unwrap();
+        assert!(workspace.attachment(&file.id).unwrap().quarantined);
+        let quarantine_path = crate::attachment_cleanup::quarantine_locator(&file.locator);
+
+        let mut writer = Workspace::open(&path).unwrap();
+        writer.connection.busy_timeout(Duration::ZERO).unwrap();
+        let body = format!("[Report]({})", writer.attachment_uri(&file.id).unwrap());
+        AFTER_INVENTORY.set(Some(Box::new(move || {
+            writer
+                .retain_draft(&crate::DraftRetention {
+                    owner: "editor-history".into(),
+                    kind: "undo".into(),
+                    revision: 0,
+                    payload: None,
+                    markdown: vec![body],
+                })
+                .unwrap();
+        })));
+
+        let point = workspace.save_daily_restore_point().unwrap().unwrap();
+        assert!(
+            AFTER_INVENTORY.take().is_none(),
+            "undo did not run after listing"
+        );
+        assert_eq!(point.problem, None);
+
+        let snapshot = Connection::open(&point.path).unwrap();
+        let archived_paths: Vec<String> = snapshot
+            .prepare("SELECT path FROM ticketd_backup_files ORDER BY path")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(
+            archived_paths.contains(&file.locator),
+            "expected {} in {archived_paths:?}",
+            file.locator
+        );
+        assert!(
+            !archived_paths.contains(&quarantine_path),
+            "unexpected {quarantine_path} in {archived_paths:?}"
+        );
+        drop(snapshot);
+        drop(workspace);
+
+        let restored_path = dir.path().join("restored.sqlite3");
+        Workspace::restore(&restored_path, &point.path).unwrap();
+        let restored = Workspace::open(&restored_path).unwrap();
+        let restored_file = restored.attachment(&file.id).unwrap();
+        assert!(!restored_file.quarantined);
+        let restored_root = crate::backup_archive::attachment_root(&restored_path);
+        assert!(restored_root.join(&file.locator).is_file());
+        assert!(!restored_root.join(&quarantine_path).exists());
+        let exported = dir.path().join("exported.txt");
+        restored.export_attachment(&file.id, &exported).unwrap();
+        assert_eq!(std::fs::read(&exported).unwrap(), b"restored bytes");
     }
 
     #[test]

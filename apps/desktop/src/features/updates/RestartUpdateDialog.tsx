@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { LoaderCircle, RotateCw } from "@/lib/icons";
+import { RotateCw } from "@/lib/icons";
+import { Spinner } from "@/components/ui/spinner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -105,9 +106,7 @@ export function RestartUpdateDialog({
             ? "Installing…"
             : "Restart now"
       }
-      primaryIcon={
-        installing ? <LoaderCircle className="animate-spin" /> : <RotateCw />
-      }
+      primaryIcon={installing ? <Spinner /> : <RotateCw />}
       cancelLabel="Not now"
       initialFocus="cancel"
       showClose={false}

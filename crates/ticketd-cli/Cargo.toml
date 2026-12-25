@@ -15,6 +15,9 @@ workspace = true
 name = "ticketd"
 path = "src/main.rs"
 
+[features]
+perf-lab = ["ticketd-core/perf-lab"]
+
 [dependencies]
 chrono = { version = "0.4", features = ["clock"] }
 ticketd-core.workspace = true

@@ -58,6 +58,7 @@ import {
 import type { MentionTarget } from "./Backlinks";
 import type { PlaceStore } from "@/app/navigation";
 import type { ReadingPlace } from "./reading-place";
+import { useSteady } from "@/lib/steady";
 import { toFailure } from "@/lib/api/bridge-failure";
 import {
   ticketScopeKey,
@@ -204,6 +205,8 @@ export function useTicketWorkspace(
     active: boolean;
     /** A ticket opened from a link, a chip or beside its origin: a history step. */
     onOpen?: (reference: string, scopeKey: string) => void;
+    /** The list walked to another ticket or closed it: the place on screen follows in the same update. */
+    onWalk?: (reference: string | null) => void;
   },
 ) {
   const places = memory?.places;
@@ -267,10 +270,15 @@ export function useTicketWorkspace(
   const githubCatalog = useRead(githubRepositoriesRead, undefined);
   const githubChecks = useGithubChecks();
   const sourceEntries = sourceCatalog.value ?? EMPTY_SOURCES;
-  const githubIntegration = combineGithubIntegration(
-    githubCatalog.value ?? null,
-    githubChecks.checks,
-    githubCatalog.failure !== null,
+  const githubFailed = githubCatalog.failure !== null;
+  const githubIntegration = useMemo(
+    () =>
+      combineGithubIntegration(
+        githubCatalog.value ?? null,
+        githubChecks.checks,
+        githubFailed,
+      ),
+    [githubCatalog.value, githubChecks.checks, githubFailed],
   );
   const retryCatalog = sourceCatalog.retry;
   const retryGithub = githubCatalog.retry;
@@ -278,9 +286,10 @@ export function useTicketWorkspace(
     void Promise.all([retryCatalog(), retryGithub()]);
   }, [retryCatalog, retryGithub]);
   const refreshGithubReadiness = githubChecks.refresh;
+  const checkGithubAgain = githubChecks.checkAgain;
   const checkGithubReadiness = useCallback(() => {
-    void githubChecks.checkAgain();
-  }, [githubChecks]);
+    void checkGithubAgain();
+  }, [checkGithubAgain]);
   const githubReadinessFailure =
     githubChecks.checks.phase === "failed" ? githubChecks.checks.failure : null;
   const configuredSources = [
@@ -477,6 +486,12 @@ export function useTicketWorkspace(
       setMention(target ? { ...target, key: Date.now(), ready: false } : null);
     },
     [cancelJump],
+  );
+  const walkTo = useSteady(
+    (reference: string | null, target?: MentionTarget) => {
+      setSelected(reference, target);
+      memory?.onWalk?.(reference);
+    },
   );
   const clearMention = useCallback(() => setMention(null), []);
   // The list's scroll for the scope on screen. `settling` holds that scope's key
@@ -1286,7 +1301,7 @@ export function useTicketWorkspace(
     if (selectedIndex < 0) return;
     const next = tickets[selectedIndex + direction];
     if (next) {
-      setSelected(next.reference);
+      walkTo(next.reference);
     } else if (
       direction === 1 &&
       layout !== "board" &&
@@ -1651,7 +1666,7 @@ export function useTicketWorkspace(
     settleScroll,
     mention,
     clearMention,
-    setSelected,
+    setSelected: walkTo,
     reveal,
     revealReady,
     clearReveal,

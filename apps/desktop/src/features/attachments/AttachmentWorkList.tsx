@@ -1,29 +1,61 @@
-import type { ReactNode } from "react";
+import { useDeferredValue, useLayoutEffect, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { GroupHeader, PagedGroupBody } from "@/components/ui/grouped-list";
 import type { GroupedListItemProps } from "@/components/ui/use-grouped-list";
 import type { AttachmentListEntry } from "./attachment-list-entries";
+import { useSteady } from "@/lib/steady";
 import { formatSize } from "./format-size";
 import { FilesListLoading } from "./FilesListLoading";
 import type { useAttachmentWork } from "./use-attachment-work";
 
+type WorkView = ReturnType<typeof useAttachmentWork>;
+
+/** More list lines than a tall window shows. */
+const FIRST_LINES = 40;
+
+/** The groups and rows that fill the first screen. */
+function firstScreen(groups: WorkView["groups"]): WorkView["groups"] {
+  let room = FIRST_LINES;
+  return groups.flatMap((group) => {
+    if (room <= 0) return [];
+    room -= 1;
+    if (!group.open) return [group];
+    const shown = group.shown.slice(0, room);
+    room -= shown.length;
+    const truncated = shown.length < group.shown.length;
+    return [{ ...group, shown, more: truncated ? null : group.more }];
+  });
+}
 export function AttachmentWorkList({
   view,
   item,
   renderRows,
   onCleanup,
+  whole,
+  onWhole,
 }: {
-  view: ReturnType<typeof useAttachmentWork>;
+  view: WorkView;
   item: (id: string) => GroupedListItemProps;
   renderRows: (
     entries: readonly AttachmentListEntry[],
     label: string,
   ) => ReactNode;
   onCleanup: () => void;
+  /** Draw every row at once: the list is scrolled past its first screen. */
+  whole: boolean;
+  /** Runs when the rows below the first screen are in. */
+  onWhole: () => void;
 }) {
+  // The first screen is painted before the rows below it are built.
+  const complete = useDeferredValue(true, whole);
+  const settle = useSteady(onWhole);
+  useLayoutEffect(() => {
+    if (complete) settle();
+  }, [complete, settle]);
+  const groups = complete ? view.groups : firstScreen(view.groups);
   return (
     <>
-      {view.groups.map((group) => {
+      {groups.map((group) => {
         const { plan, id, open, count, shown, more, folded_count } = group;
         const label = plan?.name ?? "Open tickets";
         return (
@@ -67,7 +99,7 @@ export function AttachmentWorkList({
           </section>
         );
       })}
-      {view.finishedCount > 0 && (
+      {complete && view.finishedCount > 0 && (
         <section
           className="attachment-work-group attachment-finished-group"
           data-open={view.finished.open || undefined}
@@ -91,7 +123,7 @@ export function AttachmentWorkList({
           </PagedGroupBody>
         </section>
       )}
-      {view.unusedCount > 0 && (
+      {complete && view.unusedCount > 0 && (
         <section className="attachment-work-group">
           <GroupHeader
             label={`Unused · ${formatSize(view.work?.unused_size_bytes ?? 0)}`}

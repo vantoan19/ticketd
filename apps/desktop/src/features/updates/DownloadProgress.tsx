@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { LoaderCircle } from "@/lib/icons";
 import { Progress } from "@/components/ui/progress";
+import { Spinner } from "@/components/ui/spinner";
 
 /**
  * Shared update download status readout: plain description when idle, an
@@ -20,10 +20,7 @@ export function DownloadProgress({
   if (progress === null) {
     return (
       <span className="flex items-center gap-2">
-        <LoaderCircle
-          className="size-3.5 shrink-0 animate-spin"
-          aria-hidden="true"
-        />
+        <Spinner size={14} aria-hidden="true" />
         <span>{description}</span>
       </span>
     );

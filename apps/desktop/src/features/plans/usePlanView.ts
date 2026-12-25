@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   describeFailure,
   type FailureDescription,
@@ -89,18 +89,23 @@ export function usePlanView(planId: string) {
   const reload = useCallback(() => {
     void readRetry();
   }, [readRetry]);
-  return {
-    view: planId ? (read.value ?? null) : null,
-    loadError: planId ? read.failure : null,
-    reload,
-    pending,
-    actionError,
-    retry,
-    adding,
-    setAdding,
-    run,
-    apply,
-  };
+  const view = planId ? (read.value ?? null) : null;
+  const loadError = planId ? read.failure : null;
+  return useMemo(
+    () => ({
+      view,
+      loadError,
+      reload,
+      pending,
+      actionError,
+      retry,
+      adding,
+      setAdding,
+      run,
+      apply,
+    }),
+    [view, loadError, reload, pending, actionError, retry, adding, run, apply],
+  );
 }
 
 export type PlanViewState = ReturnType<typeof usePlanView>;

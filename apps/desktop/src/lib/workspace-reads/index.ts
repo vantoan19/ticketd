@@ -2,8 +2,9 @@
 // here; only this folder may import @tanstack/react-query. Test helpers are in
 // "./testing" and "./fake-signal" and are imported by tests only.
 export { WorkspaceReads } from "./WorkspaceReads";
+export { showAnswersByFrame } from "./engine";
 export { Visibility } from "./Visibility";
-export { useVisible } from "./visibility-context";
+export { HiddenContext, useVisible } from "./visibility-context";
 export {
   read,
   pagedRead,
@@ -31,3 +32,5 @@ export {
 } from "./reads";
 export { pollWorkspaceChanges } from "./change-signal";
 export type { ChangeSignal } from "./change-signal";
+/** The next value, with every part that reads the same keeping its old object. */
+export { replaceEqualDeep as keepUnchanged } from "@tanstack/react-query";

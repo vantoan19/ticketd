@@ -61,6 +61,7 @@ import { TicketPage } from "@/features/tickets/TicketPage";
 import type { ReadReviewQueue } from "./use-ticket-review-decision";
 import { usePageSwap } from "./use-page-swap";
 import { useNarrowPane } from "./useNarrowPane";
+import { useSteady } from "@/lib/steady";
 type NoteTarget = { id: string; key: number };
 type InboxTarget = { reference: string; id: string; key: number };
 
@@ -207,8 +208,10 @@ export function TicketDetails({
   const tabsPanelOpen = tabsLayout.open;
   const tabsExpanded = tabsLayout.expanded;
   useBackLayer(tabsExpanded, tabsLayout.restore);
-  const openAttachmentInTabs = useCallback<MainObjectAttachmentOpener>(
-    (attachment, options) => {
+  // Every link of every opened page reads these: they stay the same from
+  // ticket to ticket and act on the one shown.
+  const openAttachmentInTabs: MainObjectAttachmentOpener = useSteady(
+    (...[attachment, options]: Parameters<MainObjectAttachmentOpener>) => {
       if (!ticketTabStore) return;
       ticketTabStore.open(
         {
@@ -219,9 +222,8 @@ export function TicketDetails({
         options,
       );
     },
-    [ticketTabStore],
   );
-  const openAttachmentUriInTabs = useCallback(
+  const openAttachmentUriInTabs = useSteady(
     (uri: string, label: string | undefined) => {
       if (!ticketTabStore) return;
       const fallback = uri.split("/").filter(Boolean).pop() ?? "File";
@@ -231,21 +233,18 @@ export function TicketDetails({
         target: { uri },
       });
     },
-    [ticketTabStore],
   );
-  const openBrowserUrlInTabs = useCallback(
-    (url: string) => {
-      if (!ticketTabStore) return;
-      openBrowserTab(ticketTabStore, url);
-    },
-    [ticketTabStore],
-  );
-  const openDocumentInTabs = useCallback<MainObjectDocumentOpener>(
-    (documentId, options) => {
+  // Every link of every opened page reads these: they stay the same from
+  // ticket to ticket and act on the one shown.
+  const openBrowserUrlInTabs = useSteady((url: string) => {
+    if (!ticketTabStore) return;
+    openBrowserTab(ticketTabStore, url);
+  });
+  const openDocumentInTabs: MainObjectDocumentOpener = useSteady(
+    (...[documentId, options]: Parameters<MainObjectDocumentOpener>) => {
       if (!ticketTabStore) return;
       openDocumentInMainObjectTab(ticketTabStore, documentId, options);
     },
-    [ticketTabStore],
   );
   const activeTicketDocumentId = useActiveTabDocumentId(
     ticketTabStore,
@@ -349,7 +348,7 @@ export function TicketDetails({
       setSelected,
     ],
   );
-  const openPlanReference = useCallback(
+  const openPlanReference = useSteady(
     (planId: string, options?: RecordClickOptions) => {
       const planTitle =
         options?.title ??
@@ -381,13 +380,6 @@ export function TicketDetails({
       }
       outerOpenPlan?.(planId, options);
     },
-    [
-      recordTabsEnabled,
-      ticketTabStore,
-      mainTabs.extensions.recordContext,
-      outerOpenPlan,
-      plans,
-    ],
   );
   // The selected ticket's record, shared with its page; the header, the agent
   // session and the triage card sit above the pages and read it from here.

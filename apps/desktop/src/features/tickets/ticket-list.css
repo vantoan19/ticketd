@@ -5,6 +5,8 @@
      restyles a container's whole subtree each time it resizes. */
   contain: inline-size layout style;
   position: relative;
+  /* The room TicketListPane's floating actions take, written there while they show. */
+  --list-overlays-height: 0px;
 }
 /* The workspace restores the offset after a stacked reader or Plan tab.
    Wait for the width-dependent lanes without a second adjustment. */
@@ -23,7 +25,6 @@
   --ticket-time-width: max(44px, calc(var(--time-chars, 0) * 8px + 14px));
   margin: 0;
   padding: 4px 0 64px;
-  transition: padding var(--spring-smooth-t) var(--spring-smooth);
 }
 .ticket-rows li {
   display: flex;
@@ -810,6 +811,7 @@
    does not snap up when the list goes. */
 .ticket-list .ticket-rows[data-empty] {
   padding: 0;
+  transition: padding var(--spring-smooth-t) var(--spring-smooth);
 }
 
 .ticket-navigator-caption {

@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState } from "react";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { useChatClient } from "@/features/chats/client";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { PlanNavigation } from "@/features/documents/navigation";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { RecordPicker, type PickRecord } from "@/features/tickets/RecordPicker";
@@ -33,7 +33,7 @@ const RECENT_CHATS = 3;
 export function ScratchMoveHost() {
   const scratch = useScratchBrowserClient();
   const chatClient = useChatClient();
-  const chat = useChatFeature();
+  const chat = useChatRequests();
   const mainTabs = useOptionalMainObjectTabs();
   const openTicket = useContext(TicketNavigation);
   const openPlan = useContext(PlanNavigation);

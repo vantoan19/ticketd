@@ -98,11 +98,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The bar's small chevrons, inside a button too. */
-.agent-bar [data-slot="button"] > svg[data-icon="inline-end"] {
-  width: 14px;
-  height: 14px;
-}
 .agent-bar-actions {
   display: flex;
   flex: none;
@@ -223,13 +218,17 @@
   flex: none;
   color: var(--icon-foreground);
 }
+.agent-running .agent-spin {
+  color: var(--foreground);
+}
 .agent-row-you {
   display: grid;
   place-items: center;
   flex: none;
   width: 24px;
   height: 24px;
-  border-radius: var(--radius);
+  --agent-face-radius: 6px;
+  border-radius: var(--agent-face-radius);
   background: var(--recessed);
   color: var(--icon-foreground);
 }
@@ -242,7 +241,7 @@
   line-height: var(--text-ui-line);
 }
 .agent-group-head span {
-  margin-left: 6px;
+  margin-left: 8px;
   font-variant-numeric: tabular-nums;
 }
 .agent-section-head {
@@ -250,6 +249,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  min-height: 28px;
   margin: 8px 0;
 }
 .agent-section-head h2,
@@ -259,15 +259,25 @@
   font-weight: 500;
   line-height: 24px;
 }
-.agent-section-head h2 span {
-  margin-left: 4px;
+.agent-section-head h2 > span {
+  margin-left: 8px;
   color: var(--muted-foreground);
   font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 .agent-section-head > :last-child:not(h2) {
   margin-right: -8px;
+}
+/* A section's title that folds it: the heading's type, a chevron 4px before. */
+.agent-section-head h2 [data-slot="button"] {
+  gap: 4px;
+  padding: 0 5px 0 0;
+  font-weight: 500;
+}
+.agent-section-head h2 [aria-expanded="true"] svg {
+  transform: rotate(90deg);
 }
 
 /* Directory: identity, what it does now and the ways in, in stable columns. */
@@ -283,6 +293,9 @@
   font-size: var(--text-title);
   font-weight: 500;
   line-height: var(--text-title-line);
+}
+.agent-tools [data-variant="secondary"] {
+  box-shadow: none;
 }
 .agent-count {
   color: var(--muted-foreground);
@@ -301,6 +314,30 @@
 }
 .agent-find > * {
   width: 100%;
+}
+/* Nothing to list, as the design draws it: a bare icon over two lines. */
+.agent-none {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 42px 10px;
+  text-align: center;
+}
+.agent-none > svg {
+  width: 22px;
+  height: 22px;
+  color: var(--muted-foreground);
+}
+.agent-none strong {
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+}
+.agent-none p {
+  margin: 0 0 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .agent-groups {
   margin: 0 -8px;
@@ -321,6 +358,17 @@
   gap: 4px;
   padding-right: 4px;
   border-radius: var(--radius);
+}
+.agent-row:is(:hover, :focus-within) {
+  background: var(--hover);
+}
+/* The fill takes the place of the hairlines around it. */
+.agent-row:is(:hover, :focus-within)::before,
+.agent-row:is(:hover, :focus-within) + .agent-row::before {
+  border-color: transparent;
+}
+.agent-row > [data-slot="button"]:hover {
+  background: var(--accent);
 }
 .agent-row + .agent-row::before {
   content: "";
@@ -390,6 +438,16 @@
   font-size: var(--text-ui);
   font-weight: 500;
 }
+/* In groups a long name takes the whole column: the handle wraps out of sight
+   instead of leaving two cut words side by side. */
+.agent-rows[data-grouped] .agent-row-identity {
+  flex-wrap: wrap;
+  height: 20px;
+  overflow: hidden;
+}
+.agent-rows[data-grouped] .agent-row-launch {
+  min-width: 70px;
+}
 .agent-row-time {
   flex: none;
   width: 72px;
@@ -403,17 +461,16 @@
   align-items: center;
   flex: none;
   gap: 6px;
-  min-width: 70px;
   height: 28px;
   padding: 0 8px;
   border-radius: var(--radius);
   font-size: var(--text-ui);
 }
-.agent-row-launch svg {
-  width: 14px;
-  height: 14px;
+.agent-row > [data-slot="button"] {
+  height: 30px;
 }
 .agent-row:is(:hover, :focus-within) .agent-row-launch {
+  background: var(--segmented-thumb);
   box-shadow: var(--shadow-paper-button);
 }
 .agent-section-head:has(+ .agent-recents) {
@@ -421,6 +478,9 @@
 }
 .agent-ledger > .agent-section-head {
   margin: 56px 0 12px;
+}
+.agent-ledger > .agent-section-head > [data-slot="button"] {
+  margin-right: -5px;
 }
 .agent-recents {
   margin: 0 -8px;
@@ -475,6 +535,12 @@
 .agent-ideas {
   margin: 48px 0;
 }
+.agent-ideas [data-slot="button"] {
+  box-shadow: none;
+}
+.agent-ideas [data-slot="button"] svg {
+  color: var(--muted-foreground);
+}
 .agent-ideas > div {
   display: flex;
   flex-wrap: wrap;
@@ -493,7 +559,7 @@
 }
 /* The button's own padding puts its words under the titles. */
 .agent-more-rows {
-  margin-left: 26px;
+  margin-left: 28px;
 }
 .agent-waiting {
   margin-top: 16px;
@@ -527,6 +593,7 @@
 }
 .agent-waiting summary svg {
   margin-left: 8px;
+  color: var(--icon-foreground);
 }
 .agent-waiting[open] summary svg {
   transform: rotate(90deg);
@@ -580,7 +647,10 @@
   overflow: hidden;
 }
 .agent-facts p + button {
-  margin: 4px 0 0 -10px;
+  margin: 4px 0 0 -8px;
+}
+.agent-facts-head [data-slot="button"] {
+  margin-right: -4px;
 }
 .agent-fact {
   display: flex;
@@ -617,13 +687,18 @@
 .agent-fact-tall {
   align-items: flex-start;
 }
+.agent-fact-tall > svg {
+  margin-top: 2px;
+}
 .agent-fact-tall > span {
   flex: 1;
 }
 .agent-fact-tall small {
   display: block;
+  margin-top: 2px;
   color: var(--muted-foreground);
   font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .agent-facts-show {
   display: none;
@@ -632,16 +707,51 @@
   display: inline-flex;
 }
 
+.agent-crumb-now {
+  font-weight: 500;
+}
+
 /* Narrow panes (measured, see lib/width-queries). */
+:where([data-width~="max-999"]) .agent-row-identity {
+  width: 213px;
+}
+:where([data-width~="max-860"]) .agent-row-identity {
+  width: 189px;
+}
+:where([data-width~="max-760"]) .agent-row-identity {
+  width: 172px;
+}
 :where([data-width~="max-760"]) .agent-page .agent-column {
   padding: 24px 16px 32px;
+}
+:where([data-width~="max-760"]) .agent-column .agent-recent time {
+  display: none;
+}
+:where([data-width~="max-760"]) .agent-bar {
+  gap: 4px;
+  padding-right: 8px;
+}
+:where([data-width~="max-760"]) .agent-ideas {
+  margin-block: 32px;
+}
+:where([data-width~="max-760"]) .agent-page .agent-tabs {
+  margin: 24px 0;
+}
+/* The bar's one button to the navigation, where the design draws it. */
+:where([data-width~="max-760"])
+  .agent-bar
+  [data-responsive-navigation="search"] {
+  display: none;
+}
+:where([data-width~="max-760"])
+  .agent-bar
+  .shell-nav
+  [data-responsive-navigation="navigation"] {
+  min-width: 28px;
 }
 :where([data-width~="max-760"]) .agent-tools h1 {
   font-size: var(--text-agent-name);
   line-height: var(--text-agent-name-line);
-}
-:where([data-width~="max-760"]) .agent-row-identity {
-  width: 172px;
 }
 :where([data-width~="max-860"]) .agent-facts {
   position: absolute;
@@ -687,7 +797,6 @@
 :where([data-width~="max-619"]) .agent-row-launch {
   grid-column: 4;
   grid-row: 1 / 3;
-  min-width: 0;
 }
 :where([data-width~="max-619"]) .agent-more,
 :where([data-width~="max-619"]) .agent-recent time {

@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import type { View } from "@/lib/api/plans";
 import { emptyCopy } from "@/lib/empty-copy";
 import "./plan-overview-panels.css";
@@ -27,7 +27,7 @@ export function PlanEmptyState({
   onReadSpec?: (() => void) | undefined;
 }) {
   const titleId = useId();
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const { id, archived, name, spec_document_id } = view.plan;
   const copy = emptyCopy(archived ? "plan-archived" : "plan-start");
   const overview = variant === "overview";

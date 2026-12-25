@@ -1,6 +1,9 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MoreTags } from "@/features/tickets/RowTags";
-import { observeTagLine } from "@/features/tickets/tag-line-observer";
+import {
+  isContentVisibilityHidden,
+  observeMeasuredLine,
+} from "@/lib/line-resize-observer";
 import { TicketTagPill } from "@/features/tickets/TicketTagPill";
 import type { TicketTagDisplay } from "@/features/tickets/ticket-tag-display";
 import "./library-row-tags.css";
@@ -98,10 +101,10 @@ export function LibraryRowTags({
           : next,
       );
     };
-    refit();
+    if (!isContentVisibilityHidden(box)) refit();
     if (typeof ResizeObserver === "undefined") return;
-    const releaseBox = observeTagLine(box, refit);
-    const releaseSamples = observeTagLine(labels, refit);
+    const releaseBox = observeMeasuredLine(box, refit);
+    const releaseSamples = observeMeasuredLine(labels, refit);
     return () => {
       releaseBox();
       releaseSamples();

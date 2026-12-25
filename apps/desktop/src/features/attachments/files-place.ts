@@ -15,8 +15,8 @@ export interface FilesOpenContactSet {
 }
 
 /**
- * What Files shows when you leave it. Files unmounts on leave, so the
- * navigation store keeps this under `attachments` (the destination) and one key, "files".
+ * What Files shows when you leave it. The navigation store keeps this under
+ * `attachments` (the destination) and one key, "files".
  *
  * - `view`: Current work or Recent.
  * - `search`: the open search, with `searching` saying whether the search box
