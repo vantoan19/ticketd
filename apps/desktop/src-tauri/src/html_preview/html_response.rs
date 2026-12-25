@@ -317,11 +317,6 @@ mod tests {
             assert!(csp.unwrap().contains("sandbox;"));
         }
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
 
     #[test]
     fn a_design_page_reaches_no_other_host_and_offers_no_external_link() {

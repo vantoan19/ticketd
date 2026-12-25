@@ -138,11 +138,28 @@ load), not from stored or clicked state. Keep the prototype self-contained: its
 preview has no network, and members refer to each other by member name.
 
 ```json
-{"screens": [{"id": "payment", "title": "Payment", "file": "index.html",
-              "hash": "payment", "size": {"width": 390, "height": 844}}],
- "states": [{"id": "declined", "title": "Card declined", "screen": "payment",
-             "hash": "declined"}],
- "flows": [{"id": "failed", "title": "Failed card", "steps": ["payment", "declined"]}]}
+{
+  "screens": [
+    {
+      "id": "payment",
+      "title": "Payment",
+      "file": "index.html",
+      "hash": "payment",
+      "size": { "width": 390, "height": 844 }
+    }
+  ],
+  "states": [
+    {
+      "id": "declined",
+      "title": "Card declined",
+      "screen": "payment",
+      "hash": "declined"
+    }
+  ],
+  "flows": [
+    { "id": "failed", "title": "Failed card", "steps": ["payment", "declined"] }
+  ]
+}
 ```
 
 A save whose list cannot be used still succeeds and prints `design_problem`; fix
