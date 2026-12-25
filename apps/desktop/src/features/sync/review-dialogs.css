@@ -181,13 +181,6 @@
   background: var(--popover);
 }
 
-@media (max-width: 680px) {
-  .ui-dialog:has(.sync-summary, .sync-pending, .sync-compare) {
-    top: 12px;
-    width: calc(100vw - 24px);
-    max-height: calc(100dvh - 24px);
-  }
-}
 @media (max-width: 520px) {
   .ui-dialog:has(.sync-summary, .sync-pending, .sync-compare)
     .dialog-shell-note:not(:empty) {

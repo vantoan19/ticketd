@@ -24,6 +24,10 @@ vi.mock(
 );
 
 import { updateClient } from "@/features/updates/client";
+import {
+  clearWorkspaceFailure,
+  reportWorkspaceFailure,
+} from "@/lib/workspace-state";
 import type { StorageWorktree } from "@/lib/api/worktree-storage";
 import { chooseFilter } from "@/test/filters";
 import {
@@ -2435,6 +2439,12 @@ test("the update prompt card stays hidden while About shows the update itself, a
     expect(screen.getAllByText("ticketd 0.3.0 is ready")).toHaveLength(1);
     expect(prompt()).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+    await waitFor(() => expect(prompt()).toBeTruthy());
+
+    // While nothing can be saved, the card waits.
+    act(() => reportWorkspaceFailure("disk_full", "No space left on device"));
+    await waitFor(() => expect(prompt()).toBeNull());
+    act(() => clearWorkspaceFailure());
     await waitFor(() => expect(prompt()).toBeTruthy());
   } finally {
     listen.mockRestore();

@@ -333,6 +333,9 @@
 
 /* Three pictures or more in one update stand in a grid with their names, four
    to a row. Text between them keeps the full width. */
+.activity-note + .activity-note[data-pictures] {
+  margin-top: 12px;
+}
 .activity-note[data-pictures] .markdown-document {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

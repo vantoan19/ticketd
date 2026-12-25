@@ -3487,8 +3487,8 @@ async fn a_typed_failure_notices_and_reported_settings_reach_a_view_opened_after
         submissions: Vec::new(),
     })
     .await;
-    // A failed turn waits for the person until they have seen it.
-    assert_eq!(f.chats.overview().unwrap().needs_you, 1);
+    // A usage limit ends by itself, so it waits for nobody.
+    assert_eq!(f.chats.overview().unwrap().needs_you, 0);
 
     let (opened, _) = f.open(&id).await;
     let shown = opened.snapshot.chat.problem.unwrap();
@@ -3503,7 +3503,7 @@ async fn a_typed_failure_notices_and_reported_settings_reach_a_view_opened_after
     assert_eq!(
         f.chats.overview().unwrap().needs_you,
         0,
-        "opening it saw it"
+        "nor does opening it"
     );
     f.chats.close(opened.subscription);
 

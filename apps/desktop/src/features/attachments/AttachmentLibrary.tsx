@@ -110,6 +110,8 @@ export type AttachmentCommands = {
   open: (() => void) | null;
   more: (() => void) | null;
   back: (() => void) | null;
+  /** Opens a file's preview while Files is on screen. */
+  show: (file: Attachment) => void;
 };
 
 type Selection = {
@@ -351,8 +353,22 @@ function Library({
       open: previewCommands?.open ?? null,
       more: previewCommands?.more ?? null,
       back: selection ? closePreview : null,
+      show: (file) =>
+        setSelection({
+          kind: "file",
+          file,
+          anchor: file.id,
+          renameRequest: 0,
+        }),
     }),
-    [previewCommands, selection, closePreview, openSearch, setPicker],
+    [
+      previewCommands,
+      selection,
+      closePreview,
+      openSearch,
+      setPicker,
+      setSelection,
+    ],
   );
   useEffect(() => {
     onCommandsChange?.(commands);

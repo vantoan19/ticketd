@@ -2791,7 +2791,7 @@ test("failures say exactly what stopped the Chat and how to recover", async () =
     within(screen.getByRole("list", { name: "Chats" })).getByRole("button", {
       name: /^Limiter/,
     }).textContent,
-  ).toContain("Failed\u00a0· Codex reached your usage limit");
+  ).toContain("Usage limit reached");
 
   act(() =>
     client.patch("c1", {

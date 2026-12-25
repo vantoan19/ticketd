@@ -8,8 +8,7 @@
 .ui-loading-rows:has(.ui-skeleton[data-immediate]) {
   animation: none;
 }
-.ui-loading-rows[data-kind="wide"],
-.ui-loading-rows[data-kind="plan"] {
+.ui-loading-rows[data-kind="wide"] {
   width: 100%;
   max-width: 768px;
   margin-inline: auto;
@@ -40,12 +39,6 @@
 .ui-loading-rows[data-kind="inbox"] .ui-loading-row {
   height: 64px;
   padding: 0 24px;
-}
-.ui-loading-rows[data-kind="plan"] .ui-loading-row {
-  height: 96px;
-  gap: 12px;
-  border-bottom: 1px solid var(--hairline);
-  padding: 0 8px;
 }
 .ui-loading-row-text {
   display: grid;

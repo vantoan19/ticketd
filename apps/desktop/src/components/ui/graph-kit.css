@@ -582,8 +582,7 @@
   font-weight: 500;
 }
 .ui-graph-flow-lane header > span,
-.ui-graph-node-reason,
-.ui-graph-flow-footer {
+.ui-graph-node-reason {
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
@@ -628,22 +627,6 @@
   white-space: nowrap;
   max-width: 100%;
 }
-.ui-graph-flow-edges > path {
-  fill: none;
-  stroke: var(--control-boundary);
-  stroke-width: 1.25;
-}
-.ui-graph-flow-edges > path[data-hot] {
-  stroke: var(--foreground);
-  stroke-width: 1.5;
-}
-.ui-graph-flow-edges marker path {
-  fill: var(--control-boundary);
-}
-.ui-graph-flow-edges #flow-arrow-hot path {
-  fill: var(--foreground);
-}
-
 /* Workspace graph uses Plan wells and compact unplanned chips. */
 .ui-graph-island {
   width: 100%;
