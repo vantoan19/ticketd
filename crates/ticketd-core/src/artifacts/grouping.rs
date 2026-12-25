@@ -226,6 +226,10 @@ struct State {
     contenders: BTreeSet<String>,
     #[serde(default)]
     releases: BTreeSet<String>,
+    #[serde(default)]
+    archived: bool,
+    #[serde(default)]
+    favorite: bool,
 }
 
 fn read_state(tx: &Connection, id: &str) -> Result<Option<State>, Error> {
@@ -268,6 +272,8 @@ fn read_state(tx: &Connection, id: &str) -> Result<Option<State>, Error> {
              JOIN artifact_versions v ON v.id = a.version_id WHERE v.artifact_id=?1")?,
         contenders: ids("SELECT version_id FROM artifact_contenders WHERE artifact_id=?1")?,
         releases: ids("SELECT id FROM artifact_releases WHERE artifact_id=?1")?,
+        archived: artifact.archived,
+        favorite: artifact.favorite,
     }))
 }
 
@@ -299,6 +305,12 @@ fn changes(created: &State, now: &State) -> Option<String> {
     }
     if !now.releases.is_subset(&created.releases) {
         found.push("a version was released");
+    }
+    if now.archived != created.archived {
+        found.push("it was archived or restored");
+    }
+    if now.favorite != created.favorite {
+        found.push("it was marked as a favorite");
     }
     if found.is_empty() && now != created {
         found.push("it changed");
@@ -647,6 +659,7 @@ fn create(
             predecessor_id: previous.clone(),
             starting_version_id: previous,
             restored_from_id: None,
+            note: None,
             origin: origin.clone(),
             primary: primary.clone(),
             members,
@@ -681,6 +694,8 @@ fn create(
         current_version_id: current.id.clone(),
         alternative_of: None,
         tags: Vec::new(),
+        archived: false,
+        favorite: false,
         unresolved: None,
         version: current,
     };

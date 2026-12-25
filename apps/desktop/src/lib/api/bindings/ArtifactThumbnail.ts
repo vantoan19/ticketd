@@ -5,6 +5,10 @@
  */
 export type ArtifactThumbnail = { attachment_id: string,
 /**
+ * `file~revision`: the preview target showing exactly these bytes.
+ */
+target: string | null,
+/**
  * The exact stored bytes, inside the Files folder.
  */
 locator: string, };

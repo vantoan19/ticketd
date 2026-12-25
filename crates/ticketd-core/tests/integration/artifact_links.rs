@@ -42,6 +42,7 @@ impl Desk {
                     primary: None,
                     agent: Some("designer".into()),
                     alternative_of: None,
+                    note: None,
                 },
             )
             .unwrap()
@@ -70,6 +71,7 @@ impl Desk {
                     }],
                     primary: None,
                     agent: None,
+                    note: None,
                 },
             )
             .unwrap()

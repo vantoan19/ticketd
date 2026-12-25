@@ -54,6 +54,7 @@ impl Desk {
                     primary: None,
                     agent: None,
                     alternative_of: None,
+                    note: None,
                 },
             )
             .unwrap()
@@ -242,6 +243,7 @@ fn an_explicit_target_is_resolved_or_missing_and_never_substituted() {
                 }],
                 primary: None,
                 agent: None,
+                note: None,
             },
         )
         .unwrap()

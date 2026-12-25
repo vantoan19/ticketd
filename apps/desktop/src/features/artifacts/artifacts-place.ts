@@ -1,0 +1,34 @@
+import type { ArtifactFilters } from "./artifact-reads";
+
+/** What Artifacts shows when you leave it. It unmounts on leave. */
+export interface ArtifactsPlace {
+  filters: ArtifactFilters;
+  gallery: boolean;
+  /** The open Artifact, with the version asked for when it is not current. */
+  open: { id: string; version: string | null } | null;
+  details: boolean;
+  expanded: boolean;
+}
+
+export const ARTIFACTS_PLACE_KEY = "artifacts";
+
+export const everything: ArtifactFilters = {
+  view: "all",
+  project_id: null,
+  text: "",
+  types: [],
+  tags: [],
+  author: null,
+  ticket_id: null,
+  plan_id: null,
+  changed_since: null,
+  changed_until: null,
+};
+
+export const freshArtifactsPlace: ArtifactsPlace = {
+  filters: everything,
+  gallery: false,
+  open: null,
+  details: false,
+  expanded: false,
+};

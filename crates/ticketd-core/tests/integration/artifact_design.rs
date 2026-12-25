@@ -42,6 +42,7 @@ fn save(
                 primary: Some(files[0].0.into()),
                 agent: None,
                 alternative_of: None,
+                note: None,
             },
         )
         .unwrap()

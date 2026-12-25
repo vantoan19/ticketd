@@ -141,6 +141,11 @@ fn title(base: &str) -> String {
     }
 }
 
+/// The type a single File's name suggests.
+pub(super) fn type_of(filename: &str) -> ArtifactType {
+    preview_rank(filename).1
+}
+
 /// Lower ranks open first.
 fn preview_rank(filename: &str) -> (u8, ArtifactType) {
     match split_name(filename).1.to_ascii_lowercase().as_str() {

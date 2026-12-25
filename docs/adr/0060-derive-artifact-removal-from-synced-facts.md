@@ -15,3 +15,4 @@ An undo covers only the confirmations its desktop knew. Deliberate work override
 - A removed Artifact no longer protects its Files from expiry, so one brought back later may show missing members.
 - Anything new that can change or point at an Artifact has to count as work, both for a live Artifact and for a removed one.
 - This is not a general delete. A future delete command needs its own decision about competing work.
+- Archiving and marking a favorite are work too. They travel as optional `archived` and `favorite` header fields, and a version's `note` as an optional section field, all within file format 13: no released ticketd has written an Artifact file.

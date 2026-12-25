@@ -836,3 +836,57 @@ fn cleanup_explains_each_version_and_releases_only_an_eligible_selection() {
     assert_eq!(gone.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&gone.stderr).contains("released"));
 }
+
+#[test]
+fn archive_favorite_note_and_list_filters_work_from_the_command_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("cover.png"), b"a cover").unwrap();
+    let saved = run(
+        root,
+        &[
+            "artifact",
+            "save",
+            "--title",
+            "Winter cover",
+            "--type",
+            "image",
+            "--member",
+            "cover=cover.png",
+            "--note",
+            "First print",
+            "--agent",
+            "Designer",
+        ],
+    );
+    let id = saved["id"].as_str().unwrap();
+    assert_eq!(saved["version"]["note"], "First print");
+    let titles = |args: &[&str]| {
+        let mut command = vec!["artifact", "list"];
+        command.extend(args);
+        run(root, &command)
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["title"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(run(root, &["artifact", "favorite", id])["favorite"], true);
+    assert_eq!(titles(&["--view", "favorites"]), ["Winter cover"]);
+    assert_eq!(
+        titles(&[
+            "--type", "image", "--author", "Designer", "--query", "winter"
+        ]),
+        ["Winter cover"]
+    );
+    assert!(titles(&["--type", "video"]).is_empty());
+
+    assert_eq!(run(root, &["artifact", "archive", id])["archived"], true);
+    assert!(titles(&[]).is_empty());
+    assert_eq!(titles(&["--view", "archived"]), ["Winter cover"]);
+    run(root, &["artifact", "reactivate", id]);
+    run(root, &["artifact", "favorite", id, "--remove"]);
+    assert_eq!(titles(&["--view", "unassigned"]), ["Winter cover"]);
+    assert!(titles(&["--view", "favorites"]).is_empty());
+}

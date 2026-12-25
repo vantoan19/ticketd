@@ -121,7 +121,7 @@ transcript or private Files; the lookup reads saved Workspace outputs only.
 ```sh
 ticketd artifact save --title "Card checkout" --type design \
   --member before=before.png --member after=after.png --member log=run.log \
-  --primary after.png --agent NAME --request-id REQUEST_ID
+  --primary after.png --note "First checkout flow" --agent NAME --request-id REQUEST_ID
 ```
 
 `--member ROLE=SOURCE` or `ROLE:NAME=SOURCE` repeats. SOURCE is a path, copied
@@ -165,7 +165,13 @@ preview has no network, and members refer to each other by member name.
 A save whose list cannot be used still succeeds and prints `design_problem`; fix
 the list and save the next version.
 
-`artifact list` and `artifact show ID` read saved Artifacts. `artifact export ID
+Give `--note` on every save and revise: one line, at most 200 characters, saying
+what this version changes. The person reads it in the version history. It cannot
+be edited, and a new note alone adds no version.
+
+`artifact list` and `artifact show ID` read saved Artifacts. `list` filters with
+`--query`, `--type`, `--tag`, `--author`, `--ticket`, `--plan`, `--project`,
+`--since`, `--until` and `--view favorites|unassigned|archived`. `artifact export ID
 NEW_FOLDER` copies every member of the current (or `--version VERSION_ID`)
 version. Later File saves, history expiry and cleanup do not change a version.
 
@@ -173,7 +179,8 @@ Continue the same Artifact instead of saving a new one. Every change is a
 complete new version on the version you started from:
 
 ```sh
-ticketd artifact revise ID --expect VERSION_ID --replace after.png=new.png --agent NAME
+ticketd artifact revise ID --expect VERSION_ID --replace after.png=new.png \
+  --note "Show a retry when the bank is slow" --agent NAME
 ticketd artifact restore ID --version OLD_VERSION_ID --expect VERSION_ID
 ```
 
@@ -187,6 +194,11 @@ version unless they ask. `artifact history ID` lists every version.
 `artifact edit ID --title|--summary|--add-tag|--remove-tag` adds no version.
 For a competing option, use `artifact save ... --alternative-of ID
 --from-version VERSION_ID`.
+
+`artifact archive ID` sets an Artifact aside and `artifact reactivate ID` brings
+it back. An archived one keeps its history and links still open, but `find` and
+the ordinary `list` leave it out. `artifact favorite ID [--remove]` is the
+person's own mark. Run these only when asked.
 
 Refer to an Artifact from the work it serves instead of saving it again:
 
