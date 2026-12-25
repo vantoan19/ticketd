@@ -323,3 +323,27 @@ p.source-save-message {
     padding: 12px 16px;
   }
 }
+
+@media (width < 640px) {
+  .source-routes tr > :is(th, td) {
+    padding-inline: 12px;
+  }
+  .source-routes th:first-child {
+    width: 44%;
+  }
+  .source-preview thead th:first-child {
+    width: 68px;
+  }
+  .source-preview .source-table tr > :is(th, td) {
+    padding-inline: 6px;
+  }
+  .source-preview td [data-slot="status-label"] {
+    gap: 2px 4px;
+  }
+  .source-preview thead th:last-child {
+    width: 120px;
+  }
+  .source-preview-heading {
+    align-items: flex-start;
+  }
+}

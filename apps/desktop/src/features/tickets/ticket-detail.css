@@ -1002,6 +1002,7 @@
   min-height: 28px;
   padding-inline: 8px;
   border-radius: var(--radius);
+  color: var(--foreground);
   font-weight: 400;
 }
 .ticket-context-line .linked-chats-line {

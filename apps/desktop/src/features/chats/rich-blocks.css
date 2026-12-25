@@ -28,6 +28,16 @@
   min-width: 0;
 }
 
+/* The list rules of a Markdown document do not reach a grid of cards. */
+.markdown-document .rich-media-grid {
+  margin: 0;
+  padding: 0;
+}
+.chat-ai .markdown-document .rich-media-grid > li,
+.markdown-document .rich-media-grid > li {
+  margin: 0;
+}
+
 .rich-media-card {
   display: flex;
   flex-direction: column;

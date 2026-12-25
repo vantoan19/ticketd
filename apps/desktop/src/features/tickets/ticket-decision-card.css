@@ -520,11 +520,6 @@
   kbd {
   color: var(--primary-foreground);
 }
-.ticket-decision-card
-  :is(.ticket-decision-lip)
-  .ui-button[data-variant="default"] {
-  font-weight: 400;
-}
 .ticket-decision-card .ticket-review-ribbon-actions .ui-button kbd {
   color: var(--disabled-foreground);
   font-family: inherit;

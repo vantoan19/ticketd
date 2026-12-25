@@ -157,3 +157,46 @@
 .github-repository-editor [data-slot="field"] {
   gap: 4px;
 }
+
+/* Narrow: Remove… stays at the row's end, Refresh now on the heading's line,
+   and the open editor lines up with the row above it. */
+@media (width < 640px) {
+  .github-repositories > [data-slot="section-header"] > small {
+    grid-column: 1 / -1;
+  }
+  .github-repositories
+    > [data-slot="section-header"]
+    > [data-slot="section-header-actions"] {
+    grid-row: 1;
+  }
+  .settings-page
+    .github-repositories
+    .settings-list-row.github-repository-row:not([data-variant="stacked"]) {
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 12px;
+  }
+  .settings-page
+    .github-repositories
+    .settings-list-row.github-repository-row:not([data-variant="stacked"])
+    > .settings-list-row-main {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .github-repository-editor {
+    padding-inline: 12px;
+  }
+  .settings-page[data-github]
+    .settings-list
+    .settings-list-row:not([data-variant="stacked"]) {
+    column-gap: 12px;
+  }
+  .ui-dialog:has(.github-add-fields) .dialog-shell-note:not(:empty) {
+    flex: 1 1 100%;
+  }
+  .settings-page[data-github]
+    .settings-list-row-trailing
+    > .ui-button[data-variant="outline"]:first-child {
+    margin-inline-start: 0;
+  }
+}

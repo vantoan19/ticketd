@@ -2196,7 +2196,11 @@
   background: var(--card);
 }
 .ui-dialog.ui-dialog:has(.document-main) {
+  background: var(--card);
+}
+.ui-dialog:has(.document-main) .dialog-shell-form {
   --surface: var(--background);
+  background: var(--popover);
 }
 .ui-dialog:has(.document-main)
   :is([data-slot="dialog-shell-header"], .dialog-shell-footer) {
