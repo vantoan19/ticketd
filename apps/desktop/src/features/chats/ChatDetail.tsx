@@ -1940,6 +1940,7 @@ function Conversation({
                     chat={chat}
                     inputRef={messageBox}
                     openers={openers}
+                    shortcutActive={visible && !inspectorMaximized}
                     onChange={changeSettingFromComposer}
                   />
                 }
@@ -2877,6 +2878,7 @@ export function ChatDetail({
               {chat && (
                 <HarnessMark
                   harness={chat.harness.id}
+                  {...(chat.harness.mark_id && { markId: chat.harness.mark_id })}
                   name={chat.harness.name}
                   className="chat-head-mark"
                 />

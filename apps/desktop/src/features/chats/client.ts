@@ -1208,6 +1208,7 @@ export const chatStateSchema = z.object({
   harness: z.object({
     id: z.string(),
     name: z.string(),
+    mark_id: z.string().optional(),
     /** One sentence on the harness's own effective permission setting. */
     permissions: z.string().nullish(),
   }),

@@ -195,7 +195,14 @@ function HarnessGroup({ chat }: { chat: ChatState }) {
     <section aria-label="Harness">
       <div className="chat-pop-harness">
         <span className="chat-pop-line">
-          <HarnessMark harness={id} name={chat.harness.name} decorative />
+          <HarnessMark
+            harness={id}
+            {...((chat.harness.mark_id ?? status?.mark_id) && {
+              markId: chat.harness.mark_id ?? status?.mark_id,
+            })}
+            name={chat.harness.name}
+            decorative
+          />
           <span className="chat-pop-truncate">{chat.harness.name}</span>
         </span>
         <span className="chat-pop-status" role="status">

@@ -17,7 +17,7 @@ import {
   rememberedPick,
   rememberHarness,
   startPick,
-} from "@/features/chats/harness-pick";
+} from "@/features/chats/harness-selection";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useChatFeature } from "@/features/chats/use-chats";
 import {
@@ -389,7 +389,7 @@ function CodexChatStart({
   account: CodexAccount | null;
 }) {
   const options = useNewChatStart(agent, account?.id);
-  const start = options && startLine(options);
+  const start = options && startLine(options, account?.id);
   return (
     <span className="codex-chat-start wrap-anywhere">
       New Chats use {account?.name ?? "System login"}
@@ -441,8 +441,11 @@ function NewChatStart({ agent }: { agent: HarnessStatus }) {
 }
 
 /** "Opus 5.5 · High · Ask before edits": the remembered pick, in the picker's own words. */
-function startLine(options: HarnessOptions) {
-  const pick = startPick(options, rememberedPick(options.harness_id));
+function startLine(options: HarnessOptions, accountId?: string | null) {
+  const pick = startPick(
+    options,
+    rememberedPick(options.harness_id, accountId),
+  );
   const model = modelOf(options, pick);
   const effort = model?.efforts.find(
     (effort) => effort.id === pick.effort,

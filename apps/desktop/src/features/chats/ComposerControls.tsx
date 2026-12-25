@@ -58,15 +58,18 @@ import {
   type PickerOpeners,
   type Setting,
 } from "@/features/chats/composer-settings";
+import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import { HarnessMark } from "@/features/chats/HarnessMark";
+import { useHarnessTarget } from "@/features/chats/harness-store";
 import { useCompactChatPicker } from "@/features/chats/compact-picker";
 import {
   effortsOf,
   modelOf,
   startOf,
+  useHarnessPickerShortcut,
   withModel,
   type Pick,
-} from "@/features/chats/harness-pick";
+} from "@/features/chats/harness-selection";
 
 /** Rising bars, 2px wide on a 4px pitch, in whole pixels up to 12px. */
 export function EffortGlyph({
@@ -233,7 +236,10 @@ export function HarnessPicker({
   openFromComposer,
   inputRef,
   held = false,
+  shortcutActive = true,
 }: {
+  /** Whether Cmd/Ctrl+Shift+M may open this picker. */
+  shortcutActive?: boolean;
   /**
    * A model or effort change waits for the turn to end: a small clock in the
    * trigger, with what applies next in its tooltip (CH-19).
@@ -298,6 +304,7 @@ export function HarnessPicker({
     changeOpen,
   ]);
   const tabList = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   // The current model is in view when the list opens (CH-18).
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -309,20 +316,13 @@ export function HarnessPicker({
     );
     return () => cancelAnimationFrame(frame);
   }, [compact, open, viewed]);
-  useEffect(() => {
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (
-        event.key.toLowerCase() === "m" &&
-        event.shiftKey &&
-        (event.metaKey || event.ctrlKey)
-      ) {
-        event.preventDefault();
-        changeOpen(true);
-      }
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [changeOpen]);
+  const openPicker = useCallback(() => changeOpen(true), [changeOpen]);
+  useHarnessPickerShortcut({
+    active: shortcutActive,
+    inputRef,
+    triggerRef,
+    onOpen: openPicker,
+  });
   const harness = harnesses.find((item) => item.id === harnessId);
   const shown =
     models.find((option) => option.id === model) ??
@@ -402,6 +402,7 @@ export function HarnessPicker({
       >
         <PopoverTrigger asChild>
           <Button
+            ref={triggerRef}
             type="button"
             variant="ghost"
             size="compact-caption"
@@ -809,12 +810,16 @@ export function ComposerControls({
   onChange,
   inputRef,
   openers,
+  shortcutActive = true,
 }: {
   chat: ChatState;
   onChange: (setting: Setting, value: string) => void;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   openers: PickerOpeners;
+  shortcutActive?: boolean;
 }) {
+  const storeTarget = useHarnessTarget(chat.harness.id);
+  const catalog = useHarnessCatalog();
   const model = chat.settings?.model;
   const effort = chat.settings?.effort;
   const reported = chat.settings?.permission;
@@ -829,7 +834,18 @@ export function ComposerControls({
           reason: `From ${chat.harness.name}'s first message`,
         }
       : null);
-  const tabs = [{ id: chat.harness.id, name: chat.harness.name, ready: true }];
+  const markId =
+    chat.harness.mark_id ??
+    storeTarget?.status?.mark_id ??
+    catalog.find((item) => item.id === chat.harness.id)?.mark_id;
+  const tabs = [
+    {
+      id: chat.harness.id,
+      ...(markId && { markId }),
+      name: chat.harness.name,
+      ready: true,
+    },
+  ];
   const changeable = Boolean(model?.changeable || effort?.changeable);
   const permissionId = permission ? shownOf(permission) : null;
   const starting = `${chat.harness.name} lists its models once the Chat's session starts.`;
@@ -839,6 +855,7 @@ export function ComposerControls({
         harnesses={tabs}
         harnessId={chat.harness.id}
         locked
+        shortcutActive={shortcutActive}
         models={model?.options ?? start?.options.models ?? []}
         model={model ? shownOf(model) : (start?.pick.model ?? null)}
         efforts={
@@ -937,6 +954,7 @@ export function NewChatControls({
   onOpenChange,
   inputRef,
   openers,
+  shortcutActive = true,
 }: {
   harnesses: HarnessStatus[];
   harnessId: string | null;
@@ -949,6 +967,7 @@ export function NewChatControls({
   onOpenChange?: (open: boolean) => void;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   openers: PickerOpeners;
+  shortcutActive?: boolean;
 }) {
   if (!harnessId) return <CheckingHarnesses />;
   const harness = harnesses.find((item) => item.id === harnessId);
@@ -961,6 +980,7 @@ export function NewChatControls({
         harnesses={harnesses.map(pickerHarness)}
         harnessId={harnessId}
         locked={false}
+        shortcutActive={shortcutActive}
         onHarness={onHarness}
         models={options?.models ?? []}
         model={modelOf(options, pick)?.id ?? null}

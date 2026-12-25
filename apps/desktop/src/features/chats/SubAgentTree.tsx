@@ -448,6 +448,9 @@ export function SubAgentTree({
                     ) : (
                       <HarnessMark
                         harness={chat.harness.id}
+                        {...(chat.harness.mark_id && {
+                          markId: chat.harness.mark_id,
+                        })}
                         name={chat.harness.name}
                         decorative
                       />
@@ -488,6 +491,9 @@ export function SubAgentTree({
                 ) : (
                   <HarnessMark
                     harness={chat.harness.id}
+                    {...(chat.harness.mark_id && {
+                      markId: chat.harness.mark_id,
+                    })}
                     name={chat.harness.name}
                     decorative
                   />

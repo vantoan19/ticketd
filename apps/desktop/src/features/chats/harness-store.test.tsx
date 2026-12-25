@@ -631,7 +631,9 @@ test("non-push refreshTarget rejection retains prior reported usage and avoids f
   const store = harnessStore(client);
   const stop = store.subscribe(() => {});
   await waitFor(() =>
-    expect(store.getTarget("codex")?.usage?.observation?.windows[0]?.used_percent).toBe(42),
+    expect(
+      store.getTarget("codex")?.usage?.observation?.windows[0]?.used_percent,
+    ).toBe(42),
   );
 
   await expect(

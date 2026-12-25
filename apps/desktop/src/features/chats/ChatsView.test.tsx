@@ -34,7 +34,7 @@ import { resetNotificationPermission } from "@/lib/notification-permission";
 import { setPreference } from "@/lib/preferences";
 import { addQuote, clearQuotes, quoteDraft } from "@/features/chats/quotes";
 import { ChatsView } from "@/features/chats/ChatsView";
-import { rememberHarness } from "@/features/chats/harness-pick";
+import { rememberHarness } from "@/features/chats/harness-selection";
 import {
   createHostChatClient,
   type HostBridge,

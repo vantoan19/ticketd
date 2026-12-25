@@ -132,6 +132,7 @@ export function SubAgentHeaderContext({
             <div className="chat-pop-line">
               <HarnessMark
                 harness={chat.harness.id}
+                {...(chat.harness.mark_id && { markId: chat.harness.mark_id })}
                 name={chat.harness.name}
                 decorative
               />

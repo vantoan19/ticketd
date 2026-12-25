@@ -21,7 +21,7 @@ import {
   HARNESS_OPTIONS,
   type MockChatClient,
 } from "@/features/chats/mock-client";
-import { rememberPick } from "@/features/chats/harness-pick";
+import { rememberPick } from "@/features/chats/harness-selection";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { SettingsNav } from "@/features/settings/SettingsNav";

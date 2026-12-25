@@ -485,6 +485,9 @@ pub struct TurnOriginView {
 pub struct HarnessRef {
     pub id: String,
     pub name: String,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mark_id: Option<&'static str>,
     pub permissions: Option<String>,
 }
 
@@ -3316,6 +3319,7 @@ pub fn chat_state(
         harness: HarnessRef {
             id: chat.harness.clone(),
             name: name.to_owned(),
+            mark_id: descriptor(&chat.harness).map(|descriptor| descriptor.mark_id),
             permissions: Some(permissions(name, chat.effective_settings.as_deref())),
         },
         folder: Folder {
@@ -6001,6 +6005,31 @@ mod tests {
                 "id": id, "name": "Work (restored)", "can_restore": true
             })
         );
+    }
+
+    #[test]
+    fn a_chat_state_carries_the_harnesses_mark_id_for_known_harnesses() {
+        for (harness_id, expected_mark) in [
+            ("codex", Some("codex")),
+            ("claude-code", Some("claude-code")),
+            ("antigravity", Some("antigravity")),
+            ("unknown-harness", None),
+        ] {
+            let mut chat = claude_chat(None);
+            chat.harness = harness_id.to_owned();
+            let state = chat_state(
+                &chat,
+                &ChatLive::idle(),
+                &Tracker::default(),
+                &Surroundings::default(),
+            );
+            assert_eq!(state.harness.mark_id, expected_mark);
+            let encoded = serde_json::to_value(&state.harness).unwrap();
+            assert_eq!(
+                encoded.get("mark_id").and_then(|value| value.as_str()),
+                expected_mark
+            );
+        }
     }
 
     #[test]

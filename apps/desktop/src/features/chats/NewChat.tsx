@@ -108,6 +108,7 @@ import {
 import { NewChatControls } from "@/features/chats/ComposerControls";
 import {
   NO_PICK,
+  pickTargetKey,
   recentFolders,
   rememberFolder,
   rememberFolderChoice,
@@ -117,9 +118,9 @@ import {
   rememberedHarness,
   rememberedPick,
   rememberStart,
-  startPick,
+  resolveNewChatSelection,
   type Pick,
-} from "@/features/chats/harness-pick";
+} from "@/features/chats/harness-selection";
 import type { Project } from "@/lib/api/client";
 import { askForNotifications } from "@/lib/notification-permission";
 import { withoutVerbatim } from "@/lib/paths";
@@ -564,9 +565,6 @@ export function NewChat({
     enabled: Boolean(usableHarness),
     focusKey: seenFocus,
   });
-  const offered = catalog?.options ?? undefined;
-  const optionsReady =
-    !usableHarness || offered !== undefined || catalog?.phase === "done";
   const recheckHarnesses = () => {
     void checkAgain().then(() => {
       if (usableHarness)
@@ -575,33 +573,43 @@ export function NewChat({
         });
     });
   };
-  // The last pick for this harness while the harness still offers it, else
-  // its listed defaults: what the picker shows is what the first turn runs on.
+  // The last pick for this harness target while it still offers it, else its
+  // listed defaults: what the picker shows is what the first turn runs on.
+  const targetKey = pickedHarness
+    ? pickTargetKey(pickedHarness, accountId)
+    : null;
   const [picks, setPicks] = useState<Record<string, Pick>>({});
   // A pending create keeps its pick through automatic harness probes and reopening.
   const [restoredPick, setRestoredPick] = useState(
     () =>
       pendingCreate && {
-        harnessId: pendingCreate.request.harness_id,
+        targetKey: pickTargetKey(
+          pendingCreate.request.harness_id,
+          pendingCreate.request.codex_account_id,
+        ),
         pick: pendingCreate.pick,
       },
   );
   const restored =
-    restoredPick?.harnessId === pickedHarness ? restoredPick?.pick : undefined;
-  const pick = pickedHarness
-    ? startPick(
-        offered,
-        restored ?? picks[pickedHarness] ?? rememberedPick(pickedHarness),
-      )
-    : NO_PICK;
+    restoredPick?.targetKey === targetKey ? restoredPick?.pick : undefined;
+  const { offered, optionsReady, pick } = resolveNewChatSelection({
+    catalog,
+    pick:
+      targetKey && pickedHarness
+        ? (restored ??
+          picks[targetKey] ??
+          rememberedPick(pickedHarness, accountId))
+        : NO_PICK,
+    usable: Boolean(usableHarness),
+  });
   const usageModel = resolvedModel(offered?.models, pick.model);
   const choosePick = (next: Pick) => {
-    if (!pickedHarness) return;
+    if (!pickedHarness || !targetKey) return;
     setHarnessId(pickedHarness);
     if (codex && accountId !== undefined) setAccountPick(accountId);
     setRestoredPick(null);
-    setPicks((known) => ({ ...known, [pickedHarness]: next }));
-    rememberPick(pickedHarness, next);
+    setPicks((known) => ({ ...known, [targetKey]: next }));
+    rememberPick(pickedHarness, next, accountId);
   };
   const folderName = selectedWorktree?.branch
     ? worktreeName(selectedWorktree.branch)
@@ -823,6 +831,7 @@ export function NewChat({
                   <NewChatControls
                     harnesses={pickerHarnesses}
                     harnessId={pickedHarness ?? null}
+                    shortcutActive
                     onHarness={(id) => {
                       if (id !== harness?.id) setRestoredPick(null);
                       setHarnessId(id);
@@ -962,7 +971,10 @@ export function NewChat({
                     setWorktreeDraft(null);
                   }
                   draft.setPendingCreate(pending);
-                  setRestoredPick({ harnessId: harness.id, pick });
+                  setRestoredPick({
+                    targetKey: pickTargetKey(harness.id, accountId),
+                    pick,
+                  });
                   setFailure(null);
                   await create(pending);
                 }}
