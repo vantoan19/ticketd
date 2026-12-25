@@ -165,9 +165,7 @@ export function Requests({
               ))}
             </SelectContent>
           </Select>
-          {problem && (
-            <FailureAlert size="compact" failure={problem} onRetry={retry} />
-          )}
+          {problem && <FailureAlert failure={problem} onRetry={retry} />}
           {!known && !problem && <LoadingRows kind="side" />}
           {groups.map((group) => (
             <section key={group.label} className="agent-request-group">
