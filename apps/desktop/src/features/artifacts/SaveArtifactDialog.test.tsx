@@ -20,6 +20,7 @@ test("the suggested type can be corrected before the File is saved", async () =>
       return {
         filename: "cover.png",
         suggested_type: "image",
+        links: [],
         owner: null,
         continuations: [],
       };

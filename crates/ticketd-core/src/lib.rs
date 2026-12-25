@@ -43,8 +43,8 @@ pub use artifacts::{
     ArtifactConflict, ArtifactContinuation, ArtifactEdit, ArtifactHistoryEntry, ArtifactKeptMember,
     ArtifactListing, ArtifactMember, ArtifactProtection, ArtifactProtectionCode, ArtifactRelease,
     ArtifactReleaseOutcome, ArtifactReleaseStatus, ArtifactReview, ArtifactRevision, ArtifactSave,
-    ArtifactSaveOptions, ArtifactSaveStatus, ArtifactSource, ArtifactStart, ArtifactType,
-    ArtifactVersion, ArtifactVersionCleanup, ArtifactView, ArtifactViewAcceptance,
+    ArtifactSaveLink, ArtifactSaveOptions, ArtifactSaveStatus, ArtifactSource, ArtifactStart,
+    ArtifactType, ArtifactVersion, ArtifactVersionCleanup, ArtifactView, ArtifactViewAcceptance,
     ArtifactViewApproval, ArtifactViewFile, ArtifactViewLink, ArtifactViewPin, ArtifactViewVersion,
     MissingArtifactMember, NewArtifact, NewArtifactMember,
 };
@@ -303,6 +303,9 @@ pub use automations::{
     NotifyTarget, Schedule, Step, StepAction, StepChange, Trigger, Weekday,
 };
 pub use chat_suggestions::{ChatSuggestion, SuggestedTicket};
+pub use chats::artifacts::{
+    ArtifactCard, ArtifactOriginChat, ChatArtifact, ChatArtifactFile, ChatFileCopy,
+};
 pub use chats::journal::{
     ChatJournal, ChatJournalCutoff, JournaledChatBatch, SettledChatJournalCutoff,
 };

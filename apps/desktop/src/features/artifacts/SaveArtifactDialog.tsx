@@ -118,6 +118,7 @@ export function SaveArtifactDialog({
             title: title.trim(),
             artifact_type: chosen,
             source,
+            link: null,
           }),
         )
       }

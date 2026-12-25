@@ -587,7 +587,7 @@ impl Workspace {
         };
         let base_members = base.map_or(&[][..], |version| &version.members);
         Ok(match &member.source {
-            ArtifactSource::Path(path) => {
+            ArtifactSource::Path(path) | ArtifactSource::ChatCopy { path, .. } => {
                 let filename = path.file_name().and_then(|name| name.to_str());
                 let digest = path_digest(path);
                 if let Some(found) = held.iter().chain(base_members).find(|kept| {
@@ -928,7 +928,9 @@ impl Workspace {
         // Everything that could be wrong with the input is refused before the save starts.
         for member in &add.members {
             match &member.source {
-                ArtifactSource::Path(path) => check_source(path)?,
+                ArtifactSource::Path(path) | ArtifactSource::ChatCopy { path, .. } => {
+                    check_source(path)?
+                }
                 ArtifactSource::File { id, revision } => {
                     attachment_revisions::pinnable_revision(
                         &self.connection,
@@ -1324,6 +1326,7 @@ impl Workspace {
             };
             let artifact_id = if let Some(current) = &current {
                 insert_version(tx, &current.id, &version)?;
+                crate::chats::artifacts::saved(tx, &version.id, &[])?;
                 set_current(tx, &current.id, &version.id)?;
                 current.id.clone()
             } else {

@@ -216,6 +216,11 @@ fn open_regular_with_sharing(path: &Path, share_mode: u32) -> io::Result<File> {
     Ok(file)
 }
 
+/// The bytes of an ordinary file inside a Chat's folder.
+pub(super) fn read_in_folder(folder: &Path, path: &Path, limit: u64) -> Result<Vec<u8>, Error> {
+    ScopedPath::new(folder, path, false)?.read(limit)
+}
+
 impl Workspace {
     /// A passive image by header, bounded independently of the workspace upload limit.
     pub fn chat_read_local_image(&self, chat_id: &str, path: &Path) -> Result<String, Error> {
