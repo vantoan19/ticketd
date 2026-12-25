@@ -47,7 +47,7 @@ function FolderOption({
   );
 }
 
-/** A group with more than three rows shows its total. */
+/** A list too long to count at a glance shows its total. */
 function GroupLabel({
   count,
   children,
@@ -58,15 +58,9 @@ function GroupLabel({
   return (
     <DropdownMenuLabel>
       {children}
-      {count > 3 && <span className="chat-menu-count">{count}</span>}
+      {count > 5 && <span className="chat-menu-count">{count}</span>}
     </DropdownMenuLabel>
   );
-}
-
-/** Line two names where a branch's folder lives, without saying the branch again. */
-function ownerFolder(path: string, branch: string) {
-  const last = branch.split("/").at(-1) ?? branch;
-  return path.endsWith(`/${last}`) ? path.slice(0, -last.length - 1) : path;
 }
 
 function WorktreeChoices({
@@ -98,12 +92,7 @@ function WorktreeChoices({
             <GitBranch aria-hidden="true" className="mt-0.5" />
             <FolderOption
               name={worktreeName(worktree.branch)}
-              detail={
-                <PathText
-                  path={ownerFolder(worktree.path, worktree.branch)}
-                  layout="folder"
-                />
-              }
+              detail={<PathText path={worktree.path} layout="folder" />}
               current={shown === selected}
             />
           </DropdownMenuItem>
