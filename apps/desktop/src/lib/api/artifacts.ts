@@ -43,7 +43,7 @@ const artifactFileSchema = lazySchema(() =>
 );
 export type ArtifactFile = z.infer<typeof artifactFileSchema>;
 
-const artifactViewSchema = lazySchema(() =>
+export const artifactViewSchema = lazySchema(() =>
   z.object({
     id: z.string(),
     title: z.string(),
@@ -68,6 +68,10 @@ const artifactViewSchema = lazySchema(() =>
         kind: z.enum(["ticket", "plan", "document"]),
         record: z.string(),
         label: z.string(),
+        pinned: z
+          .object({ version_id: z.string(), number: z.number().int() })
+          .nullable(),
+        removable: z.boolean(),
       }),
     ),
   }),

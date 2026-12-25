@@ -17,6 +17,7 @@ import { compactAgo } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { fileIcon, roleLabel, typeNames } from "./artifact-words";
 import { ArtifactThumb, type ThumbSource } from "./ArtifactThumb";
+import { LinkedWork } from "./organize/LinkedWork";
 import { useArtifactWrite } from "./use-artifact-write";
 
 function Section({ name, children }: { name: string; children: ReactNode }) {
@@ -37,12 +38,6 @@ function Section({ name, children }: { name: string; children: ReactNode }) {
     </section>
   );
 }
-
-const linkIcons = {
-  ticket: "CircleDot",
-  plan: "Layers",
-  document: "FileText",
-} as const;
 
 export interface ArtifactLinkTargets {
   ticket: (reference: string) => void;
@@ -285,21 +280,7 @@ export function ArtifactDetails({
           )}
         </Section>
         <Section name="Linked work">
-          {view.links.map((link) => (
-            <button
-              key={`${link.kind} ${link.record}`}
-              type="button"
-              className="artifact-row"
-              onClick={() => links[link.kind](link.record)}
-            >
-              <DesktopIcon name={linkIcons[link.kind]} />
-              <span className="artifact-row-name">{link.label}</span>
-              <DesktopIcon name="ArrowUpRight" size={14} />
-            </button>
-          ))}
-          {view.links.length === 0 && (
-            <p className="artifact-none">No ticket or Plan linked</p>
-          )}
+          <LinkedWork view={view} links={links} />
         </Section>
         <Section name="Actions">
           <button type="button" className="artifact-row" onClick={onHistory}>

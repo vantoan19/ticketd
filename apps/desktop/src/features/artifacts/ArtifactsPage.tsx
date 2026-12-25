@@ -14,6 +14,8 @@ import {
   type ArtifactsPlace,
 } from "./artifacts-place";
 import { ArtifactViewer } from "./ArtifactViewer";
+import type { ArtifactTarget } from "./organize/artifact-record";
+import { useArtifactArrival } from "./organize/use-artifact-arrival";
 import { HistoryDialogs, type HistoryDialog } from "./history/HistoryDialogs";
 import { VersionHistory } from "./history/VersionHistory";
 import { RefreshFailed } from "./RefreshFailed";
@@ -39,9 +41,17 @@ export interface ArtifactsStore {
 export function ArtifactsPage({
   places,
   links,
+  record = null,
+  target = null,
+  onRecord,
 }: {
   places: ArtifactsStore;
   links: ArtifactLinkTargets;
+  /** The Artifact that Back, Forward or a link names for this step. */
+  record?: string | null;
+  target?: ArtifactTarget | null;
+  /** The open Artifact changed here; the step of the history takes it. */
+  onRecord?: (record: string | null) => void;
 }) {
   const [place, setPlace] = useState(
     () =>
@@ -52,6 +62,14 @@ export function ArtifactsPage({
   }, [places, place]);
   const change = (next: Partial<ArtifactsPlace>) =>
     setPlace((current) => ({ ...current, ...next }));
+
+  const entry = useArtifactArrival({
+    record,
+    target,
+    open: place.open,
+    onOpen: (open) => change({ open }),
+    onRecord,
+  });
 
   const { connect, width } = useContainerWidth();
   const narrow = width > 0 && width < ONE_PANE;
@@ -72,7 +90,13 @@ export function ArtifactsPage({
   const list = usePagedRead(artifactLibraryRead, filters, {
     keepPreviousData: true,
   });
-  const first = list.value?.entries[0]?.id;
+  const entries = list.value?.entries;
+  // With nothing opened, the first Artifact shows. It stays when a newer one arrives.
+  const [suggested, setSuggested] = useState<string>();
+  const first = entries?.some((entry) => entry.id === suggested)
+    ? suggested
+    : entries?.[0]?.id;
+  if (first !== suggested) setSuggested(first);
   const openId = place.open?.id ?? (narrow ? undefined : first);
   const view = useRead(
     artifactRead,
@@ -133,6 +157,7 @@ export function ArtifactsPage({
             <ArtifactViewer
               view={view.value}
               member={member}
+              entry={entry}
               details={place.details}
               expanded={place.expanded}
               narrow={narrow}

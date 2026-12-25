@@ -231,6 +231,10 @@ export function HistoryDialogs({
       <CleanupDialog
         view={view}
         versions={versions.value ?? []}
+        onReleased={(ids) => {
+          // The version on screen is gone, so show the current one.
+          if (ids.includes(view.version_id)) onVersion(null);
+        }}
         onClose={onClose}
       />
     );
@@ -285,8 +289,8 @@ export function HistoryDialogs({
         onDone={done(null)}
         onClose={onClose}
       >
-        v{version.number} will become v{next}. All intervening versions and
-        their discussions stay intact. Approval stays with the original version.
+        v{version.number} will become v{next}. All intervening versions stay
+        intact. Approval stays with the original version.
       </Confirm>
     );
   }

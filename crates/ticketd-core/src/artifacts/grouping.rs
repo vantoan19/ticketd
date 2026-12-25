@@ -73,6 +73,7 @@ pub enum ArtifactSuggestionScope {
     Project(String),
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactProposalOwner {
     /// `ticket`, `plan` or `document`.
@@ -82,6 +83,7 @@ pub struct ArtifactProposalOwner {
 }
 
 /// One File as it was when the proposal was made.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactProposalInput {
@@ -90,6 +92,7 @@ pub struct ArtifactProposalInput {
     pub snapshot: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactGroupingMember {
@@ -100,6 +103,7 @@ pub struct ArtifactGroupingMember {
 }
 
 /// One proposed handoff: its complete member set.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactProposalVersion {
@@ -110,6 +114,7 @@ pub struct ArtifactProposalVersion {
 
 /// One proposed Artifact. A person may change the title, type, primary file, the
 /// members and the order of the versions before confirming it.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactProposal {
@@ -144,6 +149,7 @@ pub struct ArtifactGroupingPlan {
     pub proposals: Vec<ArtifactProposal>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GroupStatus {
@@ -152,6 +158,7 @@ pub enum GroupStatus {
     Refused,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConfirmedGroup {
     pub proposal_id: String,
@@ -162,6 +169,7 @@ pub struct ConfirmedGroup {
     pub reason: Option<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactGroupingResult {
     /// Absent when every group was refused.
@@ -169,6 +177,7 @@ pub struct ArtifactGroupingResult {
     pub groups: Vec<ConfirmedGroup>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GroupedArtifact {
     pub artifact_id: String,
@@ -180,6 +189,7 @@ pub struct GroupedArtifact {
 }
 
 /// One confirmed batch.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ArtifactGrouping {
     pub id: String,
@@ -187,6 +197,7 @@ pub struct ArtifactGrouping {
     pub artifacts: Vec<GroupedArtifact>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UndoStatus {
@@ -196,6 +207,7 @@ pub enum UndoStatus {
     Kept,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UndoneArtifact {
     pub artifact_id: String,
@@ -204,6 +216,7 @@ pub struct UndoneArtifact {
     pub reason: Option<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ArtifactGroupingUndo {
     pub grouping_id: String,

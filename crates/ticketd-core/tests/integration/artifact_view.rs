@@ -3,8 +3,8 @@
 use std::{fs, path::PathBuf};
 
 use ticketd_core::{
-    Artifact, ArtifactSaveStatus, ArtifactSource, ArtifactType, NewArtifact, NewArtifactMember,
-    Workspace,
+    Artifact, ArtifactOwner, ArtifactPin, ArtifactSaveStatus, ArtifactSource, ArtifactType,
+    NewArtifact, NewArtifactMember, Workspace,
 };
 
 fn file(dir: &tempfile::TempDir, name: &str, contents: &str) -> PathBuf {
@@ -87,4 +87,32 @@ fn a_new_version_replaces_only_the_primary_file() {
 fn save_options_suggest_a_type_from_the_filename() {
     assert_eq!(ArtifactType::suggest("demo.mp4"), ArtifactType::Video);
     assert_eq!(ArtifactType::suggest("notes.bin"), ArtifactType::File);
+}
+
+#[test]
+fn a_view_lists_current_and_pinned_links_apart() {
+    let (_dir, mut workspace, artifact) = saved();
+    let ticket = workspace.create_ticket("Checkout").unwrap().reference;
+    let owner = ArtifactOwner::Ticket(ticket.clone());
+    for pin in [ArtifactPin::Default, ArtifactPin::Current] {
+        workspace
+            .link_artifact(&artifact.id, &owner, &pin, None)
+            .unwrap();
+    }
+
+    let links = workspace.artifact_view(&artifact.id, None).unwrap().links;
+    let pins: Vec<_> = links
+        .iter()
+        .map(|link| {
+            (
+                link.record.as_str(),
+                link.pinned.as_ref().map(|pin| pin.number),
+                link.removable,
+            )
+        })
+        .collect();
+
+    assert_eq!(links.len(), 2);
+    assert!(pins.contains(&(ticket.as_str(), None, true)));
+    assert!(pins.contains(&(ticket.as_str(), Some(1), true)));
 }

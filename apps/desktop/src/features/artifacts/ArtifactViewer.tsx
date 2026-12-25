@@ -6,6 +6,7 @@ import { ArchivedStrip } from "./organize/ArchivedStrip";
 import { fileIcon, typeIcons } from "./artifact-words";
 import { ArtifactFilePreview } from "./ArtifactFilePreview";
 import { ArtifactStage } from "./ArtifactStage";
+import type { ViewerPlace } from "./viewer-place";
 import { EarlierVersion } from "./history/EarlierVersion";
 import type { HistoryDialog } from "./history/HistoryDialogs";
 import { VersionButton } from "./history/VersionButton";
@@ -13,6 +14,7 @@ import { VersionButton } from "./history/VersionButton";
 export function ArtifactViewer({
   view,
   member,
+  entry,
   details,
   expanded,
   narrow,
@@ -30,6 +32,8 @@ export function ArtifactViewer({
   view: ArtifactView;
   /** The File shown instead of the viewer, by name. */
   member: string | null;
+  /** The slide or range to open at, from a link. */
+  entry?: ViewerPlace | undefined;
   details: boolean;
   expanded: boolean;
   narrow: boolean;
@@ -116,7 +120,7 @@ export function ArtifactViewer({
         </div>
       ) : (
         <div className="artifact-stage">
-          <ArtifactStage view={view} />
+          <ArtifactStage view={view} expanded={expanded} entry={entry} />
         </div>
       )}
     </section>

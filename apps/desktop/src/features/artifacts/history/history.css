@@ -115,7 +115,7 @@
   display: flex;
   flex-direction: column;
   margin-bottom: 8px;
-  padding-bottom: 10px;
+  padding-bottom: 16px;
   border-bottom: 1px solid var(--hairline);
 }
 .version-fork p {
@@ -128,7 +128,8 @@
   gap: 8px;
 }
 .version-fork > button:last-child {
-  margin-top: 8px;
+  /* The row above already leaves 1px. */
+  margin-top: 7px;
 }
 .version-notice {
   padding: 12px;

@@ -19,7 +19,7 @@ test("a Restore that fails keeps the strip and Retry restores", async () => {
     if (command !== "set_artifact_archived") return undefined;
     if (busy) {
       busy = false;
-      throw { code: "workspace_busy", message: "The Workspace is busy." };
+      throw { code: "workspace_locked", message: "The Workspace is busy." };
     }
     return { ...artifactView, archived: false };
   });

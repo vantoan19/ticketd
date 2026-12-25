@@ -12,9 +12,10 @@ import {
 } from "@/lib/api/describe-failure";
 import { formatSize } from "@/features/attachments/format-size";
 import { plural } from "@/lib/format";
+import { useNow } from "@/lib/use-now";
 import { useRead, useWrote } from "@/lib/workspace-reads";
 import { artifactCleanupRead } from "./history-reads";
-import { protectedBecause } from "./history-words";
+import { authorName, protectedBecause, savedAgo } from "./history-words";
 import "./history.css";
 
 const named = (numbers: number[]) =>
@@ -30,13 +31,16 @@ const named = (numbers: number[]) =>
 export function CleanupDialog({
   view,
   versions,
+  onReleased,
   onClose,
 }: {
   view: ArtifactView;
   versions: ArtifactVersionSummary[];
+  onReleased: (versionIds: string[]) => void;
   onClose: () => void;
 }) {
   const wrote = useWrote();
+  const now = useNow();
   const id = useId();
   const cleanup = useRead(artifactCleanupRead, view.id);
   const [selected, setSelected] = useState<string[]>([]);
@@ -74,12 +78,15 @@ export function CleanupDialog({
     try {
       const outcome = await artifacts.release(request.current, view.id, ids);
       await wrote();
-      if (outcome.status === "released") return onClose();
+      if (outcome.status === "released") {
+        onReleased(ids);
+        return onClose();
+      }
       setRefused(true);
       setConfirming(false);
       setSelected([]);
     } catch (reason) {
-      setFailure(describeFailure(reason, "release these versions"));
+      setFailure(describeFailure(reason, "remove these versions"));
     }
     setBusy(false);
   }
@@ -91,11 +98,11 @@ export function CleanupDialog({
       size="sm"
       title={
         confirming
-          ? `Release ${plural(numbers.length, "version")}?`
+          ? `Remove ${plural(numbers.length, "version")}?`
           : "Clean up old versions"
       }
       bodyBoundary="divider"
-      primaryLabel={confirming ? "Release" : "Continue"}
+      primaryLabel={confirming ? "Remove" : "Continue"}
       primaryVariant={confirming ? "destructive" : "default"}
       cancelLabel={confirming ? "Keep versions" : "Cancel"}
       blockedReason={chosen.length ? null : ""}
@@ -110,7 +117,7 @@ export function CleanupDialog({
             onRetry={cleanup.retry}
           />
         ) : refused ? (
-          "These versions are protected now. Nothing was released."
+          "These versions are protected now. Nothing was removed."
         ) : undefined
       }
       onSubmit={() => {
@@ -135,7 +142,7 @@ export function CleanupDialog({
               ? "Measuring the space…"
               : size === 0
                 ? "No space is freed: other versions or records keep the same Files."
-                : `Frees up to ${formatSize(size)}: Files that nothing else keeps are cleared by storage cleanup.`}
+                : `Frees up to ${formatSize(size)} once storage cleanup clears the Files that nothing else keeps.`}
           </p>
         </div>
       ) : (
@@ -167,7 +174,8 @@ export function CleanupDialog({
                     </b>
                     <span id={reason}>
                       {eligible
-                        ? `Can be released${version ? ` · ${version.saved_by ?? "You"}` : ""}`
+                        ? version &&
+                          `${authorName(version.saved_by)} · ${savedAgo(version.saved_at, now)}`
                         : protectedBecause(row)}
                     </span>
                   </span>
