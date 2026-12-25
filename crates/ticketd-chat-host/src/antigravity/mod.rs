@@ -590,11 +590,7 @@ mod models_cache_tests {
             )
             .await
             .unwrap();
-        assert!(
-            adapter
-                .cached_models(&exe, "1.6.3", base + OPTIONS_TTL)
-                .is_none()
-        );
+        assert!(adapter.cached_models(&exe, "1.6.3", base).is_none());
 
         // A stale in-flight load cannot repopulate after clear_models().
         let stale_gen = adapter.models_generation();

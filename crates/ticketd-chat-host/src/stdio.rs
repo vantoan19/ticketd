@@ -384,14 +384,10 @@ pub(crate) async fn run_probe(
     limit: Duration,
     max_bytes: usize,
 ) -> Result<ProbeOutput, String> {
-    let mut command = Command::new(executable);
+    let mut command = command(executable, args, Serving::Nothing);
     command
-        .args(args)
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .envs(environment.iter().copied())
-        .kill_on_drop(true);
+        .envs(environment.iter().copied());
     let run_error = |error| format!("Could not run {}: {error}", executable.display());
     let mut child = OwnedChild::spawn(command).map_err(run_error)?;
     let output = timeout(limit, async {

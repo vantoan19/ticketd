@@ -667,8 +667,8 @@ mod tests {
                     std::thread::sleep(Duration::from_secs(30));
                 }
                 "hang-marker" => {
-                    let ready = std::env::var_os(READY).expect("ready path must be set");
-                    std::fs::write(ready, b"ready").unwrap();
+                    let addr = std::env::var(READY).expect("ready addr must be set");
+                    let _stream = std::net::TcpStream::connect(addr).expect("connect to parent");
                     std::thread::sleep(Duration::from_secs(30));
                 }
                 "exit-signed-out" => {
@@ -736,34 +736,36 @@ mod tests {
             "timeout must kill child promptly"
         );
 
-        // Wait until the child writes its ready marker, then drop the in-flight future
-        // to confirm cancellation kills the actually-running process promptly.
-        let temp = tempfile::tempdir().unwrap();
-        let ready = temp.path().join("ready");
-        let ready_str = ready.to_str().unwrap().to_owned();
-        let started_cancel = std::time::Instant::now();
-        let hang_env = [(CHILD, "hang-marker"), (READY, ready_str.as_str())];
-        let probe = Box::pin(run_probe(
-            &exe,
-            &["--exact", TEST, "--nocapture"],
-            &hang_env,
-            Duration::from_secs(30),
-            64 * 1024,
-        ));
-        let wait_ready = async {
-            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-            while !ready.exists() {
-                assert!(
-                    tokio::time::Instant::now() < deadline,
-                    "child did not signal readiness before deadline"
-                );
-                tokio::time::sleep(Duration::from_millis(20)).await;
+        // Wait until the child connects to a test-owned loopback socket, drop the
+        // in-flight future, and confirm the OS closes the socket (child terminated).
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ready_addr = listener.local_addr().unwrap().to_string();
+        let hang_env = [(CHILD, "hang-marker"), (READY, ready_addr.as_str())];
+        let mut child_stream = {
+            let probe = Box::pin(run_probe(
+                &exe,
+                &["--exact", TEST, "--nocapture"],
+                &hang_env,
+                Duration::from_secs(30),
+                64 * 1024,
+            ));
+            tokio::select! {
+                _ = probe => panic!("hanging child should not finish before cancel"),
+                accepted = tokio::time::timeout(Duration::from_secs(5), listener.accept()) => {
+                    accepted.expect("child did not connect before deadline").unwrap().0
+                }
             }
         };
-        tokio::select! {
-            _ = probe => panic!("hanging child should not finish before cancel"),
-            () = wait_ready => {}
-        }
-        assert!(started_cancel.elapsed() < Duration::from_secs(5));
+        let mut buf = [0u8; 1];
+        let eof = tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio::io::AsyncReadExt::read(&mut child_stream, &mut buf),
+        )
+        .await
+        .expect("cancelled child did not exit promptly");
+        assert!(
+            !matches!(eof, Ok(n) if n > 0),
+            "cancelled child should close socket without writing"
+        );
     }
 }
