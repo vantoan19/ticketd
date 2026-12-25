@@ -54,6 +54,7 @@ export const artifactViewSchema = lazySchema(() =>
     updated_at: z.string(),
     current_version_id: z.string(),
     current_number: z.number().int(),
+    next_number: z.number().int(),
     version_id: z.string(),
     number: z.number().int(),
     approved: z
