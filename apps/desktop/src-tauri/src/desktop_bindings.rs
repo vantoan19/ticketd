@@ -93,6 +93,8 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
     // Artifacts.
     export!(
         core::ArtifactView,
+        core::ArtifactAttempt,
+        core::ArtifactAttemptDetail,
         core::ArtifactViewVersion,
         core::ArtifactViewAcceptance,
         core::ArtifactCleanup,

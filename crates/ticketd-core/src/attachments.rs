@@ -477,6 +477,7 @@ impl Workspace {
     fn recover_upload_locked(&self, root: &Path, name: &str) -> Result<(), Error> {
         if self.attachment_registered(name)?
             || crate::artifacts::remove_abandoned_publication(&root.join(name))?
+            || crate::artifacts::attempts::settle_folder(&self.connection, &root.join(name), name)?
         {
             return Ok(());
         }

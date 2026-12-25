@@ -135,6 +135,11 @@ pub use files::{
 pub(crate) use receipt::register_receipt_timestamp;
 
 /// The harness and actual folder of the Chat writing through this connection.
+/// The Chat this connection writes for, when the CLI prepared one.
+pub(crate) fn writer_chat(connection: &Connection) -> Result<Option<String>, Error> {
+    Ok(receipt::writer(connection)?.map(|(chat_id, _)| chat_id))
+}
+
 pub(crate) fn origin_chat(
     connection: &Connection,
 ) -> Result<Option<(String, String, bool)>, Error> {
@@ -3454,6 +3459,7 @@ fn lose_contact(
             .collect::<Result<Vec<_>, _>>()?;
         Ok(ids)
     };
+    crate::artifacts::attempts::end_for_chat(connection, chat_id)?;
     let mut receipt = receipt;
     for id in ids("SELECT id FROM chat_turns WHERE chat_id = ?1 AND state = 'active'")? {
         let ended_at = receipt::record_turn_boundary(
@@ -4266,6 +4272,9 @@ impl Workspace {
                 "UPDATE chats SET trashed = ?2 WHERE id = ?1",
                 params![id, trashed],
             )?;
+            if trashed {
+                crate::artifacts::attempts::end_for_chat(connection, id)?;
+            }
             Ok(())
         })
     }
