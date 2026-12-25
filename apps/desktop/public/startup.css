@@ -30,7 +30,6 @@
   --sf-border: #e2e2e2;
   --sf-group-hairline: #ededed;
   --sf-header-boundary: #e2e2e2;
-  --sf-shadow-panel: none;
   --sf-shadow-border-base: 0 0 0 1px #00000014;
   --sf-window-bar: 0px;
 
@@ -60,7 +59,6 @@ html[data-theme="dark"] #startup-frame {
   --sf-border: #303030;
   --sf-group-hairline: #262626;
   --sf-header-boundary: #303030;
-  --sf-shadow-panel: none;
   --sf-shadow-border-base: 0 0 0 1px #ffffff24;
 }
 html[data-window-bar] #startup-frame {
@@ -406,7 +404,6 @@ html[data-sidebar-collapsed="true"] .startup-footer-slot.is-sync {
   border-radius: 0;
   overflow: clip;
   background: var(--sf-surface);
-  box-shadow: var(--sf-shadow-panel);
 }
 .startup-pane-header {
   display: flex;

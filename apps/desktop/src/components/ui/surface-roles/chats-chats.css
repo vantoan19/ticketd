@@ -470,7 +470,7 @@ button.chat-steps:hover .chat-step-command {
   box-shadow: 0 0 0 1px var(--input);
 }
 .chat-composer:has(textarea:focus) {
-  box-shadow: 0 0 0 1px var(--control-boundary);
+  box-shadow: 0 0 0 1px var(--input-focus);
 }
 .chat-composer[data-bare],
 .chat-composer[data-bare]:has(textarea:focus) {
