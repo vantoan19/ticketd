@@ -15,6 +15,8 @@ export type BridgeCommand =
   | "all_documents"
   | "apply_ticket_tag_move"
   | "artifact_design"
+  | "artifact_library"
+  | "artifact_library_filters"
   | "attachment_availability"
   | "attachment_browse_counts"
   | "attachment_cleanup_review"
