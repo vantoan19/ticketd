@@ -206,8 +206,7 @@ test("publishes a settled agent during a slow check and starts a forced read aft
   if (!claude) throw new Error("missing Claude fixture");
 
   let deliver:
-    | Parameters<NonNullable<MockChatClient["onHarnessSnapshot"]>>[0]
-    | undefined;
+    Parameters<NonNullable<MockChatClient["onHarnessSnapshot"]>>[0] | undefined;
   client.onHarnessSnapshot = (listener) => {
     deliver = listener;
     return () => {

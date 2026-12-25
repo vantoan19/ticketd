@@ -265,7 +265,9 @@ export function createHostChatClient(
           ),
         ),
     harnessSnapshots: async () =>
-      z.array(harnessSnapshotSchema).parse(await call("chat_harness_snapshots")),
+      z
+        .array(harnessSnapshotSchema)
+        .parse(await call("chat_harness_snapshots")),
     onHarnessSnapshot: (listener) =>
       subscribeTo("chat-harness-snapshot", harnessSnapshotSchema, listener),
     refreshHarnessTarget: async (harnessId, options) =>

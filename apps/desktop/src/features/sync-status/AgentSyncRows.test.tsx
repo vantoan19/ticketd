@@ -56,7 +56,9 @@ const readUsage = (percent: number): HarnessUsage => ({
 
 type HarnessController = {
   client: ReturnType<typeof createMockChatClient>;
-  read: ReturnType<typeof vi.fn<(harnessId: string, force?: boolean) => Promise<HarnessUsage>>>;
+  read: ReturnType<
+    typeof vi.fn<(harnessId: string, force?: boolean) => Promise<HarnessUsage>>
+  >;
   cached: ReturnType<typeof vi.fn<() => Promise<HarnessSnapshot[]>>>;
   emitSnapshot: (snapshot: HarnessSnapshot) => void;
   snap: (
@@ -94,8 +96,7 @@ function mockAgents(
       id: "claude-code",
       name: "Claude Code",
       supports_usage: true,
-      status:
-        usageAgent === "claude-code" ? claudeStatus : "not_subscription",
+      status: usageAgent === "claude-code" ? claudeStatus : "not_subscription",
     },
     {
       id: "codex",
@@ -136,7 +137,10 @@ function mockAgents(
     const nextSeq = rest.seq ?? ++seq;
     const nextTargetSeq =
       rest.target_seq ?? (targetSeqs.get(harnessId) ?? 0) + 1;
-    targetSeqs.set(harnessId, Math.max(targetSeqs.get(harnessId) ?? 0, nextTargetSeq));
+    targetSeqs.set(
+      harnessId,
+      Math.max(targetSeqs.get(harnessId) ?? 0, nextTargetSeq),
+    );
     return {
       seq: nextSeq,
       target_seq: nextTargetSeq,
@@ -198,15 +202,13 @@ function mockAgents(
     const agent = statuses.find((item) => item.id === harnessId) ?? null;
     const usage =
       agent?.status === "ready" && agent.supports_usage && options?.withUsage
-        ? await read(harnessId, options.force).catch(
-            (): HarnessUsage => ({
-              state: "unavailable",
-              account: null,
-              plan: null,
-              read_at: null,
-              windows: [],
-            }),
-          )
+        ? await read(harnessId, options.force).catch((): HarnessUsage => ({
+            state: "unavailable",
+            account: null,
+            plan: null,
+            read_at: null,
+            windows: [],
+          }))
         : null;
     const next = snap(harnessId, usage, {
       statusOverride: agent,

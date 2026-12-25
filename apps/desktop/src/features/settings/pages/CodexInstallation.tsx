@@ -311,12 +311,7 @@ export function CodexInstallation({
         ) : action.status === "installed" && !compatible ? (
           <SettingsListFooter
             actions={
-              <Button
-                type="button"
-                variant="paper"
-                size="sm"
-                onClick={recheck}
-              >
+              <Button type="button" variant="paper" size="sm" onClick={recheck}>
                 Check again
               </Button>
             }

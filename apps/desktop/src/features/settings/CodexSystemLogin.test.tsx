@@ -609,7 +609,10 @@ it("announces scoped named usage from monotonic snapshots and skips invalidated 
     pushSnapshot = listener;
     return () => {};
   };
-  const inflight = new Map<string, ReturnType<typeof deferred<HarnessSnapshot>>>();
+  const inflight = new Map<
+    string,
+    ReturnType<typeof deferred<HarnessSnapshot>>
+  >();
   const refreshTarget = vi
     .spyOn(client, "refreshHarnessTarget")
     .mockImplementation(async (_harness_id, options) => {
@@ -650,10 +653,14 @@ it("announces scoped named usage from monotonic snapshots and skips invalidated 
   });
   await act(async () => {
     inflight.get(early.id)?.resolve(snap(early.id, 2, agent, usage10, 20));
-    inflight.get(unchecked.id)?.resolve(snap(unchecked.id, 2, agent, usage10, 20));
+    inflight
+      .get(unchecked.id)
+      ?.resolve(snap(unchecked.id, 2, agent, usage10, 20));
     // Stale lower target_seq replies must not override the newer pushed sign-out/invalidation.
     inflight.get(changed.id)?.resolve(snap(changed.id, 2, agent, usage10, 10));
-    inflight.get(invalidated.id)?.resolve(snap(invalidated.id, 2, agent, usage10, 11));
+    inflight
+      .get(invalidated.id)
+      ?.resolve(snap(invalidated.id, 2, agent, usage10, 11));
     inflight.get("system")?.resolve(snap(undefined, 1, agent, usage10, 12));
   });
   const status = await waitFor(() => {

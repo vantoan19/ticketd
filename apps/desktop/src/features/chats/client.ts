@@ -1577,7 +1577,9 @@ export interface ChatClient {
   /** Reads shared installation and sign-in readiness, forcing a fresh check when requested. */
   harnesses(force?: boolean, readinessOnly?: boolean): Promise<HarnessStatus[]>;
   harnessSnapshots?(): Promise<HarnessSnapshot[]>;
-  onHarnessSnapshot?(listener: (snapshot: HarnessSnapshot) => void): Unsubscribe;
+  onHarnessSnapshot?(
+    listener: (snapshot: HarnessSnapshot) => void,
+  ): Unsubscribe;
   refreshHarnessTarget?(
     harnessId: string,
     options?: { accountId?: string; force?: boolean; withUsage?: boolean },

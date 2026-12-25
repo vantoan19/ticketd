@@ -369,10 +369,7 @@ function NotFound({ agent }: { agent: HarnessStatus }) {
  * What New Chat last used for this agent, as a fact with the way to change it:
  * a remembered pick, named as New Chat names it. It is not a second picker.
  */
-function useNewChatStart(
-  { id }: HarnessStatus,
-  accountId?: string,
-) {
+function useNewChatStart({ id }: HarnessStatus, accountId?: string) {
   const catalog = useHarnessOptions(id, accountId, { enabled: true });
   if (!catalog) return undefined;
   if (catalog.phase === "done") {

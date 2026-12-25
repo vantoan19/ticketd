@@ -670,8 +670,7 @@ export function createBridge(deps: BridgeDeps) {
   async function runProbe(command: Extract<Command, { cmd: "probe" }>) {
     const includeUsage = command.include_usage !== false;
     let models: ModelOption[] = [];
-    let account: Extract<BridgeEventBody, { event: "probe" }>["account"] =
-      null;
+    let account: Extract<BridgeEventBody, { event: "probe" }>["account"] = null;
     let usage: UsageReport | null = includeUsage
       ? { state: "unavailable", account: null, plan: null, windows: [] }
       : null;
