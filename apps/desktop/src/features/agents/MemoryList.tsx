@@ -146,13 +146,15 @@ export function MemoryList({
         Only @{agent.handle} can recall these memories. Saved memories sync
         across your desktops.
       </p>
-      <Disclosure label="Storage and privacy">
-        <p className="agent-hint">
-          People who can open your workspace sync files can read saved memories.
-          A forgotten memory can remain in backups, file history and earlier
-          Chats.
-        </p>
-      </Disclosure>
+      <div className="agent-memory-privacy">
+        <Disclosure label="Storage and privacy">
+          <p className="agent-hint">
+            People who can open your workspace sync files can read saved
+            memories. A forgotten memory can remain in backups, file history and
+            earlier Chats.
+          </p>
+        </Disclosure>
+      </div>
       {asked?.harness === harness && !asked.isolated && (
         <p className="agent-hint">
           Not used with this app: it can’t keep memory to one Agent.
@@ -382,7 +384,7 @@ function SuggestedMemories({
               : `Remember in ${scopeName(only.scope, projects)}`}
           </Button>
           <Button
-            variant="ghost"
+            variant="ghost-foreground"
             size="compact"
             onClick={() => void decline(change, only.id)}
           >
@@ -396,7 +398,7 @@ function SuggestedMemories({
       <header>
         <h3>{plural(memories.length, "suggestion")}</h3>
         <Button
-          variant="ghost"
+          variant="ghost-foreground"
           size="compact"
           onClick={() =>
             void memories.reduce<Promise<unknown>>(
@@ -412,8 +414,7 @@ function SuggestedMemories({
         {memories.map((memory) => (
           <li key={memory.id}>
             <span>
-              {memory.text}
-              <small>{scopeName(memory.scope, projects)}</small>
+              {memory.text} <small>{scopeName(memory.scope, projects)}</small>
             </span>
             <IconButton
               label="Keep"

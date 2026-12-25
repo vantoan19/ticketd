@@ -481,7 +481,12 @@ export function ProfileForm({
         <Button type="submit" size="compact" disabled={!ready}>
           Save profile
         </Button>
-        <Button type="button" variant="ghost" size="compact" onClick={onCancel}>
+        <Button
+          type="button"
+          variant="ghost-foreground"
+          size="compact"
+          onClick={onCancel}
+        >
           Cancel
         </Button>
         {section === "profile" && dirty && (

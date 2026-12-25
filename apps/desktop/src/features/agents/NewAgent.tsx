@@ -248,7 +248,7 @@ function Start({
       <div className="agent-creator-end">
         <small>Only you can use this Agent.</small>
         {begun && (
-          <Button variant="ghost" size="compact" onClick={onDiscard}>
+          <Button variant="ghost-foreground" size="compact" onClick={onDiscard}>
             Discard
           </Button>
         )}
@@ -329,7 +329,7 @@ function ReviewProfile({
     <>
       <header className="agent-review-head">
         <h1>Review profile</h1>
-        <Button variant="ghost" size="compact" onClick={onBack}>
+        <Button variant="ghost-foreground" size="compact" onClick={onBack}>
           <DesktopIcon name="ArrowLeft" data-icon="inline-start" />
           Back
         </Button>

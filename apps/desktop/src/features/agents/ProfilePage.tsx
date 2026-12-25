@@ -111,7 +111,7 @@ export function ProfilePage({
         <>
           {edits(tab) && history.revisions.length > 0 && (
             <Button
-              variant="ghost"
+              variant="ghost-foreground"
               size="compact"
               onClick={() => setReading(true)}
             >

@@ -62,11 +62,13 @@ function effects({
 function Suggestion({
   proposal,
   names,
+  agentId,
   onDecided,
   onStayedOff,
 }: {
   proposal: Proposal;
   names: Names;
+  agentId?: string | undefined;
   onDecided: () => void;
   onStayedOff: (name: string) => void;
 }) {
@@ -123,6 +125,7 @@ function Suggestion({
     isNew && automation?.trigger && automation.trigger.kind !== "by_hand";
   const starts = lines.find((line) => line.label === "Starts")?.text;
   const heading = title(proposal, differing);
+  const onlyRunsThisAgent = agentId && `Run ${names.agent(agentId)}`;
   // "Off" and "Add switched off" already say what a new Automation does.
   const effect = review && !startsItself ? effects(review) : null;
 
@@ -159,7 +162,7 @@ function Suggestion({
               {lines
                 .filter(
                   ({ label, text }) =>
-                    label === "Steps" ||
+                    (label === "Steps" && text !== onlyRunsThisAgent) ||
                     (label === "Conditions" && text !== "None"),
                 )
                 .map(({ label, text }) => (
@@ -196,7 +199,7 @@ function Suggestion({
                   Enable Automation…
                 </Button>
                 <Button
-                  variant="ghost"
+                  variant="ghost-foreground"
                   size="compact"
                   disabled={busy}
                   onClick={() =>
@@ -222,7 +225,7 @@ function Suggestion({
               </Button>
             )}
             <Button
-              variant="ghost"
+              variant="ghost-foreground"
               size="compact"
               disabled={busy}
               onClick={() =>
@@ -270,11 +273,14 @@ function Suggestion({
 export function Suggestions({
   proposals,
   names,
+  agentId,
   onDecided,
   empty = true,
 }: {
   proposals: readonly Proposal[];
   names: Names;
+  /** The Agent whose page shows them. */
+  agentId?: string;
   onDecided: () => void;
   /** Say so when nothing waits. */
   empty?: boolean;
@@ -298,6 +304,7 @@ export function Suggestions({
           key={proposal.id}
           proposal={proposal}
           names={names}
+          agentId={agentId}
           onDecided={onDecided}
           onStayedOff={setStayedOff}
         />
@@ -350,6 +357,7 @@ export function AgentSuggestions({
       <Suggestions
         proposals={own}
         names={names}
+        agentId={agentId}
         onDecided={decided}
         empty={loose.length === 0}
       />
