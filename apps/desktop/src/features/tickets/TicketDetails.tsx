@@ -190,17 +190,17 @@ export function TicketDetails({
         : null,
     [mainTabs.registry, selected],
   );
-  const tabsPanelOpen = ticketMainActive && panelState.open;
   const panelWidth = clampTabsPanelWidth(panelState.width, layoutWidth);
   const ticketOwnerKey = selected ? mainObjectKey("ticket", selected) : null;
   const tabsLayout = useRecordTabsLayout({
     store: ticketMainActive ? ticketTabStore : null,
-    open: tabsPanelOpen,
+    open: ticketMainActive && panelState.open,
     canvasWidth: layoutWidth,
     panelWidth,
     mainRef: pane,
     closePanel: () => mainTabs.registry.setPanelOpen(false),
   });
+  const tabsPanelOpen = tabsLayout.open;
   const tabsExpanded = tabsLayout.expanded;
   useBackLayer(tabsExpanded, tabsLayout.restore);
   const openAttachmentInTabs = useCallback<MainObjectAttachmentOpener>(
