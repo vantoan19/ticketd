@@ -14,7 +14,9 @@ struct Desk {
 
 fn desk() -> Desk {
     let dir = tempfile::tempdir().unwrap();
-    let workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    // As the desktop app does, so a save without an Agent is the person's.
+    workspace.act_as_local_person().unwrap();
     Desk { dir, workspace }
 }
 
@@ -79,6 +81,7 @@ fn a_save_overtaken_by_a_newer_version_is_a_draft_until_applied() {
     let versions = desk.workspace.artifact_view_versions(&v1.id).unwrap();
     assert_eq!(versions[0].id, draft.version.id);
     assert_eq!(versions[0].draft_base, Some(1));
+    assert_eq!(versions[0].saved_by, None);
     assert_eq!(versions[1].draft_base, None);
     assert!(versions[1].current);
 

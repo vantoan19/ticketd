@@ -332,7 +332,7 @@ fn record_row(row: &Row<'_>) -> rusqlite::Result<Record> {
             error: row.get(8)?,
             error_code: row.get(20)?,
             note: row.get(19)?,
-            agent: origin.actor,
+            agent: origin.agent(),
             started_at: origin.created_at,
             chat_id: row.get(10)?,
             last_activity_at: row.get(11)?,

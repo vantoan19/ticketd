@@ -277,7 +277,7 @@ impl Workspace {
             summary,
             artifact_type,
             tags,
-            created_by: origin.actor,
+            created_by: origin.agent(),
             updated_at: current.origin.created_at,
             current_number: current.number,
             current_version_id,

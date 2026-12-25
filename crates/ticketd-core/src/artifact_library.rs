@@ -265,8 +265,8 @@ fn entries(tx: &Connection, files: &Path) -> Result<Vec<ArtifactLibraryEntry>, E
         .into_iter()
         .map(|(mut entry, origin)| {
             let origin: RecordOrigin = serde_json::from_str(&origin)?;
+            entry.author = origin.agent();
             entry.changed_at = origin.created_at;
-            entry.author = origin.actor;
             Ok((entry.id.clone(), entry))
         })
         .collect::<Result<HashMap<_, _>, Error>>()?;
@@ -283,8 +283,8 @@ fn entries(tx: &Connection, files: &Path) -> Result<Vec<ArtifactLibraryEntry>, E
         entry.unresolved = true;
         let origin: RecordOrigin = serde_json::from_str(&row.get::<_, String>(1)?)?;
         if origin.created_at > entry.changed_at {
+            entry.author = origin.agent();
             entry.changed_at = origin.created_at;
-            entry.author = origin.actor;
         }
     }
 
