@@ -50,5 +50,9 @@
 .file-thumb[data-size="stack"] img,
 .file-thumb[data-size="strip"] img {
   object-fit: cover;
+}
+/* A row's photo is cut around its middle; a page of text keeps its first lines. */
+.file-thumb[data-size="strip"] img,
+.file-thumb img[data-paper] {
   object-position: top left;
 }
