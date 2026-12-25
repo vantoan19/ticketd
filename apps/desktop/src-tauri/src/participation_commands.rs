@@ -12,7 +12,9 @@ use ticketd_core::{
 
 use super::{BridgeFailure, open_workspace};
 use crate::chat_commands::ChatBridge;
-use crate::chats::{AgentSend, ChatFailure, FileAsk, LinkRef, asked_on};
+use crate::chats::{
+    AgentSend, ChatFailure, ContinueChatInput, Created, FileAsk, LinkRef, asked_on,
+};
 
 /// Enough recent questions to fill every list; older ones are found in their discussion.
 const AGENT_WORK: u32 = 200;
@@ -140,18 +142,27 @@ pub struct HomeAsk {
 }
 
 /// What a message typed in a Chat's composer would be given. One of `chat_id` and
-/// `home` names where it goes.
+/// `home` names where it goes; `continues` sends it to a new Chat that continues
+/// `chat_id` with the recipient.
 #[tauri::command]
 fn chat_context_preview(
     chat_id: Option<String>,
     home: Option<HomeAsk>,
     recipient: Option<String>,
+    continues: Option<bool>,
     text: String,
     links: Vec<LinkRef>,
 ) -> Result<Vec<ContextSection>, BridgeFailure> {
     let links: Vec<_> = links.into_iter().map(ChatLink::from).collect();
     open_workspace()
         .and_then(|workspace| match (&chat_id, &home) {
+            (Some(id), _) if continues == Some(true) => workspace.preview_chat_follow_up(
+                id,
+                recipient.as_deref().unwrap_or_default(),
+                &text,
+                &links,
+                &[],
+            ),
             (Some(id), _) => {
                 workspace.preview_chat_input_context(id, recipient.as_deref(), &text, &links, &[])
             }
@@ -175,6 +186,15 @@ async fn agent_request_send(
     send: AgentSend,
 ) -> Result<AgentRequest, ChatFailure> {
     bridge.chats().request_agent(send).await
+}
+
+/// Sends a message to an Agent on another Chat app by continuing the Chat in a new one.
+#[tauri::command]
+async fn chat_continue(
+    bridge: State<'_, ChatBridge>,
+    input: ContinueChatInput,
+) -> Result<Created, ChatFailure> {
+    bridge.chats().continue_with(input).await
 }
 
 #[tauri::command]
@@ -226,6 +246,7 @@ command_family![
     chat_agents: blocking,
     chat_context_preview: blocking,
     agent_request_send,
+    chat_continue,
     agent_request_stop,
     discussions_seen,
 ];
