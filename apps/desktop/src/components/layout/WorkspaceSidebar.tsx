@@ -62,7 +62,7 @@ import { ContextGraphNavigation } from "@/features/documents/navigation";
 import { setPreference, useSidebarFolded } from "@/lib/preferences";
 import { SidebarSettingsButton } from "@/components/layout/SidebarSettingsButton";
 import { SidebarSyncStatus } from "@/features/sync-status/SidebarSyncStatus";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatOverview, useChatRequests } from "@/features/chats/use-chats";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
@@ -451,15 +451,16 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
     : unread
       ? `Inbox, ${counts?.unread_inbox} unread`
       : "Inbox";
-  const chat = useChatFeature();
+  const chatOverview = useChatOverview();
+  const { requestChat } = useChatRequests();
   // Chats shows what runs and what finished unseen. Chats waiting on the person
   // are counted once, in the Inbox.
-  const unreadChats = chat.overview.unread;
+  const unreadChats = chatOverview.unread;
   // Said politely whatever the view. The Chats count the host keeps (an
   // approval, a question or a failure) is the source, not the Inbox badge: the
   // badge also counts reminders and agent reviews, so it is not "Chats waiting".
-  const waitingChats = chat.overview.needs_you;
-  const working = chat.overview.working;
+  const waitingChats = chatOverview.needs_you;
+  const working = chatOverview.working;
   const chatCounts = [
     working > 0 && `${working} working`,
     unreadChats > 0 && `${unreadChats} unread`,
@@ -754,7 +755,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                   action={{
                     label: "New Chat",
                     icon: <DesktopIcon name="MessageSquarePlus" />,
-                    run: () => chat.requestChat({ kind: "new" }),
+                    run: () => requestChat({ kind: "new" }),
                   }}
                 >
                   <SidebarMenuButton

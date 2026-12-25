@@ -30,7 +30,7 @@ import {
   needsYou,
   statusLabel,
 } from "@/features/chats/model";
-import { useChatFeature, useLinkedChats } from "@/features/chats/use-chats";
+import { useChatRequests, useLinkedChats } from "@/features/chats/use-chats";
 import {
   topChat,
   useChatAboutTicket,
@@ -70,7 +70,7 @@ export function LinkedChats({
   /** Optional shared `useLinkedChats` result from a parent that already tracks failures. */
   linked?: ReturnType<typeof useLinkedChats>;
 }) {
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const own = useLinkedChats(linked ? null : { kind: "ticket", id: ticket.id });
   const { list, retry } = linked ?? own;
   const waitingChats = useWaitingDelay(!list, ticket.id);

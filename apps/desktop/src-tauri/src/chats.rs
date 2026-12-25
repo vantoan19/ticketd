@@ -1295,6 +1295,37 @@ struct View {
     /// Last known Workspace data, also used to project live state during contention.
     around: Surroundings,
     around_stale: bool,
+    saving: Saving,
+}
+
+/// A save shorter than this is not told: the view would show nothing for it.
+const SLOW_SAVE: Duration = Duration::from_millis(300);
+
+/// Whether a save has lasted long enough to tell the view. A save that never ends, such as
+/// one that fails, becomes slow once.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Saving {
+    No,
+    Since(Instant),
+    Slow,
+}
+
+impl Saving {
+    fn now(self, saving: bool) -> Self {
+        match self {
+            _ if !saving => Self::No,
+            Self::No => Self::Since(Instant::now()),
+            same => same,
+        }
+    }
+
+    /// When the save becomes slow, unless it already is.
+    fn slow_at(self) -> Option<Instant> {
+        match self {
+            Self::Since(began) => Some(began + SLOW_SAVE),
+            Self::No | Self::Slow => None,
+        }
+    }
 }
 
 /// The overview's rows as last built, kept between wakes.
@@ -2812,7 +2843,9 @@ impl Chats {
             view.around_stale = false;
         }
         view.tracker.tally_steps(&view.chat);
-        chat_view::chat_state(&view.chat, &view.live, &view.tracker, &view.around)
+        let mut state = chat_view::chat_state(&view.chat, &view.live, &view.tracker, &view.around);
+        state.saving_history &= view.saving == Saving::Slow;
+        state
     }
 
     /// Attaches a view: a snapshot now, then every change after it through `sink`,
@@ -2934,7 +2967,9 @@ impl Chats {
             chat.marked_unread = updated.marked_unread;
         }
         tracker.tally_steps(&chat);
-        let state = chat_view::chat_state(&chat, &attached.live, &tracker, &around);
+        let mut state = chat_view::chat_state(&chat, &attached.live, &tracker, &around);
+        let saving = Saving::No.now(attached.live.saving);
+        state.saving_history = false;
         let view = View {
             id,
             chat,
@@ -2953,6 +2988,7 @@ impl Chats {
             sent,
             around,
             around_stale,
+            saving,
         };
         let chats = self.clone();
         tokio::spawn(async move {
@@ -3185,8 +3221,10 @@ impl Chats {
                 Workspace,
                 Earlier(EarlierPage),
                 OlderSteps(OlderSteps),
+                SlowSave,
             }
             let pending = *view.seen_retry.borrow();
+            let slow_save = view.saving.slow_at();
             let update = tokio::select! {
                 update = subscription.next() => Update::Chat(update),
                 Ok(()) = projects.changed() => Update::Projects,
@@ -3196,6 +3234,8 @@ impl Chats {
                 Some(page) = earlier.recv() => Update::Earlier(page),
                 steps = &mut older_steps, if view.tracker.steps_unread_before.is_some() =>
                     Update::OlderSteps(steps),
+                () = async { tokio::time::sleep_until(slow_save.unwrap_or_else(Instant::now)).await },
+                    if slow_save.is_some() => Update::SlowSave,
                 Ok(()) = view.seen_retry.changed() => {
                     retry_seen.reset();
                     continue;
@@ -3239,6 +3279,10 @@ impl Chats {
                 Update::Projects => {
                     let projects = projects.borrow_and_update().clone();
                     refresh_project_surroundings(&mut view.around, &view.chat, &projects);
+                    Vec::new()
+                }
+                Update::SlowSave => {
+                    view.saving = Saving::Slow;
                     Vec::new()
                 }
                 Update::OlderSteps(steps) => {
@@ -3370,6 +3414,7 @@ impl Chats {
                 }
                 Update::Chat(Some(ChatUpdate::Live(live))) => {
                     let before = std::mem::replace(&mut view.live, *live);
+                    view.saving = view.saving.now(view.live.saving);
                     // Codex reports its context after every model call, stamped with the
                     // time; nothing the records show depends on it.
                     let context_only = before != view.live

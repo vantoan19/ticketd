@@ -14,7 +14,7 @@ import { ChatStatus } from "@/features/chats/ChatStatus";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { statusLabel } from "@/features/chats/model";
 import { addQuote, NEW_CHAT } from "@/features/chats/quotes";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { BAR_HEIGHT } from "@/features/chats/selection-bar";
 import {
   ADD_TO_CHAT_REQUEST,
@@ -43,7 +43,7 @@ const blocked = (chat: ChatSummary) =>
  */
 export function SelectionAddToChat() {
   const client = useChatClient();
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const [selected, setSelected] = useState<Selected | null>(null);
   const [open, setOpen] = useState(false);
   const [chats, setChats] = useState<{ chat: ChatSummary; linked: boolean }[]>(

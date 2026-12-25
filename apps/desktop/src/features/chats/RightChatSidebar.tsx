@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -12,6 +13,7 @@ import {
   type RefObject,
   type SetStateAction,
 } from "react";
+import { useSteady } from "@/lib/steady";
 import {
   ChevronDown,
   Circle,
@@ -189,7 +191,7 @@ function cutName(name: string) {
   return `${name.slice(0, 24 - tail)}…${name.slice(-tail)}`;
 }
 
-function RailRecordRow({
+const RailRecordRow = memo(function RailRecordRow({
   record,
   named,
   beside,
@@ -205,7 +207,7 @@ function RailRecordRow({
   backLabel: string;
   beforeOpenTicket: (reference: string) => void;
   onClosePopover?: (() => void) | undefined;
-  onRemove?: (() => void) | undefined;
+  onRemove?: ((record: LinkedRecord) => void) | undefined;
 }) {
   const openTicket = useContext(TicketNavigation);
   const openInAll = useContext(AllTicketsNavigation);
@@ -350,7 +352,7 @@ function RailRecordRow({
               ? () => openInAll(record.reference)
               : undefined
           }
-          onRemove={onRemove}
+          onRemove={onRemove && (() => onRemove(record))}
         />
       )}
     >
@@ -379,7 +381,7 @@ function RailRecordRow({
       </button>
     </ContextMenuTarget>
   );
-}
+});
 
 export function RightChatSidebar({
   id,
@@ -744,6 +746,13 @@ export function RightChatSidebar({
     });
     return () => window.cancelAnimationFrame(frame);
   }, [beside, drawerHost, inspecting, open, restoreTicketLink, returnFocus]);
+  // The same functions on every update, so a record's row is drawn again only when it changed.
+  const remove = useSteady(removeLink);
+  const closePopover = useSteady(close);
+  const beforeOpenTicket = useSteady((reference: string) => {
+    ticketOpener.current = { reference, beside: false };
+    onTicketFromDetails?.();
+  });
   const planCounts = useMemo(() => {
     if (!plan) return null;
     const completed = plan.steps.filter(
@@ -1232,17 +1241,12 @@ export function RightChatSidebar({
                           named={namedTickets}
                           beside={besideRef}
                           backLabel={`Back to ${chat.title}`}
-                          beforeOpenTicket={(reference) => {
-                            ticketOpener.current = { reference, beside: false };
-                            onTicketFromDetails?.();
-                          }}
+                          beforeOpenTicket={beforeOpenTicket}
                           onClosePopover={
-                            detailsMode === "popover" ? close : undefined
+                            detailsMode === "popover" ? closePopover : undefined
                           }
                           onRemove={
-                            chat.retention === "trashed"
-                              ? undefined
-                              : () => removeLink(record)
+                            chat.retention === "trashed" ? undefined : remove
                           }
                         />
                       ))}

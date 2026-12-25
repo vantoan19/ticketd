@@ -2603,6 +2603,7 @@ export function Transcript({
     () => JSON.parse(linksKey) as { links: LinkedRecord[]; trashed: string[] },
     [linksKey],
   );
+  const visible = useContext(ChatPresentationVisible);
   const arrivals = useArrivals(
     chat.id,
     parts.flatMap((part) =>
@@ -2615,7 +2616,7 @@ export function Transcript({
           ? [part.item.id]
           : [],
     ),
-    chat.catching_up,
+    chat.catching_up || !visible,
   );
   // Only sub-agents run after the reply: the strip is the live signal, not a working line.
   const turnOn = turnRuns(chat);

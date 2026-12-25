@@ -81,6 +81,49 @@ test("an item change replaces the item with the same id and appends a new one", 
   expect((next as ChatSnapshot).items[0]).toMatchObject({ text: "Done." });
 });
 
+test("a chat state change keeps unchanged nested fields reference-stable", () => {
+  const before = snapshot();
+  const base = {
+    ...before,
+    chat: {
+      ...before.chat,
+      links: [
+        {
+          kind: "ticket" as const,
+          id: "t1",
+          reference: "T-1",
+          title: "Ticket one",
+          status: "In progress",
+        },
+      ],
+      sub_agents: [
+        subAgentSchema.parse({
+          id: "a1",
+          title: "Researcher",
+          status: "completed",
+          started_at: at,
+          steps_count: 3,
+          files_changed: 1,
+        }),
+      ],
+    },
+  };
+  const incoming = structuredClone(base.chat);
+  incoming.title = "Renamed";
+  const next = applyChange(base, {
+    seq: base.cursor + 1,
+    kind: "chat",
+    chat: incoming,
+  });
+  expect(next).not.toBe("resync");
+  const updated = next as ChatSnapshot;
+  expect(updated.chat.title).toBe("Renamed");
+  expect(updated.chat.links).toBe(base.chat.links);
+  expect(updated.chat.sub_agents).toBe(base.chat.sub_agents);
+  expect(updated.chat.folder).toBe(base.chat.folder);
+  expect(updated.chat.harness).toBe(base.chat.harness);
+});
+
 test("a reopened Chat keeps the sub-agent counts on show until they are counted again", () => {
   const agent = (id: string, steps_count?: number, files_changed?: number) =>
     subAgentSchema.parse({

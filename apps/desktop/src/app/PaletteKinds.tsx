@@ -13,7 +13,7 @@ import { FileIcon } from "@/features/attachments/AttachmentThumbnail";
 import { fileType } from "@/features/attachments/file-words";
 import { formatSize } from "@/features/attachments/format-size";
 import { needsYou } from "@/features/chats/model";
-import { useChatFeature, useChatList } from "@/features/chats/use-chats";
+import { useChatRequests, useChatList } from "@/features/chats/use-chats";
 import { PlanNavigation } from "@/features/documents/navigation";
 import { attachments, type Attachment } from "@/lib/api/attachments";
 import type { PlanCounts } from "@/lib/api/plans";
@@ -104,7 +104,7 @@ export function ChatResults({
   query: string;
   run: (action: () => void) => void;
 }) {
-  const chat = useChatFeature();
+  const chat = useChatRequests();
   const list = useChatList("active", true);
   const needle = query.trim().toLowerCase();
   const found = (list?.chats ?? [])

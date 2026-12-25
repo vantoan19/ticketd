@@ -157,9 +157,10 @@ import {
 } from "@/features/tabs";
 import { useNativeTabsShortcut } from "@/features/tabs/use-tabs-shortcuts";
 import { ChatPresentationVisible } from "@/features/chats/use-arrivals";
+import { ChatFeatureWhileShown } from "@/features/chats/ChatFeatureWhileShown";
 import { RunNavigation } from "@/features/automations/navigation";
 import { useAutomationNotifications } from "@/features/automations/useAutomationNotifications";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { lazyView } from "./lazy-view";
 
 // Each view behind the view switch loads on its first visit; the likely next
@@ -373,7 +374,7 @@ function AppContent() {
     workspacePlan: workspaceGraphPlan,
   } = nav.graph;
   useEffect(() => setReportedRoute(view), [view]);
-  const chat = useChatFeature();
+  const chat = useChatRequests();
   const mainObjectTabs = useMainObjectTabs();
   // A clicked Chat notification shows the Chats screen; it opens the Chat itself.
   const [seenChatOpen, setSeenChatOpen] = useState(0);
@@ -1999,52 +2000,59 @@ function AppContent() {
                                             graphOrigin !== null
                                           }
                                         >
-                                          <Kept
+                                          <ChatFeatureWhileShown
                                             shown={
                                               projectsShown &&
                                               graphOrigin === null
                                             }
                                           >
-                                            <Projects
-                                              projects={projects}
-                                              archived={
-                                                view === "archived-projects"
+                                            <Kept
+                                              shown={
+                                                projectsShown &&
+                                                graphOrigin === null
                                               }
-                                              onArchivedChange={(archived) =>
-                                                nav.goTo(
-                                                  archived
-                                                    ? "archived-projects"
-                                                    : "projects",
-                                                )
-                                              }
-                                              loading={
-                                                workspace.projectsWaiting
-                                              }
-                                              known={workspace.projectsKnown}
-                                              failure={
-                                                workspace.projectsFailure
-                                              }
-                                              retry={workspace.retryProjects}
-                                              onChange={
-                                                workspace.refreshCurrentScope
-                                              }
-                                              onProjectCommitted={
-                                                workspace.patchProject
-                                              }
-                                              onConnectSource={
-                                                reviewProjectSource
-                                              }
-                                              createDisabledReason={
-                                                createDisabledReason
-                                              }
-                                              onOpenTickets={(item) => {
-                                                scope("all", item.id);
-                                              }}
-                                              onShowUnassigned={() => {
-                                                scope("all", "unlinked");
-                                              }}
-                                            />
-                                          </Kept>
+                                            >
+                                              <Projects
+                                                projects={projects}
+                                                archived={
+                                                  view === "archived-projects"
+                                                }
+                                                onArchivedChange={(archived) =>
+                                                  nav.goTo(
+                                                    archived
+                                                      ? "archived-projects"
+                                                      : "projects",
+                                                  )
+                                                }
+                                                loading={
+                                                  workspace.projectsWaiting
+                                                }
+                                                known={workspace.projectsKnown}
+                                                failure={
+                                                  workspace.projectsFailure
+                                                }
+                                                retry={workspace.retryProjects}
+                                                onChange={
+                                                  workspace.refreshCurrentScope
+                                                }
+                                                onProjectCommitted={
+                                                  workspace.patchProject
+                                                }
+                                                onConnectSource={
+                                                  reviewProjectSource
+                                                }
+                                                createDisabledReason={
+                                                  createDisabledReason
+                                                }
+                                                onOpenTickets={(item) => {
+                                                  scope("all", item.id);
+                                                }}
+                                                onShowUnassigned={() => {
+                                                  scope("all", "unlinked");
+                                                }}
+                                              />
+                                            </Kept>
+                                          </ChatFeatureWhileShown>
                                         </div>
                                       )}
                                       {(view === "plans" ||
@@ -2240,52 +2248,62 @@ function AppContent() {
                                             graphOrigin !== null
                                           }
                                         >
-                                          <Kept
-                                            key={chatWorkspace}
+                                          <ChatFeatureWhileShown
                                             shown={
                                               view === "chats" &&
                                               graphOrigin === null
                                             }
                                           >
-                                            <ChatsView
+                                            <Kept
                                               key={chatWorkspace}
-                                              newChatRequest={newChatRequest}
-                                              projects={projects}
-                                              plans={plans}
-                                              active={
+                                              shown={
                                                 view === "chats" &&
                                                 graphOrigin === null
                                               }
-                                              onOpenChatChange={noteOpenChat}
-                                              // A ticket beside a Chat is a step of
-                                              // the window history, tied to that Chat.
-                                              beside={
-                                                view === "chats"
-                                                  ? nav.place.record
-                                                  : null
-                                              }
-                                              besideChat={
-                                                view === "chats"
-                                                  ? nav.place.key
-                                                  : null
-                                              }
-                                              onBeside={(
-                                                reference,
-                                                how,
-                                                chatId,
-                                              ) => {
-                                                if (view !== "chats") return;
-                                                if (reference && how === "open")
-                                                  nav.openRecord("chats", {
-                                                    ...(chatId && {
-                                                      key: chatId,
-                                                    }),
-                                                    record: reference,
-                                                  });
-                                                else nav.walk(null);
-                                              }}
-                                            />
-                                          </Kept>
+                                            >
+                                              <ChatsView
+                                                key={chatWorkspace}
+                                                newChatRequest={newChatRequest}
+                                                projects={projects}
+                                                plans={plans}
+                                                active={
+                                                  view === "chats" &&
+                                                  graphOrigin === null
+                                                }
+                                                onOpenChatChange={noteOpenChat}
+                                                // A ticket beside a Chat is a step of
+                                                // the window history, tied to that Chat.
+                                                beside={
+                                                  view === "chats"
+                                                    ? nav.place.record
+                                                    : null
+                                                }
+                                                besideChat={
+                                                  view === "chats"
+                                                    ? nav.place.key
+                                                    : null
+                                                }
+                                                onBeside={(
+                                                  reference,
+                                                  how,
+                                                  chatId,
+                                                ) => {
+                                                  if (view !== "chats") return;
+                                                  if (
+                                                    reference &&
+                                                    how === "open"
+                                                  )
+                                                    nav.openRecord("chats", {
+                                                      ...(chatId && {
+                                                        key: chatId,
+                                                      }),
+                                                      record: reference,
+                                                    });
+                                                  else nav.walk(null);
+                                                }}
+                                              />
+                                            </Kept>
+                                          </ChatFeatureWhileShown>
                                         </div>
                                       )}
                                       {view === "automations" && (
@@ -2312,159 +2330,177 @@ function AppContent() {
                                           hideForFirstRunPending
                                         }
                                       >
-                                        <Kept
-                                          key={`tickets:${recoveryGeneration}`}
-                                          shown={ticketsShown}
-                                          inUse={
-                                            preserveInbox &&
-                                            graphOrigin === null
+                                        <ChatFeatureWhileShown
+                                          shown={
+                                            ticketsShown ||
+                                            (preserveInbox &&
+                                              graphOrigin === null)
                                           }
                                         >
-                                          <SteadyProvider
-                                            context={TicketCommandContext}
-                                            value={(
-                                              scope,
-                                              reference,
-                                              origin,
-                                            ) => {
-                                              paletteReturn.current =
-                                                origin ??
-                                                (document.activeElement instanceof
-                                                HTMLElement
-                                                  ? document.activeElement
-                                                  : null);
-                                              setPaletteReference(reference);
-                                              setPaletteScope(scope);
-                                              setPaletteOpen(true);
-                                            }}
+                                          <Kept
+                                            key={`tickets:${recoveryGeneration}`}
+                                            shown={ticketsShown}
+                                            inUse={
+                                              preserveInbox &&
+                                              graphOrigin === null
+                                            }
                                           >
-                                            {guideShown && (
-                                              <FirstRunGuide
-                                                disabledReason={
-                                                  createDisabledReason
-                                                }
-                                                onCreate={(trigger) => {
-                                                  createTriggerRef.current =
-                                                    trigger;
-                                                  setCreateStatus(undefined);
-                                                  setCreating(true);
-                                                }}
-                                              />
-                                            )}
-                                            <InboxTriageProvider
-                                              active={view === "inbox"}
-                                              preserveSelection={preserveInbox}
-                                              onSelectionChange={
-                                                setInboxSelection
-                                              }
-                                              onDismiss={() =>
-                                                nav.places.forget(
-                                                  "inbox",
-                                                  "inbox",
-                                                )
-                                              }
+                                            <SteadyProvider
+                                              context={TicketCommandContext}
+                                              value={(
+                                                scope,
+                                                reference,
+                                                origin,
+                                              ) => {
+                                                paletteReturn.current =
+                                                  origin ??
+                                                  (document.activeElement instanceof
+                                                  HTMLElement
+                                                    ? document.activeElement
+                                                    : null);
+                                                setPaletteReference(reference);
+                                                setPaletteScope(scope);
+                                                setPaletteOpen(true);
+                                              }}
                                             >
-                                              <TicketWorkspaceView
-                                                key={`tickets:${recoveryGeneration}`}
-                                                workspace={workspace}
-                                                bulk={bulk}
-                                                fullWidthRequest={
-                                                  fullWidthTicketRequest
+                                              {guideShown && (
+                                                <FirstRunGuide
+                                                  disabledReason={
+                                                    createDisabledReason
+                                                  }
+                                                  onCreate={(trigger) => {
+                                                    createTriggerRef.current =
+                                                      trigger;
+                                                    setCreateStatus(undefined);
+                                                    setCreating(true);
+                                                  }}
+                                                />
+                                              )}
+                                              <InboxTriageProvider
+                                                active={view === "inbox"}
+                                                preserveSelection={
+                                                  preserveInbox
                                                 }
-                                                wayBack={
-                                                  nav.wayBack
-                                                    ? {
-                                                        name: nav.wayBack.name,
-                                                        back: nav.back,
-                                                      }
-                                                    : undefined
+                                                onSelectionChange={
+                                                  setInboxSelection
                                                 }
-                                                projectNotice={
-                                                  !scopedProject?.archived && (
-                                                    <ProjectRemoteNote
-                                                      project={scopedProject}
-                                                      sourceRevision={
-                                                        sourceRevision
-                                                      }
-                                                      onConnectSource={
-                                                        reviewProjectSource
-                                                      }
-                                                      onProjectChange={() =>
-                                                        void reportChange()
-                                                      }
-                                                    />
+                                                onDismiss={() =>
+                                                  nav.places.forget(
+                                                    "inbox",
+                                                    "inbox",
                                                   )
                                                 }
-                                                hidden={
-                                                  ((firstRun ||
-                                                    hideForFirstRunPending) &&
-                                                    view === "tickets") ||
-                                                  (view !== "tickets" &&
-                                                    view !== "inbox") ||
-                                                  graphOrigin !== null
-                                                }
-                                                coldStartSkeleton={
-                                                  coldStartTicketSkeleton
-                                                }
-                                                holdColdSkeleton={
-                                                  coldStartTicketSkeleton &&
-                                                  firstRunPending
-                                                }
-                                                onColdStartSkeletonDone={
-                                                  clearColdStartTicketSkeleton
-                                                }
-                                                inboxTarget={inboxTarget}
-                                                {...(view === "inbox" && {
-                                                  inboxBesideRecord:
-                                                    nav.place.record,
-                                                  inboxBesideChat:
-                                                    nav.place.key,
-                                                  onCloseInboxBeside:
-                                                    closeInboxBeside,
-                                                })}
-                                                // The Inbox is a triage split: entries open
-                                                // beside it, without leaving the view (S6).
-                                                {...((view === "inbox" ||
-                                                  preserveInbox) && {
-                                                  inbox: (
-                                                    <Inbox
-                                                      places={nav.places}
-                                                      active={view === "inbox"}
-                                                      revision={revision}
-                                                      selected={
-                                                        workspace.selected
-                                                      }
-                                                      onBrowse={() =>
-                                                        goTo("all")
-                                                      }
-                                                      select={(
-                                                        reference,
-                                                        noteId,
-                                                      ) => {
-                                                        setInboxTarget(
-                                                          noteId && reference
-                                                            ? {
-                                                                reference,
-                                                                id: noteId,
-                                                                key: Date.now(),
-                                                              }
-                                                            : null,
-                                                        );
-                                                        setSelected(reference);
-                                                      }}
-                                                    />
-                                                  ),
-                                                })}
-                                                onCreate={(trigger, status) => {
-                                                  createTriggerRef.current =
-                                                    trigger;
-                                                  setCreateStatus(status);
-                                                  setCreating(true);
-                                                }}
-                                              />
-                                            </InboxTriageProvider>
-                                          </SteadyProvider>
-                                        </Kept>
+                                              >
+                                                <TicketWorkspaceView
+                                                  key={`tickets:${recoveryGeneration}`}
+                                                  workspace={workspace}
+                                                  bulk={bulk}
+                                                  fullWidthRequest={
+                                                    fullWidthTicketRequest
+                                                  }
+                                                  wayBack={
+                                                    nav.wayBack
+                                                      ? {
+                                                          name: nav.wayBack
+                                                            .name,
+                                                          back: nav.back,
+                                                        }
+                                                      : undefined
+                                                  }
+                                                  projectNotice={
+                                                    !scopedProject?.archived && (
+                                                      <ProjectRemoteNote
+                                                        project={scopedProject}
+                                                        sourceRevision={
+                                                          sourceRevision
+                                                        }
+                                                        onConnectSource={
+                                                          reviewProjectSource
+                                                        }
+                                                        onProjectChange={() =>
+                                                          void reportChange()
+                                                        }
+                                                      />
+                                                    )
+                                                  }
+                                                  hidden={
+                                                    ((firstRun ||
+                                                      hideForFirstRunPending) &&
+                                                      view === "tickets") ||
+                                                    (view !== "tickets" &&
+                                                      view !== "inbox") ||
+                                                    graphOrigin !== null
+                                                  }
+                                                  coldStartSkeleton={
+                                                    coldStartTicketSkeleton
+                                                  }
+                                                  holdColdSkeleton={
+                                                    coldStartTicketSkeleton &&
+                                                    firstRunPending
+                                                  }
+                                                  onColdStartSkeletonDone={
+                                                    clearColdStartTicketSkeleton
+                                                  }
+                                                  inboxTarget={inboxTarget}
+                                                  {...(view === "inbox" && {
+                                                    inboxBesideRecord:
+                                                      nav.place.record,
+                                                    inboxBesideChat:
+                                                      nav.place.key,
+                                                    onCloseInboxBeside:
+                                                      closeInboxBeside,
+                                                  })}
+                                                  // The Inbox is a triage split: entries open
+                                                  // beside it, without leaving the view (S6).
+                                                  {...((view === "inbox" ||
+                                                    preserveInbox) && {
+                                                    inbox: (
+                                                      <Inbox
+                                                        places={nav.places}
+                                                        active={
+                                                          view === "inbox"
+                                                        }
+                                                        revision={revision}
+                                                        selected={
+                                                          workspace.selected
+                                                        }
+                                                        onBrowse={() =>
+                                                          goTo("all")
+                                                        }
+                                                        select={(
+                                                          reference,
+                                                          noteId,
+                                                        ) => {
+                                                          setInboxTarget(
+                                                            noteId && reference
+                                                              ? {
+                                                                  reference,
+                                                                  id: noteId,
+                                                                  key: Date.now(),
+                                                                }
+                                                              : null,
+                                                          );
+                                                          setSelected(
+                                                            reference,
+                                                          );
+                                                        }}
+                                                      />
+                                                    ),
+                                                  })}
+                                                  onCreate={(
+                                                    trigger,
+                                                    status,
+                                                  ) => {
+                                                    createTriggerRef.current =
+                                                      trigger;
+                                                    setCreateStatus(status);
+                                                    setCreating(true);
+                                                  }}
+                                                />
+                                              </InboxTriageProvider>
+                                            </SteadyProvider>
+                                          </Kept>
+                                        </ChatFeatureWhileShown>
                                       </div>
                                     </ViewRegion>
                                   </ShellSlotProvider>
