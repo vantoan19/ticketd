@@ -642,7 +642,7 @@ export function WorkspaceSidebar({
         </SidebarHeader>
         <SidebarContent
           ref={setBody}
-          className="sidebar-body q-scroll"
+          className="sidebar-body"
           data-responsive-navigation="navigation"
         >
           <nav aria-label="Workspace views" className="sidebar-nav">

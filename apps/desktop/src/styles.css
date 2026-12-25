@@ -2748,7 +2748,11 @@ html[data-window-bar] {
   scroll-padding-block: 6px;
   --scrollbar-size: 9px;
 }
-.sidebar-body:focus-within::-webkit-scrollbar-thumb {
+/* Quiet like `.q-scroll`: no thumb until the sidebar is in use. */
+.sidebar-body::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb-idle) padding-box;
+}
+.sidebar-body:is(:hover, :focus-within)::-webkit-scrollbar-thumb {
   background: var(--scrollbar-thumb-hover) padding-box;
 }
 .sidebar-footer {
