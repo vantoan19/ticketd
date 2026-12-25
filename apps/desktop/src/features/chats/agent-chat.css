@@ -682,3 +682,24 @@
   inset-block-start: 100%;
   margin: 0;
 }
+
+.chat-pane:has(.chat-composer[data-home]) .chat-scroll {
+  --chat-top-padding: 16px;
+}
+.chat-composer[data-home] .chat-controls [data-slot="popover-trigger"] {
+  gap: 0;
+  min-width: 0;
+  padding: 0 6px 0 0;
+}
+.agent-home-head button {
+  padding-inline: 6px;
+}
+.agent-intro > small {
+  line-height: var(--text-ui-line);
+}
+.detail-header:has(.agent-home-head) {
+  padding-inline-start: 16px;
+}
+.chat-pane:has(.chat-composer[data-home]) .chat-turn-unit[data-agent] {
+  gap: 8px;
+}
