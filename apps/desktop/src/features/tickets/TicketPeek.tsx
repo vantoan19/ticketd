@@ -13,7 +13,6 @@ export function TicketPeek({
   children: ReactNode;
   properties?: ReactNode;
   beforeTitle?: ReactNode;
-  onOpen: () => void;
   select: (
     reference: string,
     options?: import("@/features/tabs/record-tab-navigation").RecordClickOptions,
