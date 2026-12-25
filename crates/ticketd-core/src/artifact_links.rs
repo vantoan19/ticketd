@@ -8,6 +8,13 @@
 //! References come from two places: an explicit link, and a
 //! `ticketd://artifact/<workspace>/<artifact>[~<version>]` link written in a record's
 //! Markdown. Raw File links (`ticketd://attachment/`) are a separate thing.
+//!
+//! A link that pins a version may name a place inside it, in one fragment: `#slide=3&id=258`
+//! or `#sheet=Orders&range=D2:D4`. See [`ArtifactPlace`].
+
+mod place;
+
+pub use place::ArtifactPlace;
 
 use std::collections::BTreeSet;
 
@@ -118,6 +125,9 @@ pub struct ArtifactResolution {
     /// The version the link pins; absent when it follows current.
     pub pinned_version_id: Option<String>,
     pub target: ArtifactTarget,
+    /// The place inside the pinned version the link names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<ArtifactPlace>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -401,7 +411,9 @@ fn text_links(markdown: &str, prefix: &str) -> BTreeSet<(String, String)> {
     )
     .filter_map(|event| match event {
         Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
-            let (id, version) = split(dest_url.strip_prefix(prefix)?);
+            // A reference is to the version; the place inside it is the viewer's.
+            let target = dest_url.strip_prefix(prefix)?;
+            let (id, version) = split(target.split_once('#').map_or(target, |(link, _)| link));
             Some((id.to_owned(), version.unwrap_or_default().to_owned()))
         }
         _ => None,
@@ -534,6 +546,17 @@ impl Workspace {
         })
     }
 
+    /// The link to one place in one exact version.
+    pub fn artifact_place_uri(
+        &self,
+        id: &str,
+        version_id: &str,
+        place: &ArtifactPlace,
+    ) -> Result<String, Error> {
+        let link = self.artifact_uri(id, &ArtifactPin::Version(version_id.to_owned()))?;
+        Ok(format!("{link}#{}", place.fragment()?))
+    }
+
     /// Follow a `ticketd://artifact/` link.
     pub fn resolve_artifact_uri(&self, link: &str) -> Result<ArtifactResolution, Error> {
         read_scope::run(&self.connection, |tx| {
@@ -542,11 +565,27 @@ impl Workspace {
                     "this is not an Artifact link of this Workspace; open it in its owning Workspace",
                 )
             })?;
+            let (target, fragment) = target
+                .split_once('#')
+                .map_or((target, None), |(target, fragment)| {
+                    (target, Some(fragment))
+                });
             let (id, version) = split(target);
+            let place = fragment
+                .map(|fragment| {
+                    // Current moves, so a place in it would silently become another place.
+                    if version.is_none() {
+                        return Err(invalid("a link to a place must pin a version"));
+                    }
+                    ArtifactPlace::parse(fragment)
+                        .ok_or_else(|| invalid(format!("'#{fragment}' is not a place in a file")))
+                })
+                .transpose()?;
             Ok(ArtifactResolution {
                 artifact_id: id.to_owned(),
                 pinned_version_id: version.map(str::to_owned),
                 target: resolve(tx, id, version)?,
+                place,
             })
         })
     }
