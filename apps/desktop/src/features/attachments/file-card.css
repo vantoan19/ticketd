@@ -224,3 +224,10 @@ img.file-card-still[data-paper] {
 .markdown-document > [data-cards] + :not([data-cards]) {
   margin-top: 0;
 }
+
+/* On a ticket the badge is the design's UI face, not the mono of a file tile. */
+.ticket-files .file-card-badge {
+  height: 20px;
+  font-family: inherit;
+  line-height: var(--text-caption-line);
+}

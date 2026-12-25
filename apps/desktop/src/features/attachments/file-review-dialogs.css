@@ -82,7 +82,7 @@
   height: 30px;
   overflow: hidden;
   border-radius: var(--radius-segment);
-  background: var(--popover);
+  background: var(--background);
   box-shadow: inset 0 0 0 1px var(--hairline);
 }
 .attachment-cleanup-files .file-thumb img {
@@ -180,6 +180,15 @@
 .duplicate-attachment-groups .ui-button.ui-button[aria-current="true"] {
   background: var(--accent);
 }
+.duplicate-attachment-groups .attachment-name-line {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+  white-space: pre;
+}
+.duplicate-attachment-groups .ui-button > span {
+  max-width: 100%;
+}
 .duplicate-attachment-candidates {
   padding: 16px 8px;
 }
@@ -259,8 +268,8 @@
   width: 16px;
   height: 16px;
   border: 1.5px solid var(--control-boundary);
-  border-radius: 9999px;
-  background: var(--popover);
+  border-radius: var(--radius-pill);
+  background: var(--background);
 }
 [role="radio"][aria-checked="true"] .file-choice-radio {
   border: 5px solid var(--foreground);
@@ -281,6 +290,15 @@
   height: 100%;
   object-fit: cover;
 }
+.file-choice-list .file-thumb,
+.attachment-cleanup-files .file-thumb {
+  position: relative;
+}
+.file-choice-list .file-thumb img,
+.attachment-cleanup-files .file-thumb img {
+  position: absolute;
+  inset: 0;
+}
 .file-choice-list .file-thumb img[src^="data:image/svg"],
 .attachment-cleanup-files .file-thumb img[src^="data:image/svg"] {
   object-fit: contain;
@@ -290,6 +308,7 @@
   display: flex;
   flex: 1;
   flex-direction: column;
+  gap: 2px;
   min-width: 0;
 }
 .file-choice-name > :first-child {
@@ -324,21 +343,60 @@
   }
 }
 @media (max-width: 560px), (max-height: 600px) {
-  .ui-dialog:has(
-    [data-file-dialog="cleanup"],
-    [data-file-dialog="duplicate"],
-    [data-file-dialog="merge"]
-  ) {
+  .ui-dialog.ui-dialog:has(
+      [data-file-dialog="cleanup"],
+      [data-file-dialog="duplicate"],
+      [data-file-dialog="merge"]
+    ) {
     top: 12px;
-    width: calc(100vw - 20px);
+    width: min(640px, calc(100vw - 20px));
     max-height: calc(100dvh - 24px);
+  }
+  .ui-dialog:has(
+      [data-file-dialog="cleanup"],
+      [data-file-dialog="duplicate"],
+      [data-file-dialog="merge"]
+    )
+    :is(.dialog-shell-header, .dialog-shell-body) {
+    padding-block: 12px;
+  }
+  .ui-dialog:has([data-file-dialog="duplicate"])
+    .dialog-shell-form
+    .dialog-shell-body {
+    padding-block: 0;
+  }
+  .ui-dialog:has(
+      [data-file-dialog="cleanup"],
+      [data-file-dialog="duplicate"],
+      [data-file-dialog="merge"]
+    )
+    .dialog-shell-footer
+    .ui-button {
+    padding-inline: 8px;
+  }
+  .ui-dialog:has(
+      [data-file-dialog="cleanup"],
+      [data-file-dialog="duplicate"],
+      [data-file-dialog="merge"]
+    )
+    .dialog-shell-footer {
+    row-gap: 8px;
+  }
+  .ui-dialog:has(
+      [data-file-dialog="cleanup"],
+      [data-file-dialog="duplicate"],
+      [data-file-dialog="merge"]
+    )
+    .dialog-shell-form
+    > .absolute {
+    top: 10px;
   }
 }
 @media (max-width: 480px) {
   .ui-disclosure-body .attachment-cleanup-files li {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
-    padding-block: 4px 8px;
+    padding: 4px 0 8px;
   }
   .ui-disclosure-body .attachment-cleanup-files li label {
     min-height: 40px;
@@ -347,6 +405,32 @@
   .attachment-cleanup-reason {
     margin-top: 2px;
     padding-left: 58px;
+  }
+  .ui-dialog:has(
+      [data-file-dialog="cleanup"],
+      [data-file-dialog="duplicate"],
+      [data-file-dialog="merge"]
+    )
+    .dialog-shell-note:not(:empty) {
+    flex: 0 0 100%;
+  }
+  .file-choice-list [role="radio"].ui-button.ui-button {
+    display: grid;
+    grid-template-columns: 16px 34px minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: start;
+    padding-inline: 8px;
+  }
+  .file-choice-radio {
+    margin-top: 8px;
+  }
+  .file-choice-list .file-thumb {
+    width: 34px;
+    height: 32px;
+  }
+  .file-choice-list .file-choice-name > :first-child {
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
   .duplicate-attachment-candidates > div:first-child {
     display: grid;

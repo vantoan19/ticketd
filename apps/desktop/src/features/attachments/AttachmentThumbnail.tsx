@@ -114,7 +114,12 @@ export function AttachmentThumbnailFrame({
         />
       )}
       {pdf && (
-        <img src={pdf.url} alt="" onError={() => setFailedPdf(pdf.url)} />
+        <img
+          data-paper=""
+          src={pdf.url}
+          alt=""
+          onError={() => setFailedPdf(pdf.url)}
+        />
       )}
     </span>
   );

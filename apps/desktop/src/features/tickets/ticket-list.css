@@ -326,7 +326,7 @@
   display: none;
 }
 .ticket-list:where([data-width~="max-619"]) .ticket-rows {
-  --ticket-state-width: 32px;
+  --ticket-state-width: 24px;
   --ticket-tags-width: 0px;
 }
 .ticket-list:where([data-width~="max-619"]) [data-primary-tag] {
@@ -358,8 +358,11 @@
   .ticket-row:not(:has(.ticket-row-state-content, .ticket-pr-attention-icon)) {
   --ticket-state-width: 0px;
 }
+:where([data-width~="max-619"]) .ticket-row-time {
+  margin-left: 4px;
+}
 :where([data-width~="max-619"]) .ticket-row-state {
-  margin-left: 16px;
+  margin-left: 8px;
 }
 :where([data-width~="max-619"]) .ticket-row-work {
   padding-inline-start: 8px;

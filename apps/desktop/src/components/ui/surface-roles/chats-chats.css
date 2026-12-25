@@ -756,6 +756,12 @@ button.chat-steps:hover .chat-step-command {
   line-height: var(--text-row-line);
   font-weight: 500;
 }
+.chat-request-title .ui-record-link {
+  text-decoration-color: var(--control-boundary);
+}
+.chat-request-title .ui-record-link:hover {
+  text-decoration-color: currentColor;
+}
 .chat-request-title code {
   font-weight: 500;
 }

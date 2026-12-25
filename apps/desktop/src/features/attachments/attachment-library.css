@@ -539,8 +539,18 @@
 }
 
 /* A row's still is cropped about its middle; a drawing is shown whole. */
+/* Out of the grid's flow: a tall photo would otherwise stretch past its box
+   and show only its top. */
+.attachment-workspace .attachment-mrow .file-thumb {
+  position: relative;
+}
 .attachment-workspace .attachment-mrow .file-thumb img {
+  position: absolute;
+  inset: 0;
   object-position: 50% 50%;
+}
+.attachment-workspace .attachment-mrow .file-thumb img[data-paper] {
+  object-position: top left;
 }
 .attachment-workspace .file-thumb img[src^="data:image/svg"] {
   object-fit: contain;
