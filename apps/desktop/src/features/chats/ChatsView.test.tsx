@@ -1674,9 +1674,7 @@ test.each(["unchanged", "model changed", "harness changed"])(
     });
     if (choice === "model changed") {
       fireEvent.click(modelPicker);
-      fireEvent.click(
-        await screen.findByRole("radio", { name: /Broad world knowledge/ }),
-      );
+      fireEvent.click(await screen.findByRole("radio", { name: "GPT-5.5" }));
     } else if (choice === "harness changed") {
       fireEvent.click(modelPicker);
       fireEvent.click(await screen.findByRole("tab", { name: "Claude Code" }));
@@ -5840,7 +5838,9 @@ test("New Chat picks harness, model and effort in one composer picker and starts
     within(tabs).getByRole("tab", { name: "Fixture Harness" }),
   ).toBeTruthy();
   fireEvent.click(await screen.findByRole("radio", { name: /^Sonnet 5/ }));
-  fireEvent.click(await screen.findByRole("radio", { name: "High" }));
+  fireEvent.keyDown(screen.getByRole("slider", { name: "Effort" }), {
+    key: "End",
+  });
   expect(
     screen.getByRole("button", {
       name: "Claude Code, model Sonnet 5, effort High",
@@ -6497,7 +6497,11 @@ test("New Chat starts with the model and effort its picker shows, even when they
   });
   fireEvent.click(trigger);
   fireEvent.click(await screen.findByRole("radio", { name: /^GPT-5.5 Codex/ }));
-  fireEvent.click(await screen.findByRole("radio", { name: "Medium" }));
+  expect(
+    screen
+      .getByRole("slider", { name: "Effort" })
+      .getAttribute("aria-valuetext"),
+  ).toBe("Medium");
   type("Add a limiter", "Describe a task or ask a question");
   fireEvent.click(button("Start Chat"));
 
@@ -6543,7 +6547,9 @@ test("a Chat started in New Chat keeps its picks on the triggers until the sessi
     }),
   );
   fireEvent.click(await screen.findByRole("radio", { name: /^Sonnet 5/ }));
-  fireEvent.click(await screen.findByRole("radio", { name: "High" }));
+  fireEvent.keyDown(screen.getByRole("slider", { name: "Effort" }), {
+    key: "End",
+  });
   type("Add a limiter", "Describe a task or ask a question");
   fireEvent.click(button("Start Chat"));
 
@@ -6588,7 +6594,7 @@ test("the picker keeps the default and the latest models, moves between harnesse
 
   const codex = screen.getByRole("tab", { name: "Codex" });
   codex.focus();
-  fireEvent.keyDown(codex, { key: "ArrowLeft" });
+  fireEvent.keyDown(codex, { key: "ArrowUp" });
   const claude = screen.getByRole("tab", { name: "Claude Code" });
   expect(document.activeElement).toBe(claude);
   expect(claude.getAttribute("aria-selected")).toBe("true");
@@ -6629,7 +6635,7 @@ test("LIVE2-4: only the harness's default is tagged Default, and only once", asy
     name: /Default|Fable|Opus/,
   });
   expect(radios.map((radio) => radio.textContent)).toEqual([
-    "DefaultFor your toughest challenges",
+    "Default",
     "Fable 5.2",
     "Opus 5.5",
   ]);
@@ -7062,9 +7068,9 @@ test("a Chat's picker changes model on its own harness; a refusal is one dock li
   expect(
     await screen.findByText("Applies from your next message."),
   ).toBeTruthy();
-  // A Chat keeps its harness: only its own tab shows.
-  expect(screen.getByRole("tab", { name: "Claude Code" })).toBeTruthy();
-  expect(screen.queryByRole("tab", { name: "Codex" })).toBeNull();
+  // A Chat keeps its harness: no rail shows and search is scoped to this Chat's models.
+  expect(screen.queryByRole("tablist", { name: "Harness" })).toBeNull();
+  expect(screen.getByPlaceholderText("Search models…")).toBeTruthy();
   fireEvent.click(await screen.findByRole("radio", { name: /^Sonnet 5/ }));
   fireEvent.keyDown(document.activeElement ?? document.body, {
     key: "Escape",

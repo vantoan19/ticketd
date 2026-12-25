@@ -442,7 +442,10 @@ function createHarnessStore(client: ChatClient) {
       entry.optionsPromise = null;
       entry.catalogFromSnapshot = true;
       entry.catalog = {
-        options: unavailableOptions(incoming.harness_id, incoming.catalog.error),
+        options: unavailableOptions(
+          incoming.harness_id,
+          incoming.catalog.error,
+        ),
         error: incoming.catalog.error,
         stale: incoming.catalog.stale,
         version: incoming.catalog.version,
@@ -622,7 +625,9 @@ function createHarnessStore(client: ChatClient) {
             if (pushedDuringBatch.has(status.id)) continue;
             const entry = entryFor(status.id);
             // A real hydrated snapshot (target_seq > 0) that arrived mid-batch wins over the batch reply.
-            if (entry.targetSeq > Math.max(0, startTargetSeq.get(status.id) ?? -1)) {
+            if (
+              entry.targetSeq > Math.max(0, startTargetSeq.get(status.id) ?? -1)
+            ) {
               continue;
             }
             const prevStatus = entry.status;
@@ -942,6 +947,14 @@ export function useHarnessTarget(
     : undefined;
 }
 
+export function useHarnessTargets(): ReadonlyMap<
+  string,
+  HarnessTargetSnapshot
+> {
+  const store = useHarnessStore();
+  return useSyncExternalStore(store.subscribe, store.getTargets);
+}
+
 export function useHarnessOptions(
   harnessId: string | undefined,
   accountId?: string | null,
@@ -981,7 +994,11 @@ export function useHarnessUsage(
       return;
     }
     for (const agent of agents) {
-      if (agent.account_id || !agent.supports_usage || agent.status !== "ready") {
+      if (
+        agent.account_id ||
+        !agent.supports_usage ||
+        agent.status !== "ready"
+      ) {
         continue;
       }
       const entry = store.getTarget(agent.id);

@@ -4,18 +4,24 @@ import { FailureAlert } from "@/components/ui/failure-alert";
 import { describeFailure, sentence } from "@/lib/api/describe-failure";
 import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
 import {
+  harnessTargetKey,
   namedAccountAgent,
   useAgentChecks,
   useHarnessOptions,
   useHarnessStore,
+  useHarnessTargets,
   useTrackedCodexAccounts,
 } from "@/features/chats/harness-store";
+import { pickerUsageSummary } from "@/features/chats/picker-usage";
 import {
   AgentUsageSummary,
   CodexAccountUsage,
 } from "@/features/sync-status/AgentUsageSummary";
 import { UsageDialog, UsageButton } from "@/features/sync-status/UsageDialog";
-import { useAgentUsage } from "@/features/sync-status/agent-usage";
+import {
+  useAgentUsage,
+  useUsageOnline,
+} from "@/features/sync-status/agent-usage";
 import { agentPageId } from "@/features/settings/settings-sections";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import {
@@ -119,6 +125,7 @@ import {
   rememberedPick,
   rememberStart,
   resolveNewChatSelection,
+  withModel,
   type Pick,
 } from "@/features/chats/harness-selection";
 import type { Project } from "@/lib/api/client";
@@ -344,6 +351,8 @@ export function NewChat({
     return true;
   };
   const store = useHarnessStore();
+  const targets = useHarnessTargets();
+  const online = useUsageOnline();
   useEffect(() => {
     void refresh();
   }, [refresh, seenFocus]);
@@ -592,7 +601,7 @@ export function NewChat({
   );
   const restored =
     restoredPick?.targetKey === targetKey ? restoredPick?.pick : undefined;
-  const { offered, optionsReady, pick } = resolveNewChatSelection({
+  const { offered, optionsReady, stale, pick } = resolveNewChatSelection({
     catalog,
     pick:
       targetKey && pickedHarness
@@ -603,6 +612,31 @@ export function NewChat({
     usable: Boolean(usableHarness),
   });
   const usageModel = resolvedModel(offered?.models, pick.model);
+  const activeTarget = pickedHarness
+    ? targets.get(harnessTargetKey(pickedHarness, accountId))
+    : undefined;
+  const catalogsByHarness = new Map<
+    string,
+    NonNullable<typeof offered> | null
+  >();
+  for (const item of pickerHarnesses) {
+    if (item.id === pickedHarness) {
+      catalogsByHarness.set(item.id, offered ?? null);
+      continue;
+    }
+    const key =
+      item.id === "codex" ? harnessTargetKey("codex", accountId) : item.id;
+    catalogsByHarness.set(item.id, targets.get(key)?.catalog.options ?? null);
+  }
+  const pickerUsage = accountAgent
+    ? pickerUsageSummary({
+        reading: usage.reading(accountAgent),
+        now: usage.now,
+        online,
+        model: usageModel,
+        supportsUsage: accountAgent.supports_usage,
+      })
+    : null;
   const choosePick = (next: Pick) => {
     if (!pickedHarness || !targetKey) return;
     setHarnessId(pickedHarness);
@@ -610,6 +644,30 @@ export function NewChat({
     setRestoredPick(null);
     setPicks((known) => ({ ...known, [targetKey]: next }));
     rememberPick(pickedHarness, next, accountId);
+  };
+  const chooseHarnessModel = (nextHarnessId: string, nextModelId: string) => {
+    const nextAccountId =
+      nextHarnessId === "codex"
+        ? accountPick === undefined
+          ? defaultAccount
+          : accountPick
+        : null;
+    const nextOptions =
+      nextHarnessId === pickedHarness
+        ? offered
+        : (targets.get(harnessTargetKey(nextHarnessId, nextAccountId))?.catalog
+            .options ?? undefined);
+    const nextTargetKey = pickTargetKey(nextHarnessId, nextAccountId);
+    const basePick =
+      picks[nextTargetKey] ?? rememberedPick(nextHarnessId, nextAccountId);
+    const nextPick = nextOptions
+      ? withModel(nextOptions, basePick, nextModelId)
+      : { ...basePick, model: nextModelId };
+    setHarnessId(nextHarnessId);
+    rememberHarness(nextHarnessId);
+    setRestoredPick(null);
+    setPicks((known) => ({ ...known, [nextTargetKey]: nextPick }));
+    rememberPick(nextHarnessId, nextPick, nextAccountId);
   };
   const folderName = selectedWorktree?.branch
     ? worktreeName(selectedWorktree.branch)
@@ -840,6 +898,19 @@ export function NewChat({
                     options={offered}
                     pick={pick}
                     onPick={choosePick}
+                    catalogsByHarness={catalogsByHarness}
+                    onSelectHarnessModel={chooseHarnessModel}
+                    stale={stale}
+                    catalogVersion={catalog?.version ?? null}
+                    onRefresh={recheckHarnesses}
+                    refreshing={
+                      checks.forcing || Boolean(activeTarget?.refreshing)
+                    }
+                    usageSummary={pickerUsage}
+                    onViewUsage={() => {
+                      detailsOpener.current = null;
+                      setUsageView(codex ? (accountId ?? "system") : "system");
+                    }}
                     notice={(id, selectHarness) => {
                       const other = pickerHarnesses.find(
                         (item) => item.id === id,
@@ -1203,22 +1274,33 @@ export function NewChat({
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
-              {codex && usageView && (
-                <UsageDialog
-                  system={harness}
-                  accounts={accounts}
-                  usage={usage}
-                  model={usageModel}
-                  view={usageView}
-                  onView={setUsageView}
-                  returnFocus={accountButton}
-                  resolveReturnFocus={() =>
-                    detailsOpener.current?.isConnected
-                      ? detailsOpener.current
-                      : null
-                  }
-                />
-              )}
+              {usageView &&
+                (codex ? (
+                  <UsageDialog
+                    system={harness}
+                    accounts={accounts}
+                    usage={usage}
+                    model={usageModel}
+                    view={usageView}
+                    onView={setUsageView}
+                    returnFocus={accountButton}
+                    resolveReturnFocus={() =>
+                      detailsOpener.current?.isConnected
+                        ? detailsOpener.current
+                        : null
+                    }
+                  />
+                ) : (
+                  harness && (
+                    <UsageDialog
+                      system={harness}
+                      usage={usage}
+                      model={usageModel}
+                      view={usageView}
+                      onView={setUsageView}
+                    />
+                  )
+                ))}
               {currentLinks.map((record) => (
                 <RecordChip
                   key={`${record.kind}:${record.id}`}

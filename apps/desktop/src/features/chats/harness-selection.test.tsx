@@ -493,14 +493,15 @@ test("NewChatControls skips disallowed default effort and exposes Antigravity ef
   expect(trigger.textContent).not.toContain("High");
 
   fireEvent.click(trigger);
-  const defaultTab = screen.getByRole("radio", { name: "Default" });
-  const lowTab = screen.getByRole("radio", { name: "Low" });
-  const mediumTab = screen.getByRole("radio", { name: "Medium" });
-  const highTab = screen.getByRole("radio", { name: "High" });
-  expect(defaultTab.getAttribute("aria-checked")).toBe("true");
-  expect(lowTab.hasAttribute("disabled")).toBe(false);
-  expect(mediumTab.hasAttribute("disabled")).toBe(false);
-  expect(highTab.hasAttribute("disabled")).toBe(true);
+  const slider = screen.getByRole("slider", { name: "Effort" });
+  expect(slider.getAttribute("aria-valuetext")).toBe("Default");
+  expect(slider.getAttribute("aria-valuemin")).toBe("0");
+  expect(slider.getAttribute("aria-valuemax")).toBe("2");
+  fireEvent.keyDown(slider, { key: "ArrowRight" });
+  fireEvent.keyDown(slider, { key: "ArrowRight" });
+  fireEvent.keyDown(slider, { key: "ArrowRight" });
+  expect(screen.queryByRole("radio", { name: "High" })).toBeNull();
+  expect(slider.getAttribute("aria-valuenow")).toBe("0");
 });
 
 test("ComposerControls renders the official HarnessMark from chat.harness.mark_id before the catalog resolves", () => {

@@ -396,19 +396,298 @@ test("ProblemNotice renders .harness-cmd-box when flat with a command and omits 
   expect(rolesCss).toContain("var(--text-caption)");
 });
 
-test("HarnessPicker CSS pads sections internally so hairlines span full-bleed inside form-footer", () => {
-  expect(css).toMatch(/\.chat-picker-head\s*\{[^}]*padding:\s*8px/);
-  expect(css).toMatch(/\.chat-picker-effort\s*\{[^}]*padding:\s*12px 16px/);
-  expect(css).toMatch(/\.chat-picker-models\s*\{[^}]*padding:\s*0 8px 8px/);
-  expect(css).toMatch(
-    /\.chat-picker-body > \.chat-picker-label\s*\{[^}]*padding:/,
-  );
-  expect(css).toMatch(
-    /\.chat-picker-body > \.chat-picker-note\s*\{[^}]*padding:/,
-  );
+test("HarnessPicker CSS keeps Variant D padding, full-bleed hairlines, and transparent footer", () => {
+  expect(css).toMatch(/\.chat-picker-search\s*\{[^}]*padding:\s*0 8px 0 12px/);
+  expect(css).toMatch(/\.chat-picker-rail\s*\{[^}]*width:\s*44px/);
+  expect(css).toMatch(/\.chat-picker-models\s*\{[^}]*padding:\s*6px/);
+  expect(css).toMatch(/\.chat-picker-effort\s*\{[^}]*padding:\s*0 12px/);
+  expect(css).toMatch(/\.chat-picker-footer\s*\{[^}]*padding:\s*4px 12px/);
   expect(css).not.toMatch(
     /\.chat-picker-body > \[data-slot="alert"\]\s*\{\s*padding-inline:\s*0/,
   );
+
+  const rolesCss = readFileSync(
+    join(__dirname, "../../components/ui/surface-roles/chats-chats.css"),
+    "utf8",
+  );
+  expect(rolesCss).toMatch(
+    /\.chat-picker-footer\s*\{[^}]*background:\s*transparent/,
+  );
+  expect(rolesCss).not.toMatch(/\.chat-picker-footer\s*\{[^}]*--footer-band/);
+});
+
+test("EffortSlider supports keyboard stepping, pointer clicks, and disabled empty tracks", () => {
+  const onEffort = vi.fn();
+  const { rerender } = render(
+    <HarnessPicker
+      harnesses={[{ id: "claude-code", name: "Claude Code", ready: true }]}
+      harnessId="claude-code"
+      locked
+      models={[
+        { id: "opus", label: "Opus 5.6", is_default: true, allowed: true },
+      ]}
+      model="opus"
+      efforts={efforts}
+      effort="medium"
+      onModel={() => {}}
+      onEffort={onEffort}
+      changeable
+      inputRef={createRef<HTMLTextAreaElement>()}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /^Claude Code/ }));
+  const slider = screen.getByRole("slider", { name: "Effort" });
+  expect(slider.getAttribute("aria-valuetext")).toBe("Medium");
+
+  fireEvent.keyDown(slider, { key: "ArrowRight" });
+  expect(onEffort).toHaveBeenLastCalledWith("high");
+  fireEvent.keyDown(slider, { key: "ArrowLeft" });
+  expect(onEffort).toHaveBeenLastCalledWith("low");
+  fireEvent.keyDown(slider, { key: "ArrowUp" });
+  expect(onEffort).toHaveBeenLastCalledWith("high");
+  fireEvent.keyDown(slider, { key: "ArrowDown" });
+  expect(onEffort).toHaveBeenLastCalledWith("low");
+  fireEvent.keyDown(slider, { key: "Home" });
+  expect(onEffort).toHaveBeenLastCalledWith("low");
+  fireEvent.keyDown(slider, { key: "End" });
+  expect(onEffort).toHaveBeenLastCalledWith("high");
+
+  vi.spyOn(slider, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 216, 28),
+  );
+  fireEvent.pointerDown(slider, { button: 0, clientX: 210, pointerId: 1 });
+  expect(onEffort).toHaveBeenLastCalledWith("high");
+  fireEvent.pointerUp(slider, { pointerId: 1 });
+
+  rerender(
+    <HarnessPicker
+      harnesses={[{ id: "claude-code", name: "Claude Code", ready: true }]}
+      harnessId="claude-code"
+      locked
+      models={[
+        { id: "haiku", label: "Haiku 4.5", is_default: true, allowed: true },
+      ]}
+      model="haiku"
+      efforts={[]}
+      effort={null}
+      onModel={() => {}}
+      onEffort={onEffort}
+      changeable
+      inputRef={createRef<HTMLTextAreaElement>()}
+    />,
+  );
+  const disabledSlider = screen.getByRole("slider", { name: "Effort" });
+  expect(disabledSlider.getAttribute("aria-disabled")).toBe("true");
+  expect(disabledSlider.getAttribute("aria-valuetext")).toBe(
+    "No effort levels",
+  );
+});
+
+test("HarnessPicker filters across harnesses, highlights matches, dims non-matching tabs, preserves search focus, and clears empty results", () => {
+  const onSelectHarnessModel = vi.fn();
+  const catalogsByHarness = new Map([
+    [
+      "codex",
+      {
+        harness_id: "codex",
+        models: [
+          {
+            id: "gpt-5.5-codex",
+            label: "GPT-5.5 Codex",
+            is_default: true,
+            allowed: true,
+            efforts: [],
+          },
+        ],
+      },
+    ],
+  ]);
+  render(
+    <HarnessPicker
+      harnesses={[
+        { id: "claude-code", name: "Claude Code", ready: true },
+        { id: "codex", name: "Codex", ready: true },
+        { id: "antigravity", name: "Antigravity", ready: true },
+      ]}
+      harnessId="claude-code"
+      locked={false}
+      models={[
+        { id: "opus", label: "Opus 5.6", is_default: true, allowed: true },
+        { id: "sonnet", label: "Sonnet 5.6", is_default: false, allowed: true },
+      ]}
+      model="opus"
+      efforts={efforts}
+      effort="medium"
+      onModel={() => {}}
+      onEffort={() => {}}
+      onHarness={() => {}}
+      catalogsByHarness={catalogsByHarness}
+      onSelectHarnessModel={onSelectHarnessModel}
+      changeable
+      inputRef={createRef<HTMLTextAreaElement>()}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: /^Claude Code/ }));
+  const search = screen.getByRole("textbox", { name: "Search models" });
+  expect(document.activeElement).toBe(search);
+
+  // Clicking a rail tab prevents mousedown focus steal so search stays focused.
+  const codexTab = screen.getByRole("tab", { name: "Codex" });
+  const mousedown = new MouseEvent("mousedown", {
+    bubbles: true,
+    cancelable: true,
+  });
+  codexTab.dispatchEvent(mousedown);
+  expect(mousedown.defaultPrevented).toBe(true);
+
+  fireEvent.change(search, { target: { value: "gpt" } });
+  expect(codexTab.querySelector(".chat-picker-rail-match-dot")).not.toBeNull();
+  const agyTab = screen.getByRole("tab", { name: "Antigravity" });
+  expect(agyTab.hasAttribute("data-dim")).toBe(true);
+  const hit = screen.getByRole("radio", { name: /GPT-5\.5 Codex.*Codex/ });
+  expect(hit.querySelector("strong")?.textContent).toMatch(/gpt/i);
+  fireEvent.click(hit);
+  expect(onSelectHarnessModel).toHaveBeenCalledWith("codex", "gpt-5.5-codex");
+
+  fireEvent.change(search, { target: { value: "no-such-model" } });
+  expect(screen.getByText("No matches")).toBeTruthy();
+  fireEvent.click(
+    within(screen.getByRole("tabpanel")).getByRole("button", {
+      name: "Clear search",
+    }),
+  );
+  expect((search as HTMLInputElement).value).toBe("");
+  expect(document.activeElement).toBe(search);
+});
+
+test("HarnessPicker shows stale cold-paint copy, warning/limit trigger badges, and closes when opening Usage", () => {
+  const onViewUsage = vi.fn();
+  const onModel = vi.fn();
+  const { rerender } = render(
+    <HarnessPicker
+      harnesses={[{ id: "claude-code", name: "Claude Code", ready: true }]}
+      harnessId="claude-code"
+      locked={false}
+      models={[
+        { id: "opus", label: "Opus 5.6", is_default: true, allowed: true },
+        { id: "sonnet", label: "Sonnet 5.6", is_default: false, allowed: true },
+      ]}
+      model="opus"
+      efforts={efforts}
+      effort="medium"
+      onModel={onModel}
+      onEffort={() => {}}
+      changeable
+      stale
+      catalogVersion="1.6"
+      onRefresh={() => {}}
+      inputRef={createRef<HTMLTextAreaElement>()}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /^Claude Code/ }));
+  expect(
+    screen.getByText("Confirming models… cached snapshot ready"),
+  ).toBeTruthy();
+  expect(screen.getByText("v1.6")).toBeTruthy();
+  expect(
+    screen
+      .getByRole("button", { name: "Refresh models" })
+      .querySelector(".chat-spin"),
+  ).not.toBeNull();
+  // Model selection stays non-blocking while stale confirming runs.
+  fireEvent.click(screen.getByRole("radio", { name: "Sonnet 5.6" }));
+  expect(onModel).toHaveBeenCalledWith("sonnet");
+
+  rerender(
+    <HarnessPicker
+      harnesses={[{ id: "claude-code", name: "Claude Code", ready: true }]}
+      harnessId="claude-code"
+      locked={false}
+      models={[
+        { id: "opus", label: "Opus 5.6", is_default: true, allowed: true },
+      ]}
+      model="opus"
+      efforts={efforts}
+      effort="medium"
+      onModel={onModel}
+      onEffort={() => {}}
+      changeable
+      usageSummary={{
+        tone: "warning",
+        stripText: "16% left · Resets at 18:00",
+        triggerBadge: "16%",
+        srText: "16% left on 5h window",
+      }}
+      onViewUsage={onViewUsage}
+      inputRef={createRef<HTMLTextAreaElement>()}
+    />,
+  );
+  const trigger = screen.getByRole("button", {
+    name: "Claude Code, model Opus 5.6, effort Medium",
+  });
+  const warnDescId = trigger.getAttribute("aria-describedby");
+  expect(warnDescId).toBeTruthy();
+  expect(document.getElementById(warnDescId!)?.textContent).toContain(
+    "16% left on 5h window",
+  );
+  expect(trigger.querySelector(".chat-control-usage")?.textContent).toBe("16%");
+  expect(
+    screen
+      .getByText("16% left · Resets at 18:00")
+      .closest(".chat-picker-footer-text")
+      ?.getAttribute("data-tone"),
+  ).toBe("warning");
+  fireEvent.click(screen.getByRole("button", { name: "Usage" }));
+  expect(onViewUsage).toHaveBeenCalledTimes(1);
+  expect(
+    screen.queryByRole("dialog", { name: "Harness and model" }),
+  ).toBeNull();
+
+  rerender(
+    <HarnessPicker
+      harnesses={[{ id: "claude-code", name: "Claude Code", ready: true }]}
+      harnessId="claude-code"
+      locked
+      models={[
+        { id: "opus", label: "Opus 5.6", is_default: true, allowed: true },
+      ]}
+      model="opus"
+      efforts={efforts}
+      effort="medium"
+      onModel={onModel}
+      onEffort={() => {}}
+      changeable
+      usageSummary={{
+        tone: "limit",
+        stripText: "Limit reached · Resets at 18:00",
+        triggerBadge: "Limit",
+        srText: "Limit reached on 5h window",
+      }}
+      inputRef={createRef<HTMLTextAreaElement>()}
+    />,
+  );
+  const limitTrigger = screen.getByRole("button", {
+    name: "Claude Code, model Opus 5.6, effort Medium",
+  });
+  const limitDescId = limitTrigger.getAttribute("aria-describedby");
+  expect(limitDescId).toBeTruthy();
+  expect(document.getElementById(limitDescId!)?.textContent).toContain(
+    "Limit reached on 5h window",
+  );
+  expect(
+    limitTrigger.querySelector('.chat-control-usage[data-tone="limit"]')
+      ?.textContent,
+  ).toBe("Limit");
+  fireEvent.click(limitTrigger);
+  expect(screen.queryByRole("tablist", { name: "Harness" })).toBeNull();
+  expect(screen.getByPlaceholderText("Search models…")).toBeTruthy();
+  expect(
+    screen
+      .getByText("Limit reached · Resets at 18:00")
+      .closest(".chat-picker-footer-text")
+      ?.getAttribute("data-tone"),
+  ).toBe("limit");
 });
 
 test("a picker sign-in notice keeps recovery actions outside its scrollable command and instructions", () => {

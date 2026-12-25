@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useImperativeHandle,
   useRef,
   useState,
@@ -11,10 +12,14 @@ import {
 import {
   Check,
   ChevronDown,
+  ChevronRight,
   Clock,
   LoaderCircle,
+  RefreshCw,
+  Search,
   Shield,
   ShieldOff,
+  X,
 } from "lucide-react";
 import { RadioGroup } from "radix-ui";
 import { Button } from "@/components/ui/button";
@@ -33,11 +38,6 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import {
-  SegmentedControl,
-  SegmentedTabList,
-  SegmentedTab,
-} from "@/components/ui/segmented-control";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import { shortcutLabel } from "@/lib/shortcuts";
@@ -58,6 +58,7 @@ import {
   type PickerOpeners,
   type Setting,
 } from "@/features/chats/composer-settings";
+import { EffortSlider, type EffortStop } from "@/features/chats/EffortSlider";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useHarnessTarget } from "@/features/chats/harness-store";
 import { useCompactChatPicker } from "@/features/chats/compact-picker";
@@ -69,6 +70,7 @@ import {
   withModel,
   type Pick,
 } from "@/features/chats/harness-selection";
+import type { PickerUsageSummary } from "@/features/chats/picker-usage";
 
 /** Rising bars, 2px wide on a 4px pitch, in whole pixels up to 12px. */
 export function EffortGlyph({
@@ -110,7 +112,7 @@ export function EffortGlyph({
 // harness's own timing, it applies from the person's next message.
 const NEXT_MESSAGE = "Applies from your next message.";
 const squash = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
-/** The segment that leaves effort to the harness when it names no default. */
+/** The stop that leaves effort to the harness when it names no default. */
 const OWN = "";
 /** Rows shown before "More models": the default, the current one, then the harness's order. */
 const SHORT_LIST = 6;
@@ -124,7 +126,7 @@ function modelNameOf(option: ModelRow) {
   return squash(name) === "default" ? "" : name;
 }
 
-/** One harness as the picker's tabs show it. */
+/** One harness as the picker's rail shows it. */
 export type PickerHarness = {
   id: string;
   markId?: string | undefined;
@@ -154,15 +156,20 @@ function rowOf(option: ModelRow) {
   const name =
     option.runs_as ??
     (option.is_default ? shortName(option.label) : option.label);
-  const description = option.description ?? "";
-  const repeats =
-    squash(description).includes(squash(name)) ||
-    squash(description).includes(squash(option.label));
   return {
     name,
     tagged: option.is_default && squash(name) !== "default",
-    description: repeats ? "" : description,
   };
+}
+
+function dedupeAliased(models: ModelRow[], current: string | null): ModelRow[] {
+  const aliased = new Set(
+    models.flatMap((option) => (option.runs_as ? [option.runs_as] : [])),
+  );
+  return models.filter(
+    (option) =>
+      option.id === current || option.runs_as || !aliased.has(option.label),
+  );
 }
 
 /**
@@ -174,15 +181,11 @@ function shortList(
   models: ModelRow[],
   current: string | null,
   all: boolean,
-): { rows: ModelRow[]; more: number } {
-  const aliased = new Set(
-    models.flatMap((option) => (option.runs_as ? [option.runs_as] : [])),
-  );
-  const rows = models.filter(
-    (option) =>
-      option.id === current || option.runs_as || !aliased.has(option.label),
-  );
-  if (all || rows.length <= SHORT_LIST) return { rows, more: 0 };
+): { rows: ModelRow[]; more: number; total: number } {
+  const rows = dedupeAliased(models, current);
+  if (all || rows.length <= SHORT_LIST) {
+    return { rows, more: 0, total: rows.length };
+  }
   const kept = new Set(
     rows
       .filter((option) => option.is_default || option.id === current)
@@ -193,17 +196,39 @@ function shortList(
     kept.add(option.id);
   }
   const shown = rows.filter((option) => kept.has(option.id));
-  return { rows: shown, more: rows.length - shown.length };
+  return { rows: shown, more: rows.length - shown.length, total: rows.length };
 }
 
+function highlightMatch(name: string, query: string): ReactNode {
+  const needle = query.trim();
+  if (!needle) return name;
+  const index = name.toLowerCase().indexOf(needle.toLowerCase());
+  if (index === -1) return name;
+  return (
+    <>
+      {name.slice(0, index)}
+      <strong>{name.slice(index, index + needle.length)}</strong>
+      {name.slice(index + needle.length)}
+    </>
+  );
+}
+
+type SearchHit = {
+  key: string;
+  harnessId: string;
+  markId?: string | undefined;
+  harnessName: string;
+  option: ModelRow;
+  name: string;
+  selectable: boolean;
+};
+
 /**
- * The composer's one picker for harness, model and effort (#368, after T3
- * Code): the trigger shows the harness's mark, the model's name when the
- * harness reports which model runs, and the effort's word, which gives way to
- * its bars when the composer is narrow ("✳ Medium ⌄"); its popover has the
- * harness tabs, the effort row, then the models. The popover keeps one height whatever the tab or loading state, so
- * nothing moves under the pointer. A Chat keeps its harness: only its tab
- * shows. Cmd/Ctrl+Shift+M opens it.
+ * The composer's Variant D (Minimal Notched Track) picker for harness, model,
+ * effort, and inline usage: compact trigger pill, top full-width search bar,
+ * 44px left harness icon rail (unlocked only), fixed 216px single-line model
+ * pane, hairline notched effort slider, and transparent 30px `% left` footer.
+ * Cmd/Ctrl+Shift+M opens it.
  */
 
 // Short windows need the space on both sides of the composer trigger.
@@ -236,6 +261,14 @@ export function HarnessPicker({
   inputRef,
   held = false,
   shortcutActive = true,
+  catalogsByHarness,
+  onSelectHarnessModel,
+  stale = false,
+  catalogVersion,
+  onRefresh,
+  refreshing = false,
+  usageSummary,
+  onViewUsage,
 }: {
   /** Whether Cmd/Ctrl+Shift+M may open this picker. */
   shortcutActive?: boolean | undefined;
@@ -276,9 +309,27 @@ export function HarnessPicker({
   openFromComposer?: PickerOpeners["model"] | undefined;
   /** Where focus returns after the popover closes: the message box. */
   inputRef: RefObject<HTMLTextAreaElement | null>;
+  /** Cached catalogs for cross-harness search without triggering extra probes. */
+  catalogsByHarness?: ReadonlyMap<string, HarnessOptions | null> | undefined;
+  /** Switches harness and model together when picking a cross-harness search hit. */
+  onSelectHarnessModel?:
+    ((harnessId: string, modelId: string) => void) | undefined;
+  /** Cold-paint snapshot is displayed while live confirmation runs. */
+  stale?: boolean | undefined;
+  /** Version label shown alongside cold-paint confirmation copy. */
+  catalogVersion?: string | null | undefined;
+  /** Re-checks models and readiness from the search bar refresh button. */
+  onRefresh?: (() => void) | undefined;
+  refreshing?: boolean | undefined;
+  /** Inline `% left`, warning, or limit summary for the footer and trigger. */
+  usageSummary?: PickerUsageSummary | null | undefined;
+  /** Opens the UsageDialog from the footer `Usage ›` link. */
+  onViewUsage?: (() => void) | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
+  const [query, setQuery] = useState("");
+  const usageDescId = useId();
   const compact = useCompactChatPicker("harness");
   const waitingModels = useWaitingDelay(Boolean(loading), harnessId);
   const [composerForm, setComposerForm] = useState<HTMLFormElement | null>(
@@ -295,6 +346,7 @@ export function HarnessPicker({
         setComposerForm(locked ? (inputRef.current?.form ?? null) : null);
         setViewed(harnessId);
         setAll(false);
+        setQuery("");
       }
     },
     [harnessId, inputRef, locked],
@@ -304,17 +356,18 @@ export function HarnessPicker({
   ]);
   const tabList = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   // The current model is in view when the list opens (CH-18).
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!open || compact) return;
+    if (!open || compact || query.trim() !== "") return;
     const frame = requestAnimationFrame(() =>
       body.current
         ?.querySelector<HTMLElement>('.chat-picker-model[data-state="checked"]')
         ?.scrollIntoView?.({ block: "nearest" }),
     );
     return () => cancelAnimationFrame(frame);
-  }, [compact, open, viewed]);
+  }, [compact, open, query, viewed]);
   const openPicker = useCallback(() => changeOpen(true), [changeOpen]);
   useHarnessPickerShortcut({
     active: shortcutActive,
@@ -341,6 +394,10 @@ export function HarnessPicker({
   const effortLabel = efforts.find((option) => option.id === effortId)?.label;
   const availability =
     !locked && harness && !harness.ready ? harness.word : null;
+  const showTriggerUsage =
+    !availability &&
+    Boolean(usageSummary) &&
+    (usageSummary?.tone === "warning" || usageSummary?.tone === "limit");
   const name = [
     harness?.name,
     availability,
@@ -350,30 +407,103 @@ export function HarnessPicker({
     .filter(Boolean)
     .join(", ");
   const heldWords = [modelLabel, effortLabel].filter(Boolean).join(" · ");
-  // A Chat keeps its harness: only its own tab (STATIC-14).
+  // A Chat keeps its harness: no rail when locked (STATIC-14).
   const tabs = locked
     ? harnesses.filter((item) => item.id === harnessId)
     : harnesses;
   const tab = tabs.find((item) => item.id === viewed) ?? harness;
-  const segments = [
-    ...(defaultEffort ? [] : [{ value: OWN, label: "Default" }]),
-    ...efforts.map((option) => ({
-      value: option.id,
-      label: option.label,
-      disabled: !changeable || !option.allowed,
-    })),
-  ];
-  const { rows, more } = shortList(models, shown?.id ?? null, all);
+  const showingNotice = Boolean(tab && !tab.ready && notice);
+  const searchDisabled = showingNotice || loading;
+  const trimmedQuery = query.trim();
+  const searching = trimmedQuery !== "";
+  const { rows, more, total } = shortList(models, shown?.id ?? null, all);
+
+  const shownId = shown?.id ?? null;
+  const searchHits: SearchHit[] = [];
+  if (searching) {
+    const needle = trimmedQuery.toLowerCase();
+    const candidates = locked
+      ? harnesses.filter((item) => item.id === harnessId)
+      : harnesses;
+    for (const item of candidates) {
+      if (!locked && !item.ready && item.id !== harnessId) continue;
+      const rawModels: ModelRow[] =
+        item.id === harnessId
+          ? models
+          : (catalogsByHarness?.get(item.id)?.models ?? []);
+      const deduped = dedupeAliased(
+        rawModels,
+        item.id === harnessId ? shownId : null,
+      );
+      const harnessMatches = item.name.toLowerCase().includes(needle);
+      for (const option of deduped) {
+        const row = rowOf(option);
+        const matches =
+          harnessMatches ||
+          row.name.toLowerCase().includes(needle) ||
+          option.label.toLowerCase().includes(needle) ||
+          option.id.toLowerCase().includes(needle) ||
+          Boolean(option.runs_as?.toLowerCase().includes(needle));
+        if (!matches) continue;
+        searchHits.push({
+          key: `${item.id}\0${option.id}`,
+          harnessId: item.id,
+          markId: item.markId,
+          harnessName: item.name,
+          option,
+          name: row.name,
+          selectable:
+            option.allowed && (item.id !== harnessId || changeable || !locked),
+        });
+      }
+    }
+  }
+
+  const searchHitMap = new Map(searchHits.map((hit) => [hit.key, hit]));
+  const matchingHarnessIds = new Set(searchHits.map((hit) => hit.harnessId));
+
+  const allowedEfforts = efforts.filter(
+    (option) => option.allowed || (locked && option.id === effortId),
+  );
+  const effortStops: EffortStop[] =
+    allowedEfforts.length === 0
+      ? []
+      : [
+          ...(defaultEffort ? [] : [{ value: OWN, label: "Default" }]),
+          ...allowedEfforts.map((option) => ({
+            value: option.id,
+            label: option.label,
+          })),
+        ];
+
   const choose = (id: string) => {
     setViewed(id);
     if (!locked) onHarness?.(id);
   };
+  const selectSearchHit = (hit: SearchHit) => {
+    if (!hit.selectable) return;
+    setViewed(hit.harnessId);
+    if (hit.harnessId === harnessId) {
+      onModel(hit.option.id);
+      return;
+    }
+    if (onSelectHarnessModel) {
+      onSelectHarnessModel(hit.harnessId, hit.option.id);
+    } else {
+      choose(hit.harnessId);
+      onModel(hit.option.id);
+    }
+  };
+  const clearSearch = () => {
+    setQuery("");
+    searchRef.current?.focus();
+  };
   const onTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const index = tabs.findIndex((item) => item.id === tab?.id);
     const next =
-      event.key === (compact ? "ArrowDown" : "ArrowRight")
+      event.key === "ArrowDown"
         ? (index + 1) % tabs.length
-        : event.key === (compact ? "ArrowUp" : "ArrowLeft")
+        : event.key === "ArrowUp"
           ? (index - 1 + tabs.length) % tabs.length
           : event.key === "Home"
             ? 0
@@ -388,6 +518,56 @@ export function HarnessPicker({
       ?.querySelector<HTMLButtonElement>(`[data-harness="${target.id}"]`)
       ?.focus();
   };
+  const onSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "ArrowDown") {
+      const firstRow = body.current?.querySelector<HTMLElement>(
+        ".chat-picker-model:not(:disabled)",
+      );
+      if (firstRow) {
+        event.preventDefault();
+        firstRow.focus();
+      }
+      return;
+    }
+    if (event.key === "Enter" && searching) {
+      const firstHit = searchHits.find((hit) => hit.selectable);
+      if (firstHit) {
+        event.preventDefault();
+        selectSearchHit(firstHit);
+      }
+    }
+  };
+
+  const footerNote = reason ?? note ?? null;
+  const formattedVersion = catalogVersion
+    ? `v${catalogVersion.replace(/^v/, "")}`
+    : null;
+  const footerLeftTone: "healthy" | "warning" | "limit" =
+    loading || showingNotice || stale
+      ? "healthy"
+      : (usageSummary?.tone ?? "healthy");
+  const showFooterUsageDot =
+    !loading &&
+    !showingNotice &&
+    !stale &&
+    (usageSummary?.tone === "warning" || usageSummary?.tone === "limit");
+  const footerText = loading
+    ? (empty ?? `Asking ${harness?.name ?? "it"} for its models…`)
+    : showingNotice
+      ? "Local sign-in required"
+      : stale
+        ? "Confirming models… cached snapshot ready"
+        : footerNote
+          ? showFooterUsageDot && usageSummary
+            ? `${footerNote} · ${usageSummary.stripText}`
+            : footerNote
+          : (usageSummary?.stripText ?? null);
+  const showUsageLink = Boolean(
+    onViewUsage && !showingNotice && !loading && !stale,
+  );
+  const showFooter = Boolean(
+    footerText || showUsageLink || (stale && formattedVersion),
+  );
 
   return (
     <Popover open={open} onOpenChange={changeOpen}>
@@ -413,6 +593,9 @@ export function HarnessPicker({
             data-control="model"
             data-harness-unavailable={availability ? "" : undefined}
             aria-label={held ? `${name}, from your next message` : name}
+            aria-describedby={
+              showTriggerUsage && usageSummary ? usageDescId : undefined
+            }
             aria-keyshortcuts="Meta+Shift+M Control+Shift+M"
           >
             <HarnessMark
@@ -450,6 +633,30 @@ export function HarnessPicker({
             {effortLabel && (
               <span className="chat-control-effort">{effortLabel}</span>
             )}
+            {showTriggerUsage && usageSummary && (
+              <>
+                {usageSummary.tone === "limit" ? (
+                  <span
+                    className="chat-control-usage-dot"
+                    data-tone="limit"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <StatusDot tone="attention" size={6} />
+                )}
+                {usageSummary.triggerBadge && (
+                  <span
+                    className="chat-control-usage"
+                    data-tone={usageSummary.tone}
+                  >
+                    {usageSummary.triggerBadge}
+                  </span>
+                )}
+                <span id={usageDescId} className="sr-only">
+                  {usageSummary.srText}
+                </span>
+              </>
+            )}
             {held && !pending && (
               <Clock size={12} className="chat-control-held" aria-hidden />
             )}
@@ -468,168 +675,351 @@ export function HarnessPicker({
         sideOffset={compact || locked ? 8 : 14}
         {...(compact && { collisionBoundary: [], collisionPadding: 8 })}
         variant="form-footer"
-        className={locked ? "w-80" : "w-89"}
+        className={locked ? "w-80" : "w-95"}
         data-chat-harness-picker={locked ? undefined : ""}
         data-compact-harness-picker={compact ? "" : undefined}
         aria-label="Harness and model"
+        onOpenAutoFocus={(event) => {
+          if (!searchDisabled && searchRef.current) {
+            event.preventDefault();
+            searchRef.current.focus();
+          }
+        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           inputRef.current?.focus();
         }}
       >
         <div className="chat-picker" data-switch={locked ? undefined : ""}>
-          <div className="chat-picker-head">
-            <SegmentedTabList
-              ref={tabList}
-              plain={tabs.length === 1}
-              className="w-full shrink-0"
-              aria-label="Harness"
-              aria-orientation={compact ? "vertical" : undefined}
-              onKeyDown={onTabKey}
-            >
-              {tabs.map((item) => (
-                <SegmentedTab
-                  key={item.id}
-                  data-harness={item.id}
-                  aria-selected={item.id === tab?.id}
-                  tabIndex={item.id === tab?.id ? 0 : -1}
-                  data-dim={item.ready ? undefined : ""}
-                  onClick={() => choose(item.id)}
-                >
-                  <HarnessMark
-                    harness={item.id}
-                    markId={item.markId}
-                    name={item.name}
-                    dim={!item.ready}
-                    decorative
-                  />
-                  <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
-                    <span className="chat-picker-harness-name max-w-full shrink-0 truncate">
-                      {item.name}
-                    </span>
-                    {!item.ready && <StatusDot tone="attention" size={6} />}
-                    {!item.ready && item.word && (
-                      <span className="sr-only"> ({item.word})</span>
-                    )}
-                  </span>
-                </SegmentedTab>
-              ))}
-            </SegmentedTabList>
+          <div className="chat-picker-search">
+            <Search
+              size={14}
+              className="chat-picker-search-icon"
+              aria-hidden="true"
+            />
+            <input
+              ref={searchRef}
+              type="text"
+              className="chat-picker-search-input"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={onSearchKeyDown}
+              placeholder={
+                locked ? "Search models…" : "Search all harnesses and models…"
+              }
+              aria-label="Search models"
+              disabled={searchDisabled}
+            />
+            {searching && !searchDisabled ? (
+              <button
+                type="button"
+                className="chat-picker-search-btn"
+                aria-label="Clear search"
+                onClick={clearSearch}
+              >
+                <X size={12} aria-hidden="true" />
+              </button>
+            ) : onRefresh || stale || refreshing ? (
+              <button
+                type="button"
+                className="chat-picker-search-btn"
+                aria-label="Refresh models"
+                disabled={refreshing || !onRefresh}
+                onClick={() => onRefresh?.()}
+              >
+                <RefreshCw
+                  size={12}
+                  className={stale || refreshing ? "chat-spin" : undefined}
+                  aria-hidden="true"
+                />
+              </button>
+            ) : null}
           </div>
-          <div ref={body} className="chat-picker-body" role="tabpanel">
-            {tab && !tab.ready && notice ? (
-              notice(tab.id, (id) => {
-                choose(id);
-                setOpen(false);
-              })
-            ) : (
-              <>
-                {(loading || efforts.length > 0) && (
-                  <div className="chat-picker-effort">
-                    <p className="chat-picker-label" id="chat-picker-effort">
-                      Effort
+
+          <div className="chat-picker-split">
+            {!locked && (
+              <div
+                ref={tabList}
+                className="chat-picker-rail"
+                role="tablist"
+                aria-label="Harness"
+                aria-orientation="vertical"
+                onKeyDown={onTabKey}
+              >
+                {tabs.map((item) => {
+                  const selected = item.id === tab?.id;
+                  const dimmed =
+                    !item.ready ||
+                    (searching && !matchingHarnessIds.has(item.id));
+                  const hasSearchMatch =
+                    searching &&
+                    item.ready &&
+                    matchingHarnessIds.has(item.id) &&
+                    !selected;
+                  return (
+                    <Tooltip
+                      key={item.id}
+                      content={
+                        item.ready
+                          ? item.name
+                          : `${item.name}${item.word ? ` · ${item.word}` : ""}`
+                      }
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        className="chat-picker-rail-tab"
+                        data-harness={item.id}
+                        aria-selected={selected}
+                        tabIndex={selected ? 0 : -1}
+                        data-dim={dimmed ? "" : undefined}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => choose(item.id)}
+                      >
+                        <HarnessMark
+                          harness={item.id}
+                          markId={item.markId}
+                          name={item.name}
+                          dim={!item.ready}
+                          decorative
+                        />
+                        <span className="sr-only">
+                          {item.name}
+                          {!item.ready && item.word ? ` (${item.word})` : ""}
+                        </span>
+                        {!item.ready ? (
+                          <span
+                            className="chat-picker-rail-dot"
+                            aria-hidden="true"
+                          >
+                            <StatusDot tone="attention" size={6} />
+                          </span>
+                        ) : hasSearchMatch ? (
+                          <span
+                            className="chat-picker-rail-match-dot"
+                            aria-hidden="true"
+                          />
+                        ) : null}
+                      </button>
+                    </Tooltip>
+                  );
+                })}
+              </div>
+            )}
+
+            <div ref={body} className="chat-picker-body" role="tabpanel">
+              {showingNotice && tab && notice ? (
+                notice(tab.id, (id) => {
+                  choose(id);
+                  setOpen(false);
+                })
+              ) : loading ? (
+                <div
+                  className="chat-picker-skeleton-pane"
+                  role="status"
+                  aria-label={empty ?? "Asking for its models…"}
+                >
+                  {[0, 1, 2].map((index) => (
+                    <span
+                      key={index}
+                      className="chat-skeleton chat-picker-skeleton-model"
+                      aria-hidden
+                    />
+                  ))}
+                </div>
+              ) : searching ? (
+                searchHits.length === 0 ? (
+                  <div className="chat-picker-empty">
+                    <p className="chat-picker-empty-title">No matches</p>
+                    <p className="chat-picker-empty-note">
+                      No models match “{trimmedQuery}”.
                     </p>
-                    {loading ? (
-                      <span
-                        className="chat-skeleton chat-picker-skeleton-row"
-                        aria-hidden
-                      />
-                    ) : (
-                      <SegmentedControl
-                        compact
-                        aria-labelledby="chat-picker-effort"
-                        value={effortId ?? OWN}
-                        onValueChange={(value) =>
-                          onEffort(value === OWN ? null : value)
-                        }
-                        options={segments}
-                      />
-                    )}
-                  </div>
-                )}
-                <p className="chat-picker-label" id="chat-picker-model">
-                  Model
-                </p>
-                {loading ? (
-                  <div
-                    className="chat-picker-models"
-                    role="status"
-                    aria-label={empty ?? "Asking for its models…"}
-                  >
-                    {[0, 1, 2].map((index) => (
-                      <span
-                        key={index}
-                        className="chat-skeleton chat-picker-skeleton-model"
-                        aria-hidden
-                      />
-                    ))}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      onClick={clearSearch}
+                    >
+                      Clear search
+                    </Button>
                   </div>
                 ) : (
-                  <div className="chat-picker-models">
-                    <RadioGroup.Root
-                      className="chat-picker-model-list"
-                      aria-labelledby="chat-picker-model"
-                      value={shown?.id ?? OWN}
-                      onValueChange={onModel}
-                      disabled={!changeable}
-                    >
-                      {models.length === 0 ? (
+                  <RadioGroup.Root
+                    className="chat-picker-models"
+                    aria-label="Search results"
+                    value={shown ? `${harnessId}\0${shown.id}` : ""}
+                    onValueChange={(key) => {
+                      const hit = searchHitMap.get(key);
+                      if (hit) selectSearchHit(hit);
+                    }}
+                    disabled={!changeable && locked}
+                  >
+                    {searchHits.map((hit) => {
+                      const checked =
+                        hit.harnessId === harnessId &&
+                        hit.option.id === shown?.id;
+                      return (
                         <RadioGroup.Item
-                          value={OWN}
+                          key={hit.key}
+                          value={hit.key}
+                          disabled={!hit.selectable}
                           className="chat-picker-model"
                         >
-                          <span className="chat-picker-model-line">
-                            <span>Default</span>
-                            <Check aria-hidden />
+                          {!locked && (
+                            <HarnessMark
+                              harness={hit.harnessId}
+                              markId={hit.markId}
+                              name={hit.harnessName}
+                              decorative
+                            />
+                          )}
+                          <span className="chat-picker-model-name">
+                            {highlightMatch(hit.name, trimmedQuery)}
                           </span>
-                          <small>
-                            {empty ??
-                              `${harness?.name ?? "It"} chooses its model.`}
-                          </small>
+                          {!locked && (
+                            <span className="chat-picker-model-meta">
+                              {hit.harnessName}
+                            </span>
+                          )}
+                          <span
+                            className="chat-picker-model-check"
+                            data-push={locked ? "" : undefined}
+                          >
+                            {checked ? (
+                              <Check size={14} aria-hidden="true" />
+                            ) : null}
+                          </span>
                         </RadioGroup.Item>
-                      ) : (
-                        rows.map((option) => {
-                          const row = rowOf(option);
-                          return (
-                            <RadioGroup.Item
-                              key={option.id}
-                              value={option.id}
-                              disabled={!option.allowed}
-                              className="chat-picker-model"
-                            >
-                              <span className="chat-picker-model-line">
-                                <span>{row.name}</span>
-                                {row.tagged && <small>Default</small>}
-                                {option.id === shown?.id && (
-                                  <Check aria-hidden />
-                                )}
-                              </span>
-                              {row.description && (
-                                <small>{row.description}</small>
-                              )}
-                            </RadioGroup.Item>
-                          );
-                        })
-                      )}
-                    </RadioGroup.Root>
-                    {more > 0 && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        onClick={() => setAll(true)}
+                      );
+                    })}
+                  </RadioGroup.Root>
+                )
+              ) : (
+                <div className="chat-picker-models">
+                  <RadioGroup.Root
+                    className="chat-picker-model-list"
+                    aria-label="Models"
+                    value={shown?.id ?? OWN}
+                    onValueChange={onModel}
+                    disabled={!changeable}
+                  >
+                    {models.length === 0 ? (
+                      <RadioGroup.Item
+                        value={OWN}
+                        className="chat-picker-model"
                       >
-                        More models ({more})
-                      </Button>
+                        <span className="chat-picker-model-name">Default</span>
+                        <span className="chat-picker-model-check" data-push="">
+                          <Check size={14} aria-hidden="true" />
+                        </span>
+                      </RadioGroup.Item>
+                    ) : (
+                      rows.map((option) => {
+                        const row = rowOf(option);
+                        return (
+                          <RadioGroup.Item
+                            key={option.id}
+                            value={option.id}
+                            disabled={!option.allowed}
+                            className="chat-picker-model"
+                          >
+                            <span className="chat-picker-model-name">
+                              {row.name}
+                            </span>
+                            {row.tagged && (
+                              <span className="chat-picker-model-meta">
+                                Default
+                              </span>
+                            )}
+                            <span
+                              className="chat-picker-model-check"
+                              data-push={row.tagged ? undefined : ""}
+                            >
+                              {option.id === shown?.id ? (
+                                <Check size={14} aria-hidden="true" />
+                              ) : null}
+                            </span>
+                          </RadioGroup.Item>
+                        );
+                      })
                     )}
-                  </div>
-                )}
-                {(reason ?? note) && (
-                  <p className="chat-picker-note">{reason ?? note}</p>
-                )}
-              </>
-            )}
+                  </RadioGroup.Root>
+                  {models.length === 0 && (
+                    <p className="chat-picker-empty-note">
+                      {empty ?? `${harness?.name ?? "It"} chooses its model.`}
+                    </p>
+                  )}
+                  {(more > 0 || (all && total > SHORT_LIST)) && (
+                    <button
+                      type="button"
+                      className="chat-picker-more"
+                      aria-expanded={all}
+                      onClick={() => setAll((prev) => !prev)}
+                    >
+                      <span>
+                        {all ? "Fewer models" : `More models (${more})`}
+                      </span>
+                      <ChevronRight
+                        size={14}
+                        className="chat-picker-more-chev"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
+
+          {!showingNotice && (
+            <EffortSlider
+              stops={effortStops}
+              value={effortId ?? OWN}
+              onValueChange={(next) => onEffort(next === OWN ? null : next)}
+              disabled={!changeable}
+              loading={loading}
+            />
+          )}
+
+          {showFooter && (
+            <div className="chat-picker-footer">
+              <span
+                className="chat-picker-footer-text"
+                data-tone={
+                  footerLeftTone === "healthy" ? undefined : footerLeftTone
+                }
+              >
+                {showFooterUsageDot &&
+                  (usageSummary?.tone === "limit" ? (
+                    <span
+                      className="chat-picker-footer-dot"
+                      data-tone="limit"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <StatusDot tone="attention" size={6} />
+                  ))}
+                <span>{footerText}</span>
+              </span>
+              {stale && formattedVersion ? (
+                <span className="chat-picker-footer-version">
+                  {formattedVersion}
+                </span>
+              ) : showUsageLink ? (
+                <button
+                  type="button"
+                  className="chat-picker-usage-link"
+                  onClick={() => {
+                    changeOpen(false);
+                    onViewUsage?.();
+                  }}
+                >
+                  <span>Usage</span>
+                  <ChevronRight size={12} aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+          )}
         </div>
       </PopoverContent>
     </Popover>
@@ -973,6 +1363,14 @@ export function NewChatControls({
   inputRef,
   openers,
   shortcutActive = true,
+  catalogsByHarness,
+  onSelectHarnessModel,
+  stale = false,
+  catalogVersion,
+  onRefresh,
+  refreshing = false,
+  usageSummary,
+  onViewUsage,
 }: {
   harnesses: HarnessStatus[];
   harnessId: string | null;
@@ -986,6 +1384,15 @@ export function NewChatControls({
   inputRef: RefObject<HTMLTextAreaElement | null>;
   openers: PickerOpeners;
   shortcutActive?: boolean | undefined;
+  catalogsByHarness?: ReadonlyMap<string, HarnessOptions | null> | undefined;
+  onSelectHarnessModel?:
+    ((harnessId: string, modelId: string) => void) | undefined;
+  stale?: boolean | undefined;
+  catalogVersion?: string | null | undefined;
+  onRefresh?: (() => void) | undefined;
+  refreshing?: boolean | undefined;
+  usageSummary?: PickerUsageSummary | null | undefined;
+  onViewUsage?: (() => void) | undefined;
 }) {
   if (!harnessId) return <CheckingHarnesses />;
   const harness = harnesses.find((item) => item.id === harnessId);
@@ -1017,6 +1424,14 @@ export function NewChatControls({
         onOpenChange={onOpenChange}
         inputRef={inputRef}
         openFromComposer={openers.model}
+        catalogsByHarness={catalogsByHarness}
+        onSelectHarnessModel={onSelectHarnessModel}
+        stale={stale}
+        catalogVersion={catalogVersion}
+        onRefresh={onRefresh}
+        refreshing={refreshing}
+        usageSummary={usageSummary}
+        onViewUsage={onViewUsage}
       />
       {permission?.changeable && (
         <PermissionPicker
