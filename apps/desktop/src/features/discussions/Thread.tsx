@@ -112,6 +112,7 @@ export function Thread({
   const [reply, setReply] = useKept(`reply:${id}`, "");
   // The person chose to answer a discussion whose Chat is not on this computer.
   const [continued, setContinued] = useKept(`continue:${id}`, "");
+  const [changeShown, setChangeShown] = useState(false);
   const { requestChat } = useChatRequests();
   const agents = useAgents() ?? [];
   const changed = state.state === "ambiguous" || state.state === "missing";
@@ -261,6 +262,34 @@ export function Thread({
   );
   const answered = new Set(shown.map((entry) => entry.id));
 
+  const hasResults = changeShown || discussion.outcomes.length > 0;
+  // A continuing message draws no author line to hold the menu.
+  let menuAt = shown.length - 1;
+  while (
+    menuAt > 0 &&
+    continuesOwn(shown[menuAt]!, shown[menuAt - 1], requests)
+  )
+    menuAt -= 1;
+  const menu = !readOnly && (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <IconButton label="More actions" size="icon-control">
+          <DesktopIcon name="Ellipsis" />
+        </IconButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem onSelect={() => setCreating(true)}>
+          Create ticket
+        </DropdownMenuItem>
+        {chrome.all && (
+          <DropdownMenuItem onSelect={chrome.all}>
+            All discussions
+          </DropdownMenuItem>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
   const composer = (
     <AskComposer
       keptKey={id}
@@ -390,6 +419,8 @@ export function Thread({
             previous={shown[index - 1]}
             requests={requests}
             agents={agents}
+            // With no result row to stand beside, the menu is the message's.
+            actions={!hasResults && index === menuAt ? menu : null}
           >
             {requests
               .filter((request) => request.answer_entry_id === entry.id)
@@ -444,27 +475,10 @@ export function Thread({
           reloadKey={reloadKey}
           readOnly={readOnly}
           onRecorded={onSaved}
+          onShown={setChangeShown}
         />
         <Outcomes outcomes={discussion.outcomes} onOpenTicket={onOpenTicket} />
-        {!readOnly && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <IconButton label="More actions" size="icon-control">
-                <DesktopIcon name="Ellipsis" />
-              </IconButton>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => setCreating(true)}>
-                Create ticket
-              </DropdownMenuItem>
-              {chrome.all && (
-                <DropdownMenuItem onSelect={chrome.all}>
-                  All discussions
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
+        {hasResults && menu}
       </div>
       {creating && !readOnly && (
         <CreateTicketForm
@@ -514,17 +528,33 @@ function mentioned(words: string, agents: Agent[]): ReactNode {
   );
 }
 
+/** A question put to an Agent right after one's own words continues them. */
+function continuesOwn(
+  entry: DiscussionEntry,
+  previous: DiscussionEntry | undefined,
+  requests: AgentRequest[],
+) {
+  return (
+    requests.some((request) => request.question_entry_id === entry.id) &&
+    previous !== undefined &&
+    !previous.editing_agent &&
+    !requests.some((request) => request.answer_entry_id === previous.id)
+  );
+}
+
 function Message({
   entry,
   previous,
   requests,
   agents,
+  actions,
   children,
 }: {
   entry: DiscussionEntry;
   previous: DiscussionEntry | undefined;
   requests: AgentRequest[];
   agents: Agent[];
+  actions?: ReactNode;
   children?: ReactNode;
 }) {
   const question = requests.find(
@@ -556,12 +586,7 @@ function Message({
   const typed =
     handle !== null &&
     new RegExp(`(^|\\s)@${handle}(?![\\p{L}\\p{N}_-])`, "iu").test(entry.body);
-  // A question put to an Agent right after one's own words continues them.
-  const continues =
-    question !== undefined &&
-    previous !== undefined &&
-    !previous.editing_agent &&
-    !requests.some((request) => request.answer_entry_id === previous.id);
+  const continues = continuesOwn(entry, previous, requests);
 
   return (
     <li className="discussion-message" data-continues={continues || undefined}>
@@ -579,6 +604,7 @@ function Message({
         {author?.handle && (
           <span className="discussion-muted">@{author.handle}</span>
         )}
+        {actions}
         <Tooltip content={formatDateTime(entry.created_at)}>
           <time dateTime={entry.created_at}>{when(entry.created_at)}</time>
         </Tooltip>

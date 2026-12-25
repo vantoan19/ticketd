@@ -1,4 +1,5 @@
 /** The panel's frame and the quote a discussion is on, shared by each of its views. */
+import { Button } from "@/components/ui/button";
 import type { ReactNode } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
@@ -26,6 +27,18 @@ export function PanelShell({
   return (
     <>
       <header className="discussion-bar">
+        {/* Shown only where the panel lies over its source. */}
+        <span className="discussion-source-back">
+          <Button
+            type="button"
+            variant="ghost-foreground"
+            size="control"
+            onClick={chrome.onClose}
+          >
+            <DesktopIcon name="ArrowLeft" />
+            Source
+          </Button>
+        </span>
         {chrome.back}
         <h2>Discussion</h2>
         <div className="discussion-bar-actions">
