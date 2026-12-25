@@ -443,7 +443,7 @@ test("a place on another page of the bundle is opened there, then outlined", asy
     ),
   );
   send(next, { type: "anchor-shown", requestId: 1, found: true });
-  expect(shown).toHaveBeenCalledWith(true);
+  expect(shown).toHaveBeenCalledWith(true, undefined);
 });
 
 test("a place on a page the bundle no longer has is reported as not found", async () => {
