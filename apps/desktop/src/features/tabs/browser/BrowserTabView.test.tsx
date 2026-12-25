@@ -423,7 +423,7 @@ describe("BrowserTabView", () => {
 
   it("hides the native page behind the waiting line and counts each load from zero", async () => {
     vi.useFakeTimers();
-    const { client } = createMockBrowserClient();
+    const { client, emit } = createMockBrowserClient();
     render(
       <TooltipProvider>
         <BrowserTabView
@@ -449,6 +449,24 @@ describe("BrowserTabView", () => {
     fireEvent.change(address, { target: { value: "other.example.com" } });
     await act(async () => {
       fireEvent.submit(address.closest("form")!);
+    });
+    expect(document.querySelector(".browser-wait")).toBeNull();
+    expect(client.setVisible).toHaveBeenLastCalledWith("browser-1", true);
+
+    // The site answers and goes on fetching its pictures: the page stays in view.
+    act(() =>
+      emit({
+        kind: "navigation-state",
+        tabId: "browser-1",
+        owner: OWNER,
+        url: "https://other.example.com/",
+        loading: true,
+        canGoBack: true,
+        canGoForward: false,
+      }),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
     });
     expect(document.querySelector(".browser-wait")).toBeNull();
     expect(client.setVisible).toHaveBeenLastCalledWith("browser-1", true);

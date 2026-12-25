@@ -238,6 +238,8 @@ export function BrowserTabView({
   const [loading, setLoading] = useState(hasInitialUrl);
   // Each new address, reload or history step starts the waiting count again.
   const [load, setLoad] = useState(0);
+  /** The load whose page has begun to arrive: it draws itself from here on. */
+  const [answered, setAnswered] = useState<number | null>(null);
   const waited = useLoadingSeconds(loading, load);
   const [canGoBack, setCanGoBack] = useState(false);
   const [canGoForward, setCanGoForward] = useState(false);
@@ -282,8 +284,14 @@ export function BrowserTabView({
   const initialUrlRef = useLatestRef(initialUrl);
   const openedRef = useLatestRef(opened);
   const loadErrorRef = useLatestRef(loadError);
-  // The native page covers HTML, so it steps aside for the waiting line.
-  const waiting = loading && loadError === null && waited >= SLOW_PAGE_SECONDS;
+  const loadRef = useLatestRef(load);
+  // The native page covers HTML, so it steps aside for the waiting line, but only
+  // until the site answers: a page still fetching its pictures stays in view.
+  const waiting =
+    loading &&
+    loadError === null &&
+    answered !== load &&
+    waited >= SLOW_PAGE_SECONDS;
   const coveredRef = useLatestRef(waiting || loadError !== null);
   const editingUrlRef = useLatestRef(editingUrl);
   const onOpenNewTabRef = useLatestRef(onOpenNewTab);
@@ -516,6 +524,7 @@ export function BrowserTabView({
         case "navigation-state": {
           if (event.tabId !== tabId) return;
           setUrl(event.url);
+          setAnswered(loadRef.current);
           if (!editingUrlRef.current) {
             setDraftUrl(event.url);
           }

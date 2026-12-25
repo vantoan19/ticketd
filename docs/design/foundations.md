@@ -9,7 +9,7 @@ Canonical hex, pixel, shadow, and spring definitions live in [`apps/desktop/src/
 - **Approved deviations from the Vercel reference:**
   - The sidebar is 260px wide. Its rows are 30px high with a 1px gap, in 14px/20px Geist ink at weight 400, current or not. Group labels (`Projects`, `Plans`, `Context`) are 14px/20px secondary text. Counts are 13px/18px secondary text, search hints 12px, and icons use `--icon-foreground`.
   - Single-status views (e.g. `Ready` or a single-status filter) omit status group headers and render a one-line caption under the pane title.
-  - Tag pills carry a shadow-boundary ring (`--shadow-border-base`) so they remain distinct in dark mode; links use `--link-foreground`.
+  - Tag pills carry a shadow-boundary ring (`--shadow-border-base`) so they remain distinct in dark mode; links use `--link-foreground`, and a link inside reading text or a form the quieter `--quiet-link-foreground`.
   - Selected option tiles use a 2px edge rather than a fill change.
   - The unlinked project choice is always labeled **"No project"** (never "None" or "Unassigned").
 
@@ -68,7 +68,7 @@ Canonical hex, pixel, shadow, and spring definitions live in [`apps/desktop/src/
 
 - **Shadow-based boundaries:** Use shadow rings (`--shadow-border-base`, `--shadow-card`, `--shadow-card-lift`, `--shadow-tray`, `--shadow-sheet`, `--shadow-sheet-hover`, `--shadow-paper-button`, `--shadow-menu`, `--shadow-large`, `--shadow-modal`) instead of stacking CSS borders with matching shadows. Every portaled overlay must declare an explicit opaque background and foreground (`--popover` or `--surface`), and no stylesheet may strip an overlay's shadow.
 - **Quiet overlay scrollbars (`.q-scroll`):** Opt scrolling panes into `.q-scroll` so the thumb stays transparent at rest (`--scrollbar-thumb-idle`) and reveals only on container hover, `.is-scrolling` (`--scrollbar-thumb-hover`), or direct thumb hover (`--scrollbar-thumb-active`). Implement `.q-scroll` using `::-webkit-scrollbar*` rules only — never set `scrollbar-width` or `scrollbar-color`, which turn custom WebKit scrollbars off in Chromium.
-- **Outline-only focus.** Use `--focus-outline-width` with `--ring` and the matching offset. Use `--focus-outline-inset` for scrolling rows and `--focus-field-outline-width` with `--input-focus` for fields. Preserve elevation on pointer focus and keep system-visible outlines under forced colors. The retired `--focus-ring` treatment retains its two-layer shadow value for compatibility reads.
+- **Outline-only focus.** Use `--focus-outline-width` with `--ring` and the matching offset. Use `--focus-outline-inset` for scrolling rows and `--focus-field-outline-width` with `--input-focus` for fields. The Chat message box marks focus with its caret and a stronger `--control-boundary` edge instead. Preserve elevation on pointer focus and keep system-visible outlines under forced colors. The retired `--focus-ring` treatment retains its two-layer shadow value for compatibility reads.
 
 ## Tag appearance, groups, and icons
 

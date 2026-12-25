@@ -223,6 +223,8 @@
   --input-focus: var(--ring);
   --interactive: #0072f5;
   --link-foreground: #005fcc;
+  /* A link inside reading text or a form, quieter than a link on its own. */
+  --quiet-link-foreground: #3368c6;
   --destructive: #991b1b;
   /* The red of the Windows close button, which the in-app title bar repeats. */
   --window-close: #c42b1c;
@@ -596,6 +598,7 @@
   --tooltip: #2e2e2e;
   --tooltip-foreground: #f5f5f5;
   --link-foreground: #58b4ff;
+  --quiet-link-foreground: #83b3ff;
   --recessed: var(--well);
   --segmented-track: var(--recessed);
   --segmented-thumb: #424242;
@@ -5477,7 +5480,7 @@ kbd,
   .document-body
   :is(.markdown-document, .rich-document)
   .ui-record-link {
-  color: var(--link-foreground);
+  color: var(--quiet-link-foreground);
   text-decoration: underline;
   text-underline-offset: 3px;
   text-decoration-thickness: 1px;
