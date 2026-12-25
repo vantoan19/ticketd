@@ -51,7 +51,14 @@ export function Overview({
   const working =
     queued.length > 0 || items.some((item) => item.group === "working");
   const running = working
-    ? items.filter((item) => item.group === "working" || item.group === "needs")
+    ? items
+        .filter((item) => item.group === "working" || item.group === "needs")
+        // What waits on the person first, then the longest running.
+        .sort(
+          (left, right) =>
+            Number(right.group === "needs") - Number(left.group === "needs") ||
+            left.at.localeCompare(right.at),
+        )
     : [];
   const recent = items
     .filter((item) => item.group !== "waiting" && !running.includes(item))
@@ -117,107 +124,114 @@ export function Overview({
         />
       }
     >
-      <AgentIdentity agent={agent} />
-      {agent.description && <p className="agent-job">{agent.description}</p>}
-      <Button size="compact" onClick={chat}>
-        <DesktopIcon name="MessageCircle" data-icon="inline-start" />
-        Start Chat
-      </Button>
+      <div>
+        <AgentIdentity agent={agent} />
+        {agent.description && <p className="agent-job">{agent.description}</p>}
+        <Button size="compact" onClick={chat}>
+          <DesktopIcon name="MessageCircle" data-icon="inline-start" />
+          Start Chat
+        </Button>
 
-      {running.length + queued.length > 0 && (
-        <section className="agent-now" aria-label="Working on">
-          <div className="agent-section-head">
-            <h2>
-              Working on <span>{running.length}</span>
-            </h2>
-          </div>
-          <ul>
-            {(all ? running : running.slice(0, RUNNING)).map((item) => (
-              <RunningRow
-                key={item.chatId}
-                item={item}
-                clock={now}
-                onOpen={() => openItem(item)}
-              />
-            ))}
-          </ul>
-          {!all && running.length > RUNNING && (
-            <div className="agent-more-rows">
+        {running.length + queued.length > 0 && (
+          <section className="agent-now" aria-label="Working on">
+            <div className="agent-section-head">
+              <h2>
+                Working on <span>{running.length}</span>
+              </h2>
+            </div>
+            <ul>
+              {(all ? running : running.slice(0, RUNNING)).map((item) => (
+                <RunningRow
+                  key={item.chatId}
+                  item={item}
+                  clock={now}
+                  onOpen={() => openItem(item)}
+                />
+              ))}
+            </ul>
+            {!all && running.length > RUNNING && (
+              <div className="agent-more-rows">
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  onClick={() => setAll(true)}
+                >
+                  Show {running.length - RUNNING} more
+                </Button>
+              </div>
+            )}
+            {queued.length > 0 && (
+              <details className="agent-waiting">
+                <summary>
+                  Waiting <span>{queued.length}</span>
+                  <span>The next one starts when one finishes</span>
+                  <DesktopIcon name="ChevronRight" size={14} />
+                </summary>
+                <ul>
+                  {queued.map((item) => (
+                    <RunningRow
+                      key={item.work?.request.id ?? item.chatId}
+                      item={item}
+                      onOpen={() => openItem(item)}
+                    />
+                  ))}
+                </ul>
+              </details>
+            )}
+          </section>
+        )}
+
+        {running.length + queued.length === 0 && (
+          <section
+            className="agent-ideas"
+            aria-label={`Try with ${agent.name}`}
+          >
+            <h2>Try with {agent.name}</h2>
+            <div>
+              {AGENT_IDEAS.map((idea) => (
+                <Button
+                  key={idea.label}
+                  variant="secondary"
+                  size="compact"
+                  onClick={() => offer(idea)}
+                >
+                  <DesktopIcon name={idea.icon} data-icon="inline-start" />
+                  {idea.label}
+                  <DesktopIcon name="ArrowUpRight" data-icon="inline-end" />
+                </Button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {recent.length > 0 && (
+          <>
+            <div className="agent-section-head">
+              <h2>Recent work</h2>
               <Button
                 variant="ghost"
                 size="compact"
-                onClick={() => setAll(true)}
+                onClick={() => go({ page: "requests", agentId: agent.id })}
               >
-                Show {running.length - RUNNING} more
+                View all
+                <DesktopIcon name="ArrowRight" data-icon="inline-end" />
               </Button>
             </div>
-          )}
-          {queued.length > 0 && (
-            <details className="agent-waiting">
-              <summary>
-                Waiting <span>{queued.length}</span>
-                <span>The next one starts when one finishes</span>
-                <DesktopIcon name="ChevronRight" size={14} />
-              </summary>
-              <ul>
-                {queued.map((item) => (
-                  <RunningRow
-                    key={item.work?.request.id ?? item.chatId}
-                    item={item}
-                    onOpen={() => openItem(item)}
-                  />
-                ))}
-              </ul>
-            </details>
-          )}
-        </section>
-      )}
-
-      <section className="agent-ideas" aria-label={`Try with ${agent.name}`}>
-        <h2>Try with {agent.name}</h2>
-        <div>
-          {AGENT_IDEAS.map((idea) => (
-            <Button
-              key={idea.label}
-              variant="secondary"
-              size="compact"
-              onClick={() => offer(idea)}
-            >
-              <DesktopIcon name={idea.icon} data-icon="inline-start" />
-              {idea.label}
-              <DesktopIcon name="ArrowUpRight" data-icon="inline-end" />
-            </Button>
-          ))}
-        </div>
-      </section>
-
-      {recent.length > 0 && (
-        <>
-          <div className="agent-section-head">
-            <h2>Recent work</h2>
-            <Button
-              variant="ghost"
-              size="compact"
-              onClick={() => go({ page: "requests", agentId: agent.id })}
-            >
-              View all
-              <DesktopIcon name="ArrowRight" data-icon="inline-end" />
-            </Button>
-          </div>
-          <ul className="agent-recents" aria-label="Recent work">
-            {recent.map((item) => (
-              <RecentRow
-                key={item.chatId}
-                lead={<DesktopIcon name={workIcon(item)} size={18} />}
-                title={item.title}
-                line={aboutLine(item)}
-                item={item}
-                onOpen={() => openItem(item)}
-              />
-            ))}
-          </ul>
-        </>
-      )}
+            <ul className="agent-recents" aria-label="Recent work">
+              {recent.map((item) => (
+                <RecentRow
+                  key={item.chatId}
+                  lead={<DesktopIcon name={workIcon(item)} size={18} />}
+                  title={item.title}
+                  line={aboutLine(item)}
+                  item={item}
+                  onOpen={() => openItem(item)}
+                />
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
     </AgentPage>
   );
 }

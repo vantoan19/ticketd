@@ -343,7 +343,7 @@
   min-width: 0;
 }
 .agent-row-identity strong {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   max-width: 100%;
   font-size: var(--text-row);
   font-weight: 500;
@@ -699,13 +699,18 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
+.agent-request-detail .agent-column {
+  display: block;
+}
+.agent-request-detail .agent-request-back + * {
+  margin-left: -8px;
+}
 .agent-request-detail h1 {
   margin: 8px 0 16px;
   overflow-wrap: anywhere;
   font-size: var(--text-title);
   font-weight: 500;
   line-height: var(--text-title-line);
-  letter-spacing: -0.02em;
 }
 .agent-request-quote {
   display: flex;
