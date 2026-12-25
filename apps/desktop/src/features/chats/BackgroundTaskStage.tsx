@@ -14,8 +14,8 @@ import {
   LoaderCircle,
   Square,
   Unplug,
-  WrapText,
-} from "@/features/chats/icons";
+  TextWrap,
+} from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
@@ -263,7 +263,7 @@ function TaskLog({
             aria-pressed={wrap}
             onClick={() => setWrap(!wrap)}
           >
-            <WrapText aria-hidden />
+            <TextWrap aria-hidden />
             <span className="task-log-label">Wrap</span>
           </Button>
           <Button

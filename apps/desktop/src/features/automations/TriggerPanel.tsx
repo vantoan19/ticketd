@@ -8,7 +8,7 @@ import {
   Link2,
   Tag,
   X,
-} from "lucide-react";
+} from "@/lib/icons";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { Button } from "@/components/ui/button";
 import {

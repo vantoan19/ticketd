@@ -6,7 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Check, Trash2 } from "lucide-react";
+import { Check, Trash2 } from "@/lib/icons";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   Alert,

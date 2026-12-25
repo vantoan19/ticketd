@@ -1,4 +1,4 @@
-import { SquareTerminal } from "@/features/chats/icons";
+import { SquareTerminal } from "@/lib/icons";
 import { cn } from "cn";
 import { useHarnessCatalog } from "./harness-catalog";
 

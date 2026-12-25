@@ -15,7 +15,7 @@ import {
   LoaderCircle,
   Shield,
   ShieldOff,
-} from "@/features/chats/icons";
+} from "@/lib/icons";
 import { RadioGroup } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import {

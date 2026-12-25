@@ -1,9 +1,4 @@
-import {
-  ArrowUp,
-  ChevronDown,
-  CornerUpRight,
-  ListPlus,
-} from "@/features/chats/icons";
+import { ArrowUp, ChevronDown, CornerUpRight, ListPlus } from "@/lib/icons";
 import { useRef } from "react";
 import { Button } from "@/components/ui/button";
 import {

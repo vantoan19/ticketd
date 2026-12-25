@@ -16,7 +16,7 @@ import {
   Play,
   Trash2,
   Unlink,
-} from "lucide-react";
+} from "@/lib/icons";
 import {
   Alert,
   AlertActions,

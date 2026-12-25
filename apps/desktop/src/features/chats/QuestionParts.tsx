@@ -1,7 +1,7 @@
 import { useEffect, useRef, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
 import type { RequestPart } from "@/features/chats/client";
-import { Check } from "@/features/chats/icons";
+import { Check } from "@/lib/icons";
 import type { PartDraft, PartsDraft } from "@/features/chats/question-drafts";
 import {
   openPart,

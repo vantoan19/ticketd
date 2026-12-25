@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Bot } from "@/features/chats/icons";
+import { Bot } from "@/lib/icons";
 
 const AGENTS = /^(\d+) (?:sub-)?agents?$/;
 

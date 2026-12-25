@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ExternalLink, Unlink } from "lucide-react";
+import { ExternalLink, Unlink } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { ChoiceTile, ChoiceTiles } from "@/components/ui/choice-tiles";
 import { DesktopIcon } from "@/components/ui/desktop-icon";

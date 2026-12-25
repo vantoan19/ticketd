@@ -22,7 +22,7 @@ import {
   LoaderCircle,
   Trash2,
   UserRound,
-} from "@/features/chats/icons";
+} from "@/lib/icons";
 import {
   Alert,
   AlertActions,

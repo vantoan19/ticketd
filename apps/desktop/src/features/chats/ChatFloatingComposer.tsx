@@ -8,7 +8,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { UserRound } from "@/features/chats/icons";
+import { UserRound } from "@/lib/icons";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { ContextCount } from "@/features/chats/ChatContext";
 import { Composer } from "@/features/chats/Composer";

@@ -17,7 +17,7 @@ import {
   type Ref,
   type RefObject,
 } from "react";
-import { WrapText } from "lucide-react";
+import { TextWrap } from "@/lib/icons";
 import { CsvSheet } from "./CsvSheet";
 import { parseCsv } from "./csv-table";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -818,7 +818,7 @@ function ViewBarFind({
           aria-keyshortcuts="W"
           onClick={onWrap}
         >
-          <WrapText aria-hidden="true" />
+          <TextWrap aria-hidden="true" />
           Wrap lines
         </Button>
       </ViewBarGroup>

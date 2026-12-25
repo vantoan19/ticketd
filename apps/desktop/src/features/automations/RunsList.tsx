@@ -2,7 +2,7 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Item } from "@/components/ui/item";
-import { ArrowUpRight, Copy, History } from "lucide-react";
+import { ArrowUpRight, Copy, History } from "@/lib/icons";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { useCopyText } from "@/components/ui/use-copy-text";

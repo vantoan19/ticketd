@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
-import { ArrowUpRight, MessageSquare, Paperclip } from "lucide-react";
+import { ArrowUpRight, MessageSquare, Paperclip } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
 import { Disclosure } from "@/components/ui/disclosure";

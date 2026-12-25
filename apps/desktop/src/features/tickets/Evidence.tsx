@@ -22,7 +22,7 @@ import {
   MoreHorizontal,
   Pencil,
   Trash2,
-} from "lucide-react";
+} from "@/lib/icons";
 import { EvidenceEditor } from "./EvidenceEditor";
 import { useEvidenceDraft } from "./use-evidence-draft";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";

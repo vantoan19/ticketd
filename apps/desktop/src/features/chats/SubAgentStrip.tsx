@@ -6,12 +6,7 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
-import {
-  ChevronRight,
-  ChevronUp,
-  LoaderCircle,
-  Square,
-} from "@/features/chats/icons";
+import { ChevronRight, ChevronUp, LoaderCircle, Square } from "@/lib/icons";
 import { CrossfadeText } from "@/components/ui/motion";
 import { IconButton } from "@/components/ui/icon-button";
 import {

@@ -8,7 +8,7 @@ import {
   Tag,
   Tags,
   X,
-} from "lucide-react";
+} from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { ChoiceList, type Choice } from "@/components/ui/choice-list";
 import { FilterChip } from "@/components/ui/badge";

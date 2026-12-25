@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type Viewport } from "@xyflow/react";
-import { Unlink } from "lucide-react";
+import { Unlink } from "@/lib/icons";
 import "@xyflow/react/dist/style.css";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";

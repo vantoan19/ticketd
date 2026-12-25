@@ -35,7 +35,7 @@ import {
 } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { preserveNewerFocus } from "@/components/ui/use-focus-return";
-import { Circle, Folder, Tag, Bell, Layers as PlanIcon } from "lucide-react";
+import { Bell, Circle, Folder, Layers as PlanIcon, Tag } from "@/lib/icons";
 import { type BrowseTicket, type Project } from "@/lib/api/client";
 import { useTicketCommands } from "./use-ticket-commands";
 import {

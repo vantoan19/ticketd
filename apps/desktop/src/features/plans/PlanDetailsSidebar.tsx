@@ -1,4 +1,4 @@
-import { ListPlus, MessagesSquare } from "lucide-react";
+import { ListPlus, MessagesSquare } from "@/lib/icons";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useContext, useMemo, useState, type ReactNode } from "react";
 import { DocumentNavigation } from "@/features/documents/navigation";

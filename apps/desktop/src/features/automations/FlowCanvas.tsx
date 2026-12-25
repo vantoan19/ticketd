@@ -35,7 +35,7 @@ import {
   Split,
   SquarePen,
   Tag,
-} from "lucide-react";
+} from "@/lib/icons";
 import "@xyflow/react/dist/style.css";
 import {
   DropdownMenu,

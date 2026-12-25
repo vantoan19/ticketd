@@ -1,11 +1,5 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import {
-  Check,
-  Folder,
-  FolderOpen,
-  FolderPlus,
-  GitBranch,
-} from "@/features/chats/icons";
+import { Check, Folder, FolderOpen, FolderPlus, GitBranch } from "@/lib/icons";
 import {
   DropdownMenuGroup,
   DropdownMenuItem,

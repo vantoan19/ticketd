@@ -7,7 +7,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { History } from "lucide-react";
+import { History } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { EmptyState } from "@/components/ui/empty-state";

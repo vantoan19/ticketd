@@ -9,7 +9,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { ArchiveRestore } from "lucide-react";
+import { ArchiveRestore } from "@/lib/icons";
 import { shortcutLabel } from "@/lib/shortcuts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

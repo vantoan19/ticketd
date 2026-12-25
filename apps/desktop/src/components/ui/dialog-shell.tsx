@@ -5,7 +5,8 @@ import {
   type RefObject,
   type KeyboardEventHandler,
 } from "react";
-import { FilePlus2, type LucideIcon } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { FilePlus2 } from "@/lib/icons";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { IconButton } from "@/components/ui/icon-button";

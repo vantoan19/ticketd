@@ -8,7 +8,7 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
-import { X } from "lucide-react";
+import { X } from "@/lib/icons";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

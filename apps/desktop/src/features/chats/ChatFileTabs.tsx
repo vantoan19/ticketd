@@ -15,7 +15,7 @@ import {
   LoaderCircle,
   Terminal,
   X,
-} from "@/features/chats/icons";
+} from "@/lib/icons";
 import { Tabs } from "radix-ui";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";

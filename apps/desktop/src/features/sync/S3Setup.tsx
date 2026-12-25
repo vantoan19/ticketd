@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDown } from "@/lib/icons";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   Alert,
@@ -516,7 +516,7 @@ function BucketField({
           disabled={busy}
           onClick={onList}
         >
-          <ChevronDownIcon />
+          <ChevronDown />
         </IconButton>
       )}
     </div>

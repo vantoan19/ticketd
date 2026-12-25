@@ -7,7 +7,7 @@ import {
 } from "react";
 import { m } from "motion/react";
 import { Presence } from "@/components/ui/motion";
-import { Folder } from "lucide-react";
+import { Folder } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Count } from "@/components/ui/count";

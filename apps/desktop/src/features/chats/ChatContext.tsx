@@ -18,7 +18,7 @@ import {
   FolderX,
   GitBranch,
   Layers,
-} from "@/features/chats/icons";
+} from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";

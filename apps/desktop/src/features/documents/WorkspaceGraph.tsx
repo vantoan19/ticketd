@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/graph-kit";
 import { Reference } from "@/components/ui/reference";
 import { SearchInput } from "@/components/ui/search-input";
-import { Network, SearchX } from "lucide-react";
+import { Network, SearchX } from "@/lib/icons";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Viewport } from "@xyflow/react";
 import { ContextGraphCanvas } from "./ContextGraphCanvas";

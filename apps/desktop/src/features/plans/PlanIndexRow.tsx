@@ -1,5 +1,5 @@
 import { useId, type ReactNode } from "react";
-import { Layers } from "lucide-react";
+import { Layers } from "@/lib/icons";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { Card, CardFooter } from "@/components/ui/card";

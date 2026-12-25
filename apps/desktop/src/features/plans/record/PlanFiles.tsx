@@ -8,7 +8,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { FileText, MoreHorizontal, Paperclip, Unlink } from "lucide-react";
+import { FileText, MoreHorizontal, Paperclip, Unlink } from "@/lib/icons";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";

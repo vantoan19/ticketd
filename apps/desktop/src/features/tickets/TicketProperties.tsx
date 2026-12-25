@@ -18,7 +18,8 @@ import {
   type ReactNode,
 } from "react";
 import { ChoiceList, type Choice } from "@/components/ui/choice-list";
-import { Folder, Layers, type LucideIcon } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { Folder, Layers } from "@/lib/icons";
 import { SourceRail } from "./SourceRail";
 import {
   duplicateTargetText,

@@ -8,7 +8,7 @@ import {
   Pencil,
   Unlink,
   X,
-} from "lucide-react";
+} from "@/lib/icons";
 import {
   ContextMenuItem,
   ContextMenuSeparator,

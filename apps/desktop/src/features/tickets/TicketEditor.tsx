@@ -1,4 +1,4 @@
-import { Check, LoaderCircle, Circle } from "lucide-react";
+import { Check, Circle, LoaderCircle } from "@/lib/icons";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { ticketDraftKey } from "./ticket-draft";
 import { TITLE_MAX_LENGTH } from "@/lib/limits";

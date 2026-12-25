@@ -8,7 +8,7 @@ import {
 } from "react";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { PlanEmptyState } from "../PlanEmptyState";
-import { Plus } from "lucide-react";
+import { Plus } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Skeleton } from "@/components/ui/skeleton";

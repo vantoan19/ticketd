@@ -10,7 +10,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronUp } from "@/lib/icons";
 import type { Evidence } from "@/lib/api/client";
 import { plural } from "@/lib/format";
 import { evidenceIcons } from "./evidence-model";

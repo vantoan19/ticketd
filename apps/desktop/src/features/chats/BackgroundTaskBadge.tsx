@@ -1,4 +1,4 @@
-import { ChevronRight } from "@/features/chats/icons";
+import { ChevronRight } from "@/lib/icons";
 import { useNow } from "./use-now";
 import {
   isOutcome,

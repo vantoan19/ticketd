@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type RefObject } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight } from "@/lib/icons";
 import { RefreshCw } from "@/features/settings/icons";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";

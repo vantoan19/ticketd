@@ -1,13 +1,7 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal, type ITheme, type ITerminalOptions } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import {
-  ArrowDown,
-  CircleAlert,
-  EyeOff,
-  Folder,
-  RotateCw,
-} from "@/features/tabs/icons";
+import { ArrowDown, CircleAlert, EyeOff, Folder, RotateCw } from "@/lib/icons";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureDetails } from "@/components/ui/failure-alert";

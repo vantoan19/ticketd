@@ -25,7 +25,7 @@ import {
   Layers,
   LoaderCircle,
   X,
-} from "@/features/chats/icons";
+} from "@/lib/icons";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";

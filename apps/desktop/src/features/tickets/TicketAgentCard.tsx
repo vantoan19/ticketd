@@ -8,7 +8,7 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
-import { ArrowUpRight, History, LoaderCircle, X } from "lucide-react";
+import { ArrowUpRight, History, LoaderCircle, X } from "@/lib/icons";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";

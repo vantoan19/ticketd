@@ -7,7 +7,7 @@ import {
   RotateCw,
   TriangleAlert,
   X,
-} from "@/features/tabs/icons";
+} from "@/lib/icons";
 import {
   useCallback,
   useEffect,

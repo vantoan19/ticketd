@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Check, Copy, PanelTopOpen, WrapText } from "@/features/chats/icons";
+import { Check, Copy, PanelTopOpen, TextWrap } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import type { ChatOutput } from "./chat-file-tabs";
 import { IconButton } from "@/components/ui/icon-button";
@@ -68,7 +68,7 @@ export function OutputBox({
             aria-pressed={wrap}
             onClick={() => setWrap(!wrap)}
           >
-            <WrapText data-icon="inline-start" aria-hidden /> Wrap
+            <TextWrap data-icon="inline-start" aria-hidden /> Wrap
           </Button>
         )}
         {long && onOpen && (

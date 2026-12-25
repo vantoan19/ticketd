@@ -132,6 +132,7 @@
   line-height: 20px;
 }
 .evidence-proof-tray .evidence-item-value {
+  font-variant-numeric: tabular-nums;
   color: var(--icon-positive);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);

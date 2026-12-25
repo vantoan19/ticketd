@@ -14,7 +14,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { type LucideIcon } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   readCaptureTextDraft,

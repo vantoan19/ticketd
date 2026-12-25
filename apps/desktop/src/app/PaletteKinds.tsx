@@ -1,6 +1,6 @@
 /** The palette's other kinds of result: Plans, Chats and Files, three rows each. */
 import { useContext, useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { LoaderCircle } from "@/lib/icons";
 import {
   CommandGroup,
   CommandItem,
@@ -204,7 +204,7 @@ export function FileResults({
         ))
       ) : (
         <div className="search-slow" role="status">
-          <Loader2 className="animate-spin" aria-hidden="true" />
+          <LoaderCircle className="animate-spin" aria-hidden="true" />
           Searching files…
         </div>
       )}

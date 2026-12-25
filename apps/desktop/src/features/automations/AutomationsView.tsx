@@ -16,7 +16,7 @@ import {
   History,
   Tag,
   Workflow,
-} from "lucide-react";
+} from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
 import { FailureState } from "@/components/ui/failure-alert";

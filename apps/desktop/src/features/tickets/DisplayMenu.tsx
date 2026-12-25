@@ -1,4 +1,4 @@
-import { Columns3, List } from "lucide-react";
+import { Columns3, List } from "@/lib/icons";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { PaneHeaderButton } from "@/components/ui/list-header";
 import {

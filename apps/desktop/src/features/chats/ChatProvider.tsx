@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Power } from "@/features/chats/icons";
+import { Power } from "@/lib/icons";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import {
   useChatClient,

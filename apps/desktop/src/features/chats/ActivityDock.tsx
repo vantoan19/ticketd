@@ -15,7 +15,6 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { MessageCircleQuestion } from "@/features/chats/icons";
 import {
   ArrowDown,
   ArrowUp,
@@ -25,11 +24,12 @@ import {
   CornerDownRight,
   CornerUpRight,
   LoaderCircle,
-  Pencil,
-  X,
+  MessageCircleQuestionMark,
   Paperclip,
+  Pencil,
   TriangleAlert,
-} from "@/features/chats/icons";
+  X,
+} from "@/lib/icons";
 import { Presence } from "@/components/ui/motion";
 import { Rise, Space } from "@/features/chats/arrivals";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
@@ -456,7 +456,7 @@ function Request({
       )}
     >
       {question ? (
-        <MessageCircleQuestion size={16} aria-hidden />
+        <MessageCircleQuestionMark size={16} aria-hidden />
       ) : compactApproval ? (
         <StatusDot tone="attention" size={6} />
       ) : (

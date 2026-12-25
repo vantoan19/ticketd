@@ -16,7 +16,7 @@ import {
   type CSSProperties,
 } from "react";
 import { m } from "motion/react";
-import { Loader2 } from "lucide-react";
+import { LoaderCircle } from "@/lib/icons";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
@@ -1324,7 +1324,7 @@ const BoardCard = memo(function BoardCard({
   const footerContext = useRef<HTMLSpanElement>(null);
   const saving = pending && (
     <span className="board-card-pending" role="status">
-      <Loader2 aria-hidden="true" className="animate-spin" />
+      <LoaderCircle aria-hidden="true" className="animate-spin" />
       Saving…
     </span>
   );
@@ -1453,7 +1453,7 @@ const BoardCard = memo(function BoardCard({
                       />
                     )}
                     {live === "working" ? (
-                      <Loader2
+                      <LoaderCircle
                         size={12}
                         className="chat-spin"
                         aria-hidden="true"

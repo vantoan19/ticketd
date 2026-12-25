@@ -19,7 +19,7 @@ import {
   CircleAlert,
   Maximize2,
   Minimize2,
-} from "lucide-react";
+} from "@/lib/icons";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";

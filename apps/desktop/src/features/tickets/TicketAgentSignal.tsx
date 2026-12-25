@@ -1,4 +1,4 @@
-import { ArrowUpRight, LoaderCircle } from "lucide-react";
+import { ArrowUpRight, LoaderCircle } from "@/lib/icons";
 import {
   DropdownMenu,
   DropdownMenuContent,

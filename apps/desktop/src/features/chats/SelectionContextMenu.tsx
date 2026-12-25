@@ -1,10 +1,5 @@
 import { useEffect, useRef } from "react";
-import {
-  Copy,
-  MessageSquarePlus,
-  Quote,
-  SquarePen,
-} from "@/features/chats/icons";
+import { Copy, MessageSquarePlus, Quote, SquarePen } from "@/lib/icons";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import {
   ContextMenuItem,

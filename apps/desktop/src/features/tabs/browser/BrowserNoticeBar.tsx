@@ -9,7 +9,7 @@ import {
   ScreenShareOff,
   ShieldQuestion,
   X,
-} from "@/features/tabs/icons";
+} from "@/lib/icons";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";

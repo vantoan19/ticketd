@@ -16,7 +16,7 @@ import {
   type ReactNode,
 } from "react";
 import { m, useIsPresent, type MotionStyle } from "motion/react";
-import { ChevronRight, Cloud, LoaderCircle } from "lucide-react";
+import { ChevronRight, Cloud, LoaderCircle } from "@/lib/icons";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { Item } from "@/components/ui/item";
@@ -998,12 +998,7 @@ function ContextIcon({ kind }: { kind: RowContextKind | "unlinked" }) {
   if (kind === "subticket")
     return <DesktopIcon name="CornerDownRight" size={14} />;
   if (kind === "plan") return <DesktopIcon name="Layers" size={14} />;
-  return (
-    <DesktopIcon
-      name={kind === "unlinked" ? "FolderDashed" : "Folder"}
-      size={14}
-    />
-  );
+  return <DesktopIcon name="Folder" size={14} />;
 }
 
 type RowFaceProps = {

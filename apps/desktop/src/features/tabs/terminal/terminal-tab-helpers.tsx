@@ -1,4 +1,4 @@
-import { Eye, EyeOff, Terminal, TriangleAlert } from "@/features/tabs/icons";
+import { Eye, EyeOff, Terminal, TriangleAlert } from "@/lib/icons";
 import { useMenuParts } from "@/components/ui/menu-parts";
 
 /**

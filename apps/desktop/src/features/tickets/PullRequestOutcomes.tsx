@@ -5,12 +5,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import {
-  ArrowUpRight,
-  CircleDashed,
-  CircleX,
-  LoaderCircle,
-} from "lucide-react";
+import { ArrowUpRight, CircleDashed, CircleX, LoaderCircle } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Disclosure } from "@/components/ui/disclosure";

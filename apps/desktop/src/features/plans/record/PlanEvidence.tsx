@@ -6,7 +6,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { Link2, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { Link2, MoreHorizontal, Pencil, Trash2 } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { EvidenceEditor } from "@/features/tickets/EvidenceEditor";

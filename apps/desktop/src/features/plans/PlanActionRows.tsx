@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ArchiveRestore, ArrowUpRight } from "lucide-react";
+import { ArchiveRestore, ArrowUpRight } from "@/lib/icons";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useMenuParts } from "@/components/ui/menu-parts";
 

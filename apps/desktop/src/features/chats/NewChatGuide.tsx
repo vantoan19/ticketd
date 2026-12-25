@@ -1,5 +1,5 @@
 import { useContext, useRef, useState, type RefObject } from "react";
-import { BookOpenText } from "@/features/chats/icons";
+import { BookOpenText } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import {
   Popover,

@@ -5,7 +5,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { CircleAlert } from "lucide-react";
+import { CircleAlert } from "@/lib/icons";
 import type { BrowseTicket, SourceCounts } from "@/lib/api/client";
 import { providerName, type RefreshReport } from "@/lib/api/sources";
 import { useSourceActivity } from "./source-activity";

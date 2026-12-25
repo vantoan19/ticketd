@@ -1,5 +1,5 @@
 import type { ComponentProps } from "react";
-import { CircleCheck, CircleMinus } from "lucide-react";
+import { CircleCheck, CircleMinus } from "@/lib/icons";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { DocumentEditor } from "@/features/documents/DocumentEditor";
 import type { Document } from "@/features/documents/api";

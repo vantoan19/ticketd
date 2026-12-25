@@ -9,7 +9,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { Bell, Check, X } from "lucide-react";
+import { Bell, Check, X } from "@/lib/icons";
 import { TicketTagPill, TicketTagsOverflowPopover } from "./TicketTagPill";
 import { useTicketTagDisplay } from "./ticket-tag-display";
 import { tagGlyph } from "@/features/settings/tags/tag-glyphs";

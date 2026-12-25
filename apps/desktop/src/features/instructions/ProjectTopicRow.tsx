@@ -1,4 +1,4 @@
-import { Plus, Replace } from "lucide-react";
+import { Plus, Replace } from "@/lib/icons";
 import type { Ref } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";

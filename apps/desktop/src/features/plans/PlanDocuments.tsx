@@ -13,7 +13,7 @@ import {
   Star,
   StarOff,
   Unlink,
-} from "lucide-react";
+} from "@/lib/icons";
 import {
   ContextMenuTarget,
   type ContextRing,

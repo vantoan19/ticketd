@@ -23,7 +23,7 @@ import {
   Search,
   PanelLeftClose,
   SquarePen,
-} from "@/features/chats/icons";
+} from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Reference } from "@/components/ui/reference";

@@ -6,16 +6,16 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { MessageCircleQuestion } from "@/features/chats/icons";
 import {
   CircleAlert,
   CircleCheck,
   CirclePause,
   CornerUpRight,
   LoaderCircle,
+  MessageCircleQuestionMark,
   Square,
   Unplug,
-} from "@/features/chats/icons";
+} from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -126,7 +126,7 @@ export function SubAgentTray({
       : agent.status === "completed" && !agent.capabilities.end
         ? "Ended with the turn"
         : OUTCOME[agent.status];
-  const Icon = question ? MessageCircleQuestion : STATUS_ICON[agent.status];
+  const Icon = question ? MessageCircleQuestionMark : STATUS_ICON[agent.status];
   const detail =
     running && !own[0]
       ? agent.current_step

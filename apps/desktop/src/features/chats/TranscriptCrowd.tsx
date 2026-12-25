@@ -1,10 +1,5 @@
 import { useContext, useState, type ReactNode } from "react";
-import {
-  Bot,
-  ChevronDown,
-  ChevronRight,
-  SquareTerminal,
-} from "@/features/chats/icons";
+import { Bot, ChevronDown, ChevronRight, SquareTerminal } from "@/lib/icons";
 import { BackgroundTasksContext } from "@/features/chats/background-task-context";
 import type { TurnRow } from "@/features/chats/model";
 import { SubAgentsContext } from "@/features/chats/sub-agent-context";

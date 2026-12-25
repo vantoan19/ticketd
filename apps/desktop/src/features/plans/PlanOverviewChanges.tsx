@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect } from "react";
-import { ListPlus, MessagesSquare } from "lucide-react";
+import { ListPlus, MessagesSquare } from "@/lib/icons";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Reference } from "@/components/ui/reference";
 import { Time } from "@/components/ui/time";

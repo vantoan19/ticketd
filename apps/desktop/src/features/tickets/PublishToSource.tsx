@@ -5,7 +5,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { Button } from "@/components/ui/button";
-import { Upload } from "lucide-react";
+import { Upload } from "@/lib/icons";
 import { RailRow } from "./RailSection";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import {

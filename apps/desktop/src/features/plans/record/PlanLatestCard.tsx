@@ -1,4 +1,4 @@
-import { Bot, User } from "lucide-react";
+import { Bot, User } from "@/lib/icons";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
 import { NewUpdateDot } from "@/features/tickets/NewUpdateDot";

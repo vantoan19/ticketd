@@ -135,7 +135,7 @@
 }
 :where(.ticket-detail:not([data-width~="max-400"]))
   .detail-header.ui-pane-header
-  .detail-actions
+  :is(.detail-actions, .detail-actions > .expand-ticket)
   > .ui-button[data-size^="icon"] {
   width: 30px;
 }

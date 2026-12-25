@@ -28,7 +28,7 @@ import {
 } from "@/components/ui/context-menu";
 import { useCopyText } from "@/components/ui/use-copy-text";
 import { addQuote, chatSource, NEW_CHAT } from "@/features/chats/quotes";
-import { type LucideIcon } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import {
   AlertCircle,
   ArrowDown,
@@ -57,7 +57,7 @@ import {
   Terminal,
   Trash2,
   Wrench,
-} from "@/features/chats/icons";
+} from "@/lib/icons";
 import {
   isHttpWebUrl,
   useWebLinkNavigation,

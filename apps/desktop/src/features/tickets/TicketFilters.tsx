@@ -13,7 +13,7 @@ import {
   Shapes,
   Tag,
   X,
-} from "lucide-react";
+} from "@/lib/icons";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";

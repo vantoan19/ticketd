@@ -9,7 +9,7 @@ import {
   type ReactNode,
   type ComponentProps,
 } from "react";
-import { ArchiveRestore, Layers } from "lucide-react";
+import { ArchiveRestore, Layers } from "@/lib/icons";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { enter } from "@/components/ui/enter";

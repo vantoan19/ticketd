@@ -24,7 +24,7 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
-import { ArrowLeft, Network } from "lucide-react";
+import { ArrowLeft, Network } from "@/lib/icons";
 import "@xyflow/react/dist/style.css";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";

@@ -10,7 +10,7 @@ import {
 import { m } from "motion/react";
 import { Presence } from "@/components/ui/motion";
 import { blur, exitTransition } from "@/lib/motion-tokens";
-import { ArchiveRestore, Layers, Ticket as TicketIcon, X } from "lucide-react";
+import { ArchiveRestore, Layers, Ticket as TicketIcon, X } from "@/lib/icons";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Kbd } from "@/components/ui/kbd";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";

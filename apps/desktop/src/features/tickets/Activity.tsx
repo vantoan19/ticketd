@@ -67,7 +67,7 @@ import {
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { useCopyText } from "@/components/ui/use-copy-text";
-import { Bot, MessageSquare } from "lucide-react";
+import { Bot, MessageSquare } from "@/lib/icons";
 import { m } from "motion/react";
 import { Presence } from "@/components/ui/motion";
 import { exitTransition } from "@/lib/motion-tokens";

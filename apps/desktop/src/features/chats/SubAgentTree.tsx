@@ -12,7 +12,7 @@ import {
   ChevronDown,
   ChevronRight,
   LoaderCircle,
-} from "@/features/chats/icons";
+} from "@/lib/icons";
 import { RadioGroup } from "radix-ui";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { StatusDot } from "@/components/ui/status-dot";

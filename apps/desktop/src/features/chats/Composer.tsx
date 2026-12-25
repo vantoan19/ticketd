@@ -16,7 +16,7 @@ import {
   RotateCcw,
   Square,
   X,
-} from "@/features/chats/icons";
+} from "@/lib/icons";
 import { formatSize } from "@/features/attachments/format-size";
 import { IconButton } from "@/components/ui/icon-button";
 import type { LinkRef } from "@/features/chats/client";

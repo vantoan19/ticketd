@@ -19,7 +19,7 @@ import {
   Terminal,
   Ticket,
   X,
-} from "@/features/chats/icons";
+} from "@/lib/icons";
 import { Tabs } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";

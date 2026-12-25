@@ -1,4 +1,4 @@
-import { Loader2 } from "lucide-react";
+import { LoaderCircle } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import "./patterns.css";
 
@@ -37,7 +37,7 @@ export function Pager({
         {/* The label keeps the button's width while the spinner stands in. */}
         <span className={loading ? "invisible" : undefined}>{label}</span>
         {loading && (
-          <Loader2 className="absolute animate-spin" aria-hidden="true" />
+          <LoaderCircle className="absolute animate-spin" aria-hidden="true" />
         )}
       </Button>
     </div>

@@ -7,14 +7,14 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { Fragment, useEffect, useState } from "react";
+import type { LucideIcon } from "lucide-react";
 import {
+  Circle,
   CircleAlert,
   MessageSquare,
-  Circle,
   UserMinus,
   UserPlus,
-  type LucideIcon,
-} from "lucide-react";
+} from "@/lib/icons";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
 import { SourceLink } from "@/features/tickets/SourceLink";
 import { DesktopIcon } from "@/components/ui/desktop-icon";

@@ -1,4 +1,4 @@
-import { PanelLeftOpen, X } from "@/features/tabs/icons";
+import { PanelLeftOpen, X } from "@/lib/icons";
 import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";

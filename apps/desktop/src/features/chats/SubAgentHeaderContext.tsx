@@ -6,7 +6,7 @@ import {
   GitBranch,
   LoaderCircle,
   X,
-} from "@/features/chats/icons";
+} from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import {
   Popover,

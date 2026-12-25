@@ -28,22 +28,22 @@ import {
   useState,
 } from "react";
 import {
+  ArrowUpRight,
   Check,
+  CheckCheck,
   Circle,
   Clock,
-  Eye,
-  FileWarning,
-  GitCompare,
-  CheckCheck,
   Copy,
+  Eye,
+  FileExclamationPoint,
+  GitCompare,
   Link2,
   Mail,
   MailOpen,
   MessageSquare,
   Sunrise,
-  ArrowUpRight,
   Workflow,
-} from "lucide-react";
+} from "@/lib/icons";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { useCopyText } from "@/components/ui/use-copy-text";
@@ -515,7 +515,7 @@ function SyncRow({
     entry.icon === "review"
       ? GitCompare
       : entry.icon === "file"
-        ? FileWarning
+        ? FileExclamationPoint
         : Link2;
   return (
     <InboxRow

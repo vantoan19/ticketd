@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Cloud } from "lucide-react";
+import { Cloud } from "@/lib/icons";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";

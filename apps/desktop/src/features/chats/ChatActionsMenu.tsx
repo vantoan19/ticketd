@@ -15,7 +15,7 @@ import {
   Search,
   Trash2,
   X,
-} from "@/features/chats/icons";
+} from "@/lib/icons";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,

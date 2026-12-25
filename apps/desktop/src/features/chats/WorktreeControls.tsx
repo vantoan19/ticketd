@@ -4,7 +4,7 @@ import {
   ChevronDown,
   GitBranch,
   GitCommitHorizontal,
-} from "@/features/chats/icons";
+} from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { ChoiceList } from "@/components/ui/choice-list";
 import { FieldLabel } from "@/components/ui/field";

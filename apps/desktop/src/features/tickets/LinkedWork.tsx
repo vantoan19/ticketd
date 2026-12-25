@@ -11,7 +11,7 @@ import {
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { createPortal } from "react-dom";
 import { Progress } from "@/components/ui/progress";
-import { MoreHorizontal, Unlink, X } from "lucide-react";
+import { MoreHorizontal, Unlink, X } from "@/lib/icons";
 import {
   ContextMenuItem,
   ContextMenuSeparator,

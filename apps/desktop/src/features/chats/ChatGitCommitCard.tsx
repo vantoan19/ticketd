@@ -1,10 +1,5 @@
 import { useMemo, useState } from "react";
-import {
-  Check,
-  Copy,
-  GitCommitHorizontal,
-  GitPullRequest,
-} from "@/features/chats/icons";
+import { Check, Copy, GitCommitHorizontal, GitPullRequest } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { StatusDot, type StatusDotTone } from "@/components/ui/status-dot";

@@ -1,9 +1,5 @@
 import { Fragment, useContext } from "react";
-import {
-  ChevronRight,
-  FileText,
-  MessageSquareText,
-} from "@/features/chats/icons";
+import { ChevronRight, FileText, MessageSquareText } from "@/lib/icons";
 import { RecordLink } from "@/components/ui/record-link";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
