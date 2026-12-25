@@ -17,7 +17,10 @@ use super::{
 const SLIDES: usize = 500;
 const SHAPES_PER_SLIDE: usize = 500;
 const SHAPES: usize = 20_000;
-const TEXT_BYTES: usize = 4 * 1024 * 1024;
+const TEXT_BYTES: usize = 8 * 1024 * 1024;
+/// What a paragraph or a run counts for besides its letters. A layout's text is drawn again
+/// on every slide.
+const TEXT_PIECE: usize = 64;
 const GROUP_DEPTH: usize = 8;
 const PICTURE_BYTES: u64 = 8 * 1024 * 1024;
 const PICTURES_BYTES: u64 = 24 * 1024 * 1024;
@@ -203,6 +206,7 @@ pub(super) fn read(bytes: Vec<u8>) -> Result<Deck, Unreadable> {
             .child("defaultTextStyle")
             .map(|node| Rc::new(node.clone())),
         parts: HashMap::new(),
+        themes: HashMap::new(),
         pictures: Vec::new(),
         picture_index: HashMap::new(),
         picture_bytes: 0,
@@ -252,9 +256,13 @@ struct Theme {
 struct Reader {
     package: Package,
     default_text: Option<Rc<Node>>,
+    /// Layouts and masters.
     parts: HashMap<String, Rc<Part>>,
+    /// By master part.
+    themes: HashMap<String, Rc<Theme>>,
     pictures: Vec<String>,
-    picture_index: HashMap<String, u32>,
+    /// `None` for one that is missing or too large, so it is read once.
+    picture_index: HashMap<String, Option<u32>>,
     picture_bytes: u64,
     shapes: usize,
     text_bytes: usize,
@@ -264,7 +272,7 @@ struct Reader {
 struct Context {
     layout: Option<Rc<Part>>,
     master: Option<Rc<Part>>,
-    theme: Theme,
+    theme: Rc<Theme>,
     number: usize,
 }
 
@@ -539,19 +547,20 @@ impl Reader {
         if self.parts.len() > SLIDES * 2 {
             return Err(TOO_LARGE);
         }
-        let part = Rc::new(Part {
-            root: self.package.xml(name)?.ok_or(DAMAGED)?,
-            relationships: self.package.relationships(name)?,
-        });
+        let part = Rc::new(self.read_part(name)?);
         self.parts.insert(name.to_owned(), part.clone());
         Ok(part)
     }
 
-    fn theme(&mut self, master: Option<&Part>) -> Result<Theme, Unreadable> {
+    fn read_part(&mut self, name: &str) -> Result<Part, Unreadable> {
+        Ok(Part {
+            root: self.package.xml(name)?.ok_or(DAMAGED)?,
+            relationships: self.package.relationships(name)?,
+        })
+    }
+
+    fn theme(&mut self, master: &Part) -> Result<Theme, Unreadable> {
         let mut theme = Theme::default();
-        let Some(master) = master else {
-            return Ok(theme);
-        };
         if let Some(map) = master.root.child("clrMap") {
             for name in [
                 "bg1", "tx1", "bg2", "tx2", "accent1", "accent2", "accent3", "accent4", "accent5",
@@ -592,17 +601,29 @@ impl Reader {
     }
 
     fn slide(&mut self, id: u32, number: usize, name: &str) -> Result<DeckSlide, Unreadable> {
-        let slide = self.part(name)?;
+        let slide = self.read_part(name)?;
         let layout = slide
             .related("slideLayout")
             .map(|target| self.part(&target))
             .transpose()?;
-        let master = layout
+        let (master, theme) = match layout
             .as_ref()
             .and_then(|layout| layout.related("slideMaster"))
-            .map(|target| self.part(&target))
-            .transpose()?;
-        let theme = self.theme(master.as_deref())?;
+        {
+            Some(target) => {
+                let master = self.part(&target)?;
+                let theme = match self.themes.get(&target) {
+                    Some(theme) => theme.clone(),
+                    None => {
+                        let theme = Rc::new(self.theme(&master)?);
+                        self.themes.insert(target, theme.clone());
+                        theme
+                    }
+                };
+                (Some(master), theme)
+            }
+            None => (None, Rc::default()),
+        };
         let context = Context {
             layout,
             master,
@@ -617,8 +638,8 @@ impl Reader {
         };
         for part in [
             Some(&slide),
-            context.layout.as_ref(),
-            context.master.as_ref(),
+            context.layout.as_deref(),
+            context.master.as_deref(),
         ]
         .into_iter()
         .flatten()
@@ -736,8 +757,11 @@ impl Reader {
             note(missing, "a linked picture");
             return Ok(None);
         };
-        if let Some(index) = self.picture_index.get(&target) {
-            return Ok(Some(*index));
+        if let Some(known) = self.picture_index.get(&target) {
+            if known.is_none() {
+                note(missing, "a picture that is missing or too large");
+            }
+            return Ok(*known);
         }
         let kind = match target
             .rsplit_once('.')
@@ -757,20 +781,22 @@ impl Reader {
             Ok(Some(bytes)) => bytes,
             _ => {
                 note(missing, "a picture that is missing or too large");
+                self.picture_index.insert(target, None);
                 return Ok(None);
             }
         };
-        self.picture_bytes += bytes.len() as u64;
-        if self.picture_bytes > PICTURES_BYTES {
+        if self.picture_bytes + bytes.len() as u64 > PICTURES_BYTES {
             note(missing, "a picture that is missing or too large");
+            self.picture_index.insert(target, None);
             return Ok(None);
         }
+        self.picture_bytes += bytes.len() as u64;
         let index = self.pictures.len() as u32;
         self.pictures.push(format!(
             "data:{kind};base64,{}",
             base64::engine::general_purpose::STANDARD.encode(bytes)
         ));
-        self.picture_index.insert(target, index);
+        self.picture_index.insert(target, Some(index));
         Ok(Some(index))
     }
 
@@ -1017,6 +1043,15 @@ impl Reader {
         Ok(())
     }
 
+    /// Count one paragraph or run against the deck's limit.
+    fn count_text(&mut self, letters: usize) -> Result<(), Unreadable> {
+        self.text_bytes += letters + TEXT_PIECE;
+        if self.text_bytes > TEXT_BYTES {
+            return Err(TOO_LARGE);
+        }
+        Ok(())
+    }
+
     fn text(
         &mut self,
         context: &Context,
@@ -1060,6 +1095,7 @@ impl Reader {
         let mut numbered = 0;
         let mut any_text = false;
         for paragraph in body.all("p") {
+            self.count_text(0)?;
             let own = paragraph.child("pPr");
             let level = own
                 .and_then(|p| p.number("lvl"))
@@ -1109,10 +1145,7 @@ impl Reader {
                 if text.is_empty() {
                     continue;
                 }
-                self.text_bytes += text.len();
-                if self.text_bytes > TEXT_BYTES {
-                    return Err(TOO_LARGE);
-                }
+                self.count_text(text.len())?;
                 let mut run = style.run.clone();
                 if let Some(properties) = child.child("rPr") {
                     run.apply(properties, &context.theme);

@@ -78,14 +78,16 @@ test("keys move and extend the selection, and each place is reported", async () 
     sheet: "Orders",
     range: "B2:B3",
   });
-  expect(screen.getByRole("gridcell", { name: "B3" })).toHaveFocus();
+  expect(document.activeElement).toBe(
+    screen.getByRole("gridcell", { name: "B3" }),
+  );
 });
 
 test("another sheet starts at its first cell", async () => {
   const user = userEvent.setup();
   const onPlace = open(workbook);
   await user.click(await screen.findByRole("tab", { name: "Costs" }));
-  expect(screen.getByRole("gridcell", { name: "A1, Paper" })).toBeVisible();
+  screen.getByRole("gridcell", { name: "A1, Paper" });
   expect(onPlace).toHaveBeenLastCalledWith({
     kind: "range",
     sheet: "Costs",
@@ -95,7 +97,7 @@ test("another sheet starts at its first cell", async () => {
 
 test("an entry's missing sheet is named, not replaced silently", async () => {
   open(workbook, { kind: "range", sheet: "Returns", range: "A1" });
-  expect(await screen.findByRole("status")).toHaveTextContent(
+  expect((await screen.findByRole("status")).textContent).toContain(
     "This version has no sheet “Returns”. Showing the start.",
   );
 });

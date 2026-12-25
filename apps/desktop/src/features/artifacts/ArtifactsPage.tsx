@@ -53,7 +53,7 @@ export function ArtifactsPage({
 
   const { connect, width } = useContainerWidth();
   const narrow = width > 0 && width < ONE_PANE;
-  const [byProject, setByProject] = useState(false);
+  const byProject = place.byProject ?? false;
   const [member, setMember] = useState<string | null>(null);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [saving, setSaving] = useState<ArtifactSource | null>(null);
@@ -109,7 +109,7 @@ export function ArtifactsPage({
           gallery={place.gallery}
           selected={narrow ? null : (openId ?? null)}
           onFilters={(next) => change({ filters: next })}
-          onByProject={setByProject}
+          onByProject={(grouped) => change({ byProject: grouped })}
           onGallery={() => change({ gallery: !place.gallery })}
           onAdd={() => void add()}
           onOpen={(id) => show(id)}
@@ -139,6 +139,12 @@ export function ArtifactsPage({
                   artifacts.setFavorite(view.value!.id, !view.value!.favorite),
                 )
               }
+              onRestored={() =>
+                change({
+                  filters: { ...place.filters, view: "all" },
+                  open: { id: view.value!.id, version: null },
+                })
+              }
               onDetails={() => change({ details: !place.details })}
               onExpanded={() =>
                 change({
@@ -166,6 +172,14 @@ export function ArtifactsPage({
           ]}
           retrying={retrying}
           links={links}
+          onKeepOpen={() =>
+            change({
+              open: {
+                id: view.value!.id,
+                version: place.open?.version ?? null,
+              },
+            })
+          }
           onMember={setMember}
           onVersion={(version) => show(view.value!.id, version)}
           onHistory={() => setVersionsOpen(true)}

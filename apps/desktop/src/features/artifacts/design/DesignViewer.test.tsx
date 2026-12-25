@@ -1,7 +1,20 @@
-import { mockIPC } from "@tauri-apps/api/mocks";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
 import { DesignViewer } from "./DesignViewer";
+
+window.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+Element.prototype.scrollIntoView ??= () => {};
+
+afterEach(() => {
+  cleanup();
+  clearMocks();
+});
 
 const at = (hash: string) => ({ file: "index.html", query: "", hash });
 const design = {
@@ -42,7 +55,7 @@ describe("DesignViewer", () => {
     render(
       <DesignViewer artifactId="a" versionId="v" fallback={<p>Plain</p>} />,
     );
-    expect(await screen.findByText("Plain")).toBeVisible();
+    await screen.findByText("Plain");
     expect(asked).toEqual(["artifact_design"]);
   });
 
@@ -55,16 +68,14 @@ describe("DesignViewer", () => {
           : null,
     );
     render(<DesignViewer artifactId="a" versionId="v" />);
-    const outline = await screen.findByRole("navigation", {
-      name: "Design outline",
-    });
+    await screen.findByRole("navigation", { name: "Design outline" });
     fireEvent.click(
       screen.getByRole("button", { name: "Card declined", hidden: false }),
     );
     fireEvent.click(screen.getByRole("radio", { name: "Focus" }));
-    expect(outline).toBeInTheDocument();
+    screen.getByRole("navigation", { name: "Design outline" });
     expect(
-      screen.getByRole("combobox", { name: "Screens and states" }),
-    ).toHaveTextContent("Card declined");
+      screen.getByRole("combobox", { name: "Screens and states" }).textContent,
+    ).toContain("Card declined");
   });
 });

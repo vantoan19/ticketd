@@ -113,9 +113,21 @@ fn shared_strings(package: &mut Package) -> Result<Vec<String>, Unreadable> {
         .map(|item| {
             let mut text = String::new();
             rich_text(item, &mut text);
+            // Cut once here: any number of cells may repeat it.
+            cut(&mut text);
             text
         })
         .collect())
+}
+
+/// Limit the text of one cell. Cutting twice changes nothing more.
+fn cut(text: &mut String) {
+    if let Some((end, _)) = text.char_indices().nth(CELL_TEXT)
+        && text[end..] != *"…"
+    {
+        text.truncate(end);
+        text.push('…');
+    }
 }
 
 /// The number format code of each cell style index.
@@ -294,10 +306,7 @@ fn place(
     if text.is_empty() {
         return;
     }
-    if let Some((cut, _)) = text.char_indices().nth(CELL_TEXT) {
-        text.truncate(cut);
-        text.push('…');
-    }
+    cut(&mut text);
     if row >= ROWS || column >= COLUMNS {
         sheet.truncated = true;
         return;

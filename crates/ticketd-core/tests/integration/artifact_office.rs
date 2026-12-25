@@ -86,7 +86,9 @@ fn a_hostile_or_damaged_workbook_is_unreadable() {
     let entity = workbook(
         r#"<worksheet><sheetData><row><c t="str"><v>&a;</v></c></row></sheetData></worksheet>"#,
     );
-    for bytes in [doctype, entity, b"not a zip".to_vec()] {
+    let attributes: String = (0..300).map(|n| format!(" a{n}=\"\"")).collect();
+    let crowded = workbook(&format!("<worksheet{attributes}><sheetData/></worksheet>"));
+    for bytes in [doctype, entity, crowded, b"not a zip".to_vec()] {
         assert!(matches!(
             read_spreadsheet("totals.xlsx", bytes),
             SpreadsheetContent::Unreadable { .. }
@@ -178,6 +180,62 @@ fn a_deck_keeps_its_order_and_ids_and_names_what_it_cannot_draw() {
         ("A steady coast", 24.0, true)
     );
     assert_eq!(deck.slides[1].missing, ["a chart", "a linked picture"]);
+}
+
+#[test]
+fn a_picture_too_large_to_show_costs_only_itself_on_every_slide_that_uses_it() {
+    let ids = 1..=20;
+    let listed: String = ids
+        .clone()
+        .map(|n| format!(r#"<p:sldId id="{n}" r:id="rId{n}"/>"#))
+        .collect();
+    let presentation = format!(
+        r#"<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst>{listed}</p:sldIdLst>
+            <p:sldSz cx="12192000" cy="6858000"/></p:presentation>"#
+    );
+    let targets: String = ids
+        .clone()
+        .map(|n| {
+            format!(
+                r#"<Relationship Id="rId{n}" Type="http://x/slide" Target="slides/slide{n}.xml"/>"#
+            )
+        })
+        .collect();
+    let targets = format!("<Relationships>{targets}</Relationships>");
+    let slide = r#"<p:sld xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree><p:pic>
+        <p:blipFill><a:blip xmlns:r="r" r:embed="rId1"/></p:blipFill>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="9525" cy="9525"/></a:xfrm></p:spPr>
+    </p:pic></p:spTree></p:cSld></p:sld>"#;
+    let photo = r#"<Relationships>
+        <Relationship Id="rId1" Type="http://x/image" Target="../media/photo.png"/>
+    </Relationships>"#;
+    let names: Vec<(String, String)> = ids
+        .map(|n| {
+            (
+                format!("ppt/slides/slide{n}.xml"),
+                format!("ppt/slides/_rels/slide{n}.xml.rels"),
+            )
+        })
+        .collect();
+    let large = " ".repeat(9 * 1024 * 1024);
+    let mut parts = vec![
+        ("ppt/presentation.xml", presentation.as_str()),
+        ("ppt/_rels/presentation.xml.rels", targets.as_str()),
+        ("ppt/media/photo.png", large.as_str()),
+    ];
+    for (part, relationships) in &names {
+        parts.push((part, slide));
+        parts.push((relationships, photo));
+    }
+
+    let content = read_presentation("photos.pptx", package(&parts));
+    let PresentationContent::Deck { deck } = content else {
+        panic!("{content:?}");
+    };
+    assert_eq!(deck.slides.len(), 20);
+    for slide in &deck.slides {
+        assert_eq!(slide.missing, ["a picture that is missing or too large"]);
+    }
 }
 
 #[test]
