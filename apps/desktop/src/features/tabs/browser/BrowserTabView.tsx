@@ -7,7 +7,7 @@ import {
   RotateCw,
   TriangleAlert,
   X,
-} from "lucide-react";
+} from "@/features/tabs/icons";
 import {
   useCallback,
   useEffect,

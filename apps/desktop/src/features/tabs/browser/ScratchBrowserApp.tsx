@@ -1,4 +1,4 @@
-import { PanelLeftOpen, X } from "lucide-react";
+import { PanelLeftOpen, X } from "@/features/tabs/icons";
 import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -45,15 +45,18 @@ export function ScratchBrowserApp({
             <>
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="compact"
+                data-scratch-move=""
                 aria-label="Move to Chat, ticket or Plan…"
                 disabled={!url}
                 onClick={() =>
                   void scratch.requestMove({ url, windowLabel }).catch(() => {})
                 }
               >
-                <PanelLeftOpen aria-hidden="true" />
+                <span className="scratch-move-icon">
+                  <PanelLeftOpen aria-hidden="true" />
+                </span>
                 <span>Move to…</span>
               </Button>
               <IconButton

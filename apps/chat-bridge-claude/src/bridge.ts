@@ -1023,7 +1023,14 @@ export function createBridge(deps: BridgeDeps) {
           behavior: "allow",
           updatedInput: {
             questions: pending.input.questions,
-            answers: decision.answers,
+            // The SDK takes one string for each question; several answers are
+            // comma-separated.
+            answers: Object.fromEntries(
+              Object.entries(decision.answers).map(([question, answer]) => [
+                question,
+                Array.isArray(answer) ? answer.join(", ") : answer,
+              ]),
+            ),
           },
         });
         break;
