@@ -303,15 +303,18 @@ export function Thread({
               <DesktopIcon name="CircleCheck" />
             </IconButton>
           )}
-          {last && (
+          {last && !elsewhere && (
             <Button
               type="button"
               variant="paper"
               size="compact"
+              aria-label="Open Chat"
               onClick={() => openChat(last.chat_id)}
             >
               <DesktopIcon name="Maximize2" />
-              Open Chat
+              <span>
+                <span className="discussion-open-word">Open </span>Chat
+              </span>
             </Button>
           )}
         </>
