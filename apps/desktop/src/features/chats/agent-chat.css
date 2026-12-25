@@ -203,7 +203,13 @@
     grid-template-columns: 20px minmax(0, 1fr) auto auto;
   }
   .agent-asked-question {
-    display: none;
+    grid-area: 2 / 2;
+  }
+  .agent-asked-row > :nth-child(n + 4) {
+    grid-row: 1 / span 2;
+  }
+  .agent-asked-row {
+    row-gap: 0;
   }
 }
 
