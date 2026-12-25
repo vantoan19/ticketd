@@ -406,6 +406,10 @@
   width: var(--pull-request-icon-size);
   height: var(--pull-request-icon-size);
 }
+/* One line, so its icon must not open an empty second row. */
+.evidence-proof-tray .pull-request-heading > .pull-request-kind-icon {
+  grid-row: 1;
+}
 .evidence-proof-tray [data-pull-request-title] {
   gap: 4px;
 }

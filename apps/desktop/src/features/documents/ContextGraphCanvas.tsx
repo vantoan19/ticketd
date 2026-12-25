@@ -29,7 +29,13 @@ import {
   GraphNodeCard,
   ZoomControls,
 } from "@/components/ui/graph-kit";
+import {
+  liveTicketAgents,
+  ticketAgentRequests,
+} from "@/features/chats/ticket-agents";
+import { useTicketAgentDigest } from "@/features/chats/use-ticket-agents";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
+import { TicketAgentSignal } from "@/features/tickets/TicketAgentSignal";
 import {
   centerZoom,
   countNotFullyShown,
@@ -130,7 +136,10 @@ const SIDES = ["top", "right", "bottom", "left"] as const;
  * on line 2. The card is a button, so the map is reachable by keyboard; React
  * Flow's node click selects it. Handles are plumbing.
  */
-function CardNode({ data }: NodeProps<Node<CardData>>) {
+function CardNode({ id, data }: NodeProps<Node<CardData>>) {
+  const digest = useTicketAgentDigest();
+  const agents = liveTicketAgents(digest?.get(id));
+  const requests = ticketAgentRequests(agents);
   const card = (
     <GraphNodeCard
       icon={
@@ -144,6 +153,11 @@ function CardNode({ data }: NodeProps<Node<CardData>>) {
       }
       reference={data.ref}
       meta={data.caption}
+      signal={
+        agents.length > 0 && (
+          <TicketAgentSignal agents={agents} requests={requests} />
+        )
+      }
       trailing={
         data.availability ? (
           <AvailabilityMark availability={data.availability} />

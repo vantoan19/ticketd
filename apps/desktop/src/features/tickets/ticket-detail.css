@@ -116,7 +116,7 @@
 .ticket-detail[data-width~="max-519"] .detail-document .ticket-context-line {
   --context-gap: 4px;
 }
-.ticket-detail[data-width~="max-519"] .detail-document .editor-title textarea {
+.ticket-detail .detail-document .editor-title textarea {
   min-height: 32px;
 }
 .ticket-detail[data-width~="max-519"]

@@ -28,13 +28,13 @@ export function formatCount(count: number): string {
     : `${Math.round(count / 1000).toLocaleString("en-US")}k`;
 }
 
-/** A count and its noun: "1 comment", "3 comments", "0 files". */
+/** A count and its noun: "1 comment", "3 comments", "1,284 tickets". */
 export function plural(
   count: number,
   singular: string,
   pluralForm?: string,
 ): string {
-  return `${count} ${noun(count, singular, pluralForm)}`;
+  return `${count.toLocaleString("en-US")} ${noun(count, singular, pluralForm)}`;
 }
 
 /** Filtered of total: "3 of 12". Only where a filter narrows a known total. */

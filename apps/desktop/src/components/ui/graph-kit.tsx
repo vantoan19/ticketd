@@ -206,6 +206,7 @@ export function GraphNodeCard({
   icon,
   reference,
   meta,
+  signal,
   trailing,
   title,
   variant,
@@ -219,6 +220,8 @@ export function GraphNodeCard({
   icon: ReactNode;
   reference?: string | null | undefined;
   meta?: string;
+  /** Who works on the ticket right now, in place of its state word. */
+  signal?: ReactNode;
   trailing?: ReactNode;
   title: string;
   variant?: "flow" | "workspace" | "chip";
@@ -243,7 +246,9 @@ export function GraphNodeCard({
       <span className="ui-graph-node-line">
         <span className="ui-graph-node-icon">{icon}</span>
         {reference && <Reference>{reference}</Reference>}{" "}
-        {meta && <span className="ui-graph-node-meta">{meta}</span>}{" "}
+        {(signal || meta) && (
+          <span className="ui-graph-node-meta">{signal || meta}</span>
+        )}{" "}
         {trailing && <span className="ui-graph-node-trailing">{trailing}</span>}
       </span>{" "}
       <span className="ui-graph-node-title">{title}</span>
