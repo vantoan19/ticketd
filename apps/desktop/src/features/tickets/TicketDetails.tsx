@@ -194,7 +194,7 @@ export function TicketDetails({
   const panelWidth = clampTabsPanelWidth(panelState.width, layoutWidth);
   const ticketOwnerKey = selected ? mainObjectKey("ticket", selected) : null;
   const tabsLayout = useRecordTabsLayout({
-    store: ticketTabStore,
+    store: ticketMainActive ? ticketTabStore : null,
     open: tabsPanelOpen,
     canvasWidth: layoutWidth,
     panelWidth,

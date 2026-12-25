@@ -947,7 +947,7 @@ export function TicketWorkspaceView({
     ],
   );
   const planTabsLayout = useRecordTabsLayout({
-    store: planTabStore,
+    store: planMainObjectActive ? planTabStore : null,
     open: planTabsPanelOpen,
     canvasWidth: planLayoutWidth,
     panelWidth: planPanelWidth,

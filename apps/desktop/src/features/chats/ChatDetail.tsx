@@ -64,6 +64,7 @@ import {
   terminalShortcuts,
 } from "@/features/tabs/owner-tabs-runtime";
 import { useOwnerTerminals } from "@/features/tabs/terminal";
+import { useCloseEmptyTabsInSinglePane } from "@/features/tabs/use-record-tabs-layout";
 import { useTabsShortcuts } from "@/features/tabs/use-tabs-shortcuts";
 import { WebLinkNavigationProvider } from "@/features/tabs/web-link-routing";
 import type { MainObjectOwner } from "@/lib/api/terminal";
@@ -2622,6 +2623,16 @@ export function ChatDetail({
     tabsPanelOpen &&
     remainingMainWidth(layoutWidth, true, panelWidth, 0) < MIN_MAIN_WIDTH;
   const maximized = tabsPanelOpen && (singlePaneTabs || inspectorMaximized);
+  useCloseEmptyTabsInSinglePane({
+    store: visible ? tabs : null,
+    open: tabsPanelOpen,
+    empty: tabsSnapshot.open.length === 0 && !besideTicket?.reference,
+    singlePane: singlePaneTabs,
+    closePanel: () => {
+      tabs.setPanelOpen(false);
+      mainTabs?.registry.setPanelOpen(false);
+    },
+  });
   const pendingRestoreRef = useRef<
     "back" | "close" | "return-from-tabs" | "review-draft" | null
   >(null);
