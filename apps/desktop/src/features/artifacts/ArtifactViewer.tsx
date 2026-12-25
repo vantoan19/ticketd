@@ -79,6 +79,7 @@ export function ArtifactViewer({
   onMember,
   onDetails,
   onExpanded,
+  onFavorite,
 }: {
   view: ArtifactView;
   /** The File shown instead of the viewer, by name. */
@@ -93,6 +94,7 @@ export function ArtifactViewer({
   onMember: (name: string | null) => void;
   onDetails: () => void;
   onExpanded: () => void;
+  onFavorite: () => void;
 }) {
   const file = view.files.find((each) => each.name === member && !each.primary);
   return (
@@ -111,6 +113,15 @@ export function ArtifactViewer({
           : { icon: <DesktopIcon name={typeIcons[view.artifact_type]} /> })}
         actions={
           <>
+            <IconButton
+              label={
+                view.favorite ? "Remove from favorites" : "Add to favorites"
+              }
+              aria-pressed={view.favorite}
+              onClick={onFavorite}
+            >
+              <DesktopIcon name="Star" />
+            </IconButton>
             <IconButton
               label="Artifact details"
               aria-pressed={details}

@@ -161,6 +161,26 @@ fn add_artifact_version(
 }
 
 #[tauri::command]
+fn set_artifact_favorite(id: String, favorite: bool) -> Result<ArtifactView, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| {
+            w.set_artifact_favorite(&id, favorite)?;
+            w.artifact_view(&id, None)
+        })
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn set_artifact_archived(id: String, archived: bool) -> Result<ArtifactView, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| {
+            w.set_artifact_archived(&id, archived)?;
+            w.artifact_view(&id, None)
+        })
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
 fn edit_artifact(id: String, edit: ArtifactEditInput) -> Result<ArtifactView, BridgeFailure> {
     open_workspace()
         .and_then(|mut w| {
@@ -187,4 +207,6 @@ command_family![
     save_artifact: blocking,
     add_artifact_version: blocking,
     edit_artifact: blocking,
+    set_artifact_favorite: blocking,
+    set_artifact_archived: blocking,
 ];

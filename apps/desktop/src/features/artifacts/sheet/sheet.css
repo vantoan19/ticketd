@@ -1,0 +1,159 @@
+.sheet-viewer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+  background: var(--background);
+  font-variant-numeric: tabular-nums;
+}
+.sheet-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.sheet-bar > b {
+  font-weight: 400;
+}
+.sheet-bar-line {
+  flex: none;
+  width: 1px;
+  height: 15px;
+  margin-inline: 2px;
+  background: var(--border);
+}
+.sheet-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sheet-tabs {
+  display: flex;
+  min-width: 0;
+  gap: 2px;
+  overflow-x: auto;
+}
+.sheet-tabs [aria-selected="true"] {
+  background: var(--hover);
+}
+.sheet-scroll {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+/* Borders are each cell's own, so the sticky ones keep theirs. */
+.sheet-scroll table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border-top: 1px solid var(--hairline);
+  border-left: 1px solid var(--hairline);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.sheet-scroll :is(th, td) {
+  border-right: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+  background: var(--background);
+}
+.sheet-scroll th {
+  height: 28px;
+  min-width: 38px;
+  padding: 4px;
+  background: var(--recessed);
+  color: var(--muted-foreground);
+  font-weight: 400;
+  text-align: center;
+}
+.sheet-scroll td {
+  height: 32px;
+  min-width: 38px;
+  padding: 1px;
+  cursor: default;
+  text-align: left;
+}
+.sheet-scroll td > div {
+  max-width: 320px;
+  min-height: 30px;
+  overflow: hidden;
+  padding: 6px 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sheet-scroll td[data-num] {
+  text-align: right;
+}
+.sheet-scroll td[aria-selected="true"] > div {
+  background: color-mix(in srgb, var(--ring) 12%, var(--background));
+}
+.sheet-scroll td[data-marked] > div {
+  background: var(--recessed);
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.sheet-scroll td:focus-visible {
+  outline: none;
+}
+/* The letters, the row numbers, the first row and the first column stay. */
+.sheet-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+.sheet-scroll tbody th {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  width: 56px;
+}
+.sheet-scroll thead th:first-child {
+  left: 0;
+  z-index: 4;
+}
+.sheet-scroll tbody tr[aria-rowindex="2"] > * {
+  position: sticky;
+  top: 29px;
+  z-index: 2;
+}
+.sheet-scroll tbody td:nth-child(2) {
+  position: sticky;
+  left: var(--sheet-row-header);
+  z-index: 1;
+  min-width: 135px;
+}
+.sheet-scroll tbody tr[aria-rowindex="2"] > td:nth-child(2) {
+  z-index: 3;
+}
+.sheet-scroll tbody tr[aria-rowindex="2"] > th {
+  z-index: 3;
+}
+/* A long sheet draws the rows near the view, so its columns cannot size to them. */
+.sheet-scroll table[data-long] {
+  width: max-content;
+  min-width: 100%;
+  table-layout: fixed;
+}
+.sheet-scroll table[data-long] :is(thead th, td) {
+  width: 160px;
+}
+.sheet-scroll table[data-long] thead th:first-child {
+  width: 72px;
+}
+.sheet-spacer td {
+  border: 0;
+  padding: 0;
+}
+@container (max-width: 375px) {
+  .sheet-bar {
+    gap: 4px;
+    padding-inline: 12px;
+  }
+}
