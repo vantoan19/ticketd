@@ -38,7 +38,7 @@ import {
 } from "@/components/ui/popover";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Tooltip } from "@/components/ui/tooltip";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
 import { MainObjectHeaderControls } from "@/features/tabs/MainObjectWorkspace";
 import { noun } from "@/lib/format";
@@ -126,7 +126,7 @@ export function PlanHeader({
   onToggleTabs?: (() => void) | undefined;
 }) {
   const { view, loadError, reload, pending, adding, setAdding } = state;
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const act = usePlanAction(state);
   const openGraph = useContext(ContextGraphNavigation);
   const {

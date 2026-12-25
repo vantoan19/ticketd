@@ -69,11 +69,16 @@ export function Presence({
   useLayoutEffect(() => {
     if (!returning) return;
     let live = true;
-    queueMicrotask(() => {
-      if (live) setSettledVisit(visit);
+    let frame = requestAnimationFrame(() => {
+      // Wait a second frame so async reads resuming from a hidden Visibility
+      // (including answers batched by showAnswersByFrame) settle with instant exit.
+      frame = requestAnimationFrame(() => {
+        if (live) setSettledVisit(visit);
+      });
     });
     return () => {
       live = false;
+      cancelAnimationFrame(frame);
     };
   }, [returning, visit]);
   return (

@@ -44,7 +44,6 @@ import {
   shortcutLabel,
 } from "@/lib/shortcuts";
 import type { AttachmentPreviewCommands } from "./AttachmentPreview";
-import { WhileShown } from "@/components/layout/Kept";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { emptyCopy } from "@/lib/empty-copy";
@@ -63,7 +62,12 @@ import {
   type AttachmentHome,
 } from "@/lib/api/attachments";
 import { describeFailure } from "@/lib/api/describe-failure";
-import { useAvailability } from "@/features/sync-review/availability";
+import {
+  StorageChecks,
+  THUMBNAIL_AWAY,
+  THUMBNAIL_HERE,
+  useAvailability,
+} from "@/features/sync-review/availability";
 import {
   isLibraryRowTagEscape,
   useLibraryTagDisplay,
@@ -90,11 +94,6 @@ import {
 } from "./attachment-list-entries";
 import { useFileActions } from "./use-file-actions";
 import { AttachmentRow } from "./AttachmentRow";
-import {
-  StorageChecks,
-  THUMBNAIL_AWAY,
-  THUMBNAIL_HERE,
-} from "./attachment-still";
 import { PurgeAttachment } from "./PurgeAttachment";
 import { restoreQuarantinedFile } from "./preview-actions";
 import { RemoveRemoteAttachment } from "./RemoveRemoteAttachment";
@@ -425,7 +424,8 @@ function Library({
   ]);
   const [hovered, setHovered] = useState(false);
   const [listFocused, setListFocused] = useState(false);
-  // Leaving keeps the list and the open file, and closes everything else.
+  // Leaving keeps the list and the open file or stack (including any active rename),
+  // and closes modal overlays and hover state.
   const [wasActive, setWasActive] = useState(active);
   if (active !== wasActive) {
     setWasActive(active);
@@ -439,9 +439,6 @@ function Library({
       setWalkFile(null);
       setHovered(false);
       setListFocused(false);
-      setSelection(
-        selection?.kind === "file" ? { ...selection, renameRequest: 0 } : null,
-      );
     }
   }
   useEffect(() => {
@@ -1635,73 +1632,78 @@ function Library({
               onOpenPlan={onOpenPlan}
             />
           ) : selected ? (
-            // Hidden, nothing plays or runs in it; it opens afresh on return.
-            <WhileShown>
-              <AttachmentPreviewPane
-                file={selected}
-                renameRequest={chosenFile?.renameRequest ?? 0}
-                paneWidth={
-                  narrow
-                    ? undefined
-                    : {
-                        expanded,
-                        toggle: () =>
-                          setPreference(
-                            "openFiles",
-                            expanded ? "split" : "expanded",
-                          ),
-                      }
-                }
-                initialHome={
-                  setMember && "home" in setMember ? setMember.home : undefined
-                }
-                onOpenViewer={(file, opener) =>
-                  setViewer({
-                    file,
-                    files: previewSet ? browseFilesFor(file) : null,
-                    opener,
-                  })
-                }
-                onOpenHome={(home) => openHome(home, selected)}
-                onOpenPlan={onOpenPlan}
-                notice={
-                  currentSet.failure && (
-                    <FailureAlert
-                      failure={currentSet.failure}
-                      onRetry={currentSet.retry}
-                      size="compact"
-                    />
-                  )
-                }
-                browse={
-                  (expanded || contactSet?.ids || groupedByTag) &&
-                  previewSet &&
-                  (!currentSet.failure || setMember)
-                    ? {
-                        files: browseFilesFor(selected),
-                        onSelect: (file) =>
-                          setSelection((previous) =>
-                            previous?.kind === "file"
-                              ? { ...previous, file, renameRequest: 0 }
-                              : previous,
-                          ),
-                      }
-                    : undefined
-                }
-                onClose={closePreview}
-                onMissing={() => setSelection(null)}
-                onRenamed={(file) =>
-                  setSelection((previous) =>
-                    previous?.kind === "file" && previous.file.id === file.id
-                      ? { ...previous, file }
-                      : previous,
-                  )
-                }
-                onCommandsChange={setPreviewCommands}
-                onChanged={changed}
-                menuItems={fileActions(selected, true)}
-              />
-            </WhileShown>
+            <AttachmentPreviewPane
+              file={selected}
+              active={active}
+              renameRequest={chosenFile?.renameRequest ?? 0}
+              onRenameRequestHandled={() =>
+                setSelection((previous) =>
+                  previous?.kind === "file" && previous.renameRequest > 0
+                    ? { ...previous, renameRequest: 0 }
+                    : previous,
+                )
+              }
+              paneWidth={
+                narrow
+                  ? undefined
+                  : {
+                      expanded,
+                      toggle: () =>
+                        setPreference(
+                          "openFiles",
+                          expanded ? "split" : "expanded",
+                        ),
+                    }
+              }
+              initialHome={
+                setMember && "home" in setMember ? setMember.home : undefined
+              }
+              onOpenViewer={(file, opener) =>
+                setViewer({
+                  file,
+                  files: previewSet ? browseFilesFor(file) : null,
+                  opener,
+                })
+              }
+              onOpenHome={(home) => openHome(home, selected)}
+              onOpenPlan={onOpenPlan}
+              notice={
+                currentSet.failure && (
+                  <FailureAlert
+                    failure={currentSet.failure}
+                    onRetry={currentSet.retry}
+                    size="compact"
+                  />
+                )
+              }
+              browse={
+                (expanded || contactSet?.ids || groupedByTag) &&
+                previewSet &&
+                (!currentSet.failure || setMember)
+                  ? {
+                      files: browseFilesFor(selected),
+                      onSelect: (file) =>
+                        setSelection((previous) =>
+                          previous?.kind === "file"
+                            ? { ...previous, file, renameRequest: 0 }
+                            : previous,
+                        ),
+                    }
+                  : undefined
+              }
+              onClose={closePreview}
+              onMissing={() => setSelection(null)}
+              onRenamed={(file) =>
+                setSelection((previous) =>
+                  previous?.kind === "file" && previous.file.id === file.id
+                    ? { ...previous, file }
+                    : previous,
+                )
+              }
+              onCommandsChange={setPreviewCommands}
+              onChanged={changed}
+              menuItems={fileActions(selected, true)}
+            />
           ) : (
             (showCurrent ? hasCurrentFiles : visibleFiles.length > 0) && (
               <EmptyState

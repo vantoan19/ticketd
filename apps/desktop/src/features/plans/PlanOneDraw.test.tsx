@@ -279,7 +279,7 @@ test("opening a Plan from the sidebar, from a link, and with the keyboard opens 
     await new Promise((resolve) => setTimeout(resolve, 20));
   });
   expect(counters.recordAfterTickets).toBe(true);
-  expect(counters.ticketsRailDraws).toBeLessThanOrEqual(2);
+  expect(counters.ticketsRailDraws).toBe(1);
   expect(counters.recordColumnDraws).toBe(1);
 
   // 2. Opening from a link (Plans index card) after leaving the Plan:
@@ -307,7 +307,7 @@ test("opening a Plan from the sidebar, from a link, and with the keyboard opens 
     await new Promise((resolve) => setTimeout(resolve, 20));
   });
   expect(counters.recordAfterTickets).toBe(true);
-  expect(counters.ticketsRailDraws).toBeLessThanOrEqual(2);
+  expect(counters.ticketsRailDraws).toBe(1);
   expect(counters.recordColumnDraws).toBe(1);
 
   // 3. Opening with the keyboard (Command Palette -> select Plan with Enter):
@@ -340,7 +340,7 @@ test("opening a Plan from the sidebar, from a link, and with the keyboard opens 
     await new Promise((resolve) => setTimeout(resolve, 20));
   });
   expect(counters.recordAfterTickets).toBe(true);
-  expect(counters.ticketsRailDraws).toBeLessThanOrEqual(2);
+  expect(counters.ticketsRailDraws).toBe(1);
   expect(counters.recordColumnDraws).toBe(1);
 });
 

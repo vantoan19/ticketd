@@ -6,6 +6,7 @@ import { revealAfterLayout, watchManualScroll } from "./reveal-after-layout";
 import {
   createContext,
   memo,
+  use,
   useContext,
   useCallback,
   useEffect,
@@ -31,7 +32,11 @@ import { useTicketAgentDigest } from "@/features/chats/use-ticket-agents";
 import { TicketAgentSignal } from "./TicketAgentSignal";
 import { linkedTicketSignal } from "./ticket-agent-state";
 import { useNearStill } from "@/features/attachments/attachment-still";
-import { useInboxAttention } from "./use-inbox-attention";
+import {
+  InboxAttentionContext,
+  useInboxBadge,
+  useTicketReminders,
+} from "./use-inbox-attention";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -1246,13 +1251,15 @@ const BoardCard = memo(function BoardCard({
     fresh && !copy && smooth.duration > 0 ? cardEntrance(smooth) : null,
   );
   const [entered, setEntered] = useState(false);
-  const attention = useInboxAttention();
+  const reminders = useTicketReminders();
+  const badge = useInboxBadge();
   const now = useNow();
-  const reminder = attention?.reminders.get(ticket.reference);
+  const reminder = reminders?.get(ticket.reference);
   const due = reminder && Date.parse(reminder) <= now;
+  // Read the full attention context only when no host digest is supplied.
   const chats =
     agents === undefined
-      ? attention?.chats.filter((chat) =>
+      ? use(InboxAttentionContext)?.chats.filter((chat) =>
           chat.tickets.some((item) => item.reference === ticket.reference),
         )
       : undefined;
@@ -1280,7 +1287,7 @@ const BoardCard = memo(function BoardCard({
           ? "Ready for review"
           : "";
   const state = readiness(ticket);
-  const unread = attention?.entries.some(
+  const unread = badge?.entries.some(
     (entry) =>
       entry.reference === ticket.reference &&
       entry.kind === "activity" &&

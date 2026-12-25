@@ -3,6 +3,7 @@ import { SourceIcon } from "@/features/settings/sources/SourceIcon";
 import { useNow, useNowSelector } from "@/lib/use-now";
 import {
   memo,
+  use,
   useCallback,
   useContext,
   useEffect,
@@ -45,7 +46,7 @@ import {
   isPromoteClick,
   type RecordClickOptions,
 } from "@/features/tabs/record-tab-navigation";
-import { HiddenContext } from "@/lib/workspace-reads/visibility-context";
+import { HiddenContext } from "@/lib/workspace-reads";
 import { StatusIcon } from "./StatusIcon";
 import { RowTags } from "./RowTags";
 import { TicketTagPill } from "./TicketTagPill";
@@ -80,7 +81,11 @@ import "./ticket-list.css";
 import { Badge } from "@/components/ui/badge";
 import { Count } from "@/components/ui/count";
 import { Reference } from "@/components/ui/reference";
-import { useInboxAttention } from "./use-inbox-attention";
+import {
+  InboxAttentionContext,
+  useInboxBadge,
+  useTicketReminders,
+} from "./use-inbox-attention";
 import type { ChatSummary } from "@/features/chats/client";
 import { useConflicts } from "@/features/sync-review/use-conflicts";
 import {
@@ -706,22 +711,26 @@ export function TicketList({
   /** Simple rows: one line, ending with the Ready or Blocked dot and the time. */
   simple?: boolean;
 }) {
-  const attention = useInboxAttention();
+  const reminders = useTicketReminders();
+  const badge = useInboxBadge();
   const unreadUpdates = useMemo(
     () =>
       new Set(
-        attention?.entries
+        badge?.entries
           .filter(
             (entry) =>
               entry.kind === "activity" && !entry.read && !entry.deleted,
           )
           .map((entry) => entry.reference),
       ),
-    [attention?.entries],
+    [badge?.entries],
   );
   const digest = useTicketAgentDigest();
+  // Read the full attention context only when no host digest is supplied.
+  const fallbackChats =
+    digest === null ? (use(InboxAttentionContext)?.chats ?? []) : [];
   const ticketChats = new Map<string, ChatSummary>();
-  for (const chat of digest === null ? (attention?.chats ?? []) : []) {
+  for (const chat of fallbackChats) {
     const signal = linkedTicketSignal(chat);
     if (!signal) continue;
     for (const { reference } of chat.tickets) {
@@ -1171,7 +1180,7 @@ export function TicketList({
                 agents={agents}
                 workWarning={workWarning}
                 chat={chat}
-                reminder={attention?.reminders.get(ticket.reference)}
+                reminder={reminders?.get(ticket.reference)}
                 prAttention={prAttention}
                 tags={tags}
                 menu={menu}

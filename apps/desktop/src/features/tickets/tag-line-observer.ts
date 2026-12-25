@@ -6,7 +6,9 @@ const refits = new Map<Element, () => void>();
 export function observeTagLine(line: Element, fit: () => void) {
   lines ??= new ResizeObserver((entries) => {
     // A line hidden with its page keeps its fit for the next visit.
-    const shown = entries.filter(({ target }) => !skipped(target));
+    const shown = entries.filter(
+      ({ target }) => !isContentVisibilityHidden(target),
+    );
     if (shown.length === 0) return;
     // Before the paint, so a row that comes into view already has its tags.
     flushSync(() => {
@@ -23,6 +25,6 @@ export function observeTagLine(line: Element, fit: () => void) {
 
 /** Whether the browser skips this row (`content-visibility: auto`). Measuring one lays it
     out alone, row after row; the observer reports it when it comes near the view. */
-export function skipped(line: Element) {
+export function isContentVisibilityHidden(line: Element) {
   return !(line.checkVisibility?.({ contentVisibilityAuto: true }) ?? true);
 }

@@ -31,7 +31,7 @@ import {
   useStatusLine,
   useStatusLineInset,
 } from "@/components/ui/use-status-line";
-import { HiddenContext } from "@/lib/workspace-reads/visibility-context";
+import { HiddenContext } from "@/lib/workspace-reads";
 import { emptyCopy } from "@/lib/empty-copy";
 import { noun } from "@/lib/format";
 import {

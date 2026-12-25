@@ -17,6 +17,7 @@ import {
   type Ref,
 } from "react";
 import { useSteady } from "@/lib/steady";
+import { useWaitingDelay } from "@/lib/waiting";
 import {
   ArrowUpRight,
   Check,
@@ -2208,8 +2209,8 @@ export const ChatDetail = memo(function ChatDetail({
   const chat = snapshot?.chat;
   const chatNotice =
     typeof notice === "function" ? snapshot && notice(snapshot) : notice;
-  // The host tells a save only once it has lasted long enough to show.
-  const savingSlowly = Boolean(chat?.saving_history);
+  // Wait the standard UI delay on top of the host's threshold before showing "Saving history".
+  const savingSlowly = useWaitingDelay(Boolean(chat?.saving_history));
   const agents = chat?.sub_agents;
   const items = snapshot?.items;
   const backgroundTasks = chat?.background_tasks;

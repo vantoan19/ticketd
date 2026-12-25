@@ -27,6 +27,7 @@ import { usePullRequestAttention } from "@/features/tickets/use-pull-request-att
 import type { Ticket } from "@/lib/api/client";
 import { read } from "./catalog";
 import { fakeChangeSignal } from "./fake-signal";
+import { ticketRead } from "./reads";
 import { TestReads } from "./testing";
 import { useRead } from "./use-read";
 import { Visibility } from "./Visibility";
@@ -199,9 +200,10 @@ const chatsPageRead = read({
   failure: "load chats",
 });
 
-type PageKey = "files" | "tickets" | "inbox" | "documents" | "plans" | "chats";
+type PageKey =
+  "files" | "tickets" | "ticket" | "inbox" | "documents" | "plans" | "chats";
 
-test("an outside update stays well below 10,000 component draws with Files, Tickets, Inbox, Documents, Plans, or Chats open", async () => {
+test("an outside update stays well below 10,000 component draws with Files, Ticket list, Ticket, Inbox, Documents, Plans, or Chats open", async () => {
   const until = new Date(Date.now() + 60_000).toISOString();
   let extraConflict = false;
   bridge.invoke.mockImplementation((command: string) => {
@@ -242,6 +244,7 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
         documents: [],
         counts: { todo: 2, in_progress: 0, in_review: 0, done: 3 },
       };
+    if (command === "show_ticket") return tickets[0];
     if (command === "automation_run_list_for_ticket") return [];
     return [];
   });
@@ -266,6 +269,7 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
     sidebar: 0,
     files: 0,
     tickets: 0,
+    ticket: 0,
     inbox: 0,
     documents: 0,
     plans: 0,
@@ -337,9 +341,27 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
     );
   });
 
+  const TicketDetailPane = memo(function TicketDetailPane({
+    active,
+  }: {
+    active: boolean;
+  }) {
+    const { value } = useRead(ticketRead, "T-KQ1");
+    const runs = useTicketRuns("T-KQ1", active);
+    const { conflicts } = useConflicts();
+    return (
+      <section aria-label="Ticket detail pane">
+        <span>{value?.title ?? ""}</span>
+        <span>Runs: {runs.runs.length}</span>
+        <span>Conflicts: {conflicts.length}</span>
+      </section>
+    );
+  });
+
   const pages: PageKey[] = [
     "files",
     "tickets",
+    "ticket",
     "inbox",
     "documents",
     "plans",
@@ -365,7 +387,13 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
             </div>
             <Profiler id="sidebar" onRender={count("sidebar")}>
               <WorkspaceSidebar
-                view={active === "files" ? "attachments" : active}
+                view={
+                  active === "files"
+                    ? "attachments"
+                    : active === "ticket"
+                      ? "tickets"
+                      : active
+                }
                 onOpenPalette={onOpenPalette}
                 createDisabledReason={null}
                 counts={null}
@@ -400,6 +428,13 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
                     selectable
                     scope={scope}
                   />
+                </Profiler>
+              </Kept>
+            </Visibility>
+            <Visibility hidden={active !== "ticket"}>
+              <Kept shown={active === "ticket"}>
+                <Profiler id="ticket" onRender={count("ticket")}>
+                  <TicketDetailPane active={active === "ticket"} />
                 </Profiler>
               </Kept>
             </Visibility>
@@ -464,11 +499,12 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
     expect(totalDraws()).toBeLessThan(10_000);
     expect(drawsByRegion.sidebar).toBe(0);
     expect(drawsByRegion.tickets).toBe(0);
+    if (page !== "ticket") expect(drawsByRegion.ticket).toBe(0);
     expect(rowTokens).not.toHaveBeenCalled();
   }
 
   // With Files open, a real outside change (new conflict) stays far below 10,000 draws
-  // and does not redraw hidden Tickets or the unchanged Sidebar.
+  // and does not redraw hidden Tickets, Ticket detail, or the unchanged Sidebar.
   fireEvent.click(screen.getByRole("button", { name: "open-files" }));
   await act(async () => {});
   resetCounts();
@@ -476,5 +512,6 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
   await act(async () => signal.change());
   expect(totalDraws()).toBeLessThan(10_000);
   expect(drawsByRegion.tickets).toBe(0);
+  expect(drawsByRegion.ticket).toBe(0);
   expect(drawsByRegion.sidebar).toBe(0);
 });

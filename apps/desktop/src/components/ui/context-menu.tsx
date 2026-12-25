@@ -6,7 +6,6 @@
 // on every row (`indicators`), so keys and meta end at the same x and chevrons
 // and checks share the last column.
 import * as React from "react";
-import { preserveNewerFocus } from "@/components/ui/use-focus-return";
 import { useClosingOverlayRef } from "@/components/ui/use-closing-overlay-ref";
 import { cn } from "cn";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -15,7 +14,11 @@ import { useOverlayBoundary } from "@/components/ui/overlay-boundary";
 import { scrollHost } from "@/components/ui/scroll-host";
 import { HighlightGroup } from "@/components/ui/highlight-group";
 import { RowHighlight } from "@/components/ui/row-highlight";
-import { useOnPageHide } from "@/components/layout/page-leave";
+import {
+  PageHideCloseContext,
+  useCloseOnPageHide,
+  usePageHideCloseAutoFocus,
+} from "@/components/layout/page-leave";
 import "./context-menu.css";
 import "./menu.css";
 
@@ -88,9 +91,6 @@ function useLevel<T extends HTMLElement>(
   return { level, ref, covered };
 }
 
-/** Consumes the flag set when a menu closes because its enclosing page hid. */
-const ConsumePageHideClose = React.createContext<(() => boolean) | null>(null);
-
 /**
  * The right-click menu root. While open it sets `body[data-ctx-open]` (the
  * floating Add to chat bar steps aside), cleared on close and on unmount.
@@ -102,30 +102,18 @@ function ContextMenu({
   children,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Root>) {
-  const [own, setOwn] = React.useState(false);
-  const open = controlled ?? own;
-  const closedByPageHideRef = React.useRef(false);
-  const consumePageHideClose = React.useCallback(() => {
-    if (!closedByPageHideRef.current) return false;
-    closedByPageHideRef.current = false;
-    return true;
-  }, []);
-  const change = (next: boolean) => {
-    if (next) closedByPageHideRef.current = false;
-    if (controlled === undefined) setOwn(next);
-    onOpenChange?.(next);
-  };
-  useOnPageHide(open, () => {
-    closedByPageHideRef.current = true;
-    change(false);
-  });
+  const {
+    open,
+    onOpenChange: change,
+    consumePageHideClose,
+  } = useCloseOnPageHide({ open: controlled, onOpenChange });
   React.useEffect(() => {
     if (!open) return;
     markBodyOpen(true);
     return () => markBodyOpen(false);
   }, [open]);
   return (
-    <ConsumePageHideClose value={consumePageHideClose}>
+    <PageHideCloseContext value={consumePageHideClose}>
       <ContextMenuPrimitive.Root
         data-slot="context-menu"
         open={open}
@@ -134,7 +122,7 @@ function ContextMenu({
       >
         {children}
       </ContextMenuPrimitive.Root>
-    </ConsumePageHideClose>
+    </PageHideCloseContext>
   );
 }
 
@@ -175,7 +163,7 @@ function MenuLevel({
 }: ContentProps) {
   const { level, ref: contentRef, covered } = useLevel(ref);
   const boundary = useOverlayBoundary();
-  const consumePageHideClose = React.useContext(ConsumePageHideClose);
+  const handleCloseAutoFocus = usePageHideCloseAutoFocus(onCloseAutoFocus);
   const group = React.useId();
   return (
     <ScrollingContent
@@ -190,14 +178,7 @@ function MenuLevel({
         className,
       )}
       {...props}
-      onCloseAutoFocus={(event) => {
-        if (consumePageHideClose?.()) {
-          event.preventDefault();
-          return;
-        }
-        onCloseAutoFocus?.(event);
-        if (!event.defaultPrevented) preserveNewerFocus(event);
-      }}
+      onCloseAutoFocus={handleCloseAutoFocus}
     >
       <LevelContext value={level}>
         <IndicatorColumn value={indicators}>

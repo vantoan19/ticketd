@@ -104,10 +104,6 @@ export const PlanOverview = memo(function PlanOverview({
   const shown = useVisible() && activityVisible;
   const planShown = !beside && pane === "plan";
   const ticketsShown = beside || pane === "tickets";
-  // Not on show, the other side is built right after the frame that shows the visible one.
-  const recordReady = useDeferredValue(Boolean(view), planShown) || planShown;
-  const ticketsReady =
-    useDeferredValue(Boolean(view), ticketsShown) || ticketsShown;
   useLayoutEffect(
     () => (planShown ? reportRecordShown(plan.id) : undefined),
     [plan.id, planShown],
@@ -242,35 +238,45 @@ export const PlanOverview = memo(function PlanOverview({
             >
               <div className="plan-overview-column">
                 {switchRow}
-                {view && recordReady ? (
-                  <PlanRecordColumn
-                    view={view}
-                    state={state}
-                    head={planShown ? head(titleId) : null}
-                    wrapUp={narrow ? wrapUp : null}
-                    start={planShown && !ticketsShown}
-                    visible={shown && planShown}
-                    shortcutsActive={shown && planShown && selected === null}
-                  />
-                ) : (
-                  <>
-                    {planShown ? head(titleId) : null}
-                    {!planShown ? null : loadError ? (
-                      <FailureState failure={loadError} onRetry={reload} />
-                    ) : (
-                      <WaitingGate when={waitingPlan}>
-                        <div
-                          className="plan-overview-loading"
-                          role="status"
-                          aria-label="Loading Plan"
-                        >
-                          <Skeleton className="h-4 w-3/4" />
-                          <Skeleton className="h-4 w-1/2" />
-                        </div>
-                      </WaitingGate>
-                    )}
-                  </>
-                )}
+                <DeferredSlot
+                  ready={Boolean(view)}
+                  immediate={planShown}
+                  fallback={
+                    <>
+                      {planShown ? head(titleId) : null}
+                      {!planShown ? null : loadError ? (
+                        <FailureState failure={loadError} onRetry={reload} />
+                      ) : (
+                        <WaitingGate when={waitingPlan}>
+                          <div
+                            className="plan-overview-loading"
+                            role="status"
+                            aria-label="Loading Plan"
+                          >
+                            <Skeleton className="h-4 w-3/4" />
+                            <Skeleton className="h-4 w-1/2" />
+                          </div>
+                        </WaitingGate>
+                      )}
+                    </>
+                  }
+                >
+                  {() =>
+                    view ? (
+                      <PlanRecordColumn
+                        view={view}
+                        state={state}
+                        head={planShown ? head(titleId) : null}
+                        wrapUp={narrow ? wrapUp : null}
+                        start={planShown && !ticketsShown}
+                        visible={shown && planShown}
+                        shortcutsActive={
+                          shown && planShown && selected === null
+                        }
+                      />
+                    ) : null
+                  }
+                </DeferredSlot>
               </div>
             </div>
           )}
@@ -291,23 +297,25 @@ export const PlanOverview = memo(function PlanOverview({
             >
               <div className="plan-overview-rail-column">
                 {!beside && switchRow}
-                {ticketsReady && (
-                  <PlanTicketsRail
-                    plan={plan}
-                    state={state}
-                    work={work}
-                    projects={projects}
-                    plans={plans}
-                    selected={selected}
-                    onOpen={onOpen}
-                    activityVisible={shown && ticketsShown}
-                    onActivitySeen={onActivitySeen}
-                    failureHere={beside || !planShown}
-                    head={beside || planShown ? null : head(titleId)}
-                    page={!beside}
-                    lead={beside || narrow ? null : wrapUp}
-                  />
-                )}
+                <DeferredSlot ready={Boolean(view)} immediate={ticketsShown}>
+                  {() => (
+                    <PlanTicketsRail
+                      plan={plan}
+                      state={state}
+                      work={work}
+                      projects={projects}
+                      plans={plans}
+                      selected={selected}
+                      onOpen={onOpen}
+                      activityVisible={shown && ticketsShown}
+                      onActivitySeen={onActivitySeen}
+                      failureHere={beside || !planShown}
+                      head={beside || planShown ? null : head(titleId)}
+                      page={!beside}
+                      lead={beside || narrow ? null : wrapUp}
+                    />
+                  )}
+                </DeferredSlot>
               </div>
             </div>
           </aside>
@@ -316,6 +324,25 @@ export const PlanOverview = memo(function PlanOverview({
     </section>
   );
 });
+
+/**
+ * Isolates `useDeferredValue` inside the hidden side's slot so mounting that
+ * side after the first frame does not re-render `PlanOverview` or the visible side.
+ */
+function DeferredSlot({
+  ready,
+  immediate,
+  children,
+  fallback = null,
+}: {
+  ready: boolean;
+  immediate: boolean;
+  children: () => ReactNode;
+  fallback?: ReactNode;
+}) {
+  const deferred = useDeferredValue(ready, immediate);
+  return deferred || immediate ? children() : fallback;
+}
 
 function PreloadPlanFeed({
   planId,

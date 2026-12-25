@@ -4,7 +4,7 @@
 export { WorkspaceReads } from "./WorkspaceReads";
 export { showAnswersByFrame } from "./engine";
 export { Visibility } from "./Visibility";
-export { useVisible } from "./visibility-context";
+export { HiddenContext, useVisible } from "./visibility-context";
 export {
   read,
   pagedRead,

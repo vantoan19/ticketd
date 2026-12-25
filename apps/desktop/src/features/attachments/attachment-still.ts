@@ -1,5 +1,10 @@
-import { createContext, use, useEffect, useState } from "react";
-import type { ThumbnailAvailability } from "@/features/sync-review/availability";
+import { use, useEffect, useState } from "react";
+import {
+  StorageChecks,
+  THUMBNAIL_AWAY,
+  THUMBNAIL_HERE,
+  type ThumbnailAvailability,
+} from "@/features/sync-review/availability";
 import { useVisible } from "@/lib/workspace-reads";
 import { useWorkspaceScope } from "@/lib/workspace-change";
 import { attachments, type Attachment } from "@/lib/api/attachments";
@@ -9,20 +14,7 @@ import { renderPdfFirstPage } from "./pdf-document";
 import { cardWorkspace, readCardPreview } from "./card-preview";
 import { useNearViewport } from "./use-near-viewport";
 
-/**
- * The Files whose storage a list is checking again. Every change starts a check of all
- * of them, so a list says it here, to the thumbnails that still wait for their picture,
- * and gives its rows `THUMBNAIL_HERE` or `THUMBNAIL_AWAY`, which a check does not move.
- */
-export const StorageChecks = createContext<ReadonlySet<string>>(new Set());
-export const THUMBNAIL_HERE: ThumbnailAvailability = {
-  available: true,
-  current: true,
-};
-export const THUMBNAIL_AWAY: ThumbnailAvailability = {
-  available: false,
-  current: true,
-};
+export { StorageChecks, THUMBNAIL_AWAY, THUMBNAIL_HERE };
 
 /** A picture's still is the picture itself, up to the inline limit. */
 const IMAGE_LIMIT = 5 * 1024 * 1024;

@@ -1,13 +1,14 @@
 import * as React from "react";
-import { preserveNewerFocus } from "@/components/ui/use-focus-return";
 import { useClosingOverlayRef } from "@/components/ui/use-closing-overlay-ref";
 import { cn } from "cn";
 import { Popover as PopoverPrimitive } from "radix-ui";
 import { useOverlayBoundary } from "@/components/ui/overlay-boundary";
-import { useOnPageHide } from "@/components/layout/page-leave";
+import {
+  PageHideCloseContext,
+  useCloseOnPageHide,
+  usePageHideCloseAutoFocus,
+} from "@/components/layout/page-leave";
 import "./popover.css";
-
-const ConsumePageHideClose = React.createContext<(() => boolean) | null>(null);
 
 function Popover({
   open: controlled,
@@ -16,25 +17,13 @@ function Popover({
   children,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Root>) {
-  const [own, setOwn] = React.useState(defaultOpen);
-  const open = controlled ?? own;
-  const closedByPageHideRef = React.useRef(false);
-  const consumePageHideClose = React.useCallback(() => {
-    if (!closedByPageHideRef.current) return false;
-    closedByPageHideRef.current = false;
-    return true;
-  }, []);
-  const change = (next: boolean) => {
-    if (next) closedByPageHideRef.current = false;
-    if (controlled === undefined) setOwn(next);
-    onOpenChange?.(next);
-  };
-  useOnPageHide(open, () => {
-    closedByPageHideRef.current = true;
-    change(false);
-  });
+  const {
+    open,
+    onOpenChange: change,
+    consumePageHideClose,
+  } = useCloseOnPageHide({ open: controlled, defaultOpen, onOpenChange });
   return (
-    <ConsumePageHideClose value={consumePageHideClose}>
+    <PageHideCloseContext value={consumePageHideClose}>
       <PopoverPrimitive.Root
         data-slot="popover"
         open={open}
@@ -43,7 +32,7 @@ function Popover({
       >
         {children}
       </PopoverPrimitive.Root>
-    </ConsumePageHideClose>
+    </PageHideCloseContext>
   );
 }
 
@@ -90,7 +79,7 @@ function PopoverContent({
 }) {
   const contentRef = useClosingOverlayRef(ref);
   const boundary = useOverlayBoundary();
-  const consumePageHideClose = React.useContext(ConsumePageHideClose);
+  const handleCloseAutoFocus = usePageHideCloseAutoFocus(onCloseAutoFocus);
   return (
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Content
@@ -108,14 +97,7 @@ function PopoverContent({
           className,
         )}
         {...props}
-        onCloseAutoFocus={(event) => {
-          if (consumePageHideClose?.()) {
-            event.preventDefault();
-            return;
-          }
-          onCloseAutoFocus?.(event);
-          if (!event.defaultPrevented) preserveNewerFocus(event);
-        }}
+        onCloseAutoFocus={handleCloseAutoFocus}
       />
     </PopoverPrimitive.Portal>
   );

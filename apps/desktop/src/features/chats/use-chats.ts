@@ -255,15 +255,23 @@ export function useChat(id: string, shown = true) {
           stopFeed?.();
           latest = latest ? reopened(latest, opened) : opened;
           feed.write(latest);
-          draw();
+          if (drawn.current) draw();
           setError(null);
           waitingForPage = false;
-          // A reconnect may finish after a failed page. Keep its Retry visible.
-          setHistory((current) =>
-            opened.earlier && current?.id === id && current.error
-              ? current
-              : { id, loading: page !== undefined },
-          );
+          // A reconnect may finish after a failed page. Keep its Retry visible,
+          // and keep the same object when unchanged so a hidden Chat does not redraw.
+          setHistory((current) => {
+            if (opened.earlier && current?.id === id && current.error)
+              return current;
+            const loading = page !== undefined;
+            if (
+              current?.id === id &&
+              current.loading === loading &&
+              current.error === undefined
+            )
+              return current;
+            return { id, loading };
+          });
 
           let unsubscribe: (() => void) | undefined;
           const stop = () => {
@@ -288,7 +296,14 @@ export function useChat(id: string, shown = true) {
               }
               if (change.kind === "history" && next !== latest) {
                 waitingForPage = false;
-                if (!page) setHistory({ id, loading: false });
+                if (!page)
+                  setHistory((current) =>
+                    current?.id === id &&
+                    !current.loading &&
+                    current.error === undefined
+                      ? current
+                      : { id, loading: false },
+                  );
               }
               latest = next;
               feed.write(next);

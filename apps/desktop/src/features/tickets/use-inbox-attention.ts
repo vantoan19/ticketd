@@ -32,4 +32,5 @@ export const useInboxBadge = () =>
 export const TicketRemindersContext = createContext<
   Attention["reminders"] | null
 >(null);
-export const useTicketReminders = () => useContext(TicketRemindersContext);
+export const useTicketReminders = () =>
+  use(TicketRemindersContext) ?? use(InboxAttentionContext)?.reminders ?? null;

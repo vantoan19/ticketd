@@ -15,6 +15,9 @@ import { useMenuParts } from "@/components/ui/menu-parts";
 import { MotionProvider, Presence } from "@/components/ui/motion";
 import { arrival, departure, rowTokens } from "@/components/ui/row-motion";
 import { ReferenceRow } from "@/features/tickets/ReferenceRow";
+import { read, useRead, Visibility } from "@/lib/workspace-reads";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { frames } from "@/test/motion-clock";
 import { EXIT_MS, motionTestbed, SETTLED_MS } from "@/test/motion-testbed";
 import { Kept, WhileShown } from "./Kept";
@@ -299,4 +302,85 @@ it("settles a linked record removed while its kept page was hidden with zero exi
   // T-2 is already gone on return (no exit motion); T-1 kept its DOM node.
   expect(screen.queryByText("Unlinked ticket")).toBeNull();
   expect(screen.getByRole("button", { name: "Kept ticket" })).toBe(keptButton);
+});
+
+it("settles a linked record removed asynchronously by a paused read on return with zero exit motion, then animates later removals", async () => {
+  type LinkedRow = { reference: string; title: string };
+  const initial: LinkedRow[] = [
+    { reference: "T-1", title: "Kept ticket" },
+    { reference: "T-2", title: "Unlinked while hidden" },
+    { reference: "T-3", title: "Unlinked while shown" },
+  ];
+  let current: LinkedRow[] = initial;
+  const linkedRowsRead = read({
+    key: "kept-async-linked-rows",
+    call: async () => current,
+    failure: "load linked rows",
+  });
+  function AsyncLinkedList() {
+    const { value: rows = [] } = useRead(linkedRowsRead, null);
+    const order = rows.map((row) => row.reference).join(",");
+    return (
+      <ul className="reference-rows">
+        <Presence initial={false} mode="popLayout">
+          {rows.map((row) => (
+            <ReferenceRow
+              key={row.reference}
+              reference={row.reference}
+              title={row.title}
+              status="Todo"
+              caption="Todo"
+              density="list"
+              animated
+              layoutDependency={order}
+              onOpen={() => {}}
+            />
+          ))}
+        </Presence>
+      </ul>
+    );
+  }
+  const signal = fakeChangeSignal();
+  const view = (shown: boolean) => (
+    <TestReads signal={signal}>
+      <MotionProvider>
+        <div hidden={!shown}>
+          <Visibility hidden={!shown}>
+            <Kept shown={shown}>
+              <AsyncLinkedList />
+            </Kept>
+          </Visibility>
+        </div>
+      </MotionProvider>
+    </TestReads>
+  );
+
+  const { rerender } = render(view(true));
+  await screen.findByText("Unlinked while hidden");
+  await frames();
+  await testbed.advance(SETTLED_MS);
+  const keptButton = screen.getByRole("button", { name: "Kept ticket" });
+
+  // Hide the page, unlink T-2 via an outside change while hidden (paused by Visibility), then return.
+  rerender(view(false));
+  current = [initial[0]!, initial[2]!];
+  await act(async () => signal.change());
+  rerender(view(true));
+  // Flush the async read that resumes on return (before animation frames advance exit motion).
+  await act(async () => {});
+  await frames();
+
+  // T-2 must be gone immediately with zero exit motion; T-1 kept its DOM node.
+  expect(screen.queryByText("Unlinked while hidden")).toBeNull();
+  expect(screen.getByRole("button", { name: "Kept ticket" })).toBe(keptButton);
+
+  // Removing T-3 afterwards while the page IS shown still plays the full exit motion.
+  current = [initial[0]!];
+  await act(async () => signal.change());
+  await frames();
+  expect(screen.queryByText("Unlinked while shown")).not.toBeNull();
+  await testbed.advance(EXIT_MS - 10);
+  expect(screen.queryByText("Unlinked while shown")).not.toBeNull();
+  await testbed.advance(20);
+  expect(screen.queryByText("Unlinked while shown")).toBeNull();
 });

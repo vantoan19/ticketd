@@ -352,26 +352,40 @@ test.each([
   },
 );
 
-test("Files keeps its rows and open file while hidden, and does not start a rename again", async () => {
+test("Files preserves an in-progress rename draft across hide/show and does not restart a finished rename", async () => {
   mockActionableTrace();
   const files = (shown: boolean) => (
-    <Kept shown={shown} asLeft>
-      <AttachmentLibrary active={shown} />
-    </Kept>
+    <div hidden={!shown}>
+      <Kept shown={shown} asLeft>
+        <AttachmentLibrary active={shown} />
+      </Kept>
+    </div>
   );
   const { rerender } = render(files(true), { wrapper: TestReads });
   fireEvent.click(screen.getByRole("radio", { name: "Recent" }));
   const row = await screen.findByRole("button", { name: "Actionable trace" });
   fireEvent.contextMenu(row);
   fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
-  await screen.findByRole("textbox", { name: "Display name" });
+  const input = await screen.findByRole<HTMLInputElement>("textbox", {
+    name: "Display name",
+  });
+  fireEvent.change(input, { target: { value: "Draft trace name" } });
+  expect(input.value).toBe("Draft trace name");
 
+  // Leaving and returning while renaming preserves the mounted input and typed draft.
   rerender(files(false));
-  expect(screen.queryByRole("textbox", { name: "Display name" })).toBeNull();
-  expect(
-    screen.queryByRole("heading", { name: "Actionable trace" }),
-  ).toBeNull();
+  rerender(files(true));
+  const afterReturn = await screen.findByRole<HTMLInputElement>("textbox", {
+    name: "Display name",
+  });
+  expect(afterReturn).toBe(input);
+  expect(afterReturn.value).toBe("Draft trace name");
+  expect(screen.getByRole("button", { name: "Actionable trace" })).toBe(row);
 
+  // Once the rename ends, leaving and returning does not restart it.
+  fireEvent.keyDown(afterReturn, { key: "Escape" });
+  expect(screen.queryByRole("textbox", { name: "Display name" })).toBeNull();
+  rerender(files(false));
   rerender(files(true));
   await screen.findByRole("heading", { name: "Actionable trace" });
   expect(screen.queryByRole("textbox", { name: "Display name" })).toBeNull();

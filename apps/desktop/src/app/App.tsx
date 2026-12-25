@@ -716,6 +716,9 @@ function AppContent() {
           record,
         });
     },
+    onWalk: (record) => {
+      if (view === "tickets") nav.walk(record);
+    },
   });
   const {
     projects,
@@ -778,14 +781,8 @@ function AppContent() {
       }
     };
   });
-  // The ticket on screen belongs to the current step: walking a list replaces
-  // the step rather than adding one.
-  const { selected: openTicket } = workspace;
   const { walk, back, forward } = nav;
   const closeInboxBeside = useCallback(() => walk(null), [walk]);
-  useEffect(() => {
-    if (view === "tickets") walk(openTicket);
-  }, [view, openTicket, walk]);
   useHistoryKeys(() => {
     if (view === "settings") returnToSettingsEntry.current = true;
     back();
@@ -2112,7 +2109,6 @@ function AppContent() {
                                               onCommandsChange={
                                                 documentCommands.set
                                               }
-                                              key={`documents:${recoveryGeneration}`}
                                               active={
                                                 view === "documents" &&
                                                 graphOrigin === null
@@ -2217,7 +2213,6 @@ function AppContent() {
                                             }
                                           >
                                             <ContextGraph
-                                              key={`${localGraphOrigin}:${graphDependencies}`}
                                               active={
                                                 graphOrigin === localGraphOrigin
                                               }
@@ -2276,7 +2271,6 @@ function AppContent() {
                                               }
                                             >
                                               <ChatsView
-                                                key={chatWorkspace}
                                                 newChatRequest={newChatRequest}
                                                 projects={projects}
                                                 plans={plans}
@@ -2406,7 +2400,6 @@ function AppContent() {
                                                 }
                                               >
                                                 <TicketWorkspaceView
-                                                  key={`tickets:${recoveryGeneration}`}
                                                   workspace={workspace}
                                                   bulk={bulk}
                                                   fullWidthRequest={

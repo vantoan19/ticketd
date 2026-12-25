@@ -1,5 +1,8 @@
 import { useLayoutEffect, useState, type RefObject } from "react";
-import { observeTagLine, skipped } from "@/features/tickets/tag-line-observer";
+import {
+  isContentVisibilityHidden,
+  observeTagLine,
+} from "@/features/tickets/tag-line-observer";
 
 /** Measures text in the font the element draws with; null where there is no canvas (a test). */
 function measureIn(element: Element): ((text: string) => number) | null {
@@ -51,7 +54,7 @@ export function useFilenameMeasure(
       apply();
     };
     // A skipped row is measured when it comes near the view.
-    if (!skipped(element)) update();
+    if (!isContentVisibilityHidden(element)) update();
     // Geist may arrive after the first measure.
     if (document.fonts?.status !== "loaded")
       void document.fonts?.ready.then(apply);
