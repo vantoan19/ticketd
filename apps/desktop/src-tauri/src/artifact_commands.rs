@@ -128,6 +128,7 @@ fn save_artifact(
                     primary: None,
                     agent: None,
                     alternative_of: None,
+                    note: None,
                 },
             )?;
             w.artifact_view(&saved.id, None)

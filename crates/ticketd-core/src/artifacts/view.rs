@@ -341,6 +341,7 @@ impl Workspace {
                 members,
                 primary: Some(version.primary),
                 agent: agent.map(str::to_owned),
+                note: None,
             },
         )
     }

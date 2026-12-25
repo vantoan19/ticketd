@@ -36,6 +36,7 @@ fn saved() -> (tempfile::TempDir, Workspace, Artifact) {
                 primary: Some("index.html".into()),
                 agent: Some("Designer".into()),
                 alternative_of: None,
+                note: None,
             },
         )
         .unwrap();
