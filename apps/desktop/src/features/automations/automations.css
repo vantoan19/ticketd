@@ -1522,7 +1522,22 @@
   gap: 4px 16px;
   padding: 12px;
   border: 1px solid var(--border);
-  background: var(--card-hover);
+  /* The same fill as the report card below it. */
+  background: color-mix(in srgb, var(--card), var(--recessed) 45%);
+  box-shadow: none;
+}
+:is(:root[data-theme="dark"], [data-theme-preview="dark"])
+  .detail-document
+  .ticket-notices
+  .ui-notice:has(> .run-notice-message) {
+  background: var(--sheet);
+}
+/* Centres the dot on the larger title line. */
+.ticket-notices
+  .run-notice-message[data-ticket-notice-message]
+  .ui-notice-title
+  > [data-slot="status-dot"] {
+  inset-block-start: 7px;
 }
 .ticket-notices .ui-notice > .run-notice-message {
   display: flex;
