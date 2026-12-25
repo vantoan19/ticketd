@@ -363,6 +363,7 @@ export function Composer({
       className="chat-composer"
       data-bare={framed ? undefined : ""}
       data-discussion={discussion ? "" : undefined}
+      data-home={homeAgentId ? "" : undefined}
       onSubmit={(event) => {
         event.preventDefault();
         if (state.enabled) submit(primary);

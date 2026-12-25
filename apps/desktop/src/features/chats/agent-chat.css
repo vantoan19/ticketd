@@ -635,3 +635,13 @@
 .chat-pane:has(.chat-composer[data-discussion]) .chat-working {
   display: none;
 }
+
+/* An answer's one action sits in the space after its turn, adding no height. */
+.chat-turn-unit[data-agent] {
+  position: relative;
+}
+.chat-turn-unit[data-agent] > .turn-actions-bar.agent-reply-actions {
+  position: absolute;
+  inset-block-start: 100%;
+  margin: 0;
+}

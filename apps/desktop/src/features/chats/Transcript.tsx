@@ -709,7 +709,7 @@ function ReplyActions({
   actions: TranscriptActions;
 }) {
   const quoteTarget = useContext(ChatQuoteContext);
-  const { discussion } = useAgentChat();
+  const agent = useAgentChat();
   if (item.state !== "complete") return null;
   const quote =
     !readOnly && quoteTarget
@@ -720,8 +720,8 @@ function ReplyActions({
             record: null,
           })
       : undefined;
-  // A discussion's answer keeps its actions behind one control.
-  if (discussion)
+  // An Agent's own Chat keeps an answer's actions behind one control.
+  if (agent.discussion || agent.homeAgentId)
     return (
       <AgentReplyMenu
         text={item.text}
