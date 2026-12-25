@@ -951,6 +951,9 @@
 .attachment-unsupported-card .attachment-facts dd {
   padding-left: 0;
 }
+.attachment-unsupported-card .attachment-facts :is(dt, dd) {
+  min-height: 28px;
+}
 .attachment-unsupported-card .attachment-preview-usage {
   padding-top: 12px;
   border-top: 1px solid var(--hairline);

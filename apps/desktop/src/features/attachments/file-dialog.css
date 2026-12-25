@@ -120,6 +120,11 @@
   padding-block: 12px;
   border-bottom: 1px solid var(--hairline);
   overflow-wrap: anywhere;
+  /* The design's rows take their line box from the 14px row size. */
+  font-size: var(--text-row);
+}
+.portable-export-files :is(strong, p) {
+  font-size: var(--text-ui);
 }
 .portable-export-files li:first-child {
   padding-top: 0;
