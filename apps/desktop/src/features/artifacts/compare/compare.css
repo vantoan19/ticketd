@@ -92,7 +92,7 @@
 /* A sheet on the stage: its own corners and one edge. */
 .artifact-compare-view .attachment-preview-image,
 .artifact-compare-view .attachment-pdf-page {
-  border-radius: 0;
+  border-radius: unset;
   box-shadow: 0 0 0 1px var(--input);
 }
 .artifact-compare-view .artifact-unavailable {
