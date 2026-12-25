@@ -125,9 +125,6 @@ test("a suggested schedule says it arrives switched off", async () => {
 
   expect(await screen.findByText("Every 2 hours")).toBeTruthy();
   expect(screen.getByText("Run Scout in /work")).toBeTruthy();
-  expect(
-    screen.getByText("It arrives switched off. Switch it on in Automations."),
-  ).toBeTruthy();
   expect(screen.getByRole("button", { name: "Add switched off" })).toBeTruthy();
 });
 

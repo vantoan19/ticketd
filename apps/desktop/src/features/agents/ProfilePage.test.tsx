@@ -94,3 +94,37 @@ test("an Agent an Automation uses stays, and the dialog says why", async () => {
   expect(await dialog.findByText(bridge.refusal)).toBeTruthy();
   expect(go).not.toHaveBeenCalled();
 });
+
+test("arrow keys move between tabs, and unsaved edits are asked about first", async () => {
+  go.mockClear();
+  render(
+    <TestReads>
+      <ProfilePage agent={agent} agents={[agent]} tab="profile" go={go} />
+    </TestReads>,
+  );
+  const tabs = screen.getByRole("tablist", { name: "Agent settings" });
+
+  fireEvent.keyDown(tabs, { key: "ArrowRight" });
+  expect(go).toHaveBeenLastCalledWith({
+    page: "profile",
+    agentId: "a1",
+    tab: "access",
+  });
+
+  fireEvent.change(screen.getByLabelText("Instructions"), {
+    target: { value: "Check totals." },
+  });
+  go.mockClear();
+  fireEvent.click(screen.getByRole("tab", { name: "Memory" }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Discard profile changes?" }),
+  );
+  expect(go).not.toHaveBeenCalled();
+
+  fireEvent.click(dialog.getByRole("button", { name: "Discard changes" }));
+  expect(go).toHaveBeenCalledWith({
+    page: "profile",
+    agentId: "a1",
+    tab: "memory",
+  });
+});
