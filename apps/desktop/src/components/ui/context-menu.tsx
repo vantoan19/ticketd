@@ -18,7 +18,7 @@ import {
   PageHideCloseContext,
   useCloseOnPageHide,
   usePageHideCloseAutoFocus,
-} from "@/components/layout/page-leave";
+} from "./page-leave";
 import "./context-menu.css";
 import "./menu.css";
 

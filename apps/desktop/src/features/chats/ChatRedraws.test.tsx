@@ -45,6 +45,7 @@ vi.mock("@/features/tickets/StatusIcon", async (original) => {
   };
 });
 
+import { Profiler } from "react";
 import {
   act,
   cleanup,
@@ -54,6 +55,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { StatusLineRegion } from "@/components/ui/status-line";
+import { createComponentDrawCounter } from "@/test/component-draws";
 import {
   ChatClientContext,
   subAgentSchema,
@@ -227,18 +229,22 @@ test("ten agent steps with a Chat open do not redraw unrelated list rows or link
     records: linkedTickets,
   });
 
-  render(
-    <ChatClientContext value={client}>
-      <ChatProvider>
-        <StatusLineRegion>
-          <TestReads>
-            <SidebarChrome />
-            <ChatsView active />
-          </TestReads>
-        </StatusLineRegion>
-      </ChatProvider>
-    </ChatClientContext>,
+  const counter = createComponentDrawCounter();
+  const { container } = render(
+    <Profiler id="chats" onRender={counter.onRender}>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <StatusLineRegion>
+            <TestReads>
+              <SidebarChrome />
+              <ChatsView active />
+            </TestReads>
+          </StatusLineRegion>
+        </ChatProvider>
+      </ChatClientContext>
+    </Profiler>,
   );
+  counter.attach(container);
 
   fireEvent.click(await screen.findByRole("button", { name: /^Active Chat/ }));
   await screen.findByText("First pass done.", {}, { timeout: 3000 });
@@ -254,6 +260,7 @@ test("ten agent steps with a Chat open do not redraw unrelated list rows or link
 
   // Reset counters after initial open and settle.
   resetSpies();
+  counter.reset();
 
   // Drive ten agent steps: each step starts, emits a ChatState update (with
   // cloned links/sub_agents like the Rust JSON bridge), and finishes.
@@ -315,11 +322,6 @@ test("ten agent steps with a Chat open do not redraw unrelated list rows or link
   const completedSubAgentDraws = spies.onSubAgentRow.mock.calls.filter(
     ([id]) => id === "sa-run-1",
   ).length;
-  const totalObserved =
-    spies.onStatusLine.mock.calls.length +
-    spies.onSubAgentRow.mock.calls.length +
-    spies.onStatusIcon.mock.calls.length +
-    spies.onChromeDraw.mock.calls.length;
 
   // Linked ticket rows in RightChatSidebar did not change and must not redraw
   // across all 10 agent steps (before fix: 120+ draws).
@@ -330,6 +332,7 @@ test("ten agent steps with a Chat open do not redraw unrelated list rows or link
   expect(spies.onChromeDraw).toHaveBeenCalledTimes(0);
   // Completed sub-agent row from an earlier turn must not redraw.
   expect(completedSubAgentDraws).toBe(0);
-  // Total observed component draws stay tiny (well within the 30,000 budget).
-  expect(totalObserved).toBeLessThan(30_000);
+  // Actual rendered component count stays within the 30,000 budget.
+  expect(counter.total()).toBeGreaterThan(0);
+  expect(counter.total()).toBeLessThanOrEqual(30_000);
 });

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { observeTagLine } from "./tag-line-observer";
+import { observeMeasuredLine } from "./line-resize-observer";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -24,7 +24,7 @@ it("fits a line that comes into view and leaves one that is hidden as it was", (
   const line = (name: string, visible: boolean) => {
     const element = document.createElement("div");
     element.checkVisibility = () => visible;
-    observeTagLine(element, () => fitted.push(name));
+    observeMeasuredLine(element, () => fitted.push(name));
     return element;
   };
   const lines = [line("shown", true), line("hidden", false)];

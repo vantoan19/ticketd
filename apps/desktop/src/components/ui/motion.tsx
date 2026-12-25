@@ -18,8 +18,9 @@ import { cn } from "cn";
 import {
   EXIT_VARIANT,
   INSTANT_EXIT,
+  useKeptSettling,
   useKeptVisit,
-} from "@/components/layout/page-leave";
+} from "./page-leave";
 import { installMotionGuard } from "@/lib/motion-guard";
 import {
   blur,
@@ -64,10 +65,11 @@ export function Presence({
   ...props
 }: ComponentProps<typeof AnimatePresence>) {
   const visit = useKeptVisit();
+  const settling = useKeptSettling();
   const [settledVisit, setSettledVisit] = useState(visit);
-  const returning = settledVisit !== visit;
+  const returning = settledVisit !== visit || settling;
   useLayoutEffect(() => {
-    if (!returning) return;
+    if (settledVisit === visit || settling) return;
     let live = true;
     let frame = requestAnimationFrame(() => {
       // Wait a second frame so async reads resuming from a hidden Visibility
@@ -80,7 +82,7 @@ export function Presence({
       live = false;
       cancelAnimationFrame(frame);
     };
-  }, [returning, visit]);
+  }, [settledVisit, visit, settling]);
   return (
     <AnimatePresence
       {...props}

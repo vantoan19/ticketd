@@ -1,8 +1,8 @@
 import { useLayoutEffect, useState, type RefObject } from "react";
 import {
   isContentVisibilityHidden,
-  observeTagLine,
-} from "@/features/tickets/tag-line-observer";
+  observeMeasuredLine,
+} from "@/lib/line-resize-observer";
 
 /** Measures text in the font the element draws with; null where there is no canvas (a test). */
 function measureIn(element: Element): ((text: string) => number) | null {
@@ -61,7 +61,7 @@ export function useFilenameMeasure(
     const release =
       typeof ResizeObserver === "undefined"
         ? undefined
-        : observeTagLine(element, update);
+        : observeMeasuredLine(element, update);
     return () => {
       active = false;
       release?.();

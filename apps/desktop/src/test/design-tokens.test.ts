@@ -228,6 +228,13 @@ function endlessAnimationFindings(css: string): string[] {
       [...steps.matchAll(/([\w-]+)\s*:/g)].map((m) => m[1] ?? ""),
     ]),
   );
+  const checkKeyframe = (name: string, findingsList: string[]) => {
+    for (const property of changes.get(name) ?? []) {
+      if (!/^(transform|translate|rotate|scale|opacity)$/.test(property)) {
+        findingsList.push(`${name}: ${property}`);
+      }
+    }
+  };
   const findingsList: string[] = [];
   for (const [, selector = "", body = ""] of clean.matchAll(
     /([^{}@]+)\{([^{}]*)\}/g,
@@ -249,19 +256,28 @@ function endlessAnimationFindings(css: string): string[] {
       }
     }
     for (const [, value = ""] of body.matchAll(
-      /animation\s*:\s*([^;{}]*\binfinite\b)/g,
+      /animation\s*:\s*([^;{}]*(?:\binfinite\b|var\(--animate-spin\)))/g,
     )) {
       for (const part of value
         .split(/,(?![^(]*\))/)
-        .filter((item) => item.includes("infinite"))) {
+        .filter(
+          (item) =>
+            item.includes("infinite") || item.includes("var(--animate-spin)"),
+        )) {
+        if (part.includes("var(--animate-spin)")) {
+          checkKeyframe("spin", findingsList);
+        }
         for (const token of part.trim().split(/\s+/)) {
-          for (const property of changes.get(token) ?? []) {
-            if (
-              !/^(transform|translate|rotate|scale|opacity)$/.test(property)
-            ) {
-              findingsList.push(`${token}: ${property}`);
-            }
-          }
+          checkKeyframe(token, findingsList);
+        }
+      }
+    }
+    if (/animation-iteration-count\s*:[^;{}]*\binfinite\b/.test(body)) {
+      for (const [, names = ""] of body.matchAll(
+        /animation-name\s*:\s*([^;{}]+)/g,
+      )) {
+        for (const name of names.split(",").map((item) => item.trim())) {
+          if (name) checkKeyframe(name, findingsList);
         }
       }
     }
@@ -272,13 +288,15 @@ function endlessAnimationFindings(css: string): string[] {
 it("an endless animation only moves, turns or fades a box, never an SVG or a background", () => {
   // Anything else repaints the window at the screen's full rate for as long as it runs.
   const css = stylesheets.map((file) => readFileSync(file, "utf8")).join("\n");
-  // The sheen shows only while a page loads.
-  expect(endlessAnimationFindings(css)).toEqual([
-    "skeleton-sheen: background-position",
-  ]);
+  expect(endlessAnimationFindings(css)).toEqual([]);
   expect(
     endlessAnimationFindings(
       "@keyframes glow { from { background-position: 0 0; } to { background-position: 100% 0; } } .box { animation: glow var(--dur-shimmer) linear infinite; }",
+    ),
+  ).toContain("glow: background-position");
+  expect(
+    endlessAnimationFindings(
+      "@keyframes glow { from { background-position: 0 0; } to { background-position: 100% 0; } } .box { animation-name: glow; animation-iteration-count: infinite; }",
     ),
   ).toContain("glow: background-position");
   expect(

@@ -13,6 +13,7 @@ import { pdfDocument } from "@/test/pdf-document";
 import { AttachmentCard } from "./AttachmentCard";
 import { fitName } from "./file-name";
 import { deferred } from "@/lib/workspace-reads/test-support";
+import { Visibility } from "@/lib/workspace-reads";
 import type { Attachment } from "@/lib/api/attachments";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -264,12 +265,105 @@ test("a report's frame goes once its card is far away, and returns with it", asy
   await waitFor(() => expect(container.querySelector("iframe")).toBeTruthy());
 });
 
-test("a report's frame stays while its page is hidden", async () => {
+test("a report's frame stays on a zero-width layout tick while visible", async () => {
   const arrive = viewport();
   const container = await reportCard("hidden-report", arrive);
   const frame = container.querySelector("iframe");
   arrive(false, 0);
   expect(container.querySelector("iframe")).toBe(frame);
+});
+
+test("leaving a ticket with 27 HTML reports drops every report iframe and scrolling drops far ones", async () => {
+  const observers = new Map<
+    Element,
+    (entries: IntersectionObserverEntry[]) => void
+  >();
+  class PerElementObserver {
+    private callback: (entries: IntersectionObserverEntry[]) => void;
+    private observed = new Set<Element>();
+    constructor(callback: (entries: IntersectionObserverEntry[]) => void) {
+      this.callback = callback;
+    }
+    observe(element: Element) {
+      this.observed.add(element);
+      observers.set(element, this.callback);
+    }
+    disconnect() {
+      for (const element of this.observed) observers.delete(element);
+      this.observed.clear();
+    }
+  }
+  Object.defineProperty(PerElementObserver.prototype, "scrollMargin", {
+    value: "",
+  });
+  vi.stubGlobal("IntersectionObserver", PerElementObserver);
+
+  let htmlReads = 0;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_html") {
+      htmlReads += 1;
+      return "<h1>Report</h1>";
+    }
+    return null;
+  });
+
+  const reports = Array.from({ length: 27 }, (_, index) =>
+    stored(`report-27-${index}`, `report-${index}.html`, 2048),
+  );
+  const view = (hidden: boolean) => (
+    <Visibility hidden={hidden}>
+      <div>
+        {reports.map((file) => (
+          <AttachmentCard key={file.id} file={file} onOpen={() => {}} />
+        ))}
+      </div>
+    </Visibility>
+  );
+  const { container, rerender } = render(view(false));
+  const cards = [...container.querySelectorAll(".file-card")];
+  expect(cards).toHaveLength(27);
+
+  const setNear = (indexes: number[], isIntersecting: boolean) =>
+    act(() => {
+      for (const index of indexes) {
+        const element = cards[index]!;
+        observers.get(element)?.([
+          {
+            target: element,
+            isIntersecting,
+            boundingClientRect: new DOMRect(0, 0, 240, 150),
+          } as unknown as IntersectionObserverEntry,
+        ]);
+      }
+    });
+
+  // Bring the first 6 cards into view.
+  setNear([0, 1, 2, 3, 4, 5], true);
+  await waitFor(() =>
+    expect(container.querySelectorAll("iframe")).toHaveLength(6),
+  );
+  const readsBeforeScroll = htmlReads;
+
+  // Scroll down: first 6 leave the viewport, next 6 enter.
+  setNear([0, 1, 2, 3, 4, 5], false);
+  setNear([6, 7, 8, 9, 10, 11], true);
+  await waitFor(() =>
+    expect(container.querySelectorAll("iframe")).toHaveLength(6),
+  );
+  const readsBeforeHide = htmlReads;
+  expect(readsBeforeHide).toBeGreaterThan(readsBeforeScroll);
+
+  // Leave the ticket (Visibility hidden): every iframe unmounts immediately.
+  rerender(view(true));
+  expect(container.querySelectorAll("iframe")).toHaveLength(0);
+
+  // Return to the ticket: the near 6 remount from kept state without re-reading HTML.
+  rerender(view(false));
+  await waitFor(() =>
+    expect(container.querySelectorAll("iframe")).toHaveLength(6),
+  );
+  expect(htmlReads).toBe(readsBeforeHide);
 });
 
 test("a report's frame stays where the engine can't tell far away from just out of its pane", async () => {

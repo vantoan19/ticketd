@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { Kept } from "@/components/layout/Kept";
@@ -26,6 +27,7 @@ import { useInboxAttention } from "@/features/tickets/use-inbox-attention";
 import { usePullRequestAttention } from "@/features/tickets/use-pull-request-attention";
 import type { Ticket } from "@/lib/api/client";
 import { frames } from "@/test/motion-clock";
+import { createComponentDrawCounter } from "@/test/component-draws";
 import { read } from "./catalog";
 import { fakeChangeSignal } from "./fake-signal";
 import { ticketRead } from "./reads";
@@ -266,24 +268,7 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
   const onError = vi.fn();
   const onProjectChange = async () => {};
 
-  const drawsByRegion: Record<string, number> = {
-    sidebar: 0,
-    files: 0,
-    tickets: 0,
-    ticket: 0,
-    inbox: 0,
-    documents: 0,
-    plans: 0,
-    chats: 0,
-  };
-  const count = (region: string) => () => {
-    drawsByRegion[region] = (drawsByRegion[region] ?? 0) + 1;
-  };
-  const resetCounts = () => {
-    for (const key of Object.keys(drawsByRegion)) drawsByRegion[key] = 0;
-  };
-  const totalDraws = () =>
-    Object.values(drawsByRegion).reduce((sum, n) => sum + n, 0);
+  const counter = createComponentDrawCounter();
 
   const FilesPane = memo(function FilesPane() {
     const { value = [] } = useRead(filesPageRead, null);
@@ -386,7 +371,7 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
                 </button>
               ))}
             </div>
-            <Profiler id="sidebar" onRender={count("sidebar")}>
+            <Profiler id="sidebar" onRender={counter.onRender}>
               <WorkspaceSidebar
                 view={
                   active === "files"
@@ -412,14 +397,14 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
             </Profiler>
             <Visibility hidden={active !== "files"}>
               <Kept shown={active === "files"}>
-                <Profiler id="files" onRender={count("files")}>
+                <Profiler id="files" onRender={counter.onRender}>
                   <FilesPane />
                 </Profiler>
               </Kept>
             </Visibility>
             <Visibility hidden={active !== "tickets"}>
               <Kept shown={active === "tickets"}>
-                <Profiler id="tickets" onRender={count("tickets")}>
+                <Profiler id="tickets" onRender={counter.onRender}>
                   <TicketList
                     tickets={tickets}
                     selected={null}
@@ -434,35 +419,35 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
             </Visibility>
             <Visibility hidden={active !== "ticket"}>
               <Kept shown={active === "ticket"}>
-                <Profiler id="ticket" onRender={count("ticket")}>
+                <Profiler id="ticket" onRender={counter.onRender}>
                   <TicketDetailPane active={active === "ticket"} />
                 </Profiler>
               </Kept>
             </Visibility>
             <Visibility hidden={active !== "inbox"}>
               <Kept shown={active === "inbox"}>
-                <Profiler id="inbox" onRender={count("inbox")}>
+                <Profiler id="inbox" onRender={counter.onRender}>
                   <InboxPane />
                 </Profiler>
               </Kept>
             </Visibility>
             <Visibility hidden={active !== "documents"}>
               <Kept shown={active === "documents"}>
-                <Profiler id="documents" onRender={count("documents")}>
+                <Profiler id="documents" onRender={counter.onRender}>
                   <DocumentsPane />
                 </Profiler>
               </Kept>
             </Visibility>
             <Visibility hidden={active !== "plans"}>
               <Kept shown={active === "plans"}>
-                <Profiler id="plans" onRender={count("plans")}>
+                <Profiler id="plans" onRender={counter.onRender}>
                   <PlansPane />
                 </Profiler>
               </Kept>
             </Visibility>
             <Visibility hidden={active !== "chats"}>
               <Kept shown={active === "chats"}>
-                <Profiler id="chats" onRender={count("chats")}>
+                <Profiler id="chats" onRender={counter.onRender}>
                   <ChatsPane active={active === "chats"} />
                 </Profiler>
               </Kept>
@@ -473,13 +458,14 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
     );
   }
 
-  render(
+  const { container } = render(
     <TestReads signal={signal}>
       <InboxAttentionProvider>
         <Shell />
       </InboxAttentionProvider>
     </TestReads>,
   );
+  counter.attach(container);
 
   // Visit every page once so all six Kept panes are mounted and warm.
   for (const page of pages) {
@@ -492,27 +478,43 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
   for (const page of pages) {
     fireEvent.click(screen.getByRole("button", { name: `open-${page}` }));
     await frames(3);
-    resetCounts();
+    counter.reset();
     vi.mocked(rowTokens).mockClear();
 
     await act(async () => signal.change());
 
-    expect(totalDraws()).toBeLessThan(10_000);
-    expect(drawsByRegion.sidebar).toBe(0);
-    expect(drawsByRegion.tickets).toBe(0);
-    if (page !== "ticket") expect(drawsByRegion.ticket).toBe(0);
+    expect(counter.total()).toBeLessThan(10_000);
+    expect(counter.draws("sidebar")).toBe(0);
+    expect(counter.draws("tickets")).toBe(0);
+    if (page !== "ticket") expect(counter.draws("ticket")).toBe(0);
     expect(rowTokens).not.toHaveBeenCalled();
   }
 
-  // With Files open, a real outside change (new conflict) stays far below 10,000 draws
-  // and does not redraw hidden Tickets, Ticket detail, or the unchanged Sidebar.
+  // With Files open, a real outside change (new conflict) stays far below 10,000 component draws
+  // and does not redraw hidden Tickets, Ticket detail, Documents, or the unchanged Sidebar.
   fireEvent.click(screen.getByRole("button", { name: "open-files" }));
   await frames(3);
-  resetCounts();
+  counter.reset();
   extraConflict = true;
   await act(async () => signal.change());
-  expect(totalDraws()).toBeLessThan(10_000);
-  expect(drawsByRegion.tickets).toBe(0);
-  expect(drawsByRegion.ticket).toBe(0);
-  expect(drawsByRegion.sidebar).toBe(0);
+  expect(counter.total()).toBeLessThan(10_000);
+  expect(counter.draws("tickets")).toBe(0);
+  expect(counter.draws("ticket")).toBe(0);
+  expect(counter.draws("documents")).toBe(0);
+  expect(counter.draws("sidebar")).toBe(0);
+
+  // With Documents open, the conflict change redraws Documents while keeping unrelated regions at 0.
+  fireEvent.click(screen.getByRole("button", { name: "open-documents" }));
+  const docsPane = screen.getByRole("region", { name: "Documents pane" });
+  await within(docsPane).findByText("Conflicts: 1");
+  await frames(3);
+  counter.reset();
+  extraConflict = false;
+  await act(async () => signal.change());
+  await within(docsPane).findByText("Conflicts: 0");
+  expect(counter.draws("documents")).toBeGreaterThan(0);
+  expect(counter.total()).toBeLessThan(10_000);
+  expect(counter.draws("tickets")).toBe(0);
+  expect(counter.draws("ticket")).toBe(0);
+  expect(counter.draws("sidebar")).toBe(0);
 });

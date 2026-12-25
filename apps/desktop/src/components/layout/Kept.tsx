@@ -12,7 +12,7 @@ import {
   KeptVisitContext,
   PageLeaveContext,
   type PageLeaveSubscribe,
-} from "./page-leave";
+} from "@/components/ui/page-leave";
 
 const PageShown = createContext(true);
 

@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { preserveNewerFocus } from "@/components/ui/use-focus-return";
+import { preserveNewerFocus } from "./use-focus-return";
 
 export type PageLeaveSubscribe = (listener: () => void) => () => void;
 
@@ -94,9 +94,16 @@ export function useKeptVisit(): number {
   return useContext(KeptVisitContext);
 }
 
+/** True while a kept page that just became visible still has return reads settling. */
+export const KeptSettlingContext = createContext(false);
+
+export function useKeptSettling(): boolean {
+  return useContext(KeptSettlingContext);
+}
+
 /** Variant key used by `departure`, `Appear` and `Space` so `Presence` can
  *  skip exit motion for items that left while a kept page was hidden. */
-export const EXIT_VARIANT = "__ticketd_exit__";
+export const EXIT_VARIANT = "__ui_instant_exit__";
 
 /** Sentinel passed as `AnimatePresence`'s `custom` on the return render of a kept page. */
 export const INSTANT_EXIT = Symbol("instant-exit");

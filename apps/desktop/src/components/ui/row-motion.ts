@@ -1,4 +1,4 @@
-import { EXIT_VARIANT, INSTANT_EXIT } from "@/components/layout/page-leave";
+import { EXIT_VARIANT, INSTANT_EXIT } from "./page-leave";
 import {
   blur,
   enterTransition,

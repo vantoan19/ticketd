@@ -95,8 +95,6 @@ export type Reads = {
   watchMore(queryKey: QueryKey): () => void;
   /** What is cached for the entry now, without reading it or observing it. */
   peek(queryKey: QueryKey): unknown;
-  /** How many changes this app has seen; see `useChangesSeen`. */
-  changes(): number;
   /** Fills reads from returned Tickets and fills as if just read, for tests. */
   prime(returned: Returned): void;
 };
@@ -284,7 +282,6 @@ export function createReads(
     client,
     batch: createBatchReads(),
     failure: (queryKey) => failures.get(hashKey(queryKey))?.error,
-    changes: () => epoch,
     prime(returned) {
       applyFills(fillsFor(returned));
     },

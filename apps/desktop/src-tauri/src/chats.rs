@@ -3176,19 +3176,46 @@ impl Chats {
     /// The Steps sub-agents ran before a position. Only counts wait for them, so a
     /// Workspace that cannot be read now is asked again.
     async fn older_steps(self: &Arc<Self>, chat: Chat, before: i64) -> OlderSteps {
+        let mut logged_failure = false;
         loop {
-            let (chats, chat) = (Arc::clone(self), chat.clone());
+            let (chats, chat_copy) = (Arc::clone(self), chat.clone());
             let read = blocking(move || -> Outcome<_> {
                 let tools = chats
                     .workspace()?
-                    .chat_sub_agent_tools_before(&chat.id, before)?;
-                Ok(OlderSteps::read(tools, &chat))
+                    .chat_sub_agent_tools_before(&chat_copy.id, before)?;
+                Ok(OlderSteps::read(tools, &chat_copy))
             });
             match read.await {
-                Ok(Ok(steps)) => return steps,
-                Ok(Err(_)) => tokio::time::sleep(SEEN_RETRY_INTERVAL).await,
-                // Reading them panicked and would again: the counts stay unknown.
-                Err(_) => std::future::pending().await,
+                Ok(Ok(steps)) => {
+                    if logged_failure {
+                        tracing::info!(
+                            chat_id = %chat.id,
+                            "reading older sub-agent step counts recovered"
+                        );
+                    }
+                    return steps;
+                }
+                Ok(Err(failure)) => {
+                    if !logged_failure {
+                        tracing::warn!(
+                            chat_id = %chat.id,
+                            error_kind = failure.code,
+                            "reading older sub-agent step counts failed; retrying"
+                        );
+                        logged_failure = true;
+                    }
+                    tokio::time::sleep(SEEN_RETRY_INTERVAL).await;
+                }
+                Err(join_error) => {
+                    let panicked =
+                        matches!(join_error, tauri::Error::JoinError(err) if err.is_panic());
+                    tracing::error!(
+                        chat_id = %chat.id,
+                        panicked,
+                        "reading older sub-agent step counts stopped; counts stay unknown"
+                    );
+                    return std::future::pending().await;
+                }
             }
         }
     }

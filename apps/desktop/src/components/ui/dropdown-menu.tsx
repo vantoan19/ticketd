@@ -12,7 +12,7 @@ import {
   PageHideCloseContext,
   useCloseOnPageHide,
   usePageHideCloseAutoFocus,
-} from "@/components/layout/page-leave";
+} from "./page-leave";
 import "./menu.css";
 
 /** Whether this menu level reserves the indicator column on every row (see context-menu.tsx). */

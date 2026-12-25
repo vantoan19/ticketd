@@ -1,4 +1,11 @@
-import { createContext, use, useContext, useEffect, useRef } from "react";
+import {
+  createContext,
+  use,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 // The version is provided by WorkspaceReads (lib/workspace-reads), which owns the change
 // poll; it moves when the Workspace changed and when the desktop made its own write.
@@ -23,6 +30,18 @@ export function useWorkspaceChange(follow = true): number {
 }
 
 /**
+ * Follows `useWorkspaceChange(follow)` while `follow` is true and keeps the last
+ * seen version while false, so hiding a view neither redraws it nor resets its
+ * revision to 0.
+ */
+export function useLatchedWorkspaceChange(follow = true): number {
+  const incoming = useWorkspaceChange(follow);
+  const [version, setVersion] = useState(incoming);
+  if (follow && version !== incoming) setVersion(incoming);
+  return version;
+}
+
+/**
  * Runs `callback` when workspace data changed while `enabled`, never on mount. A change that
  * happened while disabled is delivered once it is enabled again, so a view kept mounted but
  * hidden catches up when it is shown.
@@ -40,10 +59,4 @@ export function useOnWorkspaceChange(callback: () => void, enabled = true) {
     seen.current = version;
     latest.current();
   }, [version, enabled]);
-}
-
-/** `useOnWorkspaceChange` for a large view that should not draw again for every change. */
-export function OnWorkspaceChange({ run }: { run: () => void }) {
-  useOnWorkspaceChange(run);
-  return null;
 }

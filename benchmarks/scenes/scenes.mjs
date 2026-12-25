@@ -992,6 +992,9 @@ export async function runLaunchScene({
   }
 }
 
+export const SYNC_SPIN_TARGET_SELECTOR =
+  "[data-sync-status-trigger] > .sync-status-glyph, [data-sync-status-trigger] > svg";
+
 /**
  * Scene: syncspin — measures renderer + GPU core cost of the turning sync icon.
  */
@@ -1012,20 +1015,30 @@ export async function runSyncSpinScene({
     const { page } = app;
     await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
     await sleep(9000);
-    await page.evaluate(() => {
-      let icon = document.querySelector("[data-sync-status-trigger] svg");
-      if (!icon) {
+    const spinInfo = await page.evaluate((selector) => {
+      let target = document.querySelector(selector);
+      if (!target) {
         const host =
           document.querySelector("nav")?.parentElement ?? document.body;
         const button = document.createElement("button");
         button.setAttribute("data-sync-status-trigger", "");
         button.innerHTML =
-          '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>';
+          '<span class="sync-status-glyph"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></span>';
         host.append(button);
-        icon = button.querySelector("svg");
+        target = button.querySelector(".sync-status-glyph");
       }
-      icon.setAttribute("data-spinning", "");
-    });
+      target.setAttribute("data-spinning", "");
+      return {
+        tag: target.tagName.toLowerCase(),
+        className: target.getAttribute("class") ?? "",
+        animationName: getComputedStyle(target).animationName,
+      };
+    }, SYNC_SPIN_TARGET_SELECTOR);
+    if (!spinInfo.animationName || spinInfo.animationName === "none") {
+      throw new Error(
+        `syncspin target did not animate (tag=${spinInfo.tag}, class=${spinInfo.className}, animationName=${spinInfo.animationName})`,
+      );
+    }
     await sleep(700);
     const before = sampleProcessUsage(app);
     await sleep(seconds * 1000);

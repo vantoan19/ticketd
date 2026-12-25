@@ -98,6 +98,7 @@ import {
   viewportState,
 } from "./app-test-harness";
 import { watchPlanHeaderWidth } from "@/test/narrow-plan-header";
+import { createComponentDrawCounter } from "@/test/component-draws";
 
 setupAppTestLifecycle();
 
@@ -556,17 +557,13 @@ test("six page switches draw only the opened page and stay well below the 30,000
       };
     return bridgeDefault(command, args);
   });
-  let commits = 0;
-  render(
-    <Profiler
-      id="app"
-      onRender={() => {
-        commits += 1;
-      }}
-    >
+  const counter = createComponentDrawCounter();
+  const { container } = render(
+    <Profiler id="app" onRender={counter.onRender}>
       <App />
     </Profiler>,
   );
+  counter.attach(container);
   // Warm kept pages so Projects, Documents, Chats and Tickets are all mounted.
   await user.click(await screen.findByRole("button", { name: "Projects" }));
   await screen.findByRole("heading", { name: "Projects" });
@@ -576,7 +573,7 @@ test("six page switches draw only the opened page and stay well below the 30,000
   await screen.findByRole("heading", { name: "Chats" });
   await user.click(screen.getByRole("button", { name: /^All tickets/ }));
 
-  commits = 0;
+  counter.reset();
   pageDraws.tickets = 0;
   pageDraws.projects = 0;
   pageDraws.documents = 0;
@@ -602,8 +599,9 @@ test("six page switches draw only the opened page and stay well below the 30,000
   expect(docsBeforeVisit).toBe(0);
   expect(pageDraws.documents).toBe(docsAfterLeave);
   expect(docsAfterLeave).toBeLessThanOrEqual(6);
-  // Total App commits across six switches stay tiny compared to the 30,000 budget.
-  expect(commits).toBeLessThan(30_000);
+  // Actual rendered component count across six switches stays below the 30,000 budget.
+  expect(counter.total()).toBeGreaterThan(0);
+  expect(counter.total()).toBeLessThan(30_000);
 });
 
 test("an open row menu on a kept page closes immediately when something else changes the page", async () => {

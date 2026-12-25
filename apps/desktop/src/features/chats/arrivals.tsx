@@ -1,6 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 import { m, useIsPresent } from "motion/react";
-import { EXIT_VARIANT, INSTANT_EXIT } from "@/components/layout/page-leave";
+import { EXIT_VARIANT, INSTANT_EXIT } from "@/components/ui/page-leave";
 import { Appear } from "@/components/ui/motion";
 import { spring } from "@/lib/motion-tokens";
 import { useArrived } from "@/features/chats/use-arrivals";

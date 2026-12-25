@@ -25,7 +25,6 @@ export { withCurrent } from "./read-state";
 export { useWrote } from "./use-wrote";
 export { usePrime } from "./use-prime";
 export { useReplaced } from "./use-replaced";
-export { useChangesSeen } from "./use-changes-seen";
 export {
   attachmentLinkRead,
   ticketRead,

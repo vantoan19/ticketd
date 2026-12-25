@@ -6,7 +6,7 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { useContext, useState, type ReactNode } from "react";
+import { Profiler, useContext, useState, type ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChatClientContext, type ChatSummary } from "@/features/chats/client";
 import { ChatProvider } from "@/features/chats/ChatProvider";
@@ -17,6 +17,7 @@ import {
 } from "@/features/chats/use-chats";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { createComponentDrawCounter } from "@/test/component-draws";
 import { LatestUpdate } from "./LatestUpdate";
 import { TicketAgentSession } from "./TicketAgent";
 import { useTicket } from "./open-ticket";
@@ -274,21 +275,26 @@ test("one agent step with a Ticket open redraws only the agent surface, not the 
       </TicketAgentSession>
     );
   }
-  render(
-    <ChatClientContext value={client}>
-      <ChatProvider>
-        <OpenTicketFor reference={ticket.reference}>
-          <Open />
-        </OpenTicketFor>
-      </ChatProvider>
-    </ChatClientContext>,
+  const counter = createComponentDrawCounter();
+  const { container } = render(
+    <Profiler id="ticket" onRender={counter.onRender}>
+      <ChatClientContext value={client}>
+        <ChatProvider>
+          <OpenTicketFor reference={ticket.reference}>
+            <Open />
+          </OpenTicketFor>
+        </ChatProvider>
+      </ChatClientContext>
+    </Profiler>,
   );
+  counter.attach(container);
 
   await screen.findByText("ready");
   await screen.findByText(/Reading/);
   onBodyDraw.mockClear();
   onReviewDraw.mockClear();
   onAgentDraw.mockClear();
+  counter.reset();
 
   linked = [working("Running tests")];
   act(() => {
@@ -299,9 +305,6 @@ test("one agent step with a Ticket open redraws only the agent surface, not the 
   expect(onAgentDraw.mock.calls.length).toBeGreaterThan(0);
   expect(onBodyDraw).toHaveBeenCalledTimes(0);
   expect(onReviewDraw).toHaveBeenCalledTimes(0);
-  expect(
-    onAgentDraw.mock.calls.length +
-      onBodyDraw.mock.calls.length +
-      onReviewDraw.mock.calls.length,
-  ).toBeLessThanOrEqual(1_000);
+  expect(counter.total()).toBeGreaterThan(0);
+  expect(counter.total()).toBeLessThanOrEqual(1_000);
 });

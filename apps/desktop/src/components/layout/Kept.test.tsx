@@ -384,3 +384,97 @@ it("settles a linked record removed asynchronously by a paused read on return wi
   await testbed.advance(20);
   expect(screen.queryByText("Unlinked while shown")).toBeNull();
 });
+
+it("settles a linked record removed by a slow read that finishes more than 10 frames after return", async () => {
+  type LinkedRow = { reference: string; title: string };
+  const initial: LinkedRow[] = [
+    { reference: "T-1", title: "Kept ticket" },
+    { reference: "T-2", title: "Slowly unlinked" },
+    { reference: "T-3", title: "Unlinked while shown" },
+  ];
+  let current: LinkedRow[] = initial;
+  let releaseReturn: (() => void) | null = null;
+  let holdNext = false;
+  const slowLinkedRead = read({
+    key: "kept-slow-linked-rows",
+    call: async () => {
+      if (holdNext) {
+        holdNext = false;
+        await new Promise<void>((resolve) => {
+          releaseReturn = resolve;
+        });
+      }
+      return current;
+    },
+    failure: "load linked rows",
+  });
+  function SlowLinkedList() {
+    const { value: rows = [] } = useRead(slowLinkedRead, null);
+    const order = rows.map((row) => row.reference).join(",");
+    return (
+      <ul className="reference-rows">
+        <Presence initial={false} mode="popLayout">
+          {rows.map((row) => (
+            <ReferenceRow
+              key={row.reference}
+              reference={row.reference}
+              title={row.title}
+              status="Todo"
+              caption="Todo"
+              density="list"
+              animated
+              layoutDependency={order}
+              onOpen={() => {}}
+            />
+          ))}
+        </Presence>
+      </ul>
+    );
+  }
+  const signal = fakeChangeSignal();
+  const view = (shown: boolean) => (
+    <TestReads signal={signal}>
+      <MotionProvider>
+        <div hidden={!shown}>
+          <Visibility hidden={!shown}>
+            <Kept shown={shown}>
+              <SlowLinkedList />
+            </Kept>
+          </Visibility>
+        </div>
+      </MotionProvider>
+    </TestReads>
+  );
+
+  const { rerender } = render(view(true));
+  await screen.findByText("Slowly unlinked");
+  await frames();
+  await testbed.advance(SETTLED_MS);
+
+  // Hide, mark outside change with slow read, return, and let 10 frames pass before it resolves.
+  rerender(view(false));
+  holdNext = true;
+  current = [initial[0]!, initial[2]!];
+  await act(async () => signal.change());
+  rerender(view(true));
+  for (let i = 0; i < 10; i += 1) await frames();
+  expect(releaseReturn).not.toBeNull();
+  expect(screen.queryByText("Slowly unlinked")).not.toBeNull();
+
+  await act(async () => {
+    releaseReturn?.();
+    await Promise.resolve();
+  });
+  await frames();
+  expect(screen.queryByText("Slowly unlinked")).toBeNull();
+
+  // Removing T-3 afterwards while the page IS shown still plays the full exit motion.
+  current = [initial[0]!];
+  await act(async () => signal.change());
+  await frames();
+  expect(screen.queryByText("Unlinked while shown")).not.toBeNull();
+  await testbed.advance(EXIT_MS - 10);
+  expect(screen.queryByText("Unlinked while shown")).not.toBeNull();
+  await testbed.advance(20);
+  expect(screen.queryByText("Unlinked while shown")).toBeNull();
+});

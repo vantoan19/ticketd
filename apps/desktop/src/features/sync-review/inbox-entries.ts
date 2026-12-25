@@ -10,7 +10,7 @@ import {
 } from "@/lib/sync-review-api";
 import type { SyncProvider } from "@/lib/sync-api";
 import { useSyncStatus } from "@/features/sync/sync-status";
-import { useWorkspaceChange } from "@/lib/workspace-change";
+import { useLatchedWorkspaceChange } from "@/lib/workspace-change";
 import { useVisible } from "@/lib/workspace-reads";
 import { fieldList } from "./labels";
 
@@ -178,9 +178,7 @@ export function useSyncEntries(revision: number): {
   }>({ entries: [], settled: false, failure: null });
   const [tick, setTick] = useState(0);
   const visible = useVisible();
-  const incomingChange = useWorkspaceChange(visible);
-  const [change, setChange] = useState(incomingChange);
-  if (visible && change !== incomingChange) setChange(incomingChange);
+  const change = useLatchedWorkspaceChange(visible);
   const provider = useSyncStatus().status?.provider;
   useEffect(() => {
     if (!visible) return;

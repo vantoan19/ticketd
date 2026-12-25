@@ -98,8 +98,8 @@ import { readingMinutes } from "./reading-time";
 import { DocumentDetails } from "./DocumentDetails";
 import { FirstFew, LinkedItems } from "./DocumentLinked";
 import {
+  useLatchedWorkspaceChange,
   useOnWorkspaceChange,
-  useWorkspaceChange,
 } from "@/lib/workspace-change";
 import { DocumentNavigation, PlanNavigation } from "./navigation";
 import { z } from "zod";
@@ -440,12 +440,7 @@ function RecoveredDocumentEditor({
   // Referenced tickets shown inside the Document (their Trash state) follow workspace changes while shown.
   const visible = useVisible();
   const followWorkspace = active && visible;
-  const incomingWorkspaceRevision = useWorkspaceChange(followWorkspace);
-  const [workspaceRevision, setWorkspaceRevision] = useState(
-    incomingWorkspaceRevision,
-  );
-  if (followWorkspace && workspaceRevision !== incomingWorkspaceRevision)
-    setWorkspaceRevision(incomingWorkspaceRevision);
+  const workspaceRevision = useLatchedWorkspaceChange(followWorkspace);
   const [focusRequest, setFocusRequest] = useState(0);
   const refocusEditor = () => setFocusRequest((value) => value + 1);
   const [writing, setWriting] = useState(capture || recovered !== null);

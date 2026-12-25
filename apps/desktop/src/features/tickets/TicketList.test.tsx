@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useState } from "react";
+import { Profiler, useState } from "react";
 import {
   act,
   cleanup,
@@ -20,6 +20,7 @@ import type { ChangeSignal } from "@/lib/workspace-reads";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { createComponentDrawCounter } from "@/test/component-draws";
 import { ticketAgentFixtures } from "@/features/chats/ticket-agent-fixtures";
 import {
   ChatFeatureContext,
@@ -1055,29 +1056,34 @@ test("moving selection with ArrowDown and ArrowUp in a 50-row list redraws only 
   );
   const emptyProjects: Project[] = [];
   const emptyPlans: PlanChoice[] = [];
+  const counter = createComponentDrawCounter();
   function SplitList() {
     const [selected, setSelected] = useState<string | null>("T-KQ1");
     return (
       <TestReads>
-        <TicketList
-          tickets={fifty}
-          selected={selected}
-          onOpen={(reference) => setSelected(reference)}
-          bulkSelection={[]}
-          onToggle={vi.fn()}
-          selectable={false}
-          menu={{ projects: emptyProjects, plans: emptyPlans }}
-          scope={{ ...scope }}
-        />
+        <Profiler id="list" onRender={counter.onRender}>
+          <TicketList
+            tickets={fifty}
+            selected={selected}
+            onOpen={(reference) => setSelected(reference)}
+            bulkSelection={[]}
+            onToggle={vi.fn()}
+            selectable={false}
+            menu={{ projects: emptyProjects, plans: emptyPlans }}
+            scope={{ ...scope }}
+          />
+        </Profiler>
       </TestReads>
     );
   }
   const { container } = render(<SplitList />);
+  counter.attach(container);
   const firstRow = container.querySelector<HTMLButtonElement>(
     '[data-ticket-reference="T-KQ1"]',
   )!;
   firstRow.focus();
   rowDraws.length = 0;
+  counter.reset();
 
   // Pointer entering and leaving rows draws nothing.
   for (const reference of ["T-KQ5", "T-KQ12", "T-KQ40"]) {
@@ -1088,6 +1094,7 @@ test("moving selection with ArrowDown and ArrowUp in a 50-row list redraws only 
     fireEvent.pointerLeave(row);
   }
   expect(rowDraws).toEqual([]);
+  expect(counter.total()).toBe(0);
 
   // ArrowDown moves selection and focus from T-KQ1 to T-KQ2: only those two rows redraw.
   fireEvent.keyDown(firstRow, { key: "ArrowDown" });
@@ -1097,11 +1104,16 @@ test("moving selection with ArrowDown and ArrowUp in a 50-row list redraws only 
   expect(secondRow.getAttribute("aria-pressed")).toBe("true");
   expect(document.activeElement).toBe(secondRow);
   expect(new Set(rowDraws)).toEqual(new Set(["T-KQ1", "T-KQ2"]));
+  expect(counter.total()).toBeGreaterThan(0);
+  expect(counter.total()).toBeLessThanOrEqual(15_000);
 
   // ArrowUp returns to T-KQ1: again only T-KQ2 and T-KQ1 redraw.
   rowDraws.length = 0;
+  counter.reset();
   fireEvent.keyDown(secondRow, { key: "ArrowUp" });
   expect(firstRow.getAttribute("aria-pressed")).toBe("true");
   expect(document.activeElement).toBe(firstRow);
   expect(new Set(rowDraws)).toEqual(new Set(["T-KQ1", "T-KQ2"]));
+  expect(counter.total()).toBeGreaterThan(0);
+  expect(counter.total()).toBeLessThanOrEqual(15_000);
 });

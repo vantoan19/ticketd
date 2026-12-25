@@ -2,7 +2,10 @@ import { Component, createRef, type ReactNode } from "react";
 import { exitDuration } from "@/lib/motion-tokens";
 import { arrivePage, leave, ownsEntrance } from "./arrive";
 import { copyPage } from "./departure";
-import { PageLeaveContext, type PageLeaveSubscribe } from "./page-leave";
+import {
+  PageLeaveContext,
+  type PageLeaveSubscribe,
+} from "@/components/ui/page-leave";
 
 type Props = {
   /** Names the page on show; a new value is a switch of pages. */

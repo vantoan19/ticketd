@@ -6,7 +6,10 @@ import {
 } from "@/components/ui/popover";
 import { TagChoiceIcon } from "./TagChoiceIcon";
 import { TicketTagPill, type TagIconSurface } from "./TicketTagPill";
-import { isContentVisibilityHidden, observeTagLine } from "./tag-line-observer";
+import {
+  isContentVisibilityHidden,
+  observeMeasuredLine,
+} from "@/lib/line-resize-observer";
 import { fittingTags } from "./ticket-row";
 import { ticketTagLabel, type TicketTagDisplay } from "./ticket-tag-display";
 
@@ -67,9 +70,9 @@ export function RowTags({
     if (!isContentVisibilityHidden(lane)) refit();
     if (typeof ResizeObserver === "undefined") return;
     // Sample dimensions also change when the application font first loads.
-    const releaseLane = observeTagLine(lane, refit);
-    const releaseSamples = observeTagLine(samples, refit);
-    const releaseContext = context && observeTagLine(context, refit);
+    const releaseLane = observeMeasuredLine(lane, refit);
+    const releaseSamples = observeMeasuredLine(samples, refit);
+    const releaseContext = context && observeMeasuredLine(context, refit);
     return () => {
       releaseLane();
       releaseSamples();

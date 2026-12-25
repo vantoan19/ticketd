@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { documents } from "@/features/documents/api";
 import { plainText } from "@/lib/plain-text";
-import { useWorkspaceChange } from "@/lib/workspace-change";
+import { useLatchedWorkspaceChange } from "@/lib/workspace-change";
 import { useVisible } from "@/lib/workspace-reads";
 
 /** Lines of the first page a card's paper shows; the rest is cropped by the frame anyway. */
@@ -54,9 +54,7 @@ export function DocumentPage({
   );
   const visible = useVisible();
   const follow = wanted && visible;
-  const incomingChange = useWorkspaceChange(follow);
-  const [change, setChange] = useState(incomingChange);
-  if (follow && change !== incomingChange) setChange(incomingChange);
+  const change = useLatchedWorkspaceChange(follow);
   useEffect(() => {
     if (!follow) return;
     let current = true;

@@ -1,5 +1,6 @@
 import { useState, type MouseEventHandler, type ReactNode } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { useVisible } from "@/lib/workspace-reads";
 import type { Attachment } from "@/lib/api/attachments";
 import type { Availability } from "@/lib/sync-review-api";
 import { formatSize } from "./format-size";
@@ -94,6 +95,7 @@ export function AttachmentCard({
   action?: ReactNode;
   width?: number | undefined;
 }) {
+  const visible = useVisible();
   // A report's still is a live page of several MB: it goes when the card is far away.
   const [ref, near] = useNearViewport<HTMLDivElement>(
     stillKind(file) === "html",
@@ -168,7 +170,7 @@ export function AttachmentCard({
             alt=""
             onError={() => setBroken(still.url)}
           />
-        ) : still?.kind === "html" ? (
+        ) : still?.kind === "html" && visible ? (
           <ReportCardStill srcdoc={still.srcdoc} />
         ) : still?.kind === "text" ? (
           <FileCardExcerpt text={still.text} />

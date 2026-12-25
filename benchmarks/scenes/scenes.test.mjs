@@ -19,6 +19,7 @@ import {
 } from "./app.mjs";
 import { generateWorkspace } from "./generate-workspace.mjs";
 import { DEFAULT_SCENES } from "./run.mjs";
+import { SYNC_SPIN_TARGET_SELECTOR } from "./scenes.mjs";
 
 test("goals: defines all eleven specification goals", () => {
   assert.equal(SPEC_GOALS.length, 11);
@@ -142,6 +143,19 @@ test("goals: marks Goal 6 as MET when both CPU cores and disk read meet targets"
 test("run: default scenes include rpwaits and exclude opt-in syncspin", () => {
   assert.ok(DEFAULT_SCENES.includes("rpwaits"));
   assert.ok(!DEFAULT_SCENES.includes("syncspin"));
+});
+
+test("scenes: SYNC_SPIN_TARGET_SELECTOR targets direct-child glyph or svg, never nested svg", () => {
+  assert.equal(
+    SYNC_SPIN_TARGET_SELECTOR,
+    "[data-sync-status-trigger] > .sync-status-glyph, [data-sync-status-trigger] > svg",
+  );
+  const parts = SYNC_SPIN_TARGET_SELECTOR.split(",").map((s) => s.trim());
+  assert.ok(parts.includes("[data-sync-status-trigger] > .sync-status-glyph"));
+  assert.ok(parts.includes("[data-sync-status-trigger] > svg"));
+  for (const part of parts) {
+    assert.doesNotMatch(part, /\[data-sync-status-trigger\]\s+svg$/);
+  }
 });
 
 test("app: parsePosixPsOutput walks process tree and classifies WebView roles", () => {
