@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { OlderDialog } from "./OlderDialog";
 import { olderFiles } from "./test-fixtures";
@@ -89,15 +90,20 @@ test("what was decided about a group is dropped when its Files change", async ()
       ],
     };
   });
-  render(<OlderDialog onClose={() => {}} onOpen={() => {}} />, {
-    wrapper: TestReads,
-  });
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
+      <OlderDialog onClose={() => {}} onOpen={() => {}} />
+    </TestReads>,
+  );
   const title = (await screen.findAllByRole("textbox"))[0]!;
   await user.clear(title);
   await user.type(title, "Mine");
   await user.click(screen.getByRole("button", { name: "Preview 2 files" }));
   await user.click(screen.getByRole("button", { name: "Confirm grouping" }));
-  await user.click(await screen.findByRole("button", { name: "Review again" }));
+  await screen.findByRole("button", { name: "Review again" });
+  act(() => signal.change());
+  await user.click(screen.getByRole("button", { name: "Review again" }));
   await user.click(
     await screen.findByRole("button", { name: "Preview 3 files" }),
   );
