@@ -40,6 +40,16 @@
 .attachment-picture-bar .ui-button-ghost:not([aria-pressed]) {
   color: var(--icon-foreground);
 }
+/* Beside a Chat the overlay keeps the panel's corner and quiet steps. */
+.chats-workspace .tabs-panel .attachment-picture-bar .view-bar {
+  border-radius: var(--radius-panel);
+}
+.chats-workspace
+  .tabs-panel
+  .attachment-picture-bar
+  .ui-button-ghost:not([aria-pressed]) {
+  color: var(--muted-foreground);
+}
 .attachment-picture-bar .view-bar-value {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
