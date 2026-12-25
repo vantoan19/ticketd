@@ -54,7 +54,8 @@ export function ArtifactViewer({
   onFavorite: () => void;
   onRestored: () => void;
   /** An attempt shown in the version's place. */
-  attempt?: { number: number; stage: ReactNode } | undefined;
+  /** `number` is given when the header names the attempt, not current. */
+  attempt?: { number?: number | undefined; stage: ReactNode } | undefined;
 }) {
   const file = view.files.find((each) => each.name === member && !each.primary);
   const versions = useRead(artifactVersionsRead, view.id || skip);

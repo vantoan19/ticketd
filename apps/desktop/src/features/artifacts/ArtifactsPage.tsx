@@ -229,7 +229,12 @@ export function ArtifactsPage({
             <ArtifactViewer
               attempt={
                 writing && {
-                  number: writing.number,
+                  // While it is written or waits, the header names current.
+                  number:
+                    writing.state === "unfinished" &&
+                    writing.reason !== "save_failed"
+                      ? writing.number
+                      : undefined,
                   stage: (
                     <AttemptStage
                       attempt={writing}

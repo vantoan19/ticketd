@@ -10,7 +10,6 @@
 .attempt-strip {
   display: flex;
   flex: none;
-  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-height: 48px;
@@ -55,6 +54,9 @@
 .attempt-time {
   color: var(--muted-foreground);
 }
+.attempt-end .ui-button-ghost {
+  color: var(--foreground);
+}
 .attempt-end {
   display: flex;
   flex: none;
@@ -62,11 +64,25 @@
   gap: 8px;
   margin-inline-start: auto;
 }
-@container (width < 640px) {
-  .attempt-say {
+@container (width <= 590px) {
+  .attempt-strip:not(.is-unfinished) {
+    flex-wrap: wrap;
+    row-gap: 8px;
+    padding-block: 12px;
+  }
+  .attempt-strip:not(.is-unfinished) .attempt-say {
     flex: 1 1 calc(100% - 32px);
   }
-  .attempt-end {
+  .attempt-strip.is-lost {
+    align-items: flex-start;
+  }
+  .attempt-strip.is-lost > svg {
+    margin-top: 2px;
+  }
+  .attempt-strip:not(.is-unfinished) .attempt-end {
+    margin-inline-start: 0;
+  }
+  .attempt-strip.is-lost .attempt-end {
     margin-inline-start: 24px;
   }
 }

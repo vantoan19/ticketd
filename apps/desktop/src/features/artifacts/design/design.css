@@ -478,11 +478,12 @@
   overflow: hidden;
   border-radius: var(--radius-sm);
 }
-.design-places [data-frame="ready"] .design-stage {
-  box-shadow: 0 0 0 1px var(--hairline);
+.design-places [data-frame="ready"] .design-stage,
+.design-places [data-frame="writing"] .design-stage {
+  box-shadow: 0 0 0 1px var(--input);
 }
 .design-places [data-frame="ready"] .design-stage:hover {
-  box-shadow: 0 0 0 1px var(--input);
+  box-shadow: 0 0 0 1px var(--control-boundary);
 }
 .design-places .design-thumb-name {
   color: var(--foreground);
@@ -493,7 +494,7 @@
 }
 .design-places [data-frame="planned"] .design-stage,
 .design-places [data-frame="missing"] .design-stage {
-  border: 1px dashed var(--input);
+  border: 1px dashed var(--control-boundary);
   box-shadow: none;
 }
 .design-places [data-frame="writing"] .design-frame {
