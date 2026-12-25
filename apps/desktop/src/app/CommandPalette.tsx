@@ -352,6 +352,11 @@ export function CommandPalette({
     open && !commandsOnly && !scope,
     () => true,
   );
+  const [fileFailure, setFileFailure] = useState<{
+    query: string;
+    failure: FailureDescription;
+  } | null>(null);
+  const [fileAttempt, setFileAttempt] = useState(0);
   const lookupFailures =
     !scope && !commandsOnly
       ? [
@@ -373,6 +378,15 @@ export function CommandPalette({
                   key: "documents",
                   failure: documentFailure.failure,
                   retry: () => setDocumentAttempt((count) => count + 1),
+                },
+              ]
+            : []),
+          ...(!referencesOnly && fileFailure?.query === query
+            ? [
+                {
+                  key: "files",
+                  failure: fileFailure.failure,
+                  retry: () => setFileAttempt((count) => count + 1),
                 },
               ]
             : []),
@@ -970,6 +984,8 @@ export function CommandPalette({
                   <ChatResults query={query} run={run} />
                   <FileResults
                     query={query}
+                    attempt={fileAttempt}
+                    onFailure={setFileFailure}
                     openFile={(file) => run(() => openFile(file))}
                   />
                 </>

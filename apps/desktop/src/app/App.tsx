@@ -1410,10 +1410,12 @@ function AppContent() {
                           </a>
                           <StatusLineRegion host={{ current: contentPanel }}>
                             <UpdatePrompt
-                              // About already shows the update inline.
+                              // About already shows the update inline. While nothing
+                              // can be saved, the card waits for the Retry.
                               suppressed={
-                                view === "settings" &&
-                                settingsSection === "about"
+                                (view === "settings" &&
+                                  settingsSection === "about") ||
+                                editingBlockedReason(workspaceProblem) !== null
                               }
                             />
                             <PageZoomStatus zoom={pageZoom} />
@@ -1617,6 +1619,15 @@ function AppContent() {
                                     : null
                                 }
                                 openFile={(file) => {
+                                  // Files reads its place only when it opens.
+                                  if (
+                                    view === "attachments" &&
+                                    graphOrigin === null &&
+                                    attachmentCommands
+                                  ) {
+                                    attachmentCommands.show(file);
+                                    return;
+                                  }
                                   nav.places.remember(
                                     "attachments",
                                     FILES_PLACE_KEY,

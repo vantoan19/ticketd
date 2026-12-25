@@ -408,3 +408,39 @@ it("places narrow 3-action status cards in an F2 PopoverFooter with compact util
   await user.click(review);
   expect(onReview).toHaveBeenCalledTimes(1);
 });
+
+it("opens the card on the first problem from the top", async () => {
+  const user = userEvent.setup();
+  render(
+    <SyncStatusPopup
+      groups={[
+        {
+          id: "workspace",
+          label: "Workspace",
+          rows: [
+            { id: "drive", name: "Google Drive", icon: null, card: {} },
+            {
+              id: "backups",
+              name: "Backups",
+              icon: null,
+              urgency: "attention",
+              card: {},
+            },
+            {
+              id: "codex",
+              name: "Codex",
+              icon: null,
+              urgency: "attention",
+              card: {},
+            },
+          ],
+        },
+      ]}
+      links={[]}
+    />,
+  );
+  await user.click(screen.getByRole("button", { name: /Sync status/ }));
+  expect(
+    screen.getByRole("region", { name: "Backups details" }),
+  ).not.toBeNull();
+});
