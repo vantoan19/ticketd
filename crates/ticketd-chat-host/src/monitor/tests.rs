@@ -991,3 +991,505 @@ async fn supervisor_forwards_live_rate_limits_into_host_monitor() {
     assert!(next_at <= after_emit + USAGE_CACHE_TTL);
     host.quit().await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn usage_retention_expires_after_15m_and_failure_backoff_caps_at_max() {
+    let adapter = Arc::new(ScriptedMonitorAdapter::new(&CODEX));
+    let monitor = Arc::new(HarnessMonitor::new(
+        vec![adapter.clone()],
+        Arc::new(Locator::in_memory()),
+    ));
+    let sys = HarnessTarget::system("codex");
+
+    // Seed Reported usage with reset sooner than 3m to verify next_success_delay.
+    *adapter.next_usage.lock().unwrap() =
+        Some(reported_usage("id-1", "Session", 30.0, 1_000, Some(1_045)));
+    let _ = monitor.read_usage(sys, false).await;
+    assert_eq!(
+        monitor.next_usage_refresh_at(&[sys], Instant::now()),
+        Some(Instant::now() + Duration::from_secs(45))
+    );
+
+    // Advance past USAGE_DISPLAY_TTL (15m): retained_previous expires on Unavailable.
+    *adapter.next_usage.lock().unwrap() = Some(HarnessUsage {
+        identity: Some("id-1".to_owned()),
+        plan: Some("plan".to_owned()),
+        ..HarnessUsage::empty(UsageState::Unavailable)
+    });
+    advance(USAGE_DISPLAY_TTL + Duration::from_secs(1)).await;
+    let mut updates = monitor.subscribe_usage();
+    let failed = monitor.read_usage(sys, true).await;
+    assert_eq!(failed.state, UsageState::Unavailable);
+    let update = updates.recv().await.unwrap();
+    assert!(
+        update.previous.is_none(),
+        "retained previous must expire after 15m"
+    );
+
+    // Backoff progresses 60s -> 120s -> 240s -> ... -> capped at USAGE_FAILURE_BACKOFF_MAX (15m).
+    let expected_secs = [60u64, 120, 240, 480, 900, 900];
+    for secs in expected_secs {
+        let now = Instant::now();
+        let next = monitor.next_usage_refresh_at(&[sys], now).unwrap();
+        assert_eq!(next - now, Duration::from_secs(secs));
+        let _ = monitor.read_usage(sys, true).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn stale_usage_worker_cannot_overwrite_newer_combined_probe_or_live_update() {
+    let raw = ScriptedMonitorAdapter::new(&CODEX);
+    let (usage_tx, mut usage_rx) = mpsc::unbounded_channel();
+    *raw.usage_tx.lock().unwrap() = Some(usage_tx);
+    let (probe_tx, mut probe_rx) = mpsc::unbounded_channel();
+    *raw.probe_tx.lock().unwrap() = Some(probe_tx);
+    let adapter = Arc::new(raw);
+    let monitor = Arc::new(HarnessMonitor::new(
+        vec![adapter],
+        Arc::new(Locator::in_memory()),
+    ));
+    let sys = HarnessTarget::system("codex");
+
+    // 1. Start a cold usage read, then settle a non-SignedIn combined probe.
+    let stale_task = tokio::spawn({
+        let m = monitor.clone();
+        async move { m.read_usage(sys, true).await }
+    });
+    let (_, stale_reply) = usage_rx.recv().await.unwrap();
+    let probe_task = tokio::spawn({
+        let m = monitor.clone();
+        async move { m.probe_target(sys, true, true).await }
+    });
+    let (_, probe_reply) = probe_rx.recv().await.unwrap();
+    assert!(
+        probe_reply
+            .send(TargetProbe {
+                inspection: installed("0.177.4", LoginState::SignedOut),
+                usage: Some(HarnessUsage::empty(UsageState::SignedOut)),
+                options: None,
+            })
+            .is_ok()
+    );
+    let _ = probe_task.await.unwrap();
+    let _ = stale_reply.send(reported_usage("id-1", "Session", 5.0, 1_000, None));
+    let _ = stale_task.await.unwrap();
+    assert_eq!(
+        monitor.cached_usage(sys).unwrap().state,
+        UsageState::SignedOut,
+        "stale usage worker must not overwrite SignedOut combined probe"
+    );
+
+    // Live rate-limit update is rejected while SignedOut.
+    let (_, mut snaps) = monitor.snapshot_and_subscribe();
+    monitor.ingest_live_rate_limits(
+        sys,
+        LiveRateLimitUpdate {
+            status: Some(RateLimitStatus::Allowed),
+            replaces_all: true,
+            windows: vec![LiveUsageWindow {
+                label: "Session".to_owned(),
+                used_percent_x100: Some(2000),
+                resets_at: Some(2_000),
+                scope: Some(UsageScope::Account),
+            }],
+            observed_at: 1_500,
+        },
+    );
+    assert!(snaps.try_recv().is_err());
+
+    // 2. Start a cold usage read returning Unavailable, then settle a SignedIn Reported combined probe.
+    let stale_unavail = tokio::spawn({
+        let m = monitor.clone();
+        async move { m.read_usage(sys, true).await }
+    });
+    let (_, stale_unavail_reply) = usage_rx.recv().await.unwrap();
+    let probe_ok = tokio::spawn({
+        let m = monitor.clone();
+        async move { m.probe_target(sys, true, true).await }
+    });
+    let (_, probe_ok_reply) = probe_rx.recv().await.unwrap();
+    assert!(
+        probe_ok_reply
+            .send(TargetProbe {
+                inspection: installed("0.177.4", LoginState::SignedIn),
+                usage: Some(reported_usage("id-1", "Session", 22.0, 2_000, None)),
+                options: None,
+            })
+            .is_ok()
+    );
+    let _ = probe_ok.await.unwrap();
+    let _ = stale_unavail_reply.send(HarnessUsage::empty(UsageState::Unavailable));
+    let _ = stale_unavail.await.unwrap();
+    assert_eq!(
+        monitor.cached_usage(sys).unwrap().state,
+        UsageState::Reported
+    );
+    assert_eq!(
+        monitor.cached_usage(sys).unwrap().windows[0].used_percent,
+        22.0
+    );
+
+    // 3. Stale live rate-limit (observed_at < read_at) is ignored.
+    let (_, mut live_snaps) = monitor.snapshot_and_subscribe();
+    monitor.ingest_live_rate_limits(
+        sys,
+        LiveRateLimitUpdate {
+            status: Some(RateLimitStatus::Allowed),
+            replaces_all: true,
+            windows: vec![LiveUsageWindow {
+                label: "Session".to_owned(),
+                used_percent_x100: Some(9900),
+                resets_at: Some(3_000),
+                scope: Some(UsageScope::Account),
+            }],
+            observed_at: 1_999,
+        },
+    );
+    assert!(live_snaps.try_recv().is_err());
+
+    // 4. Cold usage read started before live update cannot overwrite newer live reading.
+    let pre_live = tokio::spawn({
+        let m = monitor.clone();
+        async move { m.read_usage(sys, true).await }
+    });
+    let (_, pre_live_reply) = usage_rx.recv().await.unwrap();
+    monitor.ingest_live_rate_limits(
+        sys,
+        LiveRateLimitUpdate {
+            status: Some(RateLimitStatus::Allowed),
+            replaces_all: true,
+            windows: vec![LiveUsageWindow {
+                label: "Session".to_owned(),
+                used_percent_x100: Some(5500),
+                resets_at: Some(4_000),
+                scope: Some(UsageScope::Account),
+            }],
+            observed_at: 2_500,
+        },
+    );
+    let _ = pre_live_reply.send(reported_usage("id-1", "Session", 10.0, 2_100, None));
+    let _ = pre_live.await.unwrap();
+    assert_eq!(
+        monitor.cached_usage(sys).unwrap().windows[0].used_percent,
+        55.0
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn noop_live_rate_limit_update_does_not_refresh_timer_or_emit_snapshot() {
+    let adapter = Arc::new(ScriptedMonitorAdapter::new(&CLAUDE_CODE));
+    *adapter.next_usage.lock().unwrap() = Some(reported_usage(
+        "claude-id",
+        "Session",
+        10.0,
+        1_000,
+        Some(1_100),
+    ));
+    let monitor = Arc::new(HarnessMonitor::new(
+        vec![adapter],
+        Arc::new(Locator::in_memory()),
+    ));
+    let claude = HarnessTarget::system("claude-code");
+    let _ = monitor.read_usage(claude, false).await;
+    let before_next = monitor
+        .next_usage_refresh_at(&[claude], Instant::now())
+        .unwrap();
+    let (_, mut snaps) = monitor.snapshot_and_subscribe();
+
+    monitor.ingest_live_rate_limits(
+        claude,
+        LiveRateLimitUpdate {
+            status: Some(RateLimitStatus::Allowed),
+            replaces_all: false,
+            windows: vec![LiveUsageWindow {
+                label: "Session".to_owned(),
+                used_percent_x100: None,
+                resets_at: None,
+                scope: None,
+            }],
+            observed_at: 1_050,
+        },
+    );
+    monitor.ingest_live_rate_limits(
+        claude,
+        LiveRateLimitUpdate {
+            status: Some(RateLimitStatus::Allowed),
+            replaces_all: true,
+            windows: Vec::new(),
+            observed_at: 1_060,
+        },
+    );
+    assert!(snaps.try_recv().is_err());
+    assert_eq!(
+        monitor.next_usage_refresh_at(&[claude], Instant::now()),
+        Some(before_next)
+    );
+    assert_eq!(monitor.cached_usage(claude).unwrap().read_at, Some(1_000));
+}
+
+#[tokio::test(start_paused = true)]
+async fn invalidation_marks_catalog_stale_and_non_signed_in_target_honors_readiness_ttl() {
+    let adapter = Arc::new(ScriptedMonitorAdapter::new(&CODEX));
+    *adapter.next_options.lock().unwrap() = Some(Ok(sample_options("m-1")));
+    *adapter.next_probe.lock().unwrap() = Some(TargetProbe {
+        inspection: installed("0.177.4", LoginState::SignedOut),
+        usage: None,
+        options: None,
+    });
+    let monitor = Arc::new(HarnessMonitor::new(
+        vec![adapter.clone()],
+        Arc::new(Locator::in_memory()),
+    ));
+    let sys = HarnessTarget::system("codex");
+
+    // Seed options, then verify invalidate_target marks catalog.stale = true.
+    let _ = monitor.options(sys, false).await.unwrap();
+    assert!(!monitor.snapshot(sys).unwrap().catalog.stale);
+    monitor.invalidate_target(sys);
+    assert!(monitor.snapshot(sys).unwrap().catalog.stale);
+
+    // Removed target clears catalog options and version.
+    monitor.set_target_login_state(sys, false, true);
+    let removed = monitor.snapshot(sys).unwrap();
+    assert!(removed.catalog.options.is_none());
+    assert!(removed.catalog.version.is_none());
+    assert!(!removed.catalog.stale);
+
+    // Non-SignedIn target with usage=None honors READINESS_TTL on probe_target(false, true).
+    monitor.set_target_login_state(sys, false, false);
+    let calls_before = adapter.inspect_calls.load(Ordering::SeqCst);
+    let _ = monitor.probe_target(sys, false, true).await;
+    let _ = monitor.probe_target(sys, false, true).await;
+    assert_eq!(
+        adapter.inspect_calls.load(Ordering::SeqCst),
+        calls_before + 1,
+        "non-SignedIn target must reuse cached readiness within TTL"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn combined_adapter_distinct_system_and_named_executables_and_force_refresh_all() {
+    let mut raw = ScriptedMonitorAdapter::new(&CODEX);
+    raw.supports_profiles = true;
+    raw.combines = true;
+    let named_id = Uuid::new_v4();
+    let paused_id = Uuid::new_v4();
+    *raw.profiles.lock().unwrap() = vec![named_id, paused_id];
+    let (probe_tx, mut probe_rx) = mpsc::unbounded_channel();
+    *raw.probe_tx.lock().unwrap() = Some(probe_tx);
+    let path_calls = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&path_calls);
+    let locator = Arc::new(Locator::with_path_refresher(Arc::new(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+        Some("/refreshed/bin".to_owned())
+    })));
+    let adapter = Arc::new(raw);
+    let monitor = Arc::new(HarnessMonitor::new(vec![adapter.clone()], locator));
+
+    let sys = HarnessTarget::system("codex");
+    let named = HarnessTarget::profile("codex", named_id);
+    let paused = HarnessTarget::profile("codex", paused_id);
+    monitor.set_target_login_state(paused, true, false);
+
+    // Seed a failed options error on sys and confirm force_refresh_all leaves catalog.error intact.
+    *adapter.next_options.lock().unwrap() = Some(Err("catalog down".to_owned()));
+    assert!(monitor.options(sys, false).await.is_err());
+    assert_eq!(
+        monitor.snapshot(sys).unwrap().catalog.error.as_deref(),
+        Some("catalog down")
+    );
+
+    // Two overlapping force_refresh_all calls coalesce into one batch, refresh PATH once,
+    // skip the paused profile, and let system (0.168.0) and named (0.177.4) coexist without resets.
+    let f1 = tokio::spawn({
+        let m = monitor.clone();
+        async move { m.force_refresh_all().await }
+    });
+    let f2 = tokio::spawn({
+        let m = monitor.clone();
+        async move { m.force_refresh_all().await }
+    });
+    let mut seen = HashSet::new();
+    for _ in 0..2 {
+        let (target, reply) = probe_rx.recv().await.unwrap();
+        seen.insert(target);
+        let version = if target == sys { "0.168.0" } else { "0.177.4" };
+        let path = if target == sys {
+            "/system/codex"
+        } else {
+            "/managed/codex"
+        };
+        assert!(
+            reply
+                .send(TargetProbe {
+                    inspection: Inspection::Installed {
+                        executable: PathBuf::from(path),
+                        version: Some(version.to_owned()),
+                        login: LoginState::SignedIn,
+                        capabilities: cap(),
+                    },
+                    usage: Some(reported_usage("id-1", "Session", 10.0, 1_000, None)),
+                    options: None,
+                })
+                .is_ok()
+        );
+    }
+    assert!(
+        probe_rx.try_recv().is_err(),
+        "paused profile must be skipped"
+    );
+    assert_eq!(seen, HashSet::from([sys, named]));
+    let _ = (f1.await.unwrap(), f2.await.unwrap());
+    assert_eq!(path_calls.load(Ordering::SeqCst), 1);
+    assert!(matches!(
+        monitor.snapshot(sys).unwrap().readiness,
+        TargetState::Inspected(Inspection::Installed { ref version, .. }) if version.as_deref() == Some("0.168.0")
+    ));
+    assert!(matches!(
+        monitor.snapshot(named).unwrap().readiness,
+        TargetState::Inspected(Inspection::Installed { ref version, .. }) if version.as_deref() == Some("0.177.4")
+    ));
+    assert_eq!(
+        monitor.snapshot(sys).unwrap().catalog.error.as_deref(),
+        Some("catalog down"),
+        "force_refresh_all must not wipe catalog.error when probe returns no options"
+    );
+
+    // Transient named ProbeFailed must NOT reset the system target.
+    let fail_named = tokio::spawn({
+        let m = monitor.clone();
+        async move { m.probe_target(named, true, false).await }
+    });
+    let (ft, fr) = probe_rx.recv().await.unwrap();
+    assert_eq!(ft, named);
+    assert!(
+        fr.send(TargetProbe {
+            inspection: Inspection::ProbeFailed {
+                reason: "busy signing in".to_owned(),
+            },
+            usage: None,
+            options: None,
+        })
+        .is_ok()
+    );
+    let _ = fail_named.await.unwrap();
+    assert!(matches!(
+        monitor.snapshot(sys).unwrap().readiness,
+        TargetState::Inspected(Inspection::Installed { ref version, .. }) if version.as_deref() == Some("0.168.0")
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn reset_preserving_active_probe_without_fingerprint_does_not_strand_usage_executable() {
+    struct NoFingerprintAdapter {
+        inner: ScriptedMonitorAdapter,
+    }
+    #[async_trait]
+    impl HarnessAdapter for NoFingerprintAdapter {
+        fn harness(&self) -> Harness {
+            self.inner.harness()
+        }
+        fn combines_readiness_and_usage(&self) -> bool {
+            true
+        }
+        fn installation_fingerprint(&self) -> Option<u64> {
+            None
+        }
+        async fn probe_target(&self, target: HarnessTarget) -> TargetProbe {
+            self.inner.probe_target(target).await
+        }
+        async fn inspect(&self) -> Inspection {
+            self.inner.inspect().await
+        }
+        async fn open(&self, request: OpenRequest) -> Result<OpenedRuntime, Problem> {
+            self.inner.open(request).await
+        }
+    }
+
+    let inner = ScriptedMonitorAdapter::new(&CODEX);
+    *inner.next_probe.lock().unwrap() = Some(TargetProbe {
+        inspection: Inspection::Installed {
+            executable: PathBuf::from("/fake/v1"),
+            version: Some("0.176.0".to_owned()),
+            login: LoginState::SignedIn,
+            capabilities: cap(),
+        },
+        usage: None,
+        options: None,
+    });
+    let adapter = Arc::new(NoFingerprintAdapter { inner });
+    let monitor = Arc::new(HarnessMonitor::new(
+        vec![adapter.clone()],
+        Arc::new(Locator::in_memory()),
+    ));
+    let sys = HarnessTarget::system("codex");
+    let _ = monitor.probe_target(sys, true, false).await;
+    // Simulate a previously bound executable that `reset_preserving_active_probe` invalidates.
+    monitor.bind_usage_executable(sys, PathBuf::from("/fake/v1"), 1);
+    *adapter.inner.next_probe.lock().unwrap() = Some(TargetProbe {
+        inspection: Inspection::Installed {
+            executable: PathBuf::from("/fake/v2"),
+            version: Some("0.177.4".to_owned()),
+            login: LoginState::SignedIn,
+            capabilities: cap(),
+        },
+        usage: None,
+        options: None,
+    });
+    let _ = monitor.probe_target(sys, true, false).await;
+    assert_eq!(
+        monitor.due_usage_targets(&[sys], Instant::now()),
+        vec![sys],
+        "usage_executable must not remain stranded at Invalidated when fingerprint is None"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn recheck_on_focus_rediscovers_not_installed_system_and_named_profiles_and_skips_paused_removed()
+ {
+    let mut raw = ScriptedMonitorAdapter::new(&CODEX);
+    raw.supports_profiles = true;
+    let named_missing = Uuid::new_v4();
+    let named_paused = Uuid::new_v4();
+    let named_removed = Uuid::new_v4();
+    *raw.profiles.lock().unwrap() = vec![named_missing, named_paused, named_removed];
+    *raw.next_probe.lock().unwrap() = Some(TargetProbe {
+        inspection: Inspection::NotInstalled,
+        usage: None,
+        options: None,
+    });
+    let path_calls = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&path_calls);
+    let locator = Arc::new(Locator::with_path_refresher(Arc::new(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+        Some("/newly-installed/bin".to_owned())
+    })));
+    let adapter = Arc::new(raw);
+    let monitor = Arc::new(HarnessMonitor::new(vec![adapter.clone()], locator));
+
+    let sys = HarnessTarget::system("codex");
+    let t_missing = HarnessTarget::profile("codex", named_missing);
+    let t_paused = HarnessTarget::profile("codex", named_paused);
+    let t_removed = HarnessTarget::profile("codex", named_removed);
+    let _ = monitor.probe_target(sys, true, false).await;
+    let _ = monitor.probe_target(t_missing, true, false).await;
+    monitor.set_target_login_state(t_paused, true, false);
+    monitor.set_target_login_state(t_removed, false, true);
+
+    *adapter.next_probe.lock().unwrap() = Some(TargetProbe {
+        inspection: installed("0.177.4", LoginState::SignedIn),
+        usage: None,
+        options: None,
+    });
+    let results = monitor.recheck_on_focus().await;
+    assert_eq!(path_calls.load(Ordering::SeqCst), 1);
+    let probed: HashSet<HarnessTarget> = results.into_iter().map(|s| s.target).collect();
+    assert_eq!(probed, HashSet::from([sys, t_missing]));
+    assert!(matches!(
+        monitor.snapshot(t_missing).unwrap().readiness,
+        TargetState::Inspected(Inspection::Installed {
+            login: LoginState::SignedIn,
+            ..
+        })
+    ));
+}

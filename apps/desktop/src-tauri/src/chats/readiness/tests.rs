@@ -1175,3 +1175,43 @@ async fn focus_recheck_probes_signed_out_named_codex_accounts_and_skips_ready_on
         .unwrap();
     assert_eq!(updated.status, HarnessState::Ready);
 }
+
+#[tokio::test(start_paused = true)]
+async fn notify_codex_account_added_registers_profile_in_monitor_and_wakes_usage() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    drop(Workspace::open(&path).unwrap());
+    let added_acct = Uuid::new_v4();
+    let (login_tx, _login_rx) = mpsc::unbounded_channel();
+    let (usage_tx, _usage_rx) = mpsc::unbounded_channel();
+    let adapter = Arc::new(ProfileAdapter {
+        profiles: Mutex::new(Some((Vec::new(), None))),
+        installs: AtomicU64::new(0),
+        fingerprint: AtomicU64::new(1),
+        logins: login_tx,
+        usage: usage_tx,
+        runtimes: HashMap::new(),
+    });
+    let chats = Chats::new(
+        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        vec![adapter.clone()],
+        Vec::new(),
+        None,
+    );
+    let host = chats.host().unwrap();
+    let mut wake = chats.usage_wake();
+    wake.borrow_and_update();
+
+    *lock(&adapter.profiles) = Some((vec![added_acct], None));
+    chats.notify_codex_account_added();
+
+    assert!(wake.has_changed().unwrap());
+    assert!(
+        host.monitor()
+            .snapshot(ticketd_chat_host::HarnessTarget::profile(
+                "codex", added_acct
+            ))
+            .is_some(),
+        "notify_codex_account_added must register the new profile in HarnessMonitor"
+    );
+}

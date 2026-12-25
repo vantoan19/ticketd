@@ -14,7 +14,6 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   ChatClientContext,
   type HarnessOptions,
-  type HarnessStatus,
 } from "@/features/chats/client";
 import { CodexInstallation } from "@/features/settings/pages/CodexInstallation";
 import {
@@ -1059,18 +1058,10 @@ test("CodexInstallation Check again waits for checkAgain before refetching and a
     calls += 1;
     return calls === 1 ? firstRecheck.promise : secondRecheck.promise;
   });
-  const agent = {
-    id: "codex",
-    name: "Codex",
-    status: "not_signed_in",
-    usable: false,
-    version: "0.168.0",
-    path: "/opt/homebrew/bin/codex",
-    command: "codex login",
-    sign_in_command: "codex login",
-    supports_usage: false,
-    usage_generation: 0,
-  } as unknown as HarnessStatus;
+  const [agent] = await spied([
+    { ...BOARD[1], version: "0.168.0" },
+  ]).harnesses();
+  if (!agent) throw new Error("Expected Codex fixture");
   render(
     <ChatClientContext.Provider value={spied()}>
       <CodexInstallation agent={agent} checkAgain={checkAgain} />

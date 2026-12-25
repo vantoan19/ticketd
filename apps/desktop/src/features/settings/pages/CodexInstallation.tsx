@@ -315,7 +315,7 @@ export function CodexInstallation({
                 type="button"
                 variant="paper"
                 size="sm"
-                onClick={checkAgain}
+                onClick={recheck}
               >
                 Check again
               </Button>

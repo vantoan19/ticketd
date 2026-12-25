@@ -331,6 +331,73 @@ impl TargetSlot {
         });
     }
 
+    fn bump_usage_generation(&mut self) {
+        self.usage_generation = self.usage_generation.wrapping_add(1);
+        if let Some(queued) = self.usage_queued.as_mut() {
+            queued.generation = self.usage_generation;
+        }
+    }
+
+    fn current_usage_update(
+        &self,
+        target: HarnessTarget,
+        now: Instant,
+    ) -> Option<HarnessUsageUpdate> {
+        self.usage_cached.as_ref().map(|entry| {
+            entry.update(
+                target,
+                self.usage_generation,
+                self.observation,
+                self.retained_previous.as_ref(),
+                now,
+            )
+        })
+    }
+
+    fn record_options_result(
+        &mut self,
+        harness_name: &str,
+        target: HarnessTarget,
+        version: Option<String>,
+        result: &Result<HarnessOptions, String>,
+        now: Instant,
+    ) -> Option<(Option<String>, HarnessOptions)> {
+        match result {
+            Ok(opts) if opts.model_list_error.is_none() && !opts.models.is_empty() => {
+                self.options_cached = Some(CachedOptionsEntry {
+                    version: version.clone(),
+                    asked_at: now,
+                    options: opts.clone(),
+                });
+                self.catalog = TargetCatalogSnapshot {
+                    options: Some(opts.clone()),
+                    error: None,
+                    stale: false,
+                    version: version.clone(),
+                };
+                (target.profile_id.is_none()).then(|| (version, opts.clone()))
+            }
+            Ok(opts) => {
+                self.options_cached = None;
+                self.catalog.error = opts.model_list_error.clone().or_else(|| {
+                    opts.models
+                        .is_empty()
+                        .then(|| format!("{harness_name} listed no models"))
+                });
+                if !opts.models.is_empty() {
+                    self.catalog.options = Some(opts.clone());
+                    self.catalog.stale = false;
+                }
+                None
+            }
+            Err(err) => {
+                self.options_cached = None;
+                self.catalog.error = Some(err.clone());
+                None
+            }
+        }
+    }
+
     fn clear_options_cache(&mut self) {
         self.options_gen = self.options_gen.wrapping_add(1);
         self.options_cached = None;
@@ -342,6 +409,7 @@ impl TargetSlot {
         self.catalog.options = None;
         self.catalog.error = None;
         self.catalog.stale = false;
+        self.catalog.version = None;
     }
 
     fn clear_skills_cache(&mut self) {
@@ -395,7 +463,12 @@ impl TargetSlot {
         if removed && !paused {
             self.retained_previous = None;
         }
-        self.clear_options_cache();
+        if removed {
+            self.clear_catalog_and_options();
+        } else {
+            self.clear_options_cache();
+            self.catalog.stale = self.catalog.options.is_some();
+        }
         self.clear_skills_cache();
     }
 
@@ -404,6 +477,7 @@ impl TargetSlot {
         self.usage_binding = None;
         self.invalidate_usage();
         self.clear_options_cache();
+        self.catalog.stale = self.catalog.options.is_some();
         self.clear_skills_cache();
     }
 }
@@ -771,11 +845,18 @@ impl HarnessMonitor {
                         queued.with_usage |= with_usage;
                         queued.reply.subscribe()
                     }
-                } else if let Some((_, next_at)) = &slot.checked_inspection
+                } else if let Some((insp, next_at)) = &slot.checked_inspection
                     && (same_force || (force.is_none() && now < *next_at))
                     && (!with_usage
                         || slot.usage_cached.is_some()
-                        || !adapter.harness().supports_usage)
+                        || !adapter.harness().supports_usage
+                        || !matches!(
+                            insp,
+                            Inspection::Installed {
+                                login: LoginState::SignedIn,
+                                ..
+                            }
+                        ))
                 {
                     return slot.snapshot_with(target, slot.last_seq, now);
                 } else {
@@ -865,9 +946,14 @@ impl HarnessMonitor {
             let observed_identity =
                 InstallationIdentity::observe_async(&probe.inspection, fp_before).await;
 
-            // Update installation facts when the adapter reports a fingerprint or installed path.
+            // Update shared installation facts from system installations only so distinct
+            // managed named executables or transient per-account failures cannot reset siblings.
             if adapter.combines_readiness_and_usage()
-                && (observed_identity.path.is_some() || fp_before.is_some())
+                && target.profile_id.is_none()
+                && matches!(
+                    probe.inspection,
+                    Inspection::Installed { .. } | Inspection::Incompatible { .. }
+                )
             {
                 let mut state = self.state();
                 let current_gen = state
@@ -1016,37 +1102,28 @@ impl HarnessMonitor {
                                         path: executable.clone(),
                                         fingerprint: fp,
                                     });
-                                } else if changed {
+                                } else if changed
+                                    || matches!(
+                                        slot.usage_executable,
+                                        Some(UsageExecutable::Invalidated)
+                                    )
+                                {
                                     slot.usage_executable = None;
                                 }
                                 if let Some(usage) = probe.usage {
+                                    slot.bump_usage_generation();
                                     slot.record_usage(usage, slot.login_epoch, now);
                                     recorded_usage = true;
-                                    if let Some(entry) = &slot.usage_cached {
-                                        usage_update_to_send = Some(entry.update(
-                                            target,
-                                            slot.usage_generation,
-                                            slot.observation,
-                                            slot.retained_previous.as_ref(),
-                                            now,
-                                        ));
-                                    }
+                                    usage_update_to_send = slot.current_usage_update(target, now);
                                 }
                             }
                             _ => {
                                 slot.usage_binding = None;
                                 if let Some(usage) = probe.usage {
+                                    slot.bump_usage_generation();
                                     slot.record_usage(usage, slot.login_epoch, now);
                                     recorded_usage = true;
-                                    if let Some(entry) = &slot.usage_cached {
-                                        usage_update_to_send = Some(entry.update(
-                                            target,
-                                            slot.usage_generation,
-                                            slot.observation,
-                                            slot.retained_previous.as_ref(),
-                                            now,
-                                        ));
-                                    }
+                                    usage_update_to_send = slot.current_usage_update(target, now);
                                 } else {
                                     slot.invalidate_usage();
                                 }
@@ -1055,43 +1132,14 @@ impl HarnessMonitor {
                     }
 
                     if let Some(options_result) = probe.options {
-                        match options_result {
-                            Ok(opts)
-                                if opts.model_list_error.is_none() && !opts.models.is_empty() =>
-                            {
-                                slot.options_cached = Some(CachedOptionsEntry {
-                                    version: new_version.clone(),
-                                    asked_at: now,
-                                    options: opts.clone(),
-                                });
-                                slot.catalog = TargetCatalogSnapshot {
-                                    options: Some(opts.clone()),
-                                    error: None,
-                                    stale: false,
-                                    version: new_version.clone(),
-                                };
-                                if target.profile_id.is_none() {
-                                    persist_metadata = Some((new_version, opts));
-                                }
-                            }
-                            Ok(opts) => {
-                                slot.options_cached = None;
-                                let err = opts.model_list_error.clone().or_else(|| {
-                                    opts.models.is_empty().then(|| {
-                                        format!("{} listed no models", adapter.harness().name)
-                                    })
-                                });
-                                slot.catalog.error = err;
-                                if !opts.models.is_empty() {
-                                    slot.catalog.options = Some(opts);
-                                    slot.catalog.stale = false;
-                                }
-                            }
-                            Err(err) => {
-                                slot.options_cached = None;
-                                slot.catalog.error = Some(err);
-                            }
-                        }
+                        slot.clear_options_cache();
+                        persist_metadata = slot.record_options_result(
+                            adapter.harness().name,
+                            target,
+                            new_version,
+                            &options_result,
+                            now,
+                        );
                     }
 
                     slot.checked_inspection = Some((inspection, now + ttl));
@@ -1368,14 +1416,23 @@ impl HarnessMonitor {
 
     pub fn confirm_usage_login(&self, target: HarnessTarget) {
         let mut state = self.state();
-        let slot = state.slots.entry(target).or_default();
-        slot.login_epoch = slot.login_epoch.wrapping_add(1);
-        if slot
-            .usage_cached
-            .as_ref()
-            .is_some_and(|entry| is_login_failure(entry.usage.state))
-        {
-            slot.usage_cached = None;
+        let now = Instant::now();
+        let cleared = {
+            let slot = state.slots.entry(target).or_default();
+            slot.login_epoch = slot.login_epoch.wrapping_add(1);
+            if slot
+                .usage_cached
+                .as_ref()
+                .is_some_and(|entry| is_login_failure(entry.usage.state))
+            {
+                slot.usage_cached = None;
+                true
+            } else {
+                false
+            }
+        };
+        if cleared {
+            state.record_snapshot(target, &self.snapshots, now);
         }
     }
 
@@ -1767,15 +1824,7 @@ impl HarnessMonitor {
                             slot.downgrade_readiness_on_login_failure(state_kind, now);
                         }
                         recorded = true;
-                        if let Some(entry) = &slot.usage_cached {
-                            usage_update = Some(entry.update(
-                                target,
-                                generation,
-                                slot.observation,
-                                slot.retained_previous.as_ref(),
-                                now,
-                            ));
-                        }
+                        usage_update = slot.current_usage_update(target, now);
                         usage
                     } else {
                         HarnessUsage::empty(UsageState::Unavailable)
@@ -1839,32 +1888,43 @@ impl HarnessMonitor {
         if slot.paused
             || slot.removed
             || matches!(slot.usage_executable, Some(UsageExecutable::Invalidated))
+            || slot
+                .usage_cached
+                .as_ref()
+                .is_some_and(|entry| is_login_failure(entry.usage.state))
+            || slot.checked_inspection.as_ref().is_some_and(|(insp, _)| {
+                !matches!(
+                    insp,
+                    Inspection::Installed {
+                        login: LoginState::SignedIn | LoginState::NonSubscription,
+                        ..
+                    }
+                )
+            })
         {
             return;
         }
         let existing = slot.usage_cached.as_ref().map(|entry| &entry.usage);
+        if existing.is_some_and(|usage| {
+            usage.state == UsageState::Reported
+                && usage.read_at.is_some_and(|read| update.observed_at < read)
+        }) {
+            return;
+        }
         let Some(merged) =
             merge_live_rate_limits(existing, slot.retained_previous.as_ref(), &update, now)
         else {
             return;
         };
         let login_epoch = slot.login_epoch;
+        slot.bump_usage_generation();
         slot.record_usage(merged, login_epoch, now);
-        let usage_update = slot.usage_cached.as_ref().map(|entry| {
-            entry.update(
-                target,
-                slot.usage_generation,
-                slot.observation,
-                slot.retained_previous.as_ref(),
-                now,
-            )
-        });
-        if let Some(usage_update) = usage_update {
+        if let Some(usage_update) = slot.current_usage_update(target, now) {
             let _ = self.usage_updates.send(usage_update);
         }
         state.record_snapshot(target, &self.snapshots, now);
         drop(state);
-        self.notify_activity();
+        self.notify_wake();
     }
 
     // ------------------------------------------------------------------
@@ -1941,40 +2001,13 @@ impl HarnessMonitor {
                     && !slot.removed
                 {
                     slot.options_inflight = None;
-                    match &result {
-                        Ok(opts) if opts.model_list_error.is_none() && !opts.models.is_empty() => {
-                            slot.options_cached = Some(CachedOptionsEntry {
-                                version: version.clone(),
-                                asked_at: now,
-                                options: opts.clone(),
-                            });
-                            slot.catalog = TargetCatalogSnapshot {
-                                options: Some(opts.clone()),
-                                error: None,
-                                stale: false,
-                                version: version.clone(),
-                            };
-                            if target.profile_id.is_none() {
-                                persist_metadata = Some((version, opts.clone()));
-                            }
-                        }
-                        Ok(opts) => {
-                            slot.options_cached = None;
-                            slot.catalog.error = opts.model_list_error.clone().or_else(|| {
-                                opts.models
-                                    .is_empty()
-                                    .then(|| format!("{} listed no models", adapter.harness().name))
-                            });
-                            if !opts.models.is_empty() {
-                                slot.catalog.options = Some(opts.clone());
-                                slot.catalog.stale = false;
-                            }
-                        }
-                        Err(err) => {
-                            slot.options_cached = None;
-                            slot.catalog.error = Some(err.clone());
-                        }
-                    }
+                    persist_metadata = slot.record_options_result(
+                        adapter.harness().name,
+                        target,
+                        version,
+                        &result,
+                        now,
+                    );
                     true
                 } else {
                     false
@@ -2190,8 +2223,8 @@ impl HarnessMonitor {
                 .as_ref()
                 .is_some_and(|(profiles, _)| !profiles.contains(&id));
             let slot = state.slots.entry(target).or_default();
-            if !slot.paused && vanished && !slot.removed {
-                slot.reset_all(false, true);
+            if !slot.paused && catalog.is_some() && vanished != slot.removed {
+                slot.reset_all(false, vanished);
                 snapshots.push(state.record_snapshot(target, &self.snapshots, now));
             } else {
                 snapshots.push(slot.snapshot_with(target, slot.last_seq, now));
@@ -2245,7 +2278,7 @@ impl HarnessMonitor {
             {
                 for profile_id in profiles {
                     let target = HarnessTarget::profile(id, profile_id);
-                    if self.needs_focus_recheck(target, false) {
+                    if self.needs_focus_recheck(target, recheck_missing.contains(id)) {
                         targets.push(target);
                     }
                 }
@@ -2320,7 +2353,6 @@ impl HarnessMonitor {
                         if let Some(slot) = state.slots.get_mut(&target)
                             && (slot.catalog.error.is_some() || slot.catalog.stale)
                         {
-                            slot.catalog.error = None;
                             slot.clear_options_cache();
                         }
                     }

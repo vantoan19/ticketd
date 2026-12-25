@@ -230,6 +230,7 @@ pub(super) fn merge_live_rate_limits(
         .unwrap_or_else(|| HarnessUsage::empty(UsageState::Reported));
 
     let rejected = update.status == Some(RateLimitStatus::Rejected);
+    let mut applied = false;
     if update.replaces_all {
         let windows: Vec<UsageWindow> = update
             .windows
@@ -246,6 +247,7 @@ pub(super) fn merge_live_rate_limits(
             .collect();
         if !windows.is_empty() {
             base.windows = windows;
+            applied = true;
         }
     } else {
         for window in &update.windows {
@@ -258,12 +260,15 @@ pub(super) fn merge_live_rate_limits(
                 Some(current) => {
                     if let Some(used_percent) = pct {
                         current.used_percent = used_percent;
+                        applied = true;
                     }
                     if window.resets_at.is_some() {
                         current.resets_at = window.resets_at;
+                        applied = true;
                     }
                     if window.scope.is_some() {
                         current.scope = window.scope.clone();
+                        applied = true;
                     }
                 }
                 None => {
@@ -274,13 +279,14 @@ pub(super) fn merge_live_rate_limits(
                             resets_at: window.resets_at,
                             scope: window.scope.clone(),
                         });
+                        applied = true;
                     }
                 }
             }
         }
     }
 
-    if base.windows.is_empty() {
+    if !applied || base.windows.is_empty() {
         return None;
     }
 

@@ -696,6 +696,7 @@ fn prompt_admission_refused(refusal: &Refusal) -> bool {
 }
 
 impl Supervisor {
+    // Passing the host's core dependencies individually keeps `Supervisor`'s boundary explicit.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn spawn(
         chat: &Chat,
@@ -722,6 +723,7 @@ impl Supervisor {
         sender
     }
 
+    // Matches `Supervisor::spawn`; dependencies are already owned by `ChatHost`.
     #[allow(clippy::too_many_arguments)]
     fn new(
         chat: &Chat,
