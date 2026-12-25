@@ -105,6 +105,14 @@ const describe = async (job: string) =>
   fireEvent.change(await screen.findByLabelText("What should your Agent do?"), {
     target: { value: job },
   });
+/** Opens the drafting Chat with the job written, and sends it from there. */
+const draftInChat = async () => {
+  fireEvent.click(screen.getByRole("button", { name: "Draft in Chat" }));
+  const send = await screen.findByRole("button", { name: "Start Chat" });
+  await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
+  expect(client.created).toHaveLength(0);
+  fireEvent.click(send);
+};
 const value = (label: string) =>
   (screen.getByLabelText(label) as HTMLInputElement).value;
 const saves = () => bridge.calls.filter(([name]) => name === "agent_create");
@@ -145,9 +153,7 @@ test("a template fills the editable profile and saves only on Save", async () =>
 test("describing the job drafts in a Chat, and the draft is reviewed before it is saved", async () => {
   await openNewAgent();
   await describe("Catch double charges");
-  const send = screen.getByRole("button", { name: "Draft in Chat" });
-  await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
-  fireEvent.click(send);
+  await draftInChat();
 
   await waitFor(() => expect(client.created).toHaveLength(1));
   expect(client.created[0]?.message).toContain("Catch double charges");
@@ -175,9 +181,7 @@ test("describing the job drafts in a Chat, and the draft is reviewed before it i
 test("typed words and the drafting Chat stay until the Agent is created or discarded", async () => {
   await openNewAgent();
   await describe("Catch double charges");
-  const send = screen.getByRole("button", { name: "Draft in Chat" });
-  await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
-  fireEvent.click(send);
+  await draftInChat();
   await waitFor(() => expect(client.created).toHaveLength(1));
 
   fireEvent.click(screen.getByRole("button", { name: "Back to the profile" }));

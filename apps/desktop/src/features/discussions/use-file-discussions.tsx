@@ -361,6 +361,8 @@ export function useFileDiscussions({
           </Button>
         )}
         {preview.reference(item)}
+        {/* A discussion that moved has the controls, which say it already. */}
+        {!moved(item) && preview.status}
       </div>
     );
   };

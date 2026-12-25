@@ -255,7 +255,10 @@ test("a Home Chat on another Chat app is kept until the person reviews its succe
 });
 
 test("the profile saves which Agents it may ask for advice", async () => {
-  bridge.agents = [scout, { ...scout, id: "a2", name: "Payments" }];
+  bridge.agents = [
+    scout,
+    { ...scout, id: "a2", name: "Payments", handle: "payments" },
+  ];
   show();
   await editScout();
 

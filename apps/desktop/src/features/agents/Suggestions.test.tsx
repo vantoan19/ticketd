@@ -30,6 +30,13 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }));
 
+// Menus, dialogs and segmented controls measure themselves.
+window.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
 const names = { agent: (id: string) => (id === "a1" ? "Scout" : id) };
 const profile = (instructions: string) => ({
   kind: "agent" as const,

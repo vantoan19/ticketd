@@ -77,13 +77,16 @@ function Harness({
   readOnly = false,
   active = true,
   headings = [],
+  listed = false,
 }: {
   headings?: string[];
+  /** Shows the list the Document keeps under its text. */
+  listed?: boolean;
   readOnly?: boolean;
   active?: boolean;
 }) {
   const [body, setBody] = useState<HTMLDivElement | null>(null);
-  const { button, panel } = useDocumentDiscussions({
+  const { button, panel, index } = useDocumentDiscussions({
     documentId: "doc",
     title: "Payment retries",
     reloadKey: "1",
@@ -102,6 +105,7 @@ function Harness({
         ))}
         <p>It is retried automatically.</p>
       </div>
+      {listed && index}
       {panel}
     </>
   );
@@ -319,7 +323,7 @@ describe("Document discussions", () => {
     });
     vi.mocked(discussions.reply).mockResolvedValue(entry("Sure"));
     vi.mocked(discussions.setResolved).mockResolvedValue(discussion());
-    render(<Harness />);
+    render(<Harness listed />);
     await open();
     expect(await screen.findByText("Yes")).toBeTruthy();
     fireEvent.change(screen.getByRole("textbox", { name: "Your reply" }), {
@@ -343,7 +347,6 @@ describe("Document discussions", () => {
       ),
     );
     expect(await screen.findByRole("button", { name: "Reopen" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "All discussions" }));
     expect(
       screen
         .getByRole("button", { name: "Show resolved" })
