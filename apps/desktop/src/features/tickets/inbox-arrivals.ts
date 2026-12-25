@@ -60,11 +60,17 @@ export function useHeldArrivals() {
   const [focus, setFocus] = useState(false);
   return {
     held,
-    /** Call with what is listed now, when the pointer or focus comes in. */
-    enter(source: "pointer" | "focus", listed: Listed) {
+    enter(source: "pointer" | "focus") {
       if (source === "pointer") setPointer(true);
       else setFocus(true);
-      setHeld((current) => current ?? new Set(rowKeys(listed)));
+    },
+    /**
+     * Call on every render with what is listed. The set is taken once the list
+     * has been read, also when the pointer or focus came in before that.
+     */
+    settle(listed: Listed, loaded: boolean) {
+      if (loaded && !held && (pointer || focus))
+        setHeld(new Set(rowKeys(listed)));
     },
     leave(source: "pointer" | "focus") {
       if (source === "pointer") setPointer(false);

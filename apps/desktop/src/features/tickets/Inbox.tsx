@@ -116,6 +116,28 @@ const MARK_BATCH = 100;
 const foldable = (entry: Entry) =>
   entry.kind !== "reminder" && entry.kind !== "automation_run";
 
+/**
+ * Updates as rows, newest first. Several updates on one Ticket in one group
+ * share a row, led by the newest, which stands for all of them.
+ */
+function foldRows(updates: readonly Entry[], now: Date): Entry[][] {
+  const rows: Entry[][] = [];
+  const shared = new Map<string, Entry[]>();
+  for (const entry of [...updates].sort((a, b) =>
+    b.timestamp.localeCompare(a.timestamp),
+  )) {
+    const key = `${attentionGroup(entry, now)} ${entry.reference}`;
+    const row = foldable(entry) ? shared.get(key) : undefined;
+    if (row) {
+      row.push(entry);
+      continue;
+    }
+    rows.push([entry]);
+    if (foldable(entry)) shared.set(key, rows.at(-1)!);
+  }
+  return rows;
+}
+
 function EntryIcon({ entry }: { entry: Entry }) {
   const editingHarness = useEditingHarness();
   if (entry.kind === "reminder") return <DesktopIcon name="AlarmClock" />;
@@ -618,15 +640,25 @@ function InboxContent({
   const updates = projection.entries.filter(
     (entry) => !needsYou(entry, projection, new Date(now)),
   );
-  const entries = [...urgent, ...updates.slice(0, pages * PAGE_SIZE)];
-  const hidden = updates.slice(pages * PAGE_SIZE);
+  // Folded before paged, so a page is fifty rows and a row holds every update.
+  const updateRows = foldRows(updates, new Date(now));
+  const shownRows = updateRows.slice(0, pages * PAGE_SIZE);
+  const hiddenRows = updateRows.slice(pages * PAGE_SIZE);
+  const folded = new Map(updateRows.map((row) => [row[0]!.id, row]));
+  const rowEntries = (entry: Entry) => folded.get(entry.id) ?? [entry];
+  /** Whether this selection is the row's: any of its updates counts. */
+  const inRow = (row: TriageSelection, id: string) =>
+    row.kind === "entry"
+      ? rowEntries(row.entry).some((one) => id === `entry:${one.id}`)
+      : triageId(row) === id;
+  const entries = [...urgent, ...shownRows.flatMap((row) => row)];
   // Everything is loaded; only the rows are paged. Headings count them all.
   const hiddenCounts = new Map<string, number>();
-  for (const entry of hidden) {
+  for (const entry of hiddenRows.flat()) {
     const group = attentionGroup(entry, new Date(now));
     hiddenCounts.set(group, (hiddenCounts.get(group) ?? 0) + 1);
   }
-  const more = hidden.length > 0;
+  const more = hiddenRows.length > 0;
   const [navigationError, setNavigationError] =
     useState<FailureDescription | null>(null);
   // Pausing the Inbox invalidates walks even if it resumes before they finish.
@@ -766,11 +798,35 @@ function InboxContent({
     newChats.length +
     newEntries.filter((entry) => needsYou(entry, attention, new Date(liveNow)))
       .length;
-  const shownNow = () => ({
-    entries: projection.entries,
-    waiting: projection.waitingChats,
-    sync: syncShown,
-  });
+  // Holding waits for both reads: an unread list would hold nothing at all.
+  arrivalHold.settle(
+    {
+      entries: projection.entries,
+      waiting: projection.waitingChats,
+      sync: syncShown,
+    },
+    !loading && !sync.loading,
+  );
+  /** Freezes the list; `known` keeps what waits behind "N new" out of it. */
+  function hold(fresh: Attention, only: ReadonlySet<string> | null) {
+    setHeld(
+      only
+        ? {
+            ...fresh,
+            entries: fresh.entries.filter(({ id }) => only.has(`entry:${id}`)),
+            waitingChats: fresh.waitingChats.filter(({ id }) =>
+              only.has(`chat:${id}`),
+            ),
+          }
+        : fresh,
+    );
+    setHeldSync(
+      only
+        ? sync.entries.filter(({ id }) => only.has(`sync:${id}`))
+        : sync.entries,
+    );
+    setHeldTime(liveNow);
+  }
   function showNew() {
     arrivalHold.release();
     if (held) {
@@ -817,9 +873,11 @@ function InboxContent({
     ["Updates", []],
     ["Earlier", []],
   ]);
-  for (const entry of [...entries, ...syncShown].sort((a, b) =>
-    b.timestamp.localeCompare(a.timestamp),
-  )) {
+  for (const entry of [
+    ...urgent,
+    ...shownRows.map((row) => row[0]!),
+    ...syncShown,
+  ].sort((a, b) => b.timestamp.localeCompare(a.timestamp))) {
     const group =
       together && "summary" in entry && entry.conflict
         ? CONFLICT_GROUP
@@ -835,28 +893,6 @@ function InboxContent({
       "kind" in entry && entry.kind === "status" ? 0 : 1;
     return priority(a) - priority(b);
   });
-  // Several updates on one Ticket share its newest row, which stands for all
-  // of them: opening or marking it reaches every one.
-  const folded = new Map<number, Entry[]>();
-  for (const name of ["Updates", "Earlier"]) {
-    const rows = new Map<string, Entry[]>();
-    grouped.set(
-      name,
-      (grouped.get(name) ?? []).filter((item) => {
-        if ("summary" in item || !foldable(item)) return true;
-        const row = rows.get(item.reference);
-        if (row) {
-          row.push(item);
-          return false;
-        }
-        const started = [item];
-        rows.set(item.reference, started);
-        folded.set(item.id, started);
-        return true;
-      }),
-    );
-  }
-  const rowEntries = (entry: Entry) => folded.get(entry.id) ?? [entry];
   const isRead = (entry: Entry) =>
     attention.entries.find(({ id }) => id === entry.id)?.read ?? entry.read;
   const groups = [...grouped].filter(
@@ -935,17 +971,18 @@ function InboxContent({
       selectionVersion.current === version &&
       getTriageVersion?.() === triageVersion;
   }
+  /**
+   * Without `latest` this is a pressed row, and the list stays as shown.
+   * With it, the person asked for the list as it is now.
+   */
   function openSelection(
     selection: TriageSelection,
-    fresh = attention,
+    latest?: Attention,
     markOpened = true,
   ) {
+    const fresh = latest ?? attention;
     selectionVersion.current += 1;
-    if (triage) {
-      setHeld(fresh);
-      setHeldSync(sync.entries);
-      setHeldTime(liveNow);
-    }
+    if (triage) hold(fresh, latest ? null : known);
     triage?.choose(selection);
     setNavigationError(null);
     if (selection.kind === "chat") {
@@ -966,9 +1003,9 @@ function InboxContent({
       else select(entry.reference);
     }
   }
-  const hiddenQueue: TriageSelection[] = hidden.map((entry) => ({
+  const hiddenQueue: TriageSelection[] = hiddenRows.map((row) => ({
     kind: "entry",
-    entry,
+    entry: row[0]!,
   }));
   const allQueue = [...queue, ...hiddenQueue];
   // Recall the successor even if the previous entry was removed while away.
@@ -1000,12 +1037,16 @@ function InboxContent({
         select(null);
         return;
       }
-      const paged = fresh.entries
-        .filter((item) => !needsYou(item, fresh, new Date(liveNow)))
-        .findIndex((item) => `entry:${item.id}` === next);
+      const paged = foldRows(
+        fresh.entries.filter(
+          (item) => !needsYou(item, fresh, new Date(liveNow)),
+        ),
+        new Date(liveNow),
+      ).findIndex((row) => row.some((item) => `entry:${item.id}` === next));
       if (paged >= pages * PAGE_SIZE)
         setPages(Math.floor(paged / PAGE_SIZE) + 1);
       focusSelection.current = true;
+      arrivalHold.release();
       openSelection(entry, fresh, false);
     }
     void restore(place.selected, place.neighbors ?? []);
@@ -1014,7 +1055,7 @@ function InboxContent({
   useEffect(() => {
     if (!active || !restored.current || !selectedId) return;
     const ordered = allQueue.map(triageId);
-    const index = ordered.indexOf(selectedId);
+    const index = allQueue.findIndex((row) => inRow(row, selectedId));
     if (index < 0) return;
     places?.remember("inbox", "inbox", {
       selected: selectedId,
@@ -1030,7 +1071,7 @@ function InboxContent({
     const isCurrentVisit = guardSelection();
     const selected = triage?.selection;
     const index = selected
-      ? queue.findIndex((entry) => triageId(entry) === triageId(selected))
+      ? queue.findIndex((row) => inRow(row, triageId(selected)))
       : -1;
     const next = queue[index < 0 ? 0 : index + direction];
     try {
@@ -1041,11 +1082,7 @@ function InboxContent({
       if (next) {
         focusSelection.current = focusRow && next.kind === "entry";
         openSelection(next, fresh);
-      } else {
-        setHeld(fresh);
-        setHeldSync(sync.entries);
-        setHeldTime(liveNow);
-      }
+      } else hold(fresh, null);
     } catch (reason) {
       if (!isCurrentVisit()) return;
       setNavigationError(describeFailure(reason, "load the next Inbox entry"));
@@ -1063,13 +1100,13 @@ function InboxContent({
     triage?.registerWalk(walk);
     const selected = triage?.selection;
     const index = selected
-      ? queue.findIndex((entry) => triageId(entry) === triageId(selected))
+      ? queue.findIndex((row) => inRow(row, triageId(selected)))
       : -1;
     triage?.setPosition(
       // Rows not paged in yet still count, as they do in the group headings.
       index < 0
         ? null
-        : { index: index + 1, total: queue.length + hidden.length },
+        : { index: index + 1, total: queue.length + hiddenRows.length },
     );
   });
   useEffect(() => {
@@ -1120,7 +1157,7 @@ function InboxContent({
     };
   });
   // "Show 50 more": the first new row takes focus when the button had it.
-  const arriving = useRef<number | null>(null);
+  const arriving = useRef<ReadonlySet<Element> | null>(null);
   const revealingRead = useRef(false);
   const body = useRef<HTMLDivElement>(null);
   // The button leaves with its rows, so focus goes to the top of the list.
@@ -1146,19 +1183,22 @@ function InboxContent({
         ?.focus();
       revealingRead.current = false;
     }
-    const from = arriving.current;
-    if (from === null || entries.length <= from) return;
+    const before = arriving.current;
+    if (!before) return;
+    const first = [
+      ...(body.current?.querySelectorAll<HTMLElement>(".inbox-ticket") ?? []),
+    ].find((row) => !before.has(row));
+    if (!first) return;
     arriving.current = null;
-    body.current?.querySelectorAll<HTMLElement>(".inbox-ticket")[from]?.focus();
-  }, [entries.length]);
+    first.focus();
+  }, [shownRows.length]);
   return (
     <div
       className="inbox"
-      onPointerEnter={() => arrivalHold.enter("pointer", shownNow())}
+      onPointerEnter={() => arrivalHold.enter("pointer")}
       onPointerLeave={() => arrivalHold.leave("pointer")}
       onFocus={(event) => {
-        if (body.current?.contains(event.target))
-          arrivalHold.enter("focus", shownNow());
+        if (body.current?.contains(event.target)) arrivalHold.enter("focus");
       }}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget))
@@ -1215,11 +1255,8 @@ function InboxContent({
             !held &&
             event.target instanceof HTMLElement &&
             event.target.closest(".inbox-entry")
-          ) {
-            setHeld(attention);
-            setHeldSync(sync.entries);
-            setHeldTime(liveNow);
-          }
+          )
+            hold(attention, known);
         }}
       >
         {loading && !entries.length && !error && (
@@ -1259,7 +1296,7 @@ function InboxContent({
                   onClick={() => {
                     const allPages = Math.max(
                       1,
-                      Math.ceil(updates.length / PAGE_SIZE),
+                      Math.ceil(updateRows.length / PAGE_SIZE),
                     );
                     if (pages < allPages) {
                       revealingRead.current = true;
@@ -1450,7 +1487,7 @@ function InboxContent({
                     timestamp={e.timestamp}
                     current={
                       triage
-                        ? selectedId === `entry:${e.id}`
+                        ? row.some((one) => selectedId === `entry:${one.id}`)
                         : selected === e.reference
                     }
                     markLabel={`Mark ${e.reference} ${noun} ${currentRead ? "unread" : "read"}`}
@@ -1493,14 +1530,14 @@ function InboxContent({
         ))}
         {more && (
           <Pager
-            more={Math.min(PAGE_SIZE, hidden.length)}
+            more={Math.min(PAGE_SIZE, hiddenRows.length)}
             noun="Inbox entries"
             loading={loading}
             onMore={() => {
               arriving.current = document.activeElement?.closest(
                 '[data-slot="pager"]',
               )
-                ? entries.length
+                ? new Set(body.current?.querySelectorAll(".inbox-ticket"))
                 : null;
               setPages(pages + 1);
             }}
