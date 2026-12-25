@@ -19,6 +19,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
+import { FailureState } from "@/components/ui/failure-alert";
+import { describeFailure } from "@/lib/api/describe-failure";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -209,7 +211,7 @@ export function AutomationsView({
   /** The dialog an Automation row's menu opened. */
   const [rowDialog, setRowDialog] = useState<RowDialog | null>(null);
   /** Why the lists could not be read; a read that works clears it. */
-  const [error, setError] = useState("");
+  const [error, setError] = useState<{ reason: unknown } | null>(null);
   /**
    * What the person last asked for and did not get (a switch, a delete, a run).
    * It shows above whichever pane is on screen and stays until they dismiss it
@@ -271,9 +273,9 @@ export function AutomationsView({
           setAgents(foundAgents);
         }
         setRuns(foundRuns);
-        setError("");
+        setError(null);
       },
-      (reason: unknown) => setError(String(reason)),
+      (reason: unknown) => setError({ reason }),
     );
   }, []);
   useEffect(() => void load(), [load]);
@@ -746,10 +748,16 @@ export function AutomationsView({
           }
         />
       </div>
-      {error && (
+      {error && count === undefined && (
+        <FailureState
+          failure={describeFailure(error.reason, `load ${tab}`)}
+          onRetry={() => void load()}
+        />
+      )}
+      {error && count !== undefined && (
         <div className="chat-list-alert">
           <Alert tone="error" size="compact">
-            <AlertDescription>{error}</AlertDescription>
+            <AlertDescription>{String(error.reason)}</AlertDescription>
           </Alert>
         </div>
       )}

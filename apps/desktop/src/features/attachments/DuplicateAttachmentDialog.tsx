@@ -16,6 +16,7 @@ import { compactAgo, plural } from "@/lib/format";
 import { matchesShortcut } from "@/lib/shortcuts";
 import { AttachmentThumbnail } from "./AttachmentThumbnail";
 import { fileType } from "./file-words";
+import { FittedFilename } from "./FittedFilename";
 import { formatSize } from "./format-size";
 import "./file-dialog.css";
 import "./file-review-dialogs.css";
@@ -262,7 +263,11 @@ export function DuplicateAttachmentDialog({
                 }}
               >
                 <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className="truncate">{item.filename}</span>
+                  <FittedFilename
+                    name={item.filename}
+                    className="max-w-full"
+                    single
+                  />
                   <span className="text-muted-foreground font-normal">
                     {plural(item.files.length, "file")} ·{" "}
                     {item.ticket_count > 0

@@ -283,3 +283,11 @@
   height: 32px;
   padding-inline: 12px;
 }
+
+.ui-dialog:has(.attachment-picker) .dialog-shell-form > .absolute {
+  right: 10px;
+}
+.ui-dialog:has(.attachment-picker) .dialog-shell-form > .absolute button {
+  width: 32px;
+  height: 32px;
+}

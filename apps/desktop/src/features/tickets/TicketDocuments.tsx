@@ -1,3 +1,4 @@
+import { DesktopIcon } from "../../components/ui/desktop-icon";
 import { useContext, useEffect, useState } from "react";
 import {
   ArrowUpRight,
@@ -164,7 +165,7 @@ export function DocumentRow({
             aria-label={link.target_label}
             onClick={open}
           >
-            <FileText aria-hidden="true" className="ticket-files-list-icon" />
+            <DesktopIcon name="FileText" size="inherit" />
             <Tooltip content={link.target_label} overflowOnly>
               <span className="ticket-files-list-name">
                 {link.target_label}
