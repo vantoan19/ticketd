@@ -257,8 +257,7 @@ fn card(
             card.primary.clone_from(&filename);
         }
         if here
-            && crate::artifact_library::pictures(&filename)
-            && (is_primary || card.thumbnail.is_none())
+            && crate::artifact_library::stands_for(&filename, is_primary, card.thumbnail.as_ref())
         {
             card.thumbnail = Some(ArtifactThumbnail {
                 target: artifacts::view::member_target(

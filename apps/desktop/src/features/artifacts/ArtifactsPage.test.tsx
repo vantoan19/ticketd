@@ -31,6 +31,7 @@ const entry = (id: string): ArtifactLibraryEntry => ({
   unresolved: false,
   incomplete: false,
   member_count: 1,
+  primary: "file.txt",
   primary_filename: "notes.bin",
   thumbnail: null,
 });
