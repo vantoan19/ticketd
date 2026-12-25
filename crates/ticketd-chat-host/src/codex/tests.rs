@@ -4692,6 +4692,112 @@ fn version_from_user_agent_parses_only_first_token() {
         super::runtime::version_from_user_agent("fixture (Windows 10.0.26200; x86_64)"),
         None
     );
+    assert_eq!(super::runtime::version_from_user_agent("/0.177.4"), None);
+}
+
+#[tokio::test]
+async fn open_target_rejects_system_and_profile_account_mismatches() {
+    let adapter = CodexAdapter::with_executable("/nonexistent-codex");
+    let account = ticketd_core::CodexAccount {
+        id: uuid::Uuid::new_v4(),
+        name: "Work".to_owned(),
+        recovery: None,
+    };
+    let req = |codex_account: Option<ticketd_core::CodexAccount>| crate::OpenRequest {
+        generation: RuntimeGeneration(1),
+        chat_id: "mismatch-chat".to_owned(),
+        codex_account,
+        working_directory: PathBuf::from("."),
+        session: SessionStart::New,
+        unattended: None,
+        settings: StartSettings::default(),
+        recorded_settings: None,
+        ticketd_cli: None,
+        taken_over: false,
+    };
+    let sys_err = adapter
+        .open_target(
+            crate::HarnessTarget::system("codex"),
+            req(Some(account.clone())),
+        )
+        .await
+        .expect_err("system target must reject named codex_account");
+    assert!(sys_err.message.contains("system Codex"));
+
+    let profile_err = adapter
+        .open_target(
+            crate::HarnessTarget::profile("codex", uuid::Uuid::new_v4()),
+            req(Some(account)),
+        )
+        .await
+        .expect_err("mismatched profile target must be rejected");
+    assert!(profile_err.message.contains("does not match"));
+}
+
+#[tokio::test]
+async fn warm_pool_closes_stdin_on_parked_drop_and_inflight_cancel() {
+    let (mut peer, io) = pipes();
+    let pool = super::warm::WarmPool::new(Duration::from_secs(30));
+    let key = super::warm::WarmKey {
+        executable: PathBuf::from("/fake/codex"),
+        home: None,
+        experimental: false,
+    };
+    peer.load(concat!(
+        r#"{"client":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"ticketd","title":"ticketd","version":"0.0.0-test"}}}}"#, "\n",
+        r#"{"server":{"id":1,"result":{"userAgent":"ticketd/0.177.4"}}}"#, "\n",
+        r#"{"client":{"method":"initialized"}}"#, "\n",
+    ));
+    let io_slot = std::sync::Mutex::new(Some(io));
+    let (res, ()) = tokio::join!(
+        pool.run(
+            key.clone(),
+            options(),
+            || io_slot.lock().unwrap().take().ok_or_else(|| "used".into()),
+            |_, _| async { super::warm::OpOutcome::Ok(()) },
+        ),
+        async {
+            peer.play().await;
+        }
+    );
+    res.unwrap();
+    drop(pool);
+    assert!(
+        peer.stdin_closed().await,
+        "dropping WarmPool with a parked entry must close stdin"
+    );
+    peer.exit(0);
+
+    // Dropping an in-flight WarmPool::run during initialize must close stdin too.
+    let (mut peer2, io2) = pipes();
+    let pool2 = super::warm::WarmPool::new(Duration::from_secs(30));
+    let io_slot2 = std::sync::Mutex::new(Some(io2));
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let started_tx = std::sync::Mutex::new(Some(started_tx));
+    {
+        let run = Box::pin(pool2.run(
+            key,
+            options(),
+            || {
+                if let Some(tx) = started_tx.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                io_slot2.lock().unwrap().take().ok_or_else(|| "used".into())
+            },
+            |_, _| async { super::warm::OpOutcome::Ok(()) },
+        ));
+        tokio::select! {
+            _ = run => panic!("run should stay waiting on initialize"),
+            _ = started_rx => {
+                let _ = tokio::time::timeout(Duration::from_millis(50), peer2.written()).await;
+            }
+        }
+    }
+    assert!(
+        peer2.stdin_closed().await,
+        "cancelling in-flight WarmPool::run must close stdin"
+    );
+    peer2.exit(0);
 }
 
 #[test]

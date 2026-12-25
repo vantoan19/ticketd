@@ -191,23 +191,35 @@ pub fn codex_retry_cleanup(account_id: Uuid) -> Result<(), &'static str> {
 }
 
 #[tauri::command]
-pub fn codex_remove_account(
+pub async fn codex_remove_account(
     bridge: State<'_, ChatBridge>,
     state: State<'_, CodexSignInState>,
     account_id: Uuid,
 ) -> Result<(), &'static str> {
-    let active = state.active.lock().unwrap_or_else(PoisonError::into_inner);
-    if active.is_some() {
-        return Err("Finish or cancel Codex sign-in before removing an account.");
+    {
+        let active = state.active.lock().unwrap_or_else(PoisonError::into_inner);
+        if active.is_some() {
+            return Err("Finish or cancel Codex sign-in before removing an account.");
+        }
     }
     let accounts = local_accounts()?;
     let chats = bridge.chats();
     chats.invalidate_codex_login(Some(account_id), true, false);
-    let result = accounts.remove(account_id);
-    let removed = result.is_ok()
-        || accounts
-            .get(account_id)
-            .is_ok_and(|account| account.is_none());
+    chats
+        .evict_target(ticketd_chat_host::HarnessTarget::profile(
+            "codex", account_id,
+        ))
+        .await;
+    let (result, removed) = tokio::task::spawn_blocking(move || {
+        let result = accounts.remove(account_id);
+        let removed = result.is_ok()
+            || accounts
+                .get(account_id)
+                .is_ok_and(|account| account.is_none());
+        (result, removed)
+    })
+    .await
+    .map_err(|_| "Could not remove the Codex account. Wait for any account checks or sends to finish and try again.")?;
     chats.invalidate_codex_login(Some(account_id), false, removed);
     result.map_err(|_| {
         if removed {
@@ -260,7 +272,7 @@ command_family![
     codex_accounts: blocking,
     codex_default_account: blocking,
     codex_set_default_account: blocking,
-    codex_remove_account: blocking,
+    codex_remove_account,
     codex_pending_cleanup: blocking,
     codex_retry_cleanup: blocking,
     codex_account_ready,

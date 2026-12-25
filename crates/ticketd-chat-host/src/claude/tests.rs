@@ -4316,4 +4316,25 @@ fn rate_limit_event_emits_live_update_and_keeps_rejected_reset() {
         _ => None,
     });
     assert_eq!(resets_at, Some(1795942800));
+
+    // Values outside the documented 0.0..=1.0 fraction scale must be rejected (None).
+    let (over_scale, _) = session
+        .event(
+            "rate_limit",
+            &json!({
+                "event": "rate_limit",
+                "status": "allowed_warning",
+                "rate_limit_type": "five_hour",
+                "utilization": 1.2,
+                "resets_at": 1795942800,
+                "is_using_overage": true
+            }),
+        )
+        .expect("rate_limit should be handled");
+    match over_scale.as_slice() {
+        [EventKind::RateLimitsUpdated(update)] => {
+            assert_eq!(update.windows[0].used_percent_x100, None);
+        }
+        other => panic!("expected RateLimitsUpdated, got {other:?}"),
+    }
 }

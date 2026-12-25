@@ -176,7 +176,10 @@ pub(super) struct InitializeInfo {
 /// Never matches OS or client versions later in the string.
 pub(super) fn version_from_user_agent(user_agent: &str) -> Option<String> {
     let first = user_agent.split_whitespace().next()?;
-    let (_, raw) = first.split_once('/')?;
+    let (name, raw) = first.split_once('/')?;
+    if name.is_empty() {
+        return None;
+    }
     discovery::parse_version(raw)?;
     Some(raw.to_owned())
 }
@@ -198,6 +201,10 @@ impl ListError {
 impl AppServer {
     pub(super) fn is_alive(&self) -> bool {
         !self.rpc.state().is_closed()
+    }
+
+    pub(super) fn close_on_drop(&self) {
+        self.rpc.close_on_drop();
     }
 
     pub(super) fn login_completions(&self) -> tokio::sync::mpsc::Receiver<(String, bool)> {

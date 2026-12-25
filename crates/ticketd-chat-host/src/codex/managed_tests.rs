@@ -741,6 +741,8 @@ fn main() {
             }
         } else if line.contains("model/list") {
             r#"{"data":[]}"#
+        } else if line.contains("skills/list") {
+            r#"{"data":[{"skills":[]}]}"#
         } else {
             "{}"
         };
@@ -823,6 +825,7 @@ while IFS= read -r line; do
       result='{"userAgent":"fixture"}';;
     *initialize*) result='{"userAgent":"fixture"}';;
     *model/list*) result='{"data":[]}';;
+    *skills/list*) result='{"data":[{"skills":[]}]}';;
     *) result='{}';;
   esac
   printf '{"id":%s,"result":%s}\n' "$id" "$result"
@@ -1192,4 +1195,109 @@ async fn concurrent_account_operations_succeed_during_browser_oauth() {
     release_oauth.store(true, std::sync::atomic::Ordering::Release);
     let _ = cancel_oauth.send(());
     let _ = add_task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn skills_target_reuses_warm_helper_across_different_folders() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir_a = temp.path().join("a");
+    let dir_b = temp.path().join("b");
+    std::fs::create_dir_all(&dir_a).unwrap();
+    std::fs::create_dir_all(&dir_b).unwrap();
+    let exe = fixture_codex(temp.path(), "0.169.0");
+    let adapter =
+        CodexAdapter::with_executable(&exe).with_warm_idle_ttl(std::time::Duration::from_secs(30));
+    let target = crate::HarnessTarget::system("codex");
+    assert!(
+        adapter
+            .skills_target(target, &dir_a)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        adapter
+            .skills_target(target, &dir_b)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(adapter.warm.spawns(), 1);
+    adapter.prepare_update().await;
+}
+
+#[tokio::test]
+async fn evict_target_closes_named_helper_before_account_removal() {
+    let temp = tempfile::tempdir().unwrap();
+    let accounts = CodexAccounts::at(temp.path().join("accounts"));
+    let exe = fixture_codex(temp.path(), "0.169.0");
+    let adapter = CodexAdapter {
+        accounts: Some(accounts.clone()),
+        ..CodexAdapter::with_executable(&exe)
+    };
+    let (_cancel, cancellation) = tokio::sync::oneshot::channel();
+    assert_eq!(
+        accounts
+            .add(&adapter, "Removable", cancellation, |_| true)
+            .await
+            .unwrap(),
+        CodexSignIn::SignedIn
+    );
+    let saved = accounts.list().unwrap().remove(0);
+    let home = accounts.home(saved.id).unwrap();
+    let profile = crate::HarnessTarget::profile("codex", saved.id);
+    let key = super::warm::WarmKey {
+        executable: exe,
+        home: Some(home),
+        experimental: true,
+    };
+
+    let probe = adapter.probe_target(profile).await;
+    assert!(matches!(probe.inspection, Inspection::Installed { .. }));
+    assert!(adapter.warm.has_warm_entry(&key).await);
+    adapter.evict_target(profile).await;
+    assert!(!adapter.warm.has_warm_entry(&key).await);
+    accounts.remove(saved.id).unwrap();
+    assert!(accounts.get(saved.id).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn restore_and_pending_cleanup_skip_locked_staging_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let accounts = CodexAccounts::at(temp.path().join("accounts"));
+    let exe = fixture_codex(temp.path(), "0.169.0");
+    let adapter = CodexAdapter {
+        accounts: Some(accounts.clone()),
+        ..CodexAdapter::with_executable(&exe)
+    };
+    let id = Uuid::new_v4();
+    let dir = temp.path().join("accounts").join(id.to_string());
+    std::fs::create_dir_all(dir.join("home")).unwrap();
+    let lock = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(dir.join("staging.lock"))
+        .unwrap();
+    lock.try_lock().unwrap();
+
+    assert!(accounts.pending_cleanup().unwrap().is_empty());
+    let saved = ticketd_core::CodexAccount {
+        id,
+        name: "Locked".to_owned(),
+        recovery: Some("0".repeat(64)),
+    };
+    let (_cancel, cancellation) = tokio::sync::oneshot::channel();
+    assert_eq!(
+        accounts
+            .restore(&adapter, &saved, cancellation, |_| panic!(
+                "must not open browser"
+            ))
+            .await
+            .unwrap(),
+        CodexSignIn::Unavailable
+    );
+    assert!(dir.exists(), "locked staging directory must not be deleted");
+    drop(lock);
+    assert_eq!(accounts.pending_cleanup().unwrap(), [id]);
 }

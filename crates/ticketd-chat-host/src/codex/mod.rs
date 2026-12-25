@@ -76,7 +76,7 @@ impl Default for CodexAdapter {
             accounts: CodexAccounts::local(),
             home: None,
             locator: Locator::shared(),
-            warm: Arc::new(warm::WarmPool::default()),
+            warm: warm::WarmPool::default_arc(),
         }
     }
 }
@@ -94,7 +94,7 @@ impl CodexAdapter {
             accounts: CodexAccounts::local(),
             home: None,
             locator: Arc::new(Locator::in_memory()),
-            warm: Arc::new(warm::WarmPool::default()),
+            warm: warm::WarmPool::default_arc(),
         }
     }
 
@@ -489,7 +489,7 @@ impl CodexAdapter {
     }
     #[cfg(test)]
     pub(super) fn with_warm_idle_ttl(mut self, ttl: std::time::Duration) -> Self {
-        self.warm = Arc::new(warm::WarmPool::with_idle_ttl(ttl));
+        self.warm = warm::WarmPool::new(ttl);
         self
     }
 
@@ -505,7 +505,7 @@ impl CodexAdapter {
         // When only a single candidate exists, read version from `initialize.userAgent`
         // to avoid spawning a separate `--version` process on the happy path.
         let (executable, known_version) = match (system, managed) {
-            (Some(exe), None) => (exe, None),
+            (Some(exe), None) | (None, Some(exe)) => (exe, None),
             _ => match self.installation().await {
                 Inspection::Installed {
                     executable,
@@ -609,6 +609,7 @@ impl CodexAdapter {
             None => match self.locator.version(&executable, &[]).await {
                 Ok(version) => version.trim().to_owned(),
                 Err(reason) => {
+                    self.warm.evict(&key).await;
                     return crate::TargetProbe {
                         inspection: Inspection::ProbeFailed { reason },
                         usage: None,
@@ -796,12 +797,7 @@ impl CodexAdapter {
         &self,
         target: crate::HarnessTarget,
     ) -> Result<(PathBuf, Option<PathBuf>, bool), String> {
-        if target.harness_id != self.harness().key.as_str() {
-            return Err(format!(
-                "target harness '{}' does not match adapter 'codex'",
-                target.harness_id
-            ));
-        }
+        self.validate_target(target)?;
         match target.profile_id {
             None => {
                 let executable = self
@@ -997,15 +993,21 @@ impl HarnessAdapter for CodexAdapter {
         None
     }
 
-    async fn probe_target(&self, target: crate::HarnessTarget) -> crate::TargetProbe {
+    fn validate_target(&self, target: crate::HarnessTarget) -> Result<(), String> {
         if target.harness_id != self.harness().key.as_str() {
+            return Err(format!(
+                "target harness '{}' does not match adapter '{}'",
+                target.harness_id,
+                self.harness().key.as_str()
+            ));
+        }
+        Ok(())
+    }
+
+    async fn probe_target(&self, target: crate::HarnessTarget) -> crate::TargetProbe {
+        if let Err(reason) = self.validate_target(target) {
             return crate::TargetProbe {
-                inspection: Inspection::ProbeFailed {
-                    reason: format!(
-                        "target harness '{}' does not match adapter 'codex'",
-                        target.harness_id
-                    ),
-                },
+                inspection: Inspection::ProbeFailed { reason },
                 usage: None,
                 options: None,
             };
@@ -1030,13 +1032,8 @@ impl HarnessAdapter for CodexAdapter {
     }
 
     async fn inspect_target(&self, target: crate::HarnessTarget) -> Inspection {
-        if target.harness_id != self.harness().key.as_str() {
-            return Inspection::ProbeFailed {
-                reason: format!(
-                    "target harness '{}' does not match adapter 'codex'",
-                    target.harness_id
-                ),
-            };
+        if let Err(reason) = self.validate_target(target) {
+            return Inspection::ProbeFailed { reason };
         }
         match target.profile_id {
             Some(id) => self.probe_named_target(id).await.inspection,
@@ -1155,18 +1152,24 @@ impl HarnessAdapter for CodexAdapter {
         target: crate::HarnessTarget,
         mut request: OpenRequest,
     ) -> Result<OpenedRuntime, Problem> {
-        if target.harness_id != self.harness().key.as_str() {
+        if let Err(message) = self.validate_target(target) {
             return Err(Problem {
                 kind: ProblemKind::Other,
-                message: format!(
-                    "target harness '{}' does not match adapter 'codex'",
-                    target.harness_id
-                ),
+                message,
                 detail: None,
                 resets_at: None,
             });
         }
         match (target.profile_id, request.codex_account.as_ref()) {
+            (None, Some(_)) => {
+                return Err(Problem {
+                    kind: ProblemKind::Other,
+                    message: "target is system Codex, but the Chat names a Codex account"
+                        .to_owned(),
+                    detail: None,
+                    resets_at: None,
+                });
+            }
             (Some(id), Some(account)) if account.id != id => {
                 return Err(Problem {
                     kind: ProblemKind::Other,
@@ -1190,6 +1193,20 @@ impl HarnessAdapter for CodexAdapter {
 
     async fn prepare_update(&self) {
         self.warm.close_all().await;
+    }
+
+    async fn evict_target(&self, target: crate::HarnessTarget) {
+        if self.validate_target(target).is_err() {
+            return;
+        }
+        match target.profile_id {
+            Some(id) => {
+                if let Some(home) = self.accounts.as_ref().and_then(|a| a.home(id).ok()) {
+                    self.warm.evict_home(&home).await;
+                }
+            }
+            None => self.warm.evict_system().await,
+        }
     }
 
     async fn inspect(&self) -> Inspection {

@@ -434,12 +434,11 @@ impl Session {
             Some("seven_day_sonnet") => Some(("Sonnet weekly", Some(UsageScope::Model(None)))),
             _ => None,
         };
+        // SDKRateLimitInfo.utilization is documented as a 0.0..=1.0 fraction.
         let used_percent_x100 = event["utilization"].as_f64().and_then(|u| {
-            if !u.is_finite() || !(0.0..=100.0).contains(&u) {
-                return None;
-            }
-            let pct = if u <= 1.0 { u * 100.0 } else { u };
-            LiveUsageWindow::from_percent(pct)
+            (u.is_finite() && (0.0..=1.0).contains(&u))
+                .then(|| LiveUsageWindow::from_percent(u * 100.0))
+                .flatten()
         });
         if let Some((label, scope)) = window_meta
             && let Ok(observed_at) = SystemTime::now().duration_since(UNIX_EPOCH)

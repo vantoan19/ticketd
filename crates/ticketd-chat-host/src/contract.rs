@@ -1653,6 +1653,9 @@ pub trait HarnessAdapter: Send + Sync {
     /// Releases any idle warm helper processes before updating the harness executable.
     async fn prepare_update(&self) {}
 
+    /// Closes and removes any cached warm helper targeting `target` (e.g., before removing an account).
+    async fn evict_target(&self, _target: HarnessTarget) {}
+
     /// Probes the installation, login and capabilities without starting a session.
     async fn inspect(&self) -> Inspection;
 

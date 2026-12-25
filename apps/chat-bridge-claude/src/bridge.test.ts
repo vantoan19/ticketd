@@ -751,6 +751,35 @@ describe("probe", () => {
       },
     ]);
   });
+
+  it("suppresses stderr when include_usage is false and sanitizes errors when true", async () => {
+    const hNoUsage = harness();
+    await hNoUsage.send({
+      cmd: "probe",
+      claude_executable: CLAUDE,
+      include_usage: false,
+    });
+    hNoUsage.queries[0]?.options.stderr?.("secret@example.com");
+    expect(hNoUsage.diagnostics).toHaveLength(0);
+
+    const hErr = harness(undefined, (fake) =>
+      Object.assign(fake, {
+        initializationResult: async () => {
+          throw new Error("failed for secret@example.com");
+        },
+      }),
+    );
+    await hErr.send({
+      cmd: "probe",
+      claude_executable: CLAUDE,
+      include_usage: true,
+    });
+    const [event] = hErr.named("probe");
+    expect(event).toMatchObject({
+      error: "Claude Code could not complete the probe",
+    });
+    expect(JSON.stringify(event)).not.toContain("secret@example.com");
+  });
 });
 
 describe("rate_limit_event", () => {

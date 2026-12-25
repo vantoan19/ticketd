@@ -63,6 +63,7 @@ fn collect_limit_windows(limits: &Value, now: u64) -> Vec<UsageWindow> {
     let legacy = &limits["rateLimits"];
     let mut windows = Vec::new();
     let mut has_legacy_bucket = false;
+    let mut has_codex_bucket = false;
     if let Some(buckets) = limits["rateLimitsByLimitId"].as_object() {
         let legacy_id = text(&legacy["limitId"]).unwrap_or("codex");
         let mut primary_buckets = Vec::new();
@@ -70,20 +71,21 @@ fn collect_limit_windows(limits: &Value, now: u64) -> Vec<UsageWindow> {
         for (key, bucket) in buckets {
             let id = text(&bucket["limitId"]).unwrap_or(key);
             let is_legacy = id == legacy_id || key == legacy_id;
-            let is_account_wide = id == "codex" || is_legacy;
-            if is_account_wide {
-                primary_buckets.push((id, bucket, is_legacy));
+            let is_codex = id == "codex" || key == "codex";
+            if is_codex || is_legacy {
+                primary_buckets.push((id, bucket, is_legacy, is_codex));
             } else {
                 other_buckets.push((id, bucket));
             }
         }
-        // Pin account-wide ("codex") bucket before alphabetically earlier model buckets.
-        primary_buckets.sort_by_key(|(id, _, _)| if *id == "codex" { 0 } else { 1 });
-        for (id, bucket, is_legacy) in primary_buckets {
-            let name = (!is_legacy).then(|| text(&bucket["limitName"]).unwrap_or(id));
+        // Pin account-wide ("codex") bucket before legacy and alphabetically earlier model buckets.
+        primary_buckets.sort_by_key(|(_, _, _, is_codex)| if *is_codex { 0 } else { 1 });
+        for (id, bucket, is_legacy, is_codex) in primary_buckets {
+            let name = (!is_codex).then(|| text(&bucket["limitName"]).unwrap_or(id));
             let fallback = if is_legacy { legacy } else { &Value::Null };
-            windows.extend(bucket_windows(bucket, fallback, name, id == "codex"));
+            windows.extend(bucket_windows(bucket, fallback, name, is_codex));
             has_legacy_bucket |= is_legacy;
+            has_codex_bucket |= is_codex;
         }
         for (id, bucket) in other_buckets {
             let name = Some(text(&bucket["limitName"]).unwrap_or(id));
@@ -93,7 +95,11 @@ fn collect_limit_windows(limits: &Value, now: u64) -> Vec<UsageWindow> {
     if !has_legacy_bucket {
         let account_wide = text(&legacy["limitId"]).is_none_or(|id| id == "codex");
         let primary: Vec<_> = bucket_windows(legacy, &Value::Null, None, account_wide).collect();
-        windows.splice(..0, primary);
+        if account_wide || !has_codex_bucket {
+            windows.splice(..0, primary);
+        } else {
+            windows.extend(primary);
+        }
     }
     windows.retain(|window| window.resets_at.is_none_or(|reset| reset > now));
     windows

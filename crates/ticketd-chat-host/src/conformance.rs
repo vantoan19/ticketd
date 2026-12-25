@@ -1049,7 +1049,11 @@ mod target_seam {
         assert!(adapter.skills_target(wrong, Path::new(".")).await.is_err());
         assert!(adapter.open_target(wrong, dummy_open()).await.is_err());
 
-        if !supports_profiles {
+        if supports_profiles {
+            let profile =
+                HarnessTarget::profile(adapter.harness().key.as_str(), uuid::Uuid::new_v4());
+            assert!(adapter.validate_target(profile).is_ok());
+        } else {
             let profile =
                 HarnessTarget::profile(adapter.harness().key.as_str(), uuid::Uuid::new_v4());
             assert!(matches!(
@@ -1060,6 +1064,10 @@ mod target_seam {
                 adapter.inspect_target(profile).await,
                 Inspection::ProbeFailed { .. }
             ));
+            assert_eq!(
+                adapter.read_usage_target(profile).await.state,
+                UsageState::NotReported
+            );
             assert!(adapter.options_target(profile).await.is_err());
             assert!(
                 adapter
@@ -1070,14 +1078,15 @@ mod target_seam {
             assert!(adapter.open_target(profile, dummy_open()).await.is_err());
         }
 
-        // prepare_update must be safe and idempotent on every adapter.
+        // prepare_update and evict_target must be safe and idempotent on every adapter.
+        adapter.evict_target(wrong).await;
         adapter.prepare_update().await;
         adapter.prepare_update().await;
     }
 
     #[tokio::test]
     async fn fake_codex_enforces_target_seam() {
-        check_adapter(Arc::new(super::FakeAdapter::codex()), true).await;
+        check_adapter(Arc::new(super::FakeAdapter::codex()), false).await;
     }
 
     #[tokio::test]

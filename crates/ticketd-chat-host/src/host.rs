@@ -844,6 +844,13 @@ impl ChatHost {
             .bind_executable(target, path, fingerprint);
     }
 
+    /// Closes any cached warm helper process bound to `target`.
+    pub async fn evict_target(&self, target: crate::HarnessTarget) {
+        if let Some(adapter) = self.inner.adapters.get(target.harness_id) {
+            adapter.evict_target(target).await;
+        }
+    }
+
     pub async fn inspect_login(
         &self,
         target: crate::UsageTarget,

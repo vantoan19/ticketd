@@ -12,7 +12,7 @@ use super::{CodexAdapter, CodexSignIn, runtime};
 use crate::LoginState;
 
 type Revisions = HashMap<PathBuf, Weak<RwLock<u64>>>;
-type Coordinators = HashMap<PathBuf, Arc<SignInCoordinator>>;
+type Coordinators = HashMap<PathBuf, Weak<SignInCoordinator>>;
 
 #[derive(Default)]
 struct SignInCoordinator {
@@ -29,7 +29,14 @@ impl SignInCoordinator {
             .get_or_init(Mutex::default)
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        Ok(Arc::clone(map.entry(canonical).or_default()))
+        map.retain(|_, coordinator| coordinator.strong_count() > 0);
+        let entry = map.entry(canonical).or_default();
+        if let Some(existing) = entry.upgrade() {
+            return Ok(existing);
+        }
+        let coordinator = Arc::new(Self::default());
+        *entry = Arc::downgrade(&coordinator);
+        Ok(coordinator)
     }
 
     fn account_lock(&self, id: Uuid) -> Arc<tokio::sync::Mutex<()>> {
@@ -282,10 +289,12 @@ impl CodexAccounts {
 
     fn staging_is_locked(dir: &Path) -> bool {
         let path = dir.join("staging.lock");
-        let Ok(file) = std::fs::File::options().read(true).write(true).open(path) else {
-            return false;
+        let file = match std::fs::File::options().read(true).write(true).open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::NotFound => return false,
+            Err(_) => return true,
         };
-        matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+        file.try_lock().is_err()
     }
 
     pub fn remove(&self, id: Uuid) -> io::Result<()> {
@@ -346,6 +355,7 @@ impl CodexAccounts {
             Err(error) => return Err(error),
         }
         self.clear_default_if_matches(id)?;
+        super::warm::WarmPool::evict_home_on_drop(&dir.join("home"));
         match safe_directory(&dir) {
             Ok(()) => std::fs::remove_dir_all(dir)?,
             Err(error) if error.kind() == ErrorKind::NotFound => {}
@@ -737,7 +747,7 @@ fn discard_unpublished(dir: &Path) -> io::Result<bool> {
         return Ok(true);
     }
     safe_directory(dir)?;
-    if entry_exists(&dir.join("name"))? {
+    if entry_exists(&dir.join("name"))? || CodexAccounts::staging_is_locked(dir) {
         return Ok(false);
     }
     std::fs::remove_dir_all(dir)?;

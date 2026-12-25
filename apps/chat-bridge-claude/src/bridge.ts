@@ -679,9 +679,10 @@ export function createBridge(deps: BridgeDeps) {
     try {
       await probeWithoutPrompt(
         command.claude_executable,
+        // Always silence stderr because probe reads account metadata (ADR 0017).
         includeUsage
           ? { settingSources: ["user"], tools: [], stderr: () => {} }
-          : {},
+          : { stderr: () => {} },
         async (query) => {
           const init = await query.initializationResult();
           models = (init.models ?? []).filter(isObject).flatMap(modelOption);
@@ -731,7 +732,9 @@ export function createBridge(deps: BridgeDeps) {
         },
       );
     } catch (cause) {
-      error = errorInfo(cause).message;
+      error = includeUsage
+        ? "Claude Code could not complete the probe"
+        : errorInfo(cause).message;
     }
     emit({ event: "probe", id: command.id, models, account, usage, error });
   }

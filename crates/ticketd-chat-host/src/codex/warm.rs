@@ -7,9 +7,9 @@
 //! executable locks.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use tokio::sync::Mutex as AsyncMutex;
@@ -22,6 +22,11 @@ use crate::stdio::Io;
 use super::runtime::{AppServer, InitializeInfo, Options};
 
 pub(super) const WARM_HELPER_IDLE_TTL: Duration = Duration::from_secs(30);
+
+fn pools() -> &'static Mutex<Vec<Weak<WarmPool>>> {
+    static POOLS: OnceLock<Mutex<Vec<Weak<WarmPool>>>> = OnceLock::new();
+    POOLS.get_or_init(Mutex::default)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct WarmKey {
@@ -38,6 +43,16 @@ pub(super) enum OpOutcome<T> {
     TransportLost(String),
 }
 
+struct CloseOnDrop(Option<Arc<AppServer>>);
+
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        if let Some(server) = self.0.take() {
+            server.close_on_drop();
+        }
+    }
+}
+
 struct WarmEntry {
     server: Arc<AppServer>,
     init: InitializeInfo,
@@ -50,6 +65,9 @@ impl Drop for WarmEntry {
         if let Some(reaper) = self.reaper.take() {
             reaper.abort();
         }
+        // `json_rpc::Connection`'s reader holds an `Arc` until stdout EOF; closing
+        // stdin guarantees dropped/cancelled warm entries never orphan app-server.
+        self.server.close_on_drop();
     }
 }
 
@@ -85,21 +103,23 @@ impl std::fmt::Debug for WarmPool {
     }
 }
 
-impl Default for WarmPool {
-    fn default() -> Self {
-        Self::with_idle_ttl(WARM_HELPER_IDLE_TTL)
-    }
-}
-
 impl WarmPool {
-    pub(super) fn with_idle_ttl(idle_ttl: Duration) -> Self {
-        Self {
+    pub(super) fn new(idle_ttl: Duration) -> Arc<Self> {
+        let pool = Arc::new(Self {
             idle_ttl,
             epoch: AtomicU64::new(0),
             slots: Mutex::new(HashMap::new()),
             #[cfg(test)]
             spawns: std::sync::atomic::AtomicUsize::new(0),
-        }
+        });
+        let mut registry = pools().lock().unwrap_or_else(PoisonError::into_inner);
+        registry.retain(|weak| weak.strong_count() > 0);
+        registry.push(Arc::downgrade(&pool));
+        pool
+    }
+
+    pub(super) fn default_arc() -> Arc<Self> {
+        Self::new(WARM_HELPER_IDLE_TTL)
     }
 
     #[cfg(test)]
@@ -148,13 +168,13 @@ impl WarmPool {
             match outcome {
                 OpOutcome::Ok(value) => {
                     let init = entry.init.clone();
-                    self.park_or_close(&mut guard, &slot, epoch_at_start, entry)
+                    self.park_or_close(&mut guard, &key, &slot, epoch_at_start, entry)
                         .await;
                     return Ok((value, init));
                 }
                 OpOutcome::AppErr(error) => {
                     if entry.server.is_alive() {
-                        self.park_or_close(&mut guard, &slot, epoch_at_start, entry)
+                        self.park_or_close(&mut guard, &key, &slot, epoch_at_start, entry)
                             .await;
                     } else {
                         entry.server.close().await;
@@ -189,18 +209,25 @@ impl WarmPool {
         #[cfg(test)]
         self.spawns.fetch_add(1, Ordering::SeqCst);
         let (server, _events) = AppServer::start(io, RuntimeGeneration(0), options.clone());
+        let mut drop_guard = CloseOnDrop(Some(Arc::clone(&server)));
         match timeout(crate::CHECK_TIMEOUT, server.initialize(key.experimental)).await {
-            Ok(Ok(init)) => Ok(WarmEntry {
-                server,
-                init,
-                token: 0,
-                reaper: None,
-            }),
+            Ok(Ok(init)) => {
+                // Transfer close-on-drop ownership into WarmEntry.
+                let _ = drop_guard.0.take();
+                Ok(WarmEntry {
+                    server,
+                    init,
+                    token: 0,
+                    reaper: None,
+                })
+            }
             Ok(Err(problem)) => {
+                let _ = drop_guard.0.take();
                 server.close().await;
                 Err(problem.message)
             }
             Err(_) => {
+                let _ = drop_guard.0.take();
                 server.close().await;
                 Err("Codex did not answer initialize in time".to_owned())
             }
@@ -208,8 +235,9 @@ impl WarmPool {
     }
 
     async fn park_or_close(
-        &self,
+        self: &Arc<Self>,
         guard: &mut Slot,
+        key: &WarmKey,
         slot: &Arc<AsyncMutex<Slot>>,
         epoch_at_start: u64,
         mut entry: WarmEntry,
@@ -222,6 +250,8 @@ impl WarmPool {
         let token = guard.next_token;
         entry.token = token;
         let idle_ttl = self.idle_ttl;
+        let pool_weak = Arc::downgrade(self);
+        let key_clone = key.clone();
         let slot_weak = Arc::downgrade(slot);
         let handle = tokio::spawn(async move {
             tokio::time::sleep(idle_ttl).await;
@@ -238,22 +268,77 @@ impl WarmPool {
             };
             if let Some(server) = to_close {
                 server.close().await;
+                if let Some(pool) = pool_weak.upgrade() {
+                    let mut map = pool.slots.lock().unwrap_or_else(PoisonError::into_inner);
+                    if let Some(current) = map.get(&key_clone)
+                        && Arc::ptr_eq(current, &slot)
+                        && Arc::strong_count(&slot) <= 2
+                        && slot.try_lock().is_ok_and(|g| g.entry.is_none())
+                    {
+                        map.remove(&key_clone);
+                    }
+                }
             }
         });
         entry.reaper = Some(handle.abort_handle());
         guard.entry = Some(entry);
     }
 
-    /// Closes and removes any cached helper for `key`.
-    pub(super) async fn evict(&self, key: &WarmKey) {
-        let slot = {
+    async fn evict_matching(&self, predicate: impl Fn(&WarmKey) -> bool) {
+        let slots: Vec<_> = {
             let mut map = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
-            map.remove(key)
+            let keys: Vec<_> = map.keys().filter(|key| predicate(key)).cloned().collect();
+            keys.into_iter()
+                .filter_map(|key| map.remove(&key))
+                .collect()
         };
-        if let Some(slot) = slot {
+        for slot in slots {
             let entry = slot.lock().await.take();
             if let Some(entry) = entry {
                 entry.server.close().await;
+            }
+        }
+    }
+
+    /// Closes and removes any cached helper for `key`.
+    pub(super) async fn evict(&self, key: &WarmKey) {
+        self.evict_matching(|k| k == key).await;
+    }
+
+    /// Closes and removes all cached helpers targeting `home`.
+    pub(super) async fn evict_home(&self, home: &Path) {
+        self.evict_matching(|k| k.home.as_deref() == Some(home))
+            .await;
+    }
+
+    /// Closes and removes all cached system helpers (`home: None`).
+    pub(super) async fn evict_system(&self) {
+        self.evict_matching(|k| k.home.is_none()).await;
+    }
+
+    /// Non-blocking defense-in-depth eviction for direct `CodexAccounts::remove` callers.
+    pub(super) fn evict_home_on_drop(home: &Path) {
+        let live: Vec<_> = {
+            let mut registry = pools().lock().unwrap_or_else(PoisonError::into_inner);
+            registry.retain(|weak| weak.strong_count() > 0);
+            registry.iter().filter_map(Weak::upgrade).collect()
+        };
+        for pool in live {
+            let slots: Vec<_> = {
+                let mut map = pool.slots.lock().unwrap_or_else(PoisonError::into_inner);
+                let keys: Vec<_> = map
+                    .keys()
+                    .filter(|key| key.home.as_deref() == Some(home))
+                    .cloned()
+                    .collect();
+                keys.into_iter()
+                    .filter_map(|key| map.remove(&key))
+                    .collect()
+            };
+            for slot in slots {
+                if let Ok(mut guard) = slot.try_lock() {
+                    drop(guard.take());
+                }
             }
         }
     }

@@ -609,6 +609,12 @@ impl Chats {
         self.wake_usage();
     }
 
+    pub(crate) async fn evict_target(&self, target: ticketd_chat_host::HarnessTarget) {
+        if let Ok(host) = self.host() {
+            host.evict_target(target).await;
+        }
+    }
+
     pub(crate) fn invalidate_codex_login(
         &self,
         account_id: Option<Uuid>,
