@@ -309,7 +309,7 @@ test("editing a queued message keeps what it left out", async () => {
   await screen.findByRole("button", {
     name: "Sending to Reviewer. Choose an Agent",
   });
-  fireEvent.click(screen.getByRole("button", { name: "Context" }));
+  fireEvent.click(screen.getByRole("button", { name: "Context · 1 skipped" }));
   expect(
     await screen.findByRole("checkbox", { name: memory.body }),
   ).toHaveProperty("checked", false);

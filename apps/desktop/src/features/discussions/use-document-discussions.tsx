@@ -424,7 +424,8 @@ export function useDiscussions({
       words={quotedWords}
       view={view}
       onView={setView}
-      indexed={indexed}
+      // Unsent words on a passage need a way back to their box.
+      indexed={indexed && !(written && target)}
       active={active}
       failure={failure}
       onRetry={reload}

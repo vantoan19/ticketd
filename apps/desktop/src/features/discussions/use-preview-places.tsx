@@ -175,6 +175,13 @@ export function usePreviewPlaces({
     }
   };
 
+  /** Why the last place could not be shown or picked. */
+  const status: ReactNode = note && (
+    <p className="document-discussion-author" role="status">
+      {note}
+    </p>
+  );
+
   const name = kind === "pdf" ? "region" : "place";
   const controls: ReactNode = (kind || note) && (
     <>
@@ -221,11 +228,7 @@ export function usePreviewPlaces({
           Enter. Escape cancels.
         </p>
       )}
-      {note && (
-        <p className="document-discussion-author" role="status">
-          {note}
-        </p>
-      )}
+      {status}
     </>
   );
 
@@ -271,6 +274,7 @@ export function usePreviewPlaces({
     html,
     media,
     controls,
+    status,
     reference,
     show,
     stopPicking: () => setPicking(false),
