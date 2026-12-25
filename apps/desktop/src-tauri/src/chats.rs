@@ -1745,7 +1745,8 @@ impl Chats {
 
     /// The window gained or lost focus. Regaining it marks the open Chats seen and
     /// reads them again, so a branch switched outside ticketd shows. When any Harness
-    /// is `NotInstalled`, focus also refreshes terminal `PATH` to catch new installs.
+    /// is `NotInstalled`, focus also refreshes terminal `PATH` in the background so
+    /// focus-return work never stalls behind a login shell or Registry query.
     pub async fn set_focused(self: &Arc<Self>, focused: bool) {
         let visible = {
             let feeds = lock(&self.feeds);
@@ -1759,13 +1760,15 @@ impl Chats {
             }
             visible
         };
-        if focused {
-            let recheck = self.refresh_not_installed_harnesses().await;
-            for id in recheck {
-                self.invalidate_harness_readiness(id);
-            }
-        }
         self.wake_usage();
+        if focused && self.has_not_installed_harnesses() {
+            let chats = Arc::clone(self);
+            tokio::spawn(async move {
+                for id in chats.refresh_not_installed_harnesses().await {
+                    chats.invalidate_if_not_installed(id);
+                }
+            });
+        }
         for (chat_id, id) in visible {
             self.retry_seen(id, &chat_id).await;
             log_failure(

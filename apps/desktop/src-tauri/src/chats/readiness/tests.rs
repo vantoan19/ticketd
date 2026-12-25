@@ -880,11 +880,14 @@ async fn event_driven_path_refresh_runs_on_force_and_focus_only_while_not_instal
     );
     assert_eq!(path_calls.load(Ordering::SeqCst), 0);
 
-    // Window focus while Codex is NotInstalled refreshes PATH and invalidates Codex.
+    // Window focus while Codex is NotInstalled refreshes PATH in the background and invalidates Codex.
     let mut updates = chats.subscribe_readiness();
     chats.set_focused(true).await;
+    let invalidation = tokio::time::timeout(Duration::from_secs(2), updates.recv())
+        .await
+        .expect("focus PATH refresh should invalidate NotInstalled Codex")
+        .unwrap();
     assert_eq!(path_calls.load(Ordering::SeqCst), 1);
-    let invalidation = updates.recv().await.unwrap();
     assert_eq!(invalidation.harness_id, "codex");
     assert!(invalidation.status.is_none());
 
@@ -904,6 +907,7 @@ async fn event_driven_path_refresh_runs_on_force_and_focus_only_while_not_instal
 
     // Once all Harnesses are installed, window focus must NOT refresh PATH.
     chats.set_focused(true).await;
+    tokio::task::yield_now().await;
     assert_eq!(path_calls.load(Ordering::SeqCst), 1);
 
     // Force Refresh always refreshes PATH even when everything is Ready.
@@ -915,4 +919,90 @@ async fn event_driven_path_refresh_runs_on_force_and_focus_only_while_not_instal
     reply.send(installed(LoginState::SignedIn)).unwrap();
     forced.await.unwrap();
     assert_eq!(path_calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn focus_path_refresh_does_not_invalidate_a_harness_that_became_ready_mid_await() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    drop(Workspace::open(&path).unwrap());
+
+    let (inspect_tx, mut inspect_rx) = mpsc::unbounded_channel();
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let entered = Arc::new(Mutex::new(Some(entered_tx)));
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let release = Arc::new(Mutex::new(release_rx));
+    let path_calls = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&path_calls);
+    let locator = Arc::new(ticketd_chat_host::cli::Locator::with_path_refresher(
+        Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            if let Some(tx) = entered.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            let _ = release.lock().unwrap().recv();
+            Some("/new/bin".to_owned())
+        }),
+    ));
+    let chats = Chats::with_locator(
+        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        vec![Arc::new(ControlledAdapter {
+            descriptor: &CODEX,
+            probes: inspect_tx,
+        })],
+        Vec::new(),
+        None,
+        locator,
+    );
+
+    let initial = tokio::spawn({
+        let chats = chats.clone();
+        async move { chats.harnesses().await.unwrap() }
+    });
+    let (_, reply) = inspect_rx.recv().await.unwrap();
+    reply.send(Inspection::NotInstalled).unwrap();
+    initial.await.unwrap();
+
+    let mut updates = chats.subscribe_readiness();
+    chats.set_focused(true).await;
+    entered_rx.await.unwrap();
+
+    // While focus PATH refresh is blocked, a concurrent probe confirms Codex Ready.
+    let became_ready = tokio::spawn({
+        let chats = chats.clone();
+        async move {
+            chats
+                .read_harness_readiness(&CODEX, UsageTarget::system("codex"), true)
+                .await
+                .unwrap()
+        }
+    });
+    let (_, reply) = inspect_rx.recv().await.unwrap();
+    reply
+        .send(Inspection::Installed {
+            executable: PathBuf::from("fixture"),
+            version: Some("1.0.0".to_owned()),
+            login: LoginState::SignedIn,
+            capabilities: ticketd_chat_host::Capabilities {
+                steering: ticketd_chat_host::Capability::Unsupported {
+                    reason: "test".to_owned(),
+                },
+            },
+        })
+        .unwrap();
+    became_ready.await.unwrap();
+    assert_eq!(
+        updates.recv().await.unwrap().status.unwrap().status,
+        HarnessState::Ready
+    );
+
+    release_tx.send(()).unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(path_calls.load(Ordering::SeqCst), 1);
+    assert!(
+        updates.try_recv().is_err(),
+        "stale focus PATH refresh must not invalidate a Harness that became Ready"
+    );
 }

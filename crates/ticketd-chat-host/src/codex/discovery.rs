@@ -135,7 +135,12 @@ pub(crate) fn triple_path(os: Os, triple: &str) -> PathBuf {
 
 pub(crate) fn windows_npm_package(launcher: &Path) -> Option<PathBuf> {
     let directory = launcher.parent()?;
+    let meta = fs::metadata(launcher).ok()?;
+    if meta.len() > crate::cli::MAX_SHIM_BYTES {
+        return None;
+    }
     let shim = fs::read_to_string(launcher).ok()?;
+    let normalized = shim.replace('/', "\\").to_ascii_lowercase();
     for (script, package) in [
         (
             r"\node_modules\@openai\codex\bin\codex.js",
@@ -146,7 +151,7 @@ pub(crate) fn windows_npm_package(launcher: &Path) -> Option<PathBuf> {
             directory.join("../@openai/codex"),
         ),
     ] {
-        if shim.contains(script) && package.join("bin/codex.js").is_file() {
+        if normalized.contains(script) && package.join("bin/codex.js").is_file() {
             return package.canonicalize().ok();
         }
     }

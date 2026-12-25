@@ -195,6 +195,10 @@ impl Chats {
         statuses
     }
 
+    pub(super) fn has_not_installed_harnesses(&self) -> bool {
+        !self.not_installed_harnesses().is_empty()
+    }
+
     fn not_installed_harnesses(&self) -> Vec<&'static str> {
         lock(&self.readiness.entries)
             .iter()
@@ -245,11 +249,14 @@ impl Chats {
             let system = UsageTarget::system(descriptor.key.as_str());
             let force = force.as_ref().filter(|_| {
                 !matches!(refresh, ReadinessRefresh::SignedOut)
-                    || not_installed_recheck.contains(&system.harness_id)
                     || lock(&self.readiness.entries)
                         .get(&system)
                         .and_then(|entry| entry.checked.as_ref())
-                        .is_some_and(|(status, _)| status.status == HarnessState::NotSignedIn)
+                        .is_some_and(|(status, _)| {
+                            status.status == HarnessState::NotSignedIn
+                                || (status.status == HarnessState::NotInstalled
+                                    && not_installed_recheck.contains(&system.harness_id))
+                        })
             });
             let profiles = if refresh_usage && system.harness_id == "codex" {
                 self.account_catalog(host)
@@ -542,6 +549,30 @@ impl Chats {
         *previous = Some(observed);
     }
 
+    pub(crate) fn invalidate_if_not_installed(&self, id: &str) {
+        let Some(id) = self
+            .catalog()
+            .into_iter()
+            .map(|h| h.key.as_str())
+            .find(|key| *key == id)
+        else {
+            return;
+        };
+        let mut entries = lock(&self.readiness.entries);
+        let still_missing = entries
+            .get(&UsageTarget::system(id))
+            .and_then(|entry| entry.checked.as_ref())
+            .is_some_and(|(status, _)| status.status == HarnessState::NotInstalled);
+        if !still_missing {
+            return;
+        }
+        if id == "codex" {
+            *lock(&self.readiness.installation) = None;
+            *lock(&self.readiness.last_installation) = None;
+        }
+        self.reset_installation_entries(id, &mut entries);
+    }
+
     pub(crate) fn invalidate_harness_readiness(&self, id: &str) {
         let Some(id) = self
             .catalog()
@@ -598,6 +629,20 @@ impl Chats {
     }
 
     /// Observes the login and returns whether the usage event may reach the desktop.
+    pub(crate) async fn accept_usage_update_async(
+        &self,
+        host: &ChatHost,
+        update: &ticketd_chat_host::HarnessUsageUpdate,
+    ) -> bool {
+        if update.harness_id != "codex" {
+            return true;
+        }
+        self.check_codex_installation_async(host).await;
+        self.accept_codex_usage_update(host, update)
+    }
+
+    /// Observes the login and returns whether the usage event may reach the desktop.
+    #[cfg(test)]
     pub(crate) fn accept_usage_update(
         &self,
         host: &ChatHost,
@@ -607,6 +652,14 @@ impl Chats {
             return true;
         }
         self.check_codex_installation(host);
+        self.accept_codex_usage_update(host, update)
+    }
+
+    fn accept_codex_usage_update(
+        &self,
+        host: &ChatHost,
+        update: &ticketd_chat_host::HarnessUsageUpdate,
+    ) -> bool {
         let login = match update.usage.state {
             UsageState::SignedOut => LoginState::SignedOut,
             UsageState::IdentityUnknown => LoginState::Unknown,
@@ -797,8 +850,11 @@ impl Chats {
     /// Rebinds ready Codex usage executables and refreshes `usage_generation` on all ready
     /// usage-reporting entries after `invalidate_all_usage()` when quitting is cancelled or
     /// backup restore finishes so neither backend polling nor the frontend stalls.
+    ///
+    /// Installation change detection runs off-thread when `wake_usage()` triggers the
+    /// scheduler (and inside `UsageCache::run_worker`), so sync exit/drop paths never walk
+    /// `PATH` or parse shims inline.
     pub(crate) fn resume_usage_after_invalidation(&self, host: &ChatHost) {
-        self.check_codex_installation(host);
         let observations: Vec<HarnessReadiness> = {
             // Match `observe_installation` lock order (`entries` before `last_installation`)
             // so concurrent pause/remove/install resets cannot interleave stale bindings.
@@ -840,8 +896,18 @@ impl Chats {
         }
     }
 
+    pub(crate) async fn ready_usage_targets_async(&self, host: &ChatHost) -> Vec<UsageTarget> {
+        self.check_codex_installation_async(host).await;
+        self.ready_usage_targets_inner(host)
+    }
+
+    #[cfg(test)]
     pub(crate) fn ready_usage_targets(&self, host: &ChatHost) -> Vec<UsageTarget> {
         self.check_codex_installation(host);
+        self.ready_usage_targets_inner(host)
+    }
+
+    fn ready_usage_targets_inner(&self, host: &ChatHost) -> Vec<UsageTarget> {
         if self.force_refreshing() {
             return Vec::new();
         }
@@ -855,11 +921,23 @@ impl Chats {
             .collect()
     }
 
+    pub(crate) async fn refresh_due_readiness_async(self: &Arc<Self>) -> Option<Instant> {
+        let host = self.started_host()?;
+        host.serving().ok()?;
+        self.check_codex_installation_async(&host).await;
+        self.refresh_due_readiness_inner(&host)
+    }
+
+    #[cfg(test)]
     pub(crate) fn refresh_due_readiness(self: &Arc<Self>) -> Option<Instant> {
         let host = self.started_host()?;
         host.serving().ok()?;
         self.check_codex_installation(&host);
-        let (eligible, retry) = self.eligible_profiles(&host);
+        self.refresh_due_readiness_inner(&host)
+    }
+
+    fn refresh_due_readiness_inner(self: &Arc<Self>, host: &ChatHost) -> Option<Instant> {
+        let (eligible, retry) = self.eligible_profiles(host);
         let mut entries = lock(&self.readiness.entries);
         let now = Instant::now();
         let mut next = retry.then_some(now + RETRY_DELAY);
@@ -887,7 +965,7 @@ impl Chats {
                     }
                     _ => {
                         entry.force = None;
-                        self.start_readiness(&host, descriptor, target, entry);
+                        self.start_readiness(host, descriptor, target, entry);
                     }
                 }
             }
@@ -900,14 +978,18 @@ impl Chats {
             return;
         };
         let current_fp = host.installation_fingerprint_async("codex").await;
-        let check = expected.clone();
-        let replaced = tokio::task::spawn_blocking(move || {
-            check.fingerprint != current_fp
-                || (check.fingerprint.is_none()
-                    && check.path.as_deref().and_then(InstallationIdentity::file) != check.file)
-        })
-        .await
-        .unwrap_or(false);
+        let replaced = if expected.fingerprint != current_fp {
+            true
+        } else if expected.fingerprint.is_none() {
+            let check = expected.clone();
+            tokio::task::spawn_blocking(move || {
+                check.path.as_deref().and_then(InstallationIdentity::file) != check.file
+            })
+            .await
+            .unwrap_or(false)
+        } else {
+            false
+        };
         if replaced && lock(&self.readiness.last_installation).as_ref() == Some(&expected) {
             self.invalidate_harness_readiness("codex");
         }

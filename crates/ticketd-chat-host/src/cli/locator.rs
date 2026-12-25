@@ -15,6 +15,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::UNIX_EPOCH;
 
@@ -29,7 +30,7 @@ use crate::{AppliesFrom, HarnessOptions, ModelChoice, PermissionKind, Setting, S
 const CACHE_FILE_NAME: &str = "harness-locator-v1.json";
 const CACHE_SCHEMA_VERSION: u32 = 1;
 const MAX_CACHED_VERSIONS: usize = 64;
-const MAX_SHIM_BYTES: u64 = 64 * 1024;
+pub(crate) const MAX_SHIM_BYTES: u64 = 64 * 1024;
 
 type EnvProvider = Arc<dyn Fn() -> LaunchEnvironment + Send + Sync>;
 type InitialTerminalPath = Arc<dyn Fn() -> Option<String> + Send + Sync>;
@@ -396,6 +397,7 @@ struct DiskCache {
 #[derive(Default)]
 struct LocatorState {
     terminal_path: Option<String>,
+    applied_refresh_seq: u64,
     versions: Vec<CachedVersionEntry>,
     picker_metadata: HashMap<String, LoadedPickerMetadata>,
 }
@@ -413,6 +415,7 @@ pub struct Locator {
     sync_global_terminal_path: bool,
     cache_path: Option<PathBuf>,
     state: Mutex<LocatorState>,
+    refresh_seq: AtomicU64,
     refreshing: Mutex<Option<watch::Receiver<Option<bool>>>>,
     persist_lock: Mutex<()>,
 }
@@ -467,11 +470,12 @@ impl Locator {
             arch: std::env::consts::ARCH,
             env_provider: Arc::new(LaunchEnvironment::current),
             initial_terminal_path: Arc::new(super::cached_terminal_path),
-            path_refresher: Arc::new(super::read_terminal_path),
+            path_refresher: Arc::new(super::fetch_terminal_path),
             version_runner: production_version_runner(),
             sync_global_terminal_path: true,
             cache_path,
             state: Mutex::new(state),
+            refresh_seq: AtomicU64::new(0),
             refreshing: Mutex::new(None),
             persist_lock: Mutex::new(()),
         }
@@ -491,6 +495,7 @@ impl Locator {
             sync_global_terminal_path: false,
             cache_path: None,
             state: Mutex::new(LocatorState::default()),
+            refresh_seq: AtomicU64::new(0),
             refreshing: Mutex::new(None),
             persist_lock: Mutex::new(()),
         }
@@ -526,6 +531,7 @@ impl Locator {
             sync_global_terminal_path: false,
             cache_path,
             state: Mutex::new(state),
+            refresh_seq: AtomicU64::new(0),
             refreshing: Mutex::new(None),
             persist_lock: Mutex::new(()),
         }
@@ -578,23 +584,33 @@ impl Locator {
     }
 
     /// Event-driven terminal `PATH` refresh. Keeps the previously cached `PATH` if the
-    /// source fails. Returns whether the cached `PATH` value changed.
+    /// source fails and rejects out-of-order completions. Returns whether the cached
+    /// `PATH` value changed.
     pub fn refresh_path(&self) -> bool {
+        let seq = self.refresh_seq.fetch_add(1, Ordering::SeqCst) + 1;
         let Some(fresh) = (self.path_refresher)() else {
             return false;
         };
+        // Hold `state` across both updates so `state.terminal_path` and global
+        // `TERMINAL_PATH` never commit in opposite orders.
+        let mut state = lock(&self.state);
+        if seq < state.applied_refresh_seq {
+            return false;
+        }
+        let changed = state.terminal_path.as_deref() != Some(fresh.as_str());
+        state.applied_refresh_seq = seq;
+        state.terminal_path = Some(fresh.clone());
         if self.sync_global_terminal_path {
             super::remember_terminal_path(&fresh);
         }
-        let mut state = lock(&self.state);
-        let changed = state.terminal_path.as_deref() != Some(fresh.as_str());
-        state.terminal_path = Some(fresh);
         changed
     }
 
-    /// Coalesced async wrapper around [`Self::refresh_path`], running off async threads.
+    /// Coalesced, cancellation-safe async wrapper around [`Self::refresh_path`], running
+    /// off async executor threads. Dropping a caller future leaves the in-flight refresh
+    /// tracked until completion so overlapping refreshes cannot start.
     pub async fn refresh_path_async(self: &Arc<Self>) -> bool {
-        let (waiter, owner) = {
+        let (mut waiter, owner) = {
             let mut refreshing = lock(&self.refreshing);
             if let Some(rx) = refreshing.as_ref() {
                 (rx.clone(), None)
@@ -605,21 +621,22 @@ impl Locator {
             }
         };
         if let Some(tx) = owner {
-            struct RefreshGuard<'a>(&'a Mutex<Option<watch::Receiver<Option<bool>>>>);
-            impl Drop for RefreshGuard<'_> {
-                fn drop(&mut self) {
-                    *lock(self.0) = None;
-                }
-            }
-            let _guard = RefreshGuard(&self.refreshing);
             let locator = Arc::clone(self);
-            let changed = tokio::task::spawn_blocking(move || locator.refresh_path())
-                .await
-                .unwrap_or(false);
-            let _ = tx.send(Some(changed));
-            return changed;
+            tokio::spawn(async move {
+                struct RefreshGuard<'a>(&'a Mutex<Option<watch::Receiver<Option<bool>>>>);
+                impl Drop for RefreshGuard<'_> {
+                    fn drop(&mut self) {
+                        *lock(self.0) = None;
+                    }
+                }
+                let _guard = RefreshGuard(&locator.refreshing);
+                let worker = Arc::clone(&locator);
+                let changed = tokio::task::spawn_blocking(move || worker.refresh_path())
+                    .await
+                    .unwrap_or(false);
+                let _ = tx.send(Some(changed));
+            });
         }
-        let mut waiter = waiter;
         waiter
             .wait_for(Option::is_some)
             .await
@@ -672,8 +689,17 @@ impl Locator {
         let raw = (self.version_runner)(executable.to_path_buf(), owned_env).await?;
         let trimmed = raw.trim().to_owned();
         if let Some(key) = key {
-            self.store_version(key, trimmed.clone());
-            self.persist_async().await;
+            let after_path = executable.to_path_buf();
+            let locator = Arc::clone(self);
+            let after_key =
+                tokio::task::spawn_blocking(move || locator.executable_key(&after_path))
+                    .await
+                    .ok()
+                    .flatten();
+            if after_key.as_ref() == Some(&key) {
+                self.store_version(key, trimmed.clone());
+                self.persist_async().await;
+            }
         }
         Ok(trimmed)
     }
@@ -698,32 +724,13 @@ impl Locator {
 
     /// Reads the last-known non-sensitive picker metadata snapshot for `harness_id`.
     /// Entries loaded from disk are marked `stale: true` until confirmed live.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn picker_metadata(&self, harness_id: &str) -> Option<LoadedPickerMetadata> {
         lock(&self.state).picker_metadata.get(harness_id).cloned()
     }
 
     /// Stores a live non-sensitive picker metadata snapshot (`stale: false`) and writes it
     /// to `app_cache_dir()` when configured.
-    pub fn save_picker_metadata(
-        &self,
-        harness_id: &str,
-        version: Option<&str>,
-        options: &HarnessOptions,
-    ) {
-        let snapshot = PickerMetadataSnapshot::from_options(harness_id, version, options);
-        {
-            let mut state = lock(&self.state);
-            state.picker_metadata.insert(
-                harness_id.to_owned(),
-                LoadedPickerMetadata {
-                    snapshot,
-                    stale: false,
-                },
-            );
-        }
-        self.persist_sync();
-    }
-
     pub async fn save_picker_metadata_async(
         self: &Arc<Self>,
         harness_id: &'static str,
@@ -902,12 +909,49 @@ fn resolve_targets(executable: &Path, os: Os, arch: &str) -> Vec<FileStatKey> {
                 }
             }
         }
-    } else if is_windows_script(executable) {
+    } else if is_windows_script(executable) || canonical.as_deref().is_some_and(is_windows_script) {
         targets.extend(generic_cmd_shim_targets(executable));
     }
     targets.sort();
     targets.dedup();
     targets
+}
+
+fn extract_cmd_tokens(text: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let mut chars = text.char_indices().peekable();
+    while let Some((start, ch)) = chars.next() {
+        if ch.is_whitespace() {
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            let quote = ch;
+            let content_start = start + ch.len_utf8();
+            let mut content_end = text.len();
+            for (idx, next) in chars.by_ref() {
+                if next == quote {
+                    content_end = idx;
+                    break;
+                }
+            }
+            if content_start < content_end {
+                tokens.push(&text[content_start..content_end]);
+            }
+        } else {
+            let mut end = text.len();
+            while let Some(&(idx, next)) = chars.peek() {
+                if next.is_whitespace() || matches!(next, '"' | '\'' | '(' | ')' | ';') {
+                    end = idx;
+                    break;
+                }
+                let _ = chars.next();
+            }
+            if !matches!(ch, '(' | ')' | ';') && start < end {
+                tokens.push(&text[start..end]);
+            }
+        }
+    }
+    tokens
 }
 
 fn generic_cmd_shim_targets(launcher: &Path) -> Vec<FileStatKey> {
@@ -924,14 +968,15 @@ fn generic_cmd_shim_targets(launcher: &Path) -> Vec<FileStatKey> {
         return Vec::new();
     };
     let mut keys = Vec::new();
-    for raw in text.split_whitespace() {
+    for raw in extract_cmd_tokens(&text) {
         let token = raw.trim_matches(|ch: char| matches!(ch, '"' | '\'' | '(' | ')' | ';'));
         let lower = token.to_ascii_lowercase();
         let Some(rest) = lower
             .strip_prefix("%~dp0\\")
-            .or_else(|| lower.strip_prefix("%dp0%\\"))
             .or_else(|| lower.strip_prefix("%~dp0/"))
+            .or_else(|| lower.strip_prefix("%dp0%\\"))
             .or_else(|| lower.strip_prefix("%dp0%/"))
+            .or_else(|| lower.strip_prefix("%~dp0"))
         else {
             continue;
         };
@@ -1416,5 +1461,116 @@ mod tests {
             .save_picker_metadata_async("codex", Some("0.177.4".into()), options)
             .await;
         assert!(!second.picker_metadata("codex").unwrap().stale);
+    }
+
+    #[tokio::test]
+    async fn refresh_path_async_owner_cancellation_keeps_coalescing() {
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let entered = Arc::new(Mutex::new(Some(entered_tx)));
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let release = Arc::new(Mutex::new(release_rx));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&calls);
+        let refresher: PathRefresher = Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            if let Some(tx) = entered.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            let _ = release.lock().unwrap().recv();
+            Some("/refreshed/bin".to_owned())
+        });
+        let (runner, _) = counting_runner(|_, _| Ok("1.0.0".into()));
+        let locator = fake_locator(
+            Os::Linux,
+            "x86_64",
+            LaunchEnvironment::default(),
+            None,
+            refresher,
+            runner,
+            None,
+        );
+
+        let owner = tokio::spawn({
+            let locator = Arc::clone(&locator);
+            async move { locator.refresh_path_async().await }
+        });
+        entered_rx.await.unwrap();
+        let waiter = tokio::spawn({
+            let locator = Arc::clone(&locator);
+            async move { locator.refresh_path_async().await }
+        });
+        tokio::task::yield_now().await;
+        owner.abort();
+        let _ = owner.await;
+        // Starting another caller while the original blocking refresh is still active
+        // must coalesce onto it rather than spawn a second subprocess.
+        let late = tokio::spawn({
+            let locator = Arc::clone(&locator);
+            async move { locator.refresh_path_async().await }
+        });
+        tokio::task::yield_now().await;
+        release_tx.send(()).unwrap();
+        assert!(waiter.await.unwrap());
+        assert!(late.await.unwrap());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn generic_cmd_shim_tracks_quoted_spaces_and_dp0_without_backslash() {
+        let root = tempfile::tempdir().unwrap();
+        let spaced = root.path().join("My App/bin/agy.js");
+        let pkg = root.path().join("My App/package.json");
+        write_file(&spaced, b"// v1");
+        write_file(&pkg, br#"{"version":"1.0.0"}"#);
+        let launcher_space = root.path().join("agy-space.cmd");
+        write_file(&launcher_space, br#"@node "%~dp0\My App\bin\agy.js" %*"#);
+
+        let no_slash_entry = root.path().join("node_modules/@example/agy/bin/agy.js");
+        let no_slash_pkg = root.path().join("node_modules/@example/agy/package.json");
+        write_file(&no_slash_entry, b"// v1");
+        write_file(&no_slash_pkg, br#"{"version":"2.0.0"}"#);
+        let launcher_no_slash = root.path().join("agy-noslash.cmd");
+        write_file(
+            &launcher_no_slash,
+            br#"@node "%~dp0node_modules\@example\agy\bin\agy.js" %*"#,
+        );
+
+        let (runner, _) = counting_runner(|_, _| Ok("1.0.0".into()));
+        let locator = fake_locator(
+            Os::Windows,
+            "x86_64",
+            LaunchEnvironment::default(),
+            None,
+            Arc::new(|| None),
+            runner,
+            None,
+        );
+        let space_key = locator.executable_key(&launcher_space).unwrap();
+        assert!(
+            space_key
+                .targets
+                .iter()
+                .any(|t| t.real_path.contains("agy.js"))
+        );
+        assert!(
+            space_key
+                .targets
+                .iter()
+                .any(|t| t.real_path.contains("package.json"))
+        );
+
+        let no_slash_key = locator.executable_key(&launcher_no_slash).unwrap();
+        assert!(
+            no_slash_key
+                .targets
+                .iter()
+                .any(|t| t.real_path.contains("agy.js"))
+        );
+        assert!(
+            no_slash_key
+                .targets
+                .iter()
+                .any(|t| t.real_path.contains("package.json"))
+        );
     }
 }

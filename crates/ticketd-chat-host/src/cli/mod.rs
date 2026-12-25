@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use crate::install::is_executable;
 
 mod locator;
+pub(crate) use locator::MAX_SHIM_BYTES;
 #[cfg(test)]
 pub(crate) use locator::candidates_for;
 pub use locator::{
@@ -327,11 +328,16 @@ pub(crate) fn cached_terminal_path() -> Option<String> {
 }
 
 #[cfg(not(windows))]
-pub(crate) fn read_terminal_path() -> Option<String> {
-    let path = ask_login_shell()
+pub(crate) fn fetch_terminal_path() -> Option<String> {
+    ask_login_shell()
         .into_iter()
         .find(|(name, _)| *name == "PATH")
-        .map(|(_, path)| path)?;
+        .map(|(_, path)| path)
+}
+
+#[cfg(not(windows))]
+fn read_terminal_path() -> Option<String> {
+    let path = fetch_terminal_path()?;
     remember_terminal_path(&path);
     Some(path)
 }
@@ -342,7 +348,7 @@ pub(crate) fn cached_terminal_path() -> Option<String> {
 }
 
 #[cfg(windows)]
-pub(crate) fn read_terminal_path() -> Option<String> {
+pub(crate) fn fetch_terminal_path() -> Option<String> {
     // Registry.GetValue expands REG_EXPAND_SZ entries. Read both scopes in the
     // order Windows builds PATH for a fresh terminal and preserve non-ASCII paths.
     let powershell = PathBuf::from(std::env::var_os("SystemRoot")?)
@@ -358,7 +364,12 @@ $machine = [Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\SYSTEM\Curre
 $user = [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Environment', 'Path', '')
 [Console]::Write((@($machine, $user) -join ';'))",
     ]);
-    let path = run_with_timeout(command, RUN_TIMEOUT)?;
+    run_with_timeout(command, RUN_TIMEOUT)
+}
+
+#[cfg(windows)]
+fn read_terminal_path() -> Option<String> {
+    let path = fetch_terminal_path()?;
     remember_terminal_path(&path);
     Some(path)
 }

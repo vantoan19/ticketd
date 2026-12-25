@@ -77,7 +77,7 @@ async fn run_readiness_scheduler(
     loop {
         wake.borrow_and_update();
         let deadline = if is_active() {
-            chats.refresh_due_readiness()
+            chats.refresh_due_readiness_async().await
         } else {
             None
         };
@@ -140,7 +140,7 @@ where
                     startup_done = true;
                 }
                 let ready = if is_active() {
-                    chats.ready_usage_targets(&host)
+                    chats.ready_usage_targets_async(&host).await
                 } else {
                     Vec::new()
                 };
@@ -157,17 +157,19 @@ where
             }
         };
 
-        tokio::select! {
-            () = sleep_until(deadline) => {}
+        let received = tokio::select! {
+            () = sleep_until(deadline) => None,
             changed = wake.changed() => {
                 if changed.is_err() {
                     return;
                 }
+                None
             }
             changed = activity.changed() => {
                 if changed.is_err() {
                     return;
                 }
+                None
             }
             changed = live.wait_for(|_| host.running_chat_ids() != running) => {
                 if changed.is_err() {
@@ -175,27 +177,29 @@ where
                 }
                 running = host.running_chat_ids();
                 chats.notify_usage_activity();
+                None
             }
-            event = updates.recv() => {
-                match event {
-                    Ok(update) => {
-                        if chats.accept_usage_update(&host, &update) {
+            event = updates.recv() => Some(event),
+        };
+        if let Some(event) = received {
+            match event {
+                Ok(update) => {
+                    if chats.accept_usage_update_async(&host, &update).await {
+                        emit(update);
+                    }
+                    chats.notify_usage_activity();
+                }
+                Err(RecvError::Lagged(_)) => {
+                    let (snapshot, following) = host.usage_snapshot_and_updates();
+                    updates = following;
+                    for update in snapshot {
+                        if chats.accept_usage_update_async(&host, &update).await {
                             emit(update);
                         }
-                        chats.notify_usage_activity();
                     }
-                    Err(RecvError::Lagged(_)) => {
-                        let (snapshot, following) = host.usage_snapshot_and_updates();
-                        updates = following;
-                        for update in snapshot {
-                            if chats.accept_usage_update(&host, &update) {
-                                emit(update);
-                            }
-                        }
-                        chats.notify_usage_activity();
-                    }
-                    Err(RecvError::Closed) => return,
+                    chats.notify_usage_activity();
                 }
+                Err(RecvError::Closed) => return,
             }
         }
     }
