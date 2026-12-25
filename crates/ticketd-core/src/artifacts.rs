@@ -27,7 +27,7 @@ use crate::{
 
 pub(crate) mod release;
 mod review;
-mod view;
+pub(crate) mod view;
 pub use release::{
     ArtifactCleanup, ArtifactCleanupStatus, ArtifactKeptMember, ArtifactProtection,
     ArtifactProtectionCode, ArtifactRelease, ArtifactReleaseOutcome, ArtifactReleaseStatus,

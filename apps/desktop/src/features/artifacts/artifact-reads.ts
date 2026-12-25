@@ -1,7 +1,7 @@
-import { attachments } from "@/lib/api/attachments";
 import {
   artifacts,
   type ArtifactLibraryEntry,
+  type ArtifactLibraryFilterValues,
   type ArtifactLibraryPage,
   type ArtifactLibraryQuery,
 } from "@/lib/api/artifacts";
@@ -50,8 +50,10 @@ export const artifactVersionsRead = read({
   failure: "load the versions",
 });
 
-export const workspaceIdentityRead = read<null, string>({
-  key: "artifact-workspace",
-  call: () => attachments.workspaceId(),
-  failure: "open this Workspace",
-});
+export const artifactFilterValuesRead = read<null, ArtifactLibraryFilterValues>(
+  {
+    key: "artifact-filter-values",
+    call: () => artifacts.filterValues(),
+    failure: "load the filters",
+  },
+);

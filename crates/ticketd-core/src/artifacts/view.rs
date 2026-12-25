@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use crate::{
-    Artifact, ArtifactLookup, ArtifactMatchKind, ArtifactMember, ArtifactRevision, ArtifactSave,
+    Artifact, ArtifactLookup, ArtifactMatchKind, ArtifactRevision, ArtifactSave,
     ArtifactSource, ArtifactType, AttachmentHome, Error, NewArtifactMember, Workspace,
     artifact_links::ArtifactReference,
 };
@@ -122,24 +122,26 @@ impl ArtifactType {
 
 /// The revision that still names these exact bytes. A File without revision rows is its
 /// own single revision.
-fn member_target(
+pub(crate) fn member_target(
     connection: &Connection,
-    member: &ArtifactMember,
+    file_id: &str,
+    payload_id: &str,
+    revision_id: &str,
 ) -> Result<Option<String>, Error> {
     let found: Option<String> = connection
         .query_row(
             "SELECT id FROM attachment_revisions WHERE attachment_id=?1 AND payload_id=?2
              ORDER BY id=?3 DESC, saved_at DESC LIMIT 1",
-            params![member.file_id, member.payload_id, member.revision_id],
+            params![file_id, payload_id, revision_id],
             |row| row.get(0),
         )
         .optional()?;
     let revision = match found {
         Some(revision) => Some(revision),
-        None if member.payload_id == member.file_id => Some(member.file_id.clone()),
+        None if payload_id == file_id => Some(file_id.to_owned()),
         None => None,
     };
-    Ok(revision.map(|revision| format!("{}~{revision}", member.file_id)))
+    Ok(revision.map(|revision| format!("{file_id}~{revision}")))
 }
 
 fn link_label(connection: &Connection, kind: &str, record: &str) -> Result<Option<String>, Error> {
@@ -186,7 +188,12 @@ impl Workspace {
                     filename: member.filename.clone(),
                     size_bytes: member.size_bytes,
                     locator: super::locator(&member.file_id, &member.payload_id, &member.filename),
-                    target: member_target(&self.connection, member)?,
+                    target: member_target(
+                        &self.connection,
+                        &member.file_id,
+                        &member.payload_id,
+                        &member.revision_id,
+                    )?,
                     missing: review
                         .missing
                         .iter()

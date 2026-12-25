@@ -142,10 +142,10 @@
   min-width: 0;
   background: var(--recessed);
 }
-.artifacts-filter:not([aria-expanded="true"]) {
+.artifacts-filter > button:not([aria-expanded="true"]) {
   background: var(--recessed);
 }
-.artifacts-filter[aria-expanded="true"] {
+.artifacts-filter > button[aria-expanded="true"] {
   background: var(--accent);
 }
 .artifacts-filters {
@@ -497,6 +497,8 @@
   color: var(--icon-caution);
 }
 .artifact-approved {
+  display: flex;
+  margin-inline-start: auto;
   color: var(--icon-positive);
 }
 .artifact-repair {

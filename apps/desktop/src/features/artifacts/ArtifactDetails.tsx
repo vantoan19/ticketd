@@ -169,19 +169,20 @@ export function ArtifactDetails({
           <ArtifactThumb
             type={view.artifact_type}
             thumbnail={
-              picture?.target
-                ? { attachment_id: picture.target, locator: picture.locator }
+              picture
+                ? {
+                    attachment_id: picture.file_id,
+                    target: picture.target,
+                    locator: picture.locator,
+                  }
                 : null
             }
           />
           <div>
-            <button
-              type="button"
-              title="Rename Artifact"
-              onClick={() => setRenaming(true)}
-            >
+            <button type="button" onClick={() => setRenaming(true)}>
               <b>{view.title}</b>
               <DesktopIcon name="Pencil" size={13} />
+              <span className="sr-only">Rename Artifact</span>
             </button>
             {view.summary && <p>{view.summary}</p>}
           </div>
@@ -250,11 +251,9 @@ export function ArtifactDetails({
                     onClick={() => onVersion(view.approved?.version_id ?? null)}
                   >
                     v{view.approved.number}
-                    <DesktopIcon
-                      name="CircleCheck"
-                      size={14}
-                      className="artifact-approved"
-                    />
+                    <span className="artifact-approved">
+                      <DesktopIcon name="CircleCheck" size={14} />
+                    </span>
                   </button>
                 </dd>
               </>

@@ -164,7 +164,6 @@ export function SaveArtifactDialog({
             type="button"
             variant="outline"
             size="sm"
-            className="artifact-save-continue"
             busy={busy}
             onClick={() =>
               void run(async () => {

@@ -16,7 +16,7 @@ import { skip, useRead } from "@/lib/workspace-reads";
 import { artifactVersionsRead } from "./artifact-reads";
 import { fileIcon, typeIcons } from "./artifact-words";
 import { ArtifactFilePreview } from "./ArtifactFilePreview";
-import { ArtifactStage } from "./viewers";
+import { ArtifactStage } from "./ArtifactStage";
 
 function VersionPicker({
   view,
@@ -32,36 +32,37 @@ function VersionPicker({
   const now = useNow();
   const versions = useRead(artifactVersionsRead, open ? view.id : skip);
   return (
-    <DropdownMenu open={open} onOpenChange={onOpenChange}>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="compact"
-          className="artifact-version"
-          aria-label={`Version ${view.number}`}
-        >
-          v{view.number}
-          <DesktopIcon name="ChevronDown" size={12} />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
-        <DropdownMenuRadioGroup
-          value={view.version_id}
-          onValueChange={(id) =>
-            onVersion(id === view.current_version_id ? null : id)
-          }
-        >
-          {versions.value?.map((version) => (
-            <DropdownMenuRadioItem key={version.id} value={version.id}>
-              v{version.number} · {version.saved_by ?? "You"} ·{" "}
-              {compactAgo(version.saved_at, now)}
-              {version.current && " · Current"}
-              {version.approved && " · Approved"}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <span className="artifact-version">
+      <DropdownMenu open={open} onOpenChange={onOpenChange}>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="compact"
+            aria-label={`Version ${view.number}`}
+          >
+            v{view.number}
+            <DesktopIcon name="ChevronDown" size={12} />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start">
+          <DropdownMenuRadioGroup
+            value={view.version_id}
+            onValueChange={(id) =>
+              onVersion(id === view.current_version_id ? null : id)
+            }
+          >
+            {versions.value?.map((version) => (
+              <DropdownMenuRadioItem key={version.id} value={version.id}>
+                v{version.number} · {version.saved_by ?? "You"} ·{" "}
+                {compactAgo(version.saved_at, now)}
+                {version.current && " · Current"}
+                {version.approved && " · Approved"}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </span>
   );
 }
 

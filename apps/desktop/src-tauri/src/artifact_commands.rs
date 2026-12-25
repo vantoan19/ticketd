@@ -3,8 +3,9 @@
 use crate::{BridgeFailure, open_workspace};
 use serde::{Deserialize, Serialize};
 use ticketd_core::{
-    ArtifactEdit, ArtifactSaveOptions, ArtifactSaveStatus, ArtifactSource, ArtifactType,
-    ArtifactView, ArtifactViewVersion, NewArtifact, NewArtifactMember,
+    ArtifactEdit, ArtifactLibraryFilters, ArtifactLibraryPage, ArtifactLibraryQuery,
+    ArtifactSaveOptions, ArtifactSaveStatus, ArtifactSource, ArtifactType, ArtifactView,
+    ArtifactViewVersion, NewArtifact, NewArtifactMember,
 };
 
 /// Where a saved File comes from: one the Workspace already manages, or one chosen on disk.
@@ -53,6 +54,20 @@ pub(crate) struct ArtifactVersionSave {
     #[cfg_attr(test, ts(type = "\"saved\" | \"unchanged\" | \"conflict\""))]
     status: ArtifactSaveStatus,
     view: ArtifactView,
+}
+
+#[tauri::command]
+fn artifact_library(query: ArtifactLibraryQuery) -> Result<ArtifactLibraryPage, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.artifact_library(&query))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn artifact_library_filters() -> Result<ArtifactLibraryFilters, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.artifact_library_filters())
+        .map_err(BridgeFailure::from)
 }
 
 #[tauri::command]
@@ -163,6 +178,8 @@ fn edit_artifact(id: String, edit: ArtifactEditInput) -> Result<ArtifactView, Br
 }
 
 command_family![
+    artifact_library: blocking,
+    artifact_library_filters: blocking,
     artifact_open: blocking,
     artifact_versions: blocking,
     artifact_save_options: blocking,

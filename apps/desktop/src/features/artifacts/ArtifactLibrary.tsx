@@ -18,11 +18,15 @@ import {
 } from "@/lib/api/artifacts";
 import { compactAgo, startOfLocalDay } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
-import type { PagedState } from "@/lib/workspace-reads";
-import type { ArtifactFilters, ArtifactList } from "./artifact-reads";
+import { useRead, type PagedState } from "@/lib/workspace-reads";
+import {
+  artifactFilterValuesRead,
+  type ArtifactFilters,
+  type ArtifactList,
+} from "./artifact-reads";
 import { everything } from "./artifacts-place";
 import { kindLabel, typeNames } from "./artifact-words";
-import { ArtifactThumb, thumbnailName } from "./ArtifactThumb";
+import { ArtifactThumb } from "./ArtifactThumb";
 
 const views: [ArtifactLibraryView | "projects", string][] = [
   ["all", "All"],
@@ -88,8 +92,6 @@ function Choice({
   );
 }
 
-const DAY = 86_400_000;
-
 export function ArtifactLibrary({
   list,
   filters,
@@ -137,8 +139,14 @@ export function ArtifactLibrary({
   const current = entries.some((entry) => entry.id === selected)
     ? selected
     : entries[0]?.id;
-  const authors = [...new Set(entries.flatMap((entry) => entry.author ?? []))];
-  const tags = [...new Set(entries.flatMap((entry) => entry.tags))];
+  const values = useRead(artifactFilterValuesRead, null).value;
+  const authors: [string, string][] = [
+    ...(values?.by_person ? [["person", "You"] as [string, string]] : []),
+    ...(values?.authors ?? []).map(
+      (name) => [`agent:${name}`, name] as [string, string],
+    ),
+  ];
+  const tags = values?.tags ?? [];
   const today = startOfLocalDay(new Date(now));
   const updated =
     filters.changed_since === null
@@ -213,15 +221,16 @@ export function ArtifactLibrary({
             </IconButton>
           )}
         </div>
-        <IconButton
-          label="Filter Artifacts"
-          size="icon-compact"
-          className="artifacts-filter"
-          aria-expanded={filtering || filtered}
-          onClick={() => setFiltering((open) => !open)}
-        >
-          <DesktopIcon name="ListFilter" />
-        </IconButton>
+        <span className="artifacts-filter">
+          <IconButton
+            label="Filter Artifacts"
+            size="icon-compact"
+            aria-expanded={filtering || filtered}
+            onClick={() => setFiltering((open) => !open)}
+          >
+            <DesktopIcon name="ListFilter" />
+          </IconButton>
+        </span>
       </div>
       {(filtering || filtered) && (
         <div className="artifacts-filters">
@@ -257,13 +266,24 @@ export function ArtifactLibrary({
           <Choice
             variant="filter"
             label="Author"
-            value={filters.author ?? ""}
-            options={[
-              ["", "Author"],
-              ...authors.map((name) => [name, name] as [string, string]),
-            ]}
+            value={
+              filters.author === null
+                ? ""
+                : filters.author === ""
+                  ? "person"
+                  : `agent:${filters.author}`
+            }
+            options={[["", "Author"], ...authors]}
             onChange={(author) =>
-              onFilters({ ...filters, author: author || null })
+              onFilters({
+                ...filters,
+                author:
+                  author === ""
+                    ? null
+                    : author === "person"
+                      ? ""
+                      : author.slice("agent:".length),
+              })
             }
           />
           <Choice
@@ -282,9 +302,7 @@ export function ArtifactLibrary({
                   value === "today" ? new Date(today).toISOString() : null,
                 changed_until:
                   value === "earlier"
-                    ? new Date(
-                        today - (today % DAY === 0 ? 1 : 0),
-                      ).toISOString()
+                    ? new Date(today - 1).toISOString()
                     : null,
               })
             }
@@ -347,19 +365,14 @@ export function ArtifactLibrary({
               const age = compactAgo(entry.changed_at, now) ?? "";
               const kind = kindLabel(
                 entry.artifact_type,
-                thumbnailName(entry.thumbnail),
+                entry.primary_filename,
               );
-              const place = entry.projects[0]?.name ?? entry.author ?? "You";
+              const place = entry.plans[0]?.name ?? entry.author ?? "You";
               return (
                 <button
                   key={entry.id}
                   type="button"
                   className="artifact-entry"
-                  title={
-                    entry.summary
-                      ? `${entry.title} · ${entry.summary}`
-                      : entry.title
-                  }
                   tabIndex={entry.id === current ? 0 : -1}
                   aria-current={entry.id === selected ? "true" : undefined}
                   onClick={() => onOpen(entry.id)}

@@ -100,6 +100,13 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         artifact_commands::ArtifactVersionSave,
     );
 
+    // The Artifact library.
+    export!(
+        core::ArtifactLibraryQuery,
+        core::ArtifactLibraryPage,
+        core::ArtifactLibraryFilters,
+    );
+
     // Sources, GitHub, and refresh events.
     export!(
         BridgeFailure,

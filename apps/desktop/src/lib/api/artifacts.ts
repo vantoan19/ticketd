@@ -7,6 +7,10 @@ import type { ArtifactSaveOptions as WireArtifactSaveOptions } from "./bindings/
 import type { ArtifactSaveInput as WireArtifactSaveInput } from "./bindings/ArtifactSaveInput";
 import type { ArtifactEditInput as WireArtifactEditInput } from "./bindings/ArtifactEditInput";
 import type { ArtifactSourceInput as WireArtifactSourceInput } from "./bindings/ArtifactSourceInput";
+import type { ArtifactLibraryEntry as WireArtifactLibraryEntry } from "./bindings/ArtifactLibraryEntry";
+import type { ArtifactLibraryFilters as WireArtifactLibraryFilters } from "./bindings/ArtifactLibraryFilters";
+import type { ArtifactLibraryPage as WireArtifactLibraryPage } from "./bindings/ArtifactLibraryPage";
+import type { ArtifactLibraryQuery as WireArtifactLibraryQuery } from "./bindings/ArtifactLibraryQuery";
 import type { ValidatedWire } from "./validated-wire";
 
 export const artifactTypes = [
@@ -115,23 +119,15 @@ export type ArtifactSource = WireArtifactSourceInput;
 export type ArtifactSaveInput = WireArtifactSaveInput;
 export type ArtifactEditInput = WireArtifactEditInput;
 
-export type ArtifactLibraryView =
-  "all" | "favorites" | "unassigned" | "archived";
+export type ArtifactLibraryQuery = WireArtifactLibraryQuery;
+export type ArtifactLibraryView = ArtifactLibraryQuery["view"];
 
-export type ArtifactLibraryQuery = {
-  view: ArtifactLibraryView;
-  project_id: string | null;
-  text: string;
-  types: ArtifactType[];
-  tags: string[];
-  author: string | null;
-  ticket_id: string | null;
-  plan_id: string | null;
-  changed_since: string | null;
-  changed_until: string | null;
-  limit: number;
-  offset: number;
-};
+const namedSchema = lazySchema(() =>
+  z.object({ id: z.string(), name: z.string() }),
+);
+const ticketLinkSchema = lazySchema(() =>
+  z.object({ id: z.string(), reference: z.string() }),
+);
 
 const artifactLibraryEntrySchema = lazySchema(() =>
   z.object({
@@ -143,19 +139,29 @@ const artifactLibraryEntrySchema = lazySchema(() =>
     number: z.number().int(),
     changed_at: z.string(),
     author: z.string().nullable(),
-    projects: z.array(z.object({ id: z.string(), name: z.string() })),
+    projects: z.array(namedSchema),
+    plans: z.array(namedSchema),
+    tickets: z.array(ticketLinkSchema),
     tags: z.array(z.string()),
     favorite: z.boolean(),
     archived: z.boolean(),
     unresolved: z.boolean(),
     incomplete: z.boolean(),
     member_count: z.number().int(),
+    primary_filename: z.string(),
     thumbnail: z
-      .object({ attachment_id: z.string(), locator: z.string() })
+      .object({
+        attachment_id: z.string(),
+        target: z.string().nullable(),
+        locator: z.string(),
+      })
       .nullable(),
   }),
 );
-export type ArtifactLibraryEntry = z.infer<typeof artifactLibraryEntrySchema>;
+export type ArtifactLibraryEntry = ValidatedWire<
+  typeof artifactLibraryEntrySchema,
+  WireArtifactLibraryEntry
+>;
 
 const artifactLibraryPageSchema = lazySchema(() =>
   z.object({
@@ -163,12 +169,35 @@ const artifactLibraryPageSchema = lazySchema(() =>
     total: z.number().int().nonnegative(),
   }),
 );
-export type ArtifactLibraryPage = z.infer<typeof artifactLibraryPageSchema>;
+export type ArtifactLibraryPage = ValidatedWire<
+  typeof artifactLibraryPageSchema,
+  WireArtifactLibraryPage
+>;
+
+const artifactLibraryFiltersSchema = lazySchema(() =>
+  z.object({
+    authors: z.array(z.string()),
+    by_person: z.boolean(),
+    tags: z.array(z.string()),
+    tickets: z.array(ticketLinkSchema),
+    plans: z.array(namedSchema),
+    projects: z.array(namedSchema),
+  }),
+);
+export type ArtifactLibraryFilterValues = ValidatedWire<
+  typeof artifactLibraryFiltersSchema,
+  WireArtifactLibraryFilters
+>;
 
 export const artifacts = {
   async library(query: ArtifactLibraryQuery): Promise<ArtifactLibraryPage> {
     return artifactLibraryPageSchema.parse(
       await invoke("artifact_library", { query }),
+    );
+  },
+  async filterValues(): Promise<ArtifactLibraryFilterValues> {
+    return artifactLibraryFiltersSchema.parse(
+      await invoke("artifact_library_filters"),
     );
   },
   async open(id: string, versionId?: string): Promise<ArtifactView> {
